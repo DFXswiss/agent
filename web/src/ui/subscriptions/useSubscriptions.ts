@@ -99,12 +99,14 @@ export interface SummaryState {
 }
 
 /** The other variant of one read cycle added to its shown one (SUB-VARIANT): both from the same cycle, never older;
- *  the subscriptions that ask their owner (`asking`, the same in both variants) are the shown read's. */
+ *  the subscriptions that ask their owner (`asking`, the same in both variants) are the shown read's. The holds by
+ *  urgency belong to no variant either (ADR-1148): those of the shown read, else those of the other one. */
 const merged = (shown: Summary, other: Summary): Summary => ({
   at: shown.at,
   asking: shown.asking,
   general: shown.general ?? other.general,
   fable: shown.fable ?? other.fable,
+  urgencyHolds: shown.urgencyHolds ?? other.urgencyHolds,
 });
 
 /** The hub's figures of the user's subscriptions, with the course of the range `rangeId` of the chart (null: none, the

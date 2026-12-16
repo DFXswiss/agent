@@ -132,11 +132,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'native <option>s of the responsible person of one pull-request link: the members of the org (its membership, ' +
       'complete by design like the person of a task in TicketForm; PR-AGE-RESPONSIBLE)',
   },
-  'src/ui/pulls/PullRow.tsx': {
-    count: 3,
-    reason:
-      'late migrations, findings and overlapping pull requests of one migration check (one per migration file, at most 20 each: MIGRATION_LIST_MAX, HOT-54, ADR-504)',
-  },
   'src/ui/settings/sections/mailboxes/MailboxesView.tsx': {
     count: 1,
     reason: 'mailboxes of the user (at most 200, ADR-099 section 2)',
@@ -658,6 +653,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       "the subscriptions one person used, inside the closed detail of that person's row (the subscriptions of the " +
       'workspace: a small set); the people themselves are an OverviewList and a WindowedList on their sub-page',
+  },
+  'src/ui/subscriptions/UrgencyHolds.tsx': {
+    count: 1,
+    reason:
+      'the organizations of the user that hold a task by urgency, inline in one line of "My subscriptions" (ADR-1148 ' +
+      'section 7.3): at most ten in the open, the rest behind one disclosure, each once on the page',
   },
   // the shared building blocks of calm pages (ADR-796)
   'src/ui/calm/Overview.tsx': {

@@ -17,6 +17,9 @@
 // - `loginProgress`: the flow's state from the original request and its follow-up: the newest verified response of
 //   either (follow-up last) decides; a hub state that ended the active request without an answer is `timeout`
 //   (`expired`) or `request_failed` (`failed`).
+// - `startProgramLogin`: the second agent program's subscription login `program.login {kind: "openai_subscription"}`
+//   to the chosen device (the owner decision of 2026-12-14); `programLoginProgress` reads `authorize {url,
+//   user_code?}`, `done` or a failure - the device stores the record itself, the token never reaches the browser.
 // - `startCheck`: `credential.check {kind}` (the API key or the subscription) or `mailbox.check {}`; `checkProgress`
 //   reads `done {valid}` or a failure.
 import {
@@ -135,6 +138,40 @@ export function loginProgress(original: RequestView, followUp: RequestView | nul
   const stopped = ended(followUp ?? original);
   if (stopped !== null) return stopped;
   return fromLast ?? { step: 'waiting' };
+}
+
+// --- the second agent program's subscription login ---
+
+/** Seals and posts `program.login {kind: "openai_subscription"}` to `device` (the owner decision of 2026-12-14): the
+ * device runs the program's device-code login, answers `authorize` with the address and, where the program shows one,
+ * the code to confirm there, then stores the owner's `openai_subscription` record under `CK` itself and answers `done`
+ * - the token never reaches the browser. No follow-up: the person confirms at the provider, not here. */
+export async function startProgramLogin(context: RequestsContext, device: string): Promise<PreparedRequest> {
+  const prepared = await prepareRequest(context, {
+    device,
+    kind: 'program.login',
+    body: { kind: 'openai_subscription' },
+  });
+  await submitRequest(context, prepared);
+  return prepared;
+}
+
+export type ProgramLoginProgress =
+  | { readonly step: 'waiting' }
+  | { readonly step: 'authorize'; readonly url: string; readonly userCode: string | null }
+  | { readonly step: 'done' }
+  | { readonly step: 'failed'; readonly code: string };
+
+/** The state of a `program.login` from its request view: the newest verified response decides; a hub state that ended
+ * the request without a final answer is `timeout` or `request_failed`, as for the first program's login. */
+export function programLoginProgress(view: RequestView): ProgramLoginProgress {
+  const body = verified(view).at(-1)?.body;
+  if (body?.step === 'done') return { step: 'done' };
+  if (body?.step === 'failed') return { step: 'failed', code: body.code };
+  const stopped = ended(view);
+  if (stopped !== null) return stopped as ProgramLoginProgress;
+  if (body?.step === 'authorize') return { step: 'authorize', url: body.url, userCode: body.user_code ?? null };
+  return { step: 'waiting' };
 }
 
 // --- checks ---

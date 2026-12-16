@@ -12,24 +12,25 @@ last live-channel connection (`agent_hub.device.features`):
   of the three subscription purposes then);
 - `subscription_parallel`: it runs those logins side by side (`subscriptions` and `subscriptions.parallel`, KOR-73);
 - `subscription_screen`: it shows such a login on a screen (`subscriptions`, `subscriptions.parallel` and `vnc`,
-  ADR-106).
+  ADR-106);
+- `program_login`: it runs the second agent program's subscription login (`login.program`: its runner handles
+  `program.login` and the program's login command is there, `agent_hub.device.features.PROGRAM_LOGIN`) - announced
+  by the runner itself, so an older runner without that login is never chosen for it.
 
 `purpose` - with the query `purpose` (and the optional `org`, `wg` and `task`) the hub chooses the device:
 
 - the purposes `request` and `credential_check` (`credential.check`, `mailbox.check`) are served by every device,
-  `pull_status` (KOR-48) by the devices assigned to the workgroup `wg` (required) and the device of the task's main
-  session, every other purpose by the devices that `can` serve it;
+  every other purpose by the devices that `can` serve it (no device reads the state of a pull request: the hub keeps
+  it, ADR-1137, ADR-1316);
 - `org` keeps only the rows of that organization (a company account's connection, KOR-47);
 - `task` (a task the caller reads, `404 not_found` otherwise) names the device of its current main session;
 - the order: the task's device first, then the devices that serve the purpose, then online ones, then those assigned
   to `wg`, then by device ID (ascending); the rows of one device stay together;
-- `preferred`: the first device that serves the purpose and is online - for `pull_status` the first that serves it,
-  online or not (a pull-status read waits for its device) - or null;
+- `preferred`: the first device that serves the purpose and is online, or null;
 - `in_wg` on every row while `wg` is given: the device is assigned to `wg` for the caller (in any of its rows);
 - `central` (rule E-62, ADR-538 section 4, step P1): for a purpose that needs a credential (every one but `request`), a
   central executor that takes device requests (`agent_hub.central.store`, feature `central.requests`) and serves the
-  purpose - for `pull_status` assigned to `wg` (online or not, like every device that serves it), for every other
-  purpose online and able to (`can`; `credential_check` needs no feature) - becomes `preferred` and comes first in
+  purpose - online and able to (`can`; `credential_check` needs no feature) - becomes `preferred` and comes first in
   place of a platform device, also when no device was preferred. A device of an organization that would be preferred
   keeps its place (the recorded exception of ADR-538 section 6 until D-538-1). Without such an executor nothing
   changes.
@@ -37,9 +38,9 @@ last live-channel connection (`agent_hub.device.features`):
   (`model.check`) and the subscription login of the family `google` - only the rows of central executors that take
   device requests, online first; `preferred` the first online one, else null (the hub refuses such a request to any
   other device, `agent_hub.requests.store.require_central`, and refuses a `model.login` at all until the owner
-  decides). The second agent program's subscription login (the request kind `program.login`) takes
-  `subscription_login` like the first program's `claude.login` (the owner decision of 2026-12-14): the central
-  executor where one exists, else a runner device.
+  decides). The second agent program's subscription login (the request kind `program.login`) takes `program_login`,
+  chosen like the first program's `claude.login` (the owner decision of 2026-12-14): a central executor that serves it
+  where one exists (online and `can` - it announced `login.program`, `central`), else a runner device that serves it.
 
 The clients keep only their own check of the device keys against the verified logs (zero trust): a preferred device
 whose keys the verified logs do not confirm is not used.
@@ -52,6 +53,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
 from agent_hub.sessions import rows
@@ -62,15 +64,23 @@ GITHUB_OAUTH_APP = "github_oauth_app"
 SUBSCRIPTION_LOGIN = "subscription_login"
 SUBSCRIPTION_PARALLEL = "subscription_parallel"
 SUBSCRIPTION_SCREEN = "subscription_screen"
+PROGRAM_LOGIN = "program_login"
+"""The second agent program's subscription login (`program.login`): devices that announced `login.program`."""
 REQUEST = "request"
-PULL_STATUS = "pull_status"
 CREDENTIAL_CHECK = "credential_check"
 MODEL_ACCESS = "model_access"
 """The check and the third program's subscription login of the model-access records only the central executor opens
 (`model.check`, `model.login`; ADR-1027): served by central executors only (`choose`)."""
-CAPABILITIES = (GITHUB_SIGN_IN, GITHUB_OAUTH_APP, SUBSCRIPTION_LOGIN, SUBSCRIPTION_PARALLEL, SUBSCRIPTION_SCREEN)
-PURPOSES = frozenset({REQUEST, PULL_STATUS, CREDENTIAL_CHECK, MODEL_ACCESS, *CAPABILITIES})
-CENTRAL_PURPOSES = frozenset({PULL_STATUS, CREDENTIAL_CHECK, *CAPABILITIES})
+CAPABILITIES = (
+    GITHUB_SIGN_IN,
+    GITHUB_OAUTH_APP,
+    SUBSCRIPTION_LOGIN,
+    SUBSCRIPTION_PARALLEL,
+    SUBSCRIPTION_SCREEN,
+    PROGRAM_LOGIN,
+)
+PURPOSES = frozenset({REQUEST, CREDENTIAL_CHECK, MODEL_ACCESS, *CAPABILITIES})
+CENTRAL_PURPOSES = frozenset({CREDENTIAL_CHECK, *CAPABILITIES})
 """The purposes whose requests need a credential (ADR-538 section 4): a central executor may take them (`choose`)."""
 WAYS = "github.ways"
 SIGN_IN = frozenset({"github.device_flow", "github.operator"})
@@ -91,6 +101,7 @@ def can(features: list[str] | tuple[str, ...]) -> list[str]:
         SUBSCRIPTION_LOGIN: logins,
         SUBSCRIPTION_PARALLEL: logins and PARALLEL in announced,
         SUBSCRIPTION_SCREEN: logins and PARALLEL in announced and SCREEN in announced,
+        PROGRAM_LOGIN: PROGRAM_LOGIN_FEATURE in announced,
     }
     return [purpose for purpose in CAPABILITIES if served[purpose]]
 
@@ -106,16 +117,14 @@ def task_device(connection: Connection, user: UUID, task: UUID) -> str | None:
     return None if row is None or row[0] is None else str(row[0])
 
 
-def _takes(item: dict[str, Any], purpose: str, in_wg: set[str]) -> bool:
-    """A central executor's row serves the purpose (module docstring, `central`): for `pull_status` assigned to `wg`
-    (online or not), for `credential_check` online, for every other purpose online and able to (`can`)."""
-    if purpose == PULL_STATUS:
-        return bool(item["device_id"] in in_wg)
+def _takes(item: dict[str, Any], purpose: str) -> bool:
+    """A central executor's row serves the purpose (module docstring, `central`): for `credential_check` online, for
+    every other purpose online and able to (`can`)."""
     return bool(item["online"]) and (purpose == CREDENTIAL_CHECK or purpose in item["can"])
 
 
 def _central(
-    ordered: list[dict[str, Any]], purpose: str, preferred: str | None, central: frozenset[str], in_wg: set[str]
+    ordered: list[dict[str, Any]], purpose: str, preferred: str | None, central: frozenset[str]
 ) -> tuple[list[dict[str, Any]], str | None]:
     """A central executor takes the purpose in place of a platform device (module docstring, `central`)."""
     if purpose not in CENTRAL_PURPOSES or not central:
@@ -124,7 +133,7 @@ def _central(
     if preferred is not None and kinds[preferred] != "platform":
         return ordered, preferred
     taker = next(
-        (item["device_id"] for item in ordered if item["device_id"] in central and _takes(item, purpose, in_wg)),
+        (item["device_id"] for item in ordered if item["device_id"] in central and _takes(item, purpose)),
         None,
     )
     if taker is None:
@@ -160,26 +169,15 @@ def choose(
         return _central_only(kept, central)
     in_wg = {item["device_id"] for item in kept if wg is not None and wg in item["wg_ids"]}
 
-    def serves(device: str, capable: list[str]) -> bool:
-        if purpose in (REQUEST, CREDENTIAL_CHECK):
-            return True
-        if purpose == PULL_STATUS:
-            return device == first or device in in_wg
-        return purpose in capable
+    def serves(capable: list[str]) -> bool:
+        return purpose in (REQUEST, CREDENTIAL_CHECK) or purpose in capable
 
     def key(item: dict[str, Any]) -> tuple[bool, bool, bool, bool, str]:
         device = item["device_id"]
-        return (device != first, not serves(device, item["can"]), not item["online"], device not in in_wg, device)
+        return (device != first, not serves(item["can"]), not item["online"], device not in in_wg, device)
 
     ordered = sorted(kept, key=key)
     if wg is not None:
         ordered = [{**item, "in_wg": item["device_id"] in in_wg} for item in ordered]
-    preferred = next(
-        (
-            item["device_id"]
-            for item in ordered
-            if serves(item["device_id"], item["can"]) and (purpose == PULL_STATUS or item["online"])
-        ),
-        None,
-    )
-    return _central(ordered, purpose, preferred, central, in_wg)
+    preferred = next((item["device_id"] for item in ordered if serves(item["can"]) and item["online"]), None)
+    return _central(ordered, purpose, preferred, central)

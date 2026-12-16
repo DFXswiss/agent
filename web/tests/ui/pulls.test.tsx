@@ -11,12 +11,13 @@ import { prLinkBodyKey, sealPrLink } from '../../src/core/crypto/context';
 import { b64uDecode } from '../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../src/core/encoding/bytes';
 import { openEvent } from '../../src/core/crypto/event';
-import { createI18n } from '../../src/core/i18n';
+import { createI18n, formatClock, localTimeZone } from '../../src/core/i18n';
 import { applyFrame } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type PullRef, pullKey } from '../../src/core/pulls/address';
 import { fixConflictsInstruction } from '../../src/core/pulls/instruction';
 import type { PullState } from '../../src/core/pulls/checks';
+import { HUB_CODES } from '../../src/core/pulls/hubState';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import pullsDe from '../../src/core/i18n/lazy/pulls.de.json';
 import pullsEn from '../../src/core/i18n/lazy/pulls.en.json';
@@ -161,6 +162,10 @@ async function prompts(t: TaskWorld): Promise<string[]> {
     }),
   );
 }
+
+/** The reads of the hub's state of pull requests (ADR-1316: the summary of the organization, then each row). */
+const hubReads = (t: { client: { calls: readonly { target: string }[] } }): readonly unknown[] =>
+  t.client.calls.filter((call) => call.target.endsWith('/pulls/summary'));
 
 describe('registration', () => {
   it('adds the view, its navigation entry and the task tab', () => {
@@ -403,13 +408,13 @@ describe('row variants', () => {
     return t;
   }
 
-  it('shows forks, drafts, closed, missing and unreadable pull requests', async () => {
+  it('shows forks, drafts, closed and unreadable pull requests', async () => {
     const refs = [1, 2, 3, 4, 5].map((number) => ({ repo: 'o/r', number }));
     await rows([
       [refs[0]!, ready(refs[0]!, { head_repo: 'someone/r' })],
       [refs[1]!, ready(refs[1]!, { draft: true, mergeable_state: 'draft' })],
       [refs[2]!, ready(refs[2]!, { state: 'closed' })],
-      [refs[3]!, { status: 'ready', at: 1, state: { repo: 'o/r', number: 4, found: false, code: 'repo_not_allowed' } }],
+      [refs[3]!, { status: 'failed', code: 'not_kept' }],
       [refs[4]!, { status: 'checking' }],
     ]);
     const fork = item(refs[0]!);
@@ -419,7 +424,7 @@ describe('row variants', () => {
     expect(item(refs[1]!)).toHaveAttribute('data-state', 'draft');
     expect(within(item(refs[1]!)).getByTestId('pulls.fix')).toBeInTheDocument();
     expect(item(refs[2]!)).toHaveAttribute('data-state', 'closed');
-    expect(within(item(refs[3]!)).getByTestId('pulls.missing')).toHaveAttribute('data-code', 'repo_not_allowed');
+    expect(item(refs[3]!)).toHaveAttribute('data-state', 'failed');
     expect(within(item(refs[3]!)).queryByTestId('pulls.github')).toBeNull();
     expect(item(refs[4]!)).toHaveAttribute('data-state', 'checking');
     // while a read runs nothing is offered: no "Check again", no menu at all (a device's link is never unlinked)
@@ -443,11 +448,11 @@ describe('row variants', () => {
     expect(within(merged).getByTestId('pulls.state')).toHaveTextContent('Merged');
     expect(within(merged).getByTestId('pulls.github')).toHaveAttribute('href', 'https://github.com/Org/App/pull/7');
     expect(item(B)).toHaveAttribute('data-state', 'closed');
-    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    expect(hubReads(t)).toHaveLength(0);
     menu(merged);
     fireEvent.click(within(merged).getByTestId('pulls.recheck'));
-    // the device is asked; its failed read does not hide what the hub knows
-    await waitFor(() => expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0));
+    // the hub's row is read; its failed read does not hide the outcome of the link
+    await waitFor(() => expect(hubReads(t).length).toBeGreaterThan(0));
     await waitFor(() => expect(item(A)).toHaveAttribute('data-state', 'merged'));
     expect(within(item(A)).getByTestId('pulls.state')).toHaveAttribute('data-at', ENDED_AT);
   });
@@ -496,9 +501,9 @@ describe('row variants', () => {
     await waitFor(() => expect(marked(B, 'pulls.connect')).toBe(true));
     expect(within(item(B)).getByTestId('pulls.kept-failed')).toHaveAttribute('data-code', 'github_not_connected');
     expect(shown(B)).toEqual(['open', 'clean', 'platform']);
-    // the device's answer replaces the kept state in the row, live
+    // the read of the hub's row replaces the kept state in the row, live
     act(() => statuses(t, [[B, ready(B, { mergeable: false })]]));
-    await waitFor(() => expect(shown(B)).toEqual(['open', 'conflict', 'device']));
+    await waitFor(() => expect(shown(B)).toEqual(['open', 'conflict', 'hub']));
     expect(shown(A)).toEqual(['open', 'clean', 'platform']);
   });
 
@@ -510,7 +515,7 @@ describe('row variants', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [{ ...row, watch: kept }], next_cursor: null }));
     mount(t, SCREEN, `/o/${t.org}/pulls`);
     await waitFor(() => expect(item(A)).toHaveAttribute('data-conflict', 'clean'));
-    const reads = t.client.of('GET /v1/me/devices').length;
+    const reads = hubReads(t).length;
     // the device's watch report found a conflict: the hub's frame reaches the open page through the live channel
     const watch = { ...kept, state: 'conflict', conflict_since: ENDED_AT };
     act(() => {
@@ -529,7 +534,7 @@ describe('row variants', () => {
     });
     expect(reads).toBe(0); // the page loaded without asking a device
     // a state the hub no longer calls current is read again in the background; the kept state stays meanwhile
-    await waitFor(() => expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0));
+    await waitFor(() => expect(hubReads(t).length).toBeGreaterThan(0));
     expect(item(A)).toHaveAttribute('data-conflict', 'conflict');
   });
 
@@ -543,7 +548,7 @@ describe('row variants', () => {
     await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
     // a device answered: a conflict
     act(() => statuses(t, [[A, ready(A, { mergeable: false })]]));
-    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'device'));
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'hub'));
     expect(item(A)).toHaveAttribute('data-conflict', 'conflict');
     const frame = (watch: Record<string, unknown>) =>
       act(() => {
@@ -551,18 +556,18 @@ describe('row variants', () => {
       });
     // the same kept state again changes nothing: the device's answer is newer
     frame(kept);
-    expect(item(A)).toHaveAttribute('data-source', 'device');
+    expect(item(A)).toHaveAttribute('data-source', 'hub');
     // the conflict was solved and the platform's newer read says clean: the row shows it, without a device read
     frame({ ...kept, checked_at: '2026-11-25T09:00:00.000Z' });
     await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
     expect(item(A)).toHaveAttribute('data-conflict', 'clean');
-    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    expect(hubReads(t)).toHaveLength(0);
     // the device's state stays as the last checked one (the fix feedback reads its head branch)
     const status = pullStatus(t.store.getState().pulls, t.wg, pullKey(A));
     expect(status).toMatchObject({ status: 'ready', superseded: true, state: { head_ref: 'feature' } });
     // a newer kept state the hub does not call current is read again in the background, as an unread row is
     frame({ ...kept, state: 'merged', checked_at: '2026-11-25T10:00:00.000Z', current: false });
-    await waitFor(() => expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0));
+    await waitFor(() => expect(hubReads(t).length).toBeGreaterThan(0));
     expect(item(A)).toHaveAttribute('data-state', 'merged');
   });
 
@@ -576,125 +581,94 @@ describe('row variants', () => {
     // the device answered for the kept conflict before the page was opened again
     statuses(t, [[A, ready(A, { mergeable: false })]]);
     mount(t, SCREEN, `/o/${t.org}/pulls`);
-    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'device'));
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'hub'));
     // the list again with the same kept state: the device's answer stays
     cleanup();
     mount(t, SCREEN, `/o/${t.org}/pulls`);
-    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'device'));
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'hub'));
     // the list again with a newer kept state: merged in the meantime
     watch = { ...kept, state: 'merged', checked_at: '2026-11-25T09:00:00.000Z' };
     cleanup();
     mount(t, SCREEN, `/o/${t.org}/pulls`);
     await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
     expect(item(A)).toHaveAttribute('data-state', 'merged');
-    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    expect(hubReads(t)).toHaveLength(0);
   });
 
-  it('shows the migration check: not mergeable with what to rename, the numbers, the overlaps (HOT-54)', async () => {
-    const refs = [1, 2, 3].map((number) => ({ repo: 'o/r', number }));
-    const blocked = {
-      blocked: true,
-      findings: [
-        { series: 'runner', code: 'taken', file: '0049_quota.sql', free: 50 },
-        { series: 'hub', code: 'changed', file: '0001_hub.sql', free: null },
-      ],
-      added: [{ series: 'runner', version: 49 }],
-      overlaps: [],
-    };
-    const fine = {
-      blocked: false,
-      findings: [],
-      added: [{ series: 'runner', version: 50 }],
-      overlaps: [{ number: 3, series: 'runner', version: 50 }],
-    };
-    const none = { blocked: false, findings: [], added: [], overlaps: [] };
+  it('shows the migration check: the commit status agent/migrations of the head (HOT-54, ADR-1316)', async () => {
+    const refs = [1, 2, 3, 4].map((number) => ({ repo: 'o/r', number }));
     await rows([
-      [refs[0]!, ready(refs[0]!, { migrations: blocked })],
-      [refs[1]!, ready(refs[1]!, { migrations: fine })],
-      [refs[2]!, ready(refs[2]!, { migrations: none })],
+      [refs[0]!, ready(refs[0]!, { migrations: 'failed' })],
+      [refs[1]!, ready(refs[1]!, { migrations: 'passed' })],
+      [refs[2]!, ready(refs[2]!, { migrations: 'pending' })],
+      [refs[3]!, ready(refs[3]!)],
     ]);
-    // the check in one sentence on the row, in full in its details (calm pages WP-6)
+    // the check in one sentence on the row (calm pages WP-6)
     const summary = within(item(refs[0]!)).getByTestId('pulls.migrations.summary');
-    expect(summary).toHaveAttribute('data-blocked', 'yes');
-    expect(summary).toHaveTextContent('Not mergeable: migration numbers or IDs');
-    expect(within(item(refs[1]!)).getByTestId('pulls.migrations.summary')).toHaveTextContent('Migrations: runner 0050');
-    expect(within(item(refs[2]!)).queryByTestId('pulls.migrations.summary')).toBeNull();
-    expect(within(item(refs[0]!)).queryByTestId('pulls.migrations.finding')).toBeNull();
-    for (const ref of refs) details(item(ref));
-    const first = within(item(refs[0]!)).getByTestId('pulls.migrations');
-    expect(first).toHaveAttribute('data-blocked', 'yes');
-    expect(first).toHaveTextContent('Not mergeable: migration numbers or IDs');
-    const findings = within(first).getAllByTestId('pulls.migrations.finding');
-    expect(findings[0]).toHaveTextContent(
-      'runner: the number of 0049_quota.sql is taken on the base branch; use 0050.',
-    );
-    expect(findings[1]).toHaveTextContent('hub: 0001_hub.sql is on the base branch already and must not change.');
-    const second = within(item(refs[1]!)).getByTestId('pulls.migrations');
-    expect(second).toHaveAttribute('data-blocked', 'no');
-    expect(second).toHaveTextContent('Migrations: runner 0050');
-    expect(within(second).getByTestId('pulls.migrations.overlap')).toHaveTextContent(
-      '#3 takes runner 0050 as well – whichever is merged second takes the next number.',
-    );
-    expect(within(item(refs[2]!)).queryByTestId('pulls.migrations')).toBeNull();
+    expect(summary).toHaveAttribute('data-status', 'failed');
+    expect(summary).toHaveTextContent('Not mergeable: the migration check agent/migrations fails');
+    expect(within(summary).getByTestId('pulls.migrations.state')).toBeInTheDocument();
+    expect(within(item(refs[1]!)).getByTestId('pulls.migrations.summary')).toHaveTextContent('Migration check passed');
+    expect(within(item(refs[2]!)).getByTestId('pulls.migrations.summary')).toHaveTextContent('Migration check running');
+    expect(within(item(refs[3]!)).queryByTestId('pulls.migrations.summary')).toBeNull();
   });
 
-  it('shows the migration check of a series with IDs: suggested IDs, requirements, late IDs (ADR-504)', async () => {
-    const refs = [1, 2].map((number) => ({ repo: 'o/r', number }));
-    const blocked = {
-      blocked: true,
-      findings: [
-        { series: 'runner', code: 'name', file: '0066_quota.sql', free: 20261203130001 },
-        { series: 'runner', code: 'duplicate', file: '20261203130000_x.sql', free: 20261203130002 },
-        { series: 'hub', code: 'requires', file: '20261203130000_y.sql', free: null },
-        // a code that has one text keeps it, also with an ID
-        { series: 'hub', code: 'gap', file: '0009_z.sql', free: 20261203130003 },
-        // a numbered series keeps its texts for name and duplicate
-        { series: 'hub', code: 'name', file: 'bad.sql', free: 50 },
-        // an ID series without a suggestion (no ID exists yet)
-        { series: 'hub', code: 'name', file: '0010_y.sql', free: null },
-        { series: 'hub', code: 'duplicate', file: '20261203130000_w.sql', free: null },
-      ],
-      added: [{ series: 'runner', version: 20261203130000 }],
-      overlaps: [{ number: 4, series: 'runner', version: 20261203130000 }],
-    };
-    const late = {
-      blocked: false,
-      findings: [],
-      added: [
-        { series: 'hub', version: 20261203110000, late: 20261203120000 },
-        { series: 'hub', version: 20261203130000 },
-      ],
-      overlaps: [],
-    };
+  it.each([
+    ['not_kept', 'The hub does not keep this repository yet: so far it reads only the core repositories'],
+    ['no_row', 'The hub keeps this repository but holds no pull request of this number yet.'],
+    ['no_row_throttled', "The hub holds no pull request of this number yet: GitHub's budget of its reader is used up"],
+    ['no_row_not_configured', 'The hub holds no pull request of this number: it has no GitHub App to read with'],
+    ['read_not_installed', "The hub's GitHub App is not installed on this repository"],
+    ['read_forbidden', "GitHub refuses the hub's GitHub App this repository"],
+    ['read_alias_unmapped', "The hub cannot map this repository's alias to a repository on GitHub"],
+    ['response_invalid', 'The hub answered the state of this pull request in another form.'],
+  ])("says in the hub's words why it cannot show the state: %s (ADR-1316)", async (code, words) => {
+    await rows([[A, { status: 'failed', code }]]);
+    expect(within(item(A)).getByTestId('pulls.state')).toHaveTextContent(words);
+  });
+
+  it("names the hub's reader when it is not ok: the row is its last read (REVIEW.md E-88, ADR-1316)", async () => {
+    const refs = [1, 2, 3, 4].map((number) => ({ repo: 'o/r', number }));
+    const until = Date.parse('2026-11-24T15:30:00Z');
     await rows([
-      [refs[0]!, ready(refs[0]!, { migrations: blocked })],
-      [refs[1]!, ready(refs[1]!, { migrations: late })],
+      [refs[0]!, ready(refs[0]!, { reader: { state: 'throttled', reset_at: '2026-11-24T15:30:00Z' } })],
+      [refs[1]!, ready(refs[1]!, { reader: { state: 'throttled', reset_at: null } })],
+      [refs[2]!, ready(refs[2]!, { reader: { state: 'not_configured' } })],
+      [refs[3]!, ready(refs[3]!)],
     ]);
-    for (const ref of refs) details(item(ref));
-    const first = within(item(refs[0]!)).getByTestId('pulls.migrations');
-    const findings = within(first).getAllByTestId('pulls.migrations.finding');
-    expect(findings[0]).toHaveTextContent(
-      'runner: 0066_quota.sql is not named <id>_<name>.sql – a new migration of this series takes an ID (scripts/new_migration.py, --convert for a numbered one), for example 20261203130001.',
+    const line = (ref: PullRef) => within(item(ref)).getByTestId('pulls.reader');
+    expect(line(refs[0]!)).toHaveAttribute('data-reader', 'throttled');
+    const time = formatClock(until, { locale: 'en', timeZone: localTimeZone(), now: Date.now() });
+    expect(line(refs[0]!)).toHaveTextContent(
+      `GitHub's budget of the hub's reader is used up until ${time}: this is the hub's last read.`,
     );
-    expect(findings[1]).toHaveTextContent('runner: the ID of 20261203130000_x.sql is not unique');
-    expect(findings[1]).toHaveTextContent('for example 20261203130002.');
-    expect(findings[2]).toHaveTextContent('hub: 20261203130000_y.sql requires a migration that is missing');
-    expect(findings[3]).toHaveTextContent('hub: 0009_z.sql leaves a gap; use 20261203130003.');
-    expect(findings[4]).toHaveTextContent('hub: bad.sql is not named NNNN_<name>.sql; use 0050.');
-    expect(findings[5]).toHaveTextContent(
-      'hub: 0010_y.sql is not named <id>_<name>.sql – a new migration of this series takes an ID (scripts/new_migration.py, --convert for a numbered one).',
+    expect(line(refs[1]!)).toHaveTextContent(
+      "GitHub's budget of the hub's reader is used up: this is the hub's last read.",
     );
-    expect(findings[6]).toHaveTextContent('give it a new ID (scripts/new_migration.py --restamp).');
-    expect(within(first).getByTestId('pulls.migrations.overlap')).toHaveTextContent(
-      '#4 adds runner 20261203130000 as well – the pull request with the lower number keeps the ID',
-    );
-    expect(within(first).queryByTestId('pulls.migrations.late')).toBeNull();
-    const second = within(item(refs[1]!)).getByTestId('pulls.migrations');
-    expect(second).toHaveTextContent('Migrations: hub 20261203110000, hub 20261203130000');
-    expect(within(second).getAllByTestId('pulls.migrations.late')).toHaveLength(1);
-    expect(within(second).getByTestId('pulls.migrations.late')).toHaveTextContent(
-      'hub 20261203110000 applies after 20261203120000 on existing databases.',
-    );
+    expect(line(refs[2]!)).toHaveAttribute('data-reader', 'not_configured');
+    expect(line(refs[2]!)).toHaveTextContent("The hub has no GitHub App to read with: this is the hub's last read.");
+    expect(within(item(refs[3]!)).queryByTestId('pulls.reader')).toBeNull();
+    // the row's state is the hub's, never a device's
+    expect(item(refs[3]!)).toHaveAttribute('data-source', 'hub');
+  });
+
+  it("has German words for the hub's reader (ADR-1316)", () => {
+    const german = pullsDe as Record<string, string>;
+    const english = pullsEn as Record<string, string>;
+    for (const key of ['reader.throttled', 'reader.throttled_until', 'reader.not_configured']) {
+      expect(german[key], key).toMatch(/Hub/);
+      expect(german[key]).not.toBe(english[key]);
+    }
+    expect(german['reader.throttled_until']).toContain('{time}');
+  });
+
+  it("has German words for every failure of the hub's state (ADR-1316)", () => {
+    const german = pullsDe as Record<string, string>;
+    const english = pullsEn as Record<string, string>;
+    for (const code of HUB_CODES) {
+      expect(german[`hub.${code}`], code).toMatch(/Hub/);
+      expect(german[`hub.${code}`]).not.toBe(english[`hub.${code}`]);
+    }
   });
 
   it('offers "Connect GitHub" when the device has no usable GitHub account', async () => {
@@ -725,10 +699,10 @@ describe('row variants', () => {
         ...op('p1', 'github.push', { repo: A.repo }, { branch: 'feature', sha: merge }, 20),
       ]),
     );
-    // the fresh read (no device here: it fails with its reason); the feedback stays
+    // the fresh read (the hub keeps no row here: it fails with its reason); the feedback stays
     await waitFor(() => expect(item(A)).toHaveAttribute('data-state', 'failed'));
     expect(within(item(A)).getByTestId('pulls.fixed')).toHaveTextContent('merge commit ccccccc');
-    expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0);
+    expect(hubReads(t).length).toBeGreaterThan(0);
   });
 
   it("shows the task's review verdict and marks it when the head has moved on", async () => {
@@ -1193,7 +1167,7 @@ describe('situation view line', () => {
     act(() => putTasks(t.store, [taskRow(t, { task_id: TASK, pr_links: 1, pr_open: 0 }) as TaskRow]));
     await waitFor(() => expect(screen.getByTestId('attention.pull')).toHaveAttribute('data-state', 'merged'));
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`)).toHaveLength(2);
-    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    expect(hubReads(t)).toHaveLength(0);
   });
 
   it('shows a link the hub knows as merged without a device read', async () => {
@@ -1206,7 +1180,7 @@ describe('situation view line', () => {
     expect(entry).toHaveAttribute('data-state', 'merged');
     expect(entry).toHaveAttribute('data-at', ENDED_AT);
     expect(entry).toHaveTextContent('Merged');
-    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    expect(hubReads(t)).toHaveLength(0);
     expect(screen.queryByTestId('attention.fix-conflicts')).toBeNull();
   });
 });
@@ -1305,7 +1279,7 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
     // one read for both answers: no read per tag of the workgroup, no device
     expect(t.client.of('GET /v1/me/pr-involvement')).toHaveLength(1);
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`)).toHaveLength(0);
-    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    expect(hubReads(t)).toHaveLength(0);
     // a person that cannot be resolved is said in words with the request to report it - never as a code (C8)
     for (const [extra, code, words] of [
       [{ assignee_id: null }, 'opener_unresolved', 'Who opened the task could not be determined. Please report this.'],

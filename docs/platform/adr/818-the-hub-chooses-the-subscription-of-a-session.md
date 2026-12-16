@@ -294,6 +294,8 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
 
 ### 6. After the choice: the runner reports, the hub decides
 
+Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) (2026-12-14): the hub also orders a wait while the access is usable, when the urgency rule holds a main session on the organization's subscriptions (reason `urgency_hold`), and decides again with the trigger `urgency` when a task's urgency changes.
+
 - **Facts from the runner.**
   The runner sends what its gateway observed as a new outbox item
   `access_observation {session_id, seq, status, at}`, with `status` one of `401`, `403`, `429`, `402` or
@@ -715,7 +717,10 @@ Each is applied in its simplest reading until the owner decides otherwise.
    `hub.session.requested_model`, a required model); the outbox item `access_refused {session_id, seq, reason}`
    makes a limit `runner_refused` for the access on that device for 300 s - for a record only while its version is
    the refused one; an own API key and the platform key of a platform device are kept under `apikey:<owner>` and
-   `platform:<device>`; a refusal for production logs, `logs_read`, keeps none - and an immediate re-decision for
+   `platform:<device>`, and for a session whose task is pinned to a further program's family (ADR-1027) its own
+   subscription under `own:<family>:<owner>` and its own API key under `apikey:<family>:<owner>`, apart from the
+   first program's `own:<owner>` and `apikey:<owner>` (`limits.own_key`, `limits.own_api_key`; amendment 2026-12-15);
+   a refusal for production logs, `logs_read`, keeps none - and an immediate re-decision for
    that session (`limits.refuse`, then `occasions.reported`, trigger `refusal`); every
    order the hub changes from an outbox item is announced with the hint `reconcile {}`.
    Hub migration

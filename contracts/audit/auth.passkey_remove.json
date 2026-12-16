@@ -9,6 +9,13 @@
       "type": "string",
       "description": "the passkey's audit reference: its b64u credential ID, or sha256:<32 hex> of it when longer than 128 characters (the row's target_id)",
       "pattern": "^(?:[A-Za-z0-9_-]{1,128}|sha256:[0-9a-f]{32})$"
+    },
+    "purpose": {
+      "type": "string",
+      "description": "approval: an approval passkey of deploy approvals, retired (ADR-849 section 5); absent for a sign-in passkey",
+      "enum": [
+        "approval"
+      ]
     }
   },
   "required": [

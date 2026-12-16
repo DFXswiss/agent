@@ -662,6 +662,14 @@
       "group": "platform"
     },
     {
+      "action": "minted_handover.put",
+      "group": "platform"
+    },
+    {
+      "action": "minted_handover.confirm",
+      "group": "platform"
+    },
+    {
       "action": "read.device.credential",
       "group": "read"
     },
@@ -962,6 +970,10 @@
       "group": "read"
     },
     {
+      "action": "read.scope.removed_events",
+      "group": "read"
+    },
+    {
       "action": "read.session",
       "group": "read"
     },
@@ -1027,6 +1039,10 @@
     },
     {
       "action": "read.device.fix_orders",
+      "group": "read"
+    },
+    {
+      "action": "read.device.notices",
       "group": "read"
     },
     {
@@ -1374,6 +1390,14 @@
       "group": "session"
     },
     {
+      "action": "session.urgency_held",
+      "group": "session"
+    },
+    {
+      "action": "session.urgency_released",
+      "group": "session"
+    },
+    {
       "action": "task.moved",
       "group": "task"
     },
@@ -1575,6 +1599,10 @@
     },
     {
       "action": "read.me.push_subscriptions",
+      "group": "read"
+    },
+    {
+      "action": "read.me.approval_passkeys",
       "group": "read"
     },
     {

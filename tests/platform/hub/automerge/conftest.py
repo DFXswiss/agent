@@ -3,6 +3,7 @@ the watch of linked pull requests)."""
 
 from __future__ import annotations
 
+from tests.platform.hub.automerge.support import hub_keys
 from tests.platform.hub.contexts.conftest import (
     checkpoints,
     desk,
@@ -21,6 +22,7 @@ __all__ = [
     "fleet",
     "fresh_chains",
     "fresh_state",
+    "hub_keys",
     "outbox",
     "published",
     "task_signals",

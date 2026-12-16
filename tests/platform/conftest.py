@@ -14,7 +14,7 @@ import pytest
 from coverage import Coverage
 
 from agent_hub import features
-from tests.platform import feature_switches
+from tests.platform import feature_switches, timing_guard
 
 # A thread a test starts has ended with the test's teardown (HOT-15, E-19): the hooks of the class check.
 from tests.platform.threadcheck import pytest_fixture_setup, pytest_runtest_setup, pytest_runtest_teardown
@@ -58,8 +58,12 @@ def pytest_unconfigure(config: pytest.Config) -> None:
         os.close(fd)
 
 
-def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """The longer hard limit of the request-only suites (`LONG_SUITES`) where no explicit limit is set."""
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """No test marked `timing` runs in no job: one whose mark the plan of the job `timing` does not find stops the run
+    (`timing_guard.check`), before the marker expression deselects anything. Then the longer hard limit of the
+    request-only suites (`LONG_SUITES`) where no explicit limit is set."""
+    timing_guard.check(config, items)
     for item in items:
         if item.get_closest_marker("timeout") is not None:
             continue

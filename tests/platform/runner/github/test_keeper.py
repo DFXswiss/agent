@@ -615,9 +615,11 @@ def test_nothing_happens_during_a_turn_or_when_up_to_date(store_dsn: str, start_
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
-async def fork_pull(r: R10, *, draft: bool = False) -> tuple[str, Deliverer, keeper.Candidate]:
+async def fork_pull(r: R10) -> tuple[str, Deliverer, keeper.Candidate]:
     """An idle main session whose pull request comes from the identity's fork (HOT-33), opened through the real
-    operations: branch, commit and push in the fork, the pull request in the repository (a draft with `draft`)."""
+    operations: branch, commit and push in the fork, the pull request in the repository - as a draft, the only way a
+    new pull request is opened (`ready_rule` `new_pull_not_draft`, `agent_runner.github.text_gate`); the keeper watches
+    a draft like any other open pull request."""
     sid = await r.session()
     assert (await r.run(sid, "github.create_branch", {"repo": REPO, "branch": "work", "from": "main"})).state == (
         "succeeded"
@@ -635,7 +637,7 @@ async def fork_pull(r: R10, *, draft: bool = False) -> tuple[str, Deliverer, kee
         "base": "main",
         "title": "Change from the fork",
         "body": FORK_SUMMARY,
-        "draft": draft,
+        "draft": True,
     }
     made = await r.run(sid, "github.create_pull_request", params)
     assert made.state == "succeeded", made.answer
@@ -1364,7 +1366,6 @@ def test_the_daemon_task_runs_rounds(monkeypatch: pytest.MonkeyPatch) -> None:
         "github_events",
         "github_budgets",
         "github_approval_gate",
-        "github_repo_overview",
         "github_fix_orders",
     ]
 

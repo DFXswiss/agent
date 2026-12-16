@@ -2261,6 +2261,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Hand gestartet), ein Release-Review und das Cloudflare-Security-Review bestanden.
   Keine Regel dieses Abschnitts wird
   dadurch aufgehoben oder abgeschwächt.
+- **Seit 2026-12-15 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Entscheid des Owners, wörtlich: „ja, entfernen, auch für docs“, auf die Frage, ob das Release-Gate aus `DFXswiss/packages` und auch aus `DFXswiss/docs` entfernt wird):
+  Ein Kern-Repository ohne `staging` braucht für seinen Release-Pull-Request `develop` → `main` nur dessen eigene Prüfungen, kein Release-Review, kein Cloudflare-Security-Review und kein Release-Gate (Abschnitt 4).
+  Für `staging` → `main` ändert sich nichts.
 
 <a id="e-60"></a>
 
@@ -2279,7 +2282,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ein Pull Request, der die Merge-Regeln selbst ändert (Workflows, `.github/pr-guard.json`, `.github/a38.json`,
   `.agent/ci.json`, den Guard, den Treiber),
   wird nie automatisch gemerged.
-  Die Arbeitsweise `auto_merge` ist nie von selbst an; seit dem Entscheid des Owners vom 2026-12-14 merged der Hub aber jeden fertigen Pull Request in `develop` auch ohne sie (Nachtrag unten).
+  Die Arbeitsweise `auto_merge` ist nie von selbst an; seit dem Entscheid des Owners vom 2026-12-14 merged der Hub aber jeden fertigen Pull Request in `develop` auch ohne sie, seit dem 2026-12-15 nur in einer Klasse ohne Wirkung in Produktion (Nachträge unten).
 - **Einstellung:** pro Task als Arbeitsweise `auto_merge` ([E-32](#e-32)), gilt für jeden Pull Request des Tasks; pro
   Pull Request „an“, „aus“ oder „wie der Task“, die Einstellung des Pull Requests geht vor.
   Einschalten kann nur eine
@@ -2289,6 +2292,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   „Wie der Task“ ist damit der Normalfall und heisst: der Hub merged, sobald der Pull Request fertig ist.
   „Aus“ bei einem Pull Request ist der ausdrückliche Verzicht einer Person, und der Schalter der Arbeitsgruppe ist der Notstopp.
   Releases, Pull Requests aus Forks und Änderungen geschützter Pfade bleiben bei einer Person.
+- **Nachtrag (Regel des Owners vom 2026-12-15):** „Auto-Merge ist nur für Tests, Funktionen hinter einem deaktivierten PRD-Schalter oder Bugfixes.“
+  Der Hub merged nur einen Pull Request, dessen Stand in einer Klasse ohne Wirkung in Produktion liegt; jeden anderen merged eine Person ([ADR-1276](adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md)).
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
   und mergen nur noch releases nach main manuell.“
@@ -2421,7 +2426,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   zentrale Zertifikat, die Weiterleitung von Geräteanfragen und Operationen mit Zugangsdaten an einen zentralen
   Ausführungsdienst und das Flag im Soll-Zustand; solange kein zentraler Ausführungsdienst läuft, ändert sich nichts.
   **Geändert durch [E-83](#e-83)** (2026-12-14): Den Zustand der Pull Requests der Core-Repositories liest der Hub selbst mit dem Schlüssel einer nur lesenden GitHub App und hält ihn im Klartext ([ADR-1137](adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
-  **Geschärft durch [E-88](#e-88)** (2026-12-15): Jedes Lesen und Schreiben bei GitHub für die Koordination macht der Hub selbst; ob er dafür einen eigenen Schreibzugang hält, ist offen ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md), D-1).
+  **Geschärft durch [E-88](#e-88)** (2026-12-15): Jedes Lesen und Schreiben bei GitHub für die Koordination macht der Hub selbst; ob er zum Schreiben eine zweite App hält, die nur er hat, ist der offene Entscheid D-1 des Auftraggebers ([ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md)), und bis dahin gilt diese Regel ohne weitere Ausnahme.
 
 <a id="e-63"></a>
 
@@ -2607,6 +2612,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
       Rohmesswerte ohne Rollup (eine Arbeits-VM, die nicht lief, ein verspäteter Wert, ein Fenster ohne Rollup) kommen weiter ins Archiv und bleiben 90 Tage (Klasse `sample-unrolled-expired` von `agent-hub storage-cleanup`).
   - **Bleibt unter E-66:** Anhänge, Rollups, der letzte Checkpoint jeder Session, die Metadaten entfernter Objekte, `hub.row_history`, die Ereignisse und das Audit.
     Keine Audit-Zeile wird geändert oder entfernt; `audit verify` ist nicht berührt.
+    Für das Audit ist die Ergänzung „Löschen mit neuem Ankerpunkt“ vom 2026-12-15 (unten) seither seine einzige Ausnahme davon; was weitere Ergänzungen vom 2026-12-15 entfernen, nennen sie selbst.
     Seit dem zweiten Entscheid vom 2026-12-15 (unten) bleibt der letzte Checkpoint einer Session über 32 MiB, versiegelt vor dem 2026-12-11, nur noch, solange an seinem Task eine Session arbeitet; sonst darf ihn der Betrieb von Hand entfernen (Klassen `checkpoint-oversized`, `checkpoint-oversized-idle`).
   - **Umsetzung:** Die Migration `20261214164822_narrow_archives` ändert nur, was künftig ins Archiv kommt, und löscht keine gespeicherte Zeile.
     Die bis dahin gespeicherten Zeilen der sechs Archive hat in der Produktion `20261215011719_empty_six_archives` am 2026-12-15 um 03:40 UTC gelöscht (DFXswiss/agent#1256, gemergt und ausgeliefert, Ergänzung vom 2026-12-15 unten); später archivierte Zeilen entfernt das Werkzeug `agent-hub storage-cleanup` von Hand (DFXswiss/agent#1127).
@@ -2624,7 +2630,19 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Die Migration `20261215011719_empty_six_archives` leert jedes der sechs Archive, das Zeilen hält, mit `TRUNCATE`: `context_chunk_removed` (50 GB), `metric_sample_removed` (2,1 GB), `request_nonce_removed` (1,5 GB), `outbox_receipt_removed` (1,1 GB); `attachment_chunk_removed` und `metric_rollup_removed` sind leer und bleiben unberührt.
     Auf DEV und STG leert sie ein Archiv, das seit der Wiederherstellung Zeilen gesammelt hat, ebenso; ein leeres berührt sie nicht.
   - **Bleibt:** die Metadaten entfernter Objekte (`context_object_removed`, `attachment_object_removed`), die Kopier-Trigger der Live-Tabellen, jede Live-Tabelle, `hub.row_history`, die Ereignisse und das Audit; die Audit-Kette wird nicht berührt und bleibt prüfbar (`agent-hub audit verify`).
+    Für das Audit ist die Ergänzung „Löschen mit neuem Ankerpunkt“ (unten) seine einzige Ausnahme davon; was weitere Ergänzungen vom 2026-12-15 entfernen, nennen sie selbst.
   - **Zurück** nur aus einer Kopie von vor der Migration, etwa dem Wiederherstellungspunkt des Releases ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-15; [Runbook hub-storage](runbooks/hub-storage.md) §8).
+- **Ergänzt am 2026-12-15 – Löschen mit neuem Ankerpunkt:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15): „Audit: Die Zeilen read.device.pull sowie read.session.get_operation und read.session.get_subagent_result aus der Zeit vor den Fixes #1128 und #1019 werden gelöscht,
+    und der Hub setzt danach einen signierten Ankerpunkt (neuer Checkpoint mit hub key), ab dem der Befehl audit verify die Kette wieder lückenlos prüft; davor gilt die Kette ausdrücklich als nur bis zum Anker beweisbar.“
+  - **Was:** eine Löschung von Audit-Zeilen, vom Auftraggeber entschieden, einmal und nur auf dem Hub der Produktion, von Hand mit `agent-hub audit prune-reads --apply`; erwartet sind etwa 3 GB von `hub.audit`.
+    DEV und STG führen sie nicht aus: Dort kamen die Fixes früher mit `develop` an (#1019 am 2026-12-12T14:31:47Z, #1128 am 2026-12-14T12:54:26Z), sodass dieselben Zeiten auch Zeilen des behobenen Codes nähmen, was der Entscheid nicht deckt.
+    `--apply` verweigert jeden Hub ausserhalb der Produktion (Umgebung nach der öffentlichen URL, ADR-758) und entfernt dort nichts.
+    Es gehen nur Zeilen von `read.session.get_operation` und `read.session.get_subagent_result` vor 2026-12-14T07:04:42Z und von `read.device.pull` vor 2026-12-14T23:32:57Z (die Zeiten, zu denen #1019 und #1128 mit den Releases #1047 und #1152 auf `main` kamen); die Datenbank lässt keine andere Zeile gehen und keine mehr, sobald der Anker steht (Migration `20261215135608_audit_anchor`).
+  - **Der Anker:** eine mit dem Hub-Schlüssel signierte Zeile in `hub.audit_anchor`; ab ihm prüft `agent-hub audit verify` die Kette lückenlos, davor nur so, wie der Anker sie versiegelt hat (`proof` `from_anchor`).
+  - **Bleibt:** jede andere Audit-Zeile, auch Zeilen dieser drei Aktionen nach ihrem Stichtag.
+    Diese Ergänzung entfernt nur Audit-Zeilen; was mit anderen Tabellen geschieht, regeln die übrigen Ergänzungen von E-66.
+  - **Begründung und Ablauf:** [ADR-063](adr/063-audit-completeness-and-volume.md) §6; Schritt des Betriebs: [Runbook hub-storage](runbooks/hub-storage.md) §9.
 - **Ergänzt am 2026-12-15 (zweiter Entscheid) – die Altlasten der Checkpoints und Protokolle werden gelöscht:**
   - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15, in seiner Session): „mach es selbst“, auf die Vorlage, die vor den Grenzen gespeicherten Altlasten zu löschen, soweit Signaturen, Audit-Kette und Wiederherstellbarkeit gewahrt bleiben.
   - **Was:** Klassen von `agent-hub storage-cleanup`, die der Betrieb von Hand und nur namentlich anwendet.
@@ -2634,6 +2652,20 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Die zwei weiteren Entscheide vom 2026-12-15** setzen eigene Pull Requests um ([ADR-111](adr/111-bounded-hub-storage.md), zweiter Nachtrag 2026-12-15).
     Die vor dem 2026-12-14T00:00Z gespeicherten Inhalte der Ereignisse `session.tool`, `operation.result`, `workvm.run` und `session.file` über der Grenze ihrer Art werden gelöscht („Alles vor dem 14.12.“, #1303).
     Die Audit-Zeilen `read.device.pull`, `read.session.get_operation` und `read.session.get_subagent_result` der behobenen Fehler (#1128, #1019) werden mit einem neuen signierten Ankerpunkt gelöscht („Löschen mit neuem Ankerpunkt“, #1302).
+- **Ergänzt am 2026-12-15 – gespeicherte Ereignis-Inhalte von vor dem 14.12. werden gelöscht, mit Platzhalter:**
+  - **Wortlaut** (Entscheid des Auftraggebers vom 2026-12-15): „Event-Inhalte: Alle Events der Arten session.tool, operation.result, workvm.run und session.file, die vor dem 14.12.2026 00:00 UTC gespeichert wurden und grösser sind als die heutige Kürzungsgrenze ihrer Art, werden gelöscht – bei allen Tasks, auch laufenden (Owner: 'Alles vor dem 14.12.').
+    Umsetzung als Aufräum-Klasse des Hubs (storage-cleanup, mit Probelauf/dry run), keine Ad-hoc-SQL; die Lücke im Task-Verlauf soll im Web als 'Eintrag entfernt (Aufräumen 2026-12)' erkennbar sein statt still zu fehlen, soweit das ohne Signaturbruch der verbleibenden Events geht.“
+  - **Was:** eine Löschung gespeicherter Ereignisse, vom Auftraggeber entschieden, von Hand: die Aufräum-Klasse `event-contents-2026-12` von `agent-hub storage-cleanup` (Probelauf ohne `--apply`) entfernt jedes Ereignis der vier Arten,
+    das der Hub vor dem 2026-12-14 00:00 UTC gespeichert hat und dessen versiegelter Inhalt grösser als 8192 Byte ist, über die Datenbankfunktion `hub.prune_event_contents` (Migration `20261215135002_event_contents_cleanup`).
+    Der Hub öffnet kein Ereignis; die Klasse liest „die heutige Kürzungsgrenze ihrer Art“ deshalb als eine gespeicherte Grösse: 8192 Byte versiegelter Inhalt für alle vier Arten (Variante A).
+    Der Auftraggeber hat Variante A am 2026-12-15 („Keep 8192 bytes (A)“) und erneut am 2026-12-16 („Die Grössengrenze bleibt A (8192 Byte)“) bestätigt.
+    Das ist eine Lesart, keine Grenze des Codes: Der Runner kürzt heute bei `session.tool` drei Felder auf je 8192 Zeichen (bis etwa 148 KB versiegelt) und kürzte bei `workvm.run` bis 2026-12-12 die Ausgabe auf 8192 Zeichen; Ereignisse dieser Arten innerhalb dieser Zeichengrenzen, aber über 8192 Byte, werden ebenfalls entfernt.
+    Für `operation.result` und `session.file` kennt der heutige Schreiber keine Grenze.
+    Erwarteter Gewinn in der Produktion laut Messung des Auftraggebers etwa 8,5 GB (Hochrechnung); der Probelauf nennt die Zeilen und versiegelten Bytes je Art.
+  - **Bleibt:** jedes andere Ereignis als signiertes Original; die Signaturen der verbleibenden Ereignisse bleiben gültig, denn ein Ereignis signiert nur seinen eigenen Kopf und Inhalt.
+    Die Wiederherstellung prüft weiter jede Signatur und jede Lücke (`event_pruned`), die Audit-Kette ist nicht berührt.
+  - **Platzhalter:** Für jedes entfernte Ereignis bleibt eine Zeile in `hub.event_removed` (Stelle, Art, Zeit, Session, Autor, Grund `cleanup-2026-12`; kein Inhalt, keine Signatur); der Chat zeigt an seiner Stelle „Eintrag entfernt (Aufräumen 2026-12)“ ([ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-15 zu den Ereignis-Inhalten; [Runbook hub-storage](runbooks/hub-storage.md) §3).
+  - **Zurück** nur aus einer Kopie von vor dem Lauf.
 
 <a id="e-67"></a>
 
@@ -3951,9 +3983,38 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Das Lesen scheiterte, das Gerät verschluckte den Fehler, und der Hub zeigte „unread“ ohne Fehler und ohne Kontingent; die Kette im Code und was davon belegt ist, steht in ADR-1316, Kontext.
   Schärft [E-76](#e-76) (ein Gerät entscheidet nichts) und [E-78](#e-78) (reine VM-Hoster): für die Koordination führt das Gerät auch nichts aus; die Aufteilung „der Hub entscheidet, das Gerät führt aus“ von [ADR-820](adr/820-a-device-decides-nothing.md) gilt nur noch für die Ausführung.
   Ändert [ADR-538](adr/538-a-runner-is-only-hardware.md) §1 und §6 und [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) (das überwachende Gerät führt den Merge aus).
-  Ein Schreibzugang des Hubs zu GitHub wäre eine weitere Ausnahme zu [E-62](#e-62) und KM-36 neben der nur lesenden App von [E-83](#e-83); er ist offen (ADR-1316, offene Entscheidung D-1).
-- **Umsetzung:** offen – [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (Regel, Grenze, offene Entscheidungen D-1 bis D-6); Bestandsaufnahme und Arbeitspakete P1 bis P12 in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält den Stand fest.
+  Ob der Hub zum Schreiben bei GitHub eine zweite App nur für sich erhält, als weitere Ausnahme zu [E-62](#e-62) und KM-36 neben der nur lesenden App von [E-83](#e-83), ist offen (ADR-1316, Entscheid D-1): Die Anweisung vom 2026-12-15 nahm alles aus, was Geheimnisse berührt, und darüber entscheidet nur der Auftraggeber.
+- **Umsetzung:** offen – [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) (Regel, Grenze, Entscheide D-2 bis D-7 des Orchestrators vom 2026-12-15 im Auftrag des Auftraggebers, D-1 offen); Bestandsaufnahme und Arbeitspakete P1 bis P12 in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält den Stand fest.
   Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen) (Zeile „E-78, E-88 Koordination auf den Runner-Geräten“).
+
+<a id="e-89"></a>
+
+### E-89 – Ein Gerät, dessen Runner unter der erwarteten Mindestversion läuft, bekommt vom Hub keine Aufträge
+
+- **Datum:** 2026-12-15
+- **Regel:**
+  1. **Eine Runner-Version je Release.**
+     Jedes Release hat eine Runner-Version, eine ganze Zahl; der Hub eines Releases erwartet die Version seines eigenen Releases als Mindestversion.
+     Die Zahl steht einmal im Repository (`agent_runner.sync.ws.RUNNER_VERSION`, gleich `agent_hub.device.runner_version.MINIMUM`), nie in einer Einstellung eines Geräts oder einer Umgebung und nie hinter einem Schalter.
+     Ein Release erhöht sie, wenn sein Hub den Runner dieses Releases braucht.
+  2. **Der Runner meldet, der Hub entscheidet** ([E-76](#e-76)).
+     Der Runner nennt seine Version bei jeder Verbindung seines Live-Kanals; ein Runner, der keine nennt, ist älter als diese Regel und liegt unter jeder Mindestversion.
+  3. **Keine Aufträge unter der Mindestversion.**
+     Ein solches Gerät bekommt keine neue Session, keine Folge-Session, keinen Umzug, keinen Subagenten, keine neue Geräte-Anfrage und als zentraler Ausführer keine Operation.
+     Auch ein neuer Prompt, eine neue Anweisung an einen Subagenten und die Läufe und Weckrufe eines Monitors sind Aufträge: Für sie gilt das Gerät wie ein Gerät, das offline ist.
+     Als zentraler Ausführer übernimmt es keine Funktion.
+     Die ruhende Session macht als Nachfolgerin auf einem Gerät mit der Mindestversion weiter, aus dem neuesten Checkpoint, wie nach einem Geräteausfall; ein Subagent dort endet wie einer auf einem ausgefallenen Gerät.
+     Was dort läuft, wird nicht beendet.
+     Arbeit ohne anderes Gerät wartet sichtbar mit `device_outdated` und wird nie auf das alte Gerät gelegt.
+  4. **Sichtbar.**
+     Die Gerätelisten zeigen `below_minimum_version` mit der laufenden und der erwarteten Version.
+  5. **Runner zuerst.**
+     Ein Release, das die Runner-Version erhöht, bringt zuerst seine Runner und danach seinen Hub aus; ein älterer Hub ignoriert die gemeldete Version.
+     Die Regel gilt für jedes Gerät, auch für eines, das einer Organisation gehört: Es aktualisiert sich selbst aus dem veröffentlichten Paket, oder sein Eigentümer installiert es, und bis dahin bekommt es keine neuen Aufträge.
+- **Wortlaut:** „wenn eine Maschine nicht die erwartete Mindestversion lokal am Laufen hat, dann darf der Hub dieser Maschine keine Aufträge geben.“
+- **Bezug:** Anlass: Am 2026-12-15 lief ein Hub-Release den Runnern voraus, und jeder Kommentar und jede Work-VM der Sessions auf Geräten mit älterem Runner scheiterte.
+  Ergänzt [E-76](#e-76) (das Gerät entscheidet nichts) und [E-78](#e-78) (gleiche, austauschbare Geräte).
+- **Umsetzung:** gebaut – [ADR-1299](adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md), ohne Feature-Schalter.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -4247,9 +4308,18 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-78](#e-78), [E-88](#e-88) Koordination auf den Runner-Geräten
   - Gebauter Stand heute (`develop` 6bb135b): Die Runner-Geräte koordinieren noch selbst.
     Sie überwachen die Pull Requests und lesen die Fakten des Auto-Merge (`github/watch.py`, `github/automerge.py`), mergen, markieren bereit und starten das CI-Gate, prüfen den Text der Pull Requests, halten die Branches aktuell und prüfen verschobene Ziele (`github/keeper.py`, `github/moved_target.py`).
-    Sie führen das Approval-Gate aus, lesen die Repository-Übersicht und den Zustand eines Pull Requests auf Anfrage (`github.pull_status`), melden Ergebnisse und Pflichten gemergter Pull Requests, koordinieren im CI-Controller, liefern Notizen an Sessions aus und betreiben die Treiber der Arbeitsweisen und die Telegram-Brücke.
+    Sie führen das Approval-Gate aus, melden Ergebnisse und Pflichten gemergter Pull Requests, koordinieren im CI-Controller, liefern Notizen an Sessions aus und betreiben die Treiber der Arbeitsweisen und die Telegram-Brücke.
     Die vollständige Liste mit Klassen steht in [runner-coordination-inventory.md](runner-coordination-inventory.md); die Prüfung `tests/platform/test_runner_coordination.py` hält sie fest
-  - Schließt: die Arbeitspakete P1 bis P12 von [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) Abschnitt 8; P6 und P11a nach dem Entscheid D-1, P10 nach D-1 und D-3, P9 nach D-4 und D-5, P11b nach D-6
+  - Schließt: die Arbeitspakete P1 bis P12 von [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) Abschnitt 8; P1 ist mit Pull Request #1317 erledigt, P2 mit Pull Request #1318.
+    Die Entscheide D-2 bis D-7 hat der Orchestrator am 2026-12-15 (22:15 MEZ, jeweils die empfohlene Option) getroffen, im Auftrag des Auftraggebers vom 2026-12-15 (alle offenen Pull Requests fertigstellen, allein entscheiden); der Auftraggeber kann jeden davon rückgängig machen, ADR-1316 Abschnitt 9.
+    D-1 ist offen und wartet auf den Entscheid des Auftraggebers, denn jener Auftrag nahm alles aus, was Geheimnisse berührt; bis dahin warten P6, P10 und P11a, und für sie entsteht kein Code, keine App und kein Schlüssel.
+    Empfehlung zu D-1: Eine zweite GitHub App, die nur der Hub hält, mit genau den nötigen Schreibrechten (Inhalte und Pull Requests für Merge und Bereit-Markieren, Actions für den Start des Gates, Checks und Commit-Status); ihr Schlüssel läge wie der der lesenden App in der Dienstumgebung des Hubs, Anlegen und Installieren wäre ein Schritt des Betreibers.
+    D-2: Die Koordination des Hubs umfasst jedes Repository, in dem die Apps des Hubs installiert sind; der Hub hält Repository und Nummer jedes verknüpften Pull Requests im Klartext, wie ADR-1137 für die Core-Repositories.
+    D-3: Alles am zentralen Ausführer von ADR-538, was Koordination ist (Approval-Gate, Messen von Kontingenten und Abos, Audits von Webhooks und Apps), wandert in den Prozess des Hubs; die Verwahrung der Zugangsdaten für Sessions (Modell-Relay, Logins) bleibt bei ADR-538 P4 bis P6.
+    D-4: Der Hub erkennt und weist nur an; jeden Commit macht die Session selbst mit ihren eigenen Operationen, und der Branch-Keeper schreibt keinen Commit.
+    D-5: Für die Textprüfung des verschobenen Ziels wendet der Gast eine Regel an, die der Hub schickt (ADR-820 D-820-5); ihr GitHub-Teil kommt aus dem Zustand des Hubs.
+    D-6: Der Hub reiht die CI-Jobs ein und stellt je Job ein kurzlebiges Lese-Token für ein Repository aus, das nur die CI-VM des Jobs erhält; ein Image-Build pusht ebenso mit einem Registry-Token je Job.
+    D-7 (neu): Die Bedingung `criteria` des Auto-Merge (Merge-Kriterien der Workgroup, getrennte Pflichten, geschützte Branches und dass der Mergende weder Autor noch Committer noch Reviewer ist) prüft nur die Prüfung vor dem Merge unter der Merge-Sperre unmittelbar vor dem Merge-Aufruf; ein Verstoß ist eine laute Ablehnung, die die Regel nennt, und alle übrigen Fakten bildet der Hub selbst.
 - Regel / Stelle: [E-81](#e-81) Weitere Agentenprogramme
   - Gebauter Stand heute: Nur Claude Code läuft; Codex und `agy` sind hinter dem Schalter `multi_agent` gebaut (Pull Request #1027), und das zentrale Modell-Relay von ADR-538 §3 ist mit #1030 auf `develop` (nach #1028 und #1029).
     Offen sind die Bereitstellung (der Host des zentralen Ausführers, D-538-2), das Abnahme-Gate (`images/atk-gate.json`: beide Programme `passed` false) und der Abo-Zugang von Google (Entscheid des Owners).
@@ -4291,7 +4361,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Die Prüfung `web/e2e/volume/page-budget.ts` liest die Zeit des Hubs aus `Server-Timing` (bis zum Beginn der Antwort) und skaliert ihre 50 ms mit der gemessenen Verlangsamung; die Liste mit Routen steht in ADR-1191 Abschnitt 9.
     Diese Zeile führt Stellen, offen als Stellen, bis ihre Reparatur gemergt ist oder der Auftraggeber entscheidet.
     Welche Aufrufe offen sind und was ein Pull Request zeigen muss, der einen Aufruf berührt, steht in ADR-1191 Abschnitt 6.
-    Es gibt keine Messung der Dauer jeder Anfrage und jeder Anweisung, keinen Alarm für eine einzelne Anfrage über der Grenze, keine Ansicht für den Betreiber, keinen Test in CI, der fehlschlägt, wenn eine einzelne Anfrage oder Anweisung bei einem Volumen wie in Produktion länger als 100 ms braucht, und kein Verzeichnis der Verstösse (Anforderungen von ADR-1191 Abschnitt 7)
+    Es gibt keinen Test in CI, der fehlschlägt, wenn eine einzelne Anfrage oder Anweisung bei einem Volumen wie in Produktion länger als 100 ms braucht, und kein Verzeichnis der Verstösse (Anforderungen von ADR-1191 Abschnitt 7).
+    Die Dauer jeder Anfrage und jeder Anweisung misst der Hub seit Pull Request #1199; Alarm und Ansicht für den Betreiber sind die Alarmregeln `agent-hub-request-over-budget`, `agent-hub-open-call-over-budget` und `agent-hub-statement-over-budget` und das Dashboard `agent-platform-hub` ([08-monitoring.md Abschnitt 3.1](spec/08-monitoring.md#31-durations-of-hub-requests-and-statements)).
+    Die offenen Aufrufe von ADR-1191 Abschnitt 5 alarmieren getrennt in `agent-hub-open-call-over-budget`: offen heisst nicht ausgenommen.
   - Schließt: je ein Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6 oder ein Entscheid des Auftraggebers
 - Regel / Stelle: [E-87](#e-87) Die Routen des Routings der Prompts nach Pull Request #1190: der Gerätezustand eines grossen Batches und die kalten Anfragen
   - Gebauter Stand heute: Pull Request #1190 macht die Lesungen von hub.audit ohne passenden Index im Routing (`MAIN_SESSIONS_SQL` in `agent_hub.sessions.prompts`) und in den Prüfungen um es herum zu Index-Abfragen; den Rest repariert er nicht.
@@ -4317,10 +4389,49 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     `GET /v1/sessions/{session}` einer Main-Session des Batches: warm 12 ms, p95 18 ms, schlechteste 21 ms (13 ms, 18 ms, 21 ms); Audit kalt 46 ms, schlechteste 53 ms (98 ms, 115 ms); ganz kalt 112 ms, schlechteste 144 ms, 4 von 5 über 100 ms (181 ms, 201 ms).
     `GET /v1/me/orchestrator` eines Nutzers, dessen gehosteter Orchestrator 16 Main-Sessions hat: warm 24 ms, p95 28 ms, schlechteste 37 ms (32 ms, 36 ms, 41 ms); Audit kalt 56 ms, schlechteste 60 ms (609 ms, 857 ms); ganz kalt 115 ms, schlechteste 259 ms, 4 von 5 über 100 ms (910 ms, 1,0 s).
     Ursache der kalten Zellen dieser Routen ausser dem Gerätezustand mit 30 Tasks: noch nicht bestimmt, denn keine ihrer kalten Anfragen ist profiliert.
-    Reparatur des Gerätezustands: Der Hub hält das Ergebnis des Routings je Main-Session (zugestellte und wartende Prompts) beim Eingang eines Prompts oder Schritts aktuell und liest es statt aller Prompts und aller Übergänge, auch der beendeten Main-Sessions, deren Schritte sich nicht mehr ändern (ADR-1191 Abschnitt 4).
-    Reparatur der kalten Zellen: zuerst je Route ein Profil der kalten Anfrage, das die Ursache bestimmt; die Reparatur folgt aus ihm.
+    Reparatur des Gerätezustands, Pull Request #1341: Der Hub speichert die Starts des Routings (`hub.prompt_route_start`): eine Main-Session, deren Vorgängerin beendet ist (`stopped`/`failed`) und ihr nichts übergibt, aufgezeichnet, wenn jede Main-Session vom neuesten gültigen Start davor (ohne einen solchen: von der ersten Main-Session des Tasks) bis zu ihrer Vorgängerin beendet ist.
+    Ein Start bleibt einer nur, solange nichts vor ihm hinzukommt: kein Prompt mit einer Empfangszeit vor ihm (ein Follow-up liest seine Zeit vor seinem Commit, und eine Main-Session entsteht auch ausserhalb der Prompt-Sperre des Tasks; `POST /v1/events` nimmt gar keine Sperre des Tasks) und keine Main-Session vor ihm.
+    Darum trägt jeder Start seinen Fingerabdruck (`seq_mark`, die höchste `scope_seq` der Prompts des Tasks, und `sessions_before`), und ein Leser nimmt ihn nur, solange kein Prompt über der Marke vor ihm empfangen wurde und die Zahl der Main-Sessions vor ihm gleich ist; Events eines Scopes committen in der Ordnung ihrer `scope_seq` (Review 1 von #1341).
+    Marke und Prüfung zählen nur die Prompts im Scope der Workgroup des Tasks, denn `scope_seq` zählt je Scope und das Routing liest nur diese Prompts; ein Prompt-Ereignis eines anderen Scopes, das den Task nennt, höbe die Marke sonst in eine fremde Zählung (Review 2 von #1341).
+    Er schreibt einen Start in der Transaktion, die die nächste Main-Session anlegt oder die Vorgängerin beendet, und überspringt einen Task, dessen Prompt-Sperre ein Follow-up hält; die Migration füllt die Starts nach einer gescheiterten Session nach, der Job `prompts.route_starts` die übrigen der Geschichte.
+    `prompts.routing_of` routet die Main-Sessions des Geräts vom neuesten gültigen Start vor ihnen an, liest die Prompts eines Tasks seit diesem Start aus dem Index `event_task_prompt_route` allein, und die Felder der Einträge der Sessions (Profil, `orchestrator_kept`, `resume_from`, `overflowed_sessions`) liest er für alle Sessions in einer Lesung statt je Session; die Antwort ist dieselbe.
+    Messung am Endstand von #1341 (2026-12-16, lokal; Kopf 517dbfd mit der Bindung an den Scope der Workgroup gegen develop e7946a8) mit demselben Mass, je auf einer Kopie desselben Bestands, vorher und nachher abwechselnd; Median, p95 und schlechteste Anfrage, der Wert vorher in Klammern.
+    Warm 50 Anfragen (beim Zurückziehen, bei `stopped` und bei der Freigabe 15, weil jede Anfrage eine eigene Session oder einen eigenen Prompt braucht); kalt 20 Anfragen je Seite, wo der Wert nahe 100 ms liegt, sonst 5 oder 10.
+    Bestand: eine Task mit den Test-Helfern des Hubs gebaut (14 Main-Sessions zu je 115 Zügen, 12 `stopped`, 2 `failed`, die letzte `idle` mit einem wartenden Prompt) und in SQL 619-mal kopiert.
+    Das sind 4'072'203 Audit-Zeilen, 2'060'960 Übergänge, 1'007'500 Prompt-Ereignisse, 8'680 Sessions in 620 Tasks, dazu ein nicht vakuumierter Rest von 10'000 Übergängen und 10'000 Audit-Zeilen; das Gerät hat 30 Tasks, 420 Main-Sessions, 99'240 Übergänge und 48'750 Prompts.
+    Für die schreibenden Routen kommen 150 Tasks anderer Geräte hinzu, deren neueste Main-Session beendet ist (ein Follow-up legt dort eine Main-Session an), und ein gehosteter Orchestrator des Schreibers mit den 14 Main-Sessions einer kopierten Task.
+    `GET /v1/device/state` dieses Geräts: warm 54 ms, p95 68 ms, schlechteste 75 ms, 0 von 50 über 100 ms (296 ms, 349 ms, 422 ms, 50 von 50); Audit kalt 123 ms, p95 138 ms, schlechteste 144 ms, 19 von 20 (433 ms, 454 ms, 480 ms, 20 von 20); ganz kalt 218 ms, p95 267 ms, schlechteste 289 ms, 20 von 20 (4,7 s, 6,5 s, 6,7 s).
+    `GET /v1/tasks/{task}/queue`: warm 19 ms, p95 24 ms (20 ms, 24 ms); Audit kalt 41 ms, schlechteste 58 ms (45 ms, 49 ms); ganz kalt 78 ms, p95 110 ms, schlechteste 113 ms, 2 von 20 (213 ms, 337 ms, 344 ms, 19 von 20).
+    `GET /v1/sessions/{session}` einer Main-Session des Geräts: warm 9 ms, p95 16 ms (9 ms, 21 ms); Audit kalt 41 ms, schlechteste 57 ms (37 ms, 46 ms); ganz kalt 102 ms, p95 117 ms, schlechteste 117 ms, 11 von 20 (95 ms, 115 ms, 119 ms, 8 von 20).
+    `GET /v1/me/orchestrator`: warm 11 ms, p95 13 ms (14 ms, 16 ms); Audit kalt 40 ms, schlechteste 43 ms (44 ms, 60 ms); ganz kalt 83 ms, p95 121 ms, schlechteste 133 ms, 4 von 20 (167 ms, 241 ms, 241 ms, 20 von 20).
+    `POST /v1/tasks/{task}/prompts` an eine lebende Main-Session: warm 53 ms, p95 66 ms, schlechteste 77 ms (59 ms, 76 ms, 80 ms); Audit kalt 89 ms, p95 111 ms, schlechteste 115 ms, 5 von 20 (97 ms, 120 ms, 120 ms, 8 von 20); ganz kalt 277 ms, p95 394 ms, 10 von 10 (457 ms, 495 ms, 10 von 10).
+    Dieselbe Route, die eine Main-Session anlegt: warm 70 ms, p95 83 ms, schlechteste 148 ms, 1 von 50 (70 ms, 85 ms, 88 ms, 0 von 50); Audit kalt 109 ms, p95 119 ms, schlechteste 121 ms, 15 von 20 (107 ms, 126 ms, 132 ms, 15 von 20); ganz kalt 380 ms, p95 424 ms, 10 von 10 (505 ms, 561 ms, 10 von 10).
+    `POST /v1/tasks`: warm 46 ms, p95 62 ms, schlechteste 113 ms, 1 von 50 (45 ms, 58 ms, 86 ms, 0 von 50); Audit kalt 94 ms, p95 124 ms, schlechteste 134 ms, 8 von 20 (98 ms, 128 ms, 133 ms, 8 von 20); ganz kalt 147 ms, p95 190 ms, schlechteste 196 ms, 19 von 20 (138 ms, 184 ms, 204 ms, 20 von 20).
+    `POST /v1/tasks/{task}/prompts/{event}/withdraw` eines wartenden Prompts des Geräts: warm 22 ms, p95 25 ms (30 ms, 36 ms); Audit kalt 39 ms, schlechteste 54 ms (47 ms, 53 ms); ganz kalt 98 ms, p95 110 ms, schlechteste 120 ms, 7 von 20 (201 ms, 244 ms, 312 ms, 19 von 20).
+    `POST /v1/device/outbox` mit einem Übergang `idle`: warm 22 ms, p95 32 ms, schlechteste 42 ms (23 ms, 34 ms, 39 ms); Audit kalt 66 ms, schlechteste 76 ms (80 ms, 99 ms); ganz kalt 99 ms, p95 145 ms, schlechteste 157 ms, 9 von 20 (227 ms, 308 ms, 332 ms, 19 von 20).
+    `POST /v1/device/outbox` mit der Antwort auf eine Freigabe (`session_release`): warm 25 ms, p95 34 ms (33 ms, 36 ms); Audit kalt 62 ms, schlechteste 72 ms (57 ms, 78 ms); ganz kalt 96 ms, p95 129 ms, schlechteste 140 ms, 7 von 20 (172 ms, 312 ms, 316 ms, 19 von 20).
+    `POST /v1/device/outbox` mit einem Übergang `stopped`, der eine Main-Session beendet: warm 51 ms, p95 65 ms, schlechteste 70 ms (64 ms, 70 ms, 71 ms); Audit kalt 67 ms, p95 98 ms, schlechteste 114 ms, 1 von 20 (79 ms, 107 ms, 111 ms, 4 von 20); ganz kalt 191 ms, p95 241 ms, 5 von 5 (313 ms, 346 ms, 5 von 5).
+    Keine Zelle wurde langsamer, als das Rauschen erklärt: das 95-%-Intervall (Bootstrap) des Unterschieds der Mediane schliesst in jeder Zelle null ein oder liegt darunter, am höchsten `POST /v1/tasks` ganz kalt mit +9,6 ms (−12,3 bis +34,5 ms) und `GET /v1/sessions/{session}` ganz kalt mit +6,9 ms (−7,4 bis +14,7 ms).
+    Offen über 100 ms bleiben nach #1341: der Gerätezustand Audit kalt und ganz kalt; ganz kalt die Warteschlange (2 von 20), die Session (11 von 20), der Orchestrator (4 von 20), das Zurückziehen (7 von 20), `idle` (9 von 20), die Freigabe (7 von 20) und `stopped` (5 von 5).
+    Ebenso das Follow-up Audit kalt und ganz kalt, mit und ohne neue Main-Session, und mit ihr warm in einer von 50 Anfragen; `POST /v1/tasks` warm in einer von 50, Audit kalt und ganz kalt; `stopped` Audit kalt in einer von 20.
+    Ganz kalt liest eine Anfrage des Gerätezustands die Seiten von rund 85 Anweisungen über viele Tabellen und Indexe und die Einträge des Katalogs für eine frische Verbindung von der Platte.
+    Audit kalt bleiben die Lesungen von hub.audit (die Refusals der Main-Sessions und die Prüfungen der übrigen Abschnitte) aus kalten Indexseiten; die Ursache der übrigen kalten Zellen ist nicht bestimmt, denn keine ihrer Anfragen ist profiliert.
+    Reparatur der übrigen kalten Zellen: je Route ein Profil der kalten Anfrage, das die Ursache bestimmt; die Reparatur folgt aus ihm.
     Das sind offene Verstösse gegen E-87, keine Ausnahme; sie stehen nicht in ADR-1191 Abschnitt 5 oder 9 (ADR-1191 Abschnitte 5 und 6)
   - Schließt: je ein eigener Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
+- Regel / Stelle: [E-87](#e-87) Vom Pull Request zu seiner Aufgabe: `GET /v1/me/pr-involvement` und `agent-platform pr responsible` (Auftrag des Owners vom 2026-12-16)
+  - Gebauter Stand heute: Pull Request #1370 liest die Rechte aller genannten Workgroups in einer Anweisung (`agent_hub.orgs.rights.readable_wgs`; `rights.can` nur für eine bekannte Workgroup ohne eigenen Zugang, die Freigabe an den Support) und alle genannten Stellen in einer Lesung (`agent_hub.contexts.involvement.read_places`).
+    Das sind je eine Anweisung für die Links, die Beteiligungszeilen, die Tasks und ihre Sessions und die Fakten der Links einmal für alle statt je Workgroup, Stelle und Task; die Antworten bleiben dieselben, ein Test vergleicht sie auf erzeugten Daten mit dem Code davor.
+    Das Werkzeug las die Profilereignisse einer Organisation zweimal (`GET /v1/scopes/{org}/events`, je ein Zwischenspeicher der Namen in `agent_platform.involvement.read` und `agent_platform.prwho.pr_responsible`); jetzt einmal.
+    Gemessen lokal (2026-12-16) nach ADR-1191 Abschnitt 2 vom Senden der Anfrage bis zum letzten Byte, am echten Hub über HTTP: der Kopf von #1370 gegen develop 907b1e0, je auf einer Kopie desselben Bestands, vorher und nachher abwechselnd; Median, p95 und schlechteste Anfrage, der Wert vorher in Klammern.
+    Bestand: eine Organisation mit 8 Workgroups und 48 Tasks, 401 Pull Requests mit 401 Links und 806 Beteiligungszeilen, 4'000'000 Audit-Zeilen; jede Anfrage nennt 10 Stellen, warm jede Anfrage einen anderen Pull Request.
+    `GET /v1/me/pr-involvement`: warm 12,7 ms, p95 16,1 ms, schlechteste 16,7 ms, 0 von 50 über 100 ms (14,9 ms, 19,7 ms, 20,6 ms); Audit kalt 37,6 ms, p95 45,3 ms, 0 von 20 (42,7 ms, 54,4 ms); ganz kalt 43,1 ms, p95 51,6 ms, schlechteste 61,0 ms, 0 von 20 (47,3 ms, 65,4 ms, 66,2 ms).
+    Anweisungen je Anfrage 23 bis 32 (49 bis 58); ganz kalt kostet jede rund 1 ms, weil eine frische Verbindung ihren Plan und den Katalog erst lädt.
+    `agent-platform pr responsible` von Anfang bis Ende gegen den lokalen Hub, je 20 Läufe: 6 Anfragen (7), Wanduhr 236 ms, p95 251 ms (246 ms, 269 ms); die Anfragen 36 ms (43 ms), das Werkzeug 202 ms (204 ms), davon der Import von `agent_platform.cli` 102 ms und der Parser aller Befehle 18 ms.
+    Offen über 100 ms bleibt der Befehl als Ganzes, durch das Werkzeug selbst; jede Anfrage des Hubs darin hält 100 ms.
+    Offen für eigene Pull Requests: die festen Kosten jeder signierten Anfrage, ein Zwischenspeicher der Logs und Wraps im Werkzeug und ein Werkzeug, das nur die Module seines Befehls lädt.
+    Die festen Kosten sind die Nonce (einfügen, alte löschen), die Prüfung der Orchestrator-Session beim Schlüssel und `last_used_at`: drei Transaktionen und 13 der 35 Anweisungen, die die Datenbank für eine Anfrage dieser Route protokolliert.
+  - Schließt: der Befehl in 100 ms, mit den drei offenen Pull Requests und Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
 - Regel / Stelle: [E-34](#e-34), [A20](#a-20) CI-Runner
   - Gebauter Stand heute: Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss
   - Schließt: Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions))
@@ -4419,10 +4530,13 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     seit ADR-706 §11 und §12 auch `sendChatAction`, `setMessageReaction` und `setMyCommands`), liest die Texte der verknüpften Chats im Klartext, lädt deren Sprachnachrichten (seit ADR-908 auch Bilder und Dateien) herunter und trägt den Ton (bei einem Bild oder einer Datei deren Bytes) (im Speicher, nur für die Übergabe) zum Gast der VM des Orchestrators, der ihn transkribiert,
     und spiegelt die Antworten des Orchestrators im Klartext dorthin; er beantwortet auch die Geräteanfrage `telegram.link` und schreibt dabei neue Versionen des Datensatzes.
     Benannt in [ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md), Abschnitt „Deviation from E-62 / ADR-538 (open owner decision)“.
-    Bis zum Entscheid des Auftraggebers ist das eine offene Abweichung, keine erteilte Ausnahme.
+    Seit dem Entscheid vom 2026-12-15 (Variante A) ist das eine benannte, offene Abweichung, keine erteilte Ausnahme.
     Varianten: (A) eine benannte, offene Abweichung für die Telegram-Brücke, bis der zentrale Ausführungsdienst sie betreibt, spätestens bis P6 von ADR-538, und ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4) in ADR-538; (B) Abfragen, Senden und Verknüpfen zurückhalten, bis der zentrale Ausführungsdienst besteht, und nur die Teile ohne Token ausliefern
-  - Schließt: Entscheid des Auftraggebers offen (A oder B).
-    [ADR-538](adr/538-a-runner-is-only-hardware.md) ordnet die Brücke, ihr Token und `telegram.link` schon dem zentralen Ausführungsdienst zu (Summary, §1, §4: jede Funktion, die einen Zugang hält oder öffnet, und jede Geräteanfrage dieser Art; seine Listen sind Beispiele); es fehlt nur ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4), den der Entscheid des Auftraggebers ergänzt.
+  - Schließt: Entscheid getroffen am 2026-12-15: Variante A, vom Orchestrator entschieden im Auftrag des Auftraggebers vom 2026-12-15 (alle offenen Pull Requests fertigstellen, allein entscheiden), vom Auftraggeber umkehrbar (Pull Request #1320).
+    Die Brücke ist eine benannte, offene Abweichung, bis der zentrale Ausführungsdienst sie betreibt, spätestens bis P6; ihr Paketschritt steht in ADR-538 (eine Zeile in §2 und ein Eintrag in P4).
+    Das Verschieben des laufenden Bot-Tokens ist davon ausgenommen (ein laufender Zugang).
+    [ADR-1316](adr/1316-hub-work-runs-only-on-the-hub.md) P12 zählt die Brücke zur Koordination; ob ein Teil, der das Token hält, auf den Hub geht, ist dort D-3.
+    [ADR-538](adr/538-a-runner-is-only-hardware.md) ordnet die Brücke, ihr Token und `telegram.link` schon dem zentralen Ausführungsdienst zu (Summary, §1, §4: jede Funktion, die einen Zugang hält oder öffnet, und jede Geräteanfrage dieser Art; seine Listen sind Beispiele); ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4) steht seit dem 2026-12-15 dort (Pull Request #1320).
     P0 gilt auch („nothing new is moved onto a runner device“), und die Abweichung endet spätestens mit P6: der Strip entfernt den Credential-Cache, über den die Brücke den Datensatz liest, und die Scope-Schlüssel `cred` und `platform` von den Runner-Geräten.
     Die Texte der Session, die der Runner dabei liest, deckt ADR-538 §4a mit P7 schon ab: nach P7 liest oder versiegelt der Runner keinen Session-Inhalt mehr, und die Liste in §4a ist eine Bestandsaufnahme, keine Definition (wer sie dann versiegelt, ist D-538-3); dafür braucht es keine Ergänzung
 - Regel / Stelle: [E-66](#e-66) Der Hub löscht nicht – bewusst nicht geänderte Stellen (Stand 2026-12-08; alle übrigen Stellen der Liste vom 2026-12-07 sind umgesetzt, [ADR-111](adr/111-bounded-hub-storage.md) §7)
@@ -4445,6 +4559,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     ihre Zeilen in `row_history` (`sel_kind` `none`) und die Anfrage-Nonces eines solchen Schlüssels (`owner_kind` `none`) – bleiben erhalten, gehen aber in keinen Export: sie gehören zu keiner Organisation, tragen eine Netzadresse oder IDs einer anderen Organisation und bleiben nur in der Datenbank des Hubs;
     ebenso geht `device_presence.inbox_drained` in keinen Export (live als NULL, in den Zeilen von `row_history` ohne den Schlüssel): die Spalte nennt Arbeitsgruppen anderer Organisationen, die ein Plattform-Gerät bedient, wird nur gelesen, solange das Gerät verbunden ist, und jedes Verbinden setzt sie zurück (reine Laufzeitbuchhaltung,
     im Hub selbst samt Verlauf erhalten) (`hub` bleibt den Tabellen vorbehalten, die ausdrücklich hubweit sind: Community-Mitglieder, -Moderatoren und -Beitrittsanfragen sowie Plattform-Einladungen und ihre Zeremonien).
+    Ergänzt am 2026-12-15: Das Entfernen gespeicherter Ereignis-Inhalte von vor dem 2026-12-14 (`session.tool`, `operation.result`, `workvm.run`, `session.file` über 8192 Byte versiegelt;
+    `hub.prune_event_contents`, `agent-hub storage-cleanup --apply --class event-contents-2026-12`, mit Platzhalter in `hub.event_removed`) ist keine offene Abweichung: der Auftraggeber hat es entschieden ([E-66](#e-66), Ergänzung vom 2026-12-15).
     **Speicher:** ohne Löschen wächst die Datenbank (Quellen: ADR-111, `tests/platform/hub/storage/test_measured_sizes.py`); erwartet je Tag (Zeilen = Takt × Anzahl, Bytes = Zeilen × Zeilengrösse aus der Spaltenliste; jede Zahl mit Quelle in ADR-111 §7): `outbox_receipt_removed` etwa 514 000 Zeilen / 98 MB und `metric_sample_removed` etwa 575 000 Zeilen / 242 MB (Messung vom 1. Dezember;
     mit der CPU-Gesundheit von `20261210090918_cpu_health` bis etwa 259 MB), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB, mit der CPU-Gesundheit bis etwa 16 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht),
     die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller,

@@ -198,6 +198,10 @@ class Contracts:
     root: Path
     schemas: dict[str, Schema]
     registry: Registry[Any] = field(repr=False)
+    validators: dict[str, Validator] = field(default_factory=dict, repr=False, compare=False)
+    """The validator of each schema, built once (`validator`): a validator keeps no state between two validations, and
+    building one took twice as long as the check of a task's answer with it (ADR-1191: the client's contract check of
+    the 4000 requests of `test_room`)."""
 
     @classmethod
     def load(cls, root: Path = CONTRACTS) -> Contracts:
@@ -206,7 +210,10 @@ class Contracts:
         return cls(root=root, schemas=schemas, registry=Registry().with_resources(resources))
 
     def validator(self, rel: str) -> Validator:
-        return StrictValidator(self.schemas[rel], registry=self.registry)
+        found = self.validators.get(rel)
+        if found is None:
+            found = self.validators[rel] = StrictValidator(self.schemas[rel], registry=self.registry)
+        return found
 
     def errors(self, rel: str, instance: Any) -> list[ValidationError]:
         return list(self.validator(rel).iter_errors(instance))

@@ -140,6 +140,10 @@ def create_main_session(
         " VALUES (%s, 1, 'requested', %s, %s, %s, NULL)",
         (session_id, reason, now, now),
     )
+    # the new session may be a start of the routing: its predecessor ended and hands it nothing (ADR-1191)
+    from agent_hub.sessions import prompts  # noqa: PLC0415 - the routing creates main sessions with this function
+
+    prompts.record_starts(connection, [task.id], now)
     audit(
         connection,
         actor,

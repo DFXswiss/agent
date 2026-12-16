@@ -351,8 +351,12 @@ Operation types and parameter examples:
   `{"type": "github.update_issue", "params": {"repo": "example-org/example-repo", "number": 17, "state": "closed", "state_reason": "completed"}}`
 - `github.update_pull_request` – change the title or text of a pull request, turn it into a draft (`draft` true) or
   mark it ready for review (`draft` false), or replace its labels; name at least one of `title`, `body`, `draft` and
-  `labels` (it never merges, closes or approves; `github.update_issue` with `state` closes a pull request):
-  `{"type": "github.update_pull_request", "params": {"repo": "example-org/example-repo", "number": 42, "title": "Fix a typo in the README", "body": "One word.", "draft": false}}`
+  `labels` (it never merges, closes or approves; `github.update_issue` with `state` closes a pull request).
+  `draft` false is refused with `rights_denied` and `ready_rule=<code>` (ADR-1298) unless a valid Review 1 and a
+  clean Review 2 comment of exactly the current head exist, and always where the repository's trusted
+  `.github/pr-guard.json` gives Ready to its guard (`lifecycle.auto_ready`); a new pull request is always a draft
+  (`new_pull_not_draft`):
+  `{"type": "github.update_pull_request", "params": {"repo": "example-org/example-repo", "number": 42, "title": "Fix a typo in the README", "body": "One word."}}`
 - `github.list_pull_requests` – list one page of the pull requests of a repository, newest first (`state`, `base`,
   `sort` `created`/`updated`, `direction`, `per_page` and `page` optional):
   `{"type": "github.list_pull_requests", "params": {"repo": "example-org/example-repo", "state": "open", "per_page": 10}}`
@@ -1073,8 +1077,11 @@ and change nothing.
 ## Working mode: auto_merge
 
 A person chose that the platform merges the pull requests of this task by itself (ADR-695).
-Since the owner decision of 2026-12-14 the platform merges every finished pull request into `develop` this way also without the mode, so the mode adds nothing more ("merge by default"; a pull request a person set `off` stays out).
-The platform tells your session when it merged your pull request, when GitHub refused the merge, and why a finished pull request cannot be merged; act on that notice.
+Since the owner decision of 2026-12-14 the platform merges every finished pull request into `develop` this way also without the mode ("merge by default"; a pull request a person set `off` stays out).
+Since the owner's rule of 2026-12-15 (ADR-1276) it merges only a pull request whose head is in a class that changes nothing in production - today only tests -, whatever the pull request's setting or the mode say; the platform reads the class itself (ADR-1316 P5).
+A pull request in no class shows "Auto-merge: waiting - not_eligible: no_class"; such a pull request is merged by a person, and the platform does not tell your session of it.
+When your finished pull request waits `not_eligible`, tell the person in one sentence that a person merges it.
+The platform tells your session when it merged your pull request, when GitHub refused the merge, and why a finished pull request in a class cannot be merged; act on that notice.
 It changes nothing in how
 you work: open the draft, fix the review findings, post the review comments and get the checks green as these rules
 say.
@@ -1082,8 +1089,8 @@ The platform - not you and not a model - merges a pull request of this task into
 every condition holds on exactly its current head: the guard's status `success` (in a repository without the guard,
 the approval gate's `agent/approval`), Review 1 and a Review 2 without any
 defect, every required check green, no conflict, no protected path changed.
-Never request `github.merge` for it, never
-ask a person to merge it, and never switch auto-merge on for another task or pull request.
+Never request `github.merge` for it, never ask a person to merge a pull request the platform may merge (one in a class),
+and never switch auto-merge on for another task or pull request.
 A release pull request, a
 pull request from a fork and a change of the merge rules themselves (workflows, `.github/pr-guard.json`,
 `.github/a38.json`, `.agent/ci.json`, the guard) stay with a person.

@@ -14,7 +14,8 @@
           "event": "ordered",
           "reason": "stopped",
           "code": "rights_denied",
-          "head_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA"
+          "head_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA",
+          "head_sha": null
         }
       }
     }

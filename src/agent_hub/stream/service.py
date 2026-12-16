@@ -41,15 +41,13 @@ from starlette.websockets import WebSocket, WebSocketDisconnect
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.events import watched as watched_kinds
 from agent_hub.events.notify import Appended
-from agent_hub.features import REPO_OVERVIEW
+from agent_hub.http import timing
 from agent_hub.http.context import HubContext
 from agent_hub.http.limits import MAX_STREAMS_PER_USER
-from agent_hub.models.dfx import platform_device
-from agent_hub.repos.store import FEATURE as REPO_READER
-from agent_hub.repos.store import HINT as REPO_HINT
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import browser, presence
 from agent_hub.stream.bus import Bus, BusMessage, Connect, encode
@@ -70,6 +68,9 @@ from agent_hub.stream.sse import (
 from agent_hub.stream.ws import HINT_BUFFER, INTERNAL, POLICY, RESTART, DeviceSocket
 
 LOG = logging.getLogger("agent_hub.stream")
+LEASES_OWNER = "live.leases"
+"""The owner of the statements of the watch leases (`task live.leases`, `agent_hub.http.timing`): their renewal and the
+writes a closed stream starts, which outlive the stream's request."""
 FLUSH_SECONDS = 5.0
 EVENT_FRAMES = frozenset({watched_kinds.EVENT_FRAME, *watched_kinds.FRAMES})
 """Frames announced for events: every process learns of them through `hub_events`, never through `hub_stream`."""
@@ -129,7 +130,7 @@ class StreamService:
         if not await asyncio.to_thread(self.bus.wait_ready):
             LOG.error("live bus: not listening yet; frames of other hub processes arrive once it is")
         LIVE.attach(self)
-        self._renewer = asyncio.create_task(self._renew_loop())
+        self._renewer = asyncio.create_task(self._renew_loop(), context=timing.owned_context("task", LEASES_OWNER))
 
     async def stop(self) -> None:
         """Close every stream and socket, end the renewals, delete the leases, detach and stop the bus."""
@@ -322,7 +323,8 @@ class StreamService:
             self._spawn(self._sync(ended))
 
     def _spawn(self, work: Any) -> None:
-        task = asyncio.get_running_loop().create_task(work)
+        # the lease work outlives the stream or request that started it: its statements count under `task live.leases`
+        task = asyncio.get_running_loop().create_task(work, context=timing.owned_context("task", LEASES_OWNER))
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
 
@@ -425,11 +427,17 @@ class StreamService:
     # --- device sockets ---
 
     async def run_device(
-        self, websocket: WebSocket, device_id: UUID, features: Sequence[str] = (), *, name: str | None = None
+        self,
+        websocket: WebSocket,
+        device_id: UUID,
+        features: Sequence[str] = (),
+        *,
+        name: str | None = None,
+        runner: runner_version.Reported | None = None,
     ) -> None:
         """Serve one device socket from the upgrade to the disconnect (agent_hub.stream.ws); `features` are the
         capabilities the device announced (`agent_hub.device.features`), `name` the hardware name it proposed
-        (`agent_hub.device.name_hint`)."""
+        (`agent_hub.device.name_hint`), `runner` the runner version it named (`agent_hub.device.runner_version`)."""
         if self.closing:
             await websocket.close(RESTART)
             return
@@ -446,6 +454,7 @@ class StreamService:
             features=features,
             name=name,
             effects=adopted,
+            runner=runner,
         )
         if was_online is None:  # no longer usable (changed since the gate resolved the key)
             await websocket.close(POLICY)
@@ -456,21 +465,11 @@ class StreamService:
             await websocket.close(RESTART)
             await asyncio.to_thread(self._transaction, presence.disconnect, device_id, self.instance, now, now)
             return
-        # only a platform device can be a reader of the repository overview (a device of an organization is refused)
-        reads_repos = (
-            REPO_READER in features
-            and self.context.config.features.enabled(REPO_OVERVIEW)
-            and await asyncio.to_thread(self._transaction, platform_device, device_id)
-        )
         await websocket.accept()
         socket = DeviceSocket(device_id, websocket, now, buffer=self.hint_buffer)
         previous = self.devices.get(device_id)
         self.devices[device_id] = socket
         socket.offer("hello", {"hub_time": format_time(now)})
-        if reads_repos:
-            # the first read of the repository overview's assignment after every connection is the hub's to start
-            # (ADR-1035 section 2, rule E-76): the device keeps no schedule of its own
-            socket.offer(REPO_HINT, {})
         if previous is not None:
             previous.close(POLICY)
         try:

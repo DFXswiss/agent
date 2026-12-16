@@ -114,6 +114,9 @@ agent: agents | id:uuid user_id:uuid kem_pub:bytes sig_pub:bytes state:code bund
   remote:flag nonce:bytes handover_ct:bytes@ciphertext own_identity:flag held_identity:flag gen:number cert:bytes
   user_ct:bytes@ciphertext session_id:uuid revoked_reason:code device_id:uuid device_sig:bytes handover_sig:bytes
 audit_checkpoint: audit | hub_key_id:code seq:number hash:code published_at:time signature:bytes
+audit_anchor: audit | seq:number hash:code kept:number kept_digest:code removed:number removed_first:number
+  removed_last:number session_reads_before:time device_reads_before:time hub_key_id:code published_at:time
+  signature:bytes
 audit_verify: audit | id:number seq:number hash:code broken_seq:number checked_at:time sweep_started_at:time
   sweep_seq:number sweep_hash:code sweep_broken_seq:number swept_started_at:time swept_seq:number
 browser_session: auth | key_id:code user_id:uuid@ids credential_id:bytes public_key:bytes statement:lines
@@ -122,6 +125,12 @@ central_certificate: logs | device_id:uuid seq:number sig:bytes created_at:time
 renewal_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number subscription_id:uuid
   owner_id:uuid base_version:number sealed:bytes@ciphertext sig:bytes created_at:time confirmed_at:time
   confirmed_by:uuid outcome:code
+minted_handover: credentials | id:uuid device_id:uuid executor_id:uuid executor_seq:number owner_id:uuid ref:code
+  sealed:bytes@ciphertext sig:bytes created_at:time confirmed_at:time confirmed_by:uuid outcome:code
+central_route: operations | id:number operation_id:uuid session_id:uuid device_id:uuid type:code executor_id:uuid
+  executor_seq:number routed_at:time
+central_transfer: operations | id:number operation_id:uuid session_id:uuid step:code kind:code device_id:uuid
+  executor_id:uuid boot_key:bytes boot_sig:bytes at:time
 ceremony: auth | id:uuid kind:code challenge:bytes user_id:uuid@ids invite_id:code@logs hub_value:bytes
   created_at:time expires_at:time used_at:time pairing_id:uuid@agents
 community_epoch: community | epoch:number key_check:bytes created_by:uuid created_at:time
@@ -357,6 +366,8 @@ charge_pending: billing | charge_id:uuid org_id:uuid amount_micro_usd:number
 charge_person_daily: shared | org_id:uuid day:time user_id:uuid kind:code amount_micro_usd:number quantity:number
 prompt_withdrawal: shared | event_id:uuid task_id:uuid requested_by:uuid requested_at:time withdrawn_at:time
 prompt_steps_by_time: tasks | only_row:flag since:time
+prompt_route_start: tasks | session_id:uuid task_id:uuid created_at:time seq_mark:number sessions_before:number
+  recorded_at:time
 charge_daily: billing | org_id:uuid day:time wg_id:uuid device_id:uuid kind:code amount_micro_usd:number
   quantity:number
 user_identity: auth | user_id:uuid@ids kem_pub:bytes@logs sig_pub:bytes@logs recovery_id:code created_at:time

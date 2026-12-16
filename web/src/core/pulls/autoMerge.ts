@@ -3,7 +3,8 @@
 //
 // - `parseAutoMerge`: the link's `auto_merge` as the hub serves it (`pr_link_auto_merge`): the setting (`on`, `off`,
 //   `inherit`), the extra conditions, the hub's decision `effective`, its `state`, the `reason` of the closed list
-//   `AUTO_MERGE_REASONS`, the `refusals` and the time; anything else is null. A link row whose field is present and
+//   `AUTO_MERGE_REASONS` with, for `not_eligible`, why the head is in no class (`classReason`, ADR-1276), the
+//   `refusals` and the time; anything else is null. A link row whose field is present and
 //   malformed is refused as a whole (`isAutoMergeField`, used by `isLinkRow`). Nothing here computes whether the link
 //   is a candidate or what it waits for: the browser shows what the hub decided (KONZEPT E-58).
 // - `setAutoMerge`: `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge {setting, conditions}` (`wg:write`; a
@@ -12,11 +13,17 @@
 //   0-1440 minutes; an empty field sets nothing), or the field that is out of range.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
-import type { AutoMerge, AutoMergeConditions, AutoMergeSetting, PullLink } from '../store/slices/pulls';
+import type {
+  AutoMerge,
+  AutoMergeConditions,
+  AutoMergeDetail,
+  AutoMergeSetting,
+  PullLink,
+} from '../store/slices/pulls';
 import type { TasksContext } from '../tasks/pull';
 import { setLinkAutoMerge } from './state';
 
-export type { AutoMerge, AutoMergeConditions, AutoMergeSetting } from '../store/slices/pulls';
+export type { AutoMerge, AutoMergeConditions, AutoMergeDetail, AutoMergeSetting } from '../store/slices/pulls';
 
 export const AUTO_MERGE_SETTINGS: readonly AutoMergeSetting[] = ['on', 'off', 'inherit'];
 export const AUTO_MERGE_STATES = ['waiting', 'merging', 'merged', 'stopped'] as const;
@@ -24,7 +31,13 @@ export const AUTO_MERGE_STATES = ['waiting', 'merging', 'merged', 'stopped'] as 
 export const AUTO_MERGE_REASONS = [
   'workgroup_off',
   'no_merge_account',
+  'read_throttled',
+  'read_failed',
+  'not_tied',
+  'not_core',
+  'not_read_yet',
   'unread',
+  'not_eligible',
   'closed',
   'draft',
   'fork',
@@ -48,6 +61,36 @@ export const AUTO_MERGE_REASONS = [
   'refused',
   'outdated',
   'stopped',
+] as const;
+/** `auto_merge_class_reason` (ADR-1276): why a head is in no class; every one has a text in de and en. */
+export const AUTO_MERGE_CLASS_REASONS = ['unread', 'no_class', 'not_asked'] as const;
+
+/**
+ * The codes a detail names (`auto_merge_read_detail.code`): the hub's GitHub App client's (`hub.core_repo.read_failure`
+ * of `20261215194512_auto_merge_read_reasons`), why the reader cannot read a repository at all (`not_configured`,
+ * `read_error`), and the watching device's client's (`auto_merge_read_error`). Each has words in de and en; a code outside the list is shown as "another error", the code itself only
+ * on demand (calm pages C8).
+ */
+export const READ_DETAIL_CODES = [
+  'unauthorized',
+  'forbidden',
+  'not_found',
+  'rate_limited',
+  'unavailable',
+  'timeout',
+  'unreachable',
+  'invalid_answer',
+  'refused',
+  'not_configured',
+  'not_installed',
+  'alias_unmapped',
+  // the watching device's client (`auto_merge_read_error`, `agent_runner.github.client.KINDS`)
+  'server_error',
+  'conflict',
+  'gone',
+  'unprocessable',
+  'invalid_response',
+  'not_connected',
 ] as const;
 
 export const APPROVALS_MAX = 10;
@@ -77,18 +120,74 @@ function parseConditions(value: unknown): AutoMergeConditions | null | undefined
 }
 
 const KEYS = ['setting', 'conditions', 'effective', 'state', 'reason', 'refusals', 'updated_at'];
+/**
+ * Optional: `detail` only with a reason without facts (contracts/changes/ADR-695.md, "Reasons without facts"),
+ * `class_reason` only with `not_eligible` (ADR-1276); a hub before them sends neither.
+ */
+const OPTIONAL_KEYS = ['detail', 'class_reason'];
+const TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const PRINTABLE = /^[ -~]{1,200}$/;
+
+/**
+ * `auto_merge_read_detail` (ADR-1316 P5): why the hub has no facts of the head - the source and GitHub's code, status
+ * and message of a failed read, its time, the points remaining, the time the reader reads again and the period of its
+ * reconciliation; null when the hub names none (the key is absent), undefined for anything out of the contract's
+ * form (also null, which the hub never sends).
+ */
+function parseDetail(value: unknown): AutoMergeDetail | null | undefined {
+  if (value === undefined) return null;
+  if (!isRecord(value)) return undefined;
+  const {
+    source,
+    code,
+    status,
+    message,
+    at,
+    remaining,
+    reset_at: resetAt,
+    reconcile_seconds: seconds,
+    ...rest
+  } = value;
+  const ok =
+    Object.keys(rest).length === 0 &&
+    (source === undefined || source === 'hub' || source === 'device') &&
+    (code === undefined || (typeof code === 'string' && /^[a-z_]{1,32}$/.test(code))) &&
+    (status === undefined ||
+      (Number.isSafeInteger(status) && (status as number) >= 100 && (status as number) <= 599)) &&
+    (message === undefined || (typeof message === 'string' && PRINTABLE.test(message))) &&
+    (at === undefined || (typeof at === 'string' && TIME.test(at))) &&
+    (remaining === undefined || count(remaining, Number.MAX_SAFE_INTEGER)) &&
+    (resetAt === undefined || (typeof resetAt === 'string' && TIME.test(resetAt))) &&
+    (seconds === undefined || seconds === 60 || seconds === 300);
+  if (!ok) return undefined;
+  return {
+    ...(source === undefined ? {} : { source: source as 'hub' | 'device' }),
+    ...(code === undefined ? {} : { code: code as string }),
+    ...(status === undefined ? {} : { status: status as number }),
+    ...(message === undefined ? {} : { message: message as string }),
+    ...(at === undefined ? {} : { at: at as string }),
+    ...(remaining === undefined ? {} : { remaining: remaining as number }),
+    ...(resetAt === undefined ? {} : { resetAt: resetAt as string }),
+    ...(seconds === undefined ? {} : { reconcileSeconds: seconds as number }),
+  };
+}
 
 /** The hub's `auto_merge` of a link, null when it is not of the contract's form (module comment). */
 export function parseAutoMerge(value: unknown): AutoMerge | null {
-  if (!isRecord(value) || Object.keys(value).length !== KEYS.length || !KEYS.every((key) => key in value)) return null;
+  if (!isRecord(value) || !KEYS.every((key) => key in value)) return null;
+  if (!Object.keys(value).every((key) => KEYS.includes(key) || OPTIONAL_KEYS.includes(key))) return null;
   const { setting, effective, state, reason, refusals, updated_at: updatedAt } = value;
+  const classReason = value.class_reason ?? null;
   const conditions = parseConditions(value.conditions);
+  const detail = parseDetail(value.detail);
   if (
     !AUTO_MERGE_SETTINGS.includes(setting as AutoMergeSetting) ||
     conditions === undefined ||
+    detail === undefined ||
     typeof effective !== 'boolean' ||
     !(state === null || (AUTO_MERGE_STATES as readonly unknown[]).includes(state)) ||
     !(reason === null || (AUTO_MERGE_REASONS as readonly unknown[]).includes(reason)) ||
+    !(classReason === null || (AUTO_MERGE_CLASS_REASONS as readonly unknown[]).includes(classReason)) ||
     !count(refusals, Number.MAX_SAFE_INTEGER) ||
     !(updatedAt === null || typeof updatedAt === 'string')
   ) {
@@ -100,6 +199,8 @@ export function parseAutoMerge(value: unknown): AutoMerge | null {
     effective,
     state: state as AutoMerge['state'],
     reason: reason as string | null,
+    classReason: reason === 'not_eligible' ? (classReason as string | null) : null,
+    detail,
     refusals,
     updatedAt,
   };

@@ -13,11 +13,11 @@ from agent_platform import involvement
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
-from .fakes.pulls import device_involvement, device_link, index
+from .fakes.pulls import core_pull, device_involvement, device_link, index, keep_core
 from .fakes.sessions import device_event
 from .hubfake import HubFake, User
 from .seeding import assign_device, new_task, reader
-from .test_pulls import answers, body_of, requests_of, script
+from .test_pulls import device_requests
 
 PULL = ("Octo/Repo", 544)
 REF = "https://github.com/Octo/Repo/pull/544"
@@ -136,41 +136,47 @@ def test_an_unlinked_pull_request_says_so_and_a_person_links_it(tool: Tool, hub:
     # every entry and task of the involvement with the link of the task's page (`agent_platform.weblinks`)
     url = f"{hub.origin}/o/{org}/t/{task}"
     assert (entry["url"], shown["involved"]["tasks"][0]["url"], shown["links"][0]["url"]) == (url, url, url)
-    # the state is read through the task of the involvement when nothing else names one
-    script(hub, answers())
+    # the state is the hub's row in the organization of the involvement's task (ADR-1316 P2), never a device's
+    keep_core(hub, org, "Octo/Repo")
+    core_pull(hub, org, "Octo/Repo", 614)
     assert tool.run("pr", "show", "Octo/Repo#614")[1]["merge_state"] == "conflict"
+    assert device_requests(hub) == []
 
 
-def test_a_pull_request_only_a_session_touched_reads_its_state_through_that_task(
+def test_a_pull_request_only_a_session_touched_reads_its_state_in_that_tasks_organization(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
-    _org, wg, _device = assign_device(tool, hub, account)
+    org, wg, _device = assign_device(tool, hub, account)
     task = new_task(tool, wg)
     device_involvement(hub, account, task, PULL, "commented", session=uuid7(), at=at(1))
-    script(hub, answers())
+    keep_core(hub, org, PULL[0])
+    core_pull(hub, org, *PULL)
     shown = tool.run("pr", "show", REF)[1]
-    assert (shown["links"], shown["merge_state"]) == ([], "conflict")
+    assert (shown["links"], shown["merge_state"], shown["state_source"]) == ([], "conflict", "hub")
     assert [t["task_id"] for t in shown["involved"]["tasks"]] == [task]
+    assert device_requests(hub) == []
 
 
-def test_the_state_is_read_through_the_owning_task_not_the_newest(tool: Tool, hub: HubFake, account: User) -> None:
-    """The task list is newest first, but the state is read through the link's task, else the task that took part
-    first: a later review task may sit in a workgroup whose device cannot read the repository."""
-    _org, wg, _device = assign_device(tool, hub, account)
+def test_the_state_is_the_hubs_row_with_or_without_a_link(tool: Tool, hub: HubFake, account: User) -> None:
+    """The task list is newest first; the state is the hub's row of the organization of the link, else of the tasks
+    that took part (ADR-1316 P2): no device of any of their workgroups is asked."""
+    org, wg, _device = assign_device(tool, hub, account)
     opener, reviewer = new_task(tool, wg), new_task(tool, wg, "Review it")
     device_involvement(hub, account, opener, PULL, "commented", session=uuid7(), at=at(1))
     device_involvement(hub, account, reviewer, PULL, "reviewed", session=uuid7(), at=at(5))
-    script(hub, answers())
+    keep_core(hub, org, PULL[0])
+    core_pull(hub, org, *PULL)
     shown = tool.run("pr", "show", REF)[1]
     assert [t["task_id"] for t in shown["involved"]["tasks"]] == [reviewer, opener]
-    assert body_of(hub, requests_of(hub)[-1])["task_id"] == opener
-    # with a link its task reads, even when it took part after another one
+    assert shown["merge_state"] == "conflict"
+    # with a link the organization of its task reads, even when it took part after another one
     linked = new_task(tool, wg, "Owns it")
     device_link(hub, account, linked, *PULL, session=uuid7())
-    script(hub, answers())
+    core_pull(hub, org, *PULL, mergeable="clean")
     shown = tool.run("pr", "show", REF)[1]
-    assert shown["links"][0]["task_id"] == linked
-    assert body_of(hub, requests_of(hub)[-1])["task_id"] == linked
+    assert (shown["links"][0]["task_id"], shown["merge_state"]) == (linked, "clean")
+    assert index(hub).core_reads.count("pull") == 2
+    assert device_requests(hub) == []
 
 
 def test_a_pull_request_taken_over_is_never_shown_as_opened(tool: Tool, hub: HubFake, account: User) -> None:

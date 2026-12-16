@@ -23,7 +23,9 @@ after the lock of the audit chain):
   subscription that is no longer released for its organization is moved at once. A stored own subscription ends the
   block a `401`/`403` put on it (`agent_hub.models.limits.renewed`), and a session that kept its order through that
   block gets the audit row `session.model_switched` with the cause `renewed` (HOT-26: the task's quiet line; its
-  runner continues it on the renewed record);
+  runner continues it on the renewed record). A stored own subscription of the second program ends the blocks of its
+  family's key alone (`limits.own_key` with the family), never the first program's, and a session pinned to that
+  family that kept its order through the block gets the same row `renewed`;
 - `read(context, keys, now)` - new readings of some accesses reached the hub: the live sessions without an access
   that such an access may serve (`unserved`). An order without an access is no placement and names no access key,
   so neither a limit nor a reading of an access leads to its session by that key;
@@ -79,6 +81,8 @@ SUBSCRIPTION, API_KEY = "claude_subscription", "anthropic_api_key"
 PROGRAM_KINDS = frozenset({"openai_api_key", "openai_subscription"})
 """The second agent program's own records under `CK` (the owner decision of 2026-12-14, ADR-1027): a model access of
 the sessions pinned to its family exactly like the first program's (`agent_hub.models.access.program_step`)."""
+PROGRAM_SUBSCRIPTIONS = {"openai_subscription": "openai"}
+"""The second program's own subscription by its family: a stored one ends the blocks of its key (`limits.renewed`)."""
 KINDS = frozenset({SUBSCRIPTION, API_KEY}) | PROGRAM_KINDS
 """The credential kinds that are a model access."""
 REVIEW_SECONDS = 60.0
@@ -157,12 +161,14 @@ def task(
     return access.decide_again(connection, found, now, trigger=trigger, effects=effects, notices=notices)
 
 
-def _renewed(connection: Connection, owner: UUID, now: datetime) -> None:
-    """The owner's own subscription was stored again: its block ends, and each live session that kept its order
-    through the block gets the row `renewed` (module docstring). The caller holds the task rows of all the owner's
-    live sessions already (`credential`): the first row written here takes the lock of the audit chain, and no task
-    row may be locked after it - `lock_task` only reads a row this transaction holds."""
-    blocked = limits.renewed(connection, owner, now)
+def _renewed(connection: Connection, owner: UUID, now: datetime, family: str | None = None) -> None:
+    """The owner's own subscription was stored again - the first program's, or with `family` that further program's
+    record: the blocks of its key end (`limits.renewed`), and each live session that kept its order through the
+    block gets the row `renewed` (module docstring; `access._holds` keeps such a session of either program). The
+    caller holds the task rows of all the owner's live sessions already (`credential`): the first row written here
+    takes the lock of the audit chain, and no task row may be locked after it - `lock_task` only reads a row this
+    transaction holds."""
+    blocked = limits.renewed(connection, owner, now, family)
     for session, task_id, device, model in connection.execute(_RENEWED, (blocked, owner)).fetchall():
         row = lock_task(connection, task_id)
         assert row is not None  # a session names its task
@@ -198,6 +204,11 @@ def credential(
     access.lock_tasks(connection, asked)
     if record is None and kind == SUBSCRIPTION and not removed:
         _renewed(connection, owner, now)
+    elif record is None and kind in PROGRAM_SUBSCRIPTIONS and not removed:
+        # the second program's own record ends the blocks of its family's key alone (`limits.own_key`), and a pinned
+        # session that kept its order through such a block (`access._holds`) gets the row `renewed`, as the first
+        # program's
+        _renewed(connection, owner, now, PROGRAM_SUBSCRIPTIONS[kind])
     trigger = access.STORED if record is None else access.RELEASE
     return access.decide_again(connection, asked, now, trigger=trigger, effects=effects, notices=notices)
 
@@ -275,8 +286,9 @@ def reported(context: Any, sessions: Sequence[UUID], now: datetime, *, trigger: 
 
 def unserved(connection: Connection, keys: Sequence[str], config: HubConfig) -> list[UUID]:
     """The live sessions without an access that a new reading of the accesses `keys` (`limits.ACCESS_KEY`) may serve,
-    by ID: for an owner's own subscription (`own:<owner>`) the owner's sessions; for a further subscription the
-    sessions of the organizations the one rule releases it for (`released_in`, as `_waiting_for`); for a token file
+    by ID: for an owner's own subscription (`own:<owner>`, or `own:<family>:<owner>` of a further program's family)
+    the owner's sessions; for a further subscription the sessions of the organizations the one rule releases it for
+    (`released_in`, as `_waiting_for`); for a token file
     (`operator:<label>`) the sessions of the organizations the verified platform log grants the operator's
     subscriptions. An order without an access is no placement and names no access key (`access.applies`), so no
     reading of an access leads to its session by that key. The platform log is verified only when a session without
@@ -284,7 +296,8 @@ def unserved(connection: Connection, keys: Sequence[str], config: HubConfig) -> 
     orgs = [str(row[0]) for row in connection.execute(_WITHOUT_ORGS).fetchall()]
     if not orgs:
         return []
-    owners = sorted({key[len(limits.OWN) :] for key in keys if key.startswith(limits.OWN)})
+    # `own:<owner>` and a further program's `own:<family>:<owner>` alike: the owner (`limits.owned`)
+    owners = sorted({limits.owned(key)[1] for key in keys if key.startswith(limits.OWN)})
     found = set(_sessions(connection, _WITHOUT_OF, owners))
     records = {key for key in keys if limits.RECORD_RE.fullmatch(key)}
     files = any(key.startswith(limits.OPERATOR) for key in keys)
@@ -309,7 +322,10 @@ def read(context: Any, keys: Sequence[str], now: datetime, *, trigger: str = acc
     bound.bind(context.config)
     with context.pool.connection() as connection, connection.transaction():
         found = unserved(connection, keys, context.config)
-        asked = [session for session in found if access.changes(connection, session, now)]
+        # one pass for the looks: the platform state, each organization's figure and the open holds are read once
+        verified = access.platform_once(context.config.platform_root_key)
+        verified.holds.expect(found)
+        asked = [session for session in found if access.changes(connection, session, now, verified)]
     return reported(context, asked, now, trigger=trigger) if asked else []
 
 
@@ -321,6 +337,8 @@ def review(context: Any) -> int:
         with connection.transaction():
             now = context.clock()
             due = sorted({*_sessions(connection, _DUE, now), *limits.undecided(connection, now)})
+        # the looks read the open holds of all of them in one statement, only when the rule asks (ADR-1148 section 4)
+        verified.holds.expect(due)
         for session in due:
             effects, notices = Effects(), list[Notification]()
             try:
@@ -337,6 +355,8 @@ def review(context: Any) -> int:
                         effects=effects,
                         notices=notices,
                         verified=verified,
+                        # no request waits for the review: the hold by urgency begins and ends here (ADR-1148)
+                        after_answer=True,
                     )
             except Exception as error:
                 LOG.warning("access.review_failed session=%s error=%s", session, type(error).__name__)

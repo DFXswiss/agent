@@ -2,7 +2,8 @@
 hub merged DFXswiss/app#1983 and #2026 with only a Review 1 comment on the head, with no check but a skipped
 `cancel older run` (its opener is not in `one_review_authors`), and no `pr.auto_merge` row `merged` was written.
 
-Each test reads the facts of such a pull request with the device's own reader (`agent_runner.github.automerge`:
+Each test reads the facts of such a pull request with the device's reader as it was (`rules.device_original`, a frozen
+copy of `agent_runner.github.automerge` before ADR-1316 P5 removed the read from the device:
 `read_facts` and the guard's readers of `guard_sync`) from GitHub's answers in their shapes (the recorded fake of
 `tests/platform/runner/github/test_automerge.py`), reports them to the hub on a real PostgreSQL and checks the hub's
 decision and its audit rows.
@@ -22,8 +23,9 @@ import pytest
 
 from agent_cli import a38_review
 from agent_hub.automerge import store
-from agent_runner.github import automerge, migration_numbers
+from agent_runner.github import migration_numbers
 from tests.platform.hub.automerge import test_decision
+from tests.platform.hub.automerge.rules import device_original as automerge
 from tests.platform.hub.automerge.test_decision import decided, events, full, merge_item, outcome, ready
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.tasks.support import audit_rows
@@ -139,7 +141,9 @@ def device_facts(
     client.routes[("ITEMS", f"/repos/{device.REPO}/actions/runs?head_sha={device.HEAD}")] = ran
     client.routes[("ITEMS", f"/repos/{device.REPO}/actions/runs?head_sha={device.MERGE}")] = []
     client.routes[("ITEMS", f"/repos/{device.REPO}/commits/{device.HEAD}/check-runs?filter=all")] = runs
-    return dict(device.facts_read(client, device.FINISHED).facts)
+    # a head in a class (ADR-1276), so the hub decides the conditions these tests are about: the order reads no class
+    # (`device.FINISHED` has no `by_class`), and the class itself is proved in the device's and the hub's own tests
+    return {**device.facts_read(client, device.FINISHED).facts, "change_class": "tests"}
 
 
 def held(checkpoints: Checkpoints, found: dict[str, Any], reason: str) -> None:
@@ -317,11 +321,18 @@ def test_a_head_without_a_clean_review_2_is_never_told_finished(checkpoints: Che
 
 def test_a_merge_of_a_link_without_a_state_row_changes_nothing_and_tells_nothing(checkpoints: Checkpoints) -> None:
     """A `merged` outcome of a link the hub holds no state row of: the hub never ordered an attempt for it (`_merged`),
-    so nothing is merged, audited or told - the link is decided on the report's facts as any candidate (here none:
-    `unread`), and the answer's `tell` stays null."""
+    so nothing is merged, audited or told - the link is decided on the hub's facts as any candidate (here none of its
+    head yet: `not_read_yet`), and the answer's `tell` names only that reason, no merge."""
     ready(checkpoints)
     stranger = {"id": "01930005-0000-7000-8000-0000000000aa"}
     [answer] = full(checkpoints, merge_item(None, outcome(stranger, "merged")))
-    assert (answer["state"], answer["reason"], answer["attempt"], answer["tell"]) == ("waiting", "unread", None, None)
+    assert (answer["state"], answer["reason"], answer["attempt"]) == ("waiting", "not_read_yet", None)
+    assert answer["tell"] == {
+        "event": "waiting",
+        "reason": "not_read_yet",
+        "code": None,
+        "head_key": None,
+        "detail": {},
+    }
     assert merged_rows(checkpoints) == []
     assert [event for event, _reason, _code in events(checkpoints)] == ["waiting"]

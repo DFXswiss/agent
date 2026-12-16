@@ -5,9 +5,11 @@ amended by [ADR-908](908-telegram-pictures-and-files-as-attachments.md) (2026-12
 amended on 2026-12-10 by the owner's order: the mirror sends Telegram HTML rendered from the orchestrator's Markdown, with the part as written when Telegram cannot parse it, and "typing…" while the orchestrator works (§5, §11); and a command menu with `/help` and `/status`, a receipt reaction on a prompt the orchestrator took and the reply context with a prompt (§12);
 amended by [ADR-911](911-telegram-forwarded-messages.md) (2026-12-10): forwarded messages reach the orchestrator as marked content of third parties, grouped with the user's own text (§1, §4);
 amended by [ADR-993](993-orchestrator-questions-as-telegram-polls.md) (2026-12-11): a question block the orchestrator writes into its answer (`agent-platform telegram ask`) goes as a poll or as answer buttons, a vote or a press of a linked account becomes its prompt, and the question's texts are stored sealed with the storage key (§1, §4, §5, §6, §8)
+Amended 2026-12-15 (pull request #1320, [ADR-538](538-a-runner-is-only-hardware.md) §2 and §7 step 5): the decision on the deviation from E-62 / ADR-538 is taken - variant A, decided by the orchestrator under the owner's mandate of 2026-12-15; the bridge stays a named, open deviation until the central executor runs it, at the latest until P6, and its package step is in ADR-538.
 
 - [KONZEPT](../KONZEPT.md): [E-69](../KONZEPT.md#e-69), [Idee 34](../KONZEPT.md#k-idee-34), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11), [E-46](../KONZEPT.md#e-46), [E-50](../KONZEPT.md#e-50), [E-57](../KONZEPT.md#e-57), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66)
-- Deviates from DESIGN.md: none beyond ADR-001; deviates from E-62 / ADR-538 - an open deviation until the owner decides (see "Deviation from E-62 / ADR-538 (open owner decision)"); whether the channel agrees with E-57 (the business agent's daily mail as the only written exception to content-free messages to persons outside the platform) is open for the owner (see "What this amends")
+- Deviates from DESIGN.md: none beyond ADR-001; deviates from E-62 / ADR-538 - a named, open deviation, decided as variant A on 2026-12-15 (see "Deviation from E-62 / ADR-538 (open owner decision)");
+  whether the channel agrees with E-57 (the business agent's daily mail as the only written exception to content-free messages to persons outside the platform) is open for the owner (see "What this amends")
 - Summary: Telegram as a second channel of the hosted orchestrator's conversation (ADR-320): each user connects a personal Telegram bot (credential kind `telegram_bot`, sealed under the user's `CK`, one per user, the bot's numeric ID as plaintext mirror `hub.telegram_bot_use`) and links Telegram accounts explicitly with a one-time code (device request `telegram.link`);
   the runner of the device that runs the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`, also when closed) polls Telegram (`getUpdates`, no webhook), hands the text of a linked account's private chat to the orchestrator's agent tool, which signs it as an ordinary `prompt` of its own task marked `channel: "telegram"`,
   and mirrors every assistant text of that session to the linked chats; text only (ADR-835 adds voice messages, transcribed, and a fixed text for files; replies stay text), no added working permission, the hub never sees the token or a text
@@ -797,8 +799,9 @@ This section takes over the parts that need no new right and no hub change:
   with the kind `telegram_bot` (a note there).
 - [ADR-640](640-business-agent.md): its status line, the table of what exists and §7 name the Telegram
   channel, pending the owner's E-57 decision.
-- [ADR-538](538-a-runner-is-only-hardware.md): not amended; see "Deviation from E-62 / ADR-538 (open owner
+- [ADR-538](538-a-runner-is-only-hardware.md): not amended by this ADR; see "Deviation from E-62 / ADR-538 (open owner
   decision)".
+  ADR-538 itself was amended on 2026-12-15 (pull request #1320) with the bridge's package step (a §2 row and an entry in P4), decision A.
 - [E-57](../KONZEPT.md#e-57): E-57 not amended; it calls the business agent's daily mail the only written exception
   to content-free messages to persons outside the platform, while the Telegram channel carries content of the user's
   own conversation; open for the owner, recorded under
@@ -865,6 +868,7 @@ change still answers the fixed text that files are not accepted yet), and the te
 voice messages, pictures and files.
 
 ## Deviation from E-62 / ADR-538 (open owner decision)
+Decided 2026-12-15: variant A below, decided by the orchestrator under the owner's mandate of that day (finish every open pull request, decide alone), reversible by the owner; ADR-538 §2 and §7 step 5 hold the package step (pull request #1320), and the move of the live bot token is left out of P4.
 E-62 and [ADR-538](538-a-runner-is-only-hardware.md) make a runner only hardware: credentials of users are opened and
 used only by the central executor, never on a runner device.
 The Telegram bridge of this ADR does not follow that yet:
@@ -908,6 +912,7 @@ bridge has nowhere else to run today.
   a named, open deviation for the Telegram bridge until the central executor runs it, at the latest until P6 of
   ADR-538, and add its package step (a §2 row and an entry in P4) to ADR-538; B - hold back polling, sending
   and linking until the central executor exists and ship only the parts without the token.
+- Decided on 2026-12-15: A (the decision line at the top of this section).
 
 ## Deviation from DESIGN.md
 None beyond ADR-001.

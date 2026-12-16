@@ -35,9 +35,11 @@ class Scene:
         assert len(found) == 1
         return str(found[0][0])
 
-    def session(self, task: str, parent: str, model: str = "claude-opus-5-5") -> str:
-        """A subagent session under `parent`."""
-        session, now = uuid7(), self.real.harness.clock()
+    def session(self, task: str, parent: str, model: str = "claude-opus-5-5", later: int = 0) -> str:
+        """A subagent session under `parent`, created `later` seconds after the hub's time: the hub lists a task's
+        sessions by `created_at` and then by ID (`agent_hub.contexts.involvement._sessions`), so two sessions of the
+        same time come in the order of their random IDs."""
+        session, now = uuid7(), self.real.harness.clock() + timedelta(seconds=later)
         with self.real.harness.pool.connection() as connection:
             connection.execute(
                 "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state,"
@@ -103,7 +105,8 @@ def test_a_pull_request_leads_to_every_task_and_session(real: RealHub) -> None:
     assert f"pr link {ADDRESS} --task" in shown["involved"]["note"]
     # task 1 opens it and its review subagents review it; task 2 fixes the findings; task 3 resolves conflicts
     main = scene.main(first)
-    review_1, review_2 = scene.session(first, main), scene.session(first, main, "claude-fable-5-2")
+    # the second review subagent starts after the first: the listed order of a task's sessions is their creation
+    review_1, review_2 = scene.session(first, main, later=1), scene.session(first, main, "claude-fable-5-2", later=2)
     created = scene.touched(first, main, "github.create_pull_request", "created", 1)
     scene.device_link(first, main)
     scene.touched(first, review_1, "review.verdict", "reviewed", 2)

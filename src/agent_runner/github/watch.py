@@ -123,16 +123,18 @@ differently on the same tip was never told.
    without `auto_merge` is read and reported exactly as before. A link this device cannot open (step 1) whose item
    carries `auto_merge` carries nothing out and reads nothing: its `checking` report carries the oldest outcome the hub
    has not taken, after the attempt the item names (`attempt` or `pending_attempt`) was recorded `outdated` when this
-   device has no row for it (`automerge.unopened_item`), so such a link leaves `merging` too.
+   device has no row for it (`automerge.unopened_item`), so such a link leaves `merging` too. Its requests are the
+   background work `automerge.KIND`, never the round's `keeper` or `other` (`_auto_merge`); an attempt is
+   `automerge.ATTEMPT_KIND` in the read lane (`automerge` module docstring, "Consumer").
    Three more orders of the answer (owner decision of 2026-12-14): `ready` marks a finished draft ready for review
    with the merge account (`automerge.ready`, only while the head is the ordered one and it is still a draft),
    `dispatch` starts the CI gate of a head without light checks with the merge account (`automerge.dispatch`, only
    while the head is the ordered one), and `tell` hands the task a notice of the platform the device writes
    (`automerge.tell_text`: merged at the head, refused, stopped, readied, or why a finished head cannot be merged) to
    the link's session (`_told`, `_hand`), again after the next report while the session cannot take it and the link
-   is assigned. The head of a notice is one a round read under
-   the tell's head key (`Memory.seen`, the newest `SEEN_HEADS` of the link); an outcome is handed also without it, and
-   the notices of a link are handed in the order the hub told them, none replacing another (`Memory.tells`).
+   is assigned. The head of a notice is the one the tell names in the clear (`head_sha`, ADR-1316 P5: the device reads
+   no facts of its own); a notice is handed also without it, and the notices of a link are handed in the order the
+   hub told them, none replacing another (`Memory.tells`).
 8. **Settled** (`settled`): the device's attempt rows the hub has not taken yet (the oldest, at most
    `automerge.SETTLE_PAGE`) are named to the hub (`POST /v1/device/auto-merge-attempts`); those it answers it no
    longer awaits - it took their outcomes although the report's answer was lost, or no link waits for them any more,
@@ -344,13 +346,6 @@ class Memory:
     with the bases the daemon ever watched."""
     rules_asked: set[tuple[str, str, str]] = field(default_factory=set)
     """The keys of `rules` the rounds of the current tick asked for (`_rule_of`)."""
-    heads: dict[tuple[str, int, str], automerge.Head] = field(default_factory=dict)
-    """Report key -> (head key, head, guard source) of the auto-merge facts this tick's round read (step 7,
-    `automerge.item`)."""
-    seen: dict[tuple[str, int, str], dict[str, tuple[str, str | None]]] = field(default_factory=dict)
-    """Report key -> head key -> (head, guard source) of the newest `SEEN_HEADS` heads the rounds read of a link while
-    it is assigned (step 7, `_remember`): the head a `tell` of the hub's answer names, also when the facts of its round
-    did not read or the tell names an attempt's older head."""
     tells: dict[tuple[str, int, str], list[tuple[str, str, str, str]]] = field(default_factory=dict)
     """Report key -> the (session, prompt ID, text, mark) of each notice of auto-merge the session did not take yet,
     in the order the hub told them (step 7, `_told`): handed again after the next report while the link is assigned,
@@ -1502,13 +1497,17 @@ def _target(link: Link) -> automerge.Target:
 
 async def _auto_merge(env: SessionEnv, link: Link) -> dict[str, Any]:
     """The `auto_merge` of an auto-merge candidate's report item (`automerge.item`: an attempt the assignment orders
-    carried out, the facts of the head, the outcome the hub has not taken); facts and attempt null when the device's
-    own records fail."""
+    carried out, the outcome the hub has not taken); attempt null when the device's own records fail. Its
+    requests are the type of work `automerge.KIND` (background work, counted as its own consumer; `automerge`
+    module docstring, "Consumer")."""
+    caller = quota.CALLER.set((automerge.KIND, link.session_id))
     try:
-        return await automerge.item(env, _target(link), link.auto_merge, memory(env.context).heads)
-    except Exception as exc:  # this link's auto-merge only: nothing merges without facts
+        return await automerge.item(env, _target(link), link.auto_merge)
+    except Exception as exc:  # this link's auto-merge only
         _line(env, f"auto_merge_failed session_id={link.session_id} error={type(exc).__name__}")
-        return {"facts": None, "attempt": None}
+        return automerge.report(None)
+    finally:
+        quota.CALLER.reset(caller)
 
 
 def _field(value: object, key: str) -> object:
@@ -1531,8 +1530,9 @@ async def answered(
     and what the answer tells the task (`tell`) is handed to the link's session as a notice of the platform
     (`_told`, with the `deliverer` of the round) - with the device's own notice of a start GitHub refused because the
     repository has no such workflow (`automerge.NO_WORKFLOW`), of a start that failed otherwise
-    (`automerge.NOT_DISPATCHED`) and of a draft it could not mark ready (`automerge.NOT_READY`); the hub's `readied` is
-    handed only when the device marked the draft ready in this round."""
+    (`automerge.NOT_DISPATCHED`), of a draft it could not mark ready (`automerge.NOT_READY`) and of one its Ready rule
+    refused (`automerge.READY_REFUSED`, ADR-1298); the hub's `readied` is handed only when the device marked the draft
+    ready in this round."""
     sent = {key: item for item in items if (key := _notice_key(item)) is not None}
     merging = {link.report_key: link for link in links if link.merging and not link.local_only}
     taken: list[str] = []
@@ -1571,9 +1571,9 @@ async def _carried_orders(
     env: SessionEnv, orders: list[tuple[Link, Any]], carry: Any, tells: list[tuple[Link, object]]
 ) -> set[tuple[str, int, str]]:
     """Carry out each order of one kind (`automerge.ready`, `automerge.dispatch`) with its link's order; a link whose
-    order is out of form carries out nothing. The device's own notices of a failed call (`automerge.NOT_READY`,
-    `automerge.NO_WORKFLOW`, `automerge.NOT_DISPATCHED`) are added to `tells`; the report keys of the links whose order
-    went through are returned."""
+    order is out of form carries out nothing. The device's own notices of a failed call or a refusal of its Ready rule
+    (`automerge.NOT_READY`, `automerge.READY_REFUSED`, `automerge.NO_WORKFLOW`, `automerge.NOT_DISPATCHED`) are added
+    to `tells`; the report keys of the links whose order went through are returned."""
     done: set[tuple[str, int, str]] = set()
     for link, wanted in orders:
         order = automerge.order_of(link.auto_merge)
@@ -1597,36 +1597,13 @@ def _orders(found: dict[str, list[tuple[Link, Any]]], link: Link, decided: dict[
             found[name].append((link, decided[name]))
 
 
-SEEN_HEADS = 8
-"""The heads of a link the watch remembers for the notices of auto-merge (`Memory.seen`)."""
-
-
-def _remember(kept: Memory, current: set[tuple[str, int, str]]) -> None:
-    """Keep the heads this tick's round read (`Memory.heads`) among the newest `SEEN_HEADS` of their link
-    (`Memory.seen`), and forget the heads of a link that is assigned no more."""
-    for key, (head_key, head, source) in kept.heads.items():
-        found = kept.seen.setdefault(key, {})
-        found.pop(head_key, None)  # the newest read last
-        found[head_key] = (head, source)
-        for old in list(found)[:-SEEN_HEADS]:
-            del found[old]
-    for gone in [key for key in kept.seen if key not in current]:
-        del kept.seen[gone]
-
-
-def _tell_notice(kept: Memory, link: Link, tell: object) -> tuple[str, str, str] | None:
+def _tell_notice(link: Link, tell: object) -> tuple[str, str, str] | None:
     """The text, the prompt ID and the mark (the link, the head key, the event and the reason, which the prompt ID is
-    seeded with) of the notice of one `tell` (`automerge.tell_text`), None for one out of form. The head
-    is the one a round read under the tell's head key (`Memory.seen`); an outcome (`merged`, `refused`, `stopped`) of a
-    head this device did not read is handed all the same, without the head, and a waiting reason only for a head it
-    read (the hub tells one only on the facts of the report it answers)."""
+    seeded with) of the notice of one `tell` (`automerge.tell_text`, with the head the tell names in the clear), None
+    for one out of form."""
     head_key = _field(tell, "head_key")
     event = _field(tell, "event")
-    known = kept.seen.get(link.report_key, {}).get(head_key) if isinstance(head_key, str) else None
-    if known is None and event == "waiting":
-        return None
-    head, source = (None, None) if known is None else known
-    text = automerge.tell_text(tell, link.repo, link.number, head, source)
+    text = automerge.tell_text(tell, link.repo, link.number)
     if text is None:
         return None
     mark = f"automerge:{link.session_id}:{link.repo.lower()}:{link.number}:{head_key}:{event}:{_field(tell, 'reason')}"
@@ -1643,9 +1620,8 @@ async def _told(deliverer: Any, links: list[Link], tells: list[tuple[Link, objec
     env: SessionEnv = deliverer.env
     kept = memory(env.context)
     current = {link.report_key for link in links}
-    _remember(kept, current)
     for link, tell in tells:
-        found = _tell_notice(kept, link, tell)
+        found = _tell_notice(link, tell)
         if found is None:
             continue
         text, prompt_id, mark = found
@@ -1693,7 +1669,7 @@ async def _unopened(env: SessionEnv, item: dict[str, Any]) -> dict[str, Any] | N
         merged = await automerge.unopened_item(env, target, item.get("auto_merge"))
     except Exception as exc:  # this link's auto-merge only: nothing is reported of it
         _line(env, f"auto_merge_failed session_id={session} error={type(exc).__name__}")
-        merged = {"facts": None, "attempt": None}
+        merged = automerge.report(None)
     if merged is not None:
         found["auto_merge"] = merged
     return found
@@ -1757,8 +1733,6 @@ async def run_once(deliverer: Any) -> int:
     for kept_map in (kept.forks, kept.clean_at, kept.sealed, kept.texts, kept.text_told, _unconfirmed(env.context)):
         for gone in [key for key in kept_map if key not in current]:
             del kept_map[gone]
-    _remember(kept, {link.report_key for link in links})  # the last tick's heads, also when its report failed
-    kept.heads.clear()  # the heads of this tick's auto-merge facts only (step 7)
     kept.links = links
     relayable = {key: notice for notice in notices if (key := _notice_key(notice)) is not None}
     gate = asyncio.Semaphore(PARALLEL)

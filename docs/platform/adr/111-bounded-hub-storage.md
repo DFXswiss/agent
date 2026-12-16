@@ -5,7 +5,9 @@ autovacuum, no file history, 32 MiB per checkpoint, no Git bundles); addendum 20
 no file contents); addendum 2026-12-14 (the visibility map of the routing's tables); the deletion rule of 1 December is replaced by
 [E-66](../KONZEPT.md#e-66) (section 7, 2026-12-08); section 1 is sharpened by the owner's decision of 2026-12-12
 ([E-67](../KONZEPT.md#e-67), [ADR-072 addendum 2026-12-12](072-session-context-resume.md#addendum-2026-12-12-a-checkpoint-holds-no-workspace)):
-**a checkpoint holds no workspace** - the hub stores no copies of code, git holds it
+**a checkpoint holds no workspace** - the hub stores no copies of code, git holds it.
+Addendum 2026-12-15 (event contents): the stored event contents of before 2026-12-14 above 8192 sealed bytes go by
+hand, each with a placeholder.
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no
@@ -216,6 +218,9 @@ Since E-66 (section 7) every "go", "pruned" and "retention" of this section mean
   Stored events are sealed: the hub cannot shorten what is already stored (434 MB of `session.tool`, 160 MB of
   `session.file`, 63 MB of `workvm.run` on 1 December; 6.5 GB and 311 MB on 12 December), and under E-66 it deletes
   none of them; the caps and the reduction act on everything new.
+  Changed by the owner's decision of 2026-12-15 (addendum 2026-12-15 on event contents, below): the stored tool,
+  operation result, run and file events of before 2026-12-14 above 8192 sealed bytes go by hand through the class
+  `event-contents-2026-12`, each leaving a placeholder.
 - **Checkpoints**: `AGENT_HUB_CONTEXT_KEEP` 1 (section 1).
 - **Outbox receipts**: a receipt only answers a resend of its item, and a device resends only what it has not seen
   acknowledged (`device_stream.last_origin_seq`).
@@ -252,6 +257,9 @@ Every authenticated read writes `read.<resource>` before its answer leaves the h
 A summary per reader and hour would drop which pages and filters were read within the hour - the
 query fingerprint is part of the read key on purpose (ADR-063 §3) - and would need a new decision against P6; the
 chain is never shortened (ADR-063).
+The one exception is ADR-063 §6 (the owner's decision of 2026-12-15): the production hub removes the rows of
+`read.device.pull`, `read.session.get_operation` and `read.session.get_subagent_result` from before their fixes once,
+and proves the chain from a signed anchor on.
 (Since the addendum of 2026-12-14 to ADR-063 §3 the position of a polled feed - `cursor` and `after` of the three
 feed routes - is left out of that fingerprint: it names no filter, only where the reader stands; `before`, which pages
 back through history, stays in it.)
@@ -911,6 +919,7 @@ A receipt records only that and when an item arrived, while what the item change
 A nonce only guards the replay check for 600 s, and a sample a rollup took in is summed up in that rollup.
 The last checkpoint of each session, logs, uploads, the metadata of every removed object, attachments, rollups, samples without a rollup, `hub.row_history`, the events and the audit stay under E-66.
 No audit row is changed or removed, and `audit verify` is not affected.
+The one exception for the audit is ADR-063 §6 (the owner's decision of 2026-12-15): it removes the legacy read rows on the production hub once and sets a signed anchor from which `audit verify` proves the chain; that is its own step, not part of these classes.
 
 **Stored rows.**
 This migration deletes no stored row.
@@ -1008,6 +1017,7 @@ The classes of `agent_hub.storage.classes`:
 - `checkpoint-oversized-idle`: the same for an idle task, a class of its own so that it is decided apart: the task's next prompt starts from its messages instead of the conversation.
 - `log-stored`: a stored complete log of a task that is closed, failed or idle; the logs of a task a session works on stay until it is idle.
   The run's event (`test.run`, `workvm.run`) stays; the full output is no longer readable.
+  The class `event-contents-2026-12` (addendum 2026-12-15 on event contents, below) removes a `workvm.run` event stored before 2026-12-14 above 8192 sealed bytes and leaves its placeholder in `hub.event_removed`; `test.run` events stay.
 - `checkpoint-oversized-archive` and `log-archive`: the archived chunks of such checkpoints and of logs in `context_chunk_removed`.
   The live classes move what they remove into the archives through the copy triggers like every removal of the hub, so the operator names the archive class with its live class.
 
@@ -1023,3 +1033,56 @@ The two other decisions of the owner of 2026-12-15 on the stored legacy are carr
 
 - The stored contents of the events `session.tool`, `operation.result`, `workvm.run` and `session.file` sealed before 2026-12-14T00:00Z above the cap of their kind are deleted ("Alles vor dem 14.12."), by #1303.
 - The audit rows `read.device.pull`, `read.session.get_operation` and `read.session.get_subagent_result` of the bugs fixed by #1128 and #1019 are deleted with a new signed anchor of the audit chain ("Löschen mit neuem Ankerpunkt"), by #1302.
+
+## Addendum 2026-12-15: the stored event contents of before 2026-12-14 above today's cap go, with a placeholder
+
+The owner's decision of 2026-12-15, verbatim: „Event-Inhalte: Alle Events der Arten session.tool, operation.result, workvm.run und session.file, die vor dem 14.12.2026 00:00 UTC gespeichert wurden und grösser sind als die heutige Kürzungsgrenze ihrer Art, werden gelöscht – bei allen Tasks, auch laufenden (Owner: 'Alles vor dem 14.12.').
+Umsetzung als Aufräum-Klasse des Hubs (storage-cleanup, mit Probelauf/dry run), keine Ad-hoc-SQL; die Lücke im Task-Verlauf soll im Web als 'Eintrag entfernt (Aufräumen 2026-12)' erkennbar sein statt still zu fehlen, soweit das ohne Signaturbruch der verbleibenden Events geht.“
+It is a deviation from the rule that the hub never deletes such data ([E-66](../KONZEPT.md#e-66), `CONTRIBUTING.md`, `REVIEW.md`), for exactly these events, by hand.
+Expected gain on production by the owner's measurement: about 8.5 GB (an extrapolation); the dry run gives the rows and sealed bytes per kind before the apply.
+
+**Which events.**
+Section 3 says why they were stored: until the owner's decisions of 2026-12-12 a tool call kept its input and result, an operation its whole result, a run the head and tail of its output and a file change its patch; the hub cannot shorten a sealed event, only remove it.
+The cleanup class `event-contents-2026-12` of `agent-hub storage-cleanup` (`agent_hub.storage.contents`) names an event of the kinds `session.tool`, `operation.result`, `workvm.run` and `session.file` that the hub stored (`received_at`) before 2026-12-14 00:00 UTC and whose sealed content (`size`, the bytes of `ct`) is larger than 8192 bytes - in every task, running or not.
+The hub never opens an event, so „today's cap of its kind“ has to be a stored size.
+The class reads it as one bound for all four kinds: 8192 bytes of sealed content (the plaintext body JSON plus the 16-byte seal tag), the number of `agent_runner.sessions.clip.FIELD_CAP`.
+That is a reading, not a cap the code applies in bytes: today's writer caps no event of these kinds in sealed bytes, only the characters of some fields.
+For `session.tool` the runner caps each of `input`, `result_summary` and `input_summary` at 8192 characters, 24,576 characters together.
+The body JSON is `json.dumps` with `ensure_ascii=False` (`agent_runner.crypto.encoding.body_json`): an ASCII character that JSON does not escape takes 1 byte, a quote, a backslash or a line break 2 bytes (`\"`, `\\`, `\n`), a non-ASCII character 2 to 4 bytes in UTF-8, most ASCII control characters 6 bytes (`\u001b`; tab, carriage return, backspace and form feed 2 bytes, like a line break).
+So the three fields of an event within today's character cap take about 25 KB of ASCII text without characters JSON escapes (24,576 bytes),
+up to about 49 KB when every character is one JSON writes as a 2-byte escape (2 × 24,576 = 49,152 bytes), up to about 98 KB of non-ASCII text (4 × 24,576 = 98,304 bytes) and at most about 148 KB of control characters JSON writes as `\u00XX` (6 × 24,576 = 147,456 bytes), each plus the other fields and the 16-byte tag.
+For `workvm.run` the runner kept until 2026-12-12 the head and tail of a job's output, 8192 characters in all, and keeps none of it since: about 8 KB of ASCII output without escaped characters,
+up to about 16 KB when every character is one JSON writes as a 2-byte escape (2 × 8192 = 16,384 bytes), and at most about 49 KB of control characters JSON writes as `\u00XX` (6 × 8192 = 49,152 bytes), each plus the run's other fields and the tag.
+Events of these two kinds that stayed within those character caps but are larger than 8192 sealed bytes are removed as well.
+For `operation.result` and `session.file` today's writer has no cap at all; the reduction of 2026-12-12 drops content instead of cutting it.
+Today's writer stores facts only in these kinds; a `workvm.run` event was about 550 bytes of ciphertext in the measurement of 2026-12-12 ([measurement](../measurements/hub-db-size-2026-12-12.md) section 1).
+How many events of before 2026-12-14 above the bound still carried content is not measured; an event at or below the bound stays, also when it carried content.
+The dry run counts the events per kind before anything is removed.
+The rule lives in the database (`hub.event_contents_2026_12`, migration `20261215135002_event_contents_cleanup`) and in Python; a test keeps the two equal.
+
+**How.**
+Like the terminal recordings (section 2): `hub.prune_event_contents` (owner's rights, fixed search path) is the only way such an event leaves the append-only table.
+It removes only what the rule names; for `session.tool` and `session.file`, the kinds the audit job summarised when these events were stored (before 2026-12-14; ADR-063 section 4), only at or below the job's cover, so every removed event is counted in an `event.append_batch` row first.
+`hub.refuse_change()` lets exactly that delete through while the transaction-local `hub.prune` is `event-contents-2026-12`.
+The function adds count, XOR of the seqs and bytes to `hub.event_pruned`, as for terminal output.
+The class finds its events in one read of `hub.event` and removes them scope by scope in batches (`--batch`, default 2000), each its own short transaction; it can be stopped and run again, and a second run finds nothing.
+Its dry run adds the rows and sealed bytes per kind (`"kinds"`), the bytes its apply reports.
+No job runs it: the operator applies it after the owner saw the dry run ([Runbook hub-storage](../runbooks/hub-storage.md) section 3).
+
+**Signatures stay intact.**
+An event's signature covers its own header and ciphertext only (04-crypto.md section 4.3); no event names the bytes or the hash of another, and the per-scope `scope_seq` is the hub's numbering, not part of any signature.
+Removing an event therefore changes nothing a kept event proves: every kept event is the signed original, byte for byte.
+The restore (`agent_hub.backup.restore.verify_events`) checks every kept signature and that the kept events and the pruned count make up each scope's head with matching XORs; `tests/platform/hub/backup/test_pruned_contents.py` exports and restores an org after the class ran.
+The audit chain is not touched: the audit rows of the removed events stay and still verify (`agent-hub audit verify`).
+
+**The gap in the history.**
+For every removed event the function writes one row of `hub.event_removed`: its scope and seq, its ID and the plaintext header facts the hub stored beside the sealed content anyway (organization, workgroup, task, session, author, kind, `ts`), its size and times, and the reason `cleanup-2026-12` - no content, no signature.
+The table is append-only (only the function writes it; the writer reads it) and goes with the org export.
+`GET /v1/scopes/{scope_id}/removed-events?task=` (03-api.md section 4.4, read log `read.scope.removed_events`) answers a task's placeholders, and the web's chat and tab "Claude Code" show each where the event stood as the neutral row „Eintrag entfernt (Aufräumen 2026-12)“ / "Entry removed (cleanup 2026-12)".
+A placeholder is the hub's statement, not a signed event: the web shows it like an unverifiable item, never as content.
+
+**Confirmed by the owner.**
+The class uses one bound of 8192 bytes of sealed content for all four kinds, the reading of „heutige Kürzungsgrenze“ as option A.
+The owner confirmed it on 2026-12-15 („Keep 8192 bytes (A)“) and again on 2026-12-16 („Die Grössengrenze bleibt A (8192 Byte)“).
+It removes `session.tool` and `workvm.run` events that were within today's (or, for runs, the former) character cap but above 8192 sealed bytes, and it keeps smaller events that still carried content.
+The alternatives were not chosen: a bound per kind (for example the sealed upper bound of the character cap for `session.tool`, about 148 KB, and a small one for `workvm.run`), or every event of the four kinds of before 2026-12-14 whatever its size.

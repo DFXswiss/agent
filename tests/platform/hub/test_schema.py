@@ -10,12 +10,16 @@ from __future__ import annotations
 
 import json
 import re
+from pathlib import Path
 from typing import Any
 
 import psycopg
 import pytest
 
+import agent_hub.db
 from tests.platform.hub.conftest import HubDatabase
+
+MIGRATIONS = Path(agent_hub.db.__file__).parent / "migrations"
 
 U = "uuid"
 T = "text"
@@ -72,6 +76,15 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("created_at", TS),
         ("last_used_at", TS),
         ("removed_at", TS),
+    ],
+    # the approval passkeys of deploy approvals (migration 20261216011500_approval_passkey, ADR-849 section 5)
+    "approval_passkey": [
+        ("credential_id", B),
+        ("user_id", U),
+        ("public_key", B),
+        ("sign_count", BI),
+        ("created_at", TS),
+        ("retired_at", TS),
     ],
     "ceremony": [
         ("id", U),
@@ -166,6 +179,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("retire_reason", T),
         # migration 20261214092727_device_vm_class: the stored class of the device (ADR-1085 D15)
         ("vm_class", T),
+        # migration 20261215141500_device_runner_version: the runner version of the last connection (E-89, ADR-1299)
+        ("runner_version", INT),
     ],
     # the append-only history of the load measurements (migration 20261210092700_device_load, 02-data-model.md
     # section 2.8)
@@ -183,6 +198,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("last_heartbeat_at", TS),
         ("inbox_drained", A),  # migration 0063_device_pull_epochs: the scopes the device's last pull drained
         ("disconnected_at", TS),  # migration 0095_device_presence_kept: when the row's connection ended
+        # migration 20261215141500_device_runner_version: the connection's runner version was judged (E-89)
+        ("runner_reported", BOOL),
     ],
     # the newest VM start queue of a device (VM-QUEUE, migration 0068_device_vm_queue, 02-data-model.md section 2.8)
     "device_vm_queue": [("device_id", U), ("ts", TS), ("counts", J), ("entries", J)],
@@ -673,6 +690,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("requested_by_role", BOOL),
         # ADR-1032 section 2, migration 20261212110636_subagent_model: the model a child took from the owner's setting
         ("subagent_setting_model", T),
+        # migration 20261215151500_session_retry_of (#1310): for the hub's next attempt of a child a device refused
+        # with `capacity_exhausted` before it worked, the first child of the chain; NULL for every other session
+        ("retry_of", U),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [
@@ -864,6 +884,32 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("created_at", TS),
         ("reason", T),  # migration 20261210100511_access_orders: the reason of a runner's refusal (`access_refused`)
         ("ended_by", T),  # migration 20261214163844_access_limit_ended_by: the newer fact that set `ended_at`
+    ],
+    # the holds of main sessions by their task's urgency (ADR-1148 section 6, migration 20261214121724_urgency_hold):
+    # IDs, codes, figures and times
+    "urgency_hold": [
+        ("id", U),
+        ("session_id", U),
+        ("task_id", U),
+        ("org_id", U),
+        ("urgency", T),
+        ("threshold", R),
+        ("variant", T),
+        ("free_percent", R),
+        ("measured_at", TS),
+        ("held_at", TS),
+        ("released_at", TS),
+        ("release_cause", T),
+        ("release_percent", R),
+    ],
+    # the figure of an organization per variant as the hub last computed it for the holds (ADR-1148 section 7,
+    # migration 20261215092422_urgency_figure): an ID, a code, a figure and times
+    "urgency_figure": [
+        ("org_id", U),
+        ("variant", T),
+        ("free_percent", R),
+        ("measured_at", TS),
+        ("computed_at", TS),
     ],
     "vm": [
         ("id", T),
@@ -1084,6 +1130,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("readied", T),  # 20261214182732_auto_merge_finished
         ("told_key", T),  # 20261214182732_auto_merge_finished
         ("ordered", U),  # 20261214182732_auto_merge_finished
+        ("reason_detail", J),  # 20261215194512_auto_merge_read_reasons (ADR-1316 P5)
+        ("class_reason", T),  # 20261216021500_auto_merge_class_reason
     ],
     # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull
     # request of the central state, the hub's orders and blocked conflicts, and the newest version decided
@@ -1251,6 +1299,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 sections 4 and 8,
     # migration 20261214110324_core_pulls)
+    # the facts of auto-merge the hub builds (ADR-1316 P5, migration 20261215213012_core_pull_facts)
+    "core_pull_facts": [
+        ("repo_id", U),
+        ("number", INT),
+        ("org_id", U),
+        ("head_sha", T),
+        ("base_ref", T),
+        ("facts", J),
+        ("checks_read", BOOL),
+        ("merge_sha", T),
+        ("failure", T),
+        ("built_at", TS),
+        ("source_read_at", TS),
+    ],
     "core_repo": [
         ("id", U),
         ("org_id", U),
@@ -1270,6 +1332,14 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # the one-review waiver list of the repository's `.github/pr-guard.json` (ADR-1137 sections 4 and 5, migration
         # 20261214152049_core_repo_one_review)
         ("one_review_authors", A),
+        # the reader's newest failed read with GitHub's code, status and words and its budget then (ADR-1316 P5,
+        # migration 20261215194512_auto_merge_read_reasons)
+        ("read_failure", T),
+        ("read_failure_status", INT),
+        ("read_failure_words", T),
+        ("read_failure_at", TS),
+        ("read_failure_remaining", INT),
+        ("read_failure_reset_at", TS),
     ],
     "core_branch": [
         ("id", U),
@@ -1329,6 +1399,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("written_by", T),
         ("delivery_seq", BI),
         ("claimed", BOOL),
+        # the time of the newest change (ADR-1316 P5, migration 20261215213012_core_pull_facts)
+        ("changed_at", TS),
     ],
     "core_check": [
         ("id", U),
@@ -1960,6 +2032,24 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "event_audit_cover": [("scope_id", U), ("covered_seq", BI)],
     # what the terminal cleanup removed per scope (HOT-37, migration 0051, ADR-111 section 2)
     "event_pruned": [("scope_id", U), ("events", BI), ("seq_xor", BI), ("bytes", BI), ("updated_at", TS)],
+    # the placeholders of the event contents the cleanup removed (owner's decision of 2026-12-15, migration
+    # 20261215135002_event_contents_cleanup, ADR-111 addendum 2026-12-15 on event contents)
+    "event_removed": [
+        ("scope_id", U),
+        ("scope_seq", BI),
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("task_id", U),
+        ("session_id", U),
+        ("author_id", U),
+        ("kind", T),
+        ("ts", TS),
+        ("size", INT),
+        ("received_at", TS),
+        ("reason", T),
+        ("removed_at", TS),
+    ],
     # the subscription refuses the read of its quotas (KOR-40, migration 0016)
     "quota_unreadable": [("owner_id", U), ("since", TS), ("device_id", U)],
     # the use of a further subscription as its owner's client tells it (KOR-69, migration 0034, ADR-090 section 3)
@@ -2425,6 +2515,46 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("confirmed_by", U),
         ("outcome", T),
     ],
+    # the minted GitHub tokens handed to a central executor (ADR-538 section 6, migration
+    # 20261215193222_minted_handover)
+    "minted_handover": [
+        ("id", U),
+        ("device_id", U),
+        ("executor_id", U),
+        ("executor_seq", BI),
+        ("owner_id", U),
+        ("ref", T),
+        ("sealed", B),
+        ("sig", B),
+        ("created_at", TS),
+        ("confirmed_at", TS),
+        ("confirmed_by", U),
+        ("outcome", T),
+    ],
+    # the routes and the record of the transfer relay of handed-over operations, metadata only (ADR-538 section 4b,
+    # migration 20261216020141_central_transfer)
+    "central_route": [
+        ("id", BI),
+        ("operation_id", U),
+        ("session_id", U),
+        ("device_id", U),
+        ("type", T),
+        ("executor_id", U),
+        ("executor_seq", BI),
+        ("routed_at", TS),
+    ],
+    "central_transfer": [
+        ("id", BI),
+        ("operation_id", U),
+        ("session_id", U),
+        ("step", T),
+        ("kind", T),
+        ("device_id", U),
+        ("executor_id", U),
+        ("boot_key", B),
+        ("boot_sig", B),
+        ("at", TS),
+    ],
     # the central model relay: the boot keys runners reported and the grants of the central executors (ADR-538
     # section 3a, migration 20261212130513_relay_grants), and the operator's secrets sealed to the executors (section
     # 5, migration 20261212130514_central_secrets)
@@ -2524,6 +2654,22 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("published_at", TS),
         ("signature", B),
     ],
+    # the signed anchor after the removal of the legacy read rows (ADR-063 addendum of 2026-12-15, migration
+    # 20261215135608_audit_anchor)
+    "audit_anchor": [
+        ("seq", BI),
+        ("hash", T),
+        ("kept", BI),
+        ("kept_digest", T),
+        ("removed", BI),
+        ("removed_first", BI),
+        ("removed_last", BI),
+        ("session_reads_before", TS),
+        ("device_reads_before", TS),
+        ("hub_key_id", T),
+        ("published_at", TS),
+        ("signature", B),
+    ],
     # the stored verification of the audit chain the job audit.verify moves (ADR-1191, migration
     # 20261215151724_audit_verify)
     "audit_verify": [
@@ -2538,6 +2684,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("sweep_broken_seq", BI),
         ("swept_started_at", TS),
         ("swept_seq", BI),
+    ],
+    # the starts of the prompt routing: a main session whose predecessor ended and hands it nothing (ADR-1191,
+    # migration 20261215234412_prompt_route_start)
+    "prompt_route_start": [
+        ("session_id", U),
+        ("task_id", U),
+        ("created_at", TS),
+        ("seq_mark", BI),
+        ("sessions_before", INT),
+        ("recorded_at", TS),
     ],
     # the platform browser's watch leases and latest live frame (KOR-44, 13-work-vm.md section 13.6, migration 0029)
     "browser_watch": [("session_id", U), ("instance", T), ("until", TS), ("kbps", INT)],
@@ -2577,6 +2733,10 @@ NOT_COPIED = ("outbox_receipt", "request_nonce")
 20261214164822_narrow_archives); their archives stay with the rows copied before."""
 KEEP_TABLES = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
 """Append-only like the [AO] tables, but only their triggers write: the writer may read them, nothing else."""
+OWNER_WRITTEN = ("audit_anchor", "event_removed")
+"""[AO] tables only the owner role writes (`agent-hub audit prune-reads --apply`, ADR-063 addendum of 2026-12-15; the
+placeholders of removed event contents only through the owner's function `hub.prune_event_contents`, migration
+20261215135002_event_contents_cleanup): the writer may read them, nothing else."""
 
 UNLOGGED = ("browser_watch", "browser_live", "request_picture")
 """Live state only: the browser's watch leases and live frame (KOR-44) and the relayed picture of a check for humans
@@ -2592,6 +2752,7 @@ APPEND_ONLY = (
     "operation_transition",
     "audit",
     "audit_checkpoint",
+    "audit_anchor",  # ADR-063 addendum of 2026-12-15, migration 20261215135608_audit_anchor
     "price_list",
     "fx_rate",
     "credit_entry",
@@ -2622,10 +2783,18 @@ APPEND_ONLY = (
     "merge_obligation",
     "merge_obligation_step",
     "merge_review",
+    # a start of the prompt routing stays a start (ADR-1191, migration 20261215234412_prompt_route_start)
+    "prompt_route_start",
+    # the placeholders of removed event contents (owner's decision of 2026-12-15, migration
+    # 20261215135002_event_contents_cleanup)
+    "event_removed",
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
+    # the figure of an organization per variant the hub last computed for the holds by urgency (ADR-1148 section 7,
+    # migration 20261215092422_urgency_figure)
+    "urgency_figure": ("org_id", "variant"),
     # every key a task was given in a topic: a number is the topic's, never reused (ADR-906 section 2)
     "task_key": ("topic_id", "number"),
     # a held send per operation and subject (vault item or mailbox): each subject's user confirms an own hold (ADR-904
@@ -2646,9 +2815,13 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "scope_epoch": ("scope", "scope_id", "epoch"),
     "key_wrap": ("scope", "scope_id", "epoch", "recipient_id"),
     "event": ("scope_id", "scope_seq"),
+    "event_removed": ("scope_id", "scope_seq"),  # one placeholder per removed event (20261215135002)
     "task_transition": ("task_id", "seq"),
     "session_transition": ("session_id", "seq"),
     "session_release": ("session_id", "seq"),
+    # a start of the prompt routing with the fingerprint it was recorded with (ADR-1191, migration
+    # 20261215234412_prompt_route_start)
+    "prompt_route_start": ("session_id", "seq_mark", "sessions_before"),
     "operation_transition": ("operation_id", "seq"),
     "dedupe_slot": ("wg_id", "epoch", "tag"),
     "device_response": ("request_id", "seq"),
@@ -2716,16 +2889,21 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "pr_link_notice": ("wg_id", "epoch", "tag"),  # ADR-608
     "pr_link_auto_merge": ("wg_id", "epoch", "tag"),  # ADR-695
     "auto_merge_state": ("wg_id", "epoch", "tag"),  # ADR-695
+    "core_pull_facts": ("repo_id", "number"),  # ADR-1316 P5
     "pr_involvement": ("id",),  # ADR-650
     "ui_health_daily": ("day", "version", "view"),
     "outbox_receipt": ("device_id", "origin_seq"),
     "audit_checkpoint": ("hub_key_id", "seq"),
+    "audit_anchor": ("seq",),
     "audit_verify": ("id",),
     "community_wrap": ("epoch", "user_id"),
     "community_reject": ("wrapper_id", "user_id"),
     "platform_key_wrap": ("epoch", "device_id"),
     "central_certificate": ("device_id", "seq"),  # every certificate kept (E-66; 20261210111730_central_executor)
     "renewal_handover": ("id",),  # ADR-538 section 6, step P2 (20261211140635_renewal_handover)
+    "minted_handover": ("id",),  # ADR-538 section 6, step P4 (20261215193222_minted_handover)
+    "central_route": ("id",),  # ADR-538 section 4b, step P4 (20261216020141_central_transfer)
+    "central_transfer": ("id",),  # ADR-538 section 4b, step P4 (20261216020141_central_transfer)
     # every version of a secret per recipient, all kept (ADR-538 section 5; 20261212130514_central_secrets)
     "central_secret": ("id", "version", "device_id"),
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
@@ -2786,6 +2964,9 @@ PLAINTEXT_ALLOWED = {
     ("core_pull_stage", "branch"),
     ("core_pull_stage", "branch_sha"),
     ("core_pull_revert", "repo_id"),
+    # the facts of auto-merge the hub builds (ADR-1316 P5, migration 20261215213012_core_pull_facts): the repository's
+    # row ID, never a name
+    ("core_pull_facts", "repo_id"),
     # the core repository row of a merge obligation (ADR-1153, migration 20261214132141_merge_obligation), an ID of
     # `core_repo` and never a name
     ("merge_obligation", "repo_id"),
@@ -2812,9 +2993,6 @@ def test_tables_and_columns_equal_the_specification(owner: psycopg.Connection[An
 
 COLUMN = "column"
 """The kind `_hub_names` gives a column (a relation carries its `pg_class.relkind`)."""
-PULL_REQUEST_INDEXES = {("audit_pr_outcome", "audit")}
-"""Indexes whose name says `pr`, with the table they index: the partial index of `hub.audit` for the action
-`pr.outcome` (migration 20261214164819_routing_indexes). An index holds no rows of its own, so no pull-request data."""
 
 
 def _hub_names(connection: psycopg.Connection[Any]) -> list[tuple[str, str, str | None]]:
@@ -2831,9 +3009,11 @@ def _hub_names(connection: psycopg.Connection[Any]) -> list[tuple[str, str, str 
     return [(str(row[0]), str(row[1]), None if row[2] is None else str(row[2])) for row in rows]
 
 
-def _names_pull_request(name: str, kind: str, table: str | None) -> bool:
-    """The name of a relation or column says it holds pull-request data (ADR-072 section 8), but for the exceptions
-    named below."""
+def _names_pull_request(name: str) -> bool:
+    """The name of a relation, index or column says it holds pull-request data (ADR-072 section 8), but for the
+    exceptions named below. No index has an exception of its own: the one index that had one, `audit_pr_outcome` on
+    `hub.audit` (#1327), is built as `audit_link_outcome` and dropped by migration
+    `20261215201500_audit_link_outcome`."""
     if name.startswith(("pr_link", "pr_involvement", "milestone_pr")):
         # an opaque HMAC tag of a pull request, no pull-request data (KOR-33, ADR-072 section 8; ADR-650; the link
         # rows a milestone holds, ADR-1049)
@@ -2841,9 +3021,6 @@ def _names_pull_request(name: str, kind: str, table: str | None) -> bool:
     if name.startswith("core_pull"):
         # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 section 8,
         # migration 20261214110324_core_pulls); every other repository keeps only the opaque tag
-        return False
-    if kind == "i" and (name, table) in PULL_REQUEST_INDEXES:
-        # exactly the named index on exactly its table; a table, view, sequence or column of that name is refused
         return False
     if name.startswith("pr_fix") or name == "pull_id":
         # auto-fix of conflicts (ADR-1088 as reworked): an order names a pull request of the hub's central state of
@@ -2855,30 +3032,27 @@ def _names_pull_request(name: str, kind: str, table: str | None) -> bool:
 def test_no_project_level_and_no_pull_request_table(owner: psycopg.Connection[Any]) -> None:
     for name, kind, table in _hub_names(owner):
         assert "project" not in name
-        assert not _names_pull_request(name, kind, table), (name, kind, table)
+        assert not _names_pull_request(name), (name, kind, table)
 
 
-def test_the_pull_request_index_exception_is_exactly_one_index_of_hub_audit(owner: psycopg.Connection[Any]) -> None:
-    """Only the index `audit_pr_outcome` on `hub.audit` passes; the same name as a table, view, sequence or column, on
-    another table, and any other `audit_pr_` name are refused."""
-    assert ("audit_pr_outcome", "i", "audit") in _hub_names(owner)
-    assert not _names_pull_request("audit_pr_outcome", "i", "audit")
-    for refused in (
-        ("audit_pr_outcome", "r", None),
-        ("audit_pr_outcome", "v", None),
-        ("audit_pr_outcome", "S", None),
-        ("audit_pr_outcome", COLUMN, None),
-        ("audit_pr_outcome", "i", "task"),
-        ("audit_pr_other", "i", "audit"),
-        ("audit_pr_number", COLUMN, None),
-    ):
-        assert _names_pull_request(*refused), refused
-    # a real table and column of such a name are found by the schema check
+def test_the_index_of_pull_request_outcomes_is_named_by_the_rule(owner: psycopg.Connection[Any]) -> None:
+    """The index of the audit rows `pr.outcome` is `audit_link_outcome` on `hub.audit`, and `audit_pr_outcome` is gone
+    (migration `20261215201500_audit_link_outcome`), so the rule keeps no exception for it: that name is refused as an
+    index, also on `hub.audit`, as a table or as a column, like any other `audit_pr_` name; and a real index, table and
+    column of such a name are found by the schema check."""
+    names = _hub_names(owner)
+    assert ("audit_link_outcome", "i", "audit") in names
+    assert [entry for entry in names if entry[0] == "audit_pr_outcome"] == []
+    assert not _names_pull_request("audit_link_outcome")
+    for refused in ("audit_pr_outcome", "audit_pr_other", "audit_pr_number"):
+        assert _names_pull_request(refused), refused
     with owner.transaction(force_rollback=True):
         owner.execute("CREATE TABLE hub.audit_pr_probe (audit_pr_note integer)")
-        found = [entry for entry in _hub_names(owner) if _names_pull_request(*entry)]
+        owner.execute("CREATE INDEX audit_pr_outcome ON hub.audit (task_id, target_id) WHERE action = 'pr.outcome'")
+        found = [entry for entry in _hub_names(owner) if _names_pull_request(entry[0])]
     assert ("audit_pr_probe", "r", None) in found
     assert ("audit_pr_note", COLUMN, None) in found
+    assert ("audit_pr_outcome", "i", "audit") in found
 
 
 def test_no_column_names_confidential_plaintext(owner: psycopg.Connection[Any]) -> None:
@@ -2887,6 +3061,34 @@ def test_no_column_names_confidential_plaintext(owner: psycopg.Connection[Any]) 
             if (table, column) in PLAINTEXT_ALLOWED:
                 continue
             assert PLAINTEXT_WORDS.search(column) is None, (table, column)
+
+
+def test_the_audit_guards_its_rows_with_its_own_function(owner: psycopg.Connection[Any]) -> None:
+    """ADR-063 section 6 (migration 20261215135608_audit_anchor): the row trigger of `hub.audit` runs
+    `hub.refuse_audit_change()`, enabled always; every other trigger that guards an append-only table - also the
+    TRUNCATE trigger of `hub.audit` - runs `hub.refuse_change()`, and that function has no branch for the audit, so a
+    migration that replaces it (for example for `hub.event`) neither drops nor needs the audit's branch."""
+    guards = owner.execute(
+        "SELECT c.relname, t.tgname, t.tgenabled, p.proname FROM pg_trigger t JOIN pg_class c ON c.oid = t.tgrelid"
+        " JOIN pg_namespace n ON n.oid = c.relnamespace JOIN pg_proc p ON p.oid = t.tgfoid"
+        " WHERE n.nspname = 'hub' AND NOT t.tgisinternal"
+        " AND p.proname IN ('refuse_change', 'refuse_audit_change') ORDER BY 1, 2"
+    ).fetchall()
+    assert ("audit", "audit_no_change", "A", "refuse_audit_change") in guards
+    assert ("audit", "audit_no_truncate", "A", "refuse_change") in guards
+    others = [guard for guard in guards if guard[:2] != ("audit", "audit_no_change")]
+    assert {table for table, *_ in others} >= set(APPEND_ONLY)
+    assert {(function, enabled) for _table, _name, enabled, function in others} == {("refuse_change", "A")}
+    source = owner.execute(
+        "SELECT p.prosrc FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace"
+        " WHERE n.nspname = 'hub' AND p.proname = 'refuse_change'"
+    ).fetchone()
+    assert source is not None
+    assert "audit" not in source[0]
+    assert "OLD.kind IN ('session.terminal', 'browser.action')" in source[0]  # the event branch of 0051_storage_bounds
+    migration = MIGRATIONS / "20261215135608_audit_anchor.sql"
+    defines = re.compile(r"CREATE\s+(OR\s+REPLACE\s+)?FUNCTION\s+hub\.refuse_change\b", re.IGNORECASE)
+    assert defines.search(migration.read_text(encoding="utf-8")) is None
 
 
 def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Connection[Any]) -> None:
@@ -2909,9 +3111,12 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # migration 20261212090949_hold_subjects), and the guard that keeps a retired device retired (ADR-1006, migration
     # 20261212091414_device_retirement), and the hierarchy and keys of tasks (ADR-906 section 2, migration
     # 20261212172315_issue_types: the level of a type, the guard of a tree, the topic of a sub-task, the next key), and
-    # the claim of a core pull request by its links (ADR-1137 section 7, migration 20261214231556_core_pull_claimed)
+    # the claim of a core pull request by its links (ADR-1137 section 7, migration 20261214231556_core_pull_claimed),
+    # and the time of a core pull request's newest change (ADR-1316 P5, migration 20261215213012_core_pull_facts)
     assert functions == sorted(
         [
+            ("core_pull_changed",),
+            ("core_pull_changed_by",),
             ("core_pull_claimed",),
             ("core_pull_claimed_now",),
             ("device_presence_kept",),
@@ -2921,8 +3126,14 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("keep_row",),
             ("nonce_owner",),
             ("request_nonce_owner",),
+            ("prune_audit_reads",),
             ("prune_browser",),
             ("prune_terminal",),
+            # the owner's rule of 2026-12-15 on stored event contents and the one way they leave the event table
+            # (migration 20261215135002_event_contents_cleanup)
+            ("event_contents_2026_12",),
+            ("prune_event_contents",),
+            ("refuse_audit_change",),
             ("refuse_change",),
             ("session_agent_path",),
             ("session_binding_fixed",),
@@ -3017,6 +3228,8 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         # one live review comment of a kind per pull request, head and result - defects and, for Review 2, blocks_merge,
         # a null equal to another (ADR-1145, migration 20261214181503_review_claims)
         ("review_claim", "wg_id, tag, head, run, defects, blocks_merge) NULLS NOT DISTINCT WHERE (released_at IS NULL"),
+        # one open hold per session (ADR-1148 section 6, migration 20261214121724_urgency_hold)
+        ("urgency_hold", "session_id) WHERE (released_at IS NULL"),
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -3093,6 +3306,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
             "(confirm_by, asked_at DESC, operation_id DESC, subject_id DESC) WHERE (confirm_by IS NOT NULL)",
         ),
         ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
+        ("approval_passkey", "(user_id, created_at)"),  # migration 20261216011500_approval_passkey (ADR-849)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
         ("pr_link", "(session_id)"),  # spec 16 section 18.6, migration 0079_pr_link_session
         # the open list of a workgroup (`state=open`), migration 20261212090638_pr_link_open
@@ -3162,7 +3376,13 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("access_observation", "(org_id, received_at)"),
         ("access_limit", "(access_key, at)"),
         ("access_limit", "(org_id, created_at)"),
-        # the time window of the audit lists, migration 0084_audit_time_window (rule E-58)
+        # ADR-1148 section 6, migration 20261214121724_urgency_hold: the holds of a task by time, the open holds of an
+        # organization
+        ("urgency_hold", "(task_id, held_at)"),
+        (
+            "urgency_hold",
+            "(org_id) WHERE (released_at IS NULL)",
+        ),  # the time window of the audit lists, migration 0084_audit_time_window (rule E-58)
         ("audit", "(org_id, at) WHERE (org_id IS NOT NULL)"),
         ("audit", "(actor_id, at) WHERE ((actor_id IS NOT NULL) AND (org_id IS NULL))"),
         ("audit", "(agent_id, at) WHERE (agent_id IS NOT NULL)"),
@@ -3221,6 +3441,15 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("milestone_task", "(milestone_id, task_id) WHERE (ended_at IS NULL)"),
         ("milestone_task", "(task_id) WHERE (ended_at IS NULL)"),
         ("milestone_item", '(milestone_id, "position") WHERE (ended_at IS NULL)'),
+        # rule E-87, migration 20261215134311_session_live: the reads of the live sessions' access orders
+        ("session", "(id) WHERE (state <> ALL (ARRAY['stopped'::text, 'failed'::text]))"),
+        # and the limits that can still hold, which `_UNDECIDED` probes for each live session
+        ("access_limit", "(access_key) WHERE ((ended_at IS NULL) AND (kind <> 'deferred'::text))"),
+        # the routing from its newest start on (ADR-1191, migrations 20261215234412_prompt_route_start and
+        # 20261215234413_prompt_route_start_index): a task's starts, and its prompts from the index alone
+        ("prompt_route_start", "(task_id, created_at, session_id)"),
+        ("event", "(task_id, received_at) INCLUDE (id, scope_id, scope_seq, author_id) WHERE (kind = 'prompt'::text)"),
+        ("event", "(task_id, scope_id, scope_seq) INCLUDE (received_at) WHERE (kind = 'prompt'::text)"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
@@ -3268,7 +3497,12 @@ def test_named_checks(owner: psycopg.Connection[Any], table: str, name: str, def
         ("user_settings", "model_access", ["auto", "subscription", "api_key", "platform"]),
         ("user_settings", "locale", ["de", "en"]),
         ("user_settings", "theme", ["system", "light", "dark"]),
-        ("ceremony", "kind", ["register", "login", "add_passkey", "recovery", "recovery_rotate"]),
+        # migration 20261216011500_approval_passkey (ADR-849 section 5)
+        (
+            "ceremony",
+            "kind",
+            ["register", "login", "add_passkey", "recovery", "recovery_rotate", "add_approval_passkey"],
+        ),
         ("device", "kind", ["platform", "org"]),
         ("device", "state", ["pending_certification", "active", "decertified", "removed"]),
         ("invite", "scope", ["platform", "org"]),
@@ -3510,8 +3744,10 @@ def _privileges(connection: psycopg.Connection[Any], role: str, table: str) -> s
 def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any]) -> None:
     for table in EXPECTED:
         granted = _privileges(owner, migrated_db.writer_role, table)
-        if table == "schema_version" or table in KEEP_TABLES:
-            # the keep tables are written by their triggers only (rule E-66): the hub code cannot forge a row
+        if table in ("schema_version", "event_removed") or table in KEEP_TABLES or table in OWNER_WRITTEN:
+            # the keep tables are written by their triggers only (rule E-66): the hub code cannot forge a row; the
+            # placeholders of removed event contents only by `hub.prune_event_contents` (owner's decision of
+            # 2026-12-15, migration 20261215135002_event_contents_cleanup)
             assert granted == {"SELECT"}, table
         elif table in (
             "event_audit_cover",
@@ -3526,6 +3762,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "auto_merge_release",
             "pr_link_auto_merge",
             "auto_merge_state",
+            "core_pull_facts",  # never deleted (E-66, migration 20261215213012_core_pull_facts)
             "pr_fix_setting",
             "pr_fix",
             "pr_fix_state",
@@ -3600,6 +3837,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "work_log",
             "session_access",
             "access_limit",
+            "urgency_hold",
+            "urgency_figure",
             "vault_item",
             "vault_send",
             "mailbox_write",
@@ -3607,6 +3846,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "repo_snapshot",
             "repo_item",
             "renewal_handover",
+            "minted_handover",
             "monitor",
             "monitor_run",
             "monitor_hit",
@@ -3644,7 +3884,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # 20261214110324_core_pulls); an ignored core pull request is ended by a mark (migration
             # 20261214222314_core_pull_ignore);
             # a handed-over renewal is kept, its confirmation is set once (E-66; ADR-538 section 6, migration
-            # 20261211140635_renewal_handover);
+            # 20261211140635_renewal_handover); a handed-over minted token alike (migration
+            # 20261215193222_minted_handover);
             # a watch is ended, never deleted (E-66; ADR-906 section 9, migration 20261211180947_work_watchers);
             # an own issue type is archived, a type a topic offers is hidden, a key is ended and a topic's counter only
             # grows - never deleted (E-66; ADR-906 section 2, migration 20261212172315_issue_types);
@@ -3652,6 +3893,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # deleted (E-66; ADR-906 section 1, migration 20261211180655_workflows);
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
             # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions);
+            # a hold by urgency is ended by a mark, never deleted (ADR-1148, migration 20261214121724_urgency_hold),
+            # and the figure kept for it is overwritten by a newer one (migration 20261215092422_urgency_figure);
             # a vault item is revoked by a mark, never deleted (ADR-904 S1a, migration 20261210225037_vault_items); a
             # held telegram.send is decided once, never deleted (ADR-904 S2b, migration 20261211193612_vault_telegram);
             # a mailbox's writing settings are replaced, never deleted (ADR-904 S2a, migration
@@ -3661,11 +3904,19 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # monitor, its runs, hits and wakes are kept when the mode goes off, its check versions and tellings are
             # append-only (E-66; ADR-940, migration 20261211141501_monitor)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table in ("central_certificate", "relay_key", "relay_grant", "central_secret"):
+        elif table in (
+            "central_certificate",
+            "relay_key",
+            "relay_grant",
+            "central_secret",
+            "central_route",
+            "central_transfer",
+        ):
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,
             # migration 20261210111730_central_executor); the same for the boot keys and grants of the central model
-            # relay (section 3a, migration 20261212130513_relay_grants) and every version of a central secret (section
-            # 5, migration 20261212130514_central_secrets)
+            # relay (section 3a, migration 20261212130513_relay_grants), every version of a central secret (section
+            # 5, migration 20261212130514_central_secrets) and the routes and the record of the transfer relay
+            # (section 4b, migration 20261216020141_central_transfer)
             assert granted == {"SELECT", "INSERT"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
@@ -3715,12 +3966,16 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
     assert f"{migrated_db.writer_role}=c/" in database_acl[0]
     functions = (
         "refuse_change",
+        "refuse_audit_change",  # the row guard of `hub.audit` (ADR-063 section 6)
         "task_number",
         "session_agent_path",
         "task_status",
         "task_workflow_status",
         "prune_terminal",
         "prune_browser",
+        "event_contents_2026_12",
+        "prune_event_contents",
+        "prune_audit_reads",  # ADR-063 addendum of 2026-12-15: only the owner calls it, nobody else is granted it
         "device_presence_kept",
         "keep_row",
         "keep_in_place",
@@ -3732,6 +3987,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "device_retired_final",
         "core_pull_claimed",
         "core_pull_claimed_now",
+        "core_pull_changed",
+        "core_pull_changed_by",
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

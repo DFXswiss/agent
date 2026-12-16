@@ -58,7 +58,8 @@ EMPTY_SECTIONS: dict[str, Any] = {
     "vm_upgrade_version": 2,
     "agent_profiles": {"api": 1, "sessions": {}, "workgroups": {}},  # KOR-51
     "task_modes": {"api": 1, "tasks": {}},  # KOR-75
-    "monitor": {"api": 1, "runs": [], "wakes": [], "notices": [], "turns": []},  # ADR-940 (notices, turns: P3)
+    # ADR-940 (turns: P3; the notices moved to `GET /v1/device/notices`, ADR-1316 P4)
+    "monitor": {"api": 1, "runs": [], "wakes": [], "turns": []},
     "restore_reports": True,  # agent_hub.contexts.start_failures
     "mac_bookings": [],  # ADR-1106: the switch `mac_booking` (`src/agent_hub/features.json`)
     # ADR-111 addendum "a refused checkpoint stores nothing": the object limits; `size` of a chunk is accepted
@@ -69,7 +70,8 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "log_max_object_bytes": 8 * 1024**3,
         "exclude": dict(contexts_state.EXCLUDE),
     },
-    # ADR-538 step P1: without a central executor no function is central; step P2 (api 2) adds `renewals`
+    # ADR-538 step P1: without a central executor no function is central; step P2 (api 2) adds `renewals`; step P4
+    # adds `minted` (#1321); `platform_head` is absent, the hub names it to a central executor only
     "central": {
         "api": 2,
         "functions": [],
@@ -78,6 +80,7 @@ EMPTY_SECTIONS: dict[str, Any] = {
         "operations": [],
         "routed": [],
         "renewals": [],
+        "minted": [],
     },
     "capacity_move": {"api": 1},  # ADR-631: to a runner of `capacity.move` (the tests' devices, ADR-1284 decision 6)
     "queue_move": {"api": 1},  # ADR-953 decision 4: always

@@ -320,6 +320,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: user
 - Route: `/subscriptions`
   - Screen: the overview of the category "AI subscriptions", "My subscriptions": the hub's figures, the two charts open at the top, the subscriptions that need an action, and the ten with the least left behind one closed line (`?list=1`; owner decision 2026-12-11) (§4.0 "My subscriptions", ADR-091, ADR-796)
+  - Screen: right below the header and the state of the load, above the hub's figures, the line of the urgency rule while its switch is on (ADR-1148).
   - Right: user
 - Route: `/subscriptions/all`
   - Screen: its full list: every subscription of the user with its readings in its category on three levels and, apart, every subscription of another owner the user's sessions may use, grouped by organization, one shared with an organization named by its owner's member name, one of the operator's pool by nobody (§4.0 "My subscriptions", ADR-091, ADR-703, ADR-754)
@@ -778,11 +779,12 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - Tile: `stuck`
     - English: Stuck
     - Deutsch: Steckt fest
-    - Counter: records: `open_stuck`: `blocked` except `quota_wait` (what somebody must push; its restart is HOT-51's); cards "Failed"
+    - Counter: records: `open_stuck`: `blocked` except `quota_wait` and `urgency_hold` (what somebody must push; its restart is HOT-51's); cards "Failed"
   - Tile: `paused`
     - English: Paused
     - Deutsch: Pausiert
     - Counter: records: `open_paused`: `blocked/quota_wait` – waits for model quota and continues by itself; cards "Paused"
+    - Counter: `open_paused` also counts `blocked/urgency_hold`, held by the urgency rule, which continues by itself (ADR-1148).
   - Tile: `result`
     - English: Result ready
     - Deutsch: Ergebnis liegt vor
@@ -847,6 +849,18 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   in the hub's order in the open, so the action is not hunted for, the next ten of them behind its own closed line "Show
   the other waiting ones (n)" (`?waiting=1`) and, when more ask, "Show all {n}" beside that line; a further subscription that holds no token yet is in the closed list,
   with its "Log in now".
+  While the switch `urgency_quota_pause` is on, one line right below the page's header and the state of the load, above the login and the figures (`SubscriptionsScreen`).
+  It names how many tasks the urgency rule holds now in the workgroups the user reads, per organization that holds any there, and the thresholds ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §7, `urgency_holds` of the summary; `ui/subscriptions/UrgencyHolds.tsx`).
+  The count matches the tile "Paused" it links to: a task of a workgroup the user does not read is in neither.
+  For example: "Tasks paused by their urgency now, in the workgroups you read: DFX: 3 · Labs: 1 – A task pauses while its organization's free subscription quota is below 10 % (urgency low), 6 % (normal) or 3 % (high); urgent tasks never pause." /
+  "Jetzt wegen ihrer Dringlichkeit pausierte Aufgaben in den Arbeitsgruppen, die du liest: DFX: 3 · Labs: 1 – Eine Aufgabe pausiert, solange das freie Abo-Kontingent ihrer Organisation unter 10 % (Dringlichkeit niedrig), 6 % (normal) oder 3 % (hoch) liegt; dringende Aufgaben pausieren nie."
+  Without an organization that holds a task the count reads "none" / "keine".
+  The organizations stand in the hub's order, the most held first.
+  The line names at most ten organizations (C3 of §12.3c); with more, the disclosure "{n} more – show" / "{n} weitere – anzeigen" below it (`calm/Disclosure.tsx`, `{n}` the number of the rest) opens the organizations after the first ten in place, in the same form.
+  Each organization stands once on the page, also with the disclosure open (§12.3b).
+  Each count is a link to that organization's start page with the tile "Paused" open (`/o/{org}?show=paused`), the one place of that list (E-61, `one-place.test.tsx`); that tile also holds the tasks that wait for model quota.
+  The page shows no total over the organizations (the hub names none, and the client adds nothing up) and no figure of an organization; the counts and the thresholds are the hub's, and every number is formatted by locale.
+  While the switch is off the line is not shown.
   The page may exceed C2 (ADR-796 §8 point 6); to keep it
   short (ADR-796 §8 point 5) the table "When free again – without further use" below the course is
   folded behind its line, and the switch "Fable" stands in the head of the page, on the row of "Who used how much".
@@ -1269,11 +1283,12 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   - State: `failed`
     - English: Failed
     - Deutsch: Fehlgeschlagen
-    - When (the hub's record): every `blocked` record except `quota_wait`
+    - When (the hub's record): every `blocked` record except `quota_wait` and `urgency_hold`
   - State: `paused`
     - English: Paused
     - Deutsch: Pausiert
     - When (the hub's record): `blocked/quota_wait` (waiting for model quota, continues by itself; a stored `working/quota_wait` of before 2026-12-01 as well)
+    - When (the hub's record): also `blocked/urgency_hold`, held by the urgency rule, which continues by itself (ADR-1148).
   - State: `closed`
     - English: Closed
     - Deutsch: Abgeschlossen
@@ -1317,7 +1332,8 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   `session_failed`, `guest_error`, `device_unreachable`, `no_capacity` offer "Try again" (a follow-up prompt starts a
   new main session); `device_failed` ("Interrupted – the computer failed" / "Unterbrochen – der Rechner ist
   ausgefallen", `blocked`, ADR-087) offers nothing: the task moves by itself, also one pinned to the failed computer (rule E-78
-  point 6); `quota_choice` ("Your subscription is used up until 14:05 – continue with DFX access?") offers
+  point 6); only a failed computer interrupts a task - a device whose runner is below the minimum version (KONZEPT E-89)
+  interrupts nothing, it ends resting sessions with the same code `device_failed`, whose session and operation texts name both triggers; `quota_choice` ("Your subscription is used up until 14:05 – continue with DFX access?") offers
   "Continue with DFX access" (`POST /v1/tasks/{task}/model-consent`) and, to the task's owner only, "Always" (the
   setting `fallback.own_to_dfx` of §8.2), with the note that DFX access is charged and that the task otherwise
   continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
@@ -1326,6 +1342,12 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   and needs nobody; `model_retry` (category `working`, FIX-02 amendment 2026-12-11: the platform continues by itself
   a turn a model rate limit, an overload or a server error ended) names its time the same way ("Model provider busy –
   continues by itself at 00:34") and needs nobody; the title of every entry is the link to its task (`attention.open`; there is no control "Open task").
+  `urgency_hold` (category `blocked`, ADR-1148; only while the switch `urgency_quota_pause` of `src/agent_hub/features.json` is on) names no time, because the task continues when its organization's free subscription quota is back at the threshold of its urgency and the pause has lasted at least 15 minutes.
+  Its reason in plain words: "Paused by its urgency – the organization's free subscription quota is low" / "Pausiert wegen ihrer Dringlichkeit – das freie Abo-Kontingent der Organisation ist knapp" (`attention.reason.urgency_hold`).
+  Its next step (the hub's `next_action` `urgency`) is no control but one sentence (`attention.urgency.hint`, `ui/screens/home/Actions.tsx`): "The task continues by itself once the organization's free subscription quota is back at the threshold of its urgency and the pause has lasted at least 15 minutes." /
+  "Die Aufgabe geht von selbst weiter, sobald das freie Abo-Kontingent der Organisation wieder die Schwelle ihrer Dringlichkeit erreicht und die Pause mindestens 15 Minuten gedauert hat."
+  Its second sentence, as conditional as the task's line (§5.1c): "A higher urgency on the task lifts the pause at once when the quota reaches its threshold, and “Urgent” always does." / "Eine höhere Dringlichkeit in der Aufgabe hebt die Pause sofort auf, wenn das Kontingent ihre Schwelle erreicht, „Dringend“ immer."
+  The urgency is raised in the task's fields (§5.2b), which the entry's title opens; a raise whose new threshold the figure reaches at that moment, and always a raise to `urgent`, releases the task at once; a figure that reaches the threshold only later releases it after the minimum hold (ADR-1148 §3).
   Users without write access see the entry without controls.
 - **New task**: right below the overview stands the one control "New task" (`home.new`, `?new=1`), which opens the
   composer of §4.1 in a compact form (context line with the workgroup selector and the prompt field); it stands open
@@ -1561,6 +1583,7 @@ workgroup uploads nothing again and re-sends the identical prompt.
   (category `interrupted`, ADR-087) – `device_failed` ("Interrupted: the device failed – the task continues once the
   device is back or another suitable device can take it over"); no action: it moves by itself, also when a
   device was chosen for it (rule E-78 point 6).
+  Only a failed device interrupts; a device below the minimum runner version (KONZEPT E-89) interrupts no task, its successor waits with `device_outdated` (category `waiting_for_device`).
 - The task header and the sessions tab name device and VM of the running session ("on <device> · vm-…").
 - `working` reached: panel collapses into a one-line summary "Ready in 4.2 s" (kept in the chat timeline).
 - `failed`: error from the catalog (`state_reason`) and "Retry" (sends the same prompt as a follow-up, §5.2).
@@ -2154,15 +2177,17 @@ main session (`core/sessions/failover.ts`; missing or malformed: nothing is show
   - Shown (en / de): warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}.
     The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", without an action (rule E-78 point 6: it moves by itself, also when pinned to the failed device)
 - Field: `failover_of` without `cut: true` and without `model_outdated: true`
-  - Shown (en / de): muted line "Continued on another device after a device failure (from the last saved checkpoint)" / "Nach einem Geräteausfall auf einem anderen Gerät fortgesetzt (Stand des letzten gesicherten Checkpoints)"
+  - Shown (en / de): muted line "Continued after a device failure or a runner below the minimum version (from the last saved checkpoint)" / "Nach einem Geräteausfall oder einem Runner unter der Mindestversion fortgesetzt (Stand des letzten gesicherten Checkpoints)": the device failed, or it runs a runner below the minimum version (KONZEPT E-89)
 - Field: `failover_of` with `cut: true` (ADR-631 §6 step 4)
   - Shown (en / de): no device failure line: the session repeats a turn cut on a device short of room, and the move note below shows it
 - Field: `failover_of` with `model_outdated: true` (ADR-641 §2 as amended 2026-12-12)
   - Shown (en / de): no device failure line: muted line (`task.model-outdated`) "Continued on a device that runs the chosen model – the previous device could not run it, so its start there was ended" / "Auf einem Gerät fortgesetzt, das das gewählte Modell ausführt – das vorige Gerät konnte es nicht ausführen, darum wurde der Start dort beendet"
 
-The Sessions tab marks a session `stopped` with `device_failed` "Cancelled because the device failed" / "Wegen
-Geräteausfall abgebrochen"; the error catalog has `device_failed` (session end reason, scheduling reason, operation
-error code).
+The Sessions tab marks a session `stopped` with `device_failed` "Cancelled because the device failed or runs a runner
+below the minimum version" / "Abgebrochen, weil das Gerät ausgefallen ist oder mit einem Runner unter der
+Mindestversion läuft"; the error catalog has `device_failed` (session end reason, scheduling reason, operation error
+code), naming both triggers: the device failed or runs a runner below the minimum version (KONZEPT E-89, which reuses the
+code, so an older guest needs no new text).
 
 **A move off a device short of room** (ADR-631 §9, and for a task whose work VM start is stuck ADR-953 decision 4; always, no gate since ADR-1284; the hub writes the row at the move's end).
 No step before a move: the person is not asked.
@@ -2215,6 +2240,21 @@ A session the platform continued after its access was renewed (cause `renewed`, 
 a session that waits because no subscription covers its model (cause `model_unavailable`, ADR-081 §4 point 8) shows "Waiting: no subscription with access to <model> free" / "Wartet: kein Abo mit Zugang zu <Modell> frei".
 It is read when the page opens, when the task or its main session changes state and
 after a reconnect; without a switch, or when the task cannot be read, nothing is shown.
+
+Beside it the task page shows the hold of the urgency rule ([ADR-1148](../adr/1148-pause-tasks-by-urgency-when-free-subscription-quota-is-low.md) §7; `urgency_hold` of `GET /v1/tasks/{task}`, read at the same moments, on a change of the task's urgency or record and on a `session` frame of its main session) in one line (`ui/screens/task/UrgencyHoldLine.tsx`, catalog `model`, keys `urgency.hold*`):
+"Paused by its urgency “Normal”: the organization's free subscription quota is 4.5% (as of 14:05); the threshold of this urgency is 6%." /
+"Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation liegt bei 4,5 % (Stand 14:05); die Schwelle dieser Dringlichkeit ist 6 %."
+A second sentence follows on the same line: "It continues by itself once the figure is at 6% or above and the pause has lasted at least 15 minutes; a higher urgency lifts the pause at once when the figure reaches its threshold, and “Urgent” always does." /
+"Die Aufgabe geht von selbst weiter, sobald der Wert bei 6 % oder darüber liegt und die Pause mindestens 15 Minuten gedauert hat; eine höhere Dringlichkeit hebt die Pause sofort auf, wenn der Wert ihre Schwelle erreicht, „Dringend“ immer."
+The hub sends that `session` frame with every hold that begins or ends: it is the moment for a hold the attention record does not show, under an open question (shown above the hold before and after) or for a session held while idle (it stays `suspended`); as the frame's row and newest transition stay the same, the store counts the frames per session (`sessionFrames`).
+The urgency is the word of the ticket field, the figure is the hub's `figure.free_percent` with the time of `figure.measured_at`, and the threshold is the hub's, each formatted by locale.
+The hub's urgency and threshold are the task's current ones, the threshold that decides the release, also after the urgency was lowered or raised during the hold; the line never says that the figure is below the threshold, because a hold stands for its minimum time also at the threshold or above.
+"At once" is the raise itself: the hub ends the hold when the person raises the urgency to one whose threshold the figure reaches at that moment (ADR-1148 §3 point 3); a figure that reaches the threshold only later ends the hold after its minimum time, and a lowering never ends it.
+The words of the quota follow the variant of the hold: "free subscription quota" / "freie Abo-Kontingent" for `general`, the catalog's word of the other variant (`urgency.quota.fable`) for it.
+Without a figure the first sentence reads "Paused by its urgency “Normal”: the organization's free subscription quota is not measured right now; the threshold of this urgency is 6%." / "Pausiert wegen der Dringlichkeit „Normal“: Das freie Abo-Kontingent der Organisation ist gerade nicht gemessen; die Schwelle dieser Dringlichkeit ist 6 %."
+Without a hold, and while the switch `urgency_quota_pause` (`src/agent_hub/features.json`) is off and the field is absent, nothing is shown.
+Besides the moments of the model switch's line, the line reads the task again when the task's urgency changes (the live `task` frame: a raise that leaves the hold standing changes its threshold, not a state) and when its attention record changes (the live `attention` frame: a hold that ends, also of a session held while idle).
+There is no timer, and a failed read keeps what is shown.
 
 ### 5.1d Monitors (`/monitors`, `/monitors/all`, [ADR-940](../adr/940-monitor-mode.md) §8)
 
@@ -2704,6 +2744,10 @@ one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
     line of an error, else its line count "12 lines" -, error flag).
     An event keeps no content of a file or output
     since the owner's decision of 2026-12-12 (ADR-025 addendum); an event stored before shows its text as before.
+  - A placeholder of an event the hub's cleanup removed (`GET /v1/scopes/{wg}/removed-events?task=…`, newest first along
+    `next_before` only down to the chat's floor, the oldest event seq it shows, read after the newest page when the chat opens and again with every refresh after the live channel's resync, and for the range "Earlier" adds below the old floor, never every page in a loop (ADR-086 §1); owner decision of 2026-12-15, ADR-111 addendum 2026-12-15 on event contents) – a neutral
+    row "Entry removed (cleanup 2026-12)" / „Eintrag entfernt (Aufräumen 2026-12)“ where the event stood, like an
+    unverifiable item, never content; the tab "Claude Code" (§5.2a) draws it as a dim line.
   - `operation.params` / `operation.result` + `operation` rows – inline card with type, state badge (live), and
     result links (PR URL, commit SHA, comment URL, issue number and URL, connected login); duplicates show
     "duplicate of …" linking the original.
@@ -2722,6 +2766,7 @@ one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
     behind "Show changes" (monospace, no syntax highlighting dependency, rendered only while expanded and at most
     20 000 characters at a time, "Show more"); whether such old data is removed is the owner's separate decision
     (E-66).
+    By the owner's decision of 2026-12-15 the class `event-contents-2026-12` removes, by hand, the `session.file` events stored before 2026-12-14 above 8192 sealed bytes, and the chat shows the placeholder „Eintrag entfernt (Aufräumen 2026-12)“ where each stood ([ADR-111](../adr/111-bounded-hub-storage.md) addendum 2026-12-15 on event contents).
     Two or more
     consecutive `session.file` items of one session are one row "N files changed" with the time span (HOT-05); it
     expands to the list of files, 50 at a time ("Show more files", at most 200 rendered; beyond that the first files
@@ -2922,7 +2967,8 @@ Logs stored before open as described.
 A work VM that starts implicitly (`workvm.state` `starting`) counts down like an
 open `workvm.request`; a stopped one (paused session) reads "stopped – starts again on the next use".
 A run whose own last event still says running while its operation is `failed` with `device_failed` is shown
-cancelled with "Reason: the device failed" / "Grund: Gerät ausgefallen" (the hub cannot write the encrypted run
+cancelled with "Reason: the device failed or runs a runner below the minimum version" / "Grund: Gerät ausgefallen oder
+Runner unter der Mindestversion" (KONZEPT E-89; the hub cannot write the encrypted run
 event; the operation state wins, ADR-087 §5).
 An ended test run and an ended `workvm.run` job of a work VM (not of a dedicated Mac, which records none) offer their
 memory timeline (JOB-TIMELINE, 08-monitoring.md §4.1) on their chat card, where the session page shows its runs
@@ -3030,14 +3076,14 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   row without a body (older runner), without the epoch's key or whose body does not open is shown as "Pull request
   (details unavailable)" with its task (`core/pulls/links.ts`).
 - **State.**
-  Repository, number and state are read by a device: device request `github.pull_status` to the device the
-  hub prefers (`GET /v1/me/devices?purpose=pull_status&wg=…&task=…`, rule E-58: the task's device, else a device of
-  the workgroup, online ones first; a central executor assigned to the workgroup that takes device requests, online
-  or not, takes the place of a platform device, also where none was preferred, while a device of an organization that
-  would be preferred keeps its place, `03-api.md` §4.1, ADR-538 step P1; one whose keys the verified logs do not
-  confirm is not used), with every pull
-  request of the view batched into one request
-  (≤ 50, one request at a time; the task is named when the batch has one, `core/pulls/status.ts`).
+  The state of a pull request comes from the hub alone, never from a device (ADR-1316 work package P2): the summary
+  of the organization (`GET /v1/orgs/{org}/pulls/summary`, the core repositories the hub keeps with their
+  `read_error`) and the hub's row of each pull request (`GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`,
+  ADR-1137), with every pull request of the view batched into one read (≤ 50, one batch at a time,
+  `core/pulls/status.ts`).
+  A pull request of a repository the hub does not keep fails with `not_kept`, one of a repository it cannot read with
+  that `read_error`, one without a row with `no_row`; a merge state the hub does not hold as current is "Being
+  checked".
   Rows show open /
   draft / merged / closed and, for an open one, "Conflict" (`mergeable: false` alone), "Being checked"
   (`mergeable: null` – never "No conflict"; read once more after 10 s by itself, then "Check again") or "No
@@ -3045,24 +3091,17 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   On the task page while its head is the task at a glance (§5.1e), the row of a pull request the head lists leaves out the state word open, draft, merged or closed and the conflict state, whose one place is then the head; a state of the row's own read (being read, not readable, failed) and everything else of the row stay.
   `github_not_connected` offers "Connect GitHub" in the row
   (§8.1, E-05); other failures show their reason and "Check again".
-  A pull request whose head is in another
-  repository (a fork) says that "Fix conflicts" is not available.
+  The hub's row names no head repository, so the row takes the pull request's own repository as its head's (`core/pulls/checks.ts` `fromHub`) and offers a conflict of a pull request from a fork as fixable.
+  This is a declared limit (ADR-1316 P2): the session of the linked task finds out when it pushes.
   A link the hub knows as merged or closed (its
   `outcome`, reported by the device that registered it; [KONZEPT E-58](../KONZEPT.md#e-58)) is shown as "Merged" /
   "Closed" with the address on GitHub and is never read by itself (`core/pulls/view.ts` `displayOf`, `ended`);
   "Check again" still reads it.
-  Every other row shows the merge state the platform keeps (`watch` of the row,
-  ADR-608) at once, before any device answered (`kept`; contracts/changes/PR-LIST-OPEN.md): the row never waits for a
-  device.
-  A row reads by itself only a link whose kept state the hub does not call current ("Updating…" beside it),
-  one without a kept state and a kept conflict ("Fix conflicts" needs the pull request itself, a fork is not fixable;
-  `readsByItself`); the read runs in the background and its answer replaces the kept state in the row as it arrives,
-  while a failed read leaves the kept state with the failure's reason.
-  When the platform's own watch reads a pull
-  request (the device of the task's session, ADR-608) and its state changes, the hub sends the live frame `pr_watch`
-  to the readers of the workgroup and the row shows the new kept state at once (`core/store/slices/pulls.ts` `frames`),
-  also over an older device answer: a kept state of another `checked_at`, from the frame or a reloaded list, wins
-  over the answer (`supersede`), and the row reads anew only as above.
+  Every other row shows the merge state the platform keeps (`watch` of the row, ADR-608) at once, before the read of the hub's row answered (`kept`; contracts/changes/PR-LIST-OPEN.md): the row never waits for that read.
+  A row reads the hub's row by itself (`core/pulls/hubState.ts` `readStatuses`) only for a link whose kept state the hub does not call current ("Updating…" beside it), one without a kept state and a kept conflict ("Fix conflicts" needs the pull request's own state; `readsByItself`).
+  The read runs in the background and its answer replaces the kept state in the row as it arrives, while a failed read leaves the kept state with the failure's reason.
+  When the platform's watch of a pull request (ADR-608) sees its state change, the hub sends the live frame `pr_watch` to the readers of the workgroup and the row shows the new kept state at once (`core/store/slices/pulls.ts` `frames`).
+  This holds also over an older answer of the hub's row: a kept state of another `checked_at`, from the frame or a reloaded list, wins over the answer (`supersede`), and the row reads anew only as above.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform
   instruction v2 without its reason line (ADR-1088 section 9: `core/pulls/instruction.ts`, one text with the hub's
   `agent_hub/autofix/instruction.py` and the tool's `agent_runner/github/fix_instruction.py`, kept equal by
@@ -3089,10 +3128,11 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   stopped) or, without one, the setting (on, off, by default), the reason of the closed list
   `enums/auto-merge-reasons.json` in the user's language (for example "release branch, a person merges it",
   "protected path, a person merges it", "A38 is not approved (the guard, or the approval gate where the guard is removed)") and the refused attempts of the head.
-  `inherit` is the default since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default"): the hub merges the pull request once it is finished, with or without the task's working mode `auto_merge`.
+  `inherit` is the default since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default"): the hub merges the pull request once it is finished, since ADR-1276 only when its head is in a class that changes nothing in production, which the hub decides itself for every setting and mode (ADR-1316 P5, ADR-1276 addendum of 2026-12-16).
+  A head in no class shows "Auto-merge: waiting – not eligible: <class_reason>" (`pulls.auto-merge.reason.not_eligible.why` with `pulls.auto-merge.class-reason.<class_reason>`, the hub's `class_reason`; without it the rule itself, `pulls.auto-merge.reason.not_eligible`).
   The line is left out for a link with the setting `inherit` only while the hub has it not in effect and gives no state (for example its task is closed or its pull request ended without the hub's merge); an open link the hub decides on always shows its state.
   Writers of the workgroup get "Auto-merge settings" in the row of an open link, closed until asked for (C6): on,
-  off or by default (the hub merges once the pull request is finished), the optional extra conditions (GitHub approvals of the head 0-10,
+  off or by default (the hub merges once the pull request is finished, if it is tests only, ADR-1276), the optional extra conditions (GitHub approvals of the head 0-10,
   at most 20 named checks one per line, a quiet time after the last push of 0-1440 minutes; an out-of-range field is
   named and nothing is sent), and the sentence that the platform never merges into staging or main nor a change of a
   protected path.
@@ -3195,10 +3235,10 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   While "Responsible" is set the page reads the task rows and openers of every loaded link without such a person, so the filter takes every loaded row.
   While the hub sends `stale_people`, the page reads the hub's figures anew after a change of the person by hand (`refreshCounts`); without them it reads nothing more, because the counts do not change with a person.
   A row is two short lines: the state in words with its tone, the conflict state, `owner/name#n` as the link to GitHub, the title and the actions.
-  The second line holds the task, the responsible person, the age, the migration check in one sentence, the review verdict, the auto-merge line and "Details".
+  The second line holds the task, the responsible person, the age, the hub's reader when it is not `ok` (`ReaderLine`: throttled by GitHub until a time, or without the hub's GitHub App, so the row is the hub's last read), the migration check in one sentence, the review verdict, the auto-merge line and "Details".
   The age reads "Opened …" for a pull request a session opened and "Linked …" for one a person linked, with "Older than 24 h" in the warning tone where the hub says so.
   The actions are "Fix conflicts" as the one primary button, and "Check again" with "Unlink" apart (danger tone, C13) in the row's menu.
-  "Details" holds who opened it, the migration check in full, the responsible person by hand, the auto-merge settings and "Who worked on it"; the task tab shows the same rows.
+  "Details" holds who opened it, the responsible person by hand, the auto-merge settings and "Who worked on it"; the task tab shows the same rows.
   The responsible person by hand is offered to users who may write in the workgroup: "As the task" or a member (`PUT …/pr-links/{epoch}/{tag}/assignee`, `task:write`).
 - **Volume** (ADR-086 §1): the rows of the full list and of the tab are windowed lists (lists `pulls` and `task.pulls`,
   rows added per move, at most 200 rendered; only rendered rows read their state) over the hub's cursor pages
@@ -3577,6 +3617,9 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
   rotation job unassigns it).
   Members who are no admins see nothing of it.
 - Rename (admin, `device.profile`).
+- **Runner below the minimum version (KONZEPT E-89).**
+  The card of a device whose `runner_version` the hub judged `below_minimum_version` shows a red badge with the running and the expected version, "Runner below the minimum version (runs 1, needs 2) – gets no new work" / "Runner unter der Mindestversion (läuft 1, braucht 2) – bekommt keine neuen Aufträge" (an unknown running version: "runs an older runner" / "läuft ein älterer Runner").
+  A device that meets the minimum, a malformed value or an older hub without the field shows nothing; the client judges nothing itself.
 - **Names of devices without a label.**
   The runner proposes a name from the hardware (`name_hint` of the hub's device
   lists, `03-api.md` §6.2: "Mac Studio M5 Ultra", "MacBook Pro M4 Max", a Linux computer's maker and model, else the
@@ -3844,7 +3887,7 @@ workgroup (`choices` of `GET /v1/me/github-identities`, rule E-58; a task of ano
 own account of the viewer, ADR-628); the browser only leaves out an own record it could not verify, a company account a
 revoked agent wrote and, while the verified log does not name a team organization, every company account.
 Each row of the pull-request list says which GitHub account opened it ("Opened by the GitHub account
-<login>", `opened_by` of `github.pull_status`).
+<login>", the `author` of the hub's row).
 German and English.
 
 **A GitHub App as company account (ADR-681).**
@@ -3949,6 +3992,14 @@ German addresses the person as "du" and says "Session".
 - **Mailbox automation:** form for IMAP host/port/user/password/e-mail stored as `mailbox` credential; then
   `claude.login` with "automatic" mode; progress responses are displayed; fallback to the manual relay on
   `login_automation_failed`.
+- **The second agent program's subscription** (only while the hub has `multi_agent` on; the owner decision of
+  2026-12-14): "Sign in on a device" offers only devices that run this login (`programLoginDevices`:
+  `GET /v1/me/devices?purpose=program_login`, a device that announced `login.program`; when the user's devices can't,
+  the section says that a newer release of the device is needed) and sends the device request
+  `program.login {kind: "openai_subscription"}`; the response `authorize` shows the address (opened in a new tab) and,
+  where the program shows one, the code to confirm there; the device stores the `openai_subscription` record under
+  `CK` itself and answers `done`, and the credentials list reads it again - the token never appears in the UI.
+  Alternatively a login's token is pasted (password type, optional expiry) and stored by the browser.
 - **Active organization of the settings** (KOR-68): a page outside `/o/:org` opened directly (no active org yet) makes
   the landing org active – the last one used on this browser, else the first that is not private, else the first
   (`AppSession.landingOrg`; also the target of `/app`).
@@ -4378,6 +4429,9 @@ the client shows nothing of this section and sends no `handling`.
   Its statement is the hub's `state`, each with its catalog text and colour: `intact` (the chain is intact), `pending` (no broken row found so far, not every row verified yet), `broken` (the chain is broken) and `broken_row` (broken at the row of `broken_seq`).
   An answer without `state` (an older hub) shows what `ok` says, as before.
   Below that it shows the last verified row with the time of `verified.at`, the number of rows not verified yet, and the newest complete re-check from row 1 (`swept`) or that there was none yet.
+  When `proof` is `from_anchor` (ADR-063 §6), it says that the chain is provable without a gap from the signed anchor (its `seq` and `published_at`) on and before it only up to the anchor.
+  Its re-check line then names the anchor's row as where re-checks start instead of row 1, next to the newest complete re-check as stored (which may have started before the anchor).
+  An answer with an unknown `proof`, a `from_anchor` without a well-formed anchor or an anchor next to `full` is unavailable.
 - Task tab Audit: same view filtered by task.
 - Volume (ADR-086 §1): the rows are a windowed list (lists `audit` and `task.audit`): 100 rows at first, 50 more per
   "show older" or loaded page, at most 200 rendered; "Load more" (hub cursor) appears when the window reaches the

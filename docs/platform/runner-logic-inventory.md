@@ -75,14 +75,16 @@ added what the first reading missed (the `additions-*` files):
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 142 | 10 | 4 | 156 |
-| medium | 197 | 24 | 13 | 234 |
+| medium | 195 | 24 | 13 | 232 |
 | low | 91 | 23 | 80 | 194 |
-| total | 430 | 57 | 97 | 584 |
+| total | 428 | 57 | 97 | 582 |
 
-584 items in 908 modules; 427 modules decide nothing (their line in the module table names why).
+582 items in 908 modules; 428 modules decide nothing (their line in the module table names why).
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
+The items of the device read of pull-request states (GB-21, GB-22) are removed with their code: the hub keeps the state of the pull requests itself (ADR-1137, ADR-1316 work package P2).
+Its module `src/agent_runner/github/pull_status.py` is gone and has no line in the module table.
 
 ## The five highest risks
 
@@ -656,7 +658,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: policy-check, rank, choose
-  - Where: `src/agent_runner/github/migration_numbers.py` `assess`, `settle`, `_numbered`, `_with_ids`, `_repairs`, `overlaps`, `describe`, `Reader.inputs` (424-686, 837-872); `src/agent_runner/github/pull_status.py` `_migrations` (274-303)
+  - Where: `src/agent_runner/github/migration_numbers.py` `assess`, `settle`, `_numbered`, `_with_ids`, `_repairs`, `overlaps`, `describe`, `Reader.inputs` (424-686, 837-872)
   - Decides: whether a pull request is blocked for its migrations, which number or ID each file must take (`free`), which pull request keeps a shared ID (lowest number), and whether a rename is an allowed repair.
   - Package: WP-28
 - ID: GB-13
@@ -1047,7 +1049,7 @@ covers that.
   - Verdict: moves
   - Kind: threshold, measure-decide, fallback, local-state
   - Where: `src/agent_runner/admission.py` `host_cpu_sample` (124-148), `Admission.cpu_numbers` / `cpu_ok` (470-495), `cpu_load_max` (571)
-  - Decides: how many idle cores a start needs, how long a booting VM counts (1 core for 30 s), the reserve work VMs leave for sessions, and which CPU source is used (`top`, else cores less the 1-minute load).
+  - Decides: how many idle cores a start needs, how long a booting VM counts (1 core for 30 s, and on a measured host its whole memory beside the `vm_stat` reading for the same 30 s, `Admission.settling_mib`, ADR-364 addendum of 2026-12-15), the reserve work VMs leave for sessions, and which CPU source is used (`top`, else cores less the 1-minute load).
   - Package: WP-LOAD
 - ID: SE-08
   - Risk: high
@@ -2022,20 +2024,6 @@ covers that.
   - Where: `src/agent_runner/github/precheck.py` `verified_connection` (56-76)
   - Decides: whether `github.request_connection` is held until the owner connects or ends at once with `identity_unavailable` (this device can never read the connection), and whether the record's account is the one GitHub names.
   - Package: WP-26
-- ID: GB-21
-  - Risk: medium
-  - Verdict: moves
-  - Kind: policy-check, local-state, threshold
-  - Where: `src/agent_runner/github/pull_status.py` `_writer`, `_known_task`, `_pull_state`, `parse_request` (147-197, 253-271)
-  - Decides: whether the requester may read (device assigned to the workgroup, requester can read it), whether the task belongs to the workgroup, and that a repository outside the workgroup's list is not read.
-  - Package: WP-28
-- ID: GB-22
-  - Risk: medium
-  - Verdict: moves
-  - Kind: choose, fallback
-  - Where: `src/agent_runner/github/pull_status.py` `_identity`, `Reader`, `Scope`, `_read` (101-129, 200-217, 306-331)
-  - Decides: that a writer reads with the identity the task's resolution picks (the task's choice only when this device knows the task) and a reader only with the own primary record; no usable identity is `github_not_connected`.
-  - Package: WP-28
 - ID: GB-24
   - Risk: medium
   - Verdict: moves
@@ -2062,7 +2050,7 @@ covers that.
   - Verdict: moves
   - Kind: threshold, local-state, measure-decide
   - Where: `src/agent_runner/github/quota.py` `fresh_for`, `keeps`, `ResponseCache.fresh`, `ResponseCache.written` (178-199, 404-417)
-  - Decides: that the repository's answer is reused for 300 s and check runs for 60 s unless this daemon wrote to the repository; a merge's gates always ask.
+  - Decides: that the repository's answer is reused for 300 s and check runs for 60 s unless this daemon wrote to the repository; a merge's gates (`github.merge`, an auto-merge attempt) always ask.
   - Package: WP-30
 - ID: GB-30
   - Risk: medium
@@ -3413,7 +3401,7 @@ covers that.
   - Verdict: moves
   - Kind: measure-decide
   - Where: `src/agent_runner/github/identity.py` `foreign` (266), `foreign_counts` (253)
-  - Decides: nothing beyond the refusal of GA-31; it counts and logs per daemon (the exemption for `own_read` is a rule).
+  - Decides: nothing beyond the refusal of GA-31; it counts and logs per daemon, every refusal (the exemption for `own_read` was removed with its last producer, ADR-1316 P2).
   - Package: WP-26
 - ID: GA-37
   - Risk: low
@@ -4898,6 +4886,12 @@ covers that.
   - Items: SE-61
 - Module: `src/agent_runner/central/__init__.py`
   - Items: none - docstring only
+- Module: `src/agent_runner/central/handover.py`
+  - Items: none - crypto: the sealed formats of an operation handed to a central executor and the runner's signature over the boot key (ADR-538 step P4; 04-crypto.md sections 4.15f and 4.15g); seal, open, sign and verify only, nothing is chosen
+- Module: `src/agent_runner/central/minted.py`
+  - Items: none - the central executor's code and the hand-over to it (ADR-538 step P4): a runner device seals and sends the hash of a GitHub token it minted and carries out the hub's answer; the executor keeps what verifies and confirms it; nothing is chosen
+- Module: `src/agent_runner/central/reconcile.py`
+  - Items: none - registers the reconcile step that calls `central/minted.py` with the desired state; nothing is chosen
 - Module: `src/agent_runner/central/renewals.py`
   - Items: none - the central executor's code and the hand-over to it (ADR-538 step P2): a runner device seals and sends a pending renewal and carries out the hub's answer; nothing is chosen
 - Module: `src/agent_runner/central/role.py`
@@ -5040,6 +5034,7 @@ covers that.
   - Items: none - format only
 - Module: `src/agent_runner/crypto/central.py`
   - Items: none - crypto: byte copy of the hub's central-certificate check and of the seal of a handed-over renewal (ADR-538 P1 and P2; 04-crypto.md sections 4.15a and 4.15c), called by central/role.py and central/renewals.py
+  - Step P4: also the seal of a handed-over minted token (ADR-538 P4; 04-crypto.md section 4.15h), called by central/minted.py
 - Module: `src/agent_runner/crypto/central_credential.py`
   - Items: none - crypto: byte copy of the hub's form of the model-access records sealed to the central executor (ADR-1027), opened only by `central_models`
 - Module: `src/agent_runner/crypto/centralsecrets/__init__.py`
@@ -5074,6 +5069,10 @@ covers that.
   - Items: none - format, contract bounds
 - Module: `src/agent_runner/crypto/fields.py`
   - Items: none - field checks
+- Module: `src/agent_runner/crypto/handover/__init__.py`
+  - Items: none - docstring only (package marker)
+- Module: `src/agent_runner/crypto/handover/vectors.py`
+  - Items: none - test vectors only (the sealed formats of a handed-over operation, crypto)
 - Module: `src/agent_runner/crypto/hpke.py`
   - Items: none - HPKE primitive
 - Module: `src/agent_runner/crypto/identity.py`
@@ -5264,10 +5263,12 @@ covers that.
   - Items: none - hashing and parsing
 - Module: `src/agent_runner/github/gitwire.py`
   - Items: none - wire parsing only
+- Module: `src/agent_runner/github/graphql_fields.py`
+  - Items: none - lexes and parses a GraphQL document for the top-level fields of its mutations (format, ADR-1298); the allowlist they are judged against is the client's backstop in `ready_shapes`
 - Module: `src/agent_runner/github/heavy.py`
   - Items: none - docstring only, removed
 - Module: `src/agent_runner/github/hints.py`
-  - Items: none - routes the content-free hints `github_events` and `repo_overview` to their tasks
+  - Items: none - routes the content-free hints `github_events` and `fix_order_now` to their tasks
 - Module: `src/agent_runner/github/identity.py`
   - Items: GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36
 - Module: `src/agent_runner/github/issues.py`
@@ -5308,8 +5309,6 @@ covers that.
   - Items: GB-12
 - Module: `src/agent_runner/github/ops.py`
   - Items: GB-13, GB-14, GB-15, GB-16
-- Module: `src/agent_runner/github/overview.py`
-  - Items: none - reads the entries the hub assigns at the timing the hub sends and applies the hub's class rule of ADR-1035 section 6; which of the hub's two intervals applies follows the webhook liveness of DW-02
 - Module: `src/agent_runner/github/pages.py`
   - Items: GB-17
 - Module: `src/agent_runner/github/people.py`
@@ -5318,8 +5317,6 @@ covers that.
   - Items: GB-19, GB-20
 - Module: `src/agent_runner/github/pull_list.py`
   - Items: GB-17
-- Module: `src/agent_runner/github/pull_status.py`
-  - Items: GB-04, GB-21, GB-22
 - Module: `src/agent_runner/github/pull_text.py`
   - Items: GB-41
 - Module: `src/agent_runner/github/pull_update.py`
@@ -5336,6 +5333,10 @@ covers that.
   - Items: DW-02, GB-28, GB-29, GB-30
 - Module: `src/agent_runner/github/reach.py`
   - Items: GB-31
+- Module: `src/agent_runner/github/ready_rule.py`
+  - Items: none - reads the A38 review facts of one head with the merge's review rule and the trusted `.github/pr-guard.json` (measurements, ADR-1298); its refusal is the own check of `github.update_pull_request`, like `review_rule` of `github.merge`, and decides no work
+- Module: `src/agent_runner/github/ready_shapes.py`
+  - Items: none - recognises the request shapes that take a pull request out of draft and the permit of the Ready rule (format, ADR-1298); the client's refusal is the backstop of that operation's own check, like `vendor_names`
 - Module: `src/agent_runner/github/rebase.py`
   - Items: GB-32, GB-33
 - Module: `src/agent_runner/github/reconcile.py`
@@ -5356,6 +5357,8 @@ covers that.
   - Items: none - cryptography and formatting
 - Module: `src/agent_runner/github/snapshot.py`
   - Items: GB-37, GB-38, RV-06
+- Module: `src/agent_runner/github/stand_in.py`
+  - Items: none - the nil ID of the branch keeper's stand-in operation for the identity resolution; it decides nothing
 - Module: `src/agent_runner/github/tarsafe.py`
   - Items: GB-39
 - Module: `src/agent_runner/github/tasks.py`
@@ -5601,6 +5604,14 @@ covers that.
   - Items: MQ-23, MQ-30, MQ-40
 - Module: `src/agent_runner/model/reconcile.py`
   - Items: MQ-34, MQ-38
+- Module: `src/agent_runner/notices/__init__.py`
+  - Items: none - package docstring only
+- Module: `src/agent_runner/notices/delivery.py`
+  - Items: none - delivers the hub notices unchanged (ADR-1316 P4)
+- Module: `src/agent_runner/notices/hints.py`
+  - Items: none - delivers the hub notices unchanged (ADR-1316 P4)
+- Module: `src/agent_runner/notices/tasks.py`
+  - Items: none - delivers the hub notices unchanged (ADR-1316 P4)
 - Module: `src/agent_runner/operations/failures.py`
   - Items: none - the closed list of operation error codes and the two exceptions of the pipeline, moved unchanged from `extensions.py` (format)
 - Module: `src/agent_runner/relay/program_families.py`
@@ -5646,8 +5657,6 @@ covers that.
   - Items: none - package docstring only
 - Module: `src/agent_runner/monitor/executors.py`
   - Items: none - carries out the operation (ADR-940)
-- Module: `src/agent_runner/monitor/notices.py`
-  - Items: none - delivers the hub's notices
 - Module: `src/agent_runner/monitor/parts.py`
   - Items: none - reads and opens sealed parts
 - Module: `src/agent_runner/monitor/reconcile.py`
@@ -6100,6 +6109,8 @@ covers that.
   - Items: AR-04, AS-01, DV-05, DX-01, MI-19, SE-15, SE-37, SE-40, SE-53, SE-54, SE-56
 - Module: `src/agent_runner/subagents/results.py`
   - Items: AS-01
+- Module: `src/agent_runner/subagents/retries.py`
+  - Items: none - follows the hub's decision about a child refused for capacity (`refused_children`, the attempt with `retry_of` in `remote_children`, `agent_hub.sessions.child_retry`, #1310) and keeps it once seen; no clock and no retry of its own (E-76, ADR-820)
 - Module: `src/agent_runner/subagents/rules.py`
   - Items: SE-11, SE-55
 - Module: `src/agent_runner/subagents/session_request.py`

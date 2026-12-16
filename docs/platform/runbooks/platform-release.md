@@ -136,6 +136,39 @@ The image build of each environment changes on its own, never all three at once.
 A release
 back to a commit from before the setting needs the image build without it.
 
+### 0.2 Release order and the compatibility window
+
+The hub of a release is released before the runners of that release ([hub-operation.md §1](hub-operation.md#1-operating-rules)).
+The rule for every new check of the hub: a check that needs a field or a behaviour of a newer runner requires it only from a device that announced the feature of the runner that brings it (`Agent-Features`, `agent_hub.device.features`).
+The registration of an older runner without that field then passes as it did before the check existed: that is the compatibility window.
+Where letting an older runner pass would be unsafe, the hub refuses it with the code `runner_outdated`, never with a bare `params_invalid`.
+Check H3b (`review_once`) is gated on the runner's feature `review.once`: the review comments of older runners pass.
+A device that announced a feature and still leaves its field out runs a broken runner of the release, not an outdated one, and keeps the check's own code (H3b: `params_invalid`).
+The checks H3a (`label_ci`) and H3c (`merge_release`) refuse every registration without their field, also from an older runner, with `runner_outdated`.
+A device whose runner does not know `runner_outdated` reads the code it read for the same refusal before, by the operation's type: `params_invalid`, whose sentence names the missing facts, or `rights_denied` for a `github.merge`.
+A runner that knows the code names the missing registration field.
+`src/agent_hub/compat.py` lists every optional field of a registration with what the hub does without it.
+`tests/platform/hub/operations/test_compat_window.py` fails on a field that is not listed.
+It also fails on a listed optional or gated field without which the hub rejects the registration of a device that announced no feature.
+It also fails on a gated field the hub does not require from a device that announced its feature.
+It also fails on a refusal without a field the list marks as refused that is not `runner_outdated`.
+The reason: on 2026-12-15 a hub released before its runners refused every `github.comment` of the older runners for 30 minutes with a bare `params_invalid`.
+
+A hub release that drops the compatibility with an older runner (a check that refuses its operations with `runner_outdated`, or a raised runner version, §1.2 where it exists) needs every device of the environment on a runner that has the feature first.
+Before such a hub release the operator checks which devices still run an older runner:
+
+1. List the active devices that did not announce the feature, read-only with the hub's owner connection (the feature token from the pull request that adds the check, for example `code.runner_outdated`):
+
+   ```sql
+   SELECT id, kind, agent_version, updated_at FROM hub.device
+   WHERE state = 'active' AND NOT ('<feature>' = ANY(features));
+   ```
+
+2. On each device the list names, `runner_update.py plan --commit <release commit>` (§2) names `release.plan runner=switch` while its runner is older than the release.
+3. Release the runners of those devices (§1, §2) and repeat step 1 until it lists none; only then release the hub.
+
+A device that stays on an older release meanwhile keeps working for every check gated on a feature; for a check that refuses without its field it gets `runner_outdated` (or its former code) for exactly the operations that need the newer runner.
+
 ## 1. What one release does
 
 The table shows the release command, which still names a hub column: where the hub of an environment releases by
@@ -182,8 +215,7 @@ Each phase below runs only for what the plan names.
 Every phase logs its duration; the last line names all of them, and one line per component names the decision.
 Red stops the release: before the hub switch nothing changed, after it the hub or the device that turned red took its
 way back and no further device is switched.
-A device that stays on the old release is fine for the hub (it admits the
-runners of the release before it); release again once the cause is fixed.
+A device that stays on the old release keeps working for every check gated on a feature, and gets `runner_outdated` or its former code for a check that refuses without its field (§0.2); release again once the cause is fixed.
 
 A green release ends with the new runner connected to the hub.
 The owner's operational check of every release
@@ -246,6 +278,27 @@ first changed path: `component <name> <change|keep> base=<sha12> paths=<n> first
 per device (`host=do`: a host part of §2 differs - also after an exit 4 of a host part, so the same release again
 finishes it on that device alone).
 
+### 1.2 A release that raises the runner version
+
+The hub gives no work to a device whose runner is below the runner version it expects ([KONZEPT E-89](../KONZEPT.md#e-89), [ADR-1299](../adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md)).
+A release whose commit raises `RUNNER_VERSION` (`src/agent_runner/sync/ws.py`, the first one is #1299) therefore releases its runners before its hub, an exception to "update the hub before the runners" ([hub-operation.md §1](hub-operation.md#1-operating-rules)).
+An older hub ignores the header `Agent-Runner-Version`, so the new runners run under it as before, and when the new hub starts only the devices that did not get the runner are held back.
+The release command lives with the hub stack in the operator's infrastructure repository, not here, and its phases put the hub before the runners (§1): it does not choose this order by itself.
+The order an operator follows:
+
+1. On each runner device, one at a time for the first and then the others, `runner_update.py all --commit <release commit>` (§2) while the hub still runs its previous commit.
+2. Publish the runner package of the same commit for the organizations' own devices ([own-device-release.md](own-device-release.md) §2 to §4) while the hub still runs its previous commit.
+3. Check that every platform device runs the release (`release.plan runner=keep` on a second `plan`, or the device list's `runner_version` is `ok` once the hub runs the release).
+4. The hub's steps of §0 for the same commit.
+
+The rule holds for every device, also a device an organization owns.
+Such a device is not updated by `runner_update.py`: it installs the published package by itself ([own-device-release.md §5](own-device-release.md#5-what-devices-do): it checks the feed at most hourly and installs when no task runs, between 02:00 and 05:00 local time or after seven days of waiting).
+Or its owner installs the package at once as on the first installation ([05-runner.md §16](../spec/05-runner.md#16-own-device-installation-without-a-terminal), [runner-installation.md](runner-installation.md)).
+Until then the device gets no new work: a resting session with new work continues on another device of the workgroup or waits `device_outdated`, and the web device list (badge) and `agent-platform device list` show `below_minimum_version` with the running and the expected version, so the owner sees that the device must be updated.
+
+In DEV and STG the host's timer switches the hub at the merge by itself (§0): there step 4 happens at the merge, so the runner release of steps 1 and 2 follows it at once, and until then the devices take no new work and the work waits visibly (`device_outdated`).
+Together with #1284, which needs its hub with or before its runners: #1284 first (its hub, then its runners), then the runners of #1299, then the hub of #1299.
+
 ## 2. A runner device's side
 
 `runner_update.py <phase> --commit <sha>` as root, phases `adopt` (§2.1), `plan`, `preflight`, `prepare`, `switch`,
@@ -268,9 +321,10 @@ daemon's settings name; an image built or activated by hand ([golden-image-relea
 the record wrong - remove its entry, and the next release builds it.
 After the images, `images` takes the host parts
 along (the release command calls it only on devices the plan changes, `all` the same; each part checks itself, so a
-call again after an exit 4 does what is left; they also run after a failed image build, which is reported after them) (`release.host workvm=<installed|current|not_installed> claude=<installed_<V>|current|absent> program=<installed_<V>|current|absent>`):
+call again after an exit 4 does what is left; they also run after a failed image build, which is reported after them)
+(`release.host workvm=<installed|current|quota_missing|not_installed> claude=<installed_<V>|current|absent> program=<installed_<V>|current|absent>`):
 `workvm install --runner-account <account> --quota-gib <AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB>` as root with the
-daemon's settings and the command of `current`, when the daemon's settings carry that quota and the installation's
+daemon's settings and the command of `current`, when the device has work VMs (below) and the installation's
 own code (`workvm_host`, §1.1) changed since the release recorded in `<base>/.workvm-installed` (it keeps what exists
 and adds what the release needs; its pf reload
 pauses the work VMs' internet for seconds, work-vms.md §3), and `npm install -g @anthropic-ai/claude-code@<V>` as
@@ -278,6 +332,10 @@ the administrator the release command signs in as (`sudo` names them), into the 
 there is not the pin `<V>` of the release's `images/versions.json` or, on a device of the legacy path (its login
 browser `<runner home>/ms-playwright` exists), when there is none - the plan then says `host=do` for that device
 alone; a stripped device without it stays without (`claude=absent`, rule E-62).
+A host part that is red after a failed image build with exit 4 as well is named on its own line `release.host state=red reason=<reason>`, and the build's failure stays the red line.
+A host red with another exit code after a failed image build is the red line instead.
+A device has work VMs when the daemon's settings carry that quota or the volume of the slot homes is mounted at `/var/agent-workvm`; the release builds the work image on both.
+A device installed without the quota in its settings gets `workvm=quota_missing` and the red line `reason=workvm_quota_missing` (exit 4, after the other host parts): the release guesses no quota, so set it as [work-vms.md §3](work-vms.md#3-installation-root-runner-device) step 4 says and release again.
 Then, by the same rule as Claude Code (the second agent program's login runs only where the first program's login
 runs, decision A of the ADR-1027 amendment), that program's login program: on a stripped device without it nothing
 (`program=absent`, rule E-62; its doctor reports `program_login_cli` ok `stripped` there; a stripped device that
@@ -316,7 +374,7 @@ a POSIX shell reads the same way (no space around `=`, a value with spaces in do
 `IMAGES="golden workvm"`, no `$`, backquote, backslash, single quote, control character or trailing comment; anything
 else is `conf_invalid`): `RELEASE_BASE` (must match the plist), `PYTHON`, `EXTRAS`
 (default `platform,login`; `login` and its Chromium only on a device that still has its login browser `<runner home>/ms-playwright` - a device stripped per [ADR-538](../adr/538-a-runner-is-only-hardware.md) has none and gets neither back, rule [E-62](../KONZEPT.md#e-62)), `IMAGES` (default `golden workvm`; the work image only on a device with work VMs, whose daemon settings carry
-`AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB`), `HEALTH_TIMEOUT_S` (600, the window of the own-device
+`AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB` or whose volume of the slot homes is mounted at `/var/agent-workvm`), `HEALTH_TIMEOUT_S` (600, the window of the own-device
 updater), `DRAIN_WAIT_S` (300, at most 900) and `REPO_URL`; `DRAIN_WAIT_S` + 30 s for the daemon's stop
 + 30 s for its PostgreSQL + `HEALTH_TIMEOUT_S` + 60 s stay below the 1200 s a drain holds (`conf_invalid` otherwise),
   and the health check of a switch ends at the latest 120 s before the drain would expire, so the way back stops an
@@ -472,4 +530,14 @@ The daily backup and the organization exports
   - Action: look at the device: `launchctl print system/swiss.dfx.agent-runner`, the links, the store (`pg.before-release` is the store before the switch), `/var/log/agent-runner-release.log`; a drain left behind ends with `operations resume` or after 20 minutes
 - Line: `reason=image_golden_failed` / `image_workvm_failed`
   - Meaning: a build failed
+    The lines `release.images.<golden|workvm>.output <line>` before it are the last 40 lines of the build's own output (stdout, then stderr, each line cut to 400 characters); they name the error also of a build refused before its first Lima step.
+    A line `release.host state=red reason=<reason>` before it names a host part that failed as well.
   - Action: the runner keeps the ready golden; `image.log`, [golden-image-release.md](golden-image-release.md)
+    Read the `output` lines first: `image.log` is written only for a failed Lima step.
+- Line: `reason=workvm_quota_missing` (exit 4)
+  - Meaning: the volume of the slot homes is mounted at `/var/agent-workvm`, but the daemon's settings lack `AGENT_RUNNER_WORKVM_DISK_QUOTA_GIB`, so `workvm install` did not run; the work image was built
+  - Action: set the quota as [work-vms.md §3](work-vms.md#3-installation-root-runner-device) step 4 says (the quota of the existing volume), then release again.
+    In `all` the red skips `cleanup`, so the old release directories stay until the quota is set and a release runs again
+- Line: `reason=workvm_volume_unreadable` (exit 1)
+  - Meaning: the release script could not read whether the volume of the slot homes is mounted at `/var/agent-workvm`: `stat` of it or of `/var` failed with an error other than a missing path, which is never taken for a device without work VMs
+  - Action: find as root why `stat` of `/var/agent-workvm` fails (its rights, its volume, the disk), repair it and release again

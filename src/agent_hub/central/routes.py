@@ -18,6 +18,25 @@ state (`central`) without waiting for the next reconcile.
   to the central executors, sealed to each one's device key; the executors named get the hint `reconcile`;
 - `POST /v1/device/renewal-handovers/confirm` (`device`): the central executor a hand-over is addressed to confirms it;
   the handing device gets the hint `reconcile`.
+- `POST /v1/device/minted-handovers` (`device`, step P4): a platform device hands the hash of a GitHub token it minted
+  to the central executors that take the revocation, sealed to each one's device key
+  (`agent_hub.central.minted`); the executors named get the hint `reconcile`;
+- `POST /v1/device/minted-handovers/confirm` (`device`): the central executor a hand-over is addressed to confirms its
+  copy; the handing device gets the hint `reconcile`.
+
+The operation protocol (ADR-538 section 4b, step P4; the rules live in `agent_hub.central.transfers`):
+
+- `POST /v1/device/central-checks/route` (`device`): the central executor the hub names for an operation's pre-check;
+- `POST /v1/device/central-checks` (`device`): the pre-check request with its sealed items; the executor gets the hint
+  `reconcile`;
+- `POST /v1/device/central-transfers/answer` (`device`): a value of the executor (`check`,
+  `gitstate`, `result`, `result_gone`); the session's device gets the hint `reconcile`;
+- `POST /v1/device/central-transfers/peek` and `/take` (`device`): the receiver reads a value and takes it;
+- `POST /v1/device/central-transfers/redeliver` (`device`): the session's current device asks for a result again;
+  the executor gets the hint `reconcile`.
+
+Their audit is the pipeline's generic row (`agent_hub.audit.generic_routes`): the hub's record of the protocol
+(`hub.central_route`, `hub.central_transfer`) is their trace.
 """
 
 from __future__ import annotations
@@ -29,7 +48,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
-from agent_hub.central import relay, renewals, secrets, store
+from agent_hub.central import minted, relay, renewals, secrets, store, transfers
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.http.context import Context, HubContext
@@ -246,4 +265,243 @@ async def post_confirm(context: Context, principal: ActiveDevice, body: ConfirmR
         ),
     )
     hint(sender, "reconcile")
+    return {}
+
+
+MINTED_SEALED_PATTERN = r"^[A-Za-z0-9_-]{64,1024}$"
+REF_PATTERN = r"^[0-9a-f]{64}$"
+
+
+class MintedItem(Closed):
+    """One central executor's copy of a handed-over minted token (04-crypto.md section 4.15h)."""
+
+    device: Id
+    seq: Annotated[StrictInt, Field(ge=0, le=2**53 - 1)]
+    sealed: Annotated[StrictStr, Field(pattern=MINTED_SEALED_PATTERN)]
+    sig: Annotated[StrictStr, Field(pattern=SIG_PATTERN)]
+
+
+class MintedRequest(Closed):
+    """Body of `POST /v1/device/minted-handovers`."""
+
+    owner_id: Id
+    ref: Annotated[StrictStr, Field(pattern=REF_PATTERN)]
+    items: Annotated[list[MintedItem], Field(min_length=1, max_length=minted.MAX_ITEMS)]
+
+
+class MintedConfirmRequest(Closed):
+    """Body of `POST /v1/device/minted-handovers/confirm`."""
+
+    handover_id: Id
+    outcome: Literal["kept", "refused"]
+
+
+@router.post("/v1/device/minted-handovers", auth="device", right="device")
+async def post_minted(context: Context, principal: ActiveDevice, body: MintedRequest) -> dict[str, Any]:
+    device, now, root = device_id(principal), context.clock(), context.config.platform_root_key
+    items = [item.model_dump() for item in body.items]
+    answer = await _run(
+        context,
+        lambda connection: minted.hand_over(
+            connection, device=device, root_key=root, owner=UUID(body.owner_id), ref=body.ref, items=items, now=now
+        ),
+    )
+    if answer["handed"] and answer["outcome"] is None:  # an open copy: its executors read it now
+        for item in items:
+            hint(UUID(item["device"]), "reconcile")
+    return answer
+
+
+@router.post("/v1/device/minted-handovers/confirm", auth="device", right="device")
+async def post_minted_confirm(context: Context, principal: ActiveDevice, body: MintedConfirmRequest) -> dict[str, Any]:
+    executor, now, root = device_id(principal), context.clock(), context.config.platform_root_key
+    sender = await _run(
+        context,
+        lambda connection: minted.confirm(
+            connection,
+            executor=executor,
+            root_key=root,
+            handover=UUID(body.handover_id),
+            outcome=body.outcome,
+            now=now,
+        ),
+    )
+    hint(sender, "reconcile")
+    return {}
+
+
+# -- the operation protocol (ADR-538 section 4b, `agent_hub.central.transfers`) ------------------------------------
+
+B64U_PATTERN = r"^[A-Za-z0-9_-]+$"
+OPERATION_TYPE_PATTERN = r"^[a-z][a-z_]*(\.[a-z][a-z_]*)+$"
+B64u = Annotated[StrictStr, Field(pattern=B64U_PATTERN, min_length=2)]
+"""A value of the relay; its bound (`transfers.VALUE_CHARS`) is checked by `transfers`, whose refusal names the chunked
+form, within the default body limit of 1 MiB."""
+KeySealed = Annotated[StrictStr, Field(pattern=B64U_PATTERN, min_length=43, max_length=transfers.KEY_CHARS)]
+
+
+def _presence(context: HubContext) -> transfers.Presence:
+    return transfers.Presence(
+        root_key=context.config.platform_root_key,
+        now=context.clock(),
+        online_seconds=context.config.device_online_seconds,
+    )
+
+
+class RouteRequest(Closed):
+    """Body of `POST /v1/device/central-checks/route`."""
+
+    operation_id: Id
+    session_id: Id
+    type: Annotated[StrictStr, Field(pattern=OPERATION_TYPE_PATTERN, max_length=64)]
+
+
+class ItemFields(Closed):
+    kind: Literal["params", "gitstate"]
+    operation_id: Id
+    sender: Literal["guest", "runner"]
+    session_id: Id
+    v: Literal[1]
+
+
+class ItemKey(Closed):
+    device: Id
+    seq: Annotated[StrictInt, Field(ge=0, le=2**53 - 1)]
+    sealed: KeySealed
+
+
+class CentralItem(Closed):
+    """An item sealed to the central executor the route named (04-crypto.md section 4.15g)."""
+
+    fields: ItemFields
+    content: B64u
+    keys: Annotated[list[ItemKey], Field(min_length=1, max_length=1)]
+
+
+class ChecksRequest(Closed):
+    """Body of `POST /v1/device/central-checks`."""
+
+    operation_id: Id
+    items: Annotated[list[CentralItem], Field(min_length=1, max_length=2)]
+
+
+class KeyItem(Closed):
+    """The key item of a data key, signed by the executor (04-crypto.md section 4.15f)."""
+
+    sealed: KeySealed
+    sig: Annotated[StrictStr, Field(pattern=SIG_PATTERN)]
+
+
+class AnswerRequest(Closed):
+    """Body of `POST /v1/device/central-transfers/answer`."""
+
+    operation_id: Id
+    kind: Literal["check", "gitstate", "result", "result_gone"]
+    sealed: B64u | None = None
+    key: KeyItem | None = None
+    sig: Annotated[StrictStr, Field(pattern=SIG_PATTERN)] | None = None
+
+
+class ReadRequest(Closed):
+    """Body of `POST /v1/device/central-transfers/peek` and `/take`."""
+
+    operation_id: Id
+    kind: Literal["params", "check", "gitstate", "result"]
+
+
+class RedeliverRequest(Closed):
+    """Body of `POST /v1/device/central-transfers/redeliver`."""
+
+    operation_id: Id
+    boot_key: Annotated[StrictStr, Field(pattern=KEY_PATTERN)]
+    boot_sig: Annotated[StrictStr, Field(pattern=SIG_PATTERN)]
+
+
+@router.post("/v1/device/central-checks/route", auth="device", right="device")
+async def post_check_route(context: Context, principal: ActiveDevice, body: RouteRequest) -> dict[str, Any]:
+    device, presence = device_id(principal), _presence(context)
+    return await _run(
+        context,
+        lambda connection: transfers.route(
+            connection,
+            device,
+            operation=UUID(body.operation_id),
+            session=UUID(body.session_id),
+            operation_type=body.type,
+            presence=presence,
+        ),
+    )
+
+
+@router.post("/v1/device/central-checks", auth="device", right="device")
+async def post_checks(context: Context, principal: ActiveDevice, body: ChecksRequest) -> dict[str, Any]:
+    device, now = device_id(principal), context.clock()
+    items = [item.model_dump() for item in body.items]
+    executor = await _run(
+        context,
+        lambda connection: transfers.check_request(
+            connection, device, operation=UUID(body.operation_id), items=items, now=now
+        ),
+    )
+    hint(executor, "reconcile")
+    return {}
+
+
+@router.post("/v1/device/central-transfers/answer", auth="device", right="device")
+async def post_transfer_answer(context: Context, principal: ActiveDevice, body: AnswerRequest) -> dict[str, Any]:
+    executor, now = device_id(principal), context.clock()
+    key = None if body.key is None else body.key.model_dump()
+    recipient = await _run(
+        context,
+        lambda connection: transfers.answer(
+            connection,
+            executor,
+            operation=UUID(body.operation_id),
+            kind=body.kind,
+            value=(body.sealed, key, body.sig),
+            now=now,
+        ),
+    )
+    hint(recipient, "reconcile")
+    return {}
+
+
+@router.post("/v1/device/central-transfers/peek", auth="device", right="device")
+async def post_transfer_peek(context: Context, principal: ActiveDevice, body: ReadRequest) -> dict[str, Any]:
+    device, presence = device_id(principal), _presence(context)
+    return await _run(
+        context,
+        lambda connection: transfers.peek(
+            connection, device, operation=UUID(body.operation_id), kind=body.kind, presence=presence
+        ),
+    )
+
+
+@router.post("/v1/device/central-transfers/take", auth="device", right="device")
+async def post_transfer_take(context: Context, principal: ActiveDevice, body: ReadRequest) -> dict[str, Any]:
+    device, now = device_id(principal), context.clock()
+    await _run(
+        context,
+        lambda connection: transfers.take(
+            connection, device, operation=UUID(body.operation_id), kind=body.kind, now=now
+        ),
+    )
+    return {}
+
+
+@router.post("/v1/device/central-transfers/redeliver", auth="device", right="device")
+async def post_transfer_redeliver(context: Context, principal: ActiveDevice, body: RedeliverRequest) -> dict[str, Any]:
+    device, now = device_id(principal), context.clock()
+    executor = await _run(
+        context,
+        lambda connection: transfers.redeliver(
+            connection,
+            device,
+            operation=UUID(body.operation_id),
+            boot_key=body.boot_key,
+            boot_sig=body.boot_sig,
+            now=now,
+        ),
+    )
+    hint(executor, "reconcile")
     return {}

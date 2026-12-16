@@ -1591,6 +1591,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-60
   - Ref: [E-60](../KONZEPT.md#e-60)
   - Rule (short): Auto-merge is on by default since the owner decision of 2026-12-14 (ADR-695, merge by default): a person may set a pull request `off` (the opt-out) or stop the workgroup's switch, and a session may switch it off; a platform driver, not a model, merges every other linked pull request into an allowed base such as `develop` once every condition holds on exactly its current head;
+    since ADR-1276 only one whose head is in a class that changes nothing in production;
     never into a release branch (`staging`, `main`) and never a change of the merge gate itself; people watch the releases and merge the release pull requests by hand.
   - Status: teils
   - Where: [ADR-695](../adr/695-auto-merge-per-task-and-pull-request.md) (accepted; built as §10 and the addendum "Owner decision of 2026-12-14: merge by default" say; still open there under "Not built"), runbook [auto-merge](../runbooks/auto-merge.md)
@@ -1804,7 +1805,12 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Ref: [E-88](../KONZEPT.md#e-88)
   - Rule (short): A runner device runs CI jobs, the sessions of tasks and Ubuntu VMs, plus only what these strictly need; every other activity is coordination and runs on the hub only, which decides and carries it out with its own GitHub credentials and rate-limit budget, shows every read failure with GitHub's error and the quota, and has no device fallback.
   - Status: offen
-  - Where: [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) (rule, boundary, open decisions D-1 to D-6); [runner-coordination-inventory.md](../runner-coordination-inventory.md) (jobs, modules, work packages P1 to P12); the guard `tests/platform/test_runner_coordination.py`
+  - Where: [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) (rule, boundary, decisions D-2 to D-7 taken by the orchestrator on 2026-12-15 under the owner's mandate, decision D-1 open for the owner); [runner-coordination-inventory.md](../runner-coordination-inventory.md) (jobs, modules, work packages P1 to P12); the guard `tests/platform/test_runner_coordination.py`
+- ID: E-89
+  - Ref: [E-89](../KONZEPT.md#e-89)
+  - Rule (short): A device whose running runner is below the runner version the hub release expects, or names none, gets no new work from the hub (sessions, moves, subagents, handed operations); running work goes on, other work waits `device_outdated` and is never placed on the old device, and the device lists show `below_minimum_version` with both versions.
+  - Status: gebaut
+  - Where: [ADR-1299](../adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md): `agent_hub.device.runner_version`, `agent_hub.scheduler.core` (point 1a), `agent_hub.scheduler.load`, `agent_hub.operations.placement`, `agent_hub.central.store.route_operation`, `agent_runner.sync.ws.RUNNER_VERSION`, hub migration `20261215141500_device_runner_version`; no feature switch
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

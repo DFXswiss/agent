@@ -1,0 +1,211 @@
+"""The next attempt of a subagent a device refused for lack of capacity, on the parent's device (the owner's order of
+2026-12-15: "abgelehnte Kinder auf ein anderes Gerät legen bzw. erneut versuchen, und der Session einen klaren Grund
+melden").
+
+A device fails a child `failed` with `capacity_exhausted` when it has no room for the child's VM. A hub that knows it
+(this runner announces `FEATURE`) creates the child's next attempt on another device (`agent_hub.sessions.child_retry`)
+and lists it in `remote_children` with `retry_of` - the first child of the chain, the session ID the parent holds -,
+its `operation_id` and the `reason` it waits. This area follows the chain:
+
+- `record` (from `remote.Remote.reconcile`): a listed attempt of a child of a session here becomes a
+  `runner.remote_child` row with `retry_of`, and the request moves to it as its first instruction (its row of
+  `runner.subagent_instruction`), as for a child the hub placed on another device at once;
+- `current` (from `controller.Subagents.view`, `turns.Turns.instruct`, `turns.Turns.stop`): the newest attempt of the
+  chain of a child ID, so `get_subagent_result`, `subagent.instruct` and `subagent.stop` with the first child's ID act
+  on the attempt (the answer of `get_subagent_result` keeps the ID asked for);
+- `waits` (from the view and the end ping): the hub decides in the refusal's transaction whether an attempt follows
+  and says so in `refused_children` of the device state (the refused child with `attempt_id`, or without one); this
+  device keeps no clock of its own (E-76, ADR-820). The hub lists a decision as long as the parent has not ended,
+  whenever this device reads its state; `keep` stores it with the session once first seen
+  (`runner.session.retry_decided`), so it also counts after a restart of this daemon and after the parent's end, and a
+  missing one means only "not decided yet". A local child that a device refused for capacity before it ever started
+  (`runner.session.failure_reason`, `ready_at` NULL) the hub has not decided about yet - it has not received its end -
+  is answered `requested` with a cause that promises no retry (`undecided`) and its end is not pinged; with an
+  attempt its own end is
+  never pinged (the attempt's turns and end are), without one its end counts as before (`alone`: no other device can
+  take it). A hub without the field (an older one) decides nothing: the end counts at once;
+- `explained`: the answer of a failed child, and of a child that waits for capacity, carries `reason` (`{code,
+  detail?}`) and `cause` for a guest with the contract change `SUBAGENT-RETRY` (`guest_features.SUBAGENT_RETRY`); an
+  older guest gets its answer as before (it would refuse the fields).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from datetime import UTC, datetime
+from typing import Any
+
+from psycopg import AsyncConnection
+
+from agent_runner.sessions.records import LocalSession
+from agent_runner.subagents import guest_features
+
+FEATURE = "subagent.retry"
+"""The device feature this runner announces (`sync.ws.FEATURES`): it follows the hub's attempts of a refused child."""
+REASON = "capacity_exhausted"
+FIELD = "refused_children"
+"""The hub's decisions about refused children in the device state (contracts/changes/SUBAGENT-RETRY.md)."""
+CAUSE_WAITING = (
+    "The device had no {what} for this subagent ({code}); the platform tries it again on another device and starts it"
+    " as soon as one has room."
+)
+CAUSE_UNDECIDED = (
+    "The device had no {what} for this subagent ({code}); the hub has not decided yet whether another device takes it."
+)
+CAUSE_FAILED = "The subagent failed ({code}{detail})."
+CAUSE_FAILED_CAPACITY = "The subagent could not start: the device had no {what} for it ({code}{detail})."
+CAUSE_ALONE = " No other device of the workgroup can take it, so the platform does not try it again."
+WHAT = {"disk": "disk space", "memory": "memory", "turn": "room while requests of another kind went first"}
+
+
+def refused(child: LocalSession) -> bool:
+    """A child that a device refused for capacity before it ever started (module docstring)."""
+    return child.depth > 0 and child.failure_reason == REASON and child.ready_at is None
+
+
+def decisions(desired: Mapping[str, Any] | None) -> dict[str, str | None] | None:
+    """The hub's decisions by refused child (`refused_children`): the attempt's ID, or None when no attempt follows;
+    None for a hub that sends no such field (it decides nothing this device could wait for)."""
+    found = (desired or {}).get(FIELD)
+    if not isinstance(found, list):
+        return None
+    return {
+        str(item["session_id"]): item.get("attempt_id")
+        for item in found
+        if isinstance(item, Mapping) and isinstance(item.get("session_id"), str)
+    }
+
+
+ATTEMPT = "attempt"
+NONE = "none"
+
+
+async def keep(conn: AsyncConnection[Any], desired: Mapping[str, Any] | None) -> None:
+    """Keep the hub's decisions of `refused_children` with the sessions here, once first seen
+    (`runner.session.retry_decided`): a missing entry must mean only "not decided yet", also after a restart of this
+    daemon and after the parent's end, when the hub no longer lists it (module docstring)."""
+    found = decisions(desired) or {}
+    by_value: dict[str, list[str]] = {ATTEMPT: [], NONE: []}
+    for child_id, attempt in found.items():
+        by_value[ATTEMPT if attempt else NONE].append(child_id)
+    for value, ids in by_value.items():
+        if ids:
+            await conn.execute(
+                "UPDATE runner.session SET retry_decided = %s WHERE id = ANY(%s::uuid[]) AND retry_decided IS NULL"
+                " AND depth > 0",
+                (value, ids),
+            )
+
+
+def decided(child: LocalSession, desired: Mapping[str, Any] | None) -> str | None:
+    """The hub's decision about a refused child: the kept one, else the one the device state lists now (before `keep`
+    ran for it); None: not decided yet."""
+    if child.retry_decided is not None:
+        return child.retry_decided
+    found = decisions(desired) or {}
+    if child.id not in found:
+        return None
+    return ATTEMPT if found[child.id] else NONE
+
+
+def waits(child: LocalSession, desired: Mapping[str, Any] | None) -> bool:
+    """A refused local child the hub has not decided about yet, from a hub that decides (module docstring)."""
+    return refused(child) and decisions(desired) is not None and decided(child, desired) is None
+
+
+def attempted(child: LocalSession, desired: Mapping[str, Any] | None) -> bool:
+    """A refused local child the hub tries again (module docstring)."""
+    return refused(child) and decided(child, desired) == ATTEMPT
+
+
+def alone(child: LocalSession, desired: Mapping[str, Any] | None) -> bool:
+    """A refused local child the hub decided not to try again: no other device can take it (module docstring)."""
+    return refused(child) and decided(child, desired) == NONE
+
+
+def reason_of(code: str, detail: str | None) -> dict[str, str]:
+    """`reason` of an answer (`contracts/mcp/objects.json#/$defs/subagent_reason`)."""
+    return {"code": code} if not detail else {"code": code, "detail": detail}
+
+
+def cause_of(code: str, detail: str | None, *, waiting: bool, single: bool = False, undecided: bool = False) -> str:
+    """`cause` of an answer: one English sentence, two for a refused child no other device can take (`single`); for a
+    refused child the hub has not decided about yet (`undecided`) one that promises no retry."""
+    what = WHAT.get(detail or "", "room")
+    if undecided:
+        return CAUSE_UNDECIDED.format(what=what, code=code if not detail else f"{code}, {detail}")
+    if waiting:
+        return CAUSE_WAITING.format(what=what, code=code if not detail else f"{code}, {detail}")
+    suffix = f", {detail}" if detail else ""
+    template = CAUSE_FAILED_CAPACITY if code == REASON else CAUSE_FAILED
+    return template.format(what=what, code=code, detail=suffix) + (CAUSE_ALONE if single else "")
+
+
+async def explained(
+    conn: Any,
+    caller: LocalSession,
+    answer: Mapping[str, Any],
+    code: str | None,
+    detail: str | None = None,
+    *,
+    waiting: bool = False,
+    single: bool = False,
+    undecided: bool = False,
+) -> dict[str, Any]:
+    """`answer` with `reason` and `cause` for a guest that knows them (module docstring), else as it is; nothing
+    without a `code`."""
+    out = dict(answer)
+    if code is None or not await guest_features.current_guest(conn, caller.vm_id, guest_features.SUBAGENT_RETRY):
+        return out
+    out["reason"] = reason_of(code, detail)
+    out["cause"] = cause_of(code, detail, waiting=waiting, single=single, undecided=undecided)
+    return out
+
+
+async def root_of(conn: AsyncConnection[Any], child_id: str) -> str:
+    """The first child of the chain `child_id` belongs to (`runner.remote_child.retry_of`), `child_id` itself for a
+    child that is no attempt."""
+    cursor = await conn.execute("SELECT retry_of::text FROM runner.remote_child WHERE session_id = %s", (child_id,))
+    row = await cursor.fetchone()
+    return child_id if row is None or row[0] is None else str(row[0])
+
+
+async def current(conn: AsyncConnection[Any], child_id: str) -> str:
+    """The newest attempt of the chain of `child_id` (module docstring), `child_id` itself without an attempt."""
+    first = await root_of(conn, child_id)
+    cursor = await conn.execute(
+        "SELECT session_id::text FROM runner.remote_child WHERE retry_of = %s ORDER BY created_at DESC, session_id DESC"
+        " LIMIT 1",
+        (first,),
+    )
+    row = await cursor.fetchone()
+    return child_id if row is None else str(row[0])
+
+
+async def record(conn: AsyncConnection[Any], listed: Mapping[str, Mapping[str, Any]], wall: float) -> list[str]:
+    """The attempts the hub lists (`remote_children[]` with `retry_of` and `operation_id`) of children of the sessions
+    of this device, as `runner.remote_child` rows with the request as their first instruction (module docstring); the
+    IDs recorded now. An attempt whose parent is no session here, or whose operation is no `subagent.request` of that
+    parent, is left out."""
+    recorded: list[str] = []
+    at = datetime.fromtimestamp(wall, UTC)
+    for child_id, item in listed.items():
+        first, operation = item.get("retry_of"), item.get("operation_id")
+        if not isinstance(first, str) or not isinstance(operation, str):
+            continue
+        cursor = await conn.execute(
+            "INSERT INTO runner.remote_child (session_id, parent_id, task_id, org_id, wg_id, operation_id, created_at,"
+            " retry_of) SELECT %s, s.id, s.task_id, s.org_id, s.wg_id, o.id, %s, %s FROM runner.session s"
+            " JOIN runner.operation o ON o.session_id = s.id AND o.id = %s AND o.type = 'subagent.request'"
+            " WHERE s.id = %s ON CONFLICT (session_id) DO NOTHING RETURNING session_id",
+            (child_id, at, first, operation, item.get("parent_session_id")),
+        )
+        if await cursor.fetchone() is None:
+            continue
+        # the request is the attempt's first instruction: the refused child never got it
+        await conn.execute(
+            "UPDATE runner.subagent_instruction SET child_session_id = %s WHERE operation_id = %s",
+            (child_id, operation),
+        )
+        recorded.append(child_id)
+    return recorded

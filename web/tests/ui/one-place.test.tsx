@@ -547,6 +547,10 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the one place of the milestones (ADR-1049 section 9): the line on Home, and the addresses of their own pages
   // (`milestonePath`, which the task's tab "Details" uses for its links)
   '/o/:org/milestones': ['src/ui/screens/home/MilestoneLine.tsx', 'src/ui/screens/milestones/parts.tsx'],
+  // the tasks of one tile of an organization's start page (`?show=`, the one place of that list; with the start page
+  // of net free on, the start page leads such an address to its situation sub-page): the other organizations of the
+  // overview and the paused tasks of an organization on "My subscriptions" (ADR-1148 section 7.3)
+  '/o/:org?show=': ['src/ui/screens/home/Overview.tsx', 'src/ui/subscriptions/UrgencyHolds.tsx'],
   // every task of one situation (the sub-page of the start page's situation view): "Show all {n}" of the start page's
   // list and the other organizations of its sub-page (`HomeScreen.tsx`); while the start page of net free is on
   // (ADR-1189), whose page lists no task, the start page's redirect of an address of before (`?show=`) and the numbers
@@ -567,6 +571,10 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/tasks/TasksLandingScreen.tsx',
   ],
 };
+
+/** The start page of an organization with one tile open (`/o/:org?show=…`), a place of `LINKS` of its own: the start
+ *  page without a tile is linked from everywhere. */
+const SHOWN = '/o/:org?show=';
 
 /** The sub-pages of the calm pages (ADR-796, rule E-70): the one place of a full list, or of the items of one thing,
  *  is a route below its landing page, rendered by one module – with the shared sub-page shell (`FullListPage`) unless
@@ -904,10 +912,15 @@ describe('every view in one place', () => {
         const tab = /\?tab=([a-z]+)/.exec(literal)?.[1];
         // an interpolation glued to the end of a segment is the query of the link (`/subscriptions/usage/people${query}`)
         const path = literal.split(/[?#]/)[0]!.replace(/([^/]):p$/, '$1');
+        const shown = /\?show=/.test(literal) && matchPath('/o/:org', path) !== null;
         const target =
           tab !== undefined
             ? `?tab=${tab}`
-            : Object.keys(LINKS).find((place) => !place.startsWith('?') && matchPath(place, path) !== null);
+            : shown
+              ? SHOWN
+              : Object.keys(LINKS).find(
+                  (place) => !place.startsWith('?') && place !== SHOWN && matchPath(place, path) !== null,
+                );
         if (target === undefined || !Object.hasOwn(LINKS, target)) continue;
         found[target] = [...new Set([...(found[target] ?? []), file.path])].sort();
       }

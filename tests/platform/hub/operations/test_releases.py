@@ -65,15 +65,16 @@ def test_a_pull_request_that_is_no_release_is_accepted(ops: Ops) -> None:
 
 def test_a_merge_without_the_facts_is_rejected_with_a_code_every_runner_knows(ops: Ops) -> None:
     """An older runner, or one that left the facts out: the hub cannot see the parameters, so it refuses (fail closed)
-    with `rights_denied`, which the decision parser of every runner takes, never with `merge_release_base`."""
+    with `runner_outdated`, which a device that does not know it reads as `rights_denied` - the code the decision
+    parser of every runner takes -, never with `merge_release_base` (`agent_hub.compat`)."""
     _task, session = ops.session()
     operation, answer = decide(ops, session, None)
     assert answer == {"state": "rejected", "error_code": "rights_denied"}
-    assert ops.operation(operation)[:2] == ("rejected", "rights_denied")
+    assert ops.operation(operation)[:2] == ("rejected", "runner_outdated")
 
 
 def test_the_refusal() -> None:
-    assert releases.refusal("github.merge", None) == releases.OUTDATED_CODE == "rights_denied"
+    assert releases.refusal("github.merge", None) == releases.OUTDATED_CODE == "runner_outdated"
     assert releases.refusal("github.merge", releases.ReleaseFacts(**facts(base_release=True))) == "merge_release_base"
     assert releases.refusal("github.merge", releases.ReleaseFacts(**facts())) is None
     assert releases.refusal("github.comment", None) is None

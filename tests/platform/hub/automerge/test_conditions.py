@@ -15,17 +15,22 @@ import pytest
 
 from agent_hub.automerge.conditions import (
     CHECKS,
+    CLASS_REASONS,
+    CLASSES,
     DISPATCH_AFTER,
     METHODS,
     OUTCOMES,
     REASONS,
     Conditions,
     Facts,
+    class_reason,
+    classed,
     dispatch_wanted,
     first_missing,
     method_of,
     ready_wanted,
 )
+from agent_hub.automerge.reads import READ_REASONS
 
 NOW = datetime(2026, 12, 11, 12, 0, 0, tzinfo=UTC)
 PASSING = Facts(
@@ -52,6 +57,7 @@ PASSING = Facts(
     approvals=0,
     named_checks="none",
     head_at=NOW - timedelta(hours=1),
+    change_class="tests",
     review1="clean",
     guard_source="status",
     migration_files=False,
@@ -124,10 +130,14 @@ def test_the_workgroup_and_the_merge_account_come_first() -> None:
     assert missing(None, enabled=False, account=False) == "workgroup_off"
     assert missing(account=False) == "no_merge_account"
     assert missing(None, account=False) == "no_merge_account"
-    assert missing(None) == "unread"
+    # without facts: the pure function names no cause (`store.decide` names it from `reads`), never the silent `unread`
+    assert missing(None) == "not_read_yet"
 
 
 CASES = [
+    # ADR-1276: only a head in a class merges, whatever wants the link
+    ("not_eligible", {"change_class": "none"}),
+    ("not_eligible", {"change_class": None}),
     # the pull request is closed or merged meanwhile
     ("closed", {"open": False}),
     ("draft", {"draft": True}),
@@ -215,6 +225,7 @@ def test_the_first_missing_condition_is_named_in_the_order_of_the_contract() -> 
     """Every condition missing at once: removing them one by one names them in exactly the order of
     contracts/changes/ADR-695.md."""
     breaks: list[tuple[str, dict[str, Any]]] = [
+        ("not_eligible", {"change_class": "none"}),
         ("closed", {"open": False}),
         ("draft", {"draft": True}),
         ("fork", {"fork": True}),
@@ -244,8 +255,9 @@ def test_the_first_missing_condition_is_named_in_the_order_of_the_contract() -> 
             changes.update(change)
         named.append(missing(broken(**changes), conditions))
     assert named == [reason for reason, _change in breaks]
-    assert ["workgroup_off", "no_merge_account", "unread", *named] == list(REASONS)
-    assert [reason for reason, _check in CHECKS] == list(REASONS[3:])
+    # without facts the hub names why (`reads.READ_REASONS`); `unread` stays only on rows of a previous hub
+    assert ["workgroup_off", "no_merge_account", *READ_REASONS, "unread", *named] == list(REASONS)
+    assert [reason for reason, _check in CHECKS] == named == list(REASONS[3 + len(READ_REASONS) :])
 
 
 def test_an_unknown_value_never_passes() -> None:
@@ -277,12 +289,45 @@ def test_an_unknown_value_never_passes() -> None:
     assert missing(account=1) == "no_merge_account"  # type: ignore[arg-type]
 
 
-def test_a_class_decides_nothing() -> None:
-    """Owner decision of 2026-12-14: the class of a head is reported for the audit only - a head in no class merges
-    like one in a class, and a class lifts no condition."""
-    for change in (None, "none", "markdown", "tests"):
+def test_only_a_class_of_the_list_is_a_class() -> None:
+    """ADR-1276 (rule of the owner of 2026-12-15, it replaces "a class decides nothing" of the decision of 2026-12-14):
+    `markdown` and `tests` are classes today; `none`, a class the device did not report and any other value - also the
+    words `feature_off` and `bugfix`, which the hub decides only once it reads the facts itself (ADR-1316, P5) - fail
+    closed. A class decides no other condition: every condition is still checked."""
+    assert CLASSES == ("markdown", "tests")
+    for change in CLASSES:
+        assert classed(broken(change_class=change)) is True
         assert missing(broken(change_class=change)) is None
         assert missing(broken(change_class=change, guard="pending")) == "guard"
+    unknown: tuple[Any, ...] = (None, "none", "docs", "Markdown", "", 1, True, "feature_off", "bugfix")
+    for change in unknown:
+        assert classed(broken(change_class=change)) is False, change
+        assert missing(broken(change_class=change)) == "not_eligible", change
+
+
+def test_a_head_in_no_class_waits_first_and_says_why() -> None:
+    """ADR-1276: `not_eligible` comes right after the reasons without facts, before every other condition, so a head
+    that can never merge shows why at once: `unread` without a reported class, `no_class` for any other head in no
+    class."""
+    assert CLASS_REASONS == ("unread", "no_class", "not_asked")
+    assert missing(broken(change_class="none", draft=True, guard="pending")) == "not_eligible"
+    assert class_reason(broken(change_class=None)) == "unread"
+    assert class_reason(broken(change_class=None), asked=False) == "not_asked"
+    assert class_reason(broken(change_class="none"), asked=False) == "no_class"
+    for change in ("none", "feature_off", "", 1):
+        assert class_reason(broken(change_class=change)) == "no_class", change
+
+
+def test_a_head_in_no_class_is_neither_readied_nor_given_light_checks() -> None:
+    """ADR-1276: a finished draft in no class is not marked ready and gets no start of its light checks by the hub:
+    a person merges it (the hub's Ready step and dispatch serve only a head it may merge)."""
+    draft = broken(draft=True, checks="none", guard="missing", mergeable=False, criteria=False)
+    assert ready_wanted(draft, NONE, NOW, missing(draft)) is True
+    unclassed = replace(draft, change_class="none")
+    assert missing(unclassed) == "not_eligible"
+    assert ready_wanted(unclassed, NONE, NOW, missing(unclassed)) is False
+    waiting = broken(light_missing=True, checks="none", change_class="none")
+    assert dispatch_wanted(waiting, missing(waiting)) is False
 
 
 def test_the_hub_chooses_a_merge_commit_before_a_squash_and_never_a_rebase() -> None:

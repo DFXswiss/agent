@@ -5,6 +5,7 @@
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
+  AUTO_MERGE_CLASS_REASONS,
   AUTO_MERGE_REASONS,
   conditionsBody,
   conditionsOf,
@@ -31,8 +32,48 @@ const MERGE = {
   refusals: 0,
   updated_at: '2026-12-11T10:00:00.000Z',
 };
+const THROTTLED = {
+  code: 'rate_limited',
+  status: 403,
+  message: 'API rate limit exceeded for installation ID 1.',
+  at: '2026-12-15T18:30:30.000Z',
+  remaining: 0,
+  reset_at: '2026-12-15T19:13:01.000Z',
+};
 
 describe('the link’s auto_merge', () => {
+  it('reads why the hub has no facts of the head (ADR-1316 P5)', () => {
+    expect(parseAutoMerge({ ...MERGE, reason: 'read_throttled', detail: THROTTLED })!.detail).toEqual({
+      code: 'rate_limited',
+      status: 403,
+      message: 'API rate limit exceeded for installation ID 1.',
+      at: '2026-12-15T18:30:30.000Z',
+      remaining: 0,
+      resetAt: '2026-12-15T19:13:01.000Z',
+    });
+    expect(
+      parseAutoMerge({ ...MERGE, reason: 'not_read_yet', detail: { reconcile_seconds: 60, source: 'hub' } })!.detail,
+    ).toEqual({ reconcileSeconds: 60, source: 'hub' });
+    expect(parseAutoMerge({ ...MERGE, reason: 'not_tied', detail: {} })!.detail).toEqual({});
+    // absent with every other reason (contracts/changes/ADR-695.md, rollout): read as no detail
+    expect(parseAutoMerge(MERGE)!.detail).toBeNull();
+    for (const wrong of [
+      { ...MERGE, detail: null },
+      { ...MERGE, detail: 'x' },
+      { ...MERGE, detail: { body: 'x' } },
+      { ...MERGE, detail: { source: 'person' } },
+      { ...MERGE, detail: { code: 'Bad Code' } },
+      { ...MERGE, detail: { status: 99 } },
+      { ...MERGE, detail: { message: '\u0000' } },
+      { ...MERGE, detail: { at: 'soon' } },
+      { ...MERGE, detail: { remaining: -1 } },
+      { ...MERGE, detail: { reset_at: 5 } },
+      { ...MERGE, detail: { reconcile_seconds: 61 } },
+    ]) {
+      expect(parseAutoMerge(wrong), JSON.stringify(wrong)).toBeNull();
+    }
+  });
+
   it('reads the hub’s answer and nothing else', () => {
     expect(parseAutoMerge(MERGE)).toEqual({
       setting: 'on',
@@ -40,6 +81,8 @@ describe('the link’s auto_merge', () => {
       effective: true,
       state: 'waiting',
       reason: 'checks',
+      classReason: null,
+      detail: null,
       refusals: 0,
       updatedAt: '2026-12-11T10:00:00.000Z',
     });
@@ -79,6 +122,21 @@ describe('the link’s auto_merge', () => {
     expect(isAutoMergeField(null)).toBe(true);
     expect(isAutoMergeField(MERGE)).toBe(true);
     expect(isAutoMergeField({ ...MERGE, state: 'x' })).toBe(false);
+  });
+
+  it('reads why a head is in no class only while it waits not_eligible (ADR-1276)', () => {
+    const waiting = { ...MERGE, reason: 'not_eligible' };
+    for (const classReason of AUTO_MERGE_CLASS_REASONS) {
+      expect(parseAutoMerge({ ...waiting, class_reason: classReason })!.classReason).toBe(classReason);
+    }
+    // a hub before ADR-1276 sends no field; a null or a reason beside another reason shows none
+    expect(parseAutoMerge(waiting)!.classReason).toBeNull();
+    expect(parseAutoMerge({ ...waiting, class_reason: null })!.classReason).toBeNull();
+    expect(parseAutoMerge({ ...MERGE, class_reason: 'no_class' })!.classReason).toBeNull();
+    for (const wrong of ['because', 1, true, 'not_eligible']) {
+      expect(parseAutoMerge({ ...waiting, class_reason: wrong }), String(wrong)).toBeNull();
+    }
+    expect(isAutoMergeField({ ...waiting, class_reason: 'no_class' })).toBe(true);
   });
 
   it('keeps it on the opened link and refuses a row with a malformed one', async () => {

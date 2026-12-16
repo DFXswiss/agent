@@ -20,8 +20,8 @@ section 4.8):
 - `GET /v1/subscriptions/{id}/limits`: the page of `limits` for the record and cursor as it is (SUB-LIMITS), to the
   record's owner only, else `404 not_found`; the record and query of every read in `limits_queries`;
 - `GET /v1/me/devices` lists `features` once `announce` is on: `subscriptions` for every device but those in
-  `outdated` (none) and `cli_missing` (`login.cli_missing`), and `subscriptions.parallel` (KOR-73) for the devices in
-  `parallel`.
+  `outdated` (none) and `cli_missing` (`login.cli_missing`), `subscriptions.parallel` (KOR-73) for the devices in
+  `parallel`, `vnc` for those in `screens` and `login.program` for those in `programs`.
 """
 
 from __future__ import annotations
@@ -51,6 +51,8 @@ class Subscriptions:
     """Devices that announce `subscriptions.parallel` (ADR-100 section 7)."""
     screens: set[str] = field(default_factory=set)
     """Devices that announce `vnc` (ADR-106 section 6)."""
+    programs: set[str] = field(default_factory=set)
+    """Devices that announce `login.program`: they run the second agent program's login (`program.login`)."""
     puts: list[Json] = field(default_factory=list)
     conflicts: int = 0
     """The next PUTs answered `409 version_conflict` regardless."""
@@ -243,6 +245,8 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                         row["features"].append("subscriptions.parallel")
                     if device in found.screens:
                         row["features"].append("vnc")
+                    if device in found.programs:
+                        row["features"].append("login.program")
         return status, answer
 
     def usage(request: Request, body: Any) -> tuple[int, Any]:

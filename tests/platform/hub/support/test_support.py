@@ -222,6 +222,33 @@ def test_rights_of_a_support_person(desk: Desk, roots: Roots, world: Any) -> Non
         assert store.released(connection, desk.org) == [(desk.wg, "write")]
 
 
+def test_the_rights_of_many_workgroups_keep_the_support_release(desk: Desk, roots: Roots, world: Any) -> None:
+    """`rights.readable_wgs` (the one read of `GET /v1/me/pr-involvement`, E-87) answers like `can(wg:read)` per
+    workgroup also for a support person: the released workgroup is readable, its first access is recorded and noticed
+    once, the org's other workgroup is not; and the route itself reads it."""
+    person = world.user()
+    roots.support(person, "Sam")
+    scene = desk.scene
+    assert release(desk, scene.admin, "read", [person]).status_code == 200
+    other = uuid.UUID(scene.draft.default_wg)
+    wgs = [uuid.UUID(desk.wg), other, uuid.UUID(new_id())]
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        found = rights.readable_wgs(connection, uuid.UUID(person.id), wgs)
+        again = rights.readable_wgs(connection, uuid.UUID(person.id), wgs)
+        expected = {
+            wg: org
+            for wg in wgs
+            if (org := rights.wg_org(connection, wg)) is not None
+            and rights.can(connection, uuid.UUID(person.id), rights.WG_READ, wg_id=wg)
+        }
+    assert found == again == expected == {uuid.UUID(desk.wg): uuid.UUID(desk.org)}
+    assert desk.rows("SELECT wg_id FROM hub.support_access WHERE user_id = %s", person.id) == [(uuid.UUID(desk.wg),)]
+    assert [(ref,) for ref, _wg in kinds(desk, scene.admin, "support.access")] == [(person.id,)]
+    read = person.browser.get("/v1/me/pr-involvement", params=[("at", f"{wg}.1.{'A' * 43}") for wg in wgs])
+    assert read.status_code == 200, read.text
+    assert read.json()["unread"] == sorted(str(wg) for wg in wgs[1:])
+
+
 def test_first_access_without_a_member_releaser_and_pending_of_an_unknown_org(desk: Desk) -> None:
     with desk.hub.pool.connection() as connection, connection.transaction():
         written = notify.first_access(

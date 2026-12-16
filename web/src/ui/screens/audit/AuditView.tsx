@@ -9,6 +9,9 @@
 // (`GET /v1/orgs/{org}/audit/verify`) and see the result as the hub stored it (ADR-1191): the hub's `state` (intact,
 // not every row verified yet, broken, broken at the row of `broken_seq`), the last verified row with its time, the
 // rows not verified yet, the newest re-check from row 1, the head and the newest checkpoint.
+// When the hub proves the chain from a signed anchor (`proof` `from_anchor`, ADR-063 section 6), the page says so with
+// the anchor's row and time, and its re-check line names the anchor's row as where re-checks start instead of row 1
+// (the stored re-check it shows may have started before the anchor).
 import { type FormEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
@@ -314,6 +317,8 @@ function VerifyAnswer({ result, at }: { readonly result: VerifyResult; readonly 
   const state = shownState(result);
   // `parseVerify` refuses a `broken_row` without `broken_seq`, so the row is there whenever the state names one
   const row = result.stored === null ? null : result.stored.brokenSeq;
+  // `parseVerify` gives an anchor exactly when the hub proves the chain from it (`proof` `from_anchor`)
+  const anchor = result.anchor;
   return (
     <div
       role="status"
@@ -325,6 +330,11 @@ function VerifyAnswer({ result, at }: { readonly result: VerifyResult; readonly 
       <span className={STATE_CLASS[state]} data-testid="audit.verify.verdict">
         {state === 'broken_row' && row !== null ? t(STATE_KEY.broken_row, { seq: number(row) }) : t(STATE_KEY[state])}
       </span>
+      {anchor !== null && (
+        <span data-testid="audit.verify.anchor">
+          {t('audit.verify.anchor', { seq: number(anchor.seq), time: time(anchor.published_at) })}
+        </span>
+      )}
       {result.stored !== null && (
         <>
           <span data-testid="audit.verify.verified">
@@ -343,12 +353,20 @@ function VerifyAnswer({ result, at }: { readonly result: VerifyResult; readonly 
                 : t('audit.verify.unverified', { count: number(result.stored.unverified) })}
           </span>
           <span data-testid="audit.verify.swept">
-            {result.stored.swept === null
-              ? t('audit.verify.swept.none')
-              : t('audit.verify.swept', {
-                  seq: number(result.stored.swept.seq),
-                  time: time(result.stored.swept.startedAt),
-                })}
+            {anchor === null
+              ? result.stored.swept === null
+                ? t('audit.verify.swept.none')
+                : t('audit.verify.swept', {
+                    seq: number(result.stored.swept.seq),
+                    time: time(result.stored.swept.startedAt),
+                  })
+              : result.stored.swept === null
+                ? t('audit.verify.swept.anchor.none', { anchor: number(anchor.seq) })
+                : t('audit.verify.swept.anchor', {
+                    anchor: number(anchor.seq),
+                    seq: number(result.stored.swept.seq),
+                    time: time(result.stored.swept.startedAt),
+                  })}
           </span>
         </>
       )}
