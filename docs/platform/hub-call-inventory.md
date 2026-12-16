@@ -25,8 +25,8 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 - Routes: 519 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, two of its pages gone since).
 - Measured per request: 18 rows - 11 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 7 that held in every measured cell.
-- Partly measured: 5 rows.
-- Not measured: 375 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Partly measured: 6 rows.
+- Not measured: 374 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 9 known reads of hub.audit without a fitting index, suspected, not measured ([Statements](#statements)).
 
 ## Violations
@@ -128,6 +128,9 @@ Figures are median, p95 and the slowest request, with the number of requests ove
 - With 50,000 more heap objects: 0.46 to 0.53 s after (0.78 to 1.03 s before); with 200,000 more: 0.49 to 0.52 s after (0.70 to 1.06 s before).
 - Measured: by #1354 (merged 2026-12-16), in a test process.
 - Repair: none yet; #1354 made it faster and kept the test's bound of 2.5 s, a place of ADR-1191 section 9.
+- #1403 measured the route end to end for a caller with two own subscriptions at the volume of `tests/platform/hub/models/test_subscription_summary_program_timing.py` (300,000 sessions, 2,000,000 decisions, 500,000 limits, 2,000,000 observations, 100,000 records of other owners with their readings), the slowest of 20 single requests each, work VM with 4 cores.
+- On develop 1ae552d: 50.5 ms without a course, 55.2 ms with the page's course of 24 hours; with #1403, which adds the row of the second agent program: 36.5 ms and 47.0 ms.
+- These figures do not touch the case of 200 subscriptions over 90 days above.
 
 ## Held in every measured cell
 
@@ -191,6 +194,12 @@ A call measured per request only on an older version of its code, only before it
 - Before the recording (the code of fc514f6): 160.8 ms in an earlier three-run measurement (300 requests per call and run), and the slowest request of 128.8 ms in the run at 2147f95.
 - After the recording: the slowest request of the run at 2147f95 43.1 ms; for the run at 70f64ff #1199 gives no slowest value of this route, only that no measured sample of that run came near the bound.
 - So the requests over 100 ms were measured only on the code before #1199, and the code since then only on a small scene; the cause of the slow requests is not examined.
+
+### P4
+
+- Call: `GET /v1/me/attention/summary`, measured by #1403 in `tests/platform/hub/models/test_subscription_summary_program_timing.py` at the volume named in [V11](#v11), the slowest of 20 single requests, one run each, work VM with 4 cores.
+- On develop 1ae552d: 127.3 ms, over the bound; with #1403, which adds the second agent program's own login to its `subscription_requests`: 35.2 ms.
+- One run on each source only; the cause of the slow request on develop is not examined, and #1403 changes nothing that would explain a repair.
 
 ## Findings
 
@@ -536,7 +545,7 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | POST | `/v1/me/approval-passkeys/register/begin` | browser | plain | not measured |
 | POST | `/v1/me/approval-passkeys/register/finish` | browser | plain | not measured |
 | DELETE | `/v1/me/approval-passkeys/{credential_id}` | browser | plain | not measured |
-| GET | `/v1/me/attention/summary` | browser | plain | not measured |
+| GET | `/v1/me/attention/summary` | browser | plain | partly measured [P4](#p4) |
 | GET | `/v1/me/audit` | browser | plain | not measured |
 | GET | `/v1/me/bundles/recovery` | browser | plain | not measured |
 | PUT | `/v1/me/bundles/{slot}` | browser | plain | not measured |
