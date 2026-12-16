@@ -1347,7 +1347,7 @@ the column, so the migration writes no history row) keep every overwritten value
     index `central_build_rule` (`rule_id`, `n` DESC); writer grants SELECT, INSERT (hub migration `20261216134418_central_builds`)
   - Notes: the central image builds of the build rules (ADR-538 §4c points 2 and 3): one row per state of a build (one head of one rule), appended, never changed or deleted (E-66); the newest row of a rule is the state of its newest build (`agent_hub.centralbuilds.store.NEWEST`); every row writes the audit row `central_build.state`
 - Table: `central_build_read`
-  - Columns: PK `id` bigserial, `rule_id`, `head` NULL, `code` NULL, `message` NULL (at most 200 characters), `at`; exactly one of `head` and `code`; index `central_build_read_rule` (`rule_id`, `id` DESC); writer grants SELECT, INSERT (hub migration `20261216134418_central_builds`)
+  - Columns: PK `id` bigserial, `rule_id`, `head` NULL, `failure` NULL (GitHub's code), `failure_text` NULL (GitHub's message, at most 200 characters), `at`; exactly one of `head` and `failure`; index `central_build_read_rule` (`rule_id`, `id` DESC); writer grants SELECT, INSERT (hub migration `20261216134418_central_builds`)
   - Notes: what the hub's read of a rule's branch gave when it differs from the newest row of the rule - the head, or GitHub's code and message (`not_found` for a branch that does not exist, `not_configured` without the hub's read App) - so a rule is shown with GitHub's error once until it changes (ADR-538 §4c point 2, ADR-1316 §4)
 - Table: `relay_key`
   - Columns: PK `id` bigserial, `session_id` → `session`, `device_id`, `boot_key` bytea (32 bytes), `reported_at`; writer grants SELECT, INSERT (hub migration `20261212130513_relay_grants`)

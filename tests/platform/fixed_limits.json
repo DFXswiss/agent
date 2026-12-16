@@ -2611,6 +2611,9 @@
   "contracts/api/device-state.response.json": {
    "/oneOf/1/properties/central/properties/builds/items/properties/attempt/maximum": "retry",
    "/oneOf/1/properties/central/properties/builds/items/properties/placement/maximum": "retry",
+   "/oneOf/1/properties/central/properties/builds/items/properties/rule/properties/rule/anyOf/0/properties/max_bytes/maximum": "setting",
+   "/oneOf/1/properties/central/properties/builds/items/properties/rule/properties/rule/anyOf/0/properties/timeout_seconds/maximum": "setting",
+   "/oneOf/1/properties/central/properties/builds/items/properties/rule/properties/version/maximum": "integer",
    "/oneOf/1/properties/central/properties/builds/items/properties/size/anyOf/0/maximum": "size",
    "/oneOf/1/properties/central/properties/builds/maxItems": "answer",
    "/oneOf/1/properties/central_builds/items/properties/max_bytes/maximum": "setting",

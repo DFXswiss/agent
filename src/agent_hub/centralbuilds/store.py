@@ -76,8 +76,10 @@ INSERT = (
     " SELECT %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
     " coalesce(max(seq), 0) + 1, %s FROM hub.central_build WHERE id = %s"
 )
-LAST_READ = "SELECT head, code, message FROM hub.central_build_read WHERE rule_id = %s ORDER BY id DESC LIMIT 1"
-READ_INSERT = "INSERT INTO hub.central_build_read (rule_id, head, code, message, at) VALUES (%s, %s, %s, %s, %s)"
+LAST_READ = "SELECT head, failure, failure_text FROM hub.central_build_read WHERE rule_id = %s ORDER BY id DESC LIMIT 1"
+READ_INSERT = (
+    "INSERT INTO hub.central_build_read (rule_id, head, failure, failure_text, at) VALUES (%s, %s, %s, %s, %s)"
+)
 HOLDS = (
     "SELECT DISTINCT s.kind, s.name FROM hub.central_secret s"
     " JOIN (SELECT id, max(version) AS version FROM hub.central_secret GROUP BY id) n"

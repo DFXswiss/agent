@@ -55,7 +55,7 @@ def item(version: int = 1, *, removed: bool = False, rule_id: str = RULE_ID, lab
         "removed": removed,
         "rule": None if removed else RULE,
         "version": version,
-        "sig": "s" * 86,
+        "sig": "A" * 86,
     }
 
 
@@ -148,7 +148,7 @@ def test_a_head_is_judged_by_the_executor_that_holds_the_records(
         )
         # the same head again changes nothing; the read is recorded once
         assert _decide(desk, connection, {RULE_ID: store.Read(HEAD)}).rows == 0
-        reads = connection.execute("SELECT head, code FROM hub.central_build_read").fetchall()
+        reads = connection.execute("SELECT head, failure FROM hub.central_build_read").fetchall()
         assert [tuple(row) for row in reads] == [(HEAD, None)]
 
 
@@ -168,7 +168,7 @@ def test_a_failed_read_is_shown_once_until_it_changes(
         for _ in range(2):
             _decide(desk, connection, {RULE_ID: store.Read(None, store.NOT_FOUND, "Branch not found")})
         _decide(desk, connection, {})  # a rule the pass did not read
-        reads = connection.execute("SELECT head, code, message FROM hub.central_build_read").fetchall()
+        reads = connection.execute("SELECT head, failure, failure_text FROM hub.central_build_read").fetchall()
         assert [tuple(row) for row in reads] == [(None, "not_found", "Branch not found")]
         assert _rows(connection) == []
 

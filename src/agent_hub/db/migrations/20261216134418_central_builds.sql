@@ -40,13 +40,13 @@ CREATE TABLE hub.central_build (
 CREATE INDEX central_build_rule ON hub.central_build (rule_id, n DESC);
 
 CREATE TABLE hub.central_build_read (
-  id      bigserial   PRIMARY KEY,
-  rule_id uuid        NOT NULL,
-  head    text        CHECK (head ~ '^[0-9a-f]{40}$'),
-  code    text        CHECK (code ~ '^[a-z][a-z0-9_]{0,63}$'),
-  message text        CHECK (length(message) <= 200),
-  at      timestamptz NOT NULL,
-  CHECK ((head IS NULL) <> (code IS NULL))
+  id           bigserial   PRIMARY KEY,
+  rule_id      uuid        NOT NULL,
+  head         text        CHECK (head ~ '^[0-9a-f]{40}$'),
+  failure      text        CHECK (failure ~ '^[a-z][a-z0-9_]{0,63}$'),
+  failure_text text        CHECK (length(failure_text) <= 200),
+  at           timestamptz NOT NULL,
+  CHECK ((head IS NULL) <> (failure IS NULL))
 );
 CREATE INDEX central_build_read_rule ON hub.central_build_read (rule_id, id DESC);
 
