@@ -49,6 +49,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WG
 
 from ..hubfake import HubFake, Json, Request, User, now_ms_text
+from . import repo_overview
 
 ROW_KEYS = ("epoch", "tag", "sealed", "task_id", "session_id", "linked_by", "created_at", "outcome", "outcome_at")
 OPEN = {"outcome": None, "outcome_at": None}
@@ -399,19 +400,37 @@ def install_core(
     - `GET /v1/orgs/{org}/pulls?repo&state&after`: the rows of that repository and state, without those the caller
       ignores, newest number first, `Index.core_page` per page, `next` the ID of the last one while `more`;
     - `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`: the row with its `checks`, `reviews` and `ignored`, else
-      `404 not_found`."""
+      `404 not_found`.
+
+    The repository overview's fake (`fakes/repo_overview.py`) serves the same summary and list routes from its own
+    store; an organization the overview's store holds and this index does not (`keep_core`, `core_pull`) is answered
+    by that fake, as before these routes, so each test reads the store it seeded."""
     found = index(hub)
 
     def member(request: Request, org: str) -> bool:
         return hub._member(request, org) is not None
 
+    def overview(method: str, pattern: str, own: Callable[..., tuple[int, Any]], org: str) -> Callable[..., Any] | None:
+        """The overview fake's handler of the same route while only its store holds `org`, else None."""
+        if org in found.core or any(key[0] == org for key in found.core_pulls):
+            return None
+        if org not in repo_overview.repos(hub).summaries:
+            return None
+        return next((h for m, p, h in hub.routes if (m, p) == (method, pattern) and h is not own), None)
+
     def summary(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        other = overview("GET", orgs + "/summary", summary, org)
+        if other is not None:
+            return cast(tuple[int, Any], other(request, body, org=org))
         if not member(request, org):
             return 404, {"error": "not_found"}
         found.core_reads.append("summary")
         return 200, {"repos": found.core.get(org, []), "totals": {}, "blocked": 0, "ignored": 0}
 
     def listing(request: Request, body: Any, org: str) -> tuple[int, Any]:
+        other = overview("GET", orgs, listing, org)
+        if other is not None:
+            return cast(tuple[int, Any], other(request, body, org=org))
         if not member(request, org):
             return 404, {"error": "not_found"}
         if not set(request.query) <= {"repo", "state", "after"}:
