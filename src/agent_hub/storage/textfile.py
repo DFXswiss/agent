@@ -39,6 +39,7 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_statement_duration_seconds_max` | gauge | `owner`, `statement` (longest since the copy before) |
 | `agent_hub_statement_info` | gauge | `statement`, `sql` (the first 80 characters of the shape) |
 | `agent_hub_timing_failures_total` | counter | - (failures of the measurement; the work went on) |
+| `agent_hub_request_open_call` | gauge | `method`, `route` (1 for each open call of ADR-1191 section 5) |
 | `agent_hub_urgency_holds` | gauge | `urgency` (`low`, `normal`, `high`: open holds of live sessions, ADR-1148) |
 | `agent_hub_urgency_holds_total` | counter | `urgency` (every hold so far; the rows are never deleted) |
 
