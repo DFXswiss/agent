@@ -509,7 +509,7 @@
 - where: `src/agent_runner/github/identity.py` `foreign` (266), `foreign_counts` (253)
 - names: `agent_runner.github.identity:foreign`, `agent_runner.github.identity:foreign_counts`, `agent_runner.github.identity:foreign_total`
 - kind: measure-decide
-- decides: nothing beyond the refusal of GA-31; it counts and logs per daemon (the exemption for `own_read` is a rule).
+- decides: nothing beyond the refusal of GA-31; it counts and logs per daemon, every refusal (the exemption for `own_read` was removed with its last producer, ADR-1316 P2).
 - inputs: the refusal.
 - hub knows today: nothing (a device metric).
 - two devices differ: the alarm is split over devices; a platform-wide rate is not visible.

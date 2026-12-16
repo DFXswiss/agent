@@ -60,8 +60,8 @@ def test_the_owners_record_does_not_open_in_a_workgroup_the_owner_no_longer_writ
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
     """`acting.opened` against the verified log: the record is released to the workgroup, but its owner lost the write
-    right there (`owner_left`); a person's own read stays exempt. (`opened_identity` and the refusals of the
-    resolution: `test_identity.py`.)"""
+    right there (`owner_left`), also for an operation that names itself a person's own read. (`opened_identity` and the
+    refusals of the resolution: `test_identity.py`.)"""
     github = start_github(world=keyed_world(**{MINE: "mine\n"}))
 
     async def body(r: R10) -> None:
@@ -85,14 +85,25 @@ def test_the_owners_record_does_not_open_in_a_workgroup_the_owner_no_longer_writ
             async with acting.opened(env.context, operation, "github"):
                 pass
         assert left.value.reason == acting.OWNER_LEFT_REASON
-        own_read = SimpleNamespace(type="github.list_issues", owner_id=ALICE, org_id=ORG, wg_id=WG_ONE, own_read=True)
-        async with acting.opened(env.context, own_read, "github") as opened:
-            assert opened["token"] == TOKEN
+        # an operation that names itself a person's own read (`own_read`, whose path went with its last producer,
+        # ADR-1316 P2) is no exception any more
+        marked = SimpleNamespace(type="github.list_issues", owner_id=ALICE, org_id=ORG, wg_id=WG_ONE, own_read=True)
+        with pytest.raises(CredentialUnavailable) as still_left:
+            async with acting.opened(env.context, marked, "github"):
+                pass
+        assert still_left.value.reason == acting.OWNER_LEFT_REASON
         # an organization this device holds no verified log of: a state of the device, never `owner_left`
         unknown = SimpleNamespace(type="github.list_issues", owner_id=ALICE, org_id=uuid7(), wg_id=WG_ONE)
         with pytest.raises(CredentialUnavailable) as not_acting:
             async with acting.opened(env.context, unknown, "github"):
                 pass
         assert not_acting.value.reason == acting.NOT_ACTING_REASON
+        # a copy of the operator's account stored as her record stays exempt: no release, no write right asked
+        async with store_session(env.pool) as conn:
+            copy = github_body(token=TOKEN, released=())
+            record = make_record({**copy, "source": "operator", **SIGNED}, version=3, author=DEVICE)
+            await _store(conn, ALICE, "github", 3, record)
+        async with acting.opened(env.context, operation, "github") as opened:
+            assert (opened["token"], opened["source"]) == (TOKEN, "operator")
 
     run10(store_dsn, github, tmp_path, body, extra=SIGNED)

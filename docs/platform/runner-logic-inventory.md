@@ -3401,7 +3401,7 @@ covers that.
   - Verdict: moves
   - Kind: measure-decide
   - Where: `src/agent_runner/github/identity.py` `foreign` (266), `foreign_counts` (253)
-  - Decides: nothing beyond the refusal of GA-31; it counts and logs per daemon (the exemption for `own_read` is a rule).
+  - Decides: nothing beyond the refusal of GA-31; it counts and logs per daemon, every refusal (the exemption for `own_read` was removed with its last producer, ADR-1316 P2).
   - Package: WP-26
 - ID: GA-37
   - Risk: low

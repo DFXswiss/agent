@@ -52,8 +52,9 @@ last instruction, not on whose task it is.
    the branch keeper and the outcome reads act for a task and count as well; only a person's own read on their own
    device (pull request status for that person, `pull_status.Reader.own_read`) is refused without the alarm.
    Superseded in part by ADR-1316 (2026-12-15, work packages P1 and P2): `pull_status`, the repository overview and
-   their stand-in `Reader` are removed, and the state of a pull request is the hub's row (ADR-1137); an operation that
-   is a person's own read still says so with `own_read` and is refused without the alarm.
+   their stand-in `Reader` are removed, and the state of a pull request is the hub's row (ADR-1137); the path of a
+   person's own read (`own_read`, refused without the alarm) was removed with its last producer, so every refusal
+   raises the alarm.
    These
    rounds and the conflict check of the moved-target rule (`moved_target._github`, which reads with the keeper's
    identity) are never registered at the hub, so H2 does not back them: besides the person of the turn
