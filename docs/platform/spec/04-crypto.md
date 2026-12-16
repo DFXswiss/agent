@@ -1463,9 +1463,10 @@ A build rule of the image builds of branch heads, signed by the platform root an
   Anything else is `header_invalid`.
 - **Signature.**
   Ed25519 of the platform root over `P‖"build-rule-sig\0"‖canonical(fields)`, beside the fields as `sig`.
-  The hub stores only items whose signature verifies, so it can name neither what is built nor where it is pushed; the central executor is to verify the signature of every rule it is ordered to build for (ADR-538 §4c point 1; the executor's steps are not built yet, part B).
+  The hub stores only items whose signature verifies, so it can name neither what is built nor where it is pushed; the central executor verifies the signature of every rule it is ordered to build for (ADR-538 §4c point 1).
+  Its steps are built by #1419 and call the verification once a later pull request wires `agent_runner.central.buildseams` to it, until then they refuse every rule; they also need the archive channel of #1384.
 - **Content.**
-  The operator CLI refuses before it signs and the hub before it stores, with the one check of the format (`buildrule.rule_refusal`, copied to the runner for the central executor, which is to apply it before it builds; not built yet, part B):
+  The operator CLI refuses before it signs and the hub before it stores, with the one check of the format (`buildrule.rule_refusal`, copied to the runner for the central executor, whose steps (#1419) apply it before they build once the later wiring pull request connects `agent_runner.central.buildseams` to it):
   - a branch `main`, `master`, `HEAD` or a name that may resolve to another branch, in any case (`build_branch_production`);
   - the channel tag `latest` or one of the form of a commit SHA (`build_tag_reserved`);
   - cores that are no size of the package catalogue (`vm_size_invalid`);
