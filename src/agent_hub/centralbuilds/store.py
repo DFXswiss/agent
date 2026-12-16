@@ -149,8 +149,11 @@ def _build(row: tuple[Any, ...]) -> loop.Build:
 
 
 def newest(connection: Connection, rule_ids: Iterable[str]) -> dict[str, loop.Build]:
-    """The newest row of each rule's builds, by rule ID (`NEWEST`)."""
-    rows = connection.execute(NEWEST, (sorted(set(rule_ids)),)).fetchall()
+    """The newest row of each rule's builds, by rule ID (`NEWEST`); no read while there is no rule."""
+    wanted = sorted(set(rule_ids))
+    if not wanted:
+        return {}
+    rows = connection.execute(NEWEST, (wanted,)).fetchall()
     return {str(row[1]): _build(row) for row in rows}
 
 
