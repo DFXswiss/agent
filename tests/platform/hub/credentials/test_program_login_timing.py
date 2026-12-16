@@ -2,7 +2,8 @@
 change answer within 100 ms each at a volume like production's - `POST /v1/device-requests` of a `program.login` with
 its device check (`store._program_login_device`, `409 peer_outdated` and stored) and the device's read
 `GET /v1/device/credentials/{owner}/{kind}` of the second program's record (with the switch `multi_agent` on, and off,
-where it answers `404` and clears the notice) - over many device requests, stored records and change notices of other
+where it answers `404` and clears the notice) and the client's choice of a device for that login
+(`GET /v1/me/devices?purpose=program_login`) - over many device requests, stored records and change notices of other
 users. Each route is measured through the hub's application, from the request to the last byte of its answer."""
 
 from __future__ import annotations
@@ -35,6 +36,7 @@ RECORDS = 100_000
 """Stored records of other owners (`hub.credential`)."""
 NOTICES = 500_000
 """Change notices of other devices and owners (`hub.credential_notice`)."""
+DEVICES = "/v1/me/devices"
 
 _REQUEST = {
     "id": "gen_random_uuid()",
@@ -112,6 +114,13 @@ def test_the_second_programs_login_and_record_answer_within_100_ms_at_production
         envelope, lambda found: _status(desk.send(writer, found), 200)
     )
     figures["GET /v1/device/credentials/{owner}/openai_subscription"] = _slowest(lambda: _status(client.get(path), 200))
+    # the client's choice of a device for the login: the device that announced `login.program` serves the purpose
+    chosen = writer.browser.get(DEVICES, params={"purpose": "program_login"})
+    _status(chosen, 200)
+    assert "program_login" in {item["device_id"]: item["can"] for item in chosen.json()["devices"]}[device.id]
+    figures["GET /v1/me/devices?purpose=program_login"] = _slowest(
+        lambda: _status(writer.browser.get(DEVICES, params={"purpose": "program_login"}), 200)
+    )
     print("\n".join(f"E-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
     assert all(seconds < BOUND for seconds in figures.values()), figures
 

@@ -2,11 +2,14 @@
 pinned to the second agent program (`limits.ACCESS_KEY`, `limits.LIMIT_KEY`: a sub-select on `hub.task_combination`),
 the grace read of a family's own record (`limits._RENEWED`) and the limit reads of the second program's own step
 (`access.program_step`) answer within 100 ms each at a volume like production's - many sessions of many owners, most
-of them ended, a long log of decisions and limits, and many stored records - and so does a whole decision of a pinned
-session."""
+of them ended, a long log of decisions and limits, and many stored records - and so do a whole decision of a pinned
+session, the decision after a stored record of the second program (`occasions.credential_stored`) and a reading of
+the owners' own subscriptions under the family's key (`occasions.unserved`). The reads of the live sessions' orders
+start from the partial index `session_live` and never scan `hub.session`."""
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Callable, Iterator
 from datetime import datetime, timedelta
@@ -119,6 +122,17 @@ _RECORD = {
     "updated_at": "t.updated_at - i * interval '1 second'",
 }
 """A record of another owner."""
+_WITHOUT = """
+UPDATE hub.session_access a SET kind = NULL, source = NULL, key = NULL
+FROM hub.session s WHERE s.id = a.session_id AND s.state NOT IN ('stopped', 'failed') AND s.id <> %s
+  AND mod(abs(hashtext(s.id::text)), 10) = 0
+"""
+"""About every tenth live session (not the writer's pinned one) gets an order without an access."""
+_LIVE_WITHOUT = (
+    "SELECT s.id, s.owner_id FROM hub.session s JOIN hub.session_access a ON a.session_id = s.id"
+    " WHERE a.kind IS NULL AND s.state NOT IN ('stopped', 'failed')"
+)
+"""Every live session whose order names no access, with its owner."""
 
 
 @pytest.fixture(autouse=True)
@@ -170,6 +184,25 @@ def _slowest(call: Callable[[], object]) -> float:
         call()
         slowest = max(slowest, time.perf_counter() - started)
     return slowest
+
+
+def _nodes(node: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    """`node` of a JSON plan and every node below it (sub-plans and init-plans included)."""
+    yield node
+    for child in node.get("Plans", []):
+        yield from _nodes(child)
+
+
+def _plan(connection: Any, statement: str, params: dict[str, Any]) -> list[dict[str, Any]]:
+    """Every node of the plan of `statement` (`EXPLAIN (FORMAT JSON, VERBOSE)`: each scan names its schema)."""
+    [(found,)] = connection.execute(f"EXPLAIN (FORMAT JSON, VERBOSE) {statement}", params).fetchall()
+    document = json.loads(found) if isinstance(found, str) else found
+    return list(_nodes(document[0]["Plan"]))
+
+
+def _on_session(node: dict[str, Any]) -> bool:
+    """The node reads the table hub.session."""
+    return node.get("Relation Name") == "session" and node.get("Schema") == "hub"
 
 
 def _slowest_prepared(prepare: Callable[[], object], call: Callable[[], object]) -> float:
@@ -226,13 +259,16 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
         assert ordered[0] == own
         assert connection.execute(limits._REFUSED_ORDER, (session, 1)).fetchone() == (own,)
         assert limits.sessions_on(connection, [own]) == [session]
-        # the reads of the live sessions' orders start from the live sessions (migration 20261215134311_session_live)
+        # the reads of the live sessions' orders start from the live sessions: their plans read hub.session through
+        # the index session_live (migration 20261215134311_session_live) and never scan the table
         for statement, params in (
             (limits._SESSIONS, {"keys": [own], "waiting": False}),
             (limits._UNDECIDED, {"now": now}),
         ):
-            plan = "\n".join(str(row[0]) for row in connection.execute(f"EXPLAIN {statement}", params).fetchall())
-            assert "session_live" in plan, plan
+            nodes = _plan(connection, statement, params)
+            scans = [node for node in nodes if node["Node Type"] == "Seq Scan" and _on_session(node)]
+            assert scans == [], nodes
+            assert any(node.get("Index Name") == "session_live" for node in nodes), nodes
         figures = {
             "_ORDERED (limits.ordered)": _slowest(lambda: limits.ordered(connection, session, 1)),
             "_PLACED": _slowest(lambda: connection.execute(limits._PLACED, (session,)).fetchone()),
@@ -256,5 +292,18 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
         lambda: occasions.credential_stored(keys.hub, UUID(writer), f"{FAMILY}_subscription", now),
     )
     assert _blocks(keys, own) == 0
+    # a reading of the owners' own subscriptions (`occasions.unserved`), also under `own:<family>:<owner>`: it finds
+    # the live sessions whose order names no access - about every tenth live one - by their owners
+    keys.execute(_WITHOUT, codex)
+    found = keys.rows(_LIVE_WITHOUT)
+    without = sorted(UUID(str(row[0])) for row in found)
+    assert len(without) > LIVE // 20, len(without)
+    owners = sorted({str(row[1]) for row in found})
+    read = [limits.own_key(found, FAMILY) for found in owners] + [limits.own_key(found) for found in owners]
+    with keys.hub.pool.connection() as connection:
+        assert occasions.unserved(connection, read, keys.hub.config) == without
+        figures["occasions.unserved (own:<family>:<owner>)"] = _slowest(
+            lambda: occasions.unserved(connection, read, keys.hub.config)
+        )
     print("\n".join(f"E-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
     assert all(seconds < BOUND for seconds in figures.values()), figures
