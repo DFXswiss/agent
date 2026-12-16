@@ -326,11 +326,32 @@ def route_operation(
         return None
     if not _announced(connection, [device], HANDOVER):
         return None
+    found = candidates(
+        connection, device=device, wg_id=wg_id, root_key=root_key, now=now, online_seconds=online_seconds
+    )
+    return found[0] if found else None
+
+
+def candidates(
+    connection: Connection, *, device: UUID, wg_id: UUID, root_key: bytes, now: datetime, online_seconds: int
+) -> list[UUID]:
+    """The central executors that may take an operation of a session of `wg_id` on `device`, by ID (module docstring,
+    "Routing of an operation"): online valid central executors that announced `central.operations`, other than
+    `device`, that serve the workgroup and meet the minimum runner version. The routing of a registration takes the
+    first (`route_operation`), and so does the route of a pre-check (`agent_hub.central.transfers.route`), which also
+    keeps a route it named while its executor is still among them."""
     serving_now = [found for found in serving(connection, root_key, OPERATIONS) if found != device]
-    candidates = online(connection, serving_now, now=now, online_seconds=online_seconds)
-    if not candidates:
-        return None
-    row = connection.execute(
+    present = online(connection, serving_now, now=now, online_seconds=online_seconds)
+    if not present:
+        return []
+    rows = connection.execute(candidates_sql(), (wg_id, [str(found) for found in present])).fetchall()
+    return [cast(UUID, row[0]) for row in rows]
+
+
+def candidates_sql() -> str:
+    """The statement of `candidates`: the executors among the present ones that serve the workgroup (by ID), with the
+    minimum runner version of now (`runner_version.meets_sql`)."""
+    return (
         "SELECT d.id FROM hub.wg_device a JOIN hub.wg w ON w.id = a.wg_id"
         " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.device_id AND m.removed_seq IS NULL"
         " JOIN hub.device d ON d.id = a.device_id AND d.state = 'active'"
@@ -339,7 +360,5 @@ def route_operation(
         f" AND {runner_version.meets_sql('d')}"
         " AND NOT (NOT (SELECT g.platform_access FROM hub.org g WHERE g.id = w.org_id)"
         f" AND {self_joined('w.org_id', 'd.id')})"
-        " ORDER BY d.id LIMIT 1",
-        (wg_id, [str(found) for found in candidates]),
-    ).fetchone()
-    return None if row is None else cast(UUID, row[0])
+        " ORDER BY d.id"
+    )

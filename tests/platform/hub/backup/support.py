@@ -299,6 +299,13 @@ class Estate:
                 (device.id, now, now),
             ),
             (
+                # the enrollment of the org's own device (the platform's enrollment is in every org's file), so a rule
+                # of `device_enrollment` that selected too much shows in the other org's file
+                "INSERT INTO hub.device_enrollment (invite_id, device_id, request, created_at, certified_at)"
+                " VALUES ('estate-org-device', %s, %s, %s, %s)",
+                (device.id, Jsonb({"kind": "org"}), now, now),
+            ),
+            (
                 "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id)"
                 " VALUES (%s, 1, 'working', NULL, %s, %s)",
                 (self.task, now, writer.id),
@@ -959,6 +966,18 @@ class Estate:
                 "INSERT INTO hub.relay_grant (grant_id, session_id, executor_id, boot_key, sealed, created_at)"
                 " VALUES (%s, %s, %s, %s, %s, %s)",
                 (new_id(), self.session, device.id, bytes(range(32)), secrets.token_bytes(96), now),
+            ),
+            # the route of a handed-over operation of the org's session and a request for its re-delivery, metadata
+            # of the transfer relay (ADR-538 section 4b)
+            (
+                "INSERT INTO hub.central_route (operation_id, session_id, device_id, type, executor_id, executor_seq,"
+                " routed_at) VALUES (%s, %s, %s, 'github.commit', %s, 2, %s)",
+                (new_id(), self.session, device.id, device.id, now),
+            ),
+            (
+                "INSERT INTO hub.central_transfer (operation_id, session_id, step, kind, device_id, executor_id,"
+                " boot_key, boot_sig, at) VALUES (%s, %s, 'redeliver', NULL, %s, %s, %s, %s, %s)",
+                (new_id(), self.session, device.id, device.id, bytes(range(32)), secrets.token_bytes(64), now),
             ),
             # a pending renewal handed to a central executor (ADR-538 section 6): hub-wide like the certificates
             (

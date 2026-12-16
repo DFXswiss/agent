@@ -1,0 +1,38 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-000000000001",
+  "items": [
+    {
+      "fields": {
+        "kind": "params",
+        "operation_id": "0193002d-0000-7000-8000-000000000001",
+        "sender": "guest",
+        "session_id": "0193002d-0000-7000-8000-000000000002",
+        "v": 1
+      },
+      "content": "DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD",
+      "keys": [
+        {
+          "device": "0193002d-0000-7000-8000-000000000003",
+          "seq": 7,
+          "sealed": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+        }
+      ]
+    },
+    {
+      "fields": {
+        "kind": "gitstate",
+        "operation_id": "0193002d-0000-7000-8000-000000000001",
+        "sender": "runner",
+        "session_id": "0193002d-0000-7000-8000-000000000002",
+        "v": 1
+      },
+      "keys": [
+        {
+          "device": "0193002d-0000-7000-8000-000000000003",
+          "seq": 7,
+          "sealed": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+        }
+      ]
+    }
+  ]
+}

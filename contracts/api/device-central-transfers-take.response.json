@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-central-transfers-take.response.json",
+  "title": "POST /v1/device/central-transfers/take response",
+  "description": "Body of a successful response to POST /v1/device/central-transfers/take (03-api.md section 4.16a): empty.",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}
