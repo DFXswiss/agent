@@ -364,6 +364,10 @@ def read_places(
     rows: dict[Place, list[tuple[Any, ...]]] = {place: [] for place in wanted}
     for row in connection.execute(_ROWS, (*_columns(wanted), INVOLVED_MAX + 1)).fetchall():
         rows[(UUID(str(row[0])), int(row[1]), str(row[2]))].append(row[3:])
+    # SQL keeps no order across the places' subqueries without an outer ORDER BY: each place's rows by the keys its
+    # subquery orders and limits by (`at`, `id`; UUIDs compare as PostgreSQL compares them, byte by byte)
+    for listed in rows.values():
+        listed.sort(key=lambda row: (row[6], row[0]))
     if named_only:
         wanted = [place for place in wanted if place in links or rows[place]]
     orders: dict[Place, list[UUID]] = {}
@@ -386,6 +390,8 @@ def read_places(
     if found:
         for row in connection.execute(_SESSIONS, (list(found), SESSIONS_MAX + 1)).fetchall():
             sessions[row[0]].append(row)
+        for listed in sessions.values():
+            listed.sort(key=lambda row: (row[6], row[1]))  # each task's sessions by `created_at`, `id`, as `_SESSIONS`
     answers: dict[Place, dict[str, Any]] = {}
     for place in wanted:
         wg_id, order = place[0], orders[place]
