@@ -1,35 +1,36 @@
-// What a pull-request row shows and offers (KOR-48, ADR-084 sections 2 and 3), from the link and the status a device
-// read (`status.ts`):
+// What a pull-request row shows and offers (KOR-48, ADR-084 sections 2 and 3), from the link and the hub's row of the
+// pull request (`hubState.readStatuses`, queued by `status.ts`; ADR-1316 P2):
 //
 // - a link the hub knows as merged or closed (its `outcome`, contracts/changes/PR-LINKS.md) shows that state with the
-//   hub's time and the pull request's address (`ended`): the browser never asks a device about it by itself. A device
-//   read shows instead only while it runs ("Check again") or when it found the pull request merged or closed as
-//   well; an earlier read that still saw it open, or a failed one, never hides the hub's outcome;
+//   hub's time and the pull request's address (`ended`): the browser never reads it by itself. A read of the hub's row
+//   shows instead only while it runs ("Check again") or when it found the pull request merged or closed as well; an
+//   earlier read that still saw it open, or a failed one, never hides the hub's outcome;
 // - a link with a merge state the platform keeps (`watch`, ADR-608) shows that state at once (`kept`, with the hub's
-//   `current`) until a device read answers, which then replaces it (a failed read leaves it, with the failure's code);
-//   a kept state that changes after the answer (`pr_watch`, a reloaded list) shows again (`superseded`); the row never
-//   waits for a device
-//   (contracts/changes/PR-LIST-OPEN.md). It reads by itself only a link whose kept state the hub does not call current,
-//   one without a kept state, and a kept conflict (`readsByItself`);
+//   `current`) until the read of the hub's row answers, which then replaces it (a failed read leaves it, with the
+//   failure's code); a kept state that changes after the answer (`pr_watch`, a reloaded list) shows again
+//   (`superseded`); the row never waits for the read (contracts/changes/PR-LIST-OPEN.md). It reads by itself only a
+//   link whose kept state the hub does not call current, one without a kept state, and a kept conflict
+//   (`readsByItself`);
 // - the state: `open`, `draft`, `merged` or `closed` (a merged pull request is closed at GitHub; it shows "merged");
 // - for an open or draft pull request the conflict state: `conflict` (GitHub's `mergeable: false` – alone; a draft
 //   reports `mergeable_state: "draft"` even with a conflict, so `mergeable_state` is never used), `checking`
 //   (`mergeable: null`, never shown as "no conflict") or `clean` (`mergeable: true`); closed and merged pull requests
 //   show their state only;
-// - a fork: the head branch lives in another repository (`head_repo` differs, or GitHub names none) – "Fix conflicts" is
-//   not available there (not supported, ADR-084 section 4);
-// - the link to GitHub: the device's `url` when it is https, else the pull request's address built from the repository
+// - a fork: the head branch lives in another repository (`head_repo` differs, or names none) – "Fix conflicts" is not
+//   available there (ADR-084 section 4); the hub's row names no head repository, so `checks.fromHub` sets the pull
+//   request's own one and a fork's conflict is offered as fixable (the declared limit: its session finds out when it
+//   pushes);
+// - the link to GitHub: the row's `url` when it is https, else the pull request's address built from the repository
 //   and number (https only, never a link the session could choose);
-// - who opened it: the GitHub login of the account that opened the pull request (`opened_by`, ADR-113) – the person's
-//   own account or a company account – null when the device did not name one;
+// - who opened it: the GitHub login of the account that opened the pull request (`opened_by`, ADR-113, the hub row's
+//   `author`) – the person's own account or a company account – null when the row names none;
 // - `canFix`: only for a conflict of a pull request in the same repository and only for a user who may write prompts
 //   to the task (`task:write`);
-// - the migration check of an open or draft pull request (HOT-54, ADR-386 section 2, ADR-504 section 6) when the device
-//   sent one: blocked ("not mergeable") with the findings and the number or ID each file has to take, else its new
-//   migrations (a late one with the ID it applies after), and the other pull requests that take one of its numbers or
-//   IDs as a hint; null for a closed or merged one and without a check.
+// - the migration check of an open or draft pull request (HOT-54, ADR-386 section 2): the commit status
+//   `agent/migrations` of its head from the hub's row (`checks.migrationStatus`: passed, failed - "not mergeable" -
+//   or running); null for a closed or merged one and for a head without the status.
 import { httpsUrl } from '../operations/view';
-import { FIRST_MIGRATION_ID, type MigrationCheck, type PullCode } from './checks';
+import type { HubReader, MigrationStatus } from './checks';
 import type { PullOutcome, PullWatch } from '../store/slices/pulls';
 import type { PullStatus } from './state';
 import { type PullRef, pullUrl } from './address';
@@ -56,7 +57,6 @@ export type PullDisplay =
     }
   | { readonly kind: 'checking' }
   | { readonly kind: 'failed'; readonly code: string }
-  | { readonly kind: 'missing'; readonly code: PullCode }
   | {
       readonly kind: 'found';
       readonly state: 'open' | 'draft' | 'merged' | 'closed';
@@ -66,13 +66,15 @@ export type PullDisplay =
       readonly headRef: string;
       readonly url: string;
       readonly openedBy: string | null;
-      readonly migrations: MigrationCheck | null;
+      readonly migrations: MigrationStatus | null;
+      /** The hub's reader of the repository when it is not `ok`: the row is its last read (`checks.HubReader`). */
+      readonly reader: HubReader | null;
     };
 
 /** A device read that runs, or that found the pull request merged or closed: it shows over the hub's outcome. */
 const readsEnd = (status: PullStatus | null): boolean =>
   status?.status === 'checking' ||
-  (status?.status === 'ready' && status.state.found && (status.state.merged || status.state.state === 'closed'));
+  (status?.status === 'ready' && (status.state.merged || status.state.state === 'closed'));
 
 /** The display of the state the platform keeps (`watch`): `merged`/`closed` as such, any other state as an open pull
  *  request with that conflict state. */
@@ -106,7 +108,6 @@ export function displayOf(
   if (status.status === 'checking') return { kind: 'checking' };
   if (status.status === 'failed') return { kind: 'failed', code: status.code };
   const read = status.state;
-  if (!read.found) return { kind: 'missing', code: read.code };
   const state = read.merged ? 'merged' : read.state === 'closed' ? 'closed' : read.draft ? 'draft' : 'open';
   const live = state === 'open' || state === 'draft';
   const conflict = !live
@@ -126,6 +127,7 @@ export function displayOf(
     url: httpsUrl(read.url) ?? pullUrl(ref),
     openedBy: read.opened_by ?? null,
     migrations: live ? (read.migrations ?? null) : null,
+    reader: read.reader ?? null,
   };
 }
 
@@ -144,13 +146,6 @@ export const endedOf = (link: {
   readonly outcome: PullOutcome | null;
   readonly outcomeAt: string | null;
 }): Ended | null => (link.outcome === null ? null : { outcome: link.outcome, at: link.outcomeAt! });
-
-/** A migration number or ID as the files spell it: four digits for a number, fourteen for an ID (ADR-504). */
-export const migrationNumber = (version: number): string =>
-  String(version).padStart(version >= FIRST_MIGRATION_ID ? 14 : 4, '0');
-
-/** Whether a version is a migration ID (ADR-504), not a number. */
-export const isMigrationId = (version: number | null): boolean => version !== null && version >= FIRST_MIGRATION_ID;
 
 /** Whether "Fix conflicts" is offered (module comment). */
 export const canFix = (display: PullDisplay, writer: boolean): boolean =>

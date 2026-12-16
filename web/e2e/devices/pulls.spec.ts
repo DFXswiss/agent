@@ -1,47 +1,20 @@
-// Pull requests at a glance and "Fix conflicts" (KOR-48, ADR-084, 06-web.md section 5.6) against the real hub with the
-// device double, on the desktop and both phones: a person pastes a pull-request address in the workgroup's "Pull
-// requests" view and links it to a task (the hub stores an opaque tag and a sealed body only); the browser asks the
-// workgroup's device with `github.pull_status` (the double opens the sealed request and answers the state), shows the
-// conflict and sends the fixed platform instruction as the task's next prompt; the situation view offers the same
-// button; after the session's merge commit (`github.commit` with `merge: true`) is pushed to the pull request's branch
-// the task's panel says "Conflicts fixed, branch updated". A device without a usable GitHub account answers
-// `github_not_connected` and the row offers "Connect GitHub" (E-05).
+// Pull requests at a glance (KOR-48, ADR-084, 06-web.md section 5.6) against the real hub, on the desktop and both
+// phones: a person pastes a pull-request address in the workgroup's "Pull requests" view and links it to a task (the
+// hub stores an opaque tag and a sealed body only). The state of a pull request comes from the hub alone (ADR-1137,
+// ADR-1316 work package P2): no device is asked; the hub of these tests keeps no core repository for a fresh
+// organization, so the row names that the hub does not keep it (`not_kept`). The fix of a conflict, its instruction and
+// "Conflicts fixed, branch updated" are covered by the unit tests of `core/pulls` and `ui/pulls`.
 import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
-import { fixConflictsInstruction } from '../../src/core/pulls/instruction';
 import { mainSession, walk } from '../helpers/director.ts';
-import { openDetail, showTile } from '../helpers/home.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
-import { answerRequest, operation } from '../helpers/operations.ts';
-import { freshUser, openChat, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
+import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 import { navigateInApp } from '../helpers/onboard.ts';
 import { visit } from '../helpers/whiteboard.ts';
 import { openPage } from '../helpers/nav.ts';
 
 const REF = { repo: 'example-org/example-repo', number: 12 };
-const HEAD = 'a'.repeat(40);
-const MERGE = 'c'.repeat(40);
-
-const pullState = (extra: Record<string, unknown> = {}) => ({
-  repo: REF.repo,
-  number: REF.number,
-  found: true,
-  title: 'Add the release notes',
-  state: 'open',
-  draft: false,
-  merged: false,
-  mergeable: false,
-  mergeable_state: 'dirty',
-  head_ref: 'release-notes',
-  head_sha: HEAD,
-  head_repo: REF.repo,
-  base_ref: 'main',
-  url: `https://github.com/${REF.repo}/pull/${REF.number}`,
-  updated_at: '2026-11-24T12:00:00Z',
-  ...extra,
-});
-
 /** Opens a navigation entry the way a user does: the bottom bar or "More" on a phone, else the main navigation. */
 async function openNav(page: Page, id: string): Promise<void> {
   const bar = page.getByTestId(`shell.bottom.${id}`);
@@ -57,22 +30,10 @@ async function openNav(page: Page, id: string): Promise<void> {
   }
 }
 
-/** Answers the device's open `github.pull_status` request with `body`; returns the opened request body. */
-async function answerStatus(device: string, body: unknown): Promise<unknown> {
-  let opened: { kind: string; body: unknown } | null = null;
-  await expect
-    .poll(
-      async () => {
-        opened = await answerRequest(device, [{ body, final: true }]).catch(() => null);
-        return opened?.kind ?? null;
-      },
-      { timeout: 20_000 },
-    )
-    .toBe('github.pull_status');
-  return opened!.body;
-}
-
-test('a linked pull request in conflict is fixed by the task and reported as fixed', async ({ page, baseURL }) => {
+test('a linked pull request takes its state from the hub, which names a repository it does not keep', async ({
+  page,
+  baseURL,
+}) => {
   test.setTimeout(180_000);
   const user = await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Write the release notes');
@@ -104,68 +65,17 @@ test('a linked pull request in conflict is fixed by the task and reported as fix
   const listed = JSON.stringify(await api.request('GET', `/v1/workgroups/${wg}/pr-links`));
   expect(listed).not.toContain('example-repo');
   expect(listed).toContain(task);
-  // the state comes from the device
-  const asked = (await answerStatus(user.device, { step: 'done', pulls: [pullState()] })) as Record<string, unknown>;
-  expect(asked).toMatchObject({ org_id: user.org, wg_id: wg, pulls: [REF] });
-  await expect(row).toHaveAttribute('data-conflict', 'conflict');
-  await expect(row.getByTestId('pulls.state')).toHaveText('Open');
-  await expect(row.getByTestId('pulls.title')).toHaveText('Add the release notes');
-  await expect(row.getByTestId('pulls.github')).toHaveAttribute('href', `https://github.com/${REF.repo}/pull/12`);
-  await expect(row.getByTestId('pulls.github')).toHaveText(`${REF.repo}#${REF.number}`);
+  // the state comes from the hub alone: no device is asked, and the hub keeps no core repository of this organization
+  await expect(row).toHaveAttribute('data-state', 'failed');
   await expect(row.getByTestId('pulls.task')).toHaveText('Task: Write the release notes');
-  // the landing page's summary counts the one open pull request with its conflict
-  await expect(page.getByTestId('pulls.summary.figure.open')).toContainText('1');
+  const asked = JSON.stringify(await api.request('GET', `/v1/orgs/${user.org}/pulls/summary`));
+  expect(asked).not.toContain('example-repo');
   expect(await layoutProblems(page)).toEqual([]);
-  await row.getByTestId('pulls.fix').click();
-  await expect(row.getByTestId('pulls.fix.sent')).toBeVisible();
-  // the start page offers the same button on the task's entry (the task runs: the list of the tile "Running", behind
-  // "More situations"), in the entry's detail with the task's linked pull requests
-  await openNav(page, 'home');
-  await showTile(page, 'working');
-  const entry = page.getByTestId('attention.item').filter({ hasText: 'Write the release notes' }).first();
-  await openDetail(entry);
-  const line = entry.getByTestId('attention.pull');
-  await expect(line).toHaveAttribute('data-conflict', 'conflict');
-  await expect(entry.getByTestId('attention.fix-conflicts')).toBeVisible();
-  // the session merges the base, commits the merge and pushes it to the pull request's branch
-  await operation(
-    main.session_id,
-    'github.commit',
-    { repo: REF.repo, branch: 'release-notes', message: 'Merge main', merge: true },
-    {
-      state: 'succeeded',
-      result: {
-        commit_sha: MERGE,
-        parent_sha: HEAD,
-        tree_sha: 'd'.repeat(40),
-        files_changed: 2,
-        merge_parent: 'e'.repeat(40),
-      },
-    },
-    { parent_sha: HEAD, tree_sha: 'd'.repeat(40) },
-  );
-  await operation(
-    main.session_id,
-    'github.push',
-    { repo: REF.repo, branch: 'release-notes', commit_sha: MERGE },
-    { state: 'succeeded', result: { branch: 'release-notes', sha: MERGE, url: `https://github.com/${REF.repo}` } },
-  );
-  await entry.getByTestId('attention.open').click();
-  await openChat(page); // the chat is the third tab (ADR-105)
-  await expect(page.getByTestId('chat.prompt.text').last()).toHaveText(fixConflictsInstruction(REF));
-  await page.getByTestId('task.tabs.pulls').click();
-  const panel = page.getByTestId('task.pulls');
-  await expect(panel.getByTestId('pulls.fixed')).toContainText('Conflicts fixed, branch updated');
-  await expect(panel.getByTestId('pulls.fixed')).toHaveAttribute('data-commit', MERGE);
-  // followed by a fresh read: the device answers the merged-in state
-  await answerStatus(user.device, { step: 'done', pulls: [pullState({ mergeable: true, head_sha: MERGE })] });
-  await expect(panel.getByTestId('pulls.item')).toHaveAttribute('data-conflict', 'clean');
-  await expect(panel.getByTestId('pulls.fix')).toHaveCount(0);
 });
 
-test('a device without a usable GitHub account asks for the connection in the row', async ({ page, baseURL }) => {
+test('a pull request the hub does not keep is named as such in the row', async ({ page, baseURL }) => {
   test.setTimeout(120_000);
-  const user = await freshUser(page, baseURL!);
+  await freshUser(page, baseURL!);
   await sendPrompt(page, 'Check the open pull request');
   await page.getByTestId('task.tabs.pulls').click();
   const panel = page.getByTestId('task.pulls');
@@ -173,21 +83,16 @@ test('a device without a usable GitHub account asks for the connection in the ro
   await panel.getByTestId('pulls.link.input').fill(`${REF.repo}#${REF.number}`);
   await panel.getByTestId('pulls.link.submit').click();
   await expect(panel.getByTestId('pulls.link.created')).toBeVisible();
-  await answerStatus(user.device, { step: 'failed', code: 'github_not_connected' });
   const row = panel.getByTestId('pulls.item');
   await expect(row).toHaveAttribute('data-state', 'failed');
-  await expect(row.getByTestId('pulls.connect')).toBeVisible();
-  await expect(row.getByTestId('github.token')).toBeVisible();
   // linking the same pull request again shows the task it is linked to
   await panel.getByTestId('pulls.link.input').fill(`https://github.com/${REF.repo}/pull/${REF.number}`);
   await panel.getByTestId('pulls.link.submit').click();
   await expect(panel.getByTestId('pulls.link.exists.task')).toHaveText('Check the open pull request');
-  // "Check again" (in the row's menu) reads once more; a person's link can be removed (apart in the same menu)
+  // "Check again" (in the row's menu) reads the hub once more; a person's link can be removed (apart in the same menu)
   await row.getByTestId('pulls.actions.more').click();
   await row.getByTestId('pulls.recheck').click();
-  await answerStatus(user.device, { step: 'done', pulls: [pullState({ head_repo: 'someone/example-repo' })] });
-  await expect(row.getByTestId('pulls.fork')).toBeVisible();
-  await expect(row.getByTestId('pulls.fix')).toHaveCount(0);
+  await expect(row).toHaveAttribute('data-state', 'failed');
   await row.getByTestId('pulls.actions.more').click();
   await expect(row.getByTestId('pulls.unlink')).toHaveAttribute('data-destructive', 'true');
   await row.getByTestId('pulls.unlink').click();

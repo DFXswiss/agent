@@ -864,9 +864,9 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: pr-view
   - Screen: screens/pulls, screens/task (tab "Pull requests"), screens/home (the pull-request line of a situation-view entry; KOR-48, ADR-084: the sealed index opened on the client; the workgroup view lists the open links (`state=open`, PR-LIST-OPEN);
-    every row shows the state the platform keeps (`watch`, ADR-608) at once and reads through a device, in the background, only a link whose kept state the hub does not call current, one without a kept state and a kept conflict; the live frame `pr_watch` brings a new kept state to the open page, and a newer kept state wins over an older device answer;
-    a link with an outcome shows the hub's `outcome`, a device is asked for it only on "Check again", contracts/changes/PR-LINKS.md)
-  - Command: `pr list --wg|--task|--org --all --no-status --fresh --wait` (the open links by default, with --all every link; the kept state with state_current, a device read only with --fresh), `pr show --wg --no-status --fresh --wait`
+    every row takes its state from the hub alone, the hub's row of the core repository (ADR-1137, ADR-1316 work package P2: no device is asked), and names a repository the hub does not keep; the live frame `pr_watch` brings a new kept state to the open page;
+    a link with an outcome shows the hub's `outcome`, its row is read only on "Check again", contracts/changes/PR-LINKS.md)
+  - Command: `pr list --wg|--task|--org --all --no-status --fresh` (the open links by default, with --all every link; the hub's state with state_source hub, state_line and status_error), `pr show --wg --no-status --fresh`
   - State: done
 - Action: pr-stale-by-person
   - Screen: screens/pulls (the table at the figure "Older than 24 h" and its sub-page `/o/:org/pulls/people`, PR-STALE-BY-PERSON)
@@ -886,7 +886,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: pr-fix-conflicts
   - Screen: screens/pulls, screens/task, screens/home ("Fix conflicts": the fixed platform instruction as a prompt to the linked task, ADR-084 section 3)
-  - Command: `pr fix-conflicts --task --wg --anyway --wait`
+  - Command: `pr fix-conflicts --task --wg --anyway`
   - State: done
 - Action: pr-auto-merge
   - Screen: screens/pulls, screens/task (the auto-merge of a linked pull request: on, off (the opt-out) or by default, with optional extra conditions, and the line "Auto-merge: <state> - <reason>" as the hub decided it, ADR-695 §10)
@@ -1534,6 +1534,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: repo-overview
 - Route: `GET /v1/orgs/{org}/pulls/changes`
   - Actions: repo-overview
+- Route: `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}`
+  - Actions: pr-view
 - Route: `GET /v1/orgs/{org}/repo-watches`
   - Actions: repo-overview
 - Route: `POST /v1/orgs/{org}/repo-watches`

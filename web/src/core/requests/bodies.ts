@@ -8,16 +8,13 @@
 // account - the browser stores none; a team organization's company account is its GitHub App, ADR-681) and ask for an
 // own signing key (`signing_key`, outcome `signing`); `source` adds `operator`.
 //
-// `github.pull_status` (KOR-48, ADR-084 section 2) and `telegram.link` (ADR-706): their bodies are checked by
-// `core/pulls/checks.ts` and `core/credentials/telegram.ts`, which register themselves here (`registerKind`) when their
-// code loads – that code is not part of the first load (06-web.md section 12.2), and no such request is sent before it
-// registered. Without a registration every body of the kind is refused.
+// `telegram.link` (ADR-706): its bodies are checked by `core/credentials/telegram.ts`, which registers itself here
+// (`registerKind`) when its code loads – that code is not part of the first load (06-web.md section 12.2), and no such
+// request is sent before it registered. Without a registration every body of the kind is refused.
 //
-// Used by WEB-09 (`github.connect`), WEB-10 (`claude.login`, `credential.check`, `mailbox.check`), KOR-48
-// (`github.pull_status`, `core/pulls/status.ts`) and the Telegram link (`telegram.link {code_hash}`, answered `done`
-// or failed, `core/credentials/telegram.ts`).
+// Used by WEB-09 (`github.connect`), WEB-10 (`claude.login`, `credential.check`, `mailbox.check`) and the Telegram link
+// (`telegram.link {code_hash}`, answered `done` or failed, `core/credentials/telegram.ts`).
 import { isUuid7 } from '../encoding/ids';
-import type { PullState } from '../pulls/checks';
 import { isRecord } from '../registry';
 
 export const REQUEST_KINDS = [
@@ -25,7 +22,6 @@ export const REQUEST_KINDS = [
   'claude.login',
   'credential.check',
   'mailbox.check',
-  'github.pull_status',
   'vnc.open',
   'mac.restore',
   'process.profile',
@@ -177,8 +173,6 @@ export type ResponseBody =
       readonly identity_id?: string;
       readonly signing?: SigningOutcome;
       readonly body?: GithubBody;
-      /** `github.pull_status` (`core/pulls/checks.ts`). */
-      readonly pulls?: readonly PullState[];
     }
   | { readonly step: 'failed'; readonly code: FailureCode };
 
@@ -281,7 +275,6 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
         (body.mailbox === undefined || isRecord(body.mailbox)) &&
         optionalUuid(body.subscription_id)
       );
-    case 'github.pull_status':
     case 'telegram.link':
     case 'model.check':
     case 'model.login':
@@ -429,7 +422,6 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
       case 'credential.check':
       case 'mailbox.check':
         return body.step === 'done' && keysAre(body, ['step', 'valid']) && typeof body.valid === 'boolean';
-      case 'github.pull_status':
       case 'telegram.link':
       case 'model.check':
       case 'model.login':
