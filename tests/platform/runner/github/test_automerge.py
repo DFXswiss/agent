@@ -1896,6 +1896,14 @@ def test_an_order_of_the_classes_is_read_and_only_true_is_its_form() -> None:
         assert automerge.order_of(order_json(by_class=value)) is None, value
 
 
+def test_a_hubs_read_errors_asks_this_device_for_nothing_and_only_true_is_its_form() -> None:
+    """A hub before ADR-1316 P5 built the facts asks with `read_errors: true` why the read of the facts failed; this
+    device reads no facts, so the order is the same without it, and any other value is out of form."""
+    assert automerge.order_of(order_json(read_errors=True)) == ORDER
+    for value in (False, None, 1, "true"):
+        assert automerge.order_of(order_json(read_errors=value)) is None, value
+
+
 def test_a_merge_without_a_class_in_its_order_posts_no_comment(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """The class comes with the hub's order (`Attempt.change_class`, ADR-1316 P5); an order without one, or a class out
     of form, posts nothing."""
@@ -2345,73 +2353,12 @@ def test_a_tell_out_of_form_has_no_notice(tell: Any) -> None:
     assert automerge.tell_text(tell, REPO, 5) is None
 
 
-@pytest.mark.parametrize(
-    ("reason", "detail", "words"),
-    [
-        (
-            "read_throttled",
-            {
-                "code": "rate_limited",
-                "status": 403,
-                "message": "API rate limit exceeded for installation ID 1.",
-                "at": "2026-12-15T18:30:30.000Z",
-                "remaining": 0,
-                "reset_at": "2026-12-15T19:13:01.000Z",
-            },
-            "the hub's reader of the core repositories is held by GitHub's rate limit until 2026-12-15 19:13 UTC"
-            ' (GitHub: rate_limited, HTTP 403, "API rate limit exceeded for installation ID 1.", 0 points left)',
-        ),
-        (
-            "read_failed",
-            {"source": "hub", "code": "unavailable", "status": 502, "at": "2026-12-15T18:30:30.000Z"},
-            "the hub's read of the repository failed (GitHub: unavailable, HTTP 502, at 2026-12-15 18:30 UTC)",
-        ),
-        (
-            "read_failed",
-            {"source": "hub", "code": "not_configured"},
-            "the hub's read of the repository failed (GitHub: not_configured)",
-        ),
-        # an older hub's device source has no words of its own any more (the device reads no facts, ADR-1316 P5)
-        ("read_failed", {"source": "device"}, "the hub's read of the repository failed. It decides"),
-        ("not_tied", {}, "the hub cannot tie the link to a pull request it reads"),
-        ("not_core", {}, "the repository is no longer one of the core repositories the hub reads itself"),
-        (
-            "not_read_yet",
-            {"reconcile_seconds": 300},
-            "the hub has not read the pull request yet; its reader reads it within 300 seconds",
-        ),
-        ("not_read_yet", None, "the hub has not read the pull request yet. It decides"),
-        # values out of their form are left out, never written into the notice
-        (
-            "read_throttled",
-            {"reset_at": "soon", "code": "Bad Code", "status": True, "message": "\x00", "remaining": False, "at": 5},
-            "held by GitHub's rate limit. It decides",
-        ),
-    ],
-    ids=[
-        "throttled",
-        "hub-failed",
-        "no-app",
-        "device",
-        "not-tied",
-        "not-core",
-        "not-read-yet",
-        "no-detail",
-        "out-of-form",
-    ],
-)
-def test_a_reason_without_facts_is_told_with_the_hubs_detail(reason: str, detail: Any, words: str) -> None:
-    """ADR-1316 P5: the hub tells why it has no facts of the head, with what it knows; the device writes the notice
-    whatever head it read (`read_text`)."""
-    tell = {"event": "waiting", "reason": reason, "code": None, "head_key": None, "head_sha": None, "detail": detail}
-    text = automerge.tell_text(tell, REPO, 5)
-    assert text is not None
-    assert text.startswith(f"The hub cannot decide the auto-merge of pull request {REPO}#5 now: ")
-    assert words in text
-
-
-def test_a_reason_that_is_none_without_facts_has_no_read_text() -> None:
-    assert automerge.read_text("guard", {}, REPO, 5) is None
+@pytest.mark.parametrize("reason", ["read_throttled", "read_failed", "not_tied", "not_core", "not_read_yet"])
+def test_a_reason_without_facts_hands_no_notice(reason: str) -> None:
+    """ADR-1316 P5 (Review 1 of #1319): no device writes a notice of a reason without facts - the hub shows it with
+    the link and its own notice tells the session; the device has no text for it."""
+    tell = {"event": "waiting", "reason": reason, "code": None, "head_key": None, "head_sha": None, "detail": {}}
+    assert automerge.tell_text(tell, REPO, 5) is None
 
 
 def test_every_reason_the_hub_tells_has_a_text() -> None:

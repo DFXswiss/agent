@@ -731,10 +731,7 @@ def test_a_tell_without_a_text_hands_no_notice() -> None:
     told = watch._tell_notice(link, guard)
     assert told is not None
     assert "agent/approval is red" in told[0]
-    told = watch._tell_notice(link, {"event": "waiting", "head_key": None, "reason": "not_read_yet", "detail": {}})
-    assert told is not None
-    assert told[0].startswith("The hub cannot decide the auto-merge of pull request")
-    assert told[2].endswith(":None:waiting:not_read_yet")
+    assert watch._tell_notice(link, {"event": "waiting", "head_key": None, "reason": "not_read_yet"}) is None
 
 
 def test_the_answer_starts_the_light_checks_and_tells_the_session(  # noqa: PLR0915 - one answer, its orders in turn

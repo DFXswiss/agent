@@ -314,7 +314,8 @@ def _read_time(value: object) -> str | None:
 def read_detail_text(detail: dict[str, Any]) -> str:
     """The hub's detail of a reason without facts as one text (ADR-1316 P5): `until <reset>`, `within <n> s`, the
     source of a failed read, and `GitHub: <code>, HTTP <status>, "<message>", <n> points left, at <time>` - each part
-    only when the hub names it; empty when it names none. The tool shows what the hub answered and computes nothing."""
+    only when the hub names it, `no cause named` for the device's read without any; empty when it names none. The tool
+    shows what the hub answered and computes nothing."""
     parts: list[str] = []
     until = _read_time(detail.get("reset_at"))
     if until is not None:
@@ -339,6 +340,8 @@ def read_detail_text(detail: dict[str, Any]) -> str:
         said.append(f"at {at}")
     if said:
         parts.append("GitHub: " + ", ".join(said))
+    elif detail.get("source") == "device":
+        parts.append("no cause named")  # a runner before ADR-1316 P5 reports no cause of its failed read
     return ", ".join(parts)
 
 

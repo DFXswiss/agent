@@ -368,17 +368,18 @@ owner must do to set it up - since 2026-12-14 the merge account, as the switch i
 On 2026-12-15 from about 18:30 to 19:10 UTC ten finished pull requests waited with the reason `unread`, and nothing said why.
 The watching device read the facts with the shared company installation, whose budget was spent; `facts_of` turned the error into no facts and only logged it, and the hub turned missing facts into `unread`.
 Since this addendum the hub never decides `unread` any more.
-A report of a candidate without facts waits with the reason the hub's own records of the link's pull request name (`agent_hub.automerge.reads`), the first that applies:
+A report of a candidate without facts carries why the device's read failed (`read_error`: its client's code, the HTTP status, the points remaining and GitHub's reset - the device's own state, no decision), and waits with the reason the hub names from it and from its own records of the link's pull request (`agent_hub.automerge.reads`), the first that applies:
+- `read_throttled` with `source` `device`: GitHub held the device's read by a rate limit (`rate_limited`, `429`, or `403` with no points left) - the incident's case; `read_failed` with `source` `device` for any other failure the device reported.
+  The device's cause comes first, also for a link the hub cannot tie or of an unlisted repository: it is the cause of the missing facts.
 - `not_tied`: no involvement row of the link carries a task link of a core pull request, so the hub cannot tie the sealed link to a pull request it reads (ADR-1137) and cannot tell why.
   It may be a repository outside the core list (the owner's decision D-2 of ADR-1316 on other repositories is open, and there is no fallback), a person's row, rows written before the core pull requests, or a device that does not send the pull request.
 - `not_core`: the link's pull request is in a repository that is no longer on the core list.
-- `read_failed` with `source` `hub`: the hub runs without its reader's App (`not_configured`), GitHub does not let the App read the repository, or the reader's newest read failed (GitHub's code, status, message, the time and the budget then).
-- `read_throttled`: the reader's guard holds every read; the detail names the time it reads again, the points remaining and GitHub's words of the refusal.
-- `not_read_yet`: the reader has not read the pull request yet; the detail names the period of its reconciliation.
-- `read_failed` with `source` `device`: the hub reads the pull request, but the watching device read no facts of the head.
+- Without a cause from the device, the hub's reader only where it is what is missing, the hub's own row of the pull request: `read_failed` with `source` `hub` (no App, GitHub does not let the App read the repository, or the reader's newest read failed), `read_throttled` with `source` `hub` (the reader's guard holds every read), or `not_read_yet` (the period of its reconciliation).
+- `read_failed` with `source` `device` and no cause: the hub reads the pull request, but the device read no facts and named no cause (a runner before this addendum).
 
 The reader records every read GitHub refused or that did not reach it on the repository (`hub.core_repo.read_failure*`) until a reconciliation succeeds.
-The reason and its detail are kept with the link's state (`hub.auto_merge_state.reason_detail`), audited `pr.auto_merge` (event `waiting`, the detail as `read_*` without GitHub's message) whenever either changes, shown with the link (`detail`, absent with every other reason; `pr show`, the task's pull request page) and told to the task's session once per new reason.
+The reason and its detail are kept with the link's state (`hub.auto_merge_state.reason_detail`), audited `pr.auto_merge` (event `waiting`, the detail as `read_*` without GitHub's message) whenever either changes, and shown with the link (`detail`, absent with every other reason; `pr show`, the task's pull request page).
+No device writes a notice of it (no coordination on the device, E-88): the hub-written notice of ADR-1316 P4 tells the session.
 `unread` stays only on a row a previous hub wrote.
 The facts themselves are still read by the watching device in this step; that the hub builds them from its own reader and the device stops reading them is the next step of work package P5 of ADR-1316.
 
@@ -388,7 +389,9 @@ The hub builds the facts of a candidate in a core repository itself (`agent_hub.
 The reader's writes drive the build: a pull request without a build, a moved head, a newer read of the pull request or a build older than ten minutes is built again within the reader's next passes, at most five per pass, never on every tick.
 Its REST reads send GitHub's ETag again (`If-None-Match`), so an unchanged answer costs no budget.
 The device's rules the build needs are copied into `agent_hub.automerge.rules` (the hub image installs only the hub and the core), each with a test that feeds the same GitHub answers to the copy and to the device's original.
-A fact the App cannot read is its failing value, as on the device; a build that fails as a whole is kept with its code, and the hub names it to the task (`read_failed`, `source` `hub`, rule 7 of `reads.reason_of`); a head not built yet is `not_read_yet`.
+A fact the App cannot read is its failing value, as on the device; a build that fails as a whole is kept with its code, and the hub names it to the task (`read_failed`, `source` `hub`, rule 8 of `reads.reason_of`); a head not built yet is `not_read_yet`.
+The reason without facts is therefore the hub's own: its reader's state is named also while it has a row of the pull request, because the reader builds the facts, and `read_failed` with `source` `device` is never decided any more.
+The hub no longer asks for `read_errors`; a `read_error` an older runner sends all the same is taken in its form and ignored like its facts, because a device's read is no cause of facts the hub builds.
 A repository outside the core list stays `not_core` until the owner's decision D-2 of ADR-1316.
 
 Decision A of the owner (2026-12-15): the hub builds every fact except `criteria`.

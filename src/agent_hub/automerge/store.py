@@ -98,9 +98,11 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   `not_read_yet` - and its detail (`State.detail`, `hub.auto_merge_state.reason_detail`: GitHub's code, status and
   message, the reset and the remaining points of the reader's budget, the source of a failed read). It is audited as
   the event `waiting` with the detail, flat and without GitHub's message (`READ_AUDIT`, `read_<name>`), whenever the
-  reason or its detail changed, shown with the link (`detail`, absent where there is none, so a client before
-  ADR-1316 P5 still reads every other link) and told to the task once per new reason (`tell` with `detail`; not by
-  `told_key`, which needs a head).
+  reason or its detail changed, and shown with the link (`detail`, absent where there is none, so a client before
+  ADR-1316 P5 still reads every other link). The answer's `tell` names it once per new reason (with `detail`; not by
+  `told_key`, which needs a head); no device writes a notice of it - a device ignores a waiting reason it has no text
+  for, and the hub-written notice of ADR-1316 P4 tells the session. The `read_error` an older runner reports (why its
+  own read of the facts failed) is ignored like its facts: the hub builds the facts, so a device's read is no cause.
   Every other reason carries no detail. `unread` is never decided any more; a row a previous hub wrote keeps it until
   the link is decided again.
 - **Shown** (`views`): the `auto_merge` of every link answer - the setting and conditions, whether the link is a

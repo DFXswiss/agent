@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from agent_hub.auth.fields import B64u32, Uuid7
 from agent_hub.automerge.conditions import Conditions, Facts
@@ -92,13 +92,31 @@ class OutcomeModel(BaseModel):
     code: Literal["rights_denied", "merge_outdated", "github_not_connected", "upstream_error", "timeout"] | None
 
 
+class ReadErrorModel(BaseModel):
+    """`auto_merge_read_error`: why an older device's read of the facts failed - taken in its form and ignored."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    code: Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,32}$")]
+    status: int | None = Field(default=None, ge=100, le=599)
+    remaining: int | None = Field(default=None, ge=0)
+    reset_at: Time | None = None
+
+
 class ReportModel(BaseModel):
-    """`auto_merge_report`: the outcome of an attempt. The facts an older runner still sends are taken in their form
-    and ignored (ADR-1316 P5: the hub builds the facts itself, `agent_hub.automerge.hubfacts`)."""
+    """`auto_merge_report`: the outcome of an attempt. The facts and the `read_error` an older runner still sends are
+    taken in their form and ignored (ADR-1316 P5: the hub builds the facts itself, `agent_hub.automerge.hubfacts`, and
+    names why it has none from its own records, `agent_hub.automerge.reads`)."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     facts: FactsModel | None = None
     attempt: OutcomeModel | None
+    read_error: ReadErrorModel | None = None
+
+    @model_validator(mode="after")
+    def _error_without_facts(self) -> ReportModel:
+        if self.read_error is not None and self.facts is not None:
+            raise ValueError("a read error goes only with a report without facts")
+        return self
 
     def report(self) -> Report:
         attempt = self.attempt

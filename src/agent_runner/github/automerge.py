@@ -306,8 +306,10 @@ def order_of(value: object) -> Order | None:
     checks = _names(value.get("checks"), 0, 20)
     if identity is not None and (not isinstance(identity, str) or not UUID_RE.fullmatch(identity)):
         return None
-    # the contract knows only `by_class: true` and `finished: true` (absent otherwise)
-    flags_out_of_form = any(name in value and value[name] is not True for name in ("by_class", "finished"))
+    # the contract knows only `by_class: true`, `finished: true` and `read_errors: true` (absent otherwise); this
+    # device reads no facts, so a hub's `read_errors` (before ADR-1316 P5 built the facts) asks it for nothing
+    flags = ("by_class", "finished", "read_errors")
+    flags_out_of_form = any(name in value and value[name] is not True for name in flags)
     if attempt is ... or paths is None or bases is None or checks is None or flags_out_of_form:
         return None
     ordered = attempt_of(attempt)
@@ -1076,81 +1078,16 @@ UNKNOWN_REFUSER = "GitHub or the device's own check right before the merge call"
 """Who refused a merge whose code `REFUSERS` does not know."""
 UNKNOWN_HEAD = "the head the hub decided on (its answer did not name it)"
 """The head of a notice whose `tell` names no head in the clear (`tell_text`): the notice is handed all the same."""
-READ_REASONS = ("read_throttled", "read_failed", "not_tied", "not_core", "not_read_yet")
-"""The hub's reasons when it has no facts of the head (ADR-1316 P5, `agent_hub.automerge.reads`): told once per new
-reason with what the hub knows (`read_text`), whatever head this device read."""
-READ_TEXT = (
-    "The hub cannot decide the auto-merge of pull request {repo}#{number} now: {reason}. It decides by itself once it"
-    " has the facts of the head; ask a person if this stays."
-)
-"""The notice of a reason without facts (`read_text`)."""
-READ_WORDS: Mapping[str, str] = {
-    "read_throttled": "the hub's reader of the core repositories is held by GitHub's rate limit{until}{github}",
-    "read_failed": "the hub's read of the repository failed{github}",
-    "not_tied": (
-        "the hub cannot tie the link to a pull request it reads: no task link of the link names a pull request of a"
-        " core repository (a repository outside the core list, whose reading the owner's decision D-2 of ADR-1316"
-        " leaves open, or a link a person or an older device made)"
-    ),
-    "not_core": (
-        "the repository is no longer one of the core repositories the hub reads itself, so it has no facts of the head"
-    ),
-    "not_read_yet": "the hub has not read the pull request yet{within}",
-}
-"""The words of each reason without facts (`read_text`)."""
-
-
-def _when(value: object) -> str | None:
-    """A time of the hub's detail (`2026-12-15T19:13:01.000Z`) as a person reads it (`2026-12-15 19:13 UTC`)."""
-    if not isinstance(value, str) or re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z", value) is None:
-        return None
-    return f"{value[:10]} {value[11:16]} UTC"
-
-
-def read_text(reason: object, detail: object, repo: str, number: int) -> str | None:
-    """The notice of a reason without facts (`READ_TEXT`, `READ_WORDS`) with what the hub's detail names - the time it
-    reads again, GitHub's code, status and message, the points left, the period of its reconciliation - each only in
-    its form; None for a reason that is none of `READ_REASONS`."""
-    if reason not in READ_REASONS:
-        return None
-    found = detail if isinstance(detail, dict) else {}
-    key = str(reason)
-    code, status, message = found.get("code"), found.get("status"), found.get("message")
-    said = [
-        part
-        for part in (
-            code if isinstance(code, str) and re.fullmatch(r"[a-z_]{1,32}", code) else None,
-            f"HTTP {status}" if isinstance(status, int) and not isinstance(status, bool) else None,
-            f'"{message}"' if isinstance(message, str) and re.fullmatch(r"[ -~]{1,200}", message) else None,
-        )
-        if part is not None
-    ]
-    remaining = found.get("remaining")
-    if isinstance(remaining, int) and not isinstance(remaining, bool):
-        said.append(f"{remaining} points left")
-    at = _when(found.get("at"))
-    if at is not None and reason == "read_failed":
-        said.append(f"at {at}")
-    until = _when(found.get("reset_at"))
-    seconds = found.get("reconcile_seconds")
-    words = READ_WORDS[key].format(
-        until="" if until is None else f" until {until}",
-        github="" if not said else f" (GitHub: {', '.join(said)})",
-        within=f"; its reader reads it within {seconds} seconds" if seconds in (60, 300) else "",
-    )
-    return READ_TEXT.format(repo=repo, number=number, reason=words)
 
 
 def tell_text(tell: object, repo: str, number: int) -> str | None:
     """The notice of the hub's `tell` (`TELL_TEXTS`) for the head it names in the clear (`head_sha`; `UNKNOWN_HEAD`
     without one), the reason `guard` in the words of its source (`GUARD_TEXTS`, the tell's `guard_source` from the
-    hub's facts), a reason without facts with the hub's detail (`read_text`); None for a `tell` out of form or a
-    waiting reason without a text."""
+    hub's facts); None for a `tell` out of form or a waiting reason without a text - also a reason without facts
+    (ADR-1316 P5), of which no device writes a notice."""
     event, reason, code = _field(tell, "event"), _field(tell, "reason"), _field(tell, "code")
     sha, guard_source = _field(tell, "head_sha"), _field(tell, "guard_source")
     head = sha if isinstance(sha, str) and ops.SHA_RE.fullmatch(sha) else None
-    if event == "waiting" and reason in READ_REASONS:
-        return read_text(reason, _field(tell, "detail"), repo, number)
     template = TELL_TEXTS.get(str(event))
     if template is None or (event == "waiting" and str(reason) not in REASON_TEXTS):
         return None

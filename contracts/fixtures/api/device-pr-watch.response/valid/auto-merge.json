@@ -32,7 +32,8 @@
           "merge_method": "merge",
           "head_sha": null
         },
-        "finished": true
+        "finished": true,
+        "read_errors": true
       }
     }
   ],

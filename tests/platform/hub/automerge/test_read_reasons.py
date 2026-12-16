@@ -32,8 +32,9 @@ from tests.platform.hub.automerge.test_decision import (
     ready,
     shown,
 )
-from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
 from tests.platform.hub.contexts.test_pr_links import TAG
+from tests.platform.hub.contexts.test_pr_watch import item, watched
 from tests.platform.hub.contexts.test_pr_watch import report as watch_report
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -93,6 +94,7 @@ def test_a_spent_budget_of_the_hubs_reader_is_read_throttled_with_its_reset(chec
     fail(checkpoints, repo, pulls.Failure("rate_limited", 403, MESSAGE, 0, RESET))
     throttle(checkpoints, repo)
     detail = {
+        "source": "hub",
         "code": "rate_limited",
         "status": 403,
         "message": MESSAGE,
@@ -118,6 +120,7 @@ def test_a_spent_budget_of_the_hubs_reader_is_read_throttled_with_its_reset(chec
         {
             "event": "waiting",
             "reason": "read_throttled",
+            "read_source": "hub",
             "read_code": "rate_limited",
             "read_status": 403,
             "read_at": "2026-12-15T18:30:30.000Z",
@@ -306,7 +309,7 @@ def test_reads_of_no_link_read_nothing(checkpoints: Checkpoints) -> None:
         (
             reads.Read(mapped=True, listed=True, reader="throttled", reader_reset_at=RESET),
             "read_throttled",
-            {"reset_at": "2026-12-15T19:13:01.000Z"},
+            {"source": "hub", "reset_at": "2026-12-15T19:13:01.000Z"},
         ),
         (
             reads.Read(mapped=True, listed=True, reader="ok", reconcile_seconds=300),
@@ -330,6 +333,44 @@ def test_reads_of_no_link_read_nothing(checkpoints: Checkpoints) -> None:
 def test_the_first_rule_that_applies_names_the_reason(read: reads.Read, reason: str, detail: dict[str, Any]) -> None:
     """`reads.reason_of`, every rule of its module docstring in its order."""
     assert reads.reason_of(read) == (reason, detail)
+
+
+def test_an_older_devices_read_error_is_taken_in_its_form_and_ignored(checkpoints: Checkpoints) -> None:
+    """#1319 (Review 1 at a2afa61b) let a device report why its read of the facts failed (`read_error`). The hub of
+    ADR-1316 P5 builds the facts itself, so a device's read is no cause of missing facts: an older runner's
+    `read_error` is taken in its form and ignored, the reason is the hub's own (here: no build of the head yet), and
+    the assignment no longer asks for it (`read_errors` absent)."""
+    task, session, _identity = ready(checkpoints)
+    core(checkpoints, task, session)
+    failed = {"code": "rate_limited", "status": 403, "remaining": 0, "reset_at": "2026-12-15T19:13:01.000Z"}
+    status, body = watch_report(
+        checkpoints, item("clean", auto_merge={"facts": None, "attempt": None, "read_error": failed})
+    )
+    assert status == 200, body
+    answer = body["items"][0]["auto_merge"]
+    assert (answer["state"], answer["reason"]) == ("waiting", "not_read_yet")
+    assert shown(checkpoints)["detail"] == {}
+    [assigned] = [entry for entry in watched(checkpoints)["items"] if entry["tag"] == TAG]
+    assert "read_errors" not in assigned["auto_merge"]
+
+
+@pytest.mark.parametrize(
+    "auto_merge",
+    [
+        {"facts": facts(), "attempt": None, "read_error": {"code": "rate_limited"}},
+        {"facts": None, "attempt": None, "read_error": {"code": "Rate Limited"}},
+        {"facts": None, "attempt": None, "read_error": {"code": "rate_limited", "status": 600}},
+        {"facts": None, "attempt": None, "read_error": {"code": "rate_limited", "remaining": -1}},
+        {"facts": None, "attempt": None, "read_error": {"code": "rate_limited", "reset_at": "soon"}},
+        {"facts": None, "attempt": None, "read_error": {"status": 403}},
+        {"facts": None, "attempt": None, "read_error": {"code": "rate_limited", "message": "x"}},
+    ],
+    ids=["with-facts", "code", "status", "remaining", "reset", "no-code", "extra"],
+)
+def test_a_read_error_out_of_form_is_refused(checkpoints: Checkpoints, auto_merge: dict[str, Any]) -> None:
+    ready(checkpoints)
+    status, body = watch_report(checkpoints, item("clean", auto_merge=auto_merge), extensions=NOT_CONTRACT)
+    assert status == 400, body
 
 
 def test_the_head_of_a_told_reason_is_the_last_head_the_hub_had_facts_of(checkpoints: Checkpoints) -> None:

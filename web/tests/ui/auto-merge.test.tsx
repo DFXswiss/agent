@@ -176,6 +176,7 @@ describe('the auto-merge of a linked pull request', () => {
     const unread = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Lib', number: 8 } });
     const tied = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Ops', number: 9 } });
     const odd = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Web', number: 10 } });
+    const older = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Cli', number: 11 } });
     const detail = {
       source: 'hub',
       code: 'rate_limited',
@@ -189,12 +190,13 @@ describe('the auto-merge of a linked pull request', () => {
       { ...unread, auto_merge: { ...MERGE, reason: 'not_read_yet', detail: { reconcile_seconds: 60 } } },
       { ...tied, auto_merge: { ...MERGE, reason: 'not_tied', detail: {} } },
       { ...odd, auto_merge: { ...MERGE, reason: 'read_failed', detail: { source: 'hub', code: 'new_code' } } },
+      { ...older, auto_merge: { ...MERGE, reason: 'read_failed', detail: { source: 'device' } } },
     ]);
-    const [first, second, third, fourth] = screen.getAllByTestId('pulls.item');
+    const [first, second, third, fourth, fifth] = screen.getAllByTestId('pulls.item');
     expect(within(first!).getByTestId('pulls.auto-merge')).toHaveTextContent("held by GitHub's rate limit");
     const text = within(first!).getByTestId('pulls.auto-merge.detail');
     expect(text).toHaveTextContent(
-      /^until .+ · the hub's read · GitHub: rate limit reached, HTTP 403, "API rate limit/,
+      /^until .+ · the hub's read · GitHub: rate limit reached, HTTP 403, "API rate limit.+", 0 points left$/,
     );
     // GitHub's code in words; the code itself only on demand (calm pages C8)
     expect(text.textContent).not.toContain('rate_limited');
@@ -212,6 +214,10 @@ describe('the auto-merge of a linked pull request', () => {
     expect(other).toHaveTextContent("the hub's read · GitHub: another error");
     expect(other.textContent).not.toContain('new_code');
     expect(other).toHaveAttribute('title', 'new_code');
+    // the device's read that a runner before ADR-1316 P5 reported without a cause says so
+    expect(within(fifth!).getByTestId('pulls.auto-merge.detail')).toHaveTextContent(
+      "the device's read · no cause named",
+    );
   });
 
   it('has a text for every reason, state and setting in both languages', () => {

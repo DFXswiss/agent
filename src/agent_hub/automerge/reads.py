@@ -3,7 +3,9 @@
 
 Incident of 2026-12-15 (18:30-19:10 UTC): ten finished pull requests waited with the reason `unread`, and nothing said
 why. When a candidate's report carries no facts (`agent_hub.automerge.store.decide`), the hub now names the cause from
-its own records of the link's pull request, the first that applies (`reason_of`):
+its own records of the link's pull request, the first that applies (`reason_of`). What an older device reports of
+its own failed read of the facts (`read_error`, `agent_hub.automerge.models.ReadErrorModel`) is ignored: the hub
+builds the facts itself (`agent_hub.automerge.hubfacts`), so a device's read is no cause of missing facts.
 
 1. `not_tied` - the hub cannot tie the link to a pull request: no involvement row of the link carries a task link of
    `hub.core_pull_task` (the device names a pull request in the clear only for a core repository,
@@ -16,10 +18,10 @@ its own records of the link's pull request, the first that applies (`reason_of`)
 3. `read_failed` with `source` `hub` and the `code` `not_configured` - the hub runs without its reader's App.
 4. `read_failed` with `source` `hub` and the repository's `read_error` as `code` - GitHub does not let the App read
    the repository (`not_installed`, `forbidden`, `alias_unmapped`).
-5. `read_throttled` - the reader's guard holds every read (`hub.core_repo.reader` `throttled`): `reset_at` the time it
-   reads again, and from the newest failed read (`read_failure*`, `agent_hub.pulls.store.set_read_failure`) the points
-   `remaining` then and GitHub's `code`, `status` and `message` (for example "API rate limit exceeded for installation
-   ID ...").
+5. `read_throttled` with `source` `hub` - the reader's guard holds every read (`hub.core_repo.reader` `throttled`):
+   `reset_at` the time it reads again, and from the newest failed read (`read_failure*`,
+   `agent_hub.pulls.store.set_read_failure`) the points `remaining` then and GitHub's `code`, `status` and `message`
+   (for example "API rate limit exceeded for installation ID ...").
 6. `read_failed` with `source` `hub` - the newest read of the repository failed and no reconciliation succeeded since
    (any code but `rate_limited`, whose hold has passed once the reader is no longer throttled): `code`, `status`,
    `message`, `at`, `remaining`, `reset_at`.
@@ -118,7 +120,7 @@ def reason_of(read: Read) -> tuple[str, Detail]:
         return "read_failed", {"source": "hub", "code": unreadable}
     if read.reader == "throttled":
         failure = _failure(read) if read.failure is not None else {}
-        return "read_throttled", _kept({**failure, "reset_at": _time(read.reader_reset_at)})
+        return "read_throttled", _kept({"source": "hub", **failure, "reset_at": _time(read.reader_reset_at)})
     if read.failure is not None and read.failure != "rate_limited":
         return "read_failed", _kept({"source": "hub", **_failure(read)})
     if not read.pull_read:
