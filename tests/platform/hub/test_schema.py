@@ -2559,7 +2559,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("at", TS),
     ],
     # the addresses of the central executors' archive channels, routing metadata (ADR-538 section 4b point 3,
-    # migration 20261216084511_central_channel)
+    # migration 20261216095355_central_channel)
     "central_channel": [("id", BI), ("executor_id", U), ("url", T), ("reported_at", TS)],
     # the central model relay: the boot keys runners reported and the grants of the central executors (ADR-538
     # section 3a, migration 20261212130513_relay_grants), and the operator's secrets sealed to the executors (section
@@ -2910,7 +2910,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "minted_handover": ("id",),  # ADR-538 section 6, step P4 (20261215193222_minted_handover)
     "central_route": ("id",),  # ADR-538 section 4b, step P4 (20261216020141_central_transfer)
     "central_transfer": ("id",),  # ADR-538 section 4b, step P4 (20261216020141_central_transfer)
-    "central_channel": ("id",),  # ADR-538 section 4b, step P4 (20261216084511_central_channel)
+    "central_channel": ("id",),  # ADR-538 section 4b, step P4 (20261216095355_central_channel)
     # every version of a secret per recipient, all kept (ADR-538 section 5; 20261212130514_central_secrets)
     "central_secret": ("id", "version", "device_id"),
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
@@ -2979,7 +2979,7 @@ PLAINTEXT_ALLOWED = {
     ("merge_obligation", "repo_id"),
     # the address of a central executor's archive channel, routing metadata the executor reports from its setting
     # `ARCHIVE_URL` - an operator's host, never a user's content (ADR-538 section 4b point 3, migration
-    # 20261216084511_central_channel)
+    # 20261216095355_central_channel)
     ("central_channel", "url"),
 }
 
@@ -3929,7 +3929,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # relay (section 3a, migration 20261212130513_relay_grants), every version of a central secret (section
             # 5, migration 20261212130514_central_secrets), the routes and the record of the transfer relay
             # (section 4b, migration 20261216020141_central_transfer) and the archive channel addresses (section 4b,
-            # migration 20261216084511_central_channel)
+            # migration 20261216095355_central_channel)
             assert granted == {"SELECT", "INSERT"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)

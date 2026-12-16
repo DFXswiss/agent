@@ -1348,7 +1348,7 @@ the column, so the migration writes no history row) keep every overwritten value
   - Columns: PK `id` bigserial, `session_id` → `session`, `device_id`, `boot_key` bytea (32 bytes), `reported_at`; writer grants SELECT, INSERT (hub migration `20261212130513_relay_grants`)
   - Notes: the public boot keys runners reported for their sessions (outbox item `relay_key`, ADR-538 §3a): appended, never changed or deleted (E-66); the newest row of a session counts (`agent_hub.central.relay`)
 - Table: `central_channel`
-  - Columns: PK `id` bigserial, `executor_id` (no foreign key, like `central_certificate`), `url` (`https`, printable ASCII, at most 2048 characters), `reported_at`; index (`executor_id`, `id` DESC); writer grants SELECT, INSERT (hub migration `20261216084511_central_channel`)
+  - Columns: PK `id` bigserial, `executor_id` (no foreign key, like `central_certificate`), `url` (`https`, printable ASCII, at most 2048 characters), `reported_at`; index (`executor_id`, `id` DESC); writer grants SELECT, INSERT (hub migration `20261216095355_central_channel`)
   - Notes: the URLs of the central executors' archive channels (outbox item `central_channel`, accepted only from a valid central executor; 03-api.md §4.16a and §6.1): routing metadata, appended, never changed or deleted (E-66); the newest row per executor counts and is named as `channel` in the answer of `central-checks/route` and in `central.transfers`
     Hub-wide like the certificates: every org export carries it completely (`agent_hub.central.channel`).
 - Table: `central_route`
@@ -1358,7 +1358,7 @@ the column, so the migration writes no history row) keep every overwritten value
   - Columns: PK `id` bigserial, `operation_id`, `session_id`, `step` (`came`, `taken`, `redeliver`), `kind` NULL (`params`, `check`, `gitstate`, `result`, `result_gone`; NULL exactly for `redeliver`),
     `device_id` (the session's device: the sender of `params`, the receiver of every other kind, the requester of a re-delivery), `executor_id`, `boot_key` bytea(32) NULL and `boot_sig` bytea(64) NULL (exactly for `redeliver`), `at`;
     index (`operation_id`, `id`); writer grants SELECT, INSERT (hub migration `20261216020141_central_transfer`);
-    partial indexes (`executor_id`, `at`, `id`) for `came` of `params` and for `redeliver`, and (`device_id`, `at`, `id`) for `came` of every other kind, for the lists of `central` `api` 3 (hub migration `20261216084511_central_channel`)
+    partial indexes (`executor_id`, `at`, `id`) for `came` of `params` and for `redeliver`, and (`device_id`, `at`, `id`) for `came` of every other kind, for the lists of `central` `api` 3 (hub migration `20261216095355_central_channel`)
   - Notes: the hub's record of the transfer relay of a handed-over operation (03-api.md §4.16a): every value that came into the relay, every value a receiver took and every request for re-delivery, metadata only - no item, no seal, no size.
     `peek` answers `pending`, `lost` and `gone` from it, also after a restart of the hub, which loses what the relay held in memory; appended, never changed or deleted (E-66).
 - Table: `relay_grant`

@@ -891,7 +891,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "central_channel": (
             "kept",
             "never deleted or changed: the writer may only insert, every address a central executor reports adds a row"
-            " (20261216084511_central_channel, central/channel.py)",
+            " (20261216095355_central_channel, central/channel.py)",
         ),
         "job_memory": (
             "kept",
