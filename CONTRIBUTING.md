@@ -252,7 +252,7 @@ The review does not change files.
   - A feature behind a switch that is off for `prd` and a bug fix are classes of the rule that the hub does not decide on its own facts (ADR-1276 section 3, rule E-88): a person merges such a pull request.
   - Everything else - a feature that is on in production, a migration, CI, deploy or dependency changes, a refactoring, a mix - is merged by a person as well, also with auto-merge switched on.
   - The pull request then shows "Auto-merge: waiting - not_eligible: no_class" on the platform; the task's session is not told of it (ADR-1276 section 4).
-  - The class is read only for a pull request left "as the task" while the task's mode is off; one set `on` or of a task with the mode waits `not_eligible: not_asked` (ADR-1276 section 3).
+  - The hub reads the class itself for every pull request, also one set `on` or of a task with the mode (ADR-1316 P5, ADR-1276 addendum of 2026-12-16); `not_eligible: not_asked` stays only for facts the hub kept without a class.
 - **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), "Owner decision of 2026-12-14: merge by default"; [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
   the owner's words: "du musst sicherstellen dass das vom agent hub gemacht wird, wenn du es machen musst ist es ein bug!"
   Where this file says "a human merges", the hub merges instead, by default and without any setting, every finished pull request into an allowed base (`develop`) - never a session or a model, only with the organization's separate merge account.
@@ -420,7 +420,7 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - What it is: The legacy suite (`src/agent_cli`, `src/agent_core`) in four shards with PostgreSQL and line and branch coverage, the `timing` tests, and the job `pytest` with the coverage floor.
   - Start by hand: `gh workflow run test.yml --ref <branch>` (Actions -> test -> Run workflow)
 - Suite: `platform-runner`
-  - What it is: The platform suite (`tests/platform`) in as many shards as its measured seconds need (computed by the job `plan` on every run) with PostgreSQL, Chromium and the OPAQUE binding, the `timing` tests one at a time in three parts of their own, the Linux guest tests (`platform-guest-linux`) and the job `combine` with the 100 % gate.
+  - What it is: The platform suite (`tests/platform`) in as many shards as its measured seconds need (computed by the job `plan` on every run) with PostgreSQL, Chromium and the OPAQUE binding, the `timing` tests one at a time in parts of their own by their measured seconds, the Linux guest tests (`platform-guest-linux`) and the job `combine` with the 100 % gate.
   - Start by hand: `gh workflow run platform-runner.yml --ref <branch>` (Actions -> platform-runner -> Run workflow)
 - Suite: `platform-guest-linux`
   - What it is: The Linux-only guest tests (Landlock, systemd, nftables, cgroup v2) as root; also part of `platform-runner`.

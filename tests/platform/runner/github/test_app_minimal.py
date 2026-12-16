@@ -22,7 +22,7 @@ import pytest
 
 from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END, render_review_record
 from agent_doubles.github.repos import CheckRun, CommitStatus, Review, WorkflowJob, WorkflowRun, WorkflowStep
-from agent_runner.github import app, issues, keeper, merge_base, migration_numbers, ops, pulls, push
+from agent_runner.github import app, issues, keeper, merge_base, ops, pulls, push
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.queries import device_api
 
@@ -45,7 +45,6 @@ from .test_workflow_dispatch import allow
 
 GRANTS = {"checks": "read", "statuses": "read", "workflows": "write", "actions": "write"}
 """Granted on top of the double's default installation permissions (contents, issues, pull requests write)."""
-MIGRATE = "octo-org/migrate"
 DROPPED: list[str] = []
 """The permission the next minted tokens leave out (`dropping`)."""
 
@@ -493,26 +492,7 @@ def test_the_keepers_merge_needs_each_permission_of_its_set(
 # --- the background readers ------------------------------------------------------------------------------------
 
 
-def migrate_repository() -> dict[str, Any]:
-    """`octo-org/migrate`: `main` declares the series `db`, #1 adds `db/0002_one.sql` (as in `test_pull_status.py`)."""
-    declaration = '{"series": [{"name": "db", "dir": "db"}]}'
-    return {
-        "full_name": MIGRATE,
-        "private": True,
-        "branches": [
-            {"name": "main", "commits": [{"files": {".agent/migrations.json": declaration, "db/0001_a.sql": "x"}}]},
-            {"name": "one", "from": "main", "commits": [{"files": {"db/0002_one.sql": "y"}}]},
-        ],
-        "pulls": [{"title": "One", "head": "one", "base": "main", "user": "octo-user"}],
-    }
-
-
 Reader = Callable[[GitHubClient], Awaitable[Any]]
-
-
-async def pull_status(client: GitHubClient) -> None:  # `pull_status._pull_state`, `_migrations`
-    await pulls.read_pull(client, MIGRATE, 1)
-    assert await migration_numbers.Reader(client).inputs(MIGRATE, 1, "main") is not False
 
 
 async def outcome(client: GitHubClient) -> None:  # `contexts.outcomes._read`
@@ -533,7 +513,6 @@ async def upstream_tip(client: GitHubClient) -> None:  # `rebase._upstream_tip` 
 
 
 READERS: list[tuple[str, str, Reader]] = [
-    (ops.READ_PULL_STATUS, MIGRATE, pull_status),
     (ops.READ_PULLS, REPO, outcome),
     (ops.READ_PULLS, REPO, moved_target),
     (ops.READ_CONTENTS, REPO, fork_watch),
@@ -544,9 +523,7 @@ READERS: list[tuple[str, str, Reader]] = [
 def test_every_background_reader_needs_each_permission_of_its_type(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    data = world_with(MIGRATE)
-    data["repositories"].append(migrate_repository())
-    github = start_github(world=data)
+    github = start_github(world=world_with())
 
     async def body(r: R10) -> None:
         kit = Kit(r)
@@ -557,14 +534,14 @@ def test_every_background_reader_needs_each_permission_of_its_type(
             scoped = ops.on_repo(operation_of(ALICE, keeper.STAND_IN_TYPE), target, reader_type)
             for name in needed(reader_type, {}):
                 DROPPED[:] = [name]
-                with pytest.raises((GitHubError, migration_numbers.SeriesError)):
+                with pytest.raises(GitHubError):
                     async with ops.identity_client(kit.env.context, scoped, data) as client:
                         await read(client)
             DROPPED.clear()
             async with ops.identity_client(kit.env.context, scoped, data) as client:
                 await read(client)
 
-    run10(store_dsn, github, tmp_path, body, allowed=(REPO, MIGRATE))
+    run10(store_dsn, github, tmp_path, body)
     # every background reader's type ran
-    readers = {ops.READ_PULL_STATUS, ops.READ_PULLS, ops.READ_CONTENTS, ops.READ_REFS}
+    readers = {ops.READ_PULLS, ops.READ_CONTENTS, ops.READ_REFS}
     assert {reader for reader, _target, _read in READERS} == readers

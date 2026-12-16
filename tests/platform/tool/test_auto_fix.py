@@ -18,8 +18,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.github import fix_instruction
 
 from .conftest import Tool
-from .fakes.pulls import NO_FIX, device_link, index, keep_pull
-from .fakes.relay import relay
+from .fakes.pulls import NO_FIX, core_pull, device_link, index, keep_core, keep_pull
 from .fakes.sessions import add_session, device_event
 from .hubfake import HubFake, User
 from .seeding import assign_device, default_wg, new_task
@@ -85,7 +84,6 @@ LINE = (
 @pytest.fixture(autouse=True)
 def fast(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(devicereq, "POLL_S", 0.01)
-    monkeypatch.setattr(pulls, "RECHECK_S", 0.0)
     monkeypatch.setattr(tasks, "FOLLOW_POLL_S", 0.01)
 
 
@@ -93,37 +91,11 @@ def switch(hub: HubFake, on: bool) -> None:
     hub.features = {"work_management": True, autofix.FEATURE: on}
 
 
-def pull_state(repo: str, number: int, **changes: Any) -> dict[str, Any]:
-    """A found `pull_state` with a conflict (changed by `changes`), as `test_pulls.state`."""
-    return {
-        "repo": repo,
-        "number": number,
-        "found": True,
-        "title": "Add the login",
-        "state": "open",
-        "draft": False,
-        "merged": False,
-        "mergeable": False,
-        "mergeable_state": "dirty",
-        "head_ref": "feature/login",
-        "head_sha": "a" * 40,
-        "head_repo": repo,
-        "base_ref": "main",
-        "url": f"https://github.com/{repo}/pull/{number}",
-        "updated_at": "2026-11-24T10:00:00Z",
-    } | changes
-
-
-def device_answers(hub: HubFake, *changes: dict[str, Any]) -> None:
-    """The device's answers to the next reads: per read every named pull request with `changes[i]`."""
-
-    def answer(extra: dict[str, Any]) -> Any:
-        def read(body: dict[str, Any]) -> dict[str, Any]:
-            return {"step": "done", "pulls": [pull_state(i["repo"], i["number"]) | extra for i in body["pulls"]]}
-
-        return read
-
-    relay(hub).script["github.pull_status"] = [[(answer(extra), True)] for extra in changes]
+def hub_conflict(hub: HubFake, org: str) -> None:
+    """The hub keeps `Octo/Repo` for `org` and holds #5 of it as an open conflict (ADR-1137; the state of a pull request
+    comes from the hub alone, ADR-1316)."""
+    keep_core(hub, org, "Octo/Repo")
+    core_pull(hub, org, "Octo/Repo", 5)
 
 
 def puts(hub: HubFake) -> list[tuple[str, Any]]:
@@ -152,10 +124,10 @@ def test_the_instruction_is_v2_of_the_shared_module() -> None:
 
 
 def test_fix_conflicts_sends_v2_without_the_reason_line(tool: Tool, hub: HubFake, account: User) -> None:
-    _org, _wg, _device = assign_device(tool, hub, account)
+    org, _wg, _device = assign_device(tool, hub, account)
     task = new_task(tool, _wg)
     device_link(hub, account, task, "Octo/Repo", 5)
-    device_answers(hub, {})
+    hub_conflict(hub, org)
     sent = tool.run("pr", "fix-conflicts", "Octo/Repo#5")[1]
     assert (sent["instruction"], sent["instruction_version"]) == (BRIEF, 2)
     assert tool.run("task", "show", "--task", task)[1]["events"][-1]["body"]["text"] == BRIEF
@@ -372,9 +344,10 @@ def test_a_locked_link_reads_nothing(tool: Tool, hub: HubFake, account: User) ->
 
 
 def test_no_read_sends_a_recheck(tool: Tool, hub: HubFake, account: User) -> None:
-    """ADR-1088 Part D: the hub reads GitHub itself; a fresh read through a device names nothing to the hub."""
+    """ADR-1088 Part D: the hub reads GitHub itself; the state is the hub's own row, and the tool names nothing more
+    to the hub."""
     switch(hub, True)
-    _org, wg, _device = assign_device(tool, hub, account)
+    org, wg, _device = assign_device(tool, hub, account)
     task = new_task(tool, wg)
     link = device_link(hub, account, task, "Octo/Repo", 5)
     link["watch"] = {
@@ -385,7 +358,7 @@ def test_no_read_sends_a_recheck(tool: Tool, hub: HubFake, account: User) -> Non
         "current": True,
     }
     keep_pull(hub, link, "Octo/Repo", 5)
-    device_answers(hub, {}, {})
+    hub_conflict(hub, org)
     listed = tool.run("pr", "list", "--wg", wg, "--fresh")[1]["links"]
     assert (listed[0]["merge_state"], "recheck" in listed[0]) == ("conflict", False)
     shown = tool.run("pr", "show", "Octo/Repo#5", "--fresh")[1]

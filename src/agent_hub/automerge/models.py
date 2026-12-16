@@ -10,7 +10,6 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 from agent_hub.auth.fields import B64u32, Uuid7
 from agent_hub.automerge.conditions import Conditions, Facts
-from agent_hub.automerge.reads import Failure
 from agent_hub.automerge.store import Outcome, Report
 from agent_hub.crypto.encoding import parse_time
 
@@ -94,7 +93,7 @@ class OutcomeModel(BaseModel):
 
 
 class ReadErrorModel(BaseModel):
-    """`auto_merge_read_error`: why the device's read of the facts failed (`agent_hub.automerge.reads.Failure`)."""
+    """`auto_merge_read_error`: why an older device's read of the facts failed - taken in its form and ignored."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
     code: Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,32}$")]
@@ -104,10 +103,12 @@ class ReadErrorModel(BaseModel):
 
 
 class ReportModel(BaseModel):
-    """`auto_merge_report`; `read_error` optional (ADR-1316 P5), only without facts - a runner before it sends none."""
+    """`auto_merge_report`: the outcome of an attempt. The facts and the `read_error` an older runner still sends are
+    taken in their form and ignored (ADR-1316 P5: the hub builds the facts itself, `agent_hub.automerge.hubfacts`, and
+    names why it has none from its own records, `agent_hub.automerge.reads`)."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
-    facts: FactsModel | None
+    facts: FactsModel | None = None
     attempt: OutcomeModel | None
     read_error: ReadErrorModel | None = None
 
@@ -118,12 +119,8 @@ class ReportModel(BaseModel):
         return self
 
     def report(self) -> Report:
-        attempt, error = self.attempt, self.read_error
-        return Report(
-            facts=None if self.facts is None else self.facts.facts(),
-            attempt=None if attempt is None else Outcome(UUID(attempt.id), attempt.outcome, attempt.code),
-            read_error=None if error is None else Failure(error.code, error.status, error.remaining, error.reset_at),
-        )
+        attempt = self.attempt
+        return Report(attempt=None if attempt is None else Outcome(UUID(attempt.id), attempt.outcome, attempt.code))
 
 
 class ReleaseRequest(BaseModel):

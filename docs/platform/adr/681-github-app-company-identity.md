@@ -200,6 +200,8 @@ commits, `signing` is `"github"` in the pre-check data, and the resolution's pre
 ### 5. Pull requests, comments, A38
 Pull requests, reviews and comments are created with the installation token, so GitHub names `<slug>[bot]` as their
 author; `opened_by` of `github.pull_status` shows the bot login.
+Superseded in part by ADR-1316 (2026-12-15, work package P2): the device request `github.pull_status` is removed;
+`opened_by` is the `author` of the hub's row of the pull request (ADR-1137), which names the bot login as well.
 The A38 check of a review comment takes the poster's
 account ID from the record (`user_id`, the bot) instead of `GET /user`, which an installation token cannot read.
 The

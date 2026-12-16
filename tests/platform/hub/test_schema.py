@@ -77,6 +77,15 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("last_used_at", TS),
         ("removed_at", TS),
     ],
+    # the approval passkeys of deploy approvals (migration 20261216011500_approval_passkey, ADR-849 section 5)
+    "approval_passkey": [
+        ("credential_id", B),
+        ("user_id", U),
+        ("public_key", B),
+        ("sign_count", BI),
+        ("created_at", TS),
+        ("retired_at", TS),
+    ],
     "ceremony": [
         ("id", U),
         ("kind", T),
@@ -1292,6 +1301,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # the pull requests of the core repositories, in the clear by the owner's decision (ADR-1137 sections 4 and 8,
     # migration 20261214110324_core_pulls)
+    # the facts of auto-merge the hub builds (ADR-1316 P5, migration 20261215213012_core_pull_facts)
+    "core_pull_facts": [
+        ("repo_id", U),
+        ("number", INT),
+        ("org_id", U),
+        ("head_sha", T),
+        ("base_ref", T),
+        ("facts", J),
+        ("checks_read", BOOL),
+        ("merge_sha", T),
+        ("failure", T),
+        ("built_at", TS),
+        ("source_read_at", TS),
+    ],
     "core_repo": [
         ("id", U),
         ("org_id", U),
@@ -1378,6 +1401,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("written_by", T),
         ("delivery_seq", BI),
         ("claimed", BOOL),
+        # the time of the newest change (ADR-1316 P5, migration 20261215213012_core_pull_facts)
+        ("changed_at", TS),
     ],
     "core_check": [
         ("id", U),
@@ -2662,6 +2687,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("swept_started_at", TS),
         ("swept_seq", BI),
     ],
+    # the starts of the prompt routing: a main session whose predecessor ended and hands it nothing (ADR-1191,
+    # migration 20261215234412_prompt_route_start)
+    "prompt_route_start": [
+        ("session_id", U),
+        ("task_id", U),
+        ("created_at", TS),
+        ("seq_mark", BI),
+        ("sessions_before", INT),
+        ("recorded_at", TS),
+    ],
     # the platform browser's watch leases and latest live frame (KOR-44, 13-work-vm.md section 13.6, migration 0029)
     "browser_watch": [("session_id", U), ("instance", T), ("until", TS), ("kbps", INT)],
     "browser_live": [("session_id", U), ("browser_id", T), ("seq", BI), ("frame", J), ("received_at", TS)],
@@ -2700,9 +2735,10 @@ NOT_COPIED = ("outbox_receipt", "request_nonce")
 20261214164822_narrow_archives); their archives stay with the rows copied before."""
 KEEP_TABLES = ("row_history", *(f"{table}_removed" for table in ARCHIVED))
 """Append-only like the [AO] tables, but only their triggers write: the writer may read them, nothing else."""
-OWNER_WRITTEN = ("audit_anchor",)
-"""[AO] tables only the owner role writes (`agent-hub audit prune-reads --apply`, ADR-063 addendum of 2026-12-15): the
-writer may read them, nothing else."""
+OWNER_WRITTEN = ("audit_anchor", "event_removed")
+"""[AO] tables only the owner role writes (`agent-hub audit prune-reads --apply`, ADR-063 addendum of 2026-12-15; the
+placeholders of removed event contents only through the owner's function `hub.prune_event_contents`, migration
+20261215135002_event_contents_cleanup): the writer may read them, nothing else."""
 
 UNLOGGED = ("browser_watch", "browser_live", "request_picture")
 """Live state only: the browser's watch leases and live frame (KOR-44) and the relayed picture of a check for humans
@@ -2749,6 +2785,8 @@ APPEND_ONLY = (
     "merge_obligation",
     "merge_obligation_step",
     "merge_review",
+    # a start of the prompt routing stays a start (ADR-1191, migration 20261215234412_prompt_route_start)
+    "prompt_route_start",
     # the placeholders of removed event contents (owner's decision of 2026-12-15, migration
     # 20261215135002_event_contents_cleanup)
     "event_removed",
@@ -2783,6 +2821,9 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "task_transition": ("task_id", "seq"),
     "session_transition": ("session_id", "seq"),
     "session_release": ("session_id", "seq"),
+    # a start of the prompt routing with the fingerprint it was recorded with (ADR-1191, migration
+    # 20261215234412_prompt_route_start)
+    "prompt_route_start": ("session_id", "seq_mark", "sessions_before"),
     "operation_transition": ("operation_id", "seq"),
     "dedupe_slot": ("wg_id", "epoch", "tag"),
     "device_response": ("request_id", "seq"),
@@ -2850,6 +2891,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "pr_link_notice": ("wg_id", "epoch", "tag"),  # ADR-608
     "pr_link_auto_merge": ("wg_id", "epoch", "tag"),  # ADR-695
     "auto_merge_state": ("wg_id", "epoch", "tag"),  # ADR-695
+    "core_pull_facts": ("repo_id", "number"),  # ADR-1316 P5
     "pr_involvement": ("id",),  # ADR-650
     "ui_health_daily": ("day", "version", "view"),
     "outbox_receipt": ("device_id", "origin_seq"),
@@ -2924,6 +2966,9 @@ PLAINTEXT_ALLOWED = {
     ("core_pull_stage", "branch"),
     ("core_pull_stage", "branch_sha"),
     ("core_pull_revert", "repo_id"),
+    # the facts of auto-merge the hub builds (ADR-1316 P5, migration 20261215213012_core_pull_facts): the repository's
+    # row ID, never a name
+    ("core_pull_facts", "repo_id"),
     # the core repository row of a merge obligation (ADR-1153, migration 20261214132141_merge_obligation), an ID of
     # `core_repo` and never a name
     ("merge_obligation", "repo_id"),
@@ -3068,9 +3113,12 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # migration 20261212090949_hold_subjects), and the guard that keeps a retired device retired (ADR-1006, migration
     # 20261212091414_device_retirement), and the hierarchy and keys of tasks (ADR-906 section 2, migration
     # 20261212172315_issue_types: the level of a type, the guard of a tree, the topic of a sub-task, the next key), and
-    # the claim of a core pull request by its links (ADR-1137 section 7, migration 20261214231556_core_pull_claimed)
+    # the claim of a core pull request by its links (ADR-1137 section 7, migration 20261214231556_core_pull_claimed),
+    # and the time of a core pull request's newest change (ADR-1316 P5, migration 20261215213012_core_pull_facts)
     assert functions == sorted(
         [
+            ("core_pull_changed",),
+            ("core_pull_changed_by",),
             ("core_pull_claimed",),
             ("core_pull_claimed_now",),
             ("device_presence_kept",),
@@ -3260,6 +3308,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
             "(confirm_by, asked_at DESC, operation_id DESC, subject_id DESC) WHERE (confirm_by IS NOT NULL)",
         ),
         ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
+        ("approval_passkey", "(user_id, created_at)"),  # migration 20261216011500_approval_passkey (ADR-849)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
         ("pr_link", "(session_id)"),  # spec 16 section 18.6, migration 0079_pr_link_session
         # the open list of a workgroup (`state=open`), migration 20261212090638_pr_link_open
@@ -3394,6 +3443,11 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("milestone_task", "(milestone_id, task_id) WHERE (ended_at IS NULL)"),
         ("milestone_task", "(task_id) WHERE (ended_at IS NULL)"),
         ("milestone_item", '(milestone_id, "position") WHERE (ended_at IS NULL)'),
+        # the routing from its newest start on (ADR-1191, migrations 20261215234412_prompt_route_start and
+        # 20261215234413_prompt_route_start_index): a task's starts, and its prompts from the index alone
+        ("prompt_route_start", "(task_id, created_at, session_id)"),
+        ("event", "(task_id, received_at) INCLUDE (id, scope_id, scope_seq, author_id) WHERE (kind = 'prompt'::text)"),
+        ("event", "(task_id, scope_id, scope_seq) INCLUDE (received_at) WHERE (kind = 'prompt'::text)"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
@@ -3441,7 +3495,12 @@ def test_named_checks(owner: psycopg.Connection[Any], table: str, name: str, def
         ("user_settings", "model_access", ["auto", "subscription", "api_key", "platform"]),
         ("user_settings", "locale", ["de", "en"]),
         ("user_settings", "theme", ["system", "light", "dark"]),
-        ("ceremony", "kind", ["register", "login", "add_passkey", "recovery", "recovery_rotate"]),
+        # migration 20261216011500_approval_passkey (ADR-849 section 5)
+        (
+            "ceremony",
+            "kind",
+            ["register", "login", "add_passkey", "recovery", "recovery_rotate", "add_approval_passkey"],
+        ),
         ("device", "kind", ["platform", "org"]),
         ("device", "state", ["pending_certification", "active", "decertified", "removed"]),
         ("invite", "scope", ["platform", "org"]),
@@ -3701,6 +3760,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "auto_merge_release",
             "pr_link_auto_merge",
             "auto_merge_state",
+            "core_pull_facts",  # never deleted (E-66, migration 20261215213012_core_pull_facts)
             "pr_fix_setting",
             "pr_fix",
             "pr_fix_state",
@@ -3925,6 +3985,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "device_retired_final",
         "core_pull_claimed",
         "core_pull_claimed_now",
+        "core_pull_changed",
+        "core_pull_changed_by",
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

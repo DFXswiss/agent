@@ -69,6 +69,32 @@ def _row(table: str) -> dict[str, Any]:
             "origin_seq": None,
             "received_at": NOW,
         },
+        # the placeholder of a removed event content (migration 20261215135002_event_contents_cleanup)
+        "event_removed": {
+            "scope_id": new(),
+            "scope_seq": 1,
+            "id": new(),
+            "org_id": new(),
+            "wg_id": None,
+            "task_id": None,
+            "session_id": None,
+            "author_id": new(),
+            "kind": "session.tool",
+            "ts": NOW,
+            "size": 9000,
+            "received_at": NOW,
+            "reason": "cleanup-2026-12",
+            "removed_at": NOW,
+        },
+        # a start of the prompt routing (migration 20261215234412_prompt_route_start)
+        "prompt_route_start": {
+            "session_id": new(),
+            "task_id": new(),
+            "created_at": NOW,
+            "seq_mark": 0,
+            "sessions_before": 1,
+            "recorded_at": NOW,
+        },
         "task_transition": {
             "task_id": new(),
             "seq": 1,

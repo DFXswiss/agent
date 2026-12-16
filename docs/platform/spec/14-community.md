@@ -30,6 +30,7 @@ Where this file and the others disagree on the community, this file wins.
 
 `→ principal` names the meaning of a user column; like `audit`, the community tables carry **no** foreign keys (the
 community is hub-wide and every org export carries it completely, `decisions/KOR-26.md` 5).
+In the split form of a backup the hub-wide file carries it once.
 
 - Table: `community_epoch`
   - Columns: `epoch` int PK (≥ 1), `key_check` bytea(32), `created_by` uuid → principal, `created_at`

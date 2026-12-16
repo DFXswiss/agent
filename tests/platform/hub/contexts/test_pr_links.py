@@ -801,7 +801,9 @@ def test_the_counts_are_the_rules_of_the_rows_over_every_open_link(
                 new_id() if merging else None,
                 classed,
             )
-    desk.execute("UPDATE hub.task SET state = 'closed' WHERE id = %s", closed)
+    # closed as the store closes a task: `closed_at` with the state (the check `task_check` of hub.task, 0001_hub.sql),
+    # the status follows by the trigger `task_status` (0044_captured_tasks.sql)
+    desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", closed)
     now = datetime.now(UTC)
     wg = UUID(scene.wg)
     every = [

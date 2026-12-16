@@ -710,6 +710,24 @@ tests:
         exp_alerts:
           - exp_labels: { severity: warning, component: agent-platform, server: slow-hub, route: summary }
 
+  # Failed reads of the hub's pull reader (ADR-1316 P5): failing-hub reads without failure for 10 minutes, then fails
+  # every 15 s (rate_limited), so the increase over 15 minutes passes 5 within its second minute and the rule fires 15
+  # minutes after that; healthy-hub fails once in the hour and never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_pulls_read_failures_total{server="failing-hub", code="rate_limited"}'
+        values: '0x40 1+1x200'
+      - series: 'agent_hub_pulls_read_failures_total{server="healthy-hub", code="unavailable"}'
+        values: '0x80 1x160'
+    alert_rule_test:
+      - eval_time: 26m
+        alertname: agent-hub-pulls-read-failing
+        exp_alerts: []
+      - eval_time: 27m
+        alertname: agent-hub-pulls-read-failing
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: failing-hub }
+
   # Hub database growth (task 01a2699c): 3.456 GB a day (600 kB per 15 s) is above 2 GiB from minute 1440, the first
   # evaluation with a sample 24 h earlier, and fires an hour later; 0.576 GB a day never fires.
   - interval: 15s

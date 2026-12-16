@@ -143,7 +143,7 @@ PULLS = {**META, "pull_requests": "read"}
 ISSUES = {**META, "issues": "read"}
 CHECKS = {**META, "checks": "read", "statuses": "read"}
 READ: Mapping[str, str] = {**CONTENTS, "pull_requests": "read"}
-"""Contents and pull requests read: the pull status with its migration check (`ops.READ_PULL_STATUS`)."""
+"""Contents and pull requests read: the base of the approval gate's permissions (`github.approval_gate`)."""
 BRANCH = {**META, "contents": "write"}
 ON_BRANCH: Mapping[str, str] = {**BRANCH, "pull_requests": "read"}
 """A write of a pull request's branch that reads the pull request first (`GET /pulls/{n}`): GitHub refuses that read to
@@ -203,8 +203,7 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     "github.workflow_dispatch": {**META, "actions": "write", "contents": "read", "pull_requests": "read"},
     "github.checkout": CONTENTS,
     "github.bundle": CONTENTS,
-    "github.read_pull_status": READ,  # the background readers (`ops.READ_*`)
-    "github.read_pulls": PULLS,
+    "github.read_pulls": PULLS,  # the background readers (`ops.READ_*`)
     "github.read_contents": {**CONTENTS, "pull_requests": "read"},  # `GET /pulls/{n}` and a git ref of the watches
     "github.read_refs": CONTENTS,  # a git ref alone: an upstream's tip
     # the approval gate (ADR-871): the pull request, its files, comments, commits and review threads, the trusted

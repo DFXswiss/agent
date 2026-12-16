@@ -46,7 +46,6 @@ KINDS = (
     "claude.login",
     "credential.check",
     "mailbox.check",
-    "github.pull_status",
     "vnc.open",
     "mac.restore",
     "process.profile",

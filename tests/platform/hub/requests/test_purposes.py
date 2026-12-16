@@ -101,17 +101,10 @@ def test_the_order_and_the_preferred_device() -> None:
     assert "in_wg" not in purposes.choose(rows, "request", org=None, wg=None, first=None)[0][0]
 
 
-def test_the_pull_status_device() -> None:
-    rows = [
-        _row("a", online=True, can=[], wgs=("x",)),
-        _row("b", online=False, can=[]),
-        _row("c", online=False, can=[], wgs=("x",)),
-    ]
-    # the workgroup's devices, online or not (the read waits for its device)
-    assert _order(rows, "pull_status", wg="w") == (["b", "a", "c"], "b")
-    # the device of the task's main session first, also outside the workgroup
-    assert _order(rows, "pull_status", wg="w", first="c") == (["c", "b", "a"], "c")
-    assert _order([_row("a", online=True, can=[], wgs=("x",))], "pull_status", wg="w") == (["a"], None)
+def test_no_device_serves_the_pull_status() -> None:
+    """ADR-1316 work package P2: the hub keeps the state of pull requests (ADR-1137); `pull_status` is no purpose."""
+    assert "pull_status" not in purposes.PURPOSES
+    assert "pull_status" not in purposes.CENTRAL_PURPOSES
 
 
 def _presence(desk: Desk) -> None:
@@ -160,20 +153,24 @@ def test_the_hub_prefers_a_device_for_a_login(desk: Desk) -> None:
     assert elsewhere.json() == {"devices": [], "preferred": None}
 
 
-def test_the_device_of_the_task_comes_first_for_a_pull_status(desk: Desk) -> None:
+def test_the_device_of_the_task_comes_first(desk: Desk) -> None:
+    """The device of the task's main session comes first; the preferred one is the first that serves and is online."""
     scene = desk.scene
     _presence(desk)
     task, _session = scene.start_session(scene.other_device)
-    query = {"purpose": "pull_status", "wg": scene.wg, "task": task}
+    query = {"purpose": "request", "wg": scene.wg, "task": task}
     answer = scene.writer.browser.get("/v1/me/devices", params=query).json()
     assert ([item["device_id"] for item in answer["devices"]], answer["preferred"]) == (
         [scene.other_device.id, scene.device.id],
-        scene.other_device.id,
+        scene.device.id,
     )
-    # a task without a placed session names no device: the workgroup's online device
+    # a task without a placed session names no device: the workgroup's online device first
     unplaced, _session = scene.start_session(placed=False)
     answer = scene.writer.browser.get("/v1/me/devices", params={**query, "task": unplaced}).json()
-    assert answer["preferred"] == scene.device.id
+    assert ([item["device_id"] for item in answer["devices"]], answer["preferred"]) == (
+        [scene.device.id, scene.other_device.id],
+        scene.device.id,
+    )
 
 
 @pytest.mark.parametrize(
@@ -181,7 +178,7 @@ def test_the_device_of_the_task_comes_first_for_a_pull_status(desk: Desk) -> Non
     [
         ({"purpose": "everything"}, (400, "request_invalid", "/purpose")),
         ({"wg": "W"}, (400, "request_invalid", "/purpose")),
-        ({"purpose": "pull_status"}, (400, "request_invalid", "/wg")),
+        ({"purpose": "pull_status"}, (400, "request_invalid", "/purpose")),  # ADR-1316: no purpose any more
         ({"purpose": "request", "org": "not-a-uuid"}, (400, "request_invalid", "/org")),
         ({"purpose": "request", "task": "TASK"}, (404, "not_found", None)),
         ({"purpose": "request", "task": "STRANGER"}, (404, "not_found", None)),

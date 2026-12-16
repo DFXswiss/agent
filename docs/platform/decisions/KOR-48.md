@@ -17,6 +17,7 @@ rules [A2](../KONZEPT.md#a-2), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#
 3. **Status read as a device request.**
    Tokens never leave a device and repositories are confidential, so the
    fresh state comes from a device request `github.pull_status`, not from a hub route.
+   Superseded in part by ADR-1316 (2026-12-15, work package P2): the device request is removed, and the state comes from the hub's own rows of the core repositories' pull requests (ADR-1137).
 4. **Old links without body.**
    Links registered before this package have no `sealed` body; they are listed as
    "details unavailable" with their task.

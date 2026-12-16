@@ -7,7 +7,6 @@ names, for every opener - `one_review_authors` waives no Review 2 for a merge. T
 
 from __future__ import annotations
 
-import asyncio
 import json
 from pathlib import Path
 from typing import Any
@@ -16,11 +15,10 @@ import pytest
 
 from agent_doubles.github.objects import Commit, Signature
 from agent_doubles.github.repos import CheckRun, WorkflowRun
-from agent_runner.github import approval_policy, automerge
-from agent_runner.github.client import GitHubClient, RateGate
+from agent_runner.github import approval_policy
 
 from .comment_texts import FIRST_RUN, SECOND_RUN, example
-from .conftest import PUBLIC, REPO, TOKEN
+from .conftest import REPO
 from .run10_kit import R10, refused, run10
 
 SHIPPED = json.loads(approval_policy.PATH.read_text("utf-8"))
@@ -230,39 +228,6 @@ def test_a_head_that_only_merged_the_base_needs_both_reviews_of_exactly_it(
         assert done.state == "succeeded", done.answer
 
     run10(store_dsn, github, tmp_path, body)
-
-
-def auto_merge_review2(github: Any, head: str) -> str:
-    """Auto-merge's fact `review2` of `head` (`automerge.guard_sync` with the guard's real readers) as the merge account
-    `octo-user` reads it, which is not the opener (`other-user`)."""
-
-    async def read() -> str:
-        async with GitHubClient(
-            api_url=github.url, web_url=PUBLIC, token=TOKEN, wall=github.clock, sleep=asyncio.sleep, gate=RateGate()
-        ) as client:
-            api = automerge.FactsApi(client, asyncio.get_running_loop())
-            return (await asyncio.to_thread(automerge.guard_sync, api, REPO, 1, head, {})).review2
-
-    return asyncio.run(read())
-
-
-def test_auto_merge_counts_no_review_2_carried_over_a_merge_of_the_base(
-    start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The same head for auto-merge: its fact `review2` is `missing` while Review 2 names only the head before the merge
-    of the base, and `clean` once a Review 2 names exactly the new head."""
-    policy(tmp_path, monkeypatch)
-    github = start_github()
-    repo(github).pulls[1].user = "other-user"
-    old = head_of(github)
-    post(github, FIRST_RUN, old, user="other-user")
-    post(github, SECOND_RUN, old, user="other-user")
-    assert auto_merge_review2(github, old) == "clean"
-    head = merge_base_into_head(github)
-    post(github, FIRST_RUN, head, user="other-user")
-    assert auto_merge_review2(github, head) == "missing"
-    post(github, SECOND_RUN, head, user="other-user")
-    assert auto_merge_review2(github, head) == "clean"
 
 
 @pytest.mark.parametrize("title", [BLOCKING, NOT_BLOCKING])

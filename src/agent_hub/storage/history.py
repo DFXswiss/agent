@@ -241,6 +241,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "user_settings": (Kept(_user(), ("user_id",)),),
         "identity_bundle": (Kept(_user(), ("user_id", "slot"), excluded=("ct",)),),
         "passkey": (Kept(_user(), ("credential_id",), watched=("public_key", "transports", "prf_seen", "removed_at")),),
+        # an approval passkey of deploy approvals (ADR-849 section 5): retired; deleted only with an unaccepted
+        # registration that is released (auth/jobs.py), and the trigger keeps that row
+        "approval_passkey": (Kept(_user(), ("credential_id",), watched=("public_key", "retired_at")),),
         "browser_session": (Kept(_user(), ("key_id",)),),
         # a ceremony: its user, the user or session of the pairing it confirms, the org of its invitation
         "ceremony": (
@@ -497,10 +500,14 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # `core_pull_change` and `core_pull_task` are append-only
         "core_repo": (Kept(ORG, ("id",), bumped=("read_at",)),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
-        # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed)
-        "core_pull": (Kept(ORG, ("id",), bumped=("read_at", "written_by", "delivery_seq", "claimed")),),
+        # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
+        # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)
+        "core_pull": (Kept(ORG, ("id",), bumped=("read_at", "written_by", "delivery_seq", "claimed", "changed_at")),),
         "core_check": (Kept(ORG, ("id",), bumped=("read_at",)),),
         "core_review": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # the facts of auto-merge the hub built (ADR-1316 P5, 20261215213012_core_pull_facts): a build that changes
+        # nothing but its times keeps nothing
+        "core_pull_facts": (Kept(ORG, ("repo_id", "number"), bumped=("built_at", "source_read_at")),),
         # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job
         # `glance.stages` overwrites the current row; a re-check that changes only its time and the branch head it saw
         # keeps nothing; `core_pull_revert` is append-only

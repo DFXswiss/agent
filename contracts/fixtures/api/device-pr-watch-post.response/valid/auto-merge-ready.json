@@ -11,13 +11,15 @@
         "attempt": null,
         "dispatch": null,
         "ready": {
-          "head_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA"
+          "head_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA",
+          "head_sha": null
         },
         "tell": {
           "event": "readied",
           "reason": "draft",
           "code": null,
-          "head_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA"
+          "head_key": "HHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHHA",
+          "head_sha": null
         }
       }
     }

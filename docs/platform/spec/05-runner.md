@@ -4053,7 +4053,7 @@ what the runner does: it carries the order out and reports facts.
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62)): every device
 > request of this section that needs a credential (`claude.login`, `credential.check`, `mailbox.check`,
-> `github.connect`, `github.pull_status`) is answered by the central executor, never by a runner device of the
+> `github.connect`) is answered by the central executor, never by a runner device of the
 > platform; such a device holds no credential record.
 > `telegram.link` (ADR-706) also needs a credential, so ADR-538
 > already places it there ("every device request of that kind", §4); only its package step (a §2 row and an entry in
@@ -4419,53 +4419,10 @@ key after the account is checked, registers it with `POST /user/ssh_signing_keys
 (`signing:"registered"`); GitHub's `403`/`404` (scope `write:ssh_signing_key` missing) is `signing:"scope_missing"`,
 another refusal `signing:"refused"`; the connection is stored either way.
 
-### 11.5 Pull-request state (`github.pull_status`, ADR-084 §2, KOR-48)
+### 11.5 Pull-request state (removed), branch keeper, conflict watch, auto-merge and auto-fix
 
-A fresh read of pull requests for the pull-request view; repositories, numbers and states stay end-to-end encrypted
-between the device and the requester.
-Body `{org_id, wg_id, task_id?, pulls:[{repo, number}]}` (1–50, no pull request
-twice; any other form → `failed upstream_error`).
-The device answers only for a workgroup it is assigned to and a
-requester who can read that workgroup in the verified organization log, and a task it knows must belong to that
-workgroup and organization – otherwise `failed forbidden`.
-A requester who can write the workgroup reads with the
-identity the ADR-078 resolution picks for an operation of that task (the task's choice when the device knows the task,
-the workgroup's default, the organization's default, the requester's own primary record, the operator's account; each
-usable by the requester, §12 step 3); a reader only with the own primary record.
-Records open only through
-`credentials.acting`.
-Nothing usable (or GitHub's `401`) → `failed github_not_connected`; the hub unreachable while a
-record is needed → `failed upstream_unreachable`.
-Per pull request, in the order asked: outside the workgroup's
-repository list (when set) → `{repo, number, found:false, code:"repo_not_allowed"}` without a request; else
-`GET /repos/{r}/pulls/{n}` (read again after 1 s and 2 s while an open pull request's `mergeable` is `null`, then
-`null` is passed on) → `{repo, number, found:true, title, state, draft, merged, mergeable, mergeable_state, head_ref,
-head_sha, head_repo, base_ref, url, updated_at}`; `404` → `not_found`, another `403` → `repo_not_accessible`, anything
-else → `upstream_error` for that pull request.
-One final response `{step:"done", pulls}`.
-Log lines never name a
-repository or a number.
-The GitHub double computes `mergeable` asynchronously like GitHub (first read after head or
-base moved `null`) and offers `POST /_double/commits` to move a base in tests.
-
-**Migration numbers** (HOT-54, [ADR-386](../adr/386-migration-numbers-of-parallel-pull-requests.md) §2): an open pull
-request whose base declares `.agent/migrations.json` gets `migrations: {blocked, findings, added, overlaps}`
-(`github.migration_numbers`): `blocked` when merging would leave a series with a number twice, a gap or a changed
-migration; each finding `{series, code, file, free}` (`changed`, `name`, `taken`, `duplicate`, `gap`; `free` the number
-to take); `added` the pull request's new migrations; `overlaps` the other pull requests of the request on the same base
-that take one of its numbers.
-Reads: the declaration and each directory once per repository and base
-(`GET …/contents/<path>?ref=<base>`), the files of each pull request (`GET …/pulls/{n}/files`), all through the
-response cache.
-A read that fails leaves `migrations` out for that pull request.
-In a series that the base's
-`.agent/migration-ids.json` names ([ADR-504](../adr/504-migration-ids-instead-of-numbers.md) §6) `version` is a
-14-digit ID, the codes are `changed`, `name`, `duplicate` and `requires` (`free` a suggested ID, null while none
-exists or fits), an added ID below the newest ID of its series on the base carries `late` (a `duplicate` never does),
-and the `-- requires:` lines of the new ID
-files are read from their blobs (`GET …/git/blobs/{sha}`); the tie-break of ADR-504 §1 sees the pull requests of the
-request.
-A repair of a duplicate on the base (ADR-504 §7) also reads `released.txt` of the renamed series.
+No device reads the state of a pull request: the device request `github.pull_status` (ADR-084 §2, KOR-48) is removed.
+The hub keeps the state of the pull requests of the core repositories itself (ADR-1137), and the agent tool and the web client read it there (ADR-1316 work package P2; 11-agent-access.md §8.4, 06-web.md §5.6).
 
 The branch keeper (`github.keeper`, `keeper_migrations`, ADR-386 §3) keeps numbered series as described there.
 In an
@@ -4563,44 +4520,32 @@ more); a refusal (an older hub without the route) or an unreachable hub changes 
 The wipe of a closed task
 waits while one of its attempt rows is not reported, unless the device recorded the task `gone` (§6.8, gate
 `auto_merge`).
-Its report item carries `auto_merge
-{facts, attempt}`.
-The round's facts reads are the type of work `auto_merge` (`automerge.KIND`, set by `watch._auto_merge`), one of `quota.BACKGROUND_KINDS`: background work, held below the background floor and counted as its own consumer.
+Its report item carries `auto_merge {attempt}`: the device reads no facts (ADR-1316 P5).
+The hub builds the facts of a candidate's head itself (`agent_hub.automerge.hubfacts`, with its reader's read-only App,
+kept in `hub.core_pull_facts`) and decides on them only while they are fresh (03-api.md, `POST /v1/device/pr-watch`).
+The round's reads of a link (an outcome settled from the pull request, the dispatch, the Ready marking) are the type of work `auto_merge` (`automerge.KIND`, set by `watch._auto_merge`), one of `quota.BACKGROUND_KINDS`: background work, held below the background floor and counted as its own consumer.
 An attempt (`carry_out`) is the type of work `auto_merge_attempt` (`automerge.ATTEMPT_KIND`) without a session: its reads under `github.merge`'s lock and the merge call are in the read lane, and as one of `quota.UNFRESH_KINDS` each of its reads asks GitHub.
-The facts are read on the pull request's current head with the merge account the hub names (`identity_id`,
-an organization's company record, ADR-681; no other identity), scoped to the repository, acting for the task owner while
-the owner still writes in the workgroup: open, draft, fork; the human draft hold as lifecycle reconciliation reads it
-(`none`, `held`, `pending`, `unavailable`); the base against `auto_merge.bases` of the trusted `.github/pr-guard.json`
-on the default branch (default `develop`), the hub's `release_bases`, the default branch, `a38.exclude` and the bases of
-the release rule in the shipped approval policy; the guard's status `A38 / report (<base>)` from the guard's accounts - for a repository in `a38.guard_removed` of the
-shipped approval policy instead the gate's verdict, the newest check run `agent/approval` on the head from the App
-`check_app_id` (ADR-871, second addendum of 2026-12-11);
-the newest second-run review comment the guard counts on the head (`clean` only when its block names exactly the head
-and reports the integer defects 0, else `defects` or `missing`, also for an opener in `one_review_authors` without a
-second run), and with `finished` the first run the same way (`review1`); the checks of the head and of GitHub's merge
-commit, `success` only when every one ran and concluded `success` (skipped, neutral and cancelled are `failure`; left
-out are only the runs of the workflows the trusted file lists in `lifecycle.ignored_workflows`, matched by check suite
-whatever their conclusion, for a run without a check suite the cancellers' skipped `nothing to run` job, and the
-unexpanded matrix placeholder; a head with nothing but such runs and the verdicts is `none`; workflow runs that do not
-read keep `failure`; ADR-695 addendum of 2026-12-15);
-`agent/migrations` (`undeclared` without `.agent/migrations.json` on the base); `mergeable` with `mergeable_state`
-`clean`; a still current `CHANGES_REQUESTED`; the workgroup's merge criteria and separate duties of ADR-094 for the
-merge account; a changed path against the hub's protected paths and the repository's `auto_merge.protected_paths` (a
-list GitHub cuts counts as protected); the approvals of the head; the named checks; the head commit's time.
-Since ADR-1153 the fact `review2` is `clean` only with the model the approval policy names for the base (`review2_model`), and `missing` instead of `waived` for an opener in `one_review_authors` without a second run: that list waives no Review 2 for a merge.
-Only flags,
-state words, counts and a time reach the hub, the head and the facts as opaque keys (`head_key`, `facts_key`,
-04-crypto.md §4.11b like the conflict key, each under its own key of the workgroup epoch).
-A fact that cannot be read is
-its failing value; a pull request, trusted file or head that cannot be read, a head that moved while the facts were
-read, or an `auto_merge` that misses a field or names no merge account (ADR-820 §4) is `facts` null; the oldest
-outcome the hub has not taken is reported also then.
-An `attempt` the assignment or the answer of
-a report orders is carried out once per ID (`runner.auto_merge_attempt`, written before anything else, so a restart
-never repeats it): the facts are read again right before the merge call, and only with the same `head_key` and
-`facts_key` does the device call `PUT …/pulls/{n}/merge` with `sha` = that head and `merge_method` `merge`; `405` is
-`refused` `rights_denied`, `409` `refused` `merge_outdated`, another failure `refused` `upstream_error`
-(`github_not_connected` without the merge account), otherwise the attempt is `outdated` and nothing is called.
+An `auto_merge` that misses a field or names no merge account (ADR-820 §4) is no order; the oldest outcome the hub has
+not taken is reported also then.
+An `attempt` the assignment or the answer of a report orders (`{id, head_key, facts_key, merge_method, head_sha}`, and
+`change_class` for a classed link) is carried out once per ID (`runner.auto_merge_attempt`, written before anything
+else with the ordered head, so a restart never repeats it), with the merge account the hub names (`identity_id`, an
+organization's company record, ADR-681; no other identity), scoped to the repository, acting for the task owner while
+the owner still writes in the workgroup.
+The device reads the pull request's base and takes `github.merge`'s lock of the repository and base; under the lock it
+reads the pull request again (`still`: open, at exactly `head_sha`, on the locked base, mergeable without a conflict),
+then decision D4 (`duties_hold`): the merge account is none of the people of the head - its author, the posters of the
+Review 1 and Review 2 comments the guard counts for that head (the merger is no reviewer), an approver of that head,
+the authors and committers of its commits; a breach, or one of them GitHub refuses (a `GitHubError` that is not
+`retryable`) or that does not read in its form, is `refused` `rights_denied`; a transient failure of GitHub (a
+`retryable` `GitHubError`: its rate limit, a `5xx`, a network error) ends the attempt `outdated` without a code, which
+the hub does not count against the head.
+Then `github.merge`'s own checks (the workgroup's protected branches, merge criteria and separate duties of ADR-094 for
+the merge account, agent CI's merge gate, the text rule, the A38 review rule and the light checks of the head, the
+migration check against the current tip of the base); only then does the device call `PUT …/pulls/{n}/merge` with
+`sha` = `head_sha` and the ordered `merge_method`; `405` is `refused` `rights_denied`, `409` `refused`
+`merge_outdated`, another failure `refused` `upstream_error` (`github_not_connected` without the merge account); a pull
+request that changed is `outdated` and nothing is called.
 The
 outcome goes with the link's next report until the hub's answer names the item, or until the hub answers that it no
 longer awaits the attempt; an attempt the daemon stopped in during the merge call is settled by the pull request
@@ -4905,8 +4850,7 @@ Pipeline for every `request_operation`:
    `github.get_job_logs` `actions` read, for a pull request `number` also `pull_requests` read and for a `ref` also
    `contents` read (`app.ACTIONS_HEAD`); `github.rerun` `actions` write and `pull_requests` read (the run, the task's
    pull requests, the re-run); `github.workflow_dispatch` `actions` write, `contents` read and `pull_requests` read
-   (the task's pull requests, the workflow file on the head, the dispatch; ADR-1259); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
-   its migration check, `contents` and `pull_requests` read; `ops.READ_PULLS`: the outcomes and the moved-target
+   (the task's pull requests, the workflow file on the head, the dispatch; ADR-1259); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULLS`: the outcomes and the moved-target
    check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and the
    central conflict watch of every linked pull request (ADR-608), `contents` and `pull_requests` read; `ops.READ_REFS`:
    an upstream's tip, `contents` read); any other type and a token without repository (`github.list_repositories`)

@@ -126,6 +126,19 @@ The owner answered on 2026-12-15 (22:15 CET), verbatim: "P1 yes, P2 yes, P3 keep
   - Proposal: it waits `not_eligible` (`not_asked`); rule E-88 of the owner is not weakened, the merge by default makes `inherit` the normal setting, and setting a link back to `inherit` lets the hub merge it by its class
   - Decision (2026-12-16): as proposed, taken by the task's session under the owner's order of 2026-12-15 22:15 CET ("Do not stop and do not ask; decide yourself"); the owner may reverse it, and P5 removes the case
 
+## Addendum of 2026-12-16: the hub decides the class of every link (ADR-1316 P5)
+
+[ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P5 ([#1325](https://github.com/DFXswiss/agent/pull/1325)) lets the hub build the facts of every candidate's head itself, the class among them (`agent_hub.automerge.hubfacts.change_class`, the hub's copy of the device's class rule with its parity test).
+This removes the case of decision P4, as section 3 and decision P4 foresaw ("P5 removes the case"):
+
+- Section 3 "Now": the class gate reads the class of the hub's own facts, no longer the class the watching device reported; the device reads no facts and no class any more.
+- A link set `on` or of a task with the mode is decided by its class like a link left `inherit`: a head in a class may merge, a head in no class waits `not_eligible: no_class`.
+- Section 4: `not_asked` and `unread` remain only for facts the hub kept without a class (`not_asked` for a link set `on` or of a task with the mode, `unread` for a link left `inherit`); the hub builds a class with every set of facts, so they are not expected any more.
+- `by_class` stays for a link left `inherit` with its task's mode off: the hub's order of such a link names the class (`change_class`), and the device's merge comment names it.
+- Section 6 "Device: unchanged" holds for the class gate itself; the device's facts read, the class read among it, is removed by ADR-1316 P5.
+
+The rest of this ADR stays: the classes, `not_eligible` before every other condition, `off` always wins, and `feature_off` and `bugfix` are not built yet, so a person merges such a pull request.
+
 ## Alternatives considered
 
 - **The checks of `feature_off` and `bugfix` on the device**: drafted first in this pull request; Review 1 found them to be new coordination on the runner, which rule E-88 forbids; moved to P5 on the hub.

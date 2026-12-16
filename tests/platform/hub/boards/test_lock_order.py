@@ -166,10 +166,12 @@ def _recorded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     spy("ranks", store, "lock_ranks")
     spy("ranks", ranks, "lock_ranks")
     spy("row", service, "task_for_write")
+    spy("row", task_fields_route, "lock_task")  # the fields route locks the row after its one check of the right
     spy("events", service, "append_events")
     spy("audit", service, "audit")
     spy("audit", task_fields_route, "audit")
-    spy("audit", ranks, "audit")
+    spy("audit", ranks, "append_audit")
+    spy("audit", ranks, "append_audits")  # a move of many appends its rows together
     return order
 
 
@@ -284,7 +286,7 @@ def test_a_deadlock_of_a_move_of_many_after_its_rows_is_a_conflict(
     def broken(*_args: Any, **_kwargs: Any) -> Any:
         raise error("detected")
 
-    monkeypatch.setattr(ranks, "audit", broken)
+    monkeypatch.setattr(ranks, "append_audits", broken)
     assert refusal(rank_many(desk, [first], after=second)) == (409, "conflict", {"reason": "rank"})
     assert (rank_of(desk, first), rank_of(desk, second)) == ranks_before
 
