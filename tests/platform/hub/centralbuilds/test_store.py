@@ -365,6 +365,9 @@ def test_two_builds_placed_in_one_pass_count_against_the_room_of_a_device(
         _decide(desk, connection, {})
         states = sorted(build.state for build in store.newest(connection, [RULE_ID, other]).values())
         assert states == [loop.BUILDING, loop.PLACING]  # 10 GiB: room for one build of 4 cores only
+        _decide(desk, connection, {})  # the next pass counts the build already on the device
+        states = sorted(build.state for build in store.newest(connection, [RULE_ID, other]).values())
+        assert states == [loop.BUILDING, loop.PLACING]
 
 
 def test_the_writers_of_a_build_take_one_lock(desk: Desk, migrated_db: HubDatabase) -> None:
