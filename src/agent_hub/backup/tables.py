@@ -196,6 +196,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("user_settings", USER_ROWS),
     TableRule("identity_bundle", USER_ROWS),
     TableRule("passkey", USER_ROWS),
+    TableRule("approval_passkey", USER_ROWS),
     TableRule("browser_session", USER_ROWS),
     # agents of the org's users (ADR-056); open pairings (no user yet) live ten minutes and are not exported. An agent
     # is exported revoked and without its sealed identity (review L3, decisions KOR-24): an export file never opens an

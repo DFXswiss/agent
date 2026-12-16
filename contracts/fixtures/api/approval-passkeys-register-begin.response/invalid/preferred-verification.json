@@ -1,0 +1,29 @@
+{
+  "ceremony_id": "0193d5c4-8f00-7000-8000-000000000001",
+  "options": {
+    "rp": {
+      "id": "agent.dfx.swiss",
+      "name": "agent.dfx.swiss"
+    },
+    "user": {
+      "id": "AAAAAAAAAAAAAAAAAAAAAA",
+      "name": "agent.dfx.swiss deploy approval",
+      "displayName": "agent.dfx.swiss deploy approval"
+    },
+    "challenge": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "pubKeyCredParams": [
+      {
+        "type": "public-key",
+        "alg": -7
+      }
+    ],
+    "authenticatorSelection": {
+      "residentKey": "required",
+      "userVerification": "preferred",
+      "requireResidentKey": true
+    },
+    "timeout": 300000,
+    "attestation": "none",
+    "excludeCredentials": []
+  }
+}

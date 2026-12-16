@@ -22,9 +22,10 @@ only for the audit (`triggered_by` of the registration, `stamp`), so every opera
   record only and covers every other own record of the owner (`opened_identity`, `github connect --identity`); a
   `use` in a further record counts for nothing, so what `release-github` and the web's checkboxes show and take back
   is the whole release. The token never leaves this device; the
-  release decides whether the task's agent may act with it at all. A person's own read on their own device
-  (`own_read`, `github.pull_status`) needs no release: no task acts there; neither does a copy of the operator's
-  account stored as the owner's record (`source:"operator"`, ADR-053), which is no personal connection of the owner.
+  release decides whether the task's agent may act with it at all. Only a copy of the operator's account stored as
+  the owner's record (`source:"operator"`, ADR-053), which is no personal connection of the owner, needs no release;
+  the path of a person's own read on their own device (`own_read`) was removed with its last producer, the device's
+  pull status (ADR-1316 work package P2).
 - **Typed turn** (`prompt_accepted` with `typed_by`; KONZEPT E-72, ADR-636): text typed into a main session's pane is
   attributed to the one person attached to write (`terminal.attached.writer`: the verified requester of a terminal
   connection the hub paired with `write`, `terminal.connect`); nobody when no or several writers are attached. The
@@ -185,7 +186,7 @@ and a monitor's notice to the owner's hosted orchestrator (`agent_runner.notices
 
 class Acting(Protocol):
     """What the decision needs of an operation (`operations.records.Operation`): its type and its task's owner; the
-    workgroup (`wg_id`) and `own_read` are read where present."""
+    workgroup (`wg_id`) is read where present."""
 
     @property
     def type(self) -> str: ...
@@ -451,21 +452,16 @@ def released(body: Mapping[str, Any], wg_id: object) -> bool:
     return isinstance(wg_id, str) and isinstance(wgs, list) and wg_id in wgs
 
 
-def _own_read(operation: Acting) -> bool:
-    """A person's own read on their own device (`github.pull_status.Reader`): no task acts, no release is needed."""
-    return getattr(operation, "own_read", False) is True
-
-
-def _exempt(operation: Acting, body: Mapping[str, Any]) -> bool:
-    """A person's own read or a copy of the operator's account (`source:"operator"`, ADR-053: no personal connection of
-    the owner) needs neither the owner's release nor the owner's write access."""
-    return _own_read(operation) or body.get("source") == "operator"
+def _exempt(body: Mapping[str, Any]) -> bool:
+    """A copy of the operator's account (`source:"operator"`, ADR-053: no personal connection of the owner) needs
+    neither the owner's release nor the owner's write access."""
+    return body.get("source") == "operator"
 
 
 async def _check_release(context: Any, operation: Acting, body: Mapping[str, Any]) -> None:
     """`owner_left` while the owner no longer writes in the operation's workgroup (`_owner_writes`), `not_released`
     unless the body is released to it - neither for an exempt body (`_exempt`)."""
-    if _exempt(operation, body):
+    if _exempt(body):
         return
     if not await _owner_writes(context, operation):
         raise cache.CredentialUnavailable(OWNER_LEFT_REASON)
@@ -531,7 +527,7 @@ async def opened_identity(context: Any, operation: Acting, record: Identity) -> 
                 raise cache.CredentialUnavailable("app_form")
             if operator.foreign_copy(context, record.owner, body.get("token")):
                 raise cache.CredentialUnavailable("shared")
-            if not _exempt(operation, body):
+            if not _exempt(body):
                 if not await _owner_writes(context, operation):
                     raise cache.CredentialUnavailable(OWNER_LEFT_REASON)
                 if not await _primary_released(context, operation, record.owner):

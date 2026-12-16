@@ -4053,7 +4053,7 @@ what the runner does: it carries the order out and reports facts.
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62)): every device
 > request of this section that needs a credential (`claude.login`, `credential.check`, `mailbox.check`,
-> `github.connect`, `github.pull_status`) is answered by the central executor, never by a runner device of the
+> `github.connect`) is answered by the central executor, never by a runner device of the
 > platform; such a device holds no credential record.
 > `telegram.link` (ADR-706) also needs a credential, so ADR-538
 > already places it there ("every device request of that kind", §4); only its package step (a §2 row and an entry in
@@ -4419,53 +4419,10 @@ key after the account is checked, registers it with `POST /user/ssh_signing_keys
 (`signing:"registered"`); GitHub's `403`/`404` (scope `write:ssh_signing_key` missing) is `signing:"scope_missing"`,
 another refusal `signing:"refused"`; the connection is stored either way.
 
-### 11.5 Pull-request state (`github.pull_status`, ADR-084 §2, KOR-48)
+### 11.5 Pull-request state (removed), branch keeper, conflict watch, auto-merge and auto-fix
 
-A fresh read of pull requests for the pull-request view; repositories, numbers and states stay end-to-end encrypted
-between the device and the requester.
-Body `{org_id, wg_id, task_id?, pulls:[{repo, number}]}` (1–50, no pull request
-twice; any other form → `failed upstream_error`).
-The device answers only for a workgroup it is assigned to and a
-requester who can read that workgroup in the verified organization log, and a task it knows must belong to that
-workgroup and organization – otherwise `failed forbidden`.
-A requester who can write the workgroup reads with the
-identity the ADR-078 resolution picks for an operation of that task (the task's choice when the device knows the task,
-the workgroup's default, the organization's default, the requester's own primary record, the operator's account; each
-usable by the requester, §12 step 3); a reader only with the own primary record.
-Records open only through
-`credentials.acting`.
-Nothing usable (or GitHub's `401`) → `failed github_not_connected`; the hub unreachable while a
-record is needed → `failed upstream_unreachable`.
-Per pull request, in the order asked: outside the workgroup's
-repository list (when set) → `{repo, number, found:false, code:"repo_not_allowed"}` without a request; else
-`GET /repos/{r}/pulls/{n}` (read again after 1 s and 2 s while an open pull request's `mergeable` is `null`, then
-`null` is passed on) → `{repo, number, found:true, title, state, draft, merged, mergeable, mergeable_state, head_ref,
-head_sha, head_repo, base_ref, url, updated_at}`; `404` → `not_found`, another `403` → `repo_not_accessible`, anything
-else → `upstream_error` for that pull request.
-One final response `{step:"done", pulls}`.
-Log lines never name a
-repository or a number.
-The GitHub double computes `mergeable` asynchronously like GitHub (first read after head or
-base moved `null`) and offers `POST /_double/commits` to move a base in tests.
-
-**Migration numbers** (HOT-54, [ADR-386](../adr/386-migration-numbers-of-parallel-pull-requests.md) §2): an open pull
-request whose base declares `.agent/migrations.json` gets `migrations: {blocked, findings, added, overlaps}`
-(`github.migration_numbers`): `blocked` when merging would leave a series with a number twice, a gap or a changed
-migration; each finding `{series, code, file, free}` (`changed`, `name`, `taken`, `duplicate`, `gap`; `free` the number
-to take); `added` the pull request's new migrations; `overlaps` the other pull requests of the request on the same base
-that take one of its numbers.
-Reads: the declaration and each directory once per repository and base
-(`GET …/contents/<path>?ref=<base>`), the files of each pull request (`GET …/pulls/{n}/files`), all through the
-response cache.
-A read that fails leaves `migrations` out for that pull request.
-In a series that the base's
-`.agent/migration-ids.json` names ([ADR-504](../adr/504-migration-ids-instead-of-numbers.md) §6) `version` is a
-14-digit ID, the codes are `changed`, `name`, `duplicate` and `requires` (`free` a suggested ID, null while none
-exists or fits), an added ID below the newest ID of its series on the base carries `late` (a `duplicate` never does),
-and the `-- requires:` lines of the new ID
-files are read from their blobs (`GET …/git/blobs/{sha}`); the tie-break of ADR-504 §1 sees the pull requests of the
-request.
-A repair of a duplicate on the base (ADR-504 §7) also reads `released.txt` of the renamed series.
+No device reads the state of a pull request: the device request `github.pull_status` (ADR-084 §2, KOR-48) is removed.
+The hub keeps the state of the pull requests of the core repositories itself (ADR-1137), and the agent tool and the web client read it there (ADR-1316 work package P2; 11-agent-access.md §8.4, 06-web.md §5.6).
 
 The branch keeper (`github.keeper`, `keeper_migrations`, ADR-386 §3) keeps numbered series as described there.
 In an
@@ -4905,8 +4862,7 @@ Pipeline for every `request_operation`:
    `github.get_job_logs` `actions` read, for a pull request `number` also `pull_requests` read and for a `ref` also
    `contents` read (`app.ACTIONS_HEAD`); `github.rerun` `actions` write and `pull_requests` read (the run, the task's
    pull requests, the re-run); `github.workflow_dispatch` `actions` write, `contents` read and `pull_requests` read
-   (the task's pull requests, the workflow file on the head, the dispatch; ADR-1259); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
-   its migration check, `contents` and `pull_requests` read; `ops.READ_PULLS`: the outcomes and the moved-target
+   (the task's pull requests, the workflow file on the head, the dispatch; ADR-1259); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULLS`: the outcomes and the moved-target
    check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and the
    central conflict watch of every linked pull request (ADR-608), `contents` and `pull_requests` read; `ops.READ_REFS`:
    an upstream's tip, `contents` read); any other type and a token without repository (`github.list_repositories`)

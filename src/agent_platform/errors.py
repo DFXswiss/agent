@@ -167,10 +167,15 @@ NEXT: dict[str, str] = {
         "<task_id>`, or name the task with `--task`."
     ),
     "pr_no_conflict": (
-        "The pull request has no merge conflict to fix (see `reason`): `checking` means GitHub is still computing it, "
-        "run the command again in a few seconds; `fork` means its branch lives in another repository, which is not "
-        "supported; `clean`, `closed`, `merged` or a code such as `not_found` need nothing. `--anyway` sends the "
-        "instruction without this check."
+        "The hub's state of the pull request shows no merge conflict to fix (see `reason` and `state_line`): "
+        "`checking` means GitHub is still computing it, run the command again in a few seconds; `clean`, `closed` or "
+        "`merged` need nothing. `--anyway` sends the instruction without this check."
+    ),
+    "pr_state_unavailable": (
+        "The hub holds no state of the pull request (see `reason` and `state_line`): `not_kept` - the hub keeps only "
+        "the core repositories of its organization, this is none of them; `no_row` - the hub has not read it (yet); "
+        "`not_installed`, `forbidden` or `alias_unmapped` - the hub's GitHub App cannot read the repository. No device "
+        "reads it instead. `--anyway` sends the instruction without this check."
     ),
     "ssh_missing": (
         "This computer has no `ssh`, which the window of a cloud task needs to reach Claude Code: macOS has it at "

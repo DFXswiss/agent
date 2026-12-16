@@ -48,7 +48,22 @@ def test_everything_runs_outside_a_pull_request(tmp_path: Path) -> None:
         "shard_list": json.dumps(list(range(1, SHARDS + 1))),
         "cover": "",
         "guest_linux": "true",
+        "timing_count": "0",  # a tree without a test marked `timing`
+        "timing_parts": "[]",
     }
+
+
+def test_the_timing_parts_name_the_files_of_their_tests(tmp_path: Path) -> None:
+    """`timing_parts` is the matrix of the job `timing`: per part its number and its test files (only those with a test
+    marked `timing`), `timing_count` how many parts there are."""
+    (tmp_path / "tests/platform/hub").mkdir(parents=True)
+    (tmp_path / "tests/platform/hub/test_fast.py").write_text("@pytest.mark.timing\ndef test_a(): ...\n")
+    (tmp_path / "tests/platform/test_plain.py").write_text("def test_b(): ...\n")
+    found = PLAN.outputs({**FULL, "shards": 1}, True, tmp_path)
+    assert (found["timing_count"], json.loads(found["timing_parts"])) == (
+        "1",
+        [{"part": 1, "targets": "tests/platform/hub/test_fast.py"}],
+    )
 
 
 def test_a_pull_request_gets_its_selection(tmp_path: Path) -> None:
@@ -66,6 +81,8 @@ def test_a_pull_request_gets_its_selection(tmp_path: Path) -> None:
         "shard_list": "[1, 2]",
         "cover": "*/src/agent_guest/attach.py",  # a deleted module has nothing to gate
         "guest_linux": "false",
+        "timing_count": "0",
+        "timing_parts": "[]",
     }
     nothing = {**plan, "cover": []}
     assert PLAN.outputs(nothing, False, tmp_path)["cover"] == "none"
@@ -95,11 +112,14 @@ def test_the_command_reads_the_change_against_the_target_branch(
     assert PLAN.main(["platform"], env, root) == 0
     assert capsys.readouterr().out == (
         "targets=tests/platform/test_top.py\nshards=1\nshard_list=[1]\ncover=none\nguest_linux=false\n"
+        "timing_count=0\ntiming_parts=[]\n"
     )
     # every event but a pull request (a manual run, ADR-854) runs every suite in full, with the whole gate
     push = {"EVENT": "push", "BASE_REF": ""}
     assert PLAN.main(["platform"], push, root) == 0
-    assert capsys.readouterr().out == "targets=tests/platform\nshards=1\nshard_list=[1]\ncover=\nguest_linux=true\n"
+    assert capsys.readouterr().out == (
+        "targets=tests/platform\nshards=1\nshard_list=[1]\ncover=\nguest_linux=true\ntiming_count=0\ntiming_parts=[]\n"
+    )
     # the whole suite in as many shards as its measured seconds need (scripts/affected_tests.py, SHARD_SECONDS),
     # computed on every run: test files a shard cannot hold any more raise the count without a change of the scripts
     more = int(PLAN.affected_tests.SHARD_SECONDS // PLAN.affected_tests.SHARD_PLUGIN.DEFAULT_SECONDS) + 1

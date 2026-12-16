@@ -179,10 +179,10 @@ async def app_installation_lists(
     return lists
 
 
-READ_PULL_STATUS, READ_PULLS, READ_CONTENTS = "github.read_pull_status", "github.read_pulls", "github.read_contents"
+READ_PULLS, READ_CONTENTS = "github.read_pulls", "github.read_contents"
 READ_REFS = "github.read_refs"
-"""The types of the background readers (`app.WANTED`), each exactly what its path reads: the pull status with its
-migration check (contents and pull requests), the outcomes and the moved-target check (`GET /pulls/{n}`: pull requests),
+"""The types of the background readers (`app.WANTED`), each exactly what its path reads: the outcomes and the
+moved-target check (`GET /pulls/{n}`: pull requests),
 the keeper's watch of a pull request from a fork and the central conflict watch of every linked pull request
 (`github.watch`, ADR-608) (`GET /pulls/{n}` and a git ref: pull requests and contents), and an upstream's tip (a git
 ref: contents). No operation of these types exists, only clients opened for them (`on_repo`; `github.` opens the GitHub
