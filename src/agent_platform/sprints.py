@@ -326,7 +326,7 @@ def _points(text: str | None) -> int | None | str:
         return "absent"
     if text.strip().lower() == NONE:
         return None
-    if not text.isdigit() or not 0 <= int(text) <= POINTS_MAX:
+    if not (text.isascii() and text.isdigit()) or not 0 <= int(text) <= POINTS_MAX:
         raise invalid("points_out_of_range", maximum=POINTS_MAX)
     return int(text)
 
@@ -347,7 +347,8 @@ def task_plan(
         body["points"] = value
     if not body:
         raise invalid("plan_nothing")
-    row = _object(_call(account, "PUT", f"/v1/tasks/{segment(uuid_argument(task))}/fields", body).get("task"))
+    ref = segment(uuid_argument(task))  # a key was turned into its ID before the command ran (`taskkeys.accept`)
+    row = _object(_call(account, "PUT", f"/v1/tasks/{ref}/fields", body).get("task"))
     keys = taskkeys.Keys(account)
     (card,) = boards.cards(keys, str(row.get("org_id")), [row])
     return {**card, "sprint_id": row.get("sprint_id"), "points": row.get("points")}
