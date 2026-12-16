@@ -4088,6 +4088,7 @@
   "contracts/api/me-host-answer.request.json": {
    "/properties/attempt/maximum": "retry"
   },
+  "contracts/api/me-host-poll.request.json": {},
   "contracts/api/me-host-poll.response.json": {
    "/properties/request/anyOf/0/properties/attempt/maximum": "retry"
   },

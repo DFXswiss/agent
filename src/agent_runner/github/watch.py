@@ -1505,7 +1505,7 @@ async def _auto_merge(env: SessionEnv, link: Link) -> dict[str, Any]:
         return await automerge.item(env, _target(link), link.auto_merge)
     except Exception as exc:  # this link's auto-merge only
         _line(env, f"auto_merge_failed session_id={link.session_id} error={type(exc).__name__}")
-        return {"attempt": None}
+        return automerge.report(None)
     finally:
         quota.CALLER.reset(caller)
 
@@ -1669,7 +1669,7 @@ async def _unopened(env: SessionEnv, item: dict[str, Any]) -> dict[str, Any] | N
         merged = await automerge.unopened_item(env, target, item.get("auto_merge"))
     except Exception as exc:  # this link's auto-merge only: nothing is reported of it
         _line(env, f"auto_merge_failed session_id={session} error={type(exc).__name__}")
-        merged = {"attempt": None}
+        merged = automerge.report(None)
     if merged is not None:
         found["auto_merge"] = merged
     return found

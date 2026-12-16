@@ -519,7 +519,9 @@ async def build(read: Any, repo: str, number: int, *, protected: Sequence[str], 
     light_missing, red = found.pop("light_missing"), found.pop("red_checks")
     facts.update(found)
     if not await rules["gate"].gate_passes(read, repo, number, head):
-        facts["checks"] = "failure"  # agent CI's merge gate holds the merge as `github.merge` would
+        # the hub does not know which repositories the CI controller gates and asks without `gated`, so the gate passes
+        # here; the device's attempt finds a head the gate holds under the merge lock: `outdated`, not counted
+        facts["checks"] = "failure"
     if not await rules["gate"].light_passes(read, repo, number, head):
         facts["checks"] = "failure"  # the light-check rule holds the merge as `github.merge` would
     guarded = await rules["guard"].guarded(read, repo, number, pull, head)

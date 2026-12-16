@@ -250,7 +250,7 @@ def test_a_candidate_reports_no_facts_and_the_merge_the_hub_orders_is_carried_ou
         assert await watch.run_once(deliverer) == 1
         report = hub.reports[-1]
         assert report["state"] == "clean"  # the watch's own state as before
-        assert report["auto_merge"] == {"attempt": None}  # no facts: the device reads none
+        assert report["auto_merge"] == {"facts": None, "attempt": None}  # no facts: the device reads none
         assert (state.reads, state.opened) == ([], [])
         ordered = attempt_of()
         hub.orders[tag] = ordered
@@ -300,7 +300,7 @@ def test_an_order_on_a_stale_head_is_outdated_without_a_merge(
         assert state.merges == []
         assert state.opened == [(READ_CONTENTS, IDENTITY)]  # only the attempt's reads
         report = merged_part(hub)
-        assert report == {"attempt": {"id": ordered["id"], "outcome": "outdated", "code": None}}
+        assert report == {"facts": None, "attempt": {"id": ordered["id"], "outcome": "outdated", "code": None}}
         assert tag == hub.reports[-1]["tag"]
 
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
@@ -322,14 +322,14 @@ def test_an_order_that_misses_a_field_merges_nothing(
         broken = {key: value for key, value in order().items() if key != "checks"}
         tag = await candidate(r, hub, sid, broken)
         await watch.run_once(deliverer)
-        assert merged_part(hub) == {"attempt": None}
+        assert merged_part(hub) == {"facts": None, "attempt": None}
         assert hub.reports[-1]["state"] == "clean"
         hub.orders[tag] = attempt_of()
         await watch.run_once(deliverer)
         assert (state.reads, state.merges, await attempts(r)) == ([], [], [])
         hub.items[0]["auto_merge"] = None  # present but no object: no order either
         await watch.run_once(deliverer)
-        assert merged_part(hub) == {"attempt": None}
+        assert merged_part(hub) == {"facts": None, "attempt": None}
 
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
 
@@ -352,7 +352,7 @@ def test_a_link_whose_outcome_alone_is_pending_reports_it_and_merges_nothing(
         sid, deliverer = await checked_out(r)
         tag = await candidate(r, hub, sid, order(identity_id=identity))
         await watch.run_once(deliverer)
-        assert merged_part(hub) == {"attempt": None}
+        assert merged_part(hub) == {"facts": None, "attempt": None}
         if identity is None:  # no merge account: an attempt of an answer is not carried out either
             hub.orders[tag] = attempt_of()
             await watch.run_once(deliverer)
@@ -368,9 +368,9 @@ def test_a_link_whose_outcome_alone_is_pending_reports_it_and_merges_nothing(
         hub.items[0]["auto_merge"] = order(identity_id=identity)
         state.unread = True
         await watch.run_once(deliverer)
-        assert merged_part(hub) == {"attempt": {"id": ordered["id"], "outcome": "merged", "code": None}}
+        assert merged_part(hub) == {"facts": None, "attempt": {"id": ordered["id"], "outcome": "merged", "code": None}}
         await watch.run_once(deliverer)  # the hub took it with the last answer
-        assert merged_part(hub) == {"attempt": None}
+        assert merged_part(hub) == {"facts": None, "attempt": None}
         assert len(state.merges) == 1
         assert await attempts(r) == [(ordered["id"], "merged", None, True)]
 
@@ -394,9 +394,9 @@ def test_a_pending_attempt_the_device_never_began_is_reported_outdated_and_never
         ident = str(uuid7())
         tag = await candidate(r, hub, sid, order(identity_id=None, pending_attempt={"id": ident}))
         await watch.run_once(deliverer)
-        assert merged_part(hub) == {"attempt": {"id": ident, "outcome": "outdated", "code": None}}
+        assert merged_part(hub) == {"facts": None, "attempt": {"id": ident, "outcome": "outdated", "code": None}}
         await watch.run_once(deliverer)  # the hub took it with the last answer
-        assert merged_part(hub) == {"attempt": None}
+        assert merged_part(hub) == {"facts": None, "attempt": None}
         assert await attempts(r) == [(ident, "outdated", None, True)]
         full = attempt_of(id=ident)
         hub.items[0]["auto_merge"] = order(attempt=full)
@@ -437,7 +437,7 @@ def test_a_failure_of_auto_merge_ends_only_its_part_of_the_link(
         monkeypatch.setattr(automerge, "carry_out", broken)
         hub.orders[tag] = attempt_of()
         assert await watch.run_once(deliverer) == 1
-        assert merged_part(hub) == {"attempt": None}
+        assert merged_part(hub) == {"facts": None, "attempt": None}
         assert hub.reports[-1]["state"] == "clean"
         assert [line for line in lines if "auto_merge_failed" in line] == [
             f"runner.github watch auto_merge_failed session_id={sid} error=RuntimeError"
@@ -609,12 +609,12 @@ def test_a_link_the_device_cannot_open_reports_the_outcome_of_its_attempt_and_me
         assert (report["tag"], report["state"]) == (tag, "checking")
         assert (state.merges, state.opened, state.reads) == ([], [], [])
         if named in ("candidate", "none"):
-            assert report.get("auto_merge") == ({"attempt": None} if named == "candidate" else None)
+            assert report.get("auto_merge") == ({"facts": None, "attempt": None} if named == "candidate" else None)
             assert await attempts(r) == []
             return
         outcome = {"pending": "outdated", "ordered": "outdated", "stored": "merged", "unsettled": None}[named]
         expected = None if outcome is None else {"id": ident, "outcome": outcome, "code": None}
-        assert report["auto_merge"] == {"attempt": expected}
+        assert report["auto_merge"] == {"facts": None, "attempt": expected}
         # the answer took a reported outcome; a row without one stays, and the hub awaits it (asked, kept)
         assert await attempts(r, task=True) == [(ident, outcome, None, outcome is not None, task)]
         assert hub.asked == ([[ident]] if outcome is None else [])
@@ -654,7 +654,7 @@ def test_a_failure_of_an_unopened_links_auto_merge_reports_nothing_of_it(
         monkeypatch.setattr(env, "log", log)
         monkeypatch.setattr(automerge, "unopened_item", broken)
         await watch.run_once(deliverer)
-        assert hub.reports[-1]["auto_merge"] == {"attempt": None}
+        assert hub.reports[-1]["auto_merge"] == {"facts": None, "attempt": None}
         assert [line for line in lines if "auto_merge_failed" in line] == [
             f"runner.github watch auto_merge_failed session_id={other} error=RuntimeError"
         ]

@@ -8,10 +8,10 @@ account the hub names (`identity_id`, an organization's company record, ADR-681)
 
 **Order** (`order_of`): the item's `auto_merge` as the contract gives it - `identity_id`, `protected_paths`,
 `release_bases`, `checks` and `attempt` (null or `{id, head_key, facts_key, merge_method, head_sha}` and, for a
-classed link, `change_class`; an attempt without a method of `ORDERED_METHODS` or without the head in the clear is out
-of form), and the flags `by_class` and `finished` (true or absent). An order that
-misses a field or holds one out of form is no order (ADR-820 section 4, `decision_missing`), never filled with a
-default of the device's own, and its attempt is not carried out. An
+classed link, `change_class`; an attempt without a method of `ORDERED_METHODS` is out of form, one without the head in
+the clear - of a hub before ADR-1316 P5 - is taken as a pending attempt, `unheaded_of`), and the flags `by_class` and
+`finished` (true or absent). An order that misses a field or holds one out of form is no order (ADR-820 section 4,
+`decision_missing`), never filled with a default of the device's own, and its attempt is not carried out. An
 `identity_id` null, which the hub sends only for a link whose attempt's outcome it has not taken while the workgroup
 holds the link (switch off, no valid merge account),
 names no account: the device carries nothing out (with an `attempt` such an order is out of form).
@@ -33,10 +33,11 @@ for them any more (no auto-merge any more, another device, the link removed). Th
 
 **Facts**: none. The hub builds the facts of a candidate itself (ADR-1316 P5, `agent_hub.automerge.hubfacts`, with its
 reader's read-only App and its copies of the rules this module once applied, `agent_hub.automerge.rules`); a report
-item carries only the outcome of an attempt (`item`). Decision A of the owner (2026-12-15): `criteria` - the
-workgroup's protected branches, merge criteria and separate duties, sealed for the hub - is enforced where it always was
-enforced as well, by `github.merge`'s own checks under the merge lock (`merge_checks`), and decision D4 by the attempt's
-own read under the lock (`duties_hold`).
+item carries the outcome of an attempt and `facts` null for a hub before it (`item`, `report`). Decision A of the
+owner (2026-12-15): `criteria` - the workgroup's protected branches, merge criteria and separate duties, sealed for the
+hub - is enforced where it always was enforced as well, by `github.merge`'s own checks under the merge lock
+(`merge_checks`), and decision D4 by the attempt's own read under the lock (`duties_hold`). A head agent CI's merge
+gate holds there (`gate_held`) is `outdated`, not counted: the hub cannot know which repositories the gate covers.
 
 **Classes**: the answer that orders the attempt of a link merged by its class (`by_class`) names the class the hub
 decided on (`Attempt.change_class`; since ADR-1276 the hub merges only a head in a class); after such an attempt
@@ -308,6 +309,16 @@ def attempt_of(value: object) -> Attempt | None:
     return Attempt(ident, head, facts, str(method), sha, change) if KEY_RE.fullmatch(facts) else None
 
 
+def unheaded_of(value: object) -> str | None:
+    """The ID of an attempt in its form but without the head in the clear - an order of a hub before ADR-1316 P5, which
+    keyed the head with the device's own key -, else None. It is never carried out: the device records it `outdated`
+    and reports it (`order_of`, `unbegun`), so a link the previous hub left `merging` is released under the new hub."""
+    if not isinstance(value, Mapping) or value.get("head_sha") is not None:
+        return None
+    found = attempt_of({**value, "head_sha": "0" * 40})
+    return None if found is None else found.id
+
+
 def pending_of(value: object) -> str | None:
     """The ID of a `pending_attempt` `{id}` in its form, else None."""
     if not isinstance(value, Mapping) or set(value) != {"id"}:
@@ -334,12 +345,15 @@ def order_of(value: object) -> Order | None:
     if attempt is ... or paths is None or bases is None or checks is None or flags_out_of_form:
         return None
     ordered = attempt_of(attempt)
-    if attempt is not None and (ordered is None or identity is None):
+    # an attempt of a hub before ADR-1316 P5 (no head in the clear) is taken as a pending one: recorded `outdated` and
+    # reported, never carried out (`unheaded_of`)
+    unheaded = None if attempt is None or ordered is not None else unheaded_of(attempt)
+    if attempt is not None and ((ordered is None and unheaded is None) or identity is None):
         return None
-    pending = None
+    pending = unheaded
     if "pending_attempt" in value:
         pending = pending_of(value["pending_attempt"])
-        if pending is None or ordered is not None:
+        if pending is None or ordered is not None or unheaded is not None:
             return None
     return Order(identity, paths, frozenset(bases), checks, ordered, pending, "by_class" in value, "finished" in value)
 
@@ -661,6 +675,18 @@ async def merge_call(
     return (MERGED, None) if data.get("merged") is True else (REFUSED, "upstream_error")
 
 
+GATE_HELD = (merge.GATE_NO_APP, merge.GATE_UNDEFINED)
+"""The refusals of agent CI's merge gate that name no state of the checks (`merge._decide`)."""
+GATE_STATE = merge.GATE.split("{state}", 1)[0]
+"""The start of the gate's refusal that names the state of the checks (`merge.GATE`)."""
+
+
+def gate_held(message: str) -> bool:
+    """The refusal of `merge._decide` is agent CI's merge gate (`merge.GATE`, `GATE_NO_APP`, `GATE_UNDEFINED`), not
+    the workgroup's criteria or separate duties, which refuse with their own texts (`criteria.refusal`)."""
+    return message in GATE_HELD or message.startswith(GATE_STATE)
+
+
 async def merge_checks(
     env: SessionEnv, client: GitHubClient, settings: WorkgroupSettings, *, target: Target, head: str, base_ref: str
 ) -> tuple[str, str | None] | None:
@@ -679,6 +705,11 @@ async def merge_checks(
             gate=merge.gate_of(env.context, target.repo),
         )
     except Refusal as refusal:
+        if gate_held(str(refusal)):
+            # agent CI's merge gate holds the head (its checks missing, pending or red, or no app or definition yet):
+            # the head waits for its CI - `outdated`, never counted against the head (Review 2 of #1325 at 0a7357a1:
+            # the hub cannot know which repositories the CI controller gates)
+            return OUTDATED, None
         code = CHECK_REFUSALS.get(refusal.code)
         return (OUTDATED, None) if code is None else (REFUSED, code)
     if found != base_ref:
@@ -939,7 +970,7 @@ async def item(env: SessionEnv, target: Target, raw: object) -> dict[str, Any]:
     """The `auto_merge` of the link's report item: an ordered attempt carried out first, then the outcome the hub has
     not taken yet (module docstring); for a pending attempt nothing is carried out, an attempt without a row is recorded
     `outdated` (`unbegun`), and the outcome is reported. The device reads no facts (ADR-1316 P5: the hub builds them
-    itself), so the item carries the attempt only."""
+    itself), so the item carries the attempt and `facts` null (`report`)."""
     order = order_of(raw)
     unsettled = None
     if order is not None:
@@ -947,7 +978,14 @@ async def item(env: SessionEnv, target: Target, raw: object) -> dict[str, Any]:
             await unbegun(env, target, order.pending)
         elif order.attempt is not None and await carry_out(env, target, order, order.attempt) == UNSETTLED:
             unsettled = order.attempt.id  # settled on a later round only (`outcome_of`)
-    return {"attempt": await outcome_of(env, target, order, unsettled=unsettled)}
+    return report(await outcome_of(env, target, order, unsettled=unsettled))
+
+
+def report(attempt: dict[str, Any] | None) -> dict[str, Any]:
+    """The `auto_merge` of a report item: the attempt's outcome and `facts` null. A hub before ADR-1316 P5 requires the
+    field `facts` (null: none read), so the device sends it until the contract drops it; the hub of this change takes
+    it in its form and ignores it."""
+    return {"facts": None, "attempt": attempt}
 
 
 # -- the orders of the answer: the light checks and the notice to the task ---------------------------------------------
@@ -1211,4 +1249,4 @@ async def unopened_item(env: SessionEnv, target: Target, raw: object) -> dict[st
     named = order.pending if order.attempt is None else order.attempt.id
     if named is not None:
         await unbegun(env, target, named)
-    return {"attempt": await outcome_of(env, target, None)}
+    return report(await outcome_of(env, target, None))

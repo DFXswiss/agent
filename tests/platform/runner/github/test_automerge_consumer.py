@@ -207,7 +207,7 @@ def test_the_auto_merge_reads_are_their_own_background_consumer(monkeypatch: pyt
 
     async def body() -> None:
         assert await watch._auto_merge(env, link) == {"attempt": None}
-        assert await watch._auto_merge(env, replace_link(link, "fails")) == {"attempt": None}
+        assert await watch._auto_merge(env, replace_link(link, "fails")) == {"facts": None, "attempt": None}
 
     asyncio.run(body())
     assert seen == [(automerge.KIND, SESSION)] * 2

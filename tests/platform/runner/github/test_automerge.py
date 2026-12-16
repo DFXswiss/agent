@@ -391,6 +391,28 @@ def test_an_order_names_a_pending_attempt_and_may_name_no_merge_account() -> Non
     )
 
 
+UNHEADED = {"id": ATTEMPT_ID, "head_key": key_of(1), "facts_key": key_of(2), "merge_method": "merge"}
+"""An attempt a hub before ADR-1316 P5 ordered: in its form, without the head in the clear."""
+
+
+@pytest.mark.parametrize("attempt", [UNHEADED, {**UNHEADED, "head_sha": None}])
+def test_an_attempt_of_the_previous_hub_is_read_as_a_pending_one(attempt: dict[str, Any]) -> None:
+    """Review 2 of #1325 at 0a7357a1: an attempt without the head in the clear (a link the previous hub left `merging`)
+    is never carried out, but taken as a pending attempt, so it is recorded `outdated` and reported (`unheaded_of`)."""
+    found = automerge.order_of(order_json(attempt=attempt))
+    assert found == automerge.Order(IDENTITY, ORDER.protected_paths, ORDER.release_bases, (), None, ATTEMPT_ID)
+    # still out of form: another field out of form, a head that is no SHA, no merge account, or a pending attempt too
+    for wrong in (
+        {**UNHEADED, "merge_method": "rebase"},
+        {**UNHEADED, "head_sha": "x"},
+    ):
+        assert automerge.unheaded_of(wrong) is None
+        assert automerge.order_of(order_json(attempt=wrong)) is None
+    assert automerge.unheaded_of("x") is None
+    assert automerge.order_of(order_json(identity_id=None, attempt=UNHEADED)) is None
+    assert automerge.order_of(order_json(attempt=UNHEADED, pending_attempt={"id": ATTEMPT_ID})) is None
+
+
 def test_no_mapping_is_no_order() -> None:
     assert automerge.order_of(None) is None
     assert automerge.order_of([order_json()]) is None
@@ -1061,7 +1083,7 @@ def test_the_round_of_a_lost_answer_reports_no_outcome_of_it(
     order = automerge.order_of(raw)
     assert order is not None
     assert order.attempt is not None
-    assert asyncio.run(automerge.item(SENTINEL, TARGET, raw)) == {"attempt": None}
+    assert asyncio.run(automerge.item(SENTINEL, TARGET, raw)) == {"facts": None, "attempt": None}
     assert asked == [unsettled]
 
 
@@ -1453,8 +1475,12 @@ def test_githubs_merge_checks_refuse_before_the_merge_call(
     with_env(store_dsn, body)
 
 
-def test_agent_cis_merge_gate_refuses_before_the_merge_call(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A gated repository whose CI controller named no app yet: `github.merge` refuses (`merge.GATE_NO_APP`)."""
+def test_agent_cis_merge_gate_holds_the_attempt_outdated_before_the_merge_call(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A gated repository whose CI controller named no app yet: `github.merge`'s gate holds the head
+    (`merge.GATE_NO_APP`). Review 2 of #1325 at 0a7357a1: the hub cannot know which repositories the controller gates,
+    so the head waits for its CI - `outdated`, never counted against the head - instead of `refused`."""
     merger = Merger()
     merger.client.routes.update(commit_routes(HEAD, [run("lint")], []))
     merger.install(monkeypatch)
@@ -1467,12 +1493,28 @@ def test_agent_cis_merge_gate_refuses_before_the_merge_call(store_dsn: str, monk
     monkeypatch.setattr(merge, "gate_of", gate_of)
 
     async def body(env: Any) -> None:
-        assert await carried(env) == automerge.REFUSED
-        assert (await rows(env))[0][2:4] == ("refused", "rights_denied")
+        assert await carried(env) == automerge.OUTDATED
+        assert (await rows(env))[0][2:4] == ("outdated", None)
         assert merger.puts() == []
         assert asked == [REPO]
 
     with_env(store_dsn, body)
+
+
+@pytest.mark.parametrize(
+    ("message", "held"),
+    [
+        (merge.GATE_NO_APP, True),
+        (merge.GATE_UNDEFINED, True),
+        (merge.GATE.format(state="pending"), True),
+        (merge.GATE.format(state="missing agent/test"), True),
+        # the workgroup's criteria and separate duties refuse with their own texts: refused and counted
+        ("Separate duties: the merging session wrote a commit of the pull request.", False),
+        ("", False),
+    ],
+)
+def test_only_the_merge_gates_refusals_hold_the_attempt(message: str, *, held: bool) -> None:
+    assert automerge.gate_held(message) is held
 
 
 def test_an_attempt_whose_reader_cannot_be_opened_is_refused_not_connected(
@@ -1673,15 +1715,15 @@ def test_the_report_item_carries_out_the_ordered_attempt_and_reads_no_facts(
 
     async def body(env: Any) -> None:
         found = await automerge.item(env, TARGET, raw)
-        assert found == {"attempt": {"id": ATTEMPT_ID, "outcome": "merged", "code": None}}
+        assert found == {"facts": None, "attempt": {"id": ATTEMPT_ID, "outcome": "merged", "code": None}}
         assert merger.puts() == [{"sha": HEAD, "merge_method": "merge"}]
         assert merger.opened == [READING, MERGING]  # the attempt's reads and its merge call, nothing else
         again = await automerge.item(env, TARGET, raw)
         assert again["attempt"] == found["attempt"]  # not taken by the hub yet: reported again, not merged again
         assert len(merger.puts()) == 1
         broken = await automerge.item(env, TARGET, {**raw, "checks": "e2e"})
-        assert broken == {"attempt": found["attempt"]}  # no order: nothing carried out
-        assert await automerge.item(env, TARGET, order_json()) == {"attempt": found["attempt"]}
+        assert broken == {"facts": None, "attempt": found["attempt"]}  # no order: nothing carried out
+        assert await automerge.item(env, TARGET, order_json()) == {"facts": None, "attempt": found["attempt"]}
         # reporting the outcome read no facts: only the outcome's own read of the pull request when it is unsettled
         assert merger.opened == [READING, MERGING]
 
@@ -1701,13 +1743,13 @@ def test_a_pending_outcome_without_an_order_is_reported_and_nothing_merges(
     raw = order_json(identity_id=identity)
 
     async def body(env: Any) -> None:
-        assert await automerge.item(env, TARGET, raw) == {"attempt": None}
+        assert await automerge.item(env, TARGET, raw) == {"facts": None, "attempt": None}
         assert await rows(env) == []
         # the device merged right after the report that ordered it; the answer of its next report was lost
         assert await automerge.begin(env, TARGET, ATTEMPT)
         await automerge.finish(env, ATTEMPT_ID, automerge.MERGED, None)
         found = await automerge.item(env, TARGET, raw)
-        assert found == {"attempt": {"id": ATTEMPT_ID, "outcome": "merged", "code": None}}
+        assert found == {"facts": None, "attempt": {"id": ATTEMPT_ID, "outcome": "merged", "code": None}}
         assert merger.puts() == []
         assert merger.opened == []  # nothing read: the device reads no facts (ADR-1316 P5)
 
@@ -1734,7 +1776,7 @@ def test_a_pending_attempt_the_device_never_began_is_reported_outdated_and_never
 
     async def body(env: Any) -> None:
         found = await automerge.item(env, TARGET, raw)
-        assert found == {"attempt": {"id": ATTEMPT_ID, "outcome": "outdated", "code": None}}
+        assert found == {"facts": None, "attempt": {"id": ATTEMPT_ID, "outcome": "outdated", "code": None}}
         assert await automerge.item(env, TARGET, raw) == found  # written once, reported until the hub took it
         assert [row[:5] for row in await rows(env)] == [(ATTEMPT_ID, TASK, "outdated", None, True)]
         assert (reads, merger.puts(), merger.opened) == ([], [], [])
@@ -1744,6 +1786,24 @@ def test_a_pending_attempt_the_device_never_began_is_reported_outdated_and_never
         await automerge.acknowledge(env, [ATTEMPT_ID])
         assert (await automerge.item(env, TARGET, raw))["attempt"] is None
         assert merger.puts() == []
+
+    with_env(store_dsn, body)
+
+
+def test_an_attempt_of_the_previous_hub_is_reported_outdated_and_never_carried_out(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1325 at 0a7357a1: a link the previous hub left `merging` with an attempt without the head in the
+    clear is released under the new hub - the device records it `outdated` and reports it, nothing read, nothing
+    merged; the hub takes `outdated` without counting it and decides the link again on its own facts."""
+    merger, reads = recorded(monkeypatch)
+    raw = order_json(attempt=UNHEADED)
+
+    async def body(env: Any) -> None:
+        found = await automerge.item(env, TARGET, raw)
+        assert found == {"facts": None, "attempt": {"id": ATTEMPT_ID, "outcome": "outdated", "code": None}}
+        assert [row[:5] for row in await rows(env)] == [(ATTEMPT_ID, TASK, "outdated", None, True)]
+        assert (reads, merger.puts(), merger.opened) == ([], [], [])
 
     with_env(store_dsn, body)
 
@@ -1760,7 +1820,7 @@ def test_a_pending_attempt_the_device_carried_out_reports_its_stored_outcome(
         assert await automerge.begin(env, TARGET, ATTEMPT)
         await automerge.finish(env, ATTEMPT_ID, outcome, code)
         found = await automerge.item(env, TARGET, raw)
-        assert found == {"attempt": {"id": ATTEMPT_ID, "outcome": outcome, "code": code}}
+        assert found == {"facts": None, "attempt": {"id": ATTEMPT_ID, "outcome": outcome, "code": code}}
         assert [row[2:4] for row in await rows(env)] == [(outcome, code)]
         assert (reads, merger.puts()) == ([], [])
 

@@ -7872,7 +7872,7 @@
     },
     "auto_merge_report": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: the auto_merge of an item of POST /v1/device/pr-watch, only for an item whose assignment carried one: the outcome of an attempt (null when none is reported). Since ADR-1316 P5 the hub builds the facts itself: a device sends none; the facts and the read_error an older runner still sends are taken in their form and ignored",
+      "description": "contracts/changes/ADR-695.md: the auto_merge of an item of POST /v1/device/pr-watch, only for an item whose assignment carried one: the outcome of an attempt (null when none is reported). Since ADR-1316 P5 the hub builds the facts itself: a device sends facts null (a hub before it requires the field); the facts and the read_error an older runner still sends are taken in their form and ignored",
       "properties": {
         "facts": {
           "anyOf": [
