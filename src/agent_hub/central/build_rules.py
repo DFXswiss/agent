@@ -10,8 +10,11 @@ platform root signs every version, so the hub cannot name what is built or where
   (`buildrule.rule_refusal`) or that conflicts with another rule in force (`buildrule.conflict`, one image and tag
   once, one image from one repository only, one branch of a repository once), or a label another rule in force
   holds (`label_taken`), or whose fixed task the hub does not know (`task_unknown`), is `refused` with its
-  `reason`. Rows are appended and never changed or deleted (E-66); the newest version of a rule counts, and a version
-  with `removed` (its `rule` null) ends it. One store at a time takes the hub's lock of the build rules (`LOCK`), so
+  `reason`. A label stays with its rule: a version that renames its ID's rule is `refused` (`label_changed`), and so
+  is a version, also a removal, of another ID than the one that held its label at an equal or higher version
+  (`label_taken`), so the order of a label's versions is the order of the root's signatures. Rows are appended and
+  never changed or deleted (E-66); the newest version of a rule counts, and a version with `removed` (its `rule`
+  null) ends it. One store at a time takes the hub's lock of the build rules (`LOCK`), so
   two operators' writes cannot both pass the check across the rules.
 - **Listing** (`listing`, `GET /v1/platform/build-rules`, root): the newest version of every rule, removed ones
   included, as the signed items, so the operator CLI renews a rule under its ID and checks across the rules before it
@@ -37,7 +40,11 @@ from agent_hub.errors import HubError
 
 Connection = psycopg.Connection[Any]
 STORED, KEPT, STALE, CONFLICT, REFUSED = "stored", "kept", "stale", "conflict", "refused"
-LABEL_TAKEN, TASK_UNKNOWN = "label_taken", "task_unknown"
+LABEL_TAKEN, LABEL_CHANGED, TASK_UNKNOWN = "label_taken", "label_changed", "task_unknown"
+LABELS = "SELECT DISTINCT label FROM hub.build_rule WHERE id = %s"
+"""The labels the versions of a rule's ID carry (one: a rule keeps its label, `LABEL_CHANGED` otherwise)."""
+HELD = "SELECT max(version) FROM hub.build_rule WHERE label = %s AND id <> %s"
+"""The highest version another ID held the label at (`LABEL_TAKEN` for a version not above it)."""
 TASK = "SELECT 1 FROM hub.task WHERE id = %s"
 """The rule's fixed task exists (`TASK_UNKNOWN` otherwise)."""
 LOCK = 538_0004
@@ -81,7 +88,12 @@ def _audit(connection: Connection, now: datetime, result: str, version: int) -> 
 
 
 def _refusal(connection: Connection, checked: Mapping[str, Any], newest: list[dict[str, Any]]) -> str | None:
-    """Why a rule in force cannot be stored (module docstring), None when it may."""
+    """Why a version cannot be stored (module docstring), None when it may."""
+    if any(row[0] != checked["label"] for row in connection.execute(LABELS, (checked["id"],)).fetchall()):
+        return LABEL_CHANGED
+    held = connection.execute(HELD, (checked["label"], checked["id"])).fetchone()
+    if held is not None and held[0] is not None and held[0] >= checked["version"]:
+        return LABEL_TAKEN
     if checked["removed"]:
         return None
     rule = checked["rule"]

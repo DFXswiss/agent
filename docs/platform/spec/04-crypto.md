@@ -1459,15 +1459,16 @@ A build rule of the image builds of branch heads, signed by the platform root an
   Anything else is `header_invalid`.
 - **Signature.**
   Ed25519 of the platform root over `P‖"build-rule-sig\0"‖canonical(fields)`, beside the fields as `sig`.
-  The hub stores only items whose signature verifies, so it can name neither what is built nor where it is pushed; the central executor verifies the signature of every rule it is ordered to build for.
+  The hub stores only items whose signature verifies, so it can name neither what is built nor where it is pushed; the central executor is to verify the signature of every rule it is ordered to build for (ADR-538 §4c point 1; the executor's steps are not built yet, part B).
 - **Content.**
-  The operator CLI refuses before it signs, the hub before it stores and the central executor before it builds, with the one check of the format (`buildrule.rule_refusal`):
+  The operator CLI refuses before it signs and the hub before it stores, with the one check of the format (`buildrule.rule_refusal`, copied to the runner for the central executor, which is to apply it before it builds; not built yet, part B):
   - a branch `main`, `master`, `HEAD` or a name that may resolve to another branch, in any case (`build_branch_production`);
   - the channel tag `latest` or one of the form of a commit SHA (`build_tag_reserved`);
   - cores that are no size of the package catalogue (`vm_size_invalid`);
   - any other field out of form, a `timeout_seconds` outside 60 to 21600 or a `max_bytes` outside 1 MiB to 64 GiB (`build_rule_invalid`).
 - **Across the rules.**
-  The operator CLI and the hub refuse a rule whose image and tag another rule in force names, whose image another rule in force builds from another repository, or whose branch of the same repository another rule in force names (`build_rule_conflict`, `buildrule.conflict`); the hub also refuses a label another rule in force holds (`label_taken`) and a fixed task it does not know (`task_unknown`).
+  The operator CLI and the hub refuse a rule whose image and tag another rule in force names, whose image another rule in force builds from another repository, or whose branch of the same repository another rule in force names (`build_rule_conflict`, `buildrule.conflict`).
+  The hub also refuses a label another rule in force holds or another ID held at an equal or higher version (`label_taken`), a version that renames its rule (`label_changed`) and a fixed task it does not know (`task_unknown`).
 - **Defaults.**
   The operator CLI writes `timeout_seconds` 3600 and `max_bytes` 8 GiB when the operator names none.
 - **Vectors.**

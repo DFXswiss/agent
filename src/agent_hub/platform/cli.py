@@ -636,9 +636,11 @@ def _secret_bytes(file: str, bound: int) -> bytes:
 
 def secret_value(file: str) -> str:
     """The secret of a file the operator names, or of standard input (`--file -`): one printable token (as
-    `OPENROUTER_KEY_FILE` and a token file hold it), never echoed."""
-    text = _secret_bytes(file, MAX_SECRET_BYTES).decode("ascii", errors="replace").strip()
-    if not text or len(text) > MAX_SECRET_BYTES or any(not "!" <= char <= "~" for char in text):
+    `OPENROUTER_KEY_FILE` and a token file hold it), never echoed. A file or input longer than `MAX_SECRET_BYTES` is
+    refused whole, also when blank space at its end made the rest fit: the read stops at the bound."""
+    data = _secret_bytes(file, MAX_SECRET_BYTES)
+    text = data.decode("ascii", errors="replace").strip()
+    if len(data) > MAX_SECRET_BYTES or not text or any(not "!" <= char <= "~" for char in text):
         raise Refused("secret_invalid")
     return text
 
@@ -776,7 +778,8 @@ def put_build_rule(operator: Operator, args: argparse.Namespace, out: TextIO) ->
         raise Refused("name_invalid")
     rule = rule_of(args)
     known = list(operator.request("GET", "/v1/platform/build-rules")["rules"])
-    own = next((item for item in known if item["label"] == args.label), None)
+    # the ID that held the label at its highest version: a removal ends the rule in force, a new version renews it
+    own = max((item for item in known if item["label"] == args.label), key=lambda item: item["version"], default=None)
     if rule is not None:
         others = [item["rule"] for item in known if item["label"] != args.label and item["rule"] is not None]
         refusal = buildrule.rule_refusal(rule, vm_size.ALL_SIZES) or buildrule.conflict(rule, others)

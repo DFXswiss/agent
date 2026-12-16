@@ -32,6 +32,7 @@
         "vm_size_invalid",
         "build_rule_conflict",
         "label_taken",
+        "label_changed",
         "task_unknown"
       ]
     }

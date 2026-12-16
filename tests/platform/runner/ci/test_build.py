@@ -63,7 +63,7 @@ RULES = [
 def test_an_older_configuration_with_build_rules_is_ignored_and_says_so(
     changes: dict[str, Any], registries: object
 ) -> None:
-    """ADR-538 section 4c point 7: the keys are ignored without being read, so a device keeps running on its file,
+    """ADR-538 section 4c point 8: the keys are ignored without being read, so a device keeps running on its file,
     and the configuration says so (the controller logs `ci.build_rules_ignored` at its start)."""
     data = config_data()
     data["repositories"][0].update(changes)

@@ -2577,9 +2577,9 @@ statuses keep their contexts - `agent/ci` (the aggregate) and/or `agent/<name>` 
   - Content: One test repository: checks of agent pull requests of any pool device (§18.6), side by side with its existing workflows, the controller installed on one pool device (§18.7); then its merge gate on
   - Exit: configuration entry removed, gate off
 - Stage: R4
-  - Content: Release pull request opened by the controller through the app under the repository's fixed task, per release rule (§18.2, built 2026-12-06); the container images of DEV and STG built from every new head of a build rule's branch in a fresh CI VM and published under the commit SHA and the channel tag (§18.8, ADR-865, built 2026-12-09);
+  - Content: Release pull request opened by the controller through the app under the repository's fixed task, per release rule (§18.2, built 2026-12-06); the container images of DEV and STG of every new head of a build rule's branch are no part of the controller any more: the build rules are root-signed records at the hub and the builds are ADR-538 section 4c (§18.8);
     build and signing of the production release in a run VM (open, R5)
-  - Exit: release rule or build rule removed from the configuration (nothing is opened or built any more)
+  - Exit: release rule removed from the configuration (nothing is opened any more)
 - Stage: R5
   - Content: Signed pull deployment on the target servers (D-1 (c)); `main` as the only deploy source
   - Exit: old deploy path kept until R5 holds
@@ -2736,20 +2736,19 @@ for Review 1; without a rule it is still not checked.
   `agent-ci uninstall` first, then `agent-ci install`.
 - **Directories** below `--base` (default `/var/agent-ci`): the base and `log/` (controller, 0750), `spool/`
   (controller, 0750; the archives 0640, group-readable by the runner), `run/` (the socket directory: runner, group of
-  the controller, 0750; not `/var/run`, which macOS empties at boot), `images/` (the image archives of builds, §18.8:
-  runner, group of the controller, 0770), `registry/` (the registry tokens, §18.8: controller, 0700) and the textfile
+  the controller, 0750; not `/var/run`, which macOS empties at boot), `images/` (where an earlier version's builds
+  left image archives, which the controller sweeps, §18.8: runner, group of the controller, 0770) and the textfile
   directory (`--textfile-dir`, default `<base>/metrics`, 0755).
+  Install creates no `registry/` any more; `agent-ci uninstall --purge` still removes the registry tokens an earlier
+  version wrote there (§18.8).
 - **Configuration** (`--config`, controller, 0600): repositories (`--repository
-  repo=,org=,wg=,task=,session=[,statuses=checks|both|aggregate][,release=<head>><base>]...
-  [,build=<branch>><image>:<tag>]...[,build_cpus=<cores>]`, the fixed task of each, D-12; no size for the checks,
-  which name their own `cpus` in `.agent/ci.json` (the former `size=` is refused `vm_size_invalid`; a `size` of an
-  older configuration is ignored with a logged warning); `build_cpus=` the cores of a build's VM, a size of the
-  catalogue (§7.2), required with `build=`; `statuses=` the commit statuses of its heads,
-  §18.1 step 6; `release=` repeatable, the release rules of §18.2, e.g. `release=develop>main`, `repository_invalid` for
-  a branch name or pair that does not fit; `build=` repeatable, the build rules of §18.8, e.g.
-  `build=develop>example-org/example-api:beta`, `build_branch_production` for a rule on `main` or `master`),
-  `task_url`, `poll_seconds`, `socket`, `spool`, `images`, `app.key_file` (`<base>/app.pem`) and, once a repository has
-  build rules, the registry entry of Docker Hub (§18.8; an existing one stays).
+  repo=,org=,wg=,task=,session=[,statuses=checks|both|aggregate][,reports=<mode>][,release=<head>><base>]...`, the
+  fixed task of each, D-12; no size for the checks, which name their own `cpus` in `.agent/ci.json` (the former
+  `size=` is refused `vm_size_invalid`; a `size` of an older configuration is ignored with a logged warning);
+  `statuses=` the commit statuses of its heads, §18.1 step 6; `release=` repeatable, the release rules of §18.2, e.g.
+  `release=develop>main`, `repository_invalid` for a branch name or pair that does not fit; the former `build=` and
+  `build_cpus=` are refused `build_rule_central`, §18.8), `task_url`, `poll_seconds`, `socket`, `spool`, `images` and
+  `app.key_file` (`<base>/app.pem`).
   An existing `client_id`, `app_id`,
   `slug`, `key_file` and every repository's `installation_id` stay; `--repository` describes the whole entry of its
   repository, so a later install with `--repository` and without `release=` drops the rule, one without `statuses=`
@@ -2877,19 +2876,19 @@ GitHub Actions stays off (D-2 (e)); the DEV and STG hosts of a product repositor
    That App has Contents read and Metadata read only and is installed only on the build rules' repositories; it is never the App "agent CI".
    The build rules name no secret: the hub schedules the builds (rule E-88), so they are records in clear at the hub, each version signed by the platform root (04-crypto.md §4.15i), written with `agent-hub platform build-rule` and stored in `hub.build_rule`; the runbook [central-executor.md](../runbooks/central-executor.md) names the steps.
    A build rule names `task` (the repository's fixed task, which the build VM belongs to and is billed to), `repo`, `branch`, `app` (the slug of a `github_app` record), `registry` (the host of a `registry_token` record), `image`, `tag`, `cpus`, `timeout_seconds` (default 3600) and `max_bytes` (default 8 GiB).
-   The operator's command refuses before it signs, the hub before it stores and the central executor before it builds, with one check (`agent_hub.central.buildrule.rule_refusal`):
+   The operator's command refuses before it signs and the hub before it stores, with one check (`agent_hub.central.buildrule.rule_refusal`; the central executor is to apply its copy before it builds, not built yet, part B):
    - a rule on `main`, `master`, `HEAD` or a name that may resolve to another branch (first segment `refs`, `heads`, `tags` or `remotes`, or a symbolic ref; any case) with `build_branch_production`;
    - a channel tag `latest` or of the form of a commit SHA with `build_tag_reserved`;
    - cores that are no size of the package catalogue with `vm_size_invalid`.
    The operator's command and the hub also refuse a rule whose image and tag, whose image from another repository, or whose branch of the same repository another rule in force names (`build_rule_conflict`).
    The central executor holds the opened secrets in memory only (`agent_runner.relay.secrets.CentralSecrets`: `registry_token`, `github_app`).
-2. **The CI controller on the pool device builds nothing** (ADR-538 section 4c point 7): `agent-ci install` refuses `build=` and `build_cpus=` of `--repository`, and `agent-ci registry set` is refused, both with `build_rule_central`.
+2. **The CI controller on the pool device builds nothing** (ADR-538 section 4c point 8): `agent-ci install` refuses `build=` and `build_cpus=` of `--repository`, and `agent-ci registry set` is refused, both with `build_rule_central`.
    A configuration that still names build rules or registries (`builds`, `build_cpus`, `build_size`, `build_max_bytes`, `build_timeout_seconds` of an entry, `registries`) is read without them and starts with the warning `ci.build_rules_ignored`, so a device keeps running.
    The controller sweeps the image archives an earlier version left in `<base>/images/`; `agent-ci uninstall --purge` removes a registry token an earlier version wrote below `<base>/registry/`.
 3. **The build command and the checks of an archive** stay the platform's.
    The fixed command of `agent_runner.ci.build` is `docker buildx build --platform linux/arm64 --file Dockerfile --build-arg GIT_COMMIT=<sha> --provenance=false --output type=oci,dest=/var/agent-image/image.tar .` with the BuildKit image pinned in `images/versions.json`, and no credential.
    The checks and the push are those of `agent_runner.ci.publish` (`check_archive`, `Publisher.state`, `Publisher.retag`, `Publisher.publish`).
-   The loop of the build rules at the hub, the credential steps of the central executor on the hub's orders, the build VM and the archives over the archive channel are ADR-538 section 4c points 2 to 5.
+   The loop of the build rules at the hub, the credential steps of the central executor on the hub's orders, the build VM and the archives over the archive channel are ADR-538 section 4c points 2 to 5, not built yet (part B).
 
 Tests:
 - `tests/platform/hub/central/test_build_secrets.py`: the two secrets, the operator's command and the executor's refusals;

@@ -150,7 +150,7 @@ ALLOWED: dict[str, str] = {
     "credentials/cache.py::<module>": "the credential kinds of the record format (github, mailbox, ...) by name",
     "admission.py::Admission.estimate_s": "the waiting time of a VM request in the admission queue",
     "assignments/teardown.py::revoke": "the workgroups of the live VMs in a stable order for the teardown",
-    "ci/controller.py::Controller._advance": "the heads and build rules of the CI controller by rank, no access",
+    "ci/controller.py::Controller._advance": "the heads of the CI controller by rank, no access",
     "ci/controller.py::Controller._orders": "the manual CI commands of a repository in the order of their comments",
     "ci/controller.py::Controller._seed": "the manual CI commands marked handled in the order of their comments",
     "cfpages/files.py::_assets": "the files of a Cloudflare Pages upload in path order",

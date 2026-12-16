@@ -28,10 +28,10 @@ Install, in this order:
 2. **Directories** below `--base` (default `/var/agent-ci`): the base and `log/` (controller, 0750), `spool/`
    (controller, group-readable by the runner: 0750, its archives 0640), `run/` (the runner's socket directory: owned by
    the runner's account, group the controller's, 0750; not under `/var/run`, which macOS empties at boot), `images/`
-   (the image archives of builds, ADR-865: owned by the runner's account, group the controller's, 0770, so the runner
-   writes an archive and the controller reads and deletes it), `registry/` (the registry tokens of `agent-ci registry
-   set`: controller, 0700) and the textfile directory of the metrics (`--textfile-dir`, default `<base>/metrics`,
-   controller, 0755).
+   (where the builds of an earlier version left image archives, which the controller sweeps: owned by the runner's
+   account, group the controller's, 0770) and the textfile directory of the metrics (`--textfile-dir`, default
+   `<base>/metrics`, controller, 0755). Install creates no `registry/` any more (the build rules and the registry
+   token are central records, ADR-538 section 4c).
 3. **Configuration** (`--config`, controller, 0600; `repos.py`): the repositories (`--repository
    repo=<owner/name>,org=<uuid>,wg=<uuid>,task=<uuid>,session=<uuid>[,statuses=<mode>][,reports=<mode>]
    [,release=<head>><base>]...`, repeatable; the fixed task of each repository, D-12; `statuses=` the commit statuses
@@ -95,15 +95,16 @@ Install, in this order:
 Every refusal and failure of `install` and `uninstall` ends the command with exit status 1 (2 for an option the parser
 or `--repository` refuses); only a run that is done, or a dry run, ends with 0.
 
-Uninstall (`--purge` also removes the app key, the setup state of `agent-ci setup` and the registry tokens of `agent-ci
-registry set` the configuration names below `<base>/registry/`) unloads the service, removes the plist if install
-wrote it, restores the keys of `area.json` it changed (`AREA_KEYS`, or removes the file it created), removes the
-configuration it created, the program environments it built, the membership it added, the account and group it
-created, the record, and the directories it created (the record directory last) when they are empty (a directory that
-still holds files, or a link in its place, is kept and named - `registry/` with a token in it without `--purge`).
+Uninstall (`--purge` also removes the app key, the setup state of `agent-ci setup` and the registry tokens an earlier
+version's `agent-ci registry set` wrote below `<base>/registry/` and the configuration names) unloads the service,
+removes the plist if install wrote it, restores the keys of `area.json` it changed (`AREA_KEYS`, or removes the file it
+created), removes the configuration it created, the program environments it built, the membership it added, the account
+and group it created, the record, and the directories it created (the record directory last) when they are empty (a
+directory that still holds files, or a link in its place, is kept and named - an earlier version's `registry/` with a
+token in it without `--purge`).
 
 `agent-ci --config <file> registry set` is refused with `build_rule_central` (`controller.main`): the registry token is
-a central record of the central executor (ADR-538 section 4c point 7, rule E-78). `uninstall --purge` still removes a
+a central record of the central executor (ADR-538 section 4c point 8, rule E-78). `uninstall --purge` still removes a
 registry token an earlier version wrote below `<base>/registry/` (the strip check of the runbook).
 
 The system calls go through `Host` (`MacHost` on the device); the tests use a double of it.
@@ -172,7 +173,7 @@ BUILD_OPTIONS = ("build", "build_cpus")
 """The former build options of `--repository` (`_no_build_option`)."""
 BUILD_RULE_CENTRAL = "build_rule_central"
 BUILD_RULE_HINT = (
-    "build rules are central records of the central executor (ADR-538 section 4c): "
+    "build rules are root-signed records at the hub and the registry token a central record (ADR-538 section 4c): "
     "docs/platform/runbooks/central-executor.md, section 'Image builds (P4, Q3)'"
 )
 _UNLOADED = ("no such process", "could not find service", "not loaded", "not found")
@@ -513,7 +514,7 @@ def _no_size_option(found: Mapping[str, str]) -> None:
 
 def _no_build_option(pairs: Sequence[tuple[str, str, str]]) -> None:
     """`build=` and `build_cpus=` of `repository_option` are refused `build_rule_central`: the build rules are central
-    records of the central executor (ADR-538 section 4c point 7, rule E-78)."""
+    records of the central executor (ADR-538 section 4c point 8, rule E-78)."""
     if any(sep and key.strip() in BUILD_OPTIONS for key, sep, _value in pairs):
         raise InstallFailed(BUILD_RULE_CENTRAL, BUILD_RULE_HINT)
 
@@ -1183,7 +1184,6 @@ def plan_install(host: Host, options: Options) -> Plan:
         ("spool, group-readable by the runner", options.base / "spool", 0o750, controller),
         ("runner's socket directory", options.base / "run", 0o750, (runner_uid, gid)),
         ("image archives, the runner's, group of the controller", options.base / IMAGES, 0o770, (runner_uid, gid)),
-        ("registry tokens, controller only", options.base / REGISTRY_DIR, 0o700, controller),
         ("metrics", textfile_dir, 0o755, controller),
         ("runner's CI area", runner_home / "ci", 0o750, runner),
     ):

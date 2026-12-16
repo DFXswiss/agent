@@ -1,4 +1,5 @@
-"""The CI controller checks the image archive of a build and publishes it (ADR-865 section 4, spec 16 section 18.8).
+"""The checks of the image archive of a build and its publication (ADR-865 section 4, ADR-538 section 4c point 5, spec
+16 section 18.8).
 
 **Checks before any push** (`check_archive`): the archive is read as a stream (`tarfile` mode `r|`) and never unpacked
 to disk. It is a tar whose entries are only the regular files `oci-layout`, `index.json` and `blobs/sha256/<64 hex>`
@@ -13,9 +14,9 @@ the blobs it needs into memory (at most `MANIFEST_MAX` bytes each).
 
 **Push** (`Publisher`, OCI distribution v2): every request first goes without a credential or with the bearer token
 the publisher holds for the image; a `401` with `WWW-Authenticate: Bearer realm=...,service=...` is answered at the
-realm with the registry token of the configuration (`credential_file`, HTTP basic), asking only for
-`repository:<image>:pull,push`. The realm must be `https://<token_host>/...` of the configuration, else nothing is
-sent (`realm_refused`). The bearer token is kept in memory only, for at most `TOKEN_KEEP_S` seconds, and goes only to
+realm with the registry token the publisher is given (`credential`, HTTP basic), asking only for
+`repository:<image>:pull,push`. The realm must be `https://<token_host>/...` of the publisher, else nothing is sent
+(`realm_refused`). The bearer token is kept in memory only, for at most `TOKEN_KEEP_S` seconds, and goes only to
 `https://<host>/v2/...` of the configuration: every URL is built from the configured host, except the upload's
 `Location` (checked below), and no redirect is followed (`follow_redirects=False`). Then:
 
@@ -31,17 +32,11 @@ sent (`realm_refused`). The bearer token is kept in memory only, for at most `TO
 - `retag`: the manifest of the commit tag is read (`GET`, its digest checked) and written under the channel tag.
 
 Every failure is `PublishError(call, reason)` with closed codes: `call` one of `CALLS`, `reason` one of `REASONS`. The
-controller counts it by `call` and ends the build `error`; the channel tag is written last, so it stays where it was.
-
-`Publisher.check_token` is the check of `agent-ci registry set`: the registry's challenge (`GET /v2/`), its realm on
-the token host, a token for every image of the build rules with `pull` and `push` (when the token is a JWT that names
-its `access`, every image is named there with both).
+caller counts it by `call` and ends the build `error`; the channel tag is written last, so it stays where it was.
 """
 
 from __future__ import annotations
 
-import base64
-import binascii
 import hashlib
 import json
 import re
@@ -73,7 +68,7 @@ TOKEN_KEEP_S = 300.0
 """A bearer token is used for at most this long (and never beyond the registry's `expires_in` minus a margin)."""
 TOKEN_MARGIN_S = 10.0
 TIMEOUT_S = 60.0
-CALLS = frozenset({"credential", "token", "state", "blob", "upload", "manifest", "confirm", "channel"})
+CALLS = frozenset({"token", "state", "blob", "upload", "manifest", "confirm", "channel"})
 REASONS = frozenset(
     {"unreadable", "realm_refused", "unauthorized", "denied", "not_found", "server", "unreachable", "invalid", "digest"}
 )
@@ -282,20 +277,6 @@ def blob_content(path: Path, wanted: set[str]) -> Iterator[tuple[str, Iterator[b
 # -- the registry ------------------------------------------------------------------------------------------------------
 
 
-def read_credential(path: Path) -> tuple[str, str]:
-    """`(username, token)` of a credential file `{"username": ..., "token": ...}`; `PublishError("credential", ...)`
-    for a file that is missing, unreadable or does not fit."""
-    try:
-        data = json.loads(path.read_bytes())
-    except (OSError, ValueError):
-        raise PublishError("credential", "unreadable") from None
-    username = data.get("username") if isinstance(data, dict) else None
-    token = data.get("token") if isinstance(data, dict) else None
-    if not isinstance(username, str) or not username or not isinstance(token, str) or not token:
-        raise PublishError("credential", "invalid")
-    return username, token
-
-
 def _challenge(header: str | None) -> dict[str, str]:
     """The parameters of a `WWW-Authenticate: Bearer ...` header; empty for anything else."""
     if header is None or not header.lower().startswith("bearer "):
@@ -315,30 +296,6 @@ def _status_reason(status: int) -> str:
 
 def _scope(image: str) -> str:
     return f"repository:{image}:pull,push"
-
-
-def _jwt_access(token: str) -> list[Any] | None:
-    """The `access` claim of a token that is a JWT, None for any other token (Docker Hub's tokens are JWTs)."""
-    parts = token.split(".")
-    if len(parts) != 3:
-        return None
-    try:
-        claims = json.loads(base64.urlsafe_b64decode(parts[1] + "=" * (-len(parts[1]) % 4)))
-    except (ValueError, binascii.Error):
-        return None
-    access = claims.get("access") if isinstance(claims, dict) else None
-    return access if isinstance(access, list) else None
-
-
-def _granted(access: list[Any], image: str) -> bool:
-    return any(
-        isinstance(item, dict)
-        and item.get("type") == "repository"
-        and item.get("name") == image
-        and isinstance(item.get("actions"), list)
-        and {"pull", "push"} <= set(item["actions"])
-        for item in access
-    )
 
 
 @dataclass
@@ -525,18 +482,3 @@ class Publisher:
                     body=checked.manifest,
                     digest=checked.digest,
                 )
-
-    def check_token(self, images: Sequence[str]) -> None:
-        """The check of `agent-ci registry set` (module docstring); `PublishError` when the token does not do."""
-        with self._client() as client:
-            try:
-                answer = client.get(f"https://{self.host}/v2/")
-            except httpx.HTTPError:
-                raise PublishError("token", "unreachable") from None
-            if answer.status_code != 401:
-                raise PublishError("token", "invalid")  # a registry that asks for no token cannot check one
-            challenge = _challenge(answer.headers.get("www-authenticate"))
-            token, _keep = self._token(client, "token", challenge, [_scope(image) for image in images])
-        access = _jwt_access(token)
-        if access is not None and not all(_granted(access, image) for image in images):
-            raise PublishError("token", "denied")

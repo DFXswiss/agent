@@ -103,7 +103,7 @@ RULE_DOCUMENT: dict[str, Any] = json.loads(RULE_VECTOR.read_text(encoding="utf-8
 
 
 def test_the_rule_file_is_the_runner_section() -> None:
-    """ADR-538 section 4c point 1: the root-signed build rules (04-crypto.md section 4.15h)."""
+    """ADR-538 section 4c point 1: the root-signed build rules (04-crypto.md section 4.15i)."""
     assert RULE_VECTOR.read_text(encoding="utf-8") == render(vectors.SECTIONS[2])
 
 
@@ -120,3 +120,57 @@ def test_the_executor_verifies_the_rules_and_refuses_the_same_ones() -> None:
         assert buildrule.rule_refusal(case["rule"], vm_size.ALL_SIZES) == case["code"]
     for case in RULE_DOCUMENT["conflicts"]:
         assert buildrule.conflict(case["rule"], case["others"]) == case["code"]
+
+
+def test_the_copy_of_the_rule_format_refuses_what_it_does_not_know() -> None:
+    """The executor's copy of the rule format (`agent_runner.crypto.centralsecrets.buildrule`) refuses a rule of another
+    form and every item whose fields are out of form, as the hub's reference does."""
+    from agent_runner import vm_size  # noqa: PLC0415
+    from agent_runner.crypto.centralsecrets import buildrule  # noqa: PLC0415
+
+    root = Ed25519PrivateKey.generate()
+    item = RULE_DOCUMENT["items"][0]
+    fields = {name: item[name] for name in buildrule.FIELD_NAMES}
+    assert buildrule.rule_refusal("x", vm_size.ALL_SIZES) == buildrule.RULE_INVALID
+    for broken in (
+        {**fields, "extra": 1},
+        {**fields, "label": "bad label"},
+        {**fields, "id": "x"},
+        {**fields, "removed": True},  # a removal holds no rule
+        {**fields, "removed": False, "rule": "x"},
+    ):
+        with pytest.raises(CryptoError) as refused:
+            buildrule.sign(root, broken)
+        assert refused.value.code == "header_invalid"
+    for broken_item in ("x", {**item, "sig": 5}):
+        with pytest.raises(CryptoError) as refused:
+            buildrule.verify(b64u_decode(RULE_DOCUMENT["root_public"]), broken_item)
+        assert refused.value.code == "header_invalid"
+
+
+def test_the_copy_of_the_secret_format_refuses_a_body_and_a_registry_name() -> None:
+    """The executor's copy of the secret format refuses a body that is no object and a registry name that is no host;
+    the executor refuses such an item when it opens it."""
+    from agent_runner.relay.secrets import Refused, verify_open  # noqa: PLC0415
+
+    assert secretformat.body_refusal(secretformat.REGISTRY_TOKEN, "x") == secretformat.BODY_INVALID
+    root = Ed25519PrivateKey.generate()
+    kem = X25519PrivateKey.generate()
+    registry = {**GOOD, "kind": secretformat.REGISTRY_TOKEN, "name": "not_a_host"}
+    with pytest.raises(CryptoError) as refused:
+        secretformat.seal(root, registry, kem.public_key().public_bytes_raw(), {"secret": None})
+    assert refused.value.code == "header_invalid"
+    from agent_runner.crypto import hpke  # noqa: PLC0415
+    from agent_runner.crypto.encoding import b64u_encode  # noqa: PLC0415
+    from agent_runner.crypto.keys import ed25519_sign  # noqa: PLC0415
+
+    fields = {**GOOD, "device": ID, "kind": secretformat.REGISTRY_TOKEN, "name": "registry-1.docker.io"}
+    sealed = b64u_encode(hpke.seal(kem.public_key().public_bytes_raw(), secretformat.info(fields), b'"x"'))
+    item = {
+        **fields,
+        "sealed": sealed,
+        "sig": b64u_encode(ed25519_sign(root, secretformat.signature_text(fields, sealed))),
+    }
+    with pytest.raises(Refused) as opened:
+        verify_open(root.public_key().public_bytes_raw(), ID, kem, item)
+    assert opened.value.reason == secretformat.BODY_INVALID

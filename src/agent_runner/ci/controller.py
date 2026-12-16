@@ -101,9 +101,9 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    counted and logged like every failed call (`call=release_compare`, `call=release_open`).
 
 The image builds of branch heads (ADR-865) are no part of this controller any more: rule E-78 allows no build rule and
-no registry token on a device, and the build rules, the registry token and the registry calls are central records and
-calls of the central executor (ADR-538 section 4c). A configuration that still names build rules or registries starts
-with the warning `ci.build_rules_ignored` and builds nothing (`repos.py`).
+no registry token on a device; the build rules are root-signed records at the hub, which runs their loop, and the
+registry token and the registry calls are the central executor's (ADR-538 section 4c). A configuration that still
+names build rules or registries starts with the warning `ci.build_rules_ignored` and builds nothing (`repos.py`).
 
 Every `TICK_S` seconds (`advance`), the controller first names its app to the runner (`announce`, op `app`: the slug
 read once with `GET /app`), so the merge gate counts only the statuses of `<slug>[bot]`; then, for every check:
@@ -1131,7 +1131,7 @@ class Controller:
 
     async def _audit_row(self, task_id: str, target: str, place: str, result: str, detail: Mapping[str, Any]) -> bool:
         """One audit row `ci.job` through the runner; `place` names it in the controller's own log line (a pull
-        request's number or a build rule's index)."""
+        request's number)."""
         stage = detail["stage"]
         try:
             await self.link.call("audit", task_id=task_id, target_id=target, result=result, detail=dict(detail))
@@ -2946,7 +2946,7 @@ def main(  # noqa: PLR0911 - one return per command
     `agent-ci --config <file> setup [manifest|convert|finish]`: create and install the GitHub App (`setup`, or the
     operator's steps `operator_setup`); `install` / `uninstall`: the controller on this pool device (`install.py`);
     `registry set` is refused (`install.BUILD_RULE_CENTRAL`): the registry token is a central record of the central
-    executor (ADR-538 section 4c point 7, rule E-78). A configuration that still names build rules or registries
+    executor (ADR-538 section 4c point 8, rule E-78). A configuration that still names build rules or registries
     starts with the warning `ci.build_rules_ignored` and builds nothing (`repos.CiConfig.builds_ignored`).
     `python -m agent_runner.ci.controller` is the same program without the console script `agent-ci`."""
     from agent_runner.ci.budgets import Budgets  # noqa: PLC0415 - the service only

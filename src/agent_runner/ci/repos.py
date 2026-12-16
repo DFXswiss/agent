@@ -52,7 +52,7 @@ only (it names the key file of the GitHub App, never the key itself).
   start and end, so GitHub shows the duration, and a details link to the head's page; needs the app's Checks write),
   `both` both of them - the transition, while a branch rule or the merge gate still reads the statuses.
 
-- The build rules of ADR-865 are central records of the central executor (ADR-538 section 4c, rule E-78): the keys of
+- The build rules of ADR-865 are root-signed records at the hub (ADR-538 section 4c, rules E-78 and E-88): the keys of
   an older configuration that named them - `builds`, `build_cpus`, `build_size`, `build_max_bytes` and
   `build_timeout_seconds` of an entry, `registries` at the top (`BUILD_KEYS`, `REGISTRY_KEY`) - are ignored without
   being read, and the configuration says so (`CiConfig.builds_ignored`): the controller starts with the warning

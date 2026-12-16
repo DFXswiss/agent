@@ -242,6 +242,14 @@ def test_the_operator_command_refuses_what_does_not_fit(
     _stdin(monkeypatch, b"two words")
     with pytest.raises(cli.Refused):
         cli.secret_value("-")
+    # longer than the bound: refused whole, also when blank space at its end would make the rest fit
+    for data in (b"x" * (cli.MAX_SECRET_BYTES + 1), b"x" * cli.MAX_SECRET_BYTES + b"\n"):
+        _stdin(monkeypatch, data)
+        with pytest.raises(cli.Refused) as refused:
+            cli.secret_value("-")
+        assert refused.value.code == "secret_invalid"
+    _stdin(monkeypatch, b"x" * (cli.MAX_SECRET_BYTES - 1) + b"\n")
+    assert cli.secret_value("-") == "x" * (cli.MAX_SECRET_BYTES - 1)  # at the bound, its line end included
     with pytest.raises(cli.Refused) as refused:
         cli.key_value(str(tmp_path / "missing"))
     assert refused.value.code == "secret_unreadable"

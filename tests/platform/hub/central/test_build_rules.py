@@ -197,6 +197,9 @@ def test_the_hub_stores_rules_and_refuses_what_does_not_fit(desk: Desk) -> None:
     ):
         answer = _store(desk, signed(rule, id=OTHER_ID, label=label))
         assert (answer["result"], answer.get("reason")) == ("refused", reason)
+    # above every version the label was held at, but the rule that holds it is still in force
+    answer = _store(desk, signed(other, id=OTHER_ID, label="api-beta", version=2))
+    assert (answer["result"], answer.get("reason")) == ("refused", build_rules.LABEL_TAKEN)
     assert _store(desk, signed(other, id=OTHER_ID, label="api-stg"))["result"] == "stored"
     # a newer version of the first rule; an older one is stale; the removal frees its image, tag and label
     assert _store(desk, signed({**RULE, "cpus": 8}, version=2))["result"] == "stored"
@@ -205,7 +208,17 @@ def test_the_hub_stores_rules_and_refuses_what_does_not_fit(desk: Desk) -> None:
     assert _store(desk, signed(version=2))["result"] == "conflict"
     assert _store(desk, signed(None, id=OTHER_ID, label="api-stg", version=1))["result"] == "conflict"
     third = "01a27e33-0000-7000-8000-0000000000d3"
-    assert _store(desk, signed({**RULE, "branch": "release"}, id=third, label="api-beta"))["result"] == "stored"
+    release = {**RULE, "branch": "release"}
+    # a label stays with its rule: a new ID takes a label only above every version another ID held it at
+    for item, reason in (
+        (signed(release, id=third, label="api-beta"), build_rules.LABEL_TAKEN),  # removed at version 3
+        (signed(release, id=third, label="api-beta", version=3), build_rules.LABEL_TAKEN),
+        (signed(None, id=third, label="api-stg"), build_rules.LABEL_TAKEN),  # a removal under another ID
+        (signed(other, id=OTHER_ID, label="api-renamed", version=2), build_rules.LABEL_CHANGED),
+    ):
+        answer = _store(desk, item)
+        assert (answer["result"], answer.get("reason")) == ("refused", reason)
+    assert _store(desk, signed(release, id=third, label="api-beta", version=4))["result"] == "stored"
     with pytest.raises(HubError) as refused:
         _store(desk, {**signed(), "label": "forged"})  # the root did not sign it
     assert refused.value.code == "params_invalid"
@@ -214,7 +227,7 @@ def test_the_hub_stores_rules_and_refuses_what_does_not_fit(desk: Desk) -> None:
         rows = connection.execute("SELECT count(*) FROM hub.build_rule").fetchone()
     assert [(item["label"], item["version"], item["removed"]) for item in listing] == [
         ("api-beta", 3, True),
-        ("api-beta", 1, False),
+        ("api-beta", 4, False),
         ("api-stg", 1, False),
     ]
     assert all(buildrule.verify(root_public(), item) == item for item in listing)  # anyone checks the root's signature
@@ -290,6 +303,12 @@ def test_the_operator_signs_a_rule_and_removes_it(desk: Desk) -> None:
     assert (operator.posted[2]["item"]["removed"], operator.posted[2]["item"]["rule"]) == (True, None)
     assert operator.posted[2]["item"]["version"] == 2  # renewed under the rule's ID
     assert operator.posted[2]["item"]["id"] == operator.posted[0]["item"]["id"]
+    # a label an earlier ID held and a newer ID holds now: the command renews and ends the newer one, the rule in force
+    newer = "01a27e33-0000-7000-8000-0000000000d4"
+    assert _store(desk, signed({**RULE, "branch": "release"}, id=newer, version=3))["result"] == "stored"
+    cli.put_build_rule(operator, rule_args(remove=True, **dict.fromkeys(RULE)), out)  # type: ignore[arg-type]
+    assert (operator.posted[3]["item"]["id"], operator.posted[3]["item"]["version"]) == (newer, 4)
+    assert out.getvalue().splitlines()[-1] == "build-rule api-beta version 4: stored"
 
 
 @pytest.mark.parametrize(

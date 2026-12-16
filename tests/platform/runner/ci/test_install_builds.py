@@ -1,5 +1,5 @@
 """`agent-ci install` and `agent-ci registry set` after the image builds moved to the central executor (ADR-538
-section 4c point 7, rule E-78): the options `build=` and `build_cpus=` and the command `registry set` are refused with
+section 4c point 8, rule E-78): the options `build=` and `build_cpus=` and the command `registry set` are refused with
 `build_rule_central`, a configuration that still names build rules starts with the warning `ci.build_rules_ignored`,
 and `uninstall --purge` still removes a registry token an earlier version wrote (the strip check of the runbook)."""
 
@@ -15,7 +15,7 @@ from agent_runner.ci.controller import main
 from agent_runner.ci.install import BUILD_RULE_CENTRAL, BUILD_RULE_HINT, InstallFailed, repository_option
 
 from .kit import write_config
-from .test_install import AREA, BASE, CONFIG, REPOSITORY, FakeHost, _install, _uninstall
+from .test_install import AREA, BASE, CONFIG, RECORD_DIR, REPOSITORY, FakeHost, _install, _uninstall
 
 REGISTRY = "registry-1.docker.io"
 TOKEN_FILE = BASE / "registry" / f"{REGISTRY}.json"
@@ -79,9 +79,24 @@ def test_a_configuration_with_build_rules_starts_with_the_warning(
     assert "ci.build_rules_ignored" not in capsys.readouterr().out
 
 
+def _earlier_registry(host: FakeHost) -> None:
+    """What an earlier version's install created: the directory of the registry tokens, named in the record."""
+    host.dirs[BASE / "registry"] = (0o700, 601, 601)
+    record = host.json(RECORD_DIR / "install.json")
+    record["dirs"].append(str(BASE / "registry"))
+    host.files[RECORD_DIR / "install.json"] = (json.dumps(record).encode(), 0o600, 0, 0)
+
+
+def test_install_creates_no_registry_directory() -> None:
+    host = FakeHost()
+    assert _install(host)[0] == 0
+    assert BASE / "registry" not in host.dirs
+
+
 def test_uninstall_purge_still_removes_a_token_an_earlier_version_wrote() -> None:
     host = FakeHost()
     assert _install(host)[0] == 0
+    _earlier_registry(host)
     data = host.json(CONFIG)
     data["registries"] = {REGISTRY: {"credential_file": str(TOKEN_FILE), "token_host": "auth.docker.io"}}
     host.files[CONFIG] = (json.dumps(data).encode(), 0o600, 601, 601)
@@ -92,6 +107,7 @@ def test_uninstall_purge_still_removes_a_token_an_earlier_version_wrote() -> Non
     assert TOKEN_FILE in host.files
     host = FakeHost()
     assert _install(host)[0] == 0
+    _earlier_registry(host)
     host.files[CONFIG] = (json.dumps(data).encode(), 0o600, 601, 601)
     host.files[TOKEN_FILE] = (b"{}", 0o600, 601, 601)
     assert _uninstall(host, purge=True)[0] == 0

@@ -329,7 +329,7 @@ def test_install_creates_the_controller_and_switches_the_runner_area_on() -> Non
     assert host.dirs[BASE / "run"] == (0o750, 600, 601)
     assert host.dirs[BASE / "metrics"] == (0o755, 601, 601)
     assert host.dirs[BASE / "images"] == (0o770, 600, 601)  # the runner writes, the controller reads and deletes
-    assert host.dirs[BASE / "registry"] == (0o700, 601, 601)  # the registry tokens: the controller's account only
+    assert BASE / "registry" not in host.dirs  # no registry token on a device any more (ADR-538 section 4c)
     assert host.dirs[RUNNER_HOME / "ci"] == (0o750, 600, 20)
     data, mode, uid, gid = host.files[CONFIG]
     assert (mode, uid, gid) == (0o600, 601, 601)
@@ -708,7 +708,7 @@ def test_install_and_uninstall_on_a_fresh_tree_with_the_real_host(
     }
     assert stat.S_IMODE((runner_home / "ci" / "area.json").stat().st_mode) == 0o640
     assert stat.S_IMODE((base / "images").stat().st_mode) == 0o770
-    assert stat.S_IMODE((base / "registry").stat().st_mode) == 0o700
+    assert not (base / "registry").exists()
     assert (601, 601) in owners
     assert (0, 0) in owners
     assert install.install(options, lines.append, host) == 0  # a second run on the real tree

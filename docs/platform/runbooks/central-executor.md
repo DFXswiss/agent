@@ -235,7 +235,8 @@ Plan a second executor before the first one is the only way.
 
 ## 9. Image builds (P4, Q3)
 
-The image builds of branch heads for DEV and STG are scheduled by the hub and their credential steps run at the central executor ([ADR-538](../adr/538-a-runner-is-only-hardware.md) section 4c, spec 16 §18.8).
+The image builds of branch heads for DEV and STG are to be scheduled by the hub, with their credential steps at the central executor ([ADR-538](../adr/538-a-runner-is-only-hardware.md) section 4c, spec 16 §18.8).
+Built so far are the records of this section: the two central secrets and the build rules (ADR-538 section 4c point 1); the hub's loop, the executor's steps, the build VM and the archives (section 4c points 2 to 5) are not built yet (part B), so no image is built yet.
 The CI controller on a pool device builds nothing and refuses build rules and registry tokens (`build_rule_central`, [ci-controller.md, "Build rule"](ci-controller.md#build-rule-the-container-images-of-dev-and-stg)).
 The operator writes two kinds of central secret with `agent-hub platform secret`, each signed by the platform root and sealed to every valid central executor, and the build rules with `agent-hub platform build-rule`, each signed by the platform root and stored in clear at the hub; one command per record.
 A token or a key is read only from standard input (`--file -`) or from a file, never from an argument, so it is in no shell history or process list.
@@ -255,7 +256,7 @@ agent-hub platform secret --key-file <root key file> --hub <hub> --kind registry
 
 Paste the token, press Enter, then Ctrl-D.
 - Check: the command prints `secret registry_token registry-1.docker.io version <n>: <executor id>:stored` for every central executor; a refusal names its code (`secret_invalid`, `body_invalid`, `name_invalid`, `no_central_executor`).
-- Way back: the same command with `--remove` in place of `--file -` (a new version without the token), and the token revoked at the registry.
+- Way back: `agent-hub platform secret --key-file <root key file> --hub <hub> --kind registry --name registry-1.docker.io --remove` (only these options: a new version without the token), and the token revoked at the registry.
 
 **2. The GitHub App of the image builds.**
 The builds use a dedicated GitHub App of their own, never the App "agent CI" of the CI controller: its key can read the code of the build rules' repositories and nothing else.
@@ -276,13 +277,13 @@ agent-hub platform secret --key-file <root key file> --hub <hub> --kind github-a
 
 Paste the key in PEM form, then Ctrl-D, or name the downloaded file with `--file <path>` and delete the file afterwards.
 - Check: `secret github_app <app slug> version <n>: <executor id>:stored`.
-- Way back: the same command with `--remove` in place of `--file`, and the key deleted in the App's settings at GitHub.
+- Way back: `agent-hub platform secret --key-file <root key file> --hub <hub> --kind github-app --name <app slug> --remove` (only these options: a new version without the key), and the key deleted in the App's settings at GitHub.
 
 **4. The hub's read-only App on the rules' repositories.**
 The hub reads the head of every rule's branch with its own read-only GitHub App ([hub-operation.md §2.1](hub-operation.md#21-the-reader-of-the-core-repositories-pull-requests-adr-1137-rule-e-83), ADR-1137), never with the App of step 2.
 An owner of the GitHub organization adds every repository a build rule names to that App's installation (**Settings → GitHub Apps → the hub's App → Configure → Repository access**, **Only select repositories**); it needs no permission beyond the ones it has.
-- Check: the installation lists the repository; once a rule exists, the hub shows the head of the rule's branch, and a repository it cannot read is shown with GitHub's error and builds nothing.
-- Way back: remove the repository from the installation, unless the hub reads it for another reason (a core repository of `docs/a38.md` stays); the rule's builds then stop with GitHub's error until the rule is removed (step 5).
+- Check: the installation lists the repository; that the hub shows the head of a rule's branch, or GitHub's error for a repository it cannot read, is part of the hub's loop, which is not built yet (part B).
+- Way back: remove the repository from the installation, unless the hub reads it for another reason (a core repository of `docs/a38.md` stays); with the hub's loop of part B, the rule's builds then stop with GitHub's error until the rule is removed (step 5).
 
 **5. A build rule.**
 
@@ -298,7 +299,8 @@ agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <la
   - `vm_size_invalid`: `--cpus` is no size of `contracts/vm/packages.json`;
   - `build_rule_invalid`: a field out of form;
   - `build_rule_conflict`: another rule in force names the image and tag, the image from another repository, or the same branch of the same repository;
-  - `label_taken` (the hub only): another rule in force holds the label;
+  - `label_taken` (the hub only): another rule in force holds the label, or another rule's ID held it at an equal or higher version;
+  - `label_changed` (the hub only): the version renames its rule (a label stays with its rule);
   - `task_unknown` (the hub only): the hub knows no task `--task`, the repository's fixed task the build VM belongs to and is billed to.
 - Defaults: `--timeout-seconds` 3600, `--max-bytes` 8 GiB.
 - Check: the command prints `build-rule <label> version <n>: stored`; a refusal prints `refused (<code>)` and ends with exit status 1.

@@ -255,7 +255,8 @@ Set them up with the operator's steps of [central-executor.md, "Image builds (P4
 - A configuration an earlier install wrote with build rules or `registries` keeps running: the controller ignores them and logs `ci.build_rules_ignored` at its start.
 - A second install with `--repository` writes the entry anew without them.
 
-**Strip check** (ADR-865 §5; `doctor`'s `hardware_only` cannot see the file): with the strip of the device ([runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device) step 3) delete `/var/agent-ci/registry/*.json` and the `registries` entry, check that `sudo ls -A /var/agent-ci/registry` prints nothing, and re-issue the token at Docker Hub (delete the old one there).
+**Strip check** (ADR-865 §5; `doctor`'s `hardware_only` cannot see the file): with the strip of the device ([runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device) step 3) delete `/var/agent-ci/registry/*.json` and the `registries` entry, check that `sudo ls -A /var/agent-ci/registry` prints nothing, and revoke the token at Docker Hub (delete it there).
+The central executor uses a token of its own ([central-executor.md section 9](central-executor.md#9-image-builds-p4-q3)).
 `agent-ci uninstall --purge` removes the token files the configuration names; a plain `uninstall` keeps them and names `/var/agent-ci/registry` as kept.
 
 ## 3. Create the app (controller account)
