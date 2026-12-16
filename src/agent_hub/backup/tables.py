@@ -399,6 +399,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("logs_release", "wg_id = ANY(%(wgs)s)"),
     # the auto-merge switch of a workgroup and its merge account (ADR-695 section 10)
     TableRule("auto_merge_release", "wg_id = ANY(%(wgs)s)"),
+    # the merge orders of a person a workgroup keeps (ADR-1433)
+    TableRule("auto_merge_order", "wg_id = ANY(%(wgs)s)"),
     TableRule("log_query", WG_ROWS),
     # the laptop bridge (ADR-904 stage S4a): the switch of the org's users, the releases to its workgroups and the
     # requests of its workgroups' sessions (their sealed answers, which only the workgroup's key holders open)

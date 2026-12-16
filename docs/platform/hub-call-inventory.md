@@ -1033,6 +1033,9 @@ Auth is the route's auth class, kind the kind the hub's request timing gives its
 | POST | `/v1/workgroups/{wg}/mac-booking` | browser | plain | not measured |
 | POST | `/v1/workgroups/{wg}/mac-booking/end` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/mac-booking/holder` | browser | plain | not measured |
+| GET | `/v1/workgroups/{wg}/merge-orders` | browser | plain | not measured |
+| POST | `/v1/workgroups/{wg}/merge-orders` | browser | plain | not measured |
+| POST | `/v1/workgroups/{wg}/merge-orders/{order}/end` | browser | plain | not measured |
 | GET | `/v1/workgroups/{wg}/placement` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/placement` | browser | plain | not measured |
 | POST | `/v1/workgroups/{wg}/pr-involvement` | browser | plain | not measured |

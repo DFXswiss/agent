@@ -523,6 +523,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "auto_merge_release": (Kept(WG, ("wg_id",)),),
         "pr_link_auto_merge": (Kept(WG, ("wg_id", "epoch", "tag")),),
         "auto_merge_state": (Kept(WG, ("wg_id", "epoch", "tag")),),
+        # the merge orders of a person (ADR-1433, 20261216200512_auto_merge_orders): ended, never deleted
+        "auto_merge_order": (Kept(WG, ("id",)),),
         # auto-fix of conflicts (ADR-1088, 20261214082911_pr_auto_fix): the setting of a pull request, overwritten by
         # a person's next change, and the hub's orders, which end by their state (autofix/store.py)
         "pr_fix_setting": (Kept(ORG, ("pull_id",)),),

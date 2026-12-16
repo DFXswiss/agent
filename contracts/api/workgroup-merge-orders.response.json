@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-merge-orders.response.json",
+  "title": "GET /v1/workgroups/{wg}/merge-orders response",
+  "description": "Body of a successful response to GET /v1/workgroups/{wg}/merge-orders (03-api.md section 4.5, ADR-1433): every merge order of the workgroup, open and ended, newest first.",
+  "type": "object",
+  "properties": {
+    "orders": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/merge_order"
+      },
+      "maxItems": 10000
+    }
+  },
+  "required": [
+    "orders"
+  ],
+  "additionalProperties": false
+}

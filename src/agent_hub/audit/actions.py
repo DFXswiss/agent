@@ -112,6 +112,8 @@ AUDIT_ACTIONS = frozenset(
         "host.release",
         "read.me.host",
         "workgroup.auto_merge",
+        "workgroup.merge_order",  # ADR-1433
+        "workgroup.merge_order_end",  # ADR-1433
         "mac_booking.book",
         "mac_booking.assign",
         "mac_booking.end",
@@ -460,6 +462,7 @@ AUDIT_ACTIONS = frozenset(
         "read.workgroup.placement",
         "read.workgroup.logs",
         "read.workgroup.auto_merge",
+        "read.workgroup.merge_orders",  # ADR-1433
         "read.workgroup.mac_booking",
         "read.workgroup.pr_link",
         "read.workgroup.pr_involvement",

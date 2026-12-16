@@ -55,6 +55,12 @@ link a person did not set `off` is a candidate (owner decision of 2026-12-14, `a
 after the reasons without facts, so a head that can never merge shows why at once (`class_reason`). The classes
 `feature_off` and `bugfix` of ADR-1276 section 3 are not built yet: such a head is in no class and a person merges it.
 
+A **merge order** (ADR-1433, `agent_hub.automerge.orders`) is the exception: a person's central order to merge every
+pull request of a person in a repository into an allowed base. A link it covers (`Conditions.merge_order`) needs no
+class - in the owner's words of 2026-12-16, "der hub hat keine inteligenz, der kann nicht die art von einem pr
+erkennen" - and merges once every mechanical condition after `not_eligible` holds: both reviews clean at the head, the
+checks green, no conflict, no protected path, no release, no draft, not set off.
+
 `dispatch_wanted` is the hub's decision to have the light checks of ADR-902 started for a head that has none: the
 first missing condition is `guard`, `review2` or `checks` (`DISPATCH_AFTER`), Review 1 of the head is clean, no check
 failed but the verdicts on A38 (`red_checks` exactly `False`: the gate's `agent/approval` and the guard's status, which
@@ -212,6 +218,15 @@ class Conditions:
     github_approvals: int = 0
     checks: tuple[str, ...] = ()
     quiet_minutes: int = 0
+    merge_order: bool = False
+    """A person's merge order covers the link (ADR-1433, `agent_hub.automerge.orders`): the head needs no class - the
+    hub never judges the kind of a pull request - and every other condition holds as for any link. Never stored with
+    the link's conditions (`store.conditions_json`); the hub sets it from the orders when it reads the link."""
+
+
+def _unclassed(facts: Facts, conditions: Conditions) -> bool:
+    """`not_eligible` (module docstring): the head is in no class and no merge order covers the link."""
+    return conditions.merge_order is not True and not classed(facts)
 
 
 def _release(facts: Facts) -> bool:
@@ -239,7 +254,7 @@ def _quiet(facts: Facts, conditions: Conditions, now: datetime) -> bool:
 
 Missing = Callable[[Facts, Conditions, datetime], bool]
 CHECKS: tuple[tuple[str, Missing], ...] = (
-    ("not_eligible", lambda facts, _conditions, _now: not classed(facts)),
+    ("not_eligible", lambda facts, conditions, _now: _unclassed(facts, conditions)),
     ("closed", lambda facts, _conditions, _now: facts.open is not True),
     ("draft", lambda facts, _conditions, _now: facts.draft is not False),
     ("fork", lambda facts, _conditions, _now: facts.fork is not False),

@@ -28,6 +28,10 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   head is in no class. The order of a link left `inherit` names the class (`change_class`). `classed` records that
   the row was decided for a link whose setting is `inherit` while its task's mode is off. Since ADR-1316 P5 a link
   set `on` or of a task with the mode is decided by its class as well (ADR-1276 addendum of 2026-12-16).
+- **Merge orders** (ADR-1433, `agent_hub.automerge.orders`): a person's central order covers a link (`Link.merge_order`,
+  read with the link, `orders.COVERING`); such a link needs no class (`Conditions.merge_order`): the hub judges no kind
+  of change and decides it on every other condition as any candidate. The link shows the order (`view`, `merge_order`)
+  and every `pr.auto_merge` row of it names the order in place of the class (`_audit`).
 - **Finished** (owner decision of 2026-12-14): every assignment carries `finished` true, and the hub's own facts
   (`hubfacts.build`, ADR-1316 P5) carry the facts of the owner's rule besides those of ADR-695 section 10:
   `head_release`, `review1`, `guard_source`, `migration_files`, `wording`, `merge_methods`, `light_missing` and
@@ -140,7 +144,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AUDIT_LOCK, AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.automerge import hubfacts, reads
+from agent_hub.automerge import hubfacts, orders, reads
 from agent_hub.automerge.conditions import (
     Conditions,
     Facts,
@@ -351,6 +355,9 @@ class Link:
     identity_id: UUID | None
     account: bool
     state: State | None
+    merge_order: UUID | None = None
+    """The person's merge order that covers the link (`agent_hub.automerge.orders`, ADR-1433): its head needs no class
+    (`Conditions.merge_order`, which `_link` sets from it)."""
 
     @property
     def wanted(self) -> bool:
@@ -405,8 +412,9 @@ _LINKS = (
     " EXISTS (SELECT 1 FROM hub.credential c JOIN hub.github_enablement e ON e.identity_id = c.id AND e.wg_id = l.wg_id"
     " WHERE c.id = r.identity_id AND c.kind = 'github' AND c.owner_kind = 'org' AND c.owner_id = t.org_id),"
     " a.state, a.reason, a.head_key, a.facts_key, a.attempt, a.refusals, a.updated_at, a.restarted, a.classed,"
-    " a.dispatched, a.method, a.readied, a.told_key, a.ordered, a.head_sha, a.reason_detail, a.class_reason"
-    " FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
+    " a.dispatched, a.method, a.readied, a.told_key, a.ordered, a.head_sha, a.reason_detail, a.class_reason, "
+    + orders.COVERING.format(link="l", task="t")
+    + " FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " LEFT JOIN hub.pr_link_auto_merge s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
     " LEFT JOIN hub.auto_merge_release r ON r.wg_id = l.wg_id"
@@ -442,8 +450,9 @@ def conditions_json(conditions: Conditions) -> dict[str, Any]:
 def _link(row: tuple[Any, ...]) -> Link:
     (wg_id, epoch, tag, task_id, org_id, task_open, ended, setting, stored, mode_on, enabled, identity_id, account,
      state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted, classed, dispatched,
-     method, readied, told_key, ordered, head_sha, detail, why) = row  # fmt: skip
+     method, readied, told_key, ordered, head_sha, detail, why, merge_order) = row  # fmt: skip
     return Link(
+        merge_order=cast(UUID | None, merge_order),
         wg_id=cast(UUID, wg_id),
         epoch=cast(int, epoch),
         tag=cast(str, tag),
@@ -452,7 +461,7 @@ def _link(row: tuple[Any, ...]) -> Link:
         task_open=bool(task_open),
         ended=bool(ended),
         setting=INHERIT if setting is None else cast(str, setting),
-        conditions=conditions_of(stored),
+        conditions=replace(conditions_of(stored), merge_order=merge_order is not None),
         mode_on=bool(mode_on),
         enabled=bool(enabled),
         identity_id=cast(UUID | None, identity_id),
@@ -546,6 +555,8 @@ def view(link: Link) -> dict[str, Any]:
         "updated_at": None if state is None or state.updated_at is None else format_time(state.updated_at),
         # only while the head waits `not_eligible` (ADR-1276): a client before it reads every other row as before
         **({"class_reason": why or "unread"} if shown["reason"] == NOT_ELIGIBLE else {}),
+        # only where a person's merge order covers the link (ADR-1433), as `class_reason`
+        **({} if link.merge_order is None else {"merge_order": str(link.merge_order)}),
     }
 
 
@@ -935,7 +946,11 @@ def _audit(
         detail.update({f"read_{key}": found[key] for key in READ_AUDIT if key in found})
     if facts is not None:
         detail.update({flag: getattr(facts, flag) for flag in FACT_FLAGS})
-        if reason == NOT_ELIGIBLE:
+        if link.merge_order is not None:
+            # the person's merge order the link was decided under (ADR-1433): it stands for the class, which such a link
+            # does not need, so a row keeps within `audit.chain.MAX_DETAIL_KEYS`
+            detail["merge_order"] = str(link.merge_order)
+        elif reason == NOT_ELIGIBLE:
             # why the head is in no class (ADR-1276); it stands for `change_class` (then `none` or not reported), so a
             # row keeps within `audit.chain.MAX_DETAIL_KEYS`
             detail["class_reason"] = class_reason(facts, asked=link.by_class)

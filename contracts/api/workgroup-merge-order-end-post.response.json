@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-merge-order-end-post.response.json",
+  "title": "POST /v1/workgroups/{wg}/merge-orders/{order}/end response",
+  "description": "Body of a successful response to POST /v1/workgroups/{wg}/merge-orders/{order}/end (ADR-1433): the ended order.",
+  "$ref": "objects.json#/$defs/merge_order"
+}

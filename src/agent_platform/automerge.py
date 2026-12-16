@@ -14,6 +14,10 @@ protected path.
 - `wg auto-merge --wg <wg>`: the workgroup's switch and merge account (`GET /v1/workgroups/{wg}/auto-merge`);
   with `--on`/`--off`, `--identity <id>` or `--no-identity` the same route's `PUT` (an admin of the organization; the
   value not given stays as the hub has it).
+- `wg merge-orders --wg <wg>`: the workgroup's merge orders (ADR-1433, `GET /v1/workgroups/{wg}/merge-orders`); with
+  `--person <user> --repo <owner/name> [--base <branch>] [--until <time>]` an admin sets one (`POST`), with `--end <id>`
+  ends one (`POST .../{id}/end`). The hub merges every covered pull request once its conditions hold; a session never
+  sets an order and never merges.
 """
 
 from __future__ import annotations
@@ -157,6 +161,61 @@ def wg_auto_merge(
     return {"wg_id": wg, **_release(account.call("PUT", target, body))}
 
 
+ORDER_KEYS = frozenset({"id", "person_id", "repo", "base", "until", "set_by", "set_at", "ended_by", "ended_at"})
+
+
+def _order(answer: object) -> dict[str, Any]:
+    """A merge order as the hub serves it (`objects.json#/$defs/merge_order`), else `response_invalid`."""
+    if not isinstance(answer, dict) or set(answer) != ORDER_KEYS:
+        raise unverified("response_invalid")
+    texts = ("id", "person_id", "repo", "base", "set_by", "set_at")
+    if not all(isinstance(answer[key], str) for key in texts):
+        raise unverified("response_invalid")
+    if not all(answer[key] is None or isinstance(answer[key], str) for key in ("until", "ended_by", "ended_at")):
+        raise unverified("response_invalid")
+    return dict(answer)
+
+
+def wg_merge_orders(
+    account: Account,
+    wg: str,
+    *,
+    person: str | None = None,
+    repo: str | None = None,
+    base: str | None = None,
+    until: str | None = None,
+    end: str | None = None,
+) -> dict[str, Any]:
+    """The workgroup's merge orders (ADR-1433): listed without an option; `person` with `repo` (and optionally `base`,
+    `until`) sets one, `end` ends one - an admin of the organization, never a session (the hub refuses it)."""
+    setting = person is not None or repo is not None or base is not None or until is not None
+    if not is_uuid7(wg) or (setting and (person is None or repo is None or end is not None)):
+        raise PlatformError("invalid_argument")
+    if (person is not None and not is_uuid7(person)) or (end is not None and not is_uuid7(end)):
+        raise PlatformError("invalid_argument")
+    target = f"/v1/workgroups/{segment(wg)}/merge-orders"
+    if end is not None:
+        return {"wg_id": wg, "order": _order(account.call("POST", f"{target}/{segment(end)}/end", {}))}
+    if setting:
+        body: dict[str, Any] = {"person_id": person, "repo": repo}
+        if base is not None:
+            body["base"] = base
+        if until is not None:
+            body["until"] = until
+        return {"wg_id": wg, "order": _order(account.call("POST", target, body))}
+    answer = account.call("GET", target)
+    found = answer.get("orders") if isinstance(answer, dict) else None
+    if not isinstance(found, list) or set(answer) != {"orders"}:
+        raise unverified("response_invalid")
+    return {"wg_id": wg, "orders": [_order(entry) for entry in found]}
+
+
+def _orders(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    return wg_merge_orders(
+        account, args.wg, person=args.person, repo=args.repo, base=args.base, until=args.until, end=args.end
+    )
+
+
 def _pr(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     conditions = conditions_of(args.approvals, args.check, args.quiet_minutes)
     return pr_auto_merge(account, args.task, args.pr, args.setting, conditions)
@@ -208,3 +267,20 @@ def register(tree: Tree) -> None:
     account = sub.add_mutually_exclusive_group()
     account.add_argument("--identity", help="the merge account: a company account's identity ID (`github accounts`)")
     account.add_argument("--no-identity", action="store_true", help="remove the merge account (nothing merges)")
+    sub = tree.command(
+        group,
+        "merge-orders",
+        _orders,
+        "the workgroup's merge orders (shown; set and ended by admins of the organization, never by a session): the hub"
+        " merges every pull request of a person in a repository into develop once both reviews and the checks pass",
+        writes=True,
+        example="agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<name>",
+        words="mergeauftrag merge order zentral hub mergen alle pull requests einer person merge orders",
+        then="agent-platform wg merge-orders --wg <wg_id>",
+    )
+    sub.add_argument("--wg", required=True)
+    sub.add_argument("--person", help="set an order: the person whose tasks' pull requests the hub merges")
+    sub.add_argument("--repo", help="set an order: the repository, owner/name")
+    sub.add_argument("--base", help="set an order: the base (default develop; never staging or main)")
+    sub.add_argument("--until", help="set an order: pull requests opened before this time (YYYY-MM-DDTHH:MM:SS.mmmZ)")
+    sub.add_argument("--end", help="end the order with this ID")

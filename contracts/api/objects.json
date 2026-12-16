@@ -7474,6 +7474,10 @@
         "class_reason": {
           "description": "contracts/changes/ADR-1276.md: optional, present only while reason is not_eligible (a hub before ADR-1276 sends none): why the head is in no class of its repository",
           "$ref": "#/$defs/auto_merge_class_reason"
+        },
+        "merge_order": {
+          "description": "ADR-1433: optional, present only while a person's merge order covers the link (a hub before ADR-1433 sends none): the order's ID; such a link needs no class",
+          "$ref": "../common.json#/$defs/uuid"
         }
       },
       "required": [
@@ -7484,6 +7488,74 @@
         "reason",
         "refusals",
         "updated_at"
+      ],
+      "additionalProperties": false
+    },
+    "merge_order": {
+      "type": "object",
+      "description": "ADR-1433: a merge order of a workgroup - merge every pull request of the tasks of person_id in repo into base (never staging or main), opened before until (null: no end); set and ended by an admin of the organization, never by a session; an ended order stays (ended_by, ended_at)",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "person_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "repo": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}$"
+        },
+        "base": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+        },
+        "until": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "set_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "set_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "ended_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "person_id",
+        "repo",
+        "base",
+        "until",
+        "set_by",
+        "set_at",
+        "ended_by",
+        "ended_at"
       ],
       "additionalProperties": false
     },

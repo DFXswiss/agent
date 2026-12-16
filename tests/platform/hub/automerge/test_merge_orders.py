@@ -1,0 +1,246 @@
+"""U-HUB-automerge (ADR-1433): a person's merge order, set centrally on the hub, makes the hub merge every covered pull
+request once the mechanical conditions of auto-merge hold - without a class, which the hub never judges - and no
+session sets or ends an order (`agent_hub.automerge.orders`, `agent_hub.automerge.store`).
+
+Red on the old state: no route, no record; a head in no class always waited `not_eligible`, so the hub merged no bug fix
+and no feature, whatever a person wanted."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.automerge import orders, store
+from agent_hub.automerge.conditions import Conditions, Facts, first_missing
+from agent_hub.crypto.ids import uuid7
+from agent_hub.errors import HubError
+from tests.platform.hub.automerge.test_decision import (
+    OTHER_FACTS,
+    company,
+    decided,
+    facts,
+    merge_item,
+    session_agent,
+    setting,
+    shown,
+    switch,
+)
+from tests.platform.hub.contexts.support import Checkpoints, error
+from tests.platform.hub.contexts.test_pr_watch import scene
+from tests.platform.hub.kept import history
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.tasks.support import audit_rows
+
+REPO = "Invented-Org/invented-core"
+"""The core repository of the tests' link (`support.core`), in another case: an order names it in any case."""
+UNCLASSED = {"change_class": "none"}
+"""A head in no class: a bug fix or a feature, which the hub never tells apart."""
+
+
+def orders_path(checkpoints: Checkpoints) -> str:
+    return f"/v1/workgroups/{checkpoints.scene.wg}/merge-orders"
+
+
+def order(checkpoints: Checkpoints, actor: Any = None, **body: Any) -> tuple[int, Any]:
+    """`POST .../merge-orders` by `actor` (the admin by default)."""
+    who = actor or checkpoints.scene.admin
+    return error(who.browser.post(orders_path(checkpoints), json=body))
+
+
+def end(checkpoints: Checkpoints, ident: str, actor: Any = None) -> tuple[int, Any]:
+    who = actor or checkpoints.scene.admin
+    return error(who.browser.post(f"{orders_path(checkpoints)}/{ident}/end", json={}))
+
+
+def owner(checkpoints: Checkpoints, task: str) -> str:
+    [(found,)] = checkpoints.outbox.desk.rows("SELECT owner_id::text FROM hub.task WHERE id = %s", task)
+    return str(found)
+
+
+def candidate(checkpoints: Checkpoints) -> tuple[str, str]:
+    """A watched link left `inherit` in a workgroup with its merge account: `(task, task owner)`."""
+    task, _session = scene(checkpoints)
+    assert switch(checkpoints, identity=company(checkpoints))[0] == 200
+    return task, owner(checkpoints, task)
+
+
+def test_a_covered_pull_request_in_no_class_is_merged_by_the_hub(checkpoints: Checkpoints) -> None:
+    """Goal 1 and 5 of ADR-1433: without an order a head in no class waits `not_eligible`; the person's order covers the
+    link and the hub orders the merge on the same mechanical facts - no class needed."""
+    desk = checkpoints.outbox.desk
+    _task, person = candidate(checkpoints)
+    [waiting] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert (waiting["state"], waiting["reason"], waiting["attempt"]) == ("waiting", "not_eligible", None)
+    status, body = order(checkpoints, person_id=person, repo=REPO)
+    assert status == 200, body
+    assert (body["person_id"], body["repo"], body["base"], body["until"]) == (person, REPO.lower(), "develop", None)
+    assert (body["set_by"], body["ended_by"], body["ended_at"]) == (checkpoints.scene.admin.id, None, None)
+    assert shown(checkpoints)["merge_order"] == body["id"]
+    [found] = decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS, **UNCLASSED)))
+    assert (found["state"], found["reason"]) == ("merging", None), found
+    assert found["attempt"]["facts_key"] == OTHER_FACTS
+    assert "change_class" not in found["attempt"]  # the merge comment names no class the hub never decided
+    # the audit of the decision names the order in place of the class
+    rows = audit_rows(desk, store.AUDIT)
+    assert rows[-1][3]["event"] == "ordered"
+    assert rows[-1][3]["merge_order"] == body["id"]
+    assert "change_class" not in rows[-1][3]
+    assert "class_reason" not in rows[-1][3]
+    # the person's order is audited
+    [(kind, actor, _target, detail)] = [
+        (row[0], str(row[1]), row[2], row[3]) for row in audit_rows(desk, orders.AUDIT_SET)
+    ]
+    assert (kind, actor) == ("user", checkpoints.scene.admin.id)
+    assert detail == {"person_id": person, "until": None}
+
+
+def test_a_covered_link_still_needs_every_mechanical_condition(checkpoints: Checkpoints) -> None:
+    """The order lifts only the class: a Review 2 with a defect, a protected path or a release base still hold it."""
+    _task, person = candidate(checkpoints)
+    assert order(checkpoints, person_id=person, repo=REPO)[0] == 200
+    for changes, reason in (
+        ({"review2": "defects"}, "review2"),
+        ({"protected": True}, "protected_path"),
+        ({"base_release": True}, "release_base"),
+        ({"mergeable": False}, "not_mergeable"),
+    ):
+        [found] = decided(checkpoints, merge_item(facts(**UNCLASSED, **changes)))
+        assert (found["state"], found["reason"], found["attempt"]) == ("waiting", reason, None), changes
+
+
+def test_a_covered_link_set_off_is_not_merged(checkpoints: Checkpoints) -> None:
+    """A person's `off` on the link wins over the order (ADR-1433 goal 1)."""
+    _task, person = candidate(checkpoints)
+    assert order(checkpoints, person_id=person, repo=REPO)[0] == 200
+    assert setting(checkpoints, "off")[0] == 200
+    [found] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert found["attempt"] is None
+    assert shown(checkpoints)["effective"] is False
+
+
+def test_an_order_covers_only_its_person_repository_base_and_time(checkpoints: Checkpoints) -> None:
+    """An order of another person, another repository or another base, one ended, and one whose end lies before the pull
+    request was opened cover nothing: the head waits `not_eligible`."""
+    desk = checkpoints.outbox.desk
+    _task, person = candidate(checkpoints)
+    other = checkpoints.scene.admin.id
+    for body in (
+        {"person_id": other, "repo": REPO},
+        {"person_id": person, "repo": "invented-org/other"},
+        {"person_id": person, "repo": REPO, "base": "next"},
+        {"person_id": person, "repo": REPO, "until": "2000-01-01T00:00:00.000Z"},
+    ):
+        assert order(checkpoints, **body)[0] == 200, body
+    status, ended = order(checkpoints, person_id=person, repo=REPO)
+    assert status == 200
+    assert end(checkpoints, ended["id"])[0] == 200
+    [found] = decided(checkpoints, merge_item(facts(**UNCLASSED)))
+    assert (found["state"], found["reason"]) == ("waiting", "not_eligible")
+    assert "merge_order" not in shown(checkpoints)
+    # a head in a class merges without an order, as before
+    [classed] = decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS)))
+    assert classed["state"] == "merging"
+    assert desk.rows("SELECT count(*) FROM hub.auto_merge_order WHERE ended_at IS NULL") == [(4,)]
+
+
+def test_only_an_admin_sets_and_ends_an_order_and_never_a_session(checkpoints: Checkpoints) -> None:
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    _task, session = scene(checkpoints)
+    person = scene_.writer.id
+    for actor in (scene_.writer, scene_.reader):
+        assert order(checkpoints, actor, person_id=person, repo=REPO)[0] == 403
+    assert order(checkpoints, scene_.stranger, person_id=person, repo=REPO)[0] in (403, 404)
+    # an agent whose pairing belongs to a session is refused (its person is no admin here: the route's right first)
+    agent = session_agent(checkpoints, session)
+    assert error(agent.post(orders_path(checkpoints), json={"person_id": person, "repo": REPO}))[0] == 403
+    # and a session is refused even when its person is an admin, as for a link's setting other than `off`
+    admin, wg, now = UUID(scene_.admin.id), UUID(scene_.wg), desk.hub.clock()
+    with desk.hub.pool.connection() as connection, pytest.raises(HubError) as raised:
+        orders.create(
+            connection, admin, wg, person=UUID(person), repo=REPO, base="develop", until=None, now=now, session=True
+        )
+    assert raised.value.code == "mode_needs_instruction"
+    # never a release base, only an active member, a repository and a known workgroup
+    assert order(checkpoints, person_id=person, repo=REPO, base="Main") == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/base"]}},
+    )
+    assert order(checkpoints, person_id=uuid7(), repo=REPO) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/person_id"]}},
+    )
+    assert order(checkpoints, person_id=person, repo="no-slash")[0] == 400
+    unknown = scene_.admin.browser.post(
+        f"/v1/workgroups/{new_id()}/merge-orders", json={"person_id": person, "repo": REPO}
+    )
+    assert unknown.status_code == 404
+    assert desk.rows("SELECT count(*) FROM hub.auto_merge_order") == [(0,)]
+    # set, the same again changes nothing, ended, ended again changes nothing; the row stays (E-66)
+    status, first = order(checkpoints, person_id=person, repo=REPO, until="2099-01-01T00:00:00.000Z")
+    assert (status, first["until"]) == (200, "2099-01-01T00:00:00.000Z")
+    assert order(checkpoints, person_id=person, repo=REPO, until="2099-01-01T00:00:00.000Z") == (200, first)
+    assert error(agent.post(f"{orders_path(checkpoints)}/{first['id']}/end", json={}))[0] == 403
+    with desk.hub.pool.connection() as connection, pytest.raises(HubError) as raised:
+        orders.end(connection, admin, wg, UUID(first["id"]), now=now, session=True)
+    assert raised.value.code == "mode_needs_instruction"
+    assert end(checkpoints, first["id"], scene_.writer)[0] == 403
+    assert end(checkpoints, new_id())[0] == 404
+    status, ended = end(checkpoints, first["id"])
+    assert (status, ended["ended_by"]) == (200, scene_.admin.id)
+    assert end(checkpoints, first["id"]) == (200, ended)
+    status, listed = error(scene_.reader.browser.get(orders_path(checkpoints)))
+    assert (status, listed) == (200, {"orders": [ended]})
+    assert len(audit_rows(desk, orders.AUDIT_SET)) == 1
+    assert len(audit_rows(desk, orders.AUDIT_END)) == 1
+    kept = history(desk.hub.pool, "auto_merge_order")
+    assert [(op, old["ended_at"], kind) for op, _key, old, kind, _sel in kept] == [("update", None, "wg")]
+    # at most `MAX_OPEN` open orders, and none on an archived workgroup
+    for index in range(orders.MAX_OPEN):
+        assert order(checkpoints, person_id=person, repo=f"invented-org/repo-{index}")[0] == 200
+    assert order(checkpoints, person_id=person, repo="invented-org/one-more") == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": [""]}},
+    )
+    desk.execute("UPDATE hub.wg SET archived_seq = 1 WHERE id = %s", scene_.wg)
+    assert order(checkpoints, person_id=person, repo="invented-org/archived")[0] == 403
+
+
+def test_an_order_lifts_only_the_class() -> None:
+    """`conditions.first_missing` with a covering order: `not_eligible` never, everything else as before."""
+    now = datetime(2026, 12, 16, tzinfo=UTC)
+    found = Facts(
+        head_key="h",
+        facts_key="f",
+        open=True,
+        draft=False,
+        fork=False,
+        draft_hold="none",
+        base_listed=True,
+        base_release=False,
+        base_default=True,
+        base_excluded=False,
+        base_release_rule=False,
+        guard="success",
+        review2="clean",
+        checks="success",
+        migrations="success",
+        mergeable=True,
+        changes_requested=False,
+        criteria=True,
+        protected=False,
+        approvals=0,
+        named_checks="none",
+        head_at=now,
+        change_class="none",
+        review1="clean",
+        head_release=False,
+        wording=True,
+        merge_methods=("squash",),
+    )
+    assert first_missing(found, Conditions(), now, enabled=True, account=True) == "not_eligible"
+    assert first_missing(found, Conditions(merge_order=True), now, enabled=True, account=True) is None
+    held = Facts(**{**found.__dict__, "review1": "defects"})
+    assert first_missing(held, Conditions(merge_order=True), now, enabled=True, account=True) == "review1"

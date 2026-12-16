@@ -251,6 +251,10 @@
         "not_asked"
       ]
     },
+    "merge_order": {
+      "description": "ADR-1433: the person's merge order that covers the link (hub.auto_merge_order); present only for a covered link, in place of change_class and class_reason - such a link needs no class",
+      "$ref": "../common.json#/$defs/uuid"
+    },
     "review1": {
       "description": "owner decision of 2026-12-14 (ADR-695 addendum, merge by default): the Review 1 comment the guard counts on the head; absent when the device did not report it",
       "type": "string",
