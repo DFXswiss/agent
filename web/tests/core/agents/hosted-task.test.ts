@@ -1,12 +1,29 @@
 // U-WEB-ui (ADR-320, ADR-763; owner's order of 2026-12-16): the shell tells the hosted orchestrator's task by the
 // built-in profile the hub gives only to it, so an old link to it below the private org opens `/orchestrator`.
 import { describe, expect, it } from 'vitest';
-import { HOSTED_PATH, HOSTED_PROFILE, hostedTask } from '../../../src/core/agents/hosted-task';
+import { HOSTED_PATH, HOSTED_PROFILE, hostedTask, ownTaskTarget } from '../../../src/core/agents/hosted-task';
 import { setLoad } from '../../../src/core/store/slices/chat';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { taskRow, taskWorld } from '../tasks/world';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
+
+describe('ownTaskTarget', () => {
+  const org = 'o 1';
+  const own = `/o/o%201/t/${TASK}`;
+  it("leads a link to the orchestrator's own task to the page's address, with its search and fragment", () => {
+    expect(ownTaskTarget(`${own}?tab=operations&op=x#top`, org, TASK)).toBe('/orchestrator?tab=operations&op=x#top');
+    expect(ownTaskTarget(own, org, TASK)).toBe('/orchestrator');
+  });
+
+  it('leaves every other link alone', () => {
+    expect(ownTaskTarget(`${own}/pulls`, org, TASK)).toBeNull();
+    expect(ownTaskTarget(`/o/o%201/t/other`, org, TASK)).toBeNull();
+    expect(ownTaskTarget(`/o/o%201/s/session`, org, TASK)).toBeNull();
+    expect(ownTaskTarget(`https://elsewhere.example${own}`, org, TASK)).toBeNull();
+    expect(ownTaskTarget('http://[', org, TASK)).toBeNull();
+  });
+});
 
 describe('hostedTask', () => {
   it('is yes for the task of the profile `orchestrator`, no for any other task, unknown while it loads', async () => {

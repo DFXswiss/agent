@@ -6,7 +6,8 @@
 // belongs to no organization (the owner's order of 2026-12-16): the orchestrator's task lies in the user's private
 // organization, but opening and using it never makes that organization the active one - its live channel runs while
 // the page shows it (`AppSession.show`), the org switcher stays where the user had it, "Back" leads to the start page of
-// the active org, and an old link to the task below the private org leads here (`shell/layout.tsx`). There is no list
+// the active org, a click on a link of the page to the orchestrator's own task stays at this address (`ownTaskTarget`),
+// and an old link to the task below the private org leads here (`shell/layout.tsx`). There is no list
 // and no "New orchestrator": the hub refuses a second hosted orchestrator of the user.
 // While it starts, the page shows the orchestrator's state as the hub computes it (`status` of
 // `GET /v1/me/orchestrator`: starting with its real step and since when, paused with the reason in plain words, since
@@ -21,7 +22,7 @@
 // failed, the hub names another one) says exactly that, never "the platform is not reachable". The tabs of this
 // browser start one at a time (`navigator.locks`): a second tab says that another tab starts the orchestrator.
 // The route needs the unlocked identity (`shell/guard.ts`): an expired sign-in signs in again and comes back here.
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type MouseEvent, useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   type Held,
@@ -39,12 +40,11 @@ import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { errorCode } from '../../shell/errors';
+import { ownTaskTarget } from '../../../core/agents/hosted-task';
+import { useStore } from '../../hooks/useStore';
+import { APP_START, startTarget } from '../login/StartRedirect';
 import { TaskScreen } from '../task/TaskScreen';
 import '../../../core/i18n/lazy/hosted';
-
-/** Where "Back" of the orchestrator's "Claude Code" leads: the start page of the active org (`/app`), never into the
- * orchestrator's private organization. */
-export const START_PATH = '/app';
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 /** The page's Web Locks (absent in a browser without them: each tab starts on its own). */
@@ -235,8 +235,29 @@ export function OrchestratorScreen() {
   // active one: the org switcher and every section of the active org stay where the user had them
   const readyOrg = start.ready?.orgId ?? null;
   useEffect(() => (readyOrg === null ? undefined : app.show(readyOrg)), [app, readyOrg]);
+  // "Back" of its terminal tab: the start page of the org selected in this tab, never the orchestrator's private org
+  const active = useStore((state) => state.session.activeOrg, app.store);
+  const back = active === null ? APP_START : startTarget(active);
 
-  if (start.ready !== null) return <TaskScreen taskId={start.ready.taskId} back={START_PATH} />;
+  if (start.ready !== null) {
+    const { orgId, taskId } = start.ready;
+    // a plain click on a link to the orchestrator's own task (an operation, a tab, a figure of its page) stays here:
+    // the same view at this address, without leaving the page, its start or its channel
+    const stay = (event: MouseEvent<HTMLDivElement>) => {
+      if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const anchor = (event.target as Element).closest('a[href]');
+      if (anchor === null || anchor.hasAttribute('target')) return;
+      const to = ownTaskTarget(anchor.getAttribute('href')!, orgId, taskId);
+      if (to === null) return;
+      event.preventDefault();
+      navigate(to);
+    };
+    return (
+      <div className="contents" onClickCapture={stay} data-testid="hosted.task-frame">
+        <TaskScreen taskId={taskId} back={back} />
+      </div>
+    );
+  }
   const shown = start.held?.held ?? start.status;
   return (
     <main className="mx-auto flex w-full max-w-xl flex-col gap-4 p-4" data-testid="hosted.screen">

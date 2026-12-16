@@ -35,7 +35,7 @@ import { EventReader } from '../store/reader';
 import { noteSession, sessionRenewed } from '../store/slices/connection';
 import { setIdentity, setProfile, setSession } from '../store/slices/me';
 import { addKeys, ensureOrg, setLog } from '../store/slices/orgs';
-import { setActiveOrg, setLocale, setPhase, setPrfMissing, setTheme } from '../store/slices/session';
+import { setActiveOrg, setLiveOrg, setLocale, setPhase, setPrfMissing, setTheme } from '../store/slices/session';
 import { settingsTheme, type ThemeChoice } from '../theme/theme';
 import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
@@ -552,6 +552,7 @@ export class AppSession {
     };
     const connection = stopped.then(() => start(wiring)).catch(() => null);
     this.#live = { org, connection };
+    setLiveOrg(this.store, org);
   }
 
   /**
@@ -631,6 +632,7 @@ export class AppSession {
   #stopLive(): Promise<void> {
     const live = this.#live;
     this.#live = null;
+    setLiveOrg(this.store, null);
     return live === null ? Promise.resolve() : live.connection.then((connection) => connection?.stop());
   }
 

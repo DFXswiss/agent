@@ -17,8 +17,8 @@ import {
   HELD_POLL_MS,
   OrchestratorScreen,
   OWN_REASONS,
-  START_PATH,
 } from '../../src/ui/screens/orchestrator/OrchestratorScreen';
+import { setActiveOrg } from '../../src/core/store/slices/session';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { taskWorld } from '../core/tasks/world';
 import { WEB_DIR } from '../helpers';
@@ -32,17 +32,39 @@ vi.mock('../../src/core/agents/hosted', async (original) => ({
   loadHosted: mocks.loadHosted,
 }));
 // the task page itself is tested with the task's tabs; here: which task the orchestrator page shows and where "Back" leads
-vi.mock('../../src/ui/screens/task/TaskScreen', () => ({
-  TaskScreen: ({ taskId, back }: { taskId?: string; back?: string }) => (
-    <p data-testid="hosted.task" data-task={taskId} data-back={back}>
-      task
-    </p>
-  ),
-}));
+vi.mock('../../src/ui/screens/task/TaskScreen', async () => {
+  const { Link } = await vi.importActual<typeof import('react-router-dom')>('react-router-dom');
+  const own = '/o/01a20964-2442-7c23-b94c-42cbc7f9d1fe/t/01a23640-0acc-7a10-bd28-7c9c4c0abcfb';
+  return {
+    TaskScreen: ({ taskId, back }: { taskId?: string; back?: string }) => (
+      <div data-testid="hosted.task" data-task={taskId} data-back={back}>
+        {/* links the task page builds to its own task (an operation), to another task and into a new tab */}
+        {/* the test's own handlers keep jsdom from following a link the page leaves to the browser */}
+        <Link to={`${own}?tab=operations&op=o1`} onClick={(event) => event.preventDefault()} data-testid="link.own">
+          <span data-testid="link.own.text">operation</span>
+        </Link>
+        <Link to="/o/x/t/y" data-testid="link.other">
+          other
+        </Link>
+        <a
+          href={`${own}?tab=chat`}
+          target="_blank"
+          rel="noreferrer"
+          onClick={(event) => event.preventDefault()}
+          data-testid="link.blank"
+        >
+          new tab
+        </a>
+        <p data-testid="link.none">no link</p>
+      </div>
+    ),
+  };
+});
 
 const ORG = '01a20964-2442-7c23-b94c-42cbc7f9d1fe';
 const TASK = '01a23640-0acc-7a10-bd28-7c9c4c0abcfb';
 const OTHER = '01a23640-0acc-7aaa-bd28-7c9c4c0abcfb';
+const DFX = '01a20964-2442-7c23-b94c-000000000dfx';
 const SINCE = Date.parse('2026-12-02T12:56:03.000Z');
 const UNTIL = Date.parse('2026-12-02T17:50:00.000Z');
 
@@ -114,7 +136,7 @@ async function show(locale: 'de' | 'en' = 'de', entry = '/orchestrator') {
       </I18nProvider>
     </AppEnvProvider>,
   );
-  return { router, view };
+  return { router, view, store: t.store };
 }
 
 beforeEach(() => {
@@ -168,9 +190,8 @@ describe('OrchestratorScreen', () => {
     expect(router.state.location.pathname).toBe('/orchestrator');
     expect(router.state.location.search).toBe('?tab=terminal');
     expect(screen.queryByTestId('task.page')).toBeNull();
-    // "Back" leads to the start page of the active org
-    expect(screen.getByTestId('hosted.task')).toHaveAttribute('data-back', START_PATH);
-    expect(START_PATH).toBe('/app');
+    // "Back" leads to the way into the app while no org is selected in this tab
+    expect(screen.getByTestId('hosted.task')).toHaveAttribute('data-back', '/app');
     // its organization's channel runs while the page shows it, without making it the active one
     expect(mocks.show).toHaveBeenCalledTimes(1);
     expect(mocks.show).toHaveBeenCalledWith(ORG);
@@ -184,6 +205,30 @@ describe('OrchestratorScreen', () => {
     // leaving the page ends the showing
     view.unmount();
     expect(mocks.ended).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a click on a link to the orchestrator's own task on the page, and leads back to the selected org", async () => {
+    mocks.startHosted.mockResolvedValue({ orgId: ORG, taskId: TASK, sessionId: 's' });
+    const { router, store } = await show('en');
+    // the org selected in this tab (DFX): "Back" leads to its start page
+    act(() => setActiveOrg(store, DFX));
+    await waitFor(() => expect(screen.getByTestId('hosted.task')).toHaveAttribute('data-back', `/o/${DFX}`));
+    // an operation of its own task: the same view at the page's address, no new start, no new showing
+    fireEvent.click(screen.getByTestId('link.own.text'));
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=operations&op=o1'));
+    expect(router.state.location.pathname).toBe('/orchestrator');
+    expect(mocks.startHosted).toHaveBeenCalledTimes(1);
+    expect(mocks.show).toHaveBeenCalledTimes(1);
+    expect(mocks.ended).not.toHaveBeenCalled();
+    // a click with a modifier, a link into a new tab and a click beside any link are left to the browser
+    fireEvent.click(screen.getByTestId('link.own'), { ctrlKey: true });
+    fireEvent.click(screen.getByTestId('link.blank'));
+    fireEvent.click(screen.getByTestId('link.none'));
+    fireEvent.click(screen.getByTestId('link.own'), { button: 1 });
+    expect(router.state.location.search).toBe('?tab=operations&op=o1');
+    // a link to another task keeps its address (an explicit click into that task's org)
+    fireEvent.click(screen.getByTestId('link.other'));
+    await waitFor(() => expect(router.state.location.pathname).toBe('/o/x/t/y'));
   });
 
   it('keeps the tab an address names (an old link to the task) when its orchestrator runs', async () => {

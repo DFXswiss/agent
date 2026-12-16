@@ -12,7 +12,7 @@ import { Persist } from '../../../src/core/persist';
 import { DeviceKeys } from '../../../src/core/persist/device-key';
 import { createStore } from '../../../src/core/store';
 import { setProfile } from '../../../src/core/store/slices/me';
-import { setActiveOrg, setLocale, setPhase, setPrfMissing } from '../../../src/core/store/slices/session';
+import { setActiveOrg, setLiveOrg, setLocale, setPhase, setPrfMissing } from '../../../src/core/store/slices/session';
 import { FakeAuthenticator, giveRecoveryCode } from './authenticator';
 import { CONFIG, HubFailure, ORIGIN, RENEW_MS, SimHub, T0 } from './hub';
 
@@ -88,15 +88,19 @@ describe('session slice', () => {
     setLocale(store, 'de');
     setActiveOrg(store, 'o');
     setPrfMissing(store, true);
+    setLiveOrg(store, 'p');
+    setLiveOrg(store, 'p');
     expect(store.getState().session).toEqual({
       phase: 'locked',
       locale: 'de',
       // the hub named no theme yet (`core/theme/theme.ts`)
       theme: null,
       activeOrg: 'o',
+      // the org of the live channel (`AppSession.show`): its frames belong to it
+      liveOrg: 'p',
       prfMissing: true,
     });
-    expect(listener).toHaveBeenCalledTimes(4);
+    expect(listener).toHaveBeenCalledTimes(5);
   });
 });
 
@@ -656,6 +660,8 @@ describe('AppSession', () => {
     await vi.waitFor(() => expect(order).toEqual([`start ${prepared.org}`, `stop ${prepared.org}`, 'start private']));
     expect(store.getState().session.activeOrg).toBe(prepared.org);
     expect(app.landingOrg()).toBe(prepared.org);
+    // the channel's frames belong to the shown org
+    expect(store.getState().session.liveOrg).toBe('private');
     // leaving the page: the active org's channel runs again
     ended();
     expect(app.shownOrg).toBeNull();
@@ -682,7 +688,9 @@ describe('AppSession', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     await vi.waitFor(() => expect(order.at(-1)).toBe('start z'));
     expect(order.filter((line) => line === 'start private')).toHaveLength(1);
+    expect(store.getState().session.liveOrg).toBe('z');
     await app.signOut();
+    expect(store.getState().session.liveOrg).toBeNull();
   });
 
   it("hands the browser profile's sharing to the live channel", async () => {

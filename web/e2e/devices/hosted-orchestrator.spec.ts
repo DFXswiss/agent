@@ -242,6 +242,15 @@ test('the orchestrator belongs to no organization: opening and using it keeps th
   await expect(page).toHaveURL(/\/orchestrator\?tab=chat$/);
   await expect(page.getByTestId('task.tabs.chat')).toHaveAttribute('aria-current', 'page');
   await expect(switcher).toHaveText('Acme AG');
+  // a link of the page to its own task (Details -> "Pull requests") stays at the page's address: no new start, the
+  // private org's channel keeps running, Acme stays selected
+  await page.getByTestId('task.tabs.details').click();
+  await page.getByTestId('task.details.pulls').click();
+  await expect(page).toHaveURL(/\/orchestrator\?tab=pulls$/);
+  await expect(page.getByTestId('task.tabs.pulls')).toHaveAttribute('aria-current', 'page');
+  await expect(page.getByTestId('hosted.progress')).toHaveCount(0);
+  await expect(switcher).toHaveText('Acme AG');
+  expect(streams.at(-1)).toBe(ada.org);
   // "Back" of "Claude Code" leads to the start page of the selected org, never into the private one
   await page.getByTestId('task.tabs.terminal').click();
   await page.getByTestId('task.back').click();

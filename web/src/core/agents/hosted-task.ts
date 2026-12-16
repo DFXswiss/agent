@@ -12,6 +12,24 @@ export const HOSTED_PROFILE = 'orchestrator';
 export const HOSTED_PATH = '/orchestrator';
 
 /**
+ * Where a link of the hosted orchestrator's page leads when it names the orchestrator's own task (`href`, an address
+ * of this origin such as `/o/<org>/t/<task>?tab=operations&op=…`): the same view at `HOSTED_PATH`, with the link's
+ * search and fragment. Null for every other link (another task, another page of the org, another origin): such a link
+ * keeps its address.
+ */
+export function ownTaskTarget(href: string, org: string, task: string): string | null {
+  let url: URL;
+  try {
+    url = new URL(href, 'https://app.invalid');
+  } catch {
+    return null;
+  }
+  if (url.origin !== 'https://app.invalid') return null;
+  if (url.pathname !== `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`) return null;
+  return `${HOSTED_PATH}${url.search}${url.hash}`;
+}
+
+/**
  * Whether `task` is a hosted orchestrator: `yes` or `no` once its row is in the store (or its load failed: `no`, the
  * task page then shows the failure), `unknown` while it is being loaded.
  */

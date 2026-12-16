@@ -299,6 +299,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/orchestrator`
   - Screen: the user's one hosted orchestrator (ADR-320, ADR-763, 11-agent-access.md §11a): opening the page finds it, or creates it on first use (the hub refuses a second one), continues it and opens its task; no list, no "New orchestrator"; the hub's status while it starts, "Try again" after a refusal.
     It shows the state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while the orchestrator is created or started, continued and approved in the background (ADR-320 §1a)
+    The page belongs to no organization (ADR-763 §3a): once the orchestrator runs it shows its task here, and opening or using it never changes the selected organization.
+    While the task is shown the live channel of the private organization runs without making it the active one (`AppSession.show`), and its frames belong to that organization (`session.liveOrg`).
+    A click on a link of the page to the orchestrator's own task stays at `/orchestrator`, "← Tasks" leads to the start page of the selected organization, and an old link `/o/<private org>/t/<task>` to it is redirected to `/orchestrator` with its search.
   - Right: user
 - Route: `/monitors`
   - Screen: the monitors of the tasks the user reads: the hub's six figures and the ten most recently changed monitors, "Show all {total}" (§5.1d, ADR-940 §8, ADR-796); outside the navigation tree, reached from a task's monitor block (§5.2b)
@@ -2347,8 +2350,9 @@ the look of Claude Code started locally.
   "Exit full screen" / "Vollbild verlassen" or Esc brings it back
   into the frame; in full screen Esc only leaves full screen (it is caught before the input's Esc), and a second Esc in
   the frame interrupts the turn.
-  The page "Orchestrator" opens the orchestrator's task on this tab, so the same holds
+  The page "Orchestrator" shows the orchestrator's task on this tab at its own address `/orchestrator`, so the same holds
   there.
+  Only "← Tasks" differs there: it leads to the start page of the selected organization, never into the private one.
 - **At the newest line** (pull request #1014): the protocol opens at its newest line and stays there while lines
   arrive (new events, a folded run opened, a size change; `useFollowEnd`).
   Scrolled away from the end (more than 24 px)
