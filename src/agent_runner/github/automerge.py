@@ -128,6 +128,7 @@ from agent_cli.pr_guard_config import load_pr_guard_config
 from agent_runner.credentials import acting, identities
 from agent_runner.crypto import prnotice
 from agent_runner.github import (
+    a38,
     app,
     approval_gate,
     checks_rule,
@@ -758,11 +759,11 @@ async def duties_hold(client: GitHubClient, repo: str, number: int, pull: Mappin
     api = FactsApi(client, asyncio.get_running_loop())
     try:
         merger, login = await asyncio.to_thread(api.resolve_own_user)
-    except GitHubError as error:
-        if error.retryable:
-            raise  # GitHub's transient failure: `outdated`, never counted (as below)
-        return False
-    except Exception:  # the guard's own error or a refused read: no merger is known, nothing merges
+    except a38.Transient as transient:
+        # GitHub's transient failure, which the guard's interface wraps (`a38.GuardApi._call`): `outdated`, never
+        # counted against the head (as below)
+        raise transient.error from None
+    except Exception:  # the guard's own error (`GuardError`) or a refused read: no merger is known, nothing merges
         return False
     user = pull.get("user")
     try:

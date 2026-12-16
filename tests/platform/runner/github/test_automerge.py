@@ -1259,6 +1259,14 @@ def test_the_facts_are_read_again_under_githubs_merge_lock_of_the_base(
         ),
         # the merger's own user or the author does not read: nobody is known, nothing merges (fail closed)
         (GitHubError("server_error", status=502), [commit(AUTHOR_ID)], AUTHORED, ("refused", "rights_denied")),
+        # a transient failure of the merger's own user (the guard's interface raises `a38.Transient`): `outdated`, never
+        # counted against the head
+        (
+            GitHubError("server_error", status=502, retryable=True),
+            [commit(AUTHOR_ID)],
+            AUTHORED,
+            ("outdated", None),
+        ),
         ({"login": MERGER_LOGIN}, [commit(AUTHOR_ID)], AUTHORED, ("refused", "rights_denied")),
         ({"id": MERGER_ID, "login": MERGER_LOGIN}, [commit(AUTHOR_ID)], None, ("refused", "rights_denied")),
         # a list of GitHub's bound may be cut: a commit of the merger could be missing
