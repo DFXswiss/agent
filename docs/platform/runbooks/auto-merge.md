@@ -181,6 +181,9 @@ every pull request a person set `off`.
 - Shown: `not_eligible: unread`
   - Meaning: the device reported no class for the head (a runner before the classes)
   - Remedy: update the runner; until then a person merges it
+- Shown: `not_eligible: not_asked`
+  - Meaning: the pull request is set `on`, or its task has the mode `auto_merge`; for such a link the device reads no class (rule E-88)
+  - Remedy: set the pull request's auto-merge back to `inherit` with the task's mode off, so the hub merges it by its class; otherwise a person merges it
 - Shown: `guard` for a pull request of a repository in `a38.guard_removed`
   - Meaning: the gate posted `agent/approval` on the head and it is not `success` (a missing one holds nothing there since the owner decision of 2026-12-14: the hub checks Review 1 and Review 2 itself)
   - Remedy: read the gate's check run on the head; it is red while a check the ruleset requires is missing or red

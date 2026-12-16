@@ -1,6 +1,6 @@
 # ADR-1276: Auto-merge only for changes that alter nothing in production
 
-Status: Accepted (2026-12-15, rule of the owner; the decisions of section 9 taken on 2026-12-15).
+Status: Accepted (2026-12-15, rule of the owner; the decisions of section 9 taken on 2026-12-15 and 2026-12-16).
 Extends [ADR-695](695-auto-merge-per-task-and-pull-request.md) (auto-merge per task and pull request), its addendum of 2026-12-14 (the classes) and the owner decision of 2026-12-14 (merge by default); it weakens no condition of them.
 Builds on [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) (no merge without Review 1 and a defect-free Review 2 of the merged head) and follows [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88: coordination runs on the hub only).
 
@@ -121,6 +121,10 @@ The owner answered on 2026-12-15 (22:15 CET), verbatim: "P1 yes, P2 yes, P3 keep
   - Question: The rule was built for every organization of the platform, which is stricter than DFX alone; keep it so?
   - Proposal: yes, no organization gets automatic merges of production changes
   - Owner's answer (2026-12-15): "keep as it is", read as: the rule stays built for every organization
+- #: P4
+  - Question: A link set `on`, or of a task with the mode, reports no class (the device reads it only for a link left `inherit`, and reading it for more links is new coordination on the runner, rule E-88): should such a link wait until the hub reads the class itself (P5), or may the device read the class for it too?
+  - Proposal: it waits `not_eligible` (`not_asked`); rule E-88 of the owner is not weakened, the merge by default makes `inherit` the normal setting, and setting a link back to `inherit` lets the hub merge it by its class
+  - Decision (2026-12-16): as proposed, taken by the task's session under the owner's order of 2026-12-15 22:15 CET ("Do not stop and do not ask; decide yourself"); the owner may reverse it, and P5 removes the case
 
 ## Alternatives considered
 

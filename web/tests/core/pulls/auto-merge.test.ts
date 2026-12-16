@@ -79,6 +79,8 @@ describe('the link’s auto_merge', () => {
     }
     expect(isAutoMergeField(undefined)).toBe(true);
     expect(isAutoMergeField(null)).toBe(true);
+    expect(isAutoMergeField(MERGE)).toBe(true);
+    expect(isAutoMergeField({ ...MERGE, state: 'x' })).toBe(false);
   });
 
   it('reads why a head is in no class only while it waits not_eligible (ADR-1276)', () => {
@@ -93,9 +95,7 @@ describe('the link’s auto_merge', () => {
     for (const wrong of ['because', 1, true, 'not_eligible']) {
       expect(parseAutoMerge({ ...waiting, class_reason: wrong }), String(wrong)).toBeNull();
     }
-    expect(isAutoMergeField(MERGE)).toBe(true);
-    expect(isAutoMergeField(MERGE)).toBe(true);
-    expect(isAutoMergeField({ ...MERGE, state: 'x' })).toBe(false);
+    expect(isAutoMergeField({ ...waiting, class_reason: 'no_class' })).toBe(true);
   });
 
   it('keeps it on the opened link and refuses a row with a malformed one', async () => {

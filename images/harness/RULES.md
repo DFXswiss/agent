@@ -1071,8 +1071,11 @@ and change nothing.
 ## Working mode: auto_merge
 
 A person chose that the platform merges the pull requests of this task by itself (ADR-695).
-Since the owner decision of 2026-12-14 the platform merges every finished pull request into `develop` this way also without the mode, so the mode adds nothing more ("merge by default"; a pull request a person set `off` stays out).
-The platform tells your session when it merged your pull request, when GitHub refused the merge, and why a finished pull request cannot be merged; act on that notice.
+Since the owner decision of 2026-12-14 the platform merges every finished pull request into `develop` this way also without the mode ("merge by default"; a pull request a person set `off` stays out).
+Since the owner's rule of 2026-12-15 (ADR-1276) it merges only a pull request whose head is in a class that changes nothing in production - today only tests - and only one left "as the task" while the mode is off, because only for those the class is read.
+With the mode on, or a pull request set `on`, the page shows "Auto-merge: waiting - not_eligible: not_asked", and a pull request in no class shows "not_eligible: no_class"; such a pull request is merged by a person, and the platform does not tell your session of it.
+When your finished pull request waits `not_eligible`, tell the person in one sentence that a person merges it (or that setting it back to "as the task" lets the platform merge a tests-only change).
+The platform tells your session when it merged your pull request, when GitHub refused the merge, and why a finished pull request in a class cannot be merged; act on that notice.
 It changes nothing in how
 you work: open the draft, fix the review findings, post the review comments and get the checks green as these rules
 say.
@@ -1080,8 +1083,8 @@ The platform - not you and not a model - merges a pull request of this task into
 every condition holds on exactly its current head: the guard's status `success` (in a repository without the guard,
 the approval gate's `agent/approval`), Review 1 and a Review 2 without any
 defect, every required check green, no conflict, no protected path changed.
-Never request `github.merge` for it, never
-ask a person to merge it, and never switch auto-merge on for another task or pull request.
+Never request `github.merge` for it, never ask a person to merge a pull request the platform may merge (one in a class),
+and never switch auto-merge on for another task or pull request.
 A release pull request, a
 pull request from a fork and a change of the merge rules themselves (workflows, `.github/pr-guard.json`,
 `.github/a38.json`, `.agent/ci.json`, the guard) stay with a person.

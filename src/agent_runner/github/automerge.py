@@ -112,8 +112,7 @@ read at all, or a head that moved while the facts were read (`Moved`), is no fac
 whose setting is `inherit` while its task's mode is off; for it the facts carry `change_class` too (no other order
 does, so an older hub never gets the field). Since the owner decision of 2026-12-14 such a link is a candidate on
 every head, so all its facts are read; since ADR-1276 the hub merges only a head in a class. The class is decided from
-the
-trusted `.github/auto-merge.json` of the default branch's tip (`CLASSES_PATH`; schema `auto-merge/v1`:
+the trusted `.github/auto-merge.json` of the default branch's tip (`CLASSES_PATH`; schema `auto-merge/v1`:
 `classes.markdown` and `classes.tests`, each `paths` - 1-64 `gitignore`-like globs, `matches` - and optional `except`)
 and the pull request's full list of changed paths at the head (`changed_paths`: every file, both paths of a rename; a
 deletion is a change of its path): `markdown` when every path is a `.md` file that the class's `paths` match and its
