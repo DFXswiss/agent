@@ -111,6 +111,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "workgroups",
         "workitems",
         "worklogs",
+        "workplan",
         "wraps",
     ],
     agent_runner: [

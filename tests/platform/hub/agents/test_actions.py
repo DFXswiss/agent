@@ -82,6 +82,7 @@ def test_the_agent_reads_and_changes_the_account_like_its_user(browser: FakeBrow
             "changed": True,
             "conflict_fixes": True,
             "mentioned": True,
+            "sprint": True,
             "status": True,
         },
     }
