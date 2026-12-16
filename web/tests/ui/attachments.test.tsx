@@ -13,6 +13,7 @@ import { orgEntry } from '../../src/core/store/slices/orgs';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { type TaskRow } from '../../src/core/store/slices/tasks';
 import { PromptAttachments, dataUrl } from '../../src/ui/attachments/PromptAttachments';
+import { TaskOrg } from '../../src/ui/task-org';
 import { filesOf, sizeText } from '../../src/ui/composer/Attachments';
 import { Composer } from '../../src/ui/composer/Composer';
 import { ChatComposer } from '../../src/ui/task-tabs/chat/ChatComposer';
@@ -212,11 +213,14 @@ describe('chat composer', () => {
 });
 
 describe('chat', () => {
-  async function shown(t: TaskWorld, body: unknown, store = true) {
-    setActiveOrg(t.store, t.org);
+  /** The attachments of a prompt; `hostedWhile`: on a task page of the task's org while that org is selected. */
+  async function shown(t: TaskWorld, body: unknown, store = true, hostedWhile: string | null = null) {
+    setActiveOrg(t.store, hostedWhile ?? t.org);
     const entry = verified(t, 'prompt', body);
     if (store) putEvents(t.store, t.wg, [entry]);
-    mount(t, [{ path: '/', element: <PromptAttachments seq={entry.scopeSeq} body={body} /> }], '/');
+    const element = <PromptAttachments seq={entry.scopeSeq} body={body} />;
+    const page = hostedWhile === null ? element : <TaskOrg.Provider value={t.org}>{element}</TaskOrg.Provider>;
+    mount(t, [{ path: '/', element: page }], '/');
   }
 
   async function sealedRef(t: TaskWorld, data: Uint8Array, name: string, type: string) {
@@ -239,6 +243,19 @@ describe('chat', () => {
     expect(button).toHaveAttribute('aria-pressed', 'true');
     expect(image).not.toHaveClass('max-h-48');
     expect(screen.getByTestId('chat.attachments')).toHaveAccessibleName('Attachments');
+  });
+
+  it("opens a picture with the task org's key on a task page while another org is selected (ADR-763 §3a)", async () => {
+    const t = await taskWorld();
+    const { ref, ct } = await sealedRef(t, new Uint8Array([137, 80, 78, 71]), 'shot.png', 'image/png');
+    t.client.on(`GET /v1/workgroups/${t.wg}/attachments/${OBJECT}/chunks/0`, () => ({ ct }));
+    // the orchestrator page: the task lies in `t.org`, the user selected another org
+    await shown(t, { text: 'Look', attachments: [ref] }, true, '0190f000-0000-7000-8000-0000000000dd');
+    const button = await screen.findByTestId('chat.attachment.image');
+    expect(within(button).getByRole('img', { name: 'Image shot.png' })).toHaveAttribute(
+      'src',
+      'data:image/png;base64,iVBORw==',
+    );
   });
 
   it('says so when a picture cannot be opened and stops caring after unmount', async () => {

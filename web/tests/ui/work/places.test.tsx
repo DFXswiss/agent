@@ -16,6 +16,7 @@ import { EMPTY_DIRECTORY } from '../../../src/core/tasks/directory';
 import { RepoTaskName } from '../../../src/ui/screens/repos/RepoScreen';
 import { TaskName as CostTaskName } from '../../../src/ui/screens/costs/parts';
 import { TaskFields } from '../../../src/ui/screens/task/TaskFields';
+import { TaskOrg } from '../../../src/ui/task-org';
 import { taskRow } from '../../core/tasks/world';
 import { names, putSealed, sealed, setSwitch, TOPIC } from '../../core/work/fixtures';
 import { selectTitles } from '../../../src/ui/screens/monitoring/view';
@@ -221,5 +222,20 @@ describe('a place that names a task in its own words', () => {
     mountWork(t, <TaskFields row={row} writer={false} directory={EMPTY_DIRECTORY} />);
     expect(screen.getByTestId('task.fields.description')).toHaveTextContent('Blocked by SEC-3.');
     expect(screen.getByTestId('work.keyref')).toHaveAttribute('data-key', 'SEC-3');
+  });
+
+  it("links a key in the task's org on a page whose address names none (the hosted orchestrator, ADR-763 §3a)", async () => {
+    const t = await workWorld();
+    const row = stored(t, true);
+    titled(t, { title: 'Fix the login', description: 'Blocked by SEC-3.' });
+    const fields = <TaskFields row={row} writer={false} directory={EMPTY_DIRECTORY} />;
+    // inside the task page (its org provided) at `/orchestrator`: the key links
+    const view = mountWork(t, <TaskOrg.Provider value={t.org}>{fields}</TaskOrg.Provider>, { at: '/orchestrator' });
+    expect(screen.getByTestId('work.keyref')).toHaveAttribute('data-key', 'SEC-3');
+    view.unmount();
+    // the same text there without a task page names no org: it stays plain
+    mountWork(t, fields, { at: '/orchestrator' });
+    expect(screen.getByTestId('task.fields.description')).toHaveTextContent('Blocked by SEC-3.');
+    expect(screen.queryByTestId('work.keyref')).toBeNull();
   });
 });

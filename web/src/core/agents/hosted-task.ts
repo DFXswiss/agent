@@ -11,6 +11,17 @@ export const HOSTED_PROFILE = 'orchestrator';
 /** The address of the hosted orchestrator (ADR-320 section 1): it belongs to no organization. */
 export const HOSTED_PATH = '/orchestrator';
 
+/** The navigation state of the redirect of an old link to the orchestrator's task: the org the shell shows for it,
+ * which the orchestrator page shows from its first render on (no stream of the selected org in between). */
+export interface HostedState {
+  readonly shown: string;
+}
+
+/** The org a navigation state names for the orchestrator page to show (`HostedState`), else null. */
+export function shownOf(state: unknown): string | null {
+  return isRecord(state) && typeof state.shown === 'string' && state.shown !== '' ? state.shown : null;
+}
+
 /**
  * Where a link of the hosted orchestrator's page leads when it names the orchestrator's own task (`href`, an address
  * of this origin such as `/o/<org>/t/<task>?tab=operations&op=…`): the same view at `HOSTED_PATH`, with the link's

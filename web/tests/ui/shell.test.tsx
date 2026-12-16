@@ -264,7 +264,9 @@ describe('layout', () => {
     await waitFor(() => expect(harness.live).toHaveBeenCalledOnce());
     // the user works in another org (DFX); the orchestrator's task lies in the private one
     const other = '0190f000-0000-7000-8000-0000000000dd';
-    act(() => harness.app.store.update('session', (session) => ({ ...session, activeOrg: other })));
+    // its channel runs (the shell activated it)
+    act(() => harness.app.activate(other));
+    await waitFor(() => expect(harness.live).toHaveBeenCalledTimes(2));
     const task = '0190f000-0000-7000-8000-0000000000e1';
     const me = { id: harness.app.userId! } as never;
     act(() =>
@@ -275,12 +277,77 @@ describe('layout', () => {
         ) as TaskRow,
       ]),
     );
+    // every showing and its end, whoever shows (the shell or the page)
+    const original = harness.app.show.bind(harness.app);
+    const showings: { org: string; ended: boolean }[] = [];
+    vi.spyOn(harness.app, 'show').mockImplementation((shownOrg: string) => {
+      const entry = { org: shownOrg, ended: false };
+      showings.push(entry);
+      const end = original(shownOrg);
+      return () => {
+        entry.ended = true;
+        end();
+      };
+    });
     await act(async () => harness.router.navigate(`/o/${org}/t/${task}?tab=chat#end`));
     await waitFor(() => expect(harness.router.state.location.pathname).toBe('/orchestrator'));
     expect(harness.router.state.location.search).toBe('?tab=chat');
     expect(harness.router.state.location.hash).toBe('#end');
+    // the redirect names the org the shell showed for it, and the orchestrator page takes that showing over
+    expect(harness.router.state.location.state).toEqual({ shown: org });
     expect(harness.app.store.getState().session.activeOrg).toBe(other);
-    expect(harness.live).toHaveBeenCalledOnce();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // one stream of the private org on the way to the page, and no stream of the selected org in between
+    const streams = harness.live.mock.calls.map(([wiring]) => (wiring as { org: string }).org);
+    expect(streams).toEqual([org, other, org]);
+    expect(harness.app.shownOrg).toBe(org);
+    // the shell's own showing did not end on the way: the hand-over never waits for the page's lazily loaded code
+    expect(showings[0]).toEqual({ org, ended: false });
+    // a navigation inside the page without the navigation state (a tab) ends the shell's showing, not the page's: the
+    // private org's channel keeps running and no stream of the selected org starts
+    await act(async () => harness.router.navigate('/orchestrator?tab=terminal', { replace: true }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(showings[0]!.ended).toBe(true);
+    expect(harness.app.shownOrg).toBe(org);
+    expect(harness.live.mock.calls.map(([wiring]) => (wiring as { org: string }).org)).toEqual([org, other, org]);
+    // leaving the page ends every showing, and the selected org's channel runs again
+    await act(async () => harness.router.navigate('/settings'));
+    await waitFor(() => expect(harness.app.shownOrg).toBeNull());
+    expect(showings.every((entry) => entry.ended)).toBe(true);
+    await waitFor(() => expect(harness.live.mock.calls.at(-1)![0]).toMatchObject({ org: other }));
+  });
+
+  it('keeps the private org shown when an old link opens in a tab where no org is active yet', async () => {
+    let org = '';
+    const harness = await renderApp('/settings', {}, async (made) => {
+      org = (await onboard(made)).org!;
+    });
+    await screen.findByTestId('settings.page');
+    await waitFor(() => expect(harness.live).toHaveBeenCalledOnce());
+    // the landing org of this browser is another one (DFX); its channel ran last, but no org is active in this tab yet
+    const other = '0190f000-0000-7000-8000-0000000000dd';
+    act(() => harness.app.activate(other));
+    await waitFor(() => expect(harness.live).toHaveBeenCalledTimes(2));
+    act(() => harness.app.store.update('session', (session) => ({ ...session, activeOrg: null })));
+    vi.spyOn(harness.app, 'landingOrg').mockReturnValue(other);
+    const task = '0190f000-0000-7000-8000-0000000000e4';
+    const me = { id: harness.app.userId! } as never;
+    act(() =>
+      putTasks(harness.app.store, [
+        taskRow(
+          { org, wg: org, me },
+          { task_id: task, agent_profile: { name: 'orchestrator', operations: [], reads: 'all' } },
+        ) as TaskRow,
+      ]),
+    );
+    await act(async () => harness.router.navigate(`/o/${org}/t/${task}`));
+    await waitFor(() => expect(harness.router.state.location.pathname).toBe('/orchestrator'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    // the landing org became the active one on the way, but the private org's channel was never left
+    expect(harness.app.store.getState().session.activeOrg).toBe(other);
+    expect(harness.app.shownOrg).toBe(org);
+    const streams = harness.live.mock.calls.map(([wiring]) => (wiring as { org: string }).org);
+    expect(streams).toEqual([org, other, org]);
   });
 
   it('makes the private org active for its other tasks and for a task that cannot be read', async () => {
@@ -296,6 +363,8 @@ describe('layout', () => {
     const own = '0190f000-0000-7000-8000-0000000000e2';
     const unknown = '0190f000-0000-7000-8000-0000000000e3';
     act(() => putTasks(harness.app.store, [taskRow({ org, wg: org, me }, { task_id: own }) as TaskRow]));
+    // while a row is still loading, the private org's channel runs without making it active (no stream in between)
+    const shown = vi.spyOn(harness.app, 'show');
     for (const task of [own, unknown]) {
       await act(async () => harness.router.navigate('/settings'));
       act(() => harness.app.store.update('session', (session) => ({ ...session, activeOrg: other })));
@@ -304,6 +373,9 @@ describe('layout', () => {
       expect(harness.router.state.location.pathname).toBe(`/o/${org}/t/${task}`);
     }
     expect(harness.app.store.getState().chat.loads[unknown]?.status).toBe('error');
+    // only the task whose row was not known yet was shown while it loaded; the one in the store was not
+    expect(shown.mock.calls).toEqual([[org]]);
+    expect(harness.app.shownOrg).toBeNull();
   });
 
   it('names a missing event head of a blocked org as none, like a missing log head', async () => {

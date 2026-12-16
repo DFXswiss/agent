@@ -141,8 +141,8 @@ export class AppSession {
   #runner: JobRunner | null = null;
   #reader: EventReader | null = null;
   #live: { readonly org: string; readonly connection: Promise<LiveConnection | null> } | null = null;
-  /** The org a page shows without making it active (`show`), else null. */
-  #shown: string | null = null;
+  /** The showings of orgs a page shows without making them active (`show`), oldest first; each is its own object. */
+  #showings: readonly { readonly org: string }[] = [];
   /** The handle of the `interval` timer while unlocked. */
   #interval: unknown = null;
   /** This browser keeps the signed-in user's identity with its device key (rule E-40). */
@@ -485,43 +485,49 @@ export class AppSession {
   }
 
   /**
-   * Makes `org` the active org: its live channel runs (one org at a time, 03-api.md section 5). The channel of the
-   * org before is stopped first; only then does the new one start, so a switch never holds two streams.
+   * Makes `org` the active org: its live channel runs (one org at a time, 03-api.md section 5), unless a page still
+   * shows another org (`show`), whose channel then runs until its last showing ends. The channel of the org before is
+   * stopped first; only then does the new one start, so a switch never holds two streams.
    */
   activate(org: string): void {
     setActiveOrg(this.store, org);
-    this.#shown = null;
     if (this.store.getState().session.phase === 'unlocked') this.rememberOrg(org);
-    this.#connect(org);
+    // a showing still running keeps its channel (the shell activates the landing org on the way to the orchestrator
+    // page); the active org's channel runs once the last showing ended (`show`)
+    this.#connect(this.shownOrg ?? org);
   }
 
   /**
    * Shows `org` on a page that belongs to no organization (the hosted orchestrator, ADR-320, ADR-763): its live channel
    * runs, but the active org - the org switcher, the remembered org and every section of the active org - stays as
-   * the user chose it. The returned function ends the showing; the channel of the active org then runs again, unless
-   * the page that follows made `org` (or another one) active meanwhile, so leaving to that org never starts a second
-   * stream in between.
+   * the user chose it. Every call is a showing of its own (the shell and the page may show the same org at once); the
+   * returned function ends only this one. While another showing is left, its org's channel runs; after the last one
+   * the channel of the active org runs again, unless the page that follows made an org active or showed one
+   * meanwhile, so leaving to that org never starts a second stream in between.
    */
   show(org: string): () => void {
-    this.#shown = org;
+    const showing = { org };
+    this.#showings = [...this.#showings, showing];
     this.#connect(org);
-    let ended = false;
     return () => {
-      if (ended) return;
-      ended = true;
-      if (this.#shown !== org) return;
-      this.#shown = null;
+      if (!this.#showings.includes(showing)) return;
+      this.#showings = this.#showings.filter((item) => item !== showing);
+      const left = this.#showings.at(-1);
+      if (left !== undefined) {
+        this.#connect(left.org);
+        return;
+      }
       // after the navigation's effects: a page of the org path that follows has activated its org by then
       queueMicrotask(() => {
         const active = this.store.getState().session.activeOrg;
-        if (this.#shown === null && active !== null) this.#connect(active);
+        if (this.#showings.length === 0 && active !== null) this.#connect(active);
       });
     };
   }
 
-  /** The org a page shows without making it the active one (`show`), else null. */
+  /** The org a page shows without making it the active one (`show`; the newest showing), else null. */
   get shownOrg(): string | null {
-    return this.#shown;
+    return this.#showings.at(-1)?.org ?? null;
   }
 
   /** Runs the live channel of `org` (one org at a time); nothing while it already runs or the identity is locked. */
