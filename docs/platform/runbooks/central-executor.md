@@ -20,8 +20,11 @@ announced a central function.
 - **D-538-2, which host runs the central executor - decided 2026-12-12, changed by the owner on 2026-12-16:** the hub host, never a runner device.
   In the owner's words: "nein, zentrale stelle ist [the hub host], niemals ein runner" and "auf [the hub host] löuft der agent api, das ist der hub, das ist die zentrale".
   Whoever controls the hub host reaches the central executor's keys and the credentials they open (ADR-538 §8, "Compromised hub host").
-- **The login sandbox on the hub host - decided by the owner on 2026-12-16** (ADR-538 §2), in the owner's words (quoted verbatim): "ich kann nicht glauben dass es für sowas eine eigene vm braucht, und wenn dnn kannst ja ne extra lim vm dafür daneben aufbauen".
-  Worked out by the orchestrator under the owner's delegation of that day: the logins of the central executor do not run in nested VMs inside the hub host's VM.
+- **The login sandbox on the hub host - the owner's words of 2026-12-16 and a proposal open for the owner's confirmation** (ADR-538 §2).
+  The owner's words (quoted verbatim): "ich kann nicht glauben dass es für sowas eine eigene vm braucht, und wenn dnn kannst ja ne extra lim vm dafür daneben aufbauen".
+  They decide two things only: the owner doubts that a login needs a VM of its own, and if one is needed, it runs in a separate Lima VM next to the hub host.
+  The container per login below is the proposal of pull request #1448, worked out on the orchestrator's request to propose a lighter way; the owner has not confirmed it yet.
+  Proposed: the logins of the central executor do not run in nested VMs inside the hub host's VM.
   Each login runs in its own container on the hub host, which already runs Docker: one container per login, removed with the login, under its own unprivileged user.
   The container mounts and reaches none of the central executor's keys, the operator's secrets or another login's directory, and has its own network boundary: only the provider's sign-in pages and the login's mailbox, as the outside boundary of the work VMs allows.
   The token is still created by the login program in the central executor, never in the container.
@@ -47,7 +50,7 @@ announced a central function.
   Once the container mode of the logins is built (a later step of ADR-538 P4), the hub host needs Docker for the login containers; it already runs Docker rootful.
   The hub host is a Lima VM (`vmType: vz`, aarch64, a Linux guest from Lima's `docker-rootful` template with Docker rootful, 8 CPU, 16 GiB) on a Mac Studio M3 Ultra running macOS, with Lima 2.3.0 on the Mac that runs it (the operator's infrastructure records).
   The operator measures the exact releases with `cat /etc/os-release` inside the hub host and `sw_vers` on the Mac that runs it.
-  The hub host is itself a vz VM, so login VMs inside it would need nested virtualization; the owner's decision of 2026-12-16 above rules that out: the logins run in containers on the hub host, or, only if that is judged not enough, in a separate Lima VM next to it on the Mac that runs it.
+  The hub host is itself a vz VM, so login VMs inside it would need nested virtualization, which neither the owner's words of 2026-12-16 nor the proposal above uses: the logins run in containers on the hub host (the proposal, open for the owner's confirmation), or, if a VM is needed, in a separate Lima VM next to it on the Mac that runs it (the owner's words).
   The host is the hub host: whoever controls it reaches every credential of the platform and the hub as well (ADR-538 §8, "Compromised central executor" and "Compromised hub host").
   The central executor runs there as a process of its own under an account of its own, shares no key with the hub, and its keys never enter the hub's process (ADR-538 §1).
 - The platform root key is at hand for two steps: the certification and the central certificate
@@ -63,10 +66,13 @@ On a host of a central executor that is not itself a VM, keep
 process of the host that holds the keys (ADR-538 §2, ADR-100 §3).
 The login VMs are the host's work VMs of the scope
 `login`; they need no setting of their own.
-The hub host is itself a VM: there the logins run in a container each (the owner's decision of 2026-12-16, above), and no login runs in a nested VM.
+The hub host is itself a VM: there no login runs in a nested VM, and by the proposal above, open for the owner's confirmation, the logins run in a container each.
 That mode of `LOGIN_SANDBOX` is not built yet (a later step of ADR-538 P4).
 Until it is built, no subscription login runs on the hub host: the logins stay where they run today, on the runner devices, which keep them until P6.
-For the hub host, step 4 (its central certificate) therefore waits until the container mode of the logins is built: once a valid central certificate names it, the hub prefers it for new subscription logins and the checks (§4), and without that mode it has no sandbox to run them in (decided by the orchestrator under the owner's delegation of 2026-12-16).
+For the hub host, step 3 (enrolment and certification) and step 4 (its central certificate) therefore wait until the container mode of the logins is built, and step 3 is done only when step 4 can follow at once.
+The reason: once a valid central certificate names it, the hub prefers it for new subscription logins and the checks (§4), and without that mode it has no sandbox to run them in; certified without a central certificate it would be an ordinary platform device that may receive sessions (§3).
+This hold is the decision of pull request #1448 in reply to a review finding, open for the owner's confirmation; it is no decision of the owner.
+Its consequence: every central function needs a valid central certificate and no second central executor is allowed (§6), so until the container mode exists the measurement, the renewals, the hand-overs of renewals and of minted tokens, the relay, the operations of P4 and the central secrets stay on the runner devices, and none of them runs on the hub host.
 
 Every runner of this release announces the central functions it can take (`central.requests`,
 `central.measurement`, and `central.relay` and `central.secrets` while `RELAY_URL` and `RELAY_LISTEN` are set); the hub uses them only for a device a valid central certificate names, so the announcement
@@ -76,6 +82,8 @@ Since step P4 every runner also announces `central.revocation`, under the same r
 Never name a host that provides VMs for sessions in a central certificate (step 4).
 
 ## 3. Enroll and certify
+
+On the hub host this step waits too (§2): no enrolment and no certification before the container mode of the logins is built and step 4 can follow at once.
 
 Exactly as a platform device ([device-certification.md §1](device-certification.md#1-platform-device)): platform
 invitation, `agent-runner enroll`, `agent-hub platform certify`.
@@ -90,6 +98,7 @@ The hub host must take no session in that window (rule E-78, rule E-88 and the o
 ## 4. Name it: the central certificate
 
 On the hub host this step waits until the container mode of the logins is built (§2): a valid central certificate makes the hub send new subscription logins and the checks to the host (below), and until that mode exists no login may run there.
+Every central function needs this certificate, so until then the measurement, the renewals, the hand-overs of renewals and of minted tokens, the relay, the operations of P4 and the central secrets stay on the runner devices.
 
 On the operator's machine, with the root key:
 

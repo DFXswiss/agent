@@ -4565,6 +4565,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
   - Gebauter Stand heute: Seit dem Entscheid D-538-2 vom 2026-12-16 läuft der zentrale Ausführer auf dem Hub-Host, nie auf einem Runner-Gerät ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9); in der Produktion ist noch keiner installiert.
     Wer den Hub-Host beherrscht, erreicht damit die Schlüssel des zentralen Ausführers – den zentralen Plattform-Schlüssel, jeden `CK` und die Schlüssel jeder Organisation mit Plattform-Zugang – und jede Zugangsdaten-Aufzeichnung, die sie öffnen: dieselbe Reichweite wie ein kompromittierter zentraler Ausführer ([ADR-538](adr/538-a-runner-is-only-hardware.md) §8, „Compromised hub host“).
     Getrennt bleiben die Hub-Anwendung und der Ausführer als Prozesse unter eigenen Konten ohne gemeinsamen Schlüssel; die Grenze des Hosts trennt sie nicht mehr.
+    Root auf dem Hub-Host oder ein Prozess, der aus dem Hub, aus dem Ausführer oder aus dem Container eines Logins (geteilter Kernel, [ADR-538](adr/538-a-runner-is-only-hardware.md) §2) auf den Host ausbricht, erreicht beide.
     Das Null-Wissen gegenüber dem Hub ([§5](#k-5)) gilt damit für die Hub-Anwendung, nicht gegen den, der den Hub-Host beherrscht.
   - Schließt: Eine erfasste Ausnahme mit ihrem Grund, kein Paket: der Auftraggeber hat den Ausführer am 2026-12-16 trotz dieser Reichweite dorthin gelegt; ändern kann das nur ein neuer Entscheid des Auftraggebers zu D-538-2.
     Bis dahin mindern die Härtung des Hub-Hosts und die Entzertifizierung des Ausführers mit den Rotationen von ADR-538 §8 den Schaden

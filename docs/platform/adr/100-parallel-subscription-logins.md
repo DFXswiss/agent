@@ -4,7 +4,8 @@ Status: Accepted (2026-11-26)
 Changed 2026-12-12 by the owner's decision "the hub stores no pictures" ([amendment below](#amendment-2026-12-12-the-hub-stores-no-pictures)):
 the picture of a check for humans is no stored response any more; the hub only relays the newest one.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the logins run in the central executor, not on a runner device of the platform; §3: the login VMs (`LOGIN_SANDBOX=vm`, one per login) run on the central executor's host, isolated from its keys, and leave the runner devices with P6 (§2); devices of an organization keep this decision until D-538-1 (§6).
-Since the owner's decision of 2026-12-16 ([ADR-538](538-a-runner-is-only-hardware.md) §2): on the hub host, where the central executor runs, each login runs in a container of its own, never in a nested VM; a container mode of `LOGIN_SANDBOX` is a target of ADR-538 P4, not built yet.
+Since 2026-12-16 ([ADR-538](538-a-runner-is-only-hardware.md) §2): on the hub host, where the central executor runs, no login runs in a nested VM; the owner's words of that day doubt that a login needs a VM of its own and, if one is needed, place it in a separate Lima VM next to the hub host.
+A container of its own per login is the proposal of pull request #1448, open for the owner's confirmation; a container mode of `LOGIN_SANDBOX` is a target of ADR-538 P4, not built yet.
 
 - [KONZEPT](../KONZEPT.md): [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-27](../KONZEPT.md#e-27), [E-31](../KONZEPT.md#e-31), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no
