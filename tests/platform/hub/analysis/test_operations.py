@@ -177,7 +177,7 @@ def test_a_merge_refused_runner_outdated_reads_rights_denied_for_an_older_device
 
 def test_the_merged_groups_keep_the_order_of_the_statement() -> None:
     """Count descending, then the values ascending with null last, as `_groups` orders them."""
-    groups = [
+    groups: list[dict[str, Any]] = [
         {"type": "a.b", "state": "rejected", "error_code": "runner_outdated", "count": 2},
         {"type": "a.b", "state": "succeeded", "error_code": None, "count": 2},
         {"type": "a.b", "state": "rejected", "error_code": "params_invalid", "count": 1},

@@ -92,9 +92,6 @@ CARRIER = {
     "review_once": "github.comment",
 }
 """For every `OPTIONAL` and `GATED` field, a type whose registration carries it."""
-LEFT_OUT = {"label_ci": None, "review_once": None, "merge_release": None}
-"""The keyword of `Ops.request` that leaves out a field a current runner names by default for its types; the other
-fields are absent unless given."""
 WINDOW = sorted(name for name, fact in compat.FACTS.items() if fact.when_missing in (compat.OPTIONAL, compat.GATED))
 
 
@@ -107,8 +104,17 @@ def _announce(ops: Ops, *tokens: str) -> None:
 
 
 def _without(ops: Ops, session: str, name: str, op_type: str) -> dict[str, Any]:
-    keywords = {name: LEFT_OUT[name]} if name in LEFT_OUT else {}
-    body = ops.request(session, op_type, **keywords)
+    """A registration of `op_type` without the field `name`: `Ops.request` names `label_ci`, `review_once` and
+    `merge_release` for their types as a current runner does unless its keyword is None; the other fields are absent
+    unless given."""
+    if name == "label_ci":
+        body = ops.request(session, op_type, label_ci=None)
+    elif name == "review_once":
+        body = ops.request(session, op_type, review_once=None)
+    elif name == "merge_release":
+        body = ops.request(session, op_type, merge_release=None)
+    else:
+        body = ops.request(session, op_type)
     assert name not in body
     return body
 
