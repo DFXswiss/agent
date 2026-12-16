@@ -436,4 +436,5 @@ branch and its push run.
 
 By the owner's words quoted in [ADR-1065](1065-a38-test-and-review-protocol.md) section 8, the release gate dispatches each heavy suite that has no run at the newest staging head, once per head, on GitHub Actions.
 This overrides point (4) of section 1 for that head only; no pull request into `develop` gets a heavy suite without a person's start.
+It also overrides point (5) for staging: the gate's run of a suite on a newer staging head replaces a run of an older staging head in the suite's group, also one a person started there, while develop and main keep the rule that a newer commit cancels no heavy suite.
 The release gate has no concurrency group any more: a run that finds a newer judging run ends green as superseded, so no cancelled check run stays on the newest commit.
