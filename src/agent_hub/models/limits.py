@@ -774,20 +774,23 @@ def worked(connection: Connection, session: UUID, at: datetime, record: str | No
 
 _SESSIONS = (
     "SELECT a.session_id FROM hub.session_access a JOIN hub.session s ON s.id = a.session_id"
-    " JOIN hub.device d ON d.id = s.device_id"
-    + PROGRAM_JOIN
-    + " WHERE a.session_id = ANY(ARRAY(SELECT l.id FROM hub.session l WHERE l.state NOT IN ('stopped', 'failed')))"
+    " JOIN hub.device d ON d.id = s.device_id" + PROGRAM_JOIN + " WHERE a.session_id = ANY(ARRAY("
+    "SELECT x.session_id FROM hub.session_access x WHERE x.key = ANY(%(keys)s) AND x.key IS NOT NULL AND x.applied"
+    " UNION SELECT l.id FROM hub.session l WHERE l.state NOT IN ('stopped', 'failed')"
+    " AND (l.owner_id::text = ANY(%(owners)s) OR l.device_id::text = ANY(%(devices)s))))"
     " AND a.applied AND s.state NOT IN ('stopped', 'failed')"
     " AND (NOT %(waiting)s OR a.wait IS NOT NULL) AND "
     + ACCESS_KEY.format(key="a.key", order="a")
     + " = ANY(%(keys)s) ORDER BY a.session_id"
 )
-"""The live sessions on some accesses (`sessions_on`). The orders are read by their primary key from the live sessions
-(`session_live`, a few thousand at most), never by a scan of every order ever kept: with the join alone the planner
-hashed all of `hub.session_access` (one row per session, ended ones included: 300,000 at the volume of
-`tests/platform/hub/models/test_program_limits_timing.py`, 20 ms) against the live ones - the most of the cost of an
-observation that makes a limit (`agent_hub.models.outbox.access_observation`). The rows are the same; the live
-condition stays on `s` as well."""
+"""The live sessions on some accesses (`sessions_on`). The keys name the only sessions whose order can match
+(`ACCESS_KEY`): an order whose own key is one of them (`session_access_key`), and a live session of an owner an own
+key names (`own:<owner>`, `own:<family>:<owner>`) or on a device a key of DFX access names (`dfxkey:<device>`)
+(`session_live`); only their orders are read, by their primary key, and the full condition decides as before, so
+the rows are the same. With the join alone the planner hashed every order ever kept (one row per session, ended ones
+included: 300,000 at the volume of `tests/platform/hub/models/test_program_limits_timing.py`, 10 to 20 ms, about
+100 ms with a cold cache) against the live sessions - the most of the cost of an observation that makes a limit
+(`agent_hub.models.outbox.access_observation`)."""
 
 
 LIMIT_KEY = (
@@ -875,7 +878,14 @@ def sessions_on(connection: Connection, keys: Iterable[str], *, waiting: bool = 
     wanted = sorted(set(keys))
     if not wanted:
         return []
-    rows = connection.execute(_SESSIONS, {"keys": wanted, "waiting": waiting}).fetchall()
+    values = {
+        "keys": wanted,
+        "waiting": waiting,
+        # the owners and devices the keys of `ACCESS_KEY` without a key of the order name (`_SESSIONS`)
+        "owners": [key.rsplit(":", 1)[1] for key in wanted if key.startswith(OWN)],
+        "devices": [key.removeprefix(DFX_KEY) for key in wanted if key.startswith(DFX_KEY)],
+    }
+    rows = connection.execute(_SESSIONS, values).fetchall()
     return [UUID(str(row[0])) for row in rows]
 
 
