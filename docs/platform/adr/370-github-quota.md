@@ -10,6 +10,7 @@ Amended by [ADR-809](809-github-quota-installation-cache-inline-merges-graphql-r
 answers and archives of a GitHub App's installation tokens are keyed by the App, the installation, the repository and
 the permission set, which every token of that key shares (§2).
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the quota of a GitHub account is counted and measured by the central executor that runs the operations and the branch keeper's reads, not by a runner device of the platform (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
+Amended 2026-12-15 by rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md) §3, P8 and P9; ADR-538 §4b points 6 and 7, pull request #1320): the keeper's reads and the outcome reads are coordination on the hub with its own budget; the central executor counts only the quota of the operations it runs.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no

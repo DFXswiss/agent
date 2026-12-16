@@ -46,6 +46,7 @@ select them, and per pair of a field and an operator one clause against single v
 read by the hub's tests
 (`tests/platform/hub/tasks/test_query_vectors.py`), the agent tool's (`tests/platform/tool/test_taskquery.py`,
 `test_queryplan.py`) and, with work package WM-11, the web client's parser.
+`deploy/passkey.json` holds one approval passkey assertion of ADR-849 section 1, recorded once with WebCrypto because ECDSA in the browser is random; `agent_hub.deploy.sshsig` and `web/src/core/deploy/sshsig.ts` build its armored signature byte for byte (`tests/platform/hub/deploy/test_passkey.py`, `web/tests/core/deploy/sshsig.test.ts`).
 `features/kinds.json` holds the event kinds of a feature (ADR-906
 section 11) and the kinds the web client names in its pull after `resync` for a hub with the features on and off,
 read by the hub's tests (`tests/platform/hub/tasks/test_query.py`) and the web client's

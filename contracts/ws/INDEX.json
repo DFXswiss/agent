@@ -151,10 +151,6 @@
           "data": "ws/device/github_events.json"
         },
         {
-          "type": "repo_overview",
-          "data": "ws/device/repo_overview.json"
-        },
-        {
           "type": "fix_order_now",
           "data": "ws/device/fix_order_now.json"
         }
