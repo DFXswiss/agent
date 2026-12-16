@@ -17,10 +17,13 @@ Work VMs, test runs and the CI VMs of a session start on the session's device (A
 affinity): they are part of their session's unit and never placed by the hub on their own, so they count through it.
 
 **Reserved work and herding.** A placement and the write of its device happen in one transaction; `counts` takes the
-transaction lock `LOCK` first (`pg_advisory_xact_lock`), so a second placement waits until the first one committed and
-then counts it. Requests that arrive together between two heartbeats are therefore counted one after the other and
-never all land on the same device (the burst of ADR-819 section 7 is gone). The lock is taken after the row locks of
-the work being placed (task, session) and the paths write after it only rows they already hold or create.
+global audit lock first (`LOCK` is `agent_hub.audit.chain.AUDIT_LOCK`, `pg_advisory_xact_lock`), so a second placement
+waits until the first one committed and then counts it. Requests that arrive together between two heartbeats are
+therefore counted one after the other and never all land on the same device (the burst of ADR-819 section 7 is gone).
+It is the audit lock on purpose, not a lock of its own: every placement path appends its audit row in the same
+transaction and so takes that lock anyway, until its commit; a second lock would be taken in either order by
+different paths (a placement before its audit row, a registration of `agent_hub.operations.register` after the audit
+lock) and could deadlock. Taking the one lock earlier only holds it longer.
 
 **Completions and changing eligibility** need no bookkeeping of their own: a session that ended (`stopped`, `failed`,
 `suspended`) leaves `OCCUPYING`, a build that ended leaves `BUILD_STATES`, and a device that is not eligible is no
@@ -31,25 +34,28 @@ capacity) - but only when every device of the decision reports them; otherwise e
 does not report its cores never weighs as much as 36 others. Equal devices weigh the same, so equal work differs by at
 most one between them.
 
-**Ties** (`spread`): among devices with the same occupancy after the placement (and the same load score) the hub takes
-the device with the smallest rendezvous hash of the work's key, the decision's round (the total occupancy of the
-eligible devices) and the device ID - deterministic for the same inputs, and without a fixed bias towards any device
-ID: the round changes with every placement, so equal devices take turns.
+**Ties** (`turns`, `turn`): among devices with the same occupancy after the placement (and the same load score) the
+hub takes them in turn: the devices of the decision are ranked by their ID, and the rank is moved back by the
+decision's round (the total occupancy of the eligible devices) and by its cycle (the round divided by their number),
+modulo their number. The round grows by one with every placement, so the first place among equal devices passes from
+one device to the next, and each cycle starts one device further - deterministic for the same inputs, and no device ID
+is preferred for good, also not for the unit left over.
 """
 
 from __future__ import annotations
 
-import hashlib
 from collections.abc import Iterable, Mapping, Sequence
 from fractions import Fraction
 from typing import Any
 
 import psycopg
 
+from agent_hub.audit.chain import AUDIT_LOCK
+
 Connection = psycopg.Connection[Any]
 
-LOCK = 1452_0001
-"""The transaction lock of every automatic placement (`counts`)."""
+LOCK = AUDIT_LOCK
+"""The transaction lock of every automatic placement (`counts`): the global audit lock (module docstring)."""
 OCCUPYING = (
     "requested",
     "vm_assigning",
@@ -121,7 +127,7 @@ def weights(reported: Mapping[str, int]) -> dict[str, int]:
     1 for each."""
     if reported and all(value > 0 for value in reported.values()):
         return dict(reported)
-    return {device: 1 for device in reported}
+    return dict.fromkeys(reported, 1)
 
 
 def after(occupancy: int, weight: int) -> Fraction:
@@ -130,11 +136,20 @@ def after(occupancy: int, weight: int) -> Fraction:
     return Fraction(occupancy + 1, max(weight, 1))
 
 
-def spread(work: str, round_: int, device_id: str) -> int:
-    """The rendezvous hash of the work's key, the decision's round and a device (module docstring): the tie key,
-    smaller first."""
-    digest = hashlib.sha256(f"{work}\x1f{round_}\x1f{device_id}".encode()).digest()
-    return int.from_bytes(digest[:8], "big")
+def turns(device_ids: Iterable[str]) -> dict[str, int]:
+    """The tie key of every device of one decision (module docstring): its rank among the decision's device IDs, moved
+    back by the round (their total units) and taken modulo their number, smaller first. Each placement raises the
+    round by one, so the first place among equal devices passes to the next device ID in turn."""
+    ordered = sorted(set(device_ids))
+    return {device: index for index, device in enumerate(ordered)}
+
+
+def turn(ranks: Mapping[str, int], round_: int, device_id: str) -> int:
+    """The tie key of `device_id` (`turns`): `(rank - round - cycle) mod n`, the cycle being `round // n`. Within a
+    cycle the equal devices come one after another; each new cycle starts one device further, so the unit left over
+    when the work does not divide evenly falls on another device each cycle, never always on the smallest ID."""
+    count = len(ranks)
+    return (ranks[device_id] - round_ - round_ // count) % count
 
 
 def text(rows: Iterable[tuple[str, int, int]]) -> str:

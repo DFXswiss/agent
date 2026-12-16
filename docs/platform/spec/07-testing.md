@@ -280,7 +280,7 @@ and the agent tool.
   - Name: Device assignment and scheduling
   - Topology: T1
   - Steps (summary): Two devices (second runner instance with its own home on the runner device) assigned to one wg; a second wg with first one of them, then both; a device with one VM slot for two wgs
-  - Asserted outcomes: Scheduler order of 03 §4.6.2 (ADR-819): the eligible device with the lowest stored load score (`hub.device.load_score`), the smaller device ID among equal scores; only assigned devices are candidates; the estimate follows the wg's VM on the chosen device (running 2500 ms, stopped 6500 ms, a pool VM 3000 ms);
+  - Asserted outcomes: Scheduler order of 03 §4.6.2 (ADR-1452, ADR-819): with equal occupancy, the eligible device with the lowest stored load score (`hub.device.load_score`), the smaller device ID first among equal scores in the first round; only assigned devices are candidates; the estimate follows the wg's VM on the chosen device (running 2500 ms, stopped 6500 ms, a pool VM 3000 ms);
     a running VM of the wg attracts nothing when the other device's score is not higher; a device that refused for lack of capacity is left out until its next heartbeat
 - ID: E2E-39
   - Name: Existing user joins a further org

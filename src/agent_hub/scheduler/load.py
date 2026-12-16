@@ -41,8 +41,8 @@ from its report like every other device:
 
 Occupancy (ADR-1452, KONZEPT E-71 as changed on 2026-12-16): every candidate carries its active and reserved work
 units across every organization (`Candidate.occupancy`, `agent_hub.scheduler.occupancy.counts`, read after the
-placement lock in the placing transaction) and its reported CPU cores (`Candidate.cores`), which the order balances;
-`refreshed` reads them again for a path that read its candidates in an earlier transaction.
+placement lock in the placing transaction by `refreshed`, right before each decision) and its reported CPU cores
+(`Candidate.cores`), which the order balances.
 
 Load (ADR-819): the device's newest stored load measurement (`hub.device.load_score`, `load_measured_at`, written by
 `agent_hub.stream.presence.heartbeat` with every heartbeat that carries one) counts as `Candidate.load`; the placement
@@ -304,8 +304,10 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
     found = _rows(connection, wg_id, now, online_seconds)
     unpaid = bool(found) and credit.exhausted(connection, found[0][9], now)
     failed = health.failures(connection, now, [str(row[0]) for row in found])
-    # ADR-1452: every device's active and reserved work across every organization, after the placement lock
-    units = occupancy.counts(connection, [str(row[0]) for row in found])
+    # ADR-1452: every device's active and reserved work across every organization, read without a lock: the candidates
+    # are read before the row locks on some paths (`agent_hub.capacity.rebalance.prepare`); the decision reads them
+    # again after the placement lock (`refreshed`)
+    units = occupancy.counts(connection, [str(row[0]) for row in found], locked=False)
     return [
         Candidate(
             device_id=str(row[0]),
@@ -328,9 +330,10 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
 
 
 def refreshed(connection: Connection, found: list[Candidate]) -> list[Candidate]:
-    """`found` with the occupancy of every candidate read again after the placement lock (ADR-1452): for a path that
-    read its candidates in an earlier transaction and places in a later one (`agent_hub.scheduler.reschedule`), so the
-    sessions placed meanwhile by any path count."""
+    """`found` with the occupancy of every candidate read again after the placement lock (ADR-1452,
+    `agent_hub.scheduler.occupancy.lock`): every automatic decision calls it right before it chooses, after the row
+    locks of its work, so the work placed meanwhile by any path - also in an earlier transaction of the same round
+    (`agent_hub.scheduler.reschedule`) - counts."""
     units = occupancy.counts(connection, [item.device_id for item in found])
     return [replace(item, occupancy=units.get(item.device_id, 0)) for item in found]
 
@@ -583,4 +586,4 @@ def decide(
         return no_runtime(found.runtime)
     if not found.candidates:
         return without_device(connection, wg_id)
-    return choose(found.candidates, now=now, preferred=found.preferred, work="" if task is None else str(task))
+    return choose(refreshed(connection, found.candidates), now=now, preferred=found.preferred)

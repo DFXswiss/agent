@@ -245,10 +245,10 @@ def test_placements_are_booked_on_the_candidates(desk: Desk) -> None:
     assert desk.task(waits)["state_reason"] == "capacity_exhausted"
 
 
-def test_every_placement_of_a_round_goes_to_the_lowest_score(desk: Desk, caplog: pytest.LogCaptureFixture) -> None:
-    """ADR-819 section 7, the rule taken literally: the stored scores do not move within a round and the hub adds
-    nothing to a score for the sessions it just placed, so every waiting session goes to the device with the lowest
-    score while it has room - here the room of one new VM for all of them."""
+def test_a_round_spreads_over_the_devices_by_their_occupancy(desk: Desk, caplog: pytest.LogCaptureFixture) -> None:
+    """ADR-1452 (amending ADR-819 section 7): the stored scores do not move within a round, but each session's
+    transaction counts the sessions placed before it (`load.refreshed`), so the round spreads: the first goes to the
+    lower score, the second to the other device (fewer units), the third to the lower score again (equal units)."""
     sessions = sorted(waiting(desk)[1] for _ in range(3))  # same creation time: placed in ID order
     cool, warm = desk.scene.other_device, desk.scene.device
     desk.online(cool, {**CAPACITY, "cpus": 4}, load=(50, 30))
@@ -257,13 +257,16 @@ def test_every_placement_of_a_round_goes_to_the_lowest_score(desk: Desk, caplog:
     assert desk.load(warm) is not None
     caplog.set_level(logging.INFO, logger="agent_hub.scheduler")
     assert reschedule.reschedule(desk.hub.app.state.hub, [UUID(desk.wg)]) == 3
-    assert [desk.session(session)["device_id"] for session in sessions] == [cool.id, cool.id, cool.id]
+    assert [desk.session(session)["device_id"] for session in sessions] == [cool.id, warm.id, cool.id]
     placed = [record.getMessage() for record in caplog.records if "scheduler.placed" in record.getMessage()]
-    # the first needs a new VM; the next ones are pending sessions of the workgroup with room in that VM
+    # the third is a pending session of the workgroup with room in the VM the first one needs
     assert placed == [
-        f"scheduler.placed session={session} device={cool.id} score=50 new_vm={new_vm} pinned=no"
-        f" candidates={cool.id}:50,{warm.id}:70 not_eligible=-"
-        for session, new_vm in zip(sessions, ["yes", "no", "no"], strict=True)
+        f"scheduler.placed session={sessions[0]} device={cool.id} score=50 new_vm=yes pinned=no"
+        f" candidates={cool.id}:50,{warm.id}:70 occupied={cool.id}:0/4,{warm.id}:0/4 not_eligible=-",
+        f"scheduler.placed session={sessions[1]} device={warm.id} score=70 new_vm=yes pinned=no"
+        f" candidates={warm.id}:70,{cool.id}:50 occupied={warm.id}:0/4,{cool.id}:1/4 not_eligible=-",
+        f"scheduler.placed session={sessions[2]} device={cool.id} score=50 new_vm=no pinned=no"
+        f" candidates={cool.id}:50,{warm.id}:70 occupied={cool.id}:1/4,{warm.id}:1/4 not_eligible=-",
     ]
     # nothing was added to the stored score
     stored = desk.load(cool)

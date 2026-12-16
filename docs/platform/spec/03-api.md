@@ -1278,17 +1278,12 @@ score** per device, `min(100, max(cpu_use_pct, memory_use_pct))` (`core.score`),
 clock at the receipt of the heartbeat, stores every measurement (`hub.device_load`, append-only, one row per heartbeat
 that carries one, so one per device and 15 seconds; the two figures are never part of the stored `device.capacity`) and keeps the newest score on the device (`device.load_score`, `device.load_measured_at`;
 `agent_hub.stream.presence.record_load`, `02-data-model.md` §2.1 and §2.8).
-A new session goes to the **eligible
-device with the lowest stored score; among equal scores the smallest device ID wins.
-That is the whole order**
-(`core.judge`, `core.choose`): nothing else orders the devices - no level, no CPU bound, no starts in flight, no free
-RAM or free slots as a rank, no waiting work VM queue, no inbox catch-up.
-A workgroup's running VM on one device is no
-reason to prefer that device: when another eligible device has a lower score the session goes there, and a new VM
-starts there if the workgroup has none.
-Every session placed between two measurements sees the same stored scores, so
-all of them go to the same device while it stays eligible; the hub adds nothing to a score for the sessions it just
-placed (ADR-819 §7).
+A new session goes to the **eligible device with the smallest occupancy once it takes the work** - its active and reserved work units across every organization (occupying sessions, children included, running central builds, handed runs; `agent_hub.scheduler.occupancy.counts`) plus one, per its CPU cores when every eligible device reports them, else per device;
+**among equal occupancies the lowest stored score; among equal scores the devices take turns** (`occupancy.turn`: the rank of the device ID moved back by the round and its cycle).
+That is the whole order (ADR-1452 amending ADR-819 §4; `core.judge`, `core.order`, `core.choose`): no level, no CPU bound, no free RAM or free slots as a rank, no inbox catch-up.
+A workgroup's running VM on one device is no reason to prefer that device.
+Each decision reads the occupancy after the global audit lock in its own transaction (`load.refreshed`), so the sessions placed between two measurements count one after another and spread over the eligible devices; the stored score stays as measured (ADR-1452 §3, replacing ADR-819 §7).
+The job `capacity.rebalance` also moves idle main sessions where that makes the occupancy clearly more even (ADR-1452 §6, `agent_hub.capacity.balance`).
 
 **Eligible** is a yes or a no before the order, never a rank; a device that fails one point is no candidate, whatever
 its score (`core.judge`, the first failed point in this order): (1) **online** and not closed for new sessions
@@ -1434,7 +1429,7 @@ A device that refused is not eligible for the refused workgroup (`refused`), and
 judged from its report like every other device (ADR-819 §5, point 7: one rule of one interval for both, in place of
 the former stay behind "until another session of the workgroup is placed there").
 There is no last resort: the
-attempt goes to the eligible device with the lowest score, and when no device is eligible it waits
+attempt goes to the first eligible device in the order above (the smallest occupancy, then the lowest score), and when no device is eligible it waits
 `scheduling` (`capacity_exhausted`) and is placed with the next report that makes one eligible.
 Not after the user
 stopped the session.
@@ -1528,7 +1523,7 @@ A turn it
 cannot cut moves right after its end (`move_after_turn` marked by its `held` row); a request
 that went unanswered is not asked again for that session within 30 minutes.
 Since ADR-819 "room for a task" includes that the device is eligible for it by this scheduler (a fresh load
-score among the points), and among several devices with room the one with the lowest load score is the target; the
+score among the points), and among several devices with room the first in the scheduler's order (the smallest occupancy, then the lowest load score, ADR-1452) is the target; the
 terms of the former order of the devices (CPU over its bound, the headroom step, the free RAM as a rank) are gone.
 
 #### 4.6.3 Follow-up prompts

@@ -130,11 +130,11 @@ def is_short(device: Device, kinds: frozenset[str] = WORK_KINDS) -> bool:
     return device.capacity.low and bool(slow_work(device.queue, kinds))
 
 
-def eligible(candidates: Iterable[Candidate], now: datetime, *, work: str = "") -> list[tuple[Candidate, Fit]]:
+def eligible(candidates: Iterable[Candidate], now: datetime) -> list[tuple[Candidate, Fit]]:
     """The candidates that are eligible at `now` as the scheduler judges them, in its order (the smallest occupancy
-    once it takes the work, then the lowest stored load score, then the rendezvous hash of `work`, ADR-1452;
+    once it takes the work, then the lowest stored load score, then the turn of the round, ADR-1452;
     `agent_hub.scheduler.core.judge`), each with its fit."""
-    return [(item, fit) for _score, item, fit in judge(candidates, now, work=work).eligible]
+    return [(item, fit) for _score, item, fit in judge(candidates, now).eligible]
 
 
 def has_room(item: Candidate, need_mib: int, booked: int) -> bool:
@@ -300,7 +300,7 @@ def plan(connection: Connection, task: Any, source: Device, now: datetime, onlin
         model=model,
     )
     need = need_mib(connection, task.id, now)
-    ordered = [(item, fit) for item, fit in eligible(found.candidates, now, work=str(task.id)) if has_room(item, need, 0)]
+    ordered = [(item, fit) for item, fit in eligible(found.candidates, now) if has_room(item, need, 0)]
     return Plan(
         str(task.id),
         source.device_id,

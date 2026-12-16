@@ -1,12 +1,12 @@
 """The deterministic scheduler (03-api.md section 4.6.2, ADR-002, ADR-009, ADR-013, ADR-049, ADR-075, ADR-819).
 
-`choose(candidates, now=…, preferred=…, work=…)` picks the device for a new session from the devices assigned to the
+`choose(candidates, now=…, preferred=…)` picks the device for a new session from the devices assigned to the
 workgroup (directly or through the organization). The rule is the owner's (E-71 as changed on 2026-12-16, ADR-1452,
 amending ADR-819 section 4): all work is distributed symmetrically across the eligible devices. The session goes to
 the **eligible device with the smallest occupancy once it takes the work** (`occupancy.after`: its active and reserved
-work units across every organization, `Candidate.occupancy`, plus one, per its weight, `Candidate.weight`); among
-equal occupancies the **lowest stored load score** (ADR-819), and among those the smallest **rendezvous hash** of the
-work's key, the decision's round and the device ID (`occupancy.spread`) - never the smallest device ID. Only when
+work units across every organization, `Candidate.occupancy`, plus one, per its weight from `Candidate.cores`); among
+equal occupancies the **lowest stored load score** (ADR-819), and among those the devices **take turns** by the
+decision's round (`occupancy.turn`) - no device ID is preferred for good. Only when
 every eligible device is strained (point 7) does how strained it is come before the occupancy (`room_key`, ADR-1284).
 
 The score (`score`) is the larger of the two percentages a device measures and reports in its heartbeat every 15
@@ -578,7 +578,7 @@ def _absent(item: Candidate) -> str | None:
     return None if item.runs_model else "outdated"
 
 
-def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = False, work: str = "") -> Judged:
+def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = False) -> Judged:
     """Which candidates are eligible at `now` (module docstring): the yes or no of every point in its order, the
     first failed point named as the placement log names it - `offline`, `below_minimum_version` (its runner is below
     the minimum runner version, KONZEPT E-89), `keys`, `unpaid`, `outdated` (it does not run
@@ -588,8 +588,7 @@ def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = Fals
     `strained(<strains>)` (its work would wait while another device that passed the points before has room for it,
     point 7 of the module docstring, ADR-910; the strains joined by `+`). Without `strain` (the targets of ADR-631,
     `agent_hub.capacity.room.eligible`) that point is left out: their own room test decides. Then `failing(<n>)` (point
-    8, with and without `strain`). The eligible ones are in the order of the decision (`order`, ADR-1452); `work` is
-    the key of the work being placed (its task or build), which spreads ties (`occupancy.spread`)."""
+    8, with and without `strain`). The eligible ones are in the order of the decision (`order`, ADR-1452)."""
     eligible: list[tuple[int, Candidate, Fit]] = []
     others: list[tuple[Candidate, str]] = []
     for item in candidates:
@@ -625,18 +624,19 @@ def judge(candidates: Iterable[Candidate], now: datetime, *, strain: bool = Fals
         )
         eligible = [row for row in eligible if row[1].device_id not in failing]
     weights = occupancy.weights({row[1].device_id: row[1].cores for row in eligible})
-    return Judged(tuple(order(eligible, weights, strain=strain, work=work)), tuple(others), weights)
+    return Judged(tuple(order(eligible, weights, strain=strain)), tuple(others), weights)
 
 
 def order(
-    eligible: Iterable[tuple[int, Candidate, Fit]], weights: Mapping[str, int], *, strain: bool, work: str
+    eligible: Iterable[tuple[int, Candidate, Fit]], weights: Mapping[str, int], *, strain: bool
 ) -> list[tuple[int, Candidate, Fit]]:
     """The whole order of the eligible devices (ADR-1452 amending ADR-819 section 4; ADR-1284): with `strain`, the
     least strained device first (`room_key`; equal for every device that is not strained), then the smallest
-    occupancy once it takes the work (`occupancy.after`), then the lowest stored score, then the rendezvous hash of
-    `work`, the round (the eligible devices' total occupancy) and the device ID (`occupancy.spread`)."""
+    occupancy once it takes the work (`occupancy.after`), then the lowest stored score, then the turn of the round (the
+    eligible devices' total occupancy, `occupancy.turn`), so equal devices take turns."""
     rows = list(eligible)
     round_ = sum(row[1].occupancy for row in rows)
+    ranks = occupancy.turns(row[1].device_id for row in rows)
 
     def key(row: tuple[int, Candidate, Fit]) -> tuple[Any, ...]:
         value, item, fit = row
@@ -644,8 +644,7 @@ def order(
             room_key(item, fit) if strain else NOT_STRAINED,
             occupancy.after(item.occupancy, weights.get(item.device_id, 1)),
             value,
-            occupancy.spread(work, round_, item.device_id),
-            item.device_id,  # only for two devices of the same hash, which SHA-256 does not give
+            occupancy.turn(ranks, round_, item.device_id),
         )
 
     return sorted(rows, key=key)
@@ -693,7 +692,8 @@ def _placed(judged: Judged, *, pinned: bool, left: str = "") -> str:
     score_pct, _item, fit = judged.eligible[0]
     listed = ",".join(f"{item.device_id}:{value}" for value, item, _fit in judged.eligible)
     occupied = occupancy.text(
-        (item.device_id, item.occupancy, judged.weights.get(item.device_id, 1)) for _value, item, _fit in judged.eligible
+        (item.device_id, item.occupancy, judged.weights.get(item.device_id, 1))
+        for _value, item, _fit in judged.eligible
     )
     return (
         f"score={score_pct} new_vm={'yes' if fit.new_vm else 'no'} pinned={'yes' if pinned else 'no'}"
@@ -735,22 +735,15 @@ def _reason_among(items: list[Candidate], now: datetime) -> str:
 
 
 def choose(
-    candidates: Iterable[Candidate],
-    *,
-    now: datetime,
-    preferred: str | None = None,
-    avoid: str | None = None,
-    work: str = "",
+    candidates: Iterable[Candidate], *, now: datetime, preferred: str | None = None, avoid: str | None = None
 ) -> Decision:
     """The placement of a new session at the hub's time `now` (module docstring): the chosen device `preferred` when
     it is eligible among all candidates, else the first eligible device in the order of the decision (`order`: the
-    smallest occupancy once it takes the work, then the lowest stored score, then the rendezvous hash of `work` - the
-    key of the session's task -, the round and the device ID); `avoid`: a device the session's failed start was on,
-    left out of the devices the whole
-    judgment found eligible while another one is (module docstring): points 7 and 8 are judged over all candidates
-    first, so avoiding a device never makes a strained or failing one eligible. A chosen device the session's failed
-    start was on is no preference for that attempt: it is avoided like any other device (rule E-78 point 6, the log
-    names `preferred=<device>:avoided`)."""
+    smallest occupancy once it takes the work, then the lowest stored score, then the turn of the round); `avoid`: a
+    device the session's failed start was on, left out of the devices the whole judgment found eligible while another
+    one is (module docstring): points 7 and 8 are judged over all candidates first, so avoiding a device never makes
+    a strained or failing one eligible. A chosen device the session's failed start was on is no preference for that
+    attempt: it is avoided like any other device (rule E-78 point 6, the log names `preferred=<device>:avoided`)."""
     items = list(candidates)
     left = ""
     if preferred is not None and preferred == avoid and any(item.device_id == preferred for item in items):
@@ -758,7 +751,7 @@ def choose(
         # without its chosen VM the chosen device is judged like every other one
         items = [replace(item, pinned_vm=None) if item.device_id == preferred else item for item in items]
     elif any(item.device_id == preferred for item in items):
-        judged = judge(items, now, strain=True, work=work)
+        judged = judge(items, now, strain=True)
         for row in judged.eligible:
             if row[1].device_id == preferred:
                 # the chosen device first, every other candidate as judged
@@ -772,7 +765,7 @@ def choose(
         left = f"preferred={preferred}:{reason}"
         # without its chosen VM the chosen device is judged like every other one
         items = [replace(item, pinned_vm=None) if item.device_id == preferred else item for item in items]
-    judged = judge(items, now, strain=True, work=work)
+    judged = judge(items, now, strain=True)
     if not judged.eligible:
         detail = _not_eligible(judged)
         return NoPlacement(_reason(items, now), detail=f"{left} {detail}" if left else detail)

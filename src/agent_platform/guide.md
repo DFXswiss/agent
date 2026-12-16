@@ -1560,8 +1560,9 @@ that is not `fresh` is older than 30 seconds, and the hub places no new session 
 `session_limit` (sessions per VM of an older runner, null without a limit).
 Read them; do not work them out from
 `capacity`.
-A new session goes to the eligible device with the lowest `score_pct`, the smallest device ID among equal
-scores.
+A new session goes to the eligible device with the fewest active and reserved work units, counted across every
+organization (per CPU core when every device reports its cores); `score_pct` decides only between devices with the
+same count, and equal devices take turns.
 
 **Credentials and connections**
 

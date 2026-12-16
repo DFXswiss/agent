@@ -57,7 +57,7 @@ def test_the_session_goes_to_the_device_with_the_lowest_stored_score(
     assert desk.session(session)["device_id"] == idle.id
     assert placed_lines(caplog) == [
         f"scheduler.placed session={session} device={idle.id} score=12 new_vm=yes pinned=no"
-        f" candidates={idle.id}:12,{busy.id}:97 not_eligible=-"
+        f" candidates={idle.id}:12,{busy.id}:97 occupied={idle.id}:0/1,{busy.id}:0/1 not_eligible=-"
     ]
     # the next measurement turns the order around: 72 % against 97 %
     desk.measure(idle, 5, 97)
@@ -68,7 +68,8 @@ def test_the_session_goes_to_the_device_with_the_lowest_stored_score(
     # the first session's new VM takes the idle device's only free slot: no room for further work there while the busy
     # device has it (ADR-910), so it is named, not ordered
     assert placed_lines(caplog)[-1].endswith(
-        f"score=72 new_vm=no pinned=no candidates={busy.id}:72 not_eligible={idle.id}:strained(slots)"
+        f"score=72 new_vm=no pinned=no candidates={busy.id}:72"
+        f" occupied={busy.id}:0/1 not_eligible={idle.id}:strained(slots)"
     )
 
 
@@ -120,7 +121,7 @@ def test_a_score_older_than_thirty_seconds_is_no_candidate(desk: Desk, caplog: p
     assert desk.session(session)["device_id"] == other.id
     assert placed_lines(caplog) == [
         f"scheduler.placed session={session} device={other.id} score=90 new_vm=yes pinned=no"
-        f" candidates={other.id}:90 not_eligible={idle.id}:stale(31)"
+        f" candidates={other.id}:90 occupied={other.id}:0/1 not_eligible={idle.id}:stale(31)"
     ]
     # its next measurement makes it a candidate again
     desk.measure(idle, 2, 2)
@@ -158,7 +159,7 @@ def test_no_device_reports_its_load_the_task_waits_with_load_unknown(
     assert desk.task(task)["state"] == "starting"
     assert placed_lines(caplog) == [
         f"scheduler.placed session={session} device={never.id} score=55 new_vm=yes pinned=no"
-        f" candidates={never.id}:55 not_eligible={stale.id}:stale(40)"
+        f" candidates={never.id}:55 occupied={never.id}:0/1 not_eligible={stale.id}:stale(40)"
     ]
 
 
@@ -184,7 +185,10 @@ def test_a_chosen_device_is_a_preference_whatever_its_score(desk: Desk, caplog: 
     chosen = decide(desk, pin)
     assert chosen == Placement(loaded.id, 3000)
     assert isinstance(chosen, Placement)
-    assert chosen.detail == f"score=100 new_vm=yes pinned=yes candidates={loaded.id}:100,{idle.id}:0 not_eligible=-"
+    assert (
+        chosen.detail == f"score=100 new_vm=yes pinned=yes candidates={loaded.id}:100,{idle.id}:0"
+        f" occupied={loaded.id}:0/1,{idle.id}:0/1 not_eligible=-"
+    )
     desk.hub.clock.advance(31)
     desk.online(loaded, load=None)
     desk.online(idle, load=(0, 0))

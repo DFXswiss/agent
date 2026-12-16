@@ -92,7 +92,7 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
                 child = child_retry.candidates(connection, session_id, running, now)
                 decision: Decision
                 if child is not None:
-                    decision = choose(child, now=now, work=str(task_id)) if child else load.without_device(connection, wg)
+                    decision = choose(child, now=now) if child else load.without_device(connection, wg)
                     if isinstance(decision, Placement):
                         child_retry.place(
                             connection, task, session_id, UUID(decision.device_id), now=now, effects=effects
@@ -106,7 +106,7 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
                     if owned and not running:
                         decision = load.no_runtime(cast(str, runtime))
                     elif pick:
-                        decision = choose(pick, now=now, preferred=preferred, avoid=avoid, work=str(task_id))
+                        decision = choose(pick, now=now, preferred=preferred, avoid=avoid)
                     else:
                         decision = load.without_device(connection, wg)
                     if isinstance(decision, NoPlacement) and decision.reason == task.state_reason:

@@ -611,8 +611,8 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
 - ID: R-7.8
   - Ref: [§7 b6](../KONZEPT.md#k-7-b6) (optional)
   - Requirement: Capacity-based task distribution.
-  - Decision / interpretation: **Decided, basic version in v1**: deterministic scheduler; free capacity is a yes-or-no check of the eligibility (room for the session), and among the eligible devices the lowest stored load score wins, the smallest device ID among equal scores (rule E-71).
-    ADR-013, ADR-819.
+  - Decision / interpretation: **Decided, basic version in v1**: deterministic scheduler; free capacity is a yes-or-no check of the eligibility (room for the session), and among the eligible devices the smallest occupancy once it takes the work wins, then the lowest stored load score, then the devices in turn (rule E-71 as changed on 2026-12-16).
+    ADR-013, ADR-819, ADR-1452.
   - Comp: HUB
   - Spec: 03 §4.6.2
   - Tests: E2E-38

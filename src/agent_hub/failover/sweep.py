@@ -260,7 +260,7 @@ def target(
                 found.runtime,
             )
         return None
-    decision = choose(found.candidates, now=now, preferred=found.preferred, work=str(task.id))
+    decision = choose(load.refreshed(connection, found.candidates), now=now, preferred=found.preferred)
     return decision if isinstance(decision, Placement) else None
 
 
