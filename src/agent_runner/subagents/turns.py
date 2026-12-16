@@ -62,7 +62,7 @@ from agent_runner.sessions.events import fail
 from agent_runner.sessions.records import FINAL, START_CHAIN, LocalSession, time_text
 from agent_runner.sessions.stop import stop_guest, stop_session
 from agent_runner.store.pool import reader
-from agent_runner.subagents import instructions, remote, results, store, texts
+from agent_runner.subagents import instructions, remote, results, retries, store, texts
 from agent_runner.subagents.guest_features import current_guest
 from agent_runner.subagents.instructions import Instruction
 from agent_runner.terminal import attached
@@ -198,7 +198,8 @@ class Turns:
         op, parent = ctx.operation, ctx.session
         child_id, prompt = str(ctx.params["session_id"]), str(ctx.params["prompt"])
         async with store_session(self.env.db) as conn:
-            placed = await remote.get(conn, child_id)
+            # the hub's newest attempt of a child a device refused for capacity (`retries`)
+            placed = await remote.get(conn, await retries.current(conn, child_id))
             if placed is None:
                 own_child(await records.get(conn, child_id), parent)
                 await instructions.add(
@@ -304,8 +305,9 @@ class Turns:
         """The executor of `subagent.stop`: `{session_id, state}` with the child's state after the stop."""
         child_id = str(ctx.params["session_id"])
         async with store_session(self.env.db) as conn:
-            child = await records.get(conn, child_id)
-            placed = None if child is not None else await remote.get(conn, child_id)
+            newest = await retries.current(conn, child_id)  # the hub's newest attempt of a refused child (`retries`)
+            child = None if newest != child_id else await records.get(conn, child_id)
+            placed = None if child is not None else await remote.get(conn, newest)
         if placed is not None:
             stopped: dict[str, Any] = await self.c.remote.stop(ctx, placed)  # ADR-631 section 7: by the hub
             return stopped

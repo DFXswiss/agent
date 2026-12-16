@@ -37,7 +37,9 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    whose turn could not be cut: `agent_hub.capacity.rebalance.after_turn` asks for its release at once; for a
    `failed` with `capacity_exhausted` (the device had no free VM slot):
    `agent_hub.sessions.retry` decides before step 4 whether the hub re-schedules, and then step 4 stores the refusal
-   without deriving the task and the next attempt is created and placed, which derives it (KOR-14); a `failed`
+   without deriving the task and the next attempt is created and placed, which derives it (KOR-14) - for a child
+   session that never worked `agent_hub.sessions.child_retry` decides and creates its next attempt on another device
+   the same way (the owner's order of 2026-12-15); a `failed`
    with `model_access_unavailable` gets the same attempt when a model credential of the owner arrived while the start
    ran (`agent_hub.sessions.model_retry`, ADR-079; otherwise the owner's next credential write creates it); a
    `failed` with `device_shutdown` or `guest_unreachable` of a main session interrupted by a device failure (a device
@@ -71,7 +73,7 @@ from agent_hub.contexts import start_failures
 from agent_hub.errors import HubError
 from agent_hub.models.families import FAMILIES
 from agent_hub.scheduler import load
-from agent_hub.sessions import failover, model_retry, prompts, recovery, retry, rows
+from agent_hub.sessions import child_retry, failover, model_retry, prompts, recovery, retry, rows
 from agent_hub.sessions.derive import (
     ALLOWED,
     CLOSED,
@@ -476,6 +478,12 @@ def apply(
     attempt, attempt_reason, (lost, author), plan = (
         _next(connection, task, session, checked, received_at) if state == FAILED else (None, "", (False, None), None)
     )
+    # a child a device refused for capacity: its next attempt on another device (`agent_hub.sessions.child_retry`)
+    child = (
+        child_retry.planned(connection, task, session.id, received_at)
+        if state == FAILED and checked == retry.REASON and attempt is None and plan is None
+        else None
+    )
     record(
         connection,
         task,
@@ -487,11 +495,13 @@ def apply(
         actor=actor,
         effects=applied.effects,
         details=details,
-        derive=attempt is None and not lost and plan is None,
+        derive=attempt is None and not lost and plan is None and child is None,
         wait=wait,
     )
     if attempt is not None:
         retry.start(connection, task, attempt, applied.effects, attempt_reason)
+    if child is not None:
+        child_retry.start(connection, task, child, received_at, applied.effects)
     continued = lost and _continue(connection, task, session, author, now=received_at, effects=applied.effects)
     if plan is not None:
         recovery.start(connection, task, session.id, plan, now=received_at, effects=applied.effects)
@@ -502,7 +512,7 @@ def apply(
         state,
         received_at,
         effects=applied.effects,
-        created=attempt or plan or continued,
+        created=attempt or plan or continued or child,
         after_turn=after_turn,
         move_plan=move_plan,
     )
