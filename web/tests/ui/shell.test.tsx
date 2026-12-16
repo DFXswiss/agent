@@ -6,6 +6,8 @@ import { register } from '../../src/core/account/register';
 import { preparePrivateOrg } from '../../src/core/account/genesis';
 import { CryptoError } from '../../src/core/crypto/errors';
 import { HubError } from '../../src/core/net/signedFetch';
+import { OrgActionError } from '../../src/core/org/batch';
+import { RequestError } from '../../src/core/requests/client';
 import { createStore } from '../../src/core/store';
 import { noteSession, setLiveState, setOnline } from '../../src/core/store/slices/connection';
 import { blockOrg } from '../../src/core/store/slices/orgs';
@@ -110,6 +112,13 @@ describe('helpers', () => {
     expect(errorCode(new CryptoError('decrypt_failed'))).toBe('decrypt_failed');
     expect(errorCode(new HubError('forbidden', 403))).toBe('forbidden');
     expect(errorCode(new TypeError('x'))).toBe('unavailable');
+    // the client's own refusals carry their code: a blocked org is never "the platform is not reachable"
+    expect(errorCode(new OrgActionError('log_fork'))).toBe('log_fork');
+    expect(errorCode(new RequestError('epoch_stale'))).toBe('epoch_stale');
+    // an empty or non-text code, or a thrown non-error, is no catalog code
+    expect(errorCode(Object.assign(new Error('x'), { code: '' }))).toBe('unavailable');
+    expect(errorCode(Object.assign(new Error('x'), { code: 22 }))).toBe('unavailable');
+    expect(errorCode({ code: 'forbidden' })).toBe('unavailable');
   });
 
   it('fills the org into navigation targets', () => {

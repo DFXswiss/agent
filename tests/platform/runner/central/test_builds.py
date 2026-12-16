@@ -1,0 +1,420 @@
+"""The central executor's steps of the image builds (ADR-538 section 4c points 1, 2, 4 and 5;
+`agent_runner.central.builds`): the rule's version, the head, judge, fetch and publish, the forward-only channel tag,
+the failures and the spool."""
+
+from __future__ import annotations
+
+import asyncio
+import threading
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_runner.central import builds, handover
+from agent_runner.ci import publish
+from agent_runner.crypto.errors import CryptoError
+
+from ..ci.oci import facts, image_entries, publisher, registry, write_tar
+
+HEAD, OLDER, NEWER, ELSEWHERE = "a" * 40, "b" * 40, "c" * 40, "d" * 40
+BUILD_ID = "01a27e33-0000-7000-8000-0000000000b1"
+RULE = {"repo": "example-org/api", "branch": "develop", "image": "example-org/api", "tag": "beta"}
+
+
+def item(version: int = 1, *, removed: bool = False, label: str = "api-beta") -> dict[str, Any]:
+    return {"label": label, "version": version, "removed": removed, "rule": None if removed else RULE}
+
+
+@dataclass
+class Reads:
+    """GitHub of the rule: the branch's head and the comparisons `(base, head) -> status`."""
+
+    current: str | None = HEAD
+    statuses: dict[tuple[str, str], str] = field(default_factory=dict)
+    refusal: str | None = None
+    fetched: list[str] = field(default_factory=list)
+
+    async def head(self, repo: str, branch: str) -> str | None:
+        if self.refusal is not None:
+            raise builds.Refused(self.refusal)
+        return self.current
+
+    async def compare(self, repo: str, base: str, head: str) -> str | None:
+        return self.statuses.get((base, head))
+
+    async def tarball(self, repo: str, sha: str, target: Path, limit: int) -> int:
+        self.fetched.append(sha)
+        target.write_bytes(b"head")
+        if sha == ELSEWHERE:
+            raise builds.Refused("unreachable")
+        return 4
+
+
+@dataclass
+class Registry:
+    found: str = publish.BUILD
+    tagged: str | None = None
+    calls: list[tuple[Any, ...]] = field(default_factory=list)
+    failure: publish.PublishError | None = None
+
+    def state(self, image: str, sha: str, tag: str) -> str:
+        if self.failure is not None:
+            raise self.failure
+        return self.found
+
+    def retag(self, image: str, sha: str, tag: str) -> None:
+        self.calls.append(("retag", sha, tag))
+
+    def publish(self, image: str, archive: Path, checked: publish.Image, sha: str, tag: str, *, channel: bool) -> None:
+        self.calls.append(("publish", sha, tag, channel))
+
+    def revision(self, image: str, tag: str) -> str | None:
+        return self.tagged
+
+
+def steps(tmp_path: Path, reads: Reads, registry: Registry) -> builds.Steps:
+    def verify(found: Mapping[str, Any]) -> Mapping[str, Any]:
+        if found.get("label") == "forged":
+            raise ValueError("signature_invalid")
+        return found
+
+    return builds.Steps(
+        rules=builds.Rules(verify),
+        spool=builds.Spool(tmp_path),
+        reads=lambda rule: reads,
+        registry=lambda rule: registry,
+    )
+
+
+def order(step: str, **over: Any) -> dict[str, Any]:
+    return {"build_id": BUILD_ID, "rule": item(), "head": HEAD, "state": step, "step": step, **over}
+
+
+def run(found: builds.Steps, value: Mapping[str, Any]) -> tuple[str, str | None]:
+    return asyncio.run(found.run(value))
+
+
+def test_a_rule_is_refused_when_it_does_not_verify_or_is_stale(tmp_path: Path) -> None:
+    found = steps(tmp_path, Reads(), Registry())
+    assert run(found, order("judge", rule={**item(), "label": "forged"})) == ("error", builds.RULE_INVALID)
+    assert run(found, order("judge", rule=item(2))) == ("build", None)
+    assert run(found, order("judge", rule=item(1))) == ("error", builds.RULE_STALE)  # a replaced version
+    assert run(found, order("judge", rule=item(3, removed=True))) == ("error", builds.RULE_STALE)
+    assert run(found, order("judge", rule=item(3))) == ("error", builds.RULE_STALE)  # its label was removed
+    assert run(found, order("judge", rule=item(4))) == ("build", None)  # the rule came back
+
+
+def test_the_versions_are_kept_in_the_local_store_and_the_rules_checked(tmp_path: Path) -> None:
+    """A restarted executor reads the highest versions before its first order, so a removal stays a removal; a rule the
+    content check refuses or that conflicts with a held rule of another label is refused with their code."""
+    path = tmp_path / "rules.json"
+    first = builds.Rules(lambda item: item, path=path)
+    first.check(item(2))
+    with pytest.raises(builds.Refused, match="rule_stale"):
+        first.check(item(3, removed=True))
+    again = builds.Rules(lambda item: item, path=path)  # a restart
+    assert again.seen["api-beta"]["removed"] is True
+    with pytest.raises(builds.Refused, match="rule_stale"):
+        again.check(item(3))
+    assert not path.with_suffix(".part").exists()
+
+    def refusal(rule: Mapping[str, Any]) -> str | None:
+        return "build_branch_production" if rule["branch"] == "main" else None
+
+    def conflict(rule: Mapping[str, Any], others: list[Mapping[str, Any]]) -> str | None:
+        return "build_rule_conflict" if any(other["image"] == rule["image"] for other in others) else None
+
+    checked = builds.Rules(lambda item: item, refusal=refusal, conflict=conflict)
+    checked.listing([item(label="api-stg"), item(label="api-beta")])
+    with pytest.raises(builds.Refused, match="build_rule_conflict"):
+        checked.check(item(label="api-beta"))  # the same image as the listed rule api-stg
+    with pytest.raises(builds.Refused, match="build_branch_production"):
+        checked.check({**item(label="api-web"), "rule": {**RULE, "branch": "main", "image": "example-org/web"}})
+    assert builds._no_refusal(RULE) is None
+
+
+def test_a_removal_or_a_new_version_the_executor_was_not_ordered_for_no_longer_blocks_a_rule(tmp_path: Path) -> None:
+    """The listing of every rule (`central.build_rules`) reaches the executor without an order: a rule whose conflict
+    was removed or moved to another tag is no longer refused, and a label the listing no longer names counts for none;
+    an item that does not verify is left out, and an older version of the listing does not replace a kept one."""
+
+    def verify(found: Mapping[str, Any]) -> Mapping[str, Any]:
+        if found.get("label") == "forged":
+            raise ValueError("signature_invalid")
+        return found
+
+    def conflict(rule: Mapping[str, Any], others: list[Mapping[str, Any]]) -> str | None:
+        same = any((other["image"], other["tag"]) == (rule["image"], rule["tag"]) for other in others)
+        return "build_rule_conflict" if same else None
+
+    path = tmp_path / "rules.json"
+    rules = builds.Rules(verify, path=path, conflict=conflict)
+    rules.check(item(label="api-beta"))  # ordered once, while it was the only rule
+    rules.listing([item(label="api-beta"), item(label="api-beta2")])
+    with pytest.raises(builds.Refused, match="build_rule_conflict"):
+        rules.check(item(label="api-beta2"))  # the same image and tag as api-beta
+    rules.listing([item(2, removed=True, label="api-beta"), item(label="api-beta2"), {"label": "forged"}])
+    assert rules.check(item(label="api-beta2"))["label"] == "api-beta2"  # api-beta's removal was never ordered
+    assert rules.listed == {"api-beta", "api-beta2"}
+    with pytest.raises(builds.Refused, match="rule_stale"):
+        rules.check(item(2, label="api-beta"))  # the removal is kept as from an order
+    assert builds.Rules(verify, path=path).seen["api-beta"]["removed"] is True  # and in the local store
+    rules.listing([item(label="api-beta"), item(label="api-stg")])  # an older version of api-beta: not taken
+    assert rules.seen["api-beta"]["version"] == 2
+    with pytest.raises(builds.Refused, match="build_rule_conflict"):
+        rules.check(item(label="api-beta2"))  # api-stg has the same image and tag
+    moved = {**item(2, label="api-stg"), "rule": {**RULE, "tag": "stg"}}
+    rules.listing([moved, item(label="api-beta2")])  # api-stg moved to another tag
+    assert rules.check(item(label="api-beta2"))["label"] == "api-beta2"
+    rules.listing([moved])  # api-beta2 is kept but no longer listed: it counts for no conflict
+    assert rules.check(item(label="api-beta4"))["label"] == "api-beta4"
+
+
+def test_a_rule_relabelled_after_its_removal_is_built(tmp_path: Path) -> None:
+    """The same branch, image and tag under a new label after the old label's removal: while the old label is in force
+    the new one conflicts, after a removal the executor was never ordered for it does not, also after a restart."""
+
+    def conflict(rule: Mapping[str, Any], others: list[Mapping[str, Any]]) -> str | None:
+        return "build_rule_conflict" if any(other == rule for other in others) else None
+
+    path = tmp_path / "rules.json"
+    rules = builds.Rules(lambda item: item, path=path, conflict=conflict)
+    rules.listing([item(label="api-beta")])
+    assert rules.check(item(label="api-beta"))["label"] == "api-beta"
+    rules.listing([item(label="api-beta"), item(label="api-develop")])
+    with pytest.raises(builds.Refused, match="build_rule_conflict"):
+        rules.check(item(label="api-develop"))  # the same rule under a new label while api-beta is in force
+    relabelled = [item(2, removed=True, label="api-beta"), item(label="api-develop")]
+    rules.listing(relabelled)
+    assert rules.check(item(label="api-develop"))["rule"] == RULE
+    restarted = builds.Rules(lambda item: item, path=path, conflict=conflict)
+    restarted.listing([item(label="api-beta"), item(label="api-develop")])  # a replay of the old listing
+    assert restarted.check(item(label="api-develop"))["rule"] == RULE  # the kept removal still counts
+    with pytest.raises(builds.Refused, match="rule_stale"):
+        restarted.check(item(label="api-beta"))
+
+
+def test_judge(tmp_path: Path) -> None:
+    reads, registry = Reads(), Registry()
+    found = steps(tmp_path, reads, registry)
+    assert run(found, order("judge")) == ("build", None)
+    registry.found = publish.UNCHANGED
+    assert run(found, order("judge")) == ("unchanged", None)
+    registry.found = publish.RETAG
+    assert run(found, order("judge")) == ("retagged", None)
+    assert registry.calls == [("retag", HEAD, "beta")]
+    reads.current = NEWER  # the branch moved on and no longer contains the head: no retag
+    assert run(found, order("judge")) == (builds.HEAD_MOVED, None)
+    assert run(found, order("judge", head=NEWER)) == ("retagged", None)
+
+
+@dataclass
+class Moving(Reads):
+    """A branch that is reset away between the head check and the retag."""
+
+    heads: list[str] = field(default_factory=lambda: [HEAD, NEWER])
+
+    async def head(self, repo: str, branch: str) -> str | None:
+        return self.heads.pop(0)
+
+
+def test_judge_does_not_retag_a_head_the_branch_left_meanwhile(tmp_path: Path) -> None:
+    registry = Registry(found=publish.RETAG)
+    found = steps(tmp_path, Moving(statuses={(NEWER, HEAD): "diverged"}), registry)
+    assert run(found, order("judge")) == (builds.HEAD_MOVED, None)
+    assert registry.calls == []
+
+
+def test_the_head_and_the_failures_of_a_step(tmp_path: Path) -> None:
+    reads, registry = Reads(current=NEWER), Registry()
+    found = steps(tmp_path, reads, registry)
+    assert run(found, order("fetch")) == (builds.HEAD_MOVED, None)
+    reads.current = None
+    assert run(found, order("judge")) == (builds.HEAD_MOVED, None)  # the branch is gone
+    reads.refusal = "server_error"
+    assert run(found, order("judge")) == (builds.UNREACHABLE, None)
+    reads.refusal, reads.current = "forbidden", HEAD
+    assert run(found, order("judge")) == ("error", "forbidden")
+    reads.refusal = None
+    registry.failure = publish.PublishError("state", "unreachable")
+    assert run(found, order("judge")) == (builds.UNREACHABLE, None)
+    registry.failure = publish.PublishError("state", "forbidden")
+    assert run(found, order("judge")) == ("error", "state_forbidden")
+
+
+@pytest.mark.parametrize(
+    ("fault", "outcome"), [((503, {}), (builds.UNREACHABLE, None)), ((403, {}), ("error", "state_denied"))]
+)
+def test_a_registry_that_does_not_answer_is_ordered_again(
+    tmp_path: Path, fault: tuple[int, Any], outcome: tuple[str, str | None]
+) -> None:
+    """With the registry double: a 5xx (`server`) is a call that did not answer, a refusal is an error."""
+    double = registry(RULE["image"])
+    double.faults["manifest_head"] = [fault]
+    found = builds.Steps(
+        rules=builds.Rules(lambda item: item),
+        spool=builds.Spool(tmp_path),
+        reads=lambda rule: Reads(),
+        registry=lambda rule: publisher(double),
+    )
+    assert run(found, order("judge")) == outcome
+
+
+def test_fetch_writes_the_head_into_the_spool(tmp_path: Path) -> None:
+    reads = Reads()
+    found = steps(tmp_path, reads, Registry())
+    assert run(found, order("fetch")) == ("fetched", None)
+    assert (tmp_path / f"{BUILD_ID}.head").read_bytes() == b"head"
+    reads.current = ELSEWHERE
+    assert run(found, order("fetch", head=ELSEWHERE)) == (builds.UNREACHABLE, None)
+    assert not (tmp_path / f"{BUILD_ID}.head").exists()  # a partial head is removed
+
+
+def _image(tmp_path: Path) -> tuple[int, str]:
+    path = tmp_path / f"{BUILD_ID}.image"
+    entries, _raw = image_entries()
+    write_tar(path, entries)
+    return facts(path)
+
+
+def test_publish(tmp_path: Path) -> None:
+    reads, registry = Reads(), Registry()
+    found = steps(tmp_path, reads, registry)
+    assert run(found, order("publish", state="upload")) == (builds.WAITING, None)  # still uploading
+    assert run(found, order("publish", state="publish")) == ("error", "image_missing")
+    size, sha = _image(tmp_path)
+    assert run(found, order("publish", state="upload", size=size, sha256=sha)) == ("received", None)
+    done = order("publish", state="publish", size=size, sha256=sha)
+    assert run(found, done) == ("published", None)
+    assert registry.calls[-1] == ("publish", HEAD, "beta", True)
+    reads.current = NEWER  # force-pushed away: only the commit tag
+    assert run(found, done) == (builds.HEAD_MOVED, None)
+    assert registry.calls[-1] == ("publish", HEAD, "beta", False)
+    assert run(found, {**done, "sha256": "0" * 64}) == ("failed", "archive_mismatch")
+
+
+@pytest.mark.parametrize(
+    ("current", "tagged", "statuses", "moves"),
+    [
+        (HEAD, None, {}, True),  # no image under the tag yet
+        (HEAD, HEAD, {}, True),
+        (NEWER, None, {(NEWER, HEAD): "behind"}, True),  # the branch moved on and contains the head
+        (NEWER, None, {(NEWER, HEAD): "diverged"}, False),  # reset away
+        (HEAD, OLDER, {(HEAD, OLDER): "behind"}, True),  # the tag names an older commit
+        (HEAD, NEWER, {(HEAD, NEWER): "ahead"}, True),  # a newer commit, but none of the branch
+        (NEWER, NEWER, {(NEWER, HEAD): "behind", (HEAD, NEWER): "ahead", (NEWER, NEWER): "identical"}, False),
+        (None, None, {}, False),
+    ],
+)
+def test_the_channel_tag_moves_only_forward(
+    tmp_path: Path, current: str | None, tagged: str | None, statuses: dict[tuple[str, str], str], moves: bool
+) -> None:
+    found = steps(tmp_path, Reads(current=current, statuses=statuses), Registry(tagged=tagged))
+    assert asyncio.run(found.may_move(RULE, HEAD)) is moves
+
+
+DEVICE = "01a27e33-0000-7000-8000-0000000000f2"
+
+
+def test_the_archive_channel_kinds_of_a_build() -> None:
+    data = b"x" * 3000
+    sha = handover.digest(data)
+    head = builds.build_header(kind="ci_head", build_id=BUILD_ID, device=DEVICE, size=len(data), parts=1, sha256=sha)
+    assert (head["direction"], head["kind"], head["operation_id"], head["session_id"]) == (
+        "down",
+        "ci_head",
+        BUILD_ID,
+        DEVICE,
+    )
+    key = handover.new_key()
+    parts = handover.seal_parts(key, head, [data])
+    assert handover.open_parts(key, head, parts) == data
+    image = builds.build_header(kind="ci_image", build_id=BUILD_ID, device=DEVICE, size=len(data), parts=1, sha256=sha)
+    assert image["direction"] == "up"
+    with pytest.raises(CryptoError):  # a part of the head does not open as a part of the image
+        handover.open_parts(key, image, parts)
+    large = 600 * 1024 * 1024  # above the head archive's 512 MiB, within an image's 64 GiB
+    assert builds.build_header(kind="ci_image", build_id=BUILD_ID, device=DEVICE, size=large, parts=600, sha256=sha)
+    with pytest.raises(CryptoError):
+        builds.build_header(kind="ci_head", build_id=BUILD_ID, device=DEVICE, size=large, parts=600, sha256=sha)
+
+
+def test_the_archive_channel_serves_only_the_current_placement() -> None:
+    other = "01a27e33-0000-7000-8000-0000000000f3"
+    orders = [
+        {"build_id": BUILD_ID, "device": DEVICE, "state": "building", "placement": 2},
+        {"build_id": "b2", "device": DEVICE, "state": "upload", "placement": 1},
+    ]
+    assert builds.placed(orders, BUILD_ID, DEVICE, "ci_head")["placement"] == 2
+    assert builds.placed(orders, "b2", DEVICE, "ci_image")["placement"] == 1
+    for build, device, kind in (
+        (BUILD_ID, other, "ci_head"),  # another device than the placement's
+        (BUILD_ID, DEVICE, "ci_image"),  # the build does not upload yet
+        ("b2", DEVICE, "ci_head"),  # it uploads: no head any more
+        ("b3", DEVICE, "ci_head"),  # not ordered
+    ):
+        with pytest.raises(builds.Refused, match="not_placed"):
+            builds.placed(orders, build, device, kind)
+    header = builds.placement_header(orders[0], "ci_head", size=4, parts=1, sha256=handover.digest(b"head"))
+    assert (header["operation_id"], header["session_id"]) == (BUILD_ID, DEVICE)
+
+
+def test_the_spool(tmp_path: Path) -> None:
+    spool = builds.Spool(tmp_path)
+    assert builds.received(spool, BUILD_ID, [b"ab", b"cd"], size=4, limit=4) == 4
+    assert spool.image(BUILD_ID).read_bytes() == b"abcd"
+    assert not spool.partial(BUILD_ID).exists()
+    spool.image(BUILD_ID).unlink()
+    with pytest.raises(builds.Refused, match="oversized"):
+        builds.received(spool, BUILD_ID, [b"abc", b"de"], size=5, limit=4)
+    with pytest.raises(builds.Refused, match="image_incomplete"):
+        builds.received(spool, BUILD_ID, [b"ab"], size=4, limit=4)  # the channel ended before the last part
+    assert not spool.image(BUILD_ID).exists()
+    assert not spool.partial(BUILD_ID).exists()
+    spool.head(BUILD_ID).write_bytes(b"x")
+    spool.partial(BUILD_ID).write_bytes(b"x")
+    (tmp_path / "old.image").write_bytes(b"x")
+    (tmp_path / "dir").mkdir()
+    assert spool.keep([BUILD_ID]) == ["old.image"]
+    assert spool.keep([]) == [f"{BUILD_ID}.head", f"{BUILD_ID}.image.part"]
+
+
+def test_a_pass_during_the_upload_waits_for_the_last_part(tmp_path: Path) -> None:
+    """A pass while the archive is still arriving finds only its part file: it waits and reports nothing."""
+    found = steps(tmp_path, Reads(), Registry())
+    spool = builds.Spool(tmp_path)
+
+    def arriving() -> Iterator[bytes]:
+        yield b"ab"
+        assert run(found, order("publish", state="upload")) == (builds.WAITING, None)
+        yield b"cd"
+
+    builds.received(spool, BUILD_ID, arriving(), size=4, limit=4)
+    assert run(found, order("publish", state="upload")) == ("received", None)
+
+
+def test_the_steps_never_block_the_event_loop(tmp_path: Path) -> None:
+    """The registry's calls and the archive check run in threads: another task of the loop runs meanwhile."""
+    ticks: list[int] = []
+    gate = threading.Event()
+
+    class Slow(Registry):
+        def state(self, image: str, sha: str, tag: str) -> str:
+            assert gate.wait(5)  # released only by a task of the event loop
+            return publish.BUILD
+
+    async def both() -> tuple[str, str | None]:
+        found = steps(tmp_path, Reads(), Slow())
+
+        async def ticking() -> None:
+            ticks.append(1)
+            gate.set()
+
+        outcome, _ = await asyncio.gather(found.run(order("judge")), ticking())
+        return outcome
+
+    assert asyncio.run(both()) == ("build", None)
+    assert ticks == [1]

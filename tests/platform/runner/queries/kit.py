@@ -257,12 +257,45 @@ class TaskHub:
         found = [row for row in self.tasks if row["task_id"] == task and row["wg_id"] in (WG, WG_ONE)]
         if not found:
             return 404, {"error": "not_found"}
+        if parts[-1] == "ci":
+            return self.ci(found[0], {k: vals[0] for k, vals in query.items()})
         answer = {
             "task": found[0],
             "sessions": self.sessions.get(task, []),
             "operations": self.operations.get(task, []),
         }
         hub.check("api/device-task-get.response.json", answer)
+        return 200, answer
+
+    def ci(self, row: Json, query: dict[str, str]) -> tuple[int, Json]:
+        """`GET /v1/device/tasks/{task}/ci`: the task's `ci.check` events of the world, newest first
+        (`agent_hub.device.ci`)."""
+        hub = self.env.hub
+        hub.check("api/device-task-ci.request.json", query)
+        wg, task = row["wg_id"], row["task_id"]
+        below = int(query.get("before", "9" * 15))
+        found = [
+            (seq, sealed)
+            for seq, sealed in reversed(hub.world.events.get(wg, []))
+            if seq < below and sealed["header"]["kind"] == "ci.check" and sealed["header"].get("task") == task
+        ]
+        limit = int(query.get("limit", "50"))
+        chosen = found[:limit]
+        more = len(found) > limit
+        answer: Json = {
+            "events": [
+                {
+                    "scope_id": wg,
+                    "scope_seq": seq,
+                    "received_at": hub.world.received_at(wg, seq, sealed),
+                    "event": sealed,
+                }
+                for seq, sealed in chosen
+            ],
+            "more": more,
+            "next_before": chosen[-1][0] if more else None,
+        }
+        hub.check("api/device-task-ci.response.json", answer)
         return 200, answer
 
 

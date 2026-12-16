@@ -50,6 +50,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from agent_runner.ci.build import REVISION_LABEL, SHA
+
 MANIFEST_MAX = 4 * 1024**2
 OCI_MANIFEST = "application/vnd.oci.image.manifest.v1+json"
 OCI_INDEX = "application/vnd.oci.image.index.v1+json"
@@ -456,8 +458,37 @@ class Publisher:
         if answer.status_code != 201:
             raise PublishError("upload", _status_reason(answer.status_code))
 
-    def publish(self, image: str, archive: Path, checked: Image, sha: str, tag: str) -> None:
-        """Push `checked` of `archive` under the commit tag `sha`, confirm it, then move `tag` (module docstring)."""
+    def revision(self, image: str, tag: str) -> str | None:
+        """The commit the image of `tag` names in its label `org.opencontainers.image.revision`
+        (`agent_runner.ci.build.REVISION_LABEL`): the manifest of the tag and its configuration blob are read; None
+        when the tag, a single manifest, its configuration or the label is missing (ADR-538 section 4c point 2)."""
+        with self._client() as client:
+            url = self._url(image, f"manifests/{tag}")
+            answer = self._send(client, "state", image, "GET", url, headers={"accept": ACCEPT})
+            if answer.status_code == 404:
+                return None
+            if answer.status_code != 200:
+                raise PublishError("state", _status_reason(answer.status_code))
+            try:
+                manifest = json.loads(answer.content)
+                digest = manifest["config"]["digest"]
+            except (ValueError, KeyError, TypeError):
+                return None
+            if not isinstance(digest, str) or DIGEST.fullmatch(digest) is None:
+                return None
+            config = self._send(client, "state", image, "GET", self._url(image, f"blobs/{digest}"))
+            if config.status_code != 200:
+                raise PublishError("state", _status_reason(config.status_code))
+            try:
+                found = json.loads(config.content)["config"]["Labels"][REVISION_LABEL]
+            except (ValueError, KeyError, TypeError):
+                return None
+        return found if isinstance(found, str) and SHA.fullmatch(found) else None
+
+    def publish(self, image: str, archive: Path, checked: Image, sha: str, tag: str, *, channel: bool = True) -> None:
+        """Push `checked` of `archive` under the commit tag `sha`, confirm it, then move `tag` (module docstring);
+        without `channel` only the commit tag is written (the central executor's channel tag may not move, ADR-538
+        section 4c point 2)."""
         sizes = {blob.digest: blob.size for blob in checked.blobs}
         with self._client() as client:
             missing = self._missing(client, image, checked.blobs)
@@ -470,7 +501,7 @@ class Publisher:
                     raise PublishError("upload", "unreadable") from None
                 if missing:
                     raise PublishError("upload", "unreadable")  # gone from the archive since its check
-            for call, reference in (("manifest", sha), ("channel", tag)):
+            for call, reference in (("manifest", sha), ("channel", tag))[: 2 if channel else 1]:
                 if call == "channel" and self._manifest_digest(client, image, sha, "confirm") != checked.digest:
                     raise PublishError("confirm", "digest")  # the channel tag only after the commit tag is confirmed
                 self._put_manifest(

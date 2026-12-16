@@ -11,7 +11,9 @@ whole gate; `none`: nothing to gate), `guest_linux` (`true`/`false`), and the pa
 (the matrix: per part its number and the test files with a test marked `timing` it runs, dealt out by the measured
 seconds of `tests/platform/timing_seconds.json` within `affected_tests.TIMING_SECONDS`) and `timing_count`. On
 stderr, in the log of `plan`, it names every test file that runs in a shard of its own because it alone holds more
-than `SHARD_SECONDS`, and a run that needs more than `affected_tests.MAX_SHARDS` (`affected_tests.budget_notes`). The
+than `SHARD_SECONDS`, and a run that needs more than `affected_tests.MAX_SHARDS` (`affected_tests.budget_notes`). It
+fails, naming them, when a test file of the run has no entry in `tests/platform/shard_seconds.json` or a file with a
+test marked `timing` none in `tests/platform/timing_seconds.json` (`affected_tests.unmeasured`). The
 web client runs by the path filter of `platform-web.yml`.
 
 `ci_plan.py measured` is the step of `combine` before the coverage report of a pull request: it reads the combined
@@ -116,6 +118,12 @@ def main(argv: Sequence[str] | None = None, env: Mapping[str, str] | None = None
         return 2
     paths = changed_paths(env, root)
     plan = affected_tests.plan(paths, root)
+    # no file is dealt out on a guessed figure: a file without measured seconds fails the plan, naming its table
+    missing = affected_tests.unmeasured(root, cast(list[str], plan["targets"]))
+    for name in missing:
+        sys.stderr.write(f"{name}: no measured seconds; add its entry before the plan deals it out\n")
+    if missing:
+        return 1
     # the whole coverage gate whenever the whole suite runs (a push, or a change the selection cannot narrow)
     full = paths is None or plan["targets"] == [affected_tests.TESTS]
     for name, value in outputs(plan, full, root).items():

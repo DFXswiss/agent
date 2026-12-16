@@ -28,7 +28,7 @@ def test_the_command_is_the_platforms_and_builds_an_oci_archive_of_the_head() ->
     assert f"--driver docker-container --driver-opt image={BUILDKIT_IMAGE} --use" in text
     assert text.splitlines()[-1] == (
         f"docker buildx build --platform linux/arm64 --file Dockerfile --build-arg GIT_COMMIT={SHA}"
-        f" --provenance=false --output type=oci,dest={IMAGE_PATH} ."
+        f" --label org.opencontainers.image.revision={SHA} --provenance=false --output type=oci,dest={IMAGE_PATH} ."
     )
     assert "push" not in text  # the VM writes an archive and nothing else
     for bad in ("A" * 40, "a" * 39, "a" * 64, f"{SHA};rm -rf /"):

@@ -129,12 +129,28 @@ export const ranked = (keys: readonly (unknown | readonly unknown[])[]): Json[] 
  *  hub's order, each with the parts of its rows as `_part` gives them and the totals computed from them. */
 export function hubSections(at: number, rows: readonly Json[]): Json[] {
   return CATEGORIES.flatMap((category) => {
-    const members = rows.filter((row) => row.category === category);
+    const members = byProvider(rows.filter((row) => row.category === category));
     if (members.length === 0) return [];
-    const { parts, ...totals } = totalsOf(at, members);
-    return [section(category, parts, totals)];
+    const { parts, ...all } = totalsOf(at, members);
+    // one group per provider, each with the totals of its own rows (`groups`)
+    const groups = providersOf(members).map((provider) => {
+      const { parts: own, ...found } = totalsOf(
+        at,
+        members.filter((row) => String(row.provider) === provider),
+      );
+      return { provider, ...totals(own, found) };
+    });
+    return [{ ...section(category, parts, all), groups }];
   });
 }
+
+/** The providers of `rows`, by ID (`groups` of `summary.py`). */
+const providersOf = (rows: readonly Json[]): string[] => [...new Set(rows.map((row) => String(row.provider)))].sort();
+
+/** The rows of one category in the order of its section (`sections` of `summary.py`): grouped by provider (by ID),
+ *  within a provider in the order of the rows. */
+export const byProvider = (rows: readonly Json[]): Json[] =>
+  providersOf(rows).flatMap((provider) => rows.filter((row) => String(row.provider) === provider));
 
 /** The totals the hub's `totals` gives for the rows of one category at `at` (`_part` for every part). */
 function totalsOf(at: number, members: readonly Json[]) {
@@ -195,8 +211,8 @@ export function hubOrders(rows: readonly Json[]): { least_free: Json[]; usable_a
 }
 
 /** The lines of a preview the hub's `lines_of` gives for `rows` (one per category and provider of the verified rows),
- *  for a preview in which no subscription recovers: each at its category's headline from now to the end (null without
- *  a figure), with the marks it reaches at once (`milestones`, null without a figure), and nothing held. */
+ *  for a preview in which no subscription recovers: each at the headline of its provider's group from now to the end
+ *  (null without a figure), with the marks it reaches at once (`milestones`, null without a figure), and nothing held. */
 export function hubLines(at: number, rows: readonly Json[]): Json[] {
   const sections = hubSections(at, rows);
   const verified = rows.filter((row) => row.verdict === 'verified');
@@ -204,7 +220,8 @@ export function hubLines(at: number, rows: readonly Json[]): Json[] {
     [...new Set(verified.filter((row) => row.category === category).map((row) => String(row.provider)))]
       .sort()
       .map((provider) => {
-        const headline = sections.find((found) => found.category === category)?.headline as Json | null | undefined;
+        const groups = sections.find((found) => found.category === category)?.groups as Json[] | undefined;
+        const headline = groups?.find((group) => group.provider === provider)?.headline as Json | null | undefined;
         const value = (headline?.free_percent as number | undefined) ?? null;
         return {
           category,
@@ -262,9 +279,9 @@ export const asked = (at: number, keys: readonly string[], general: Json, fable:
   return found;
 };
 
-/** The order of the hub's rows by source (`subscription_rows`): its own records, then the token files, then the
- *  subscriptions of other owners. */
-const SOURCES = ['record', 'operator', 'shared'];
+/** The order of the hub's rows by source (`subscription_rows`): its own records, then the second agent program's own
+ *  login, then the token files, then the subscriptions of other owners. */
+const SOURCES = ['record', 'program', 'operator', 'shared'];
 
 /** Whether `keys` are rows of `order`, each once, in its order. */
 const inOrder = (keys: readonly string[], order: readonly string[]): boolean =>
@@ -324,7 +341,7 @@ function assertShape(variant: Json, at: number): void {
     'a section for every category of the rows',
   ).toEqual(categories);
   for (const section of sections) {
-    const members = rows.filter((row) => row.category === section.category);
+    const members = byProvider(rows.filter((row) => row.category === section.category));
     const parts = members.map((row) => ({ key: row.key, ...partOf(row) }));
     const label = `section ${String(section.category)}`;
     expect(
@@ -352,9 +369,25 @@ function assertShape(variant: Json, at: number): void {
     const totals = totalsOf(at, members);
     for (const name of ['unreadable', 'view_only', 'unverifiable', 'next_release'] as const)
       expect(section[name], `${label}: ${name}`).toEqual(totals[name]);
-    for (const group of (section.groups as Json[] | undefined) ?? [])
-      for (const name of ['headline', 'counted', 'usable', 'unreadable', 'view_only', 'unverifiable', 'next_release'])
-        expect(group[name], `${label}: ${name} of its provider`).toEqual(section[name]);
+    const groups = (section.groups as Json[] | undefined) ?? [];
+    for (const group of groups) {
+      // one provider: its group is the section; several: each group the totals of its own rows (`groups`)
+      if (groups.length === 1) {
+        for (const name of ['headline', 'counted', 'usable', 'unreadable', 'view_only', 'unverifiable', 'next_release'])
+          expect(group[name], `${label}: ${name} of its provider`).toEqual(section[name]);
+        continue;
+      }
+      const own = totalsOf(
+        at,
+        members.filter((row) => String(row.provider) === String(group.provider)),
+      );
+      const provider = `${label}, provider ${String(group.provider)}`;
+      for (const name of ['counted', 'usable', 'unreadable', 'view_only', 'unverifiable', 'next_release'] as const)
+        expect(group[name], `${provider}: ${name}`).toEqual(own[name]);
+      const found = group.headline as Json | null;
+      if (own.headline === null) expect(found, `${provider}: headline`).toBeNull();
+      else expect(found!.free_percent as number, `${provider}: headline`).toBeCloseTo(own.headline.free_percent, 6);
+    }
   }
   // `lines_of`: one line for every category and provider of the verified rows, in the preview and in `ahead`
   const verified = rows.filter((row) => row.verdict === 'verified');
@@ -410,7 +443,9 @@ export function assertHubAnswer(found: Json): void {
     const sections = variant.sections as Json[];
     for (const section of sections) {
       const parts = (section.subscriptions as Json[]).map((part) => String(part.key));
-      expect(inOrder(parts, order), `parts of ${String(section.category)}`).toBe(true);
+      // the rows of the category grouped by provider (`sections`)
+      const grouped = byProvider(rows.filter((row) => row.category === section.category)).map((row) => String(row.key));
+      expect(inOrder(parts, grouped), `parts of ${String(section.category)}`).toBe(true);
     }
     for (const line of ((variant.preview as Json).lines as Json[]) ?? []) {
       const parts = sections.find((section) => section.category === line.category)?.subscriptions as Json[] | undefined;

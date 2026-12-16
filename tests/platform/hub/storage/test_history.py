@@ -98,8 +98,14 @@ def test_the_history_triggers_equal_the_catalog(owner: Connection) -> None:
             assert literal is not None
             assert f"WHEN ((old.{kept.when.split('.')[1].split(' ')[0]}" in definition, definition
             assert literal.group(0) in definition, definition
+        elif kept.changed:
+            # an update that changed a watched column, only for a trigger of updates alone (NEW is no delete's)
+            assert kept.events == "UPDATE", name
+            assert kept.watched, name
+            assert f" FOR EACH ROW {kept.changed_condition()} EXECUTE " in definition, definition
         else:
             assert " WHEN " not in definition, definition
+            assert kept.changed_condition() == "", name
         assert kept.columns() <= {column for column, _, _ in _columns(owner, table)}, table
         for sel_kind, _ in kept.sel:
             assert sel_kind.startswith("=") or sel_kind in {*RESOLVED_KINDS, *SEL_KINDS}, (table, sel_kind)
@@ -341,6 +347,58 @@ def test_an_update_keeps_the_changed_watched_columns_and_a_delete_the_row(writer
     assert deleted["endpoint_sha256"] == hashlib.sha256(endpoint.encode()).hexdigest()
     assert {"endpoint", "p256dh", "auth"}.isdisjoint(deleted)
     assert (deleted["lang"], deleted["service"], deleted["user_id"]) == ("de", "google", str(user))
+
+
+def test_a_task_keeps_only_the_changes_its_triggers_watch(writer: Connection) -> None:
+    """The triggers of `hub.task` fire only for a change of what they watch (`Kept.changed`): a state change and a
+    close keep nothing, a change of watched columns keeps their old values as before, one row per trigger."""
+    org, owner, task = _org(writer), _principal(writer), uuid7()
+    writer.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " SELECT %s, id, default_wg, %s, 'idle', %s, %s, %s FROM hub.org WHERE id = %s",
+        (task, owner, FIXED_NOW, FIXED_NOW, FIXED_NOW, org),
+    )
+    writer.execute("UPDATE hub.task SET state = 'working', last_activity_at = now() WHERE id = %s", (task,))
+    writer.execute(
+        "UPDATE hub.task SET state = 'closed', state_at = now(), closed_at = now(), last_activity_at = now()"
+        " WHERE id = %s",
+        (task,),
+    )
+    assert _history(writer, "task") == []
+    before = writer.execute("SELECT rank FROM hub.task WHERE id = %s", (task,)).fetchone()
+    assert before is not None
+    writer.execute(
+        "UPDATE hub.task SET moved_at = now(), estimate_seconds = 60, rank = rank || 'm' WHERE id = %s", (task,)
+    )
+    kept = _history(writer, "task")
+    assert all(row[:2] == ("update", {"id": str(task)}) and row[3:] == ("task", task) for row in kept), kept
+    assert sorted((row[2] for row in kept), key=str) == sorted(
+        [{"moved_at": None}, {"estimate_seconds": None}, {"rank": before[0]}], key=str
+    ), kept
+
+
+def test_a_session_keeps_only_the_changes_its_trigger_watches_and_its_delete(writer: Connection) -> None:
+    """The session's update trigger fires only for a change of what it watches (`Kept.changed`), its delete trigger
+    keeps the whole row as before."""
+    org, owner, task, session = _org(writer), _principal(writer), uuid7(), uuid7()
+    writer.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " SELECT %s, id, default_wg, %s, 'idle', %s, %s, %s FROM hub.org WHERE id = %s",
+        (task, owner, FIXED_NOW, FIXED_NOW, FIXED_NOW, org),
+    )
+    writer.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at)"
+        " SELECT %s, t.id, t.org_id, t.wg_id, t.owner_id, 0, 'requested', %s FROM hub.task t WHERE t.id = %s",
+        (session, FIXED_NOW, task),
+    )
+    writer.execute("UPDATE hub.session SET state = 'stopped', ended_at = now() WHERE id = %s", (session,))
+    assert _history(writer, "session") == []
+    writer.execute("UPDATE hub.session SET estimate_ms = 5 WHERE id = %s", (session,))
+    writer.execute("DELETE FROM hub.session WHERE id = %s", (session,))
+    kept = _history(writer, "session")
+    assert [row[:2] for row in kept] == [("update", {"id": str(session)}), ("delete", {"id": str(session)})]
+    assert kept[0][2:] == ({"estimate_ms": None}, "session", session)
+    assert (kept[1][2]["state"], kept[1][2]["estimate_ms"], kept[1][3:]) == ("stopped", 5, ("session", session))
 
 
 def test_the_selection_kinds(writer: Connection) -> None:

@@ -211,7 +211,8 @@ final state, `superseded`) is reported to the runner (`report`), which writes it
 the head's task with `ref` = the run; the web shows these on the task's tab "CI" and on the head's page
 `<task_url>?tab=ci&run=<run>` (`CiConfig.page`, `page_of`), with the log reference of each ended check (its size;
 the hub stores no full log). Reports carry
-names, states, closed reasons and times; never the command or a line of output. A final report waits while the runner
+names, states, closed reasons and times; never the command or a line of output (the runner adds a red check's masked
+failure tail to its final event itself, ADR-080 clarification of 2026-12-16). A final report waits while the runner
 still ends the check (`not_ready`: its summary and log reference are not taken yet), and the last reports of a head
 that ended are asked again for up to
 `ENDING_KEEP_S`. A report that fails changes no check and no status. Every status of a check - `agent/<name>` and the
@@ -1111,6 +1112,7 @@ class Controller:
         duration_ms: int | None = None,
         workvm_id: str | None = None,
         job_id: str | None = None,
+        check_id: str | None = None,
         basis: str = "pull_request",
     ) -> bool:
         repository, number, sha = head
@@ -1127,6 +1129,8 @@ class Controller:
         }
         if job_id is not None:  # JOB-TIMELINE: only an area that names the job takes the key; an older one refuses it
             detail["job_id"] = job_id
+        if check_id is not None:  # the row's log reference: the check's `ci.check` event (ADR-080, 2026-12-16)
+            detail["check_id"] = check_id
         return await self._audit_row(task_id, target, f"number={number}", result, detail)
 
     async def _audit_row(self, task_id: str, target: str, place: str, result: str, detail: Mapping[str, Any]) -> bool:
@@ -2492,7 +2496,7 @@ class Controller:
         self.metrics.ended[state] += 1
         if run.started_at is not None:
             self.metrics.observe(self.metrics.duration, self.clock() - run.started_at)
-        workvm, job = answer.get("workvm_id"), answer.get("job_id")
+        workvm, job, named = answer.get("workvm_id"), answer.get("job_id"), answer.get("check_id")
         self.log(f"ci.check_ended number={head.number} check={run.check.name} state={state}")
         await self._audit_end(
             head,
@@ -2500,6 +2504,8 @@ class Controller:
             duration_ms=duration_ms,
             workvm_id=workvm if isinstance(workvm, str) else None,
             job_id=job if isinstance(job, str) else None,
+            # the area that names the check in its answer takes the key (CI-LOGS); an older one names none
+            check_id=named if isinstance(named, str) else None,
         )
 
     @staticmethod
@@ -2551,8 +2557,18 @@ class Controller:
         )
 
     async def _audit_end(
-        self, head: Head, run: Run, *, duration_ms: int | None, workvm_id: str | None, job_id: str | None = None
+        self,
+        head: Head,
+        run: Run,
+        *,
+        duration_ms: int | None,
+        workvm_id: str | None,
+        job_id: str | None = None,
+        check_id: str | None = None,
     ) -> None:
+        """The audit row `ended` of the run, once (`Run.audited`). `job_id` and `check_id` (the row's log reference,
+        ADR-080 clarification of 2026-12-16) only when the area's answer named them: an area before them refuses a
+        detail with the key, so no row is lost in any update order."""
         if run.audited or head.attribution is None:
             return
         run.audited = True
@@ -2570,6 +2586,7 @@ class Controller:
             duration_ms=duration_ms,
             workvm_id=workvm_id,
             job_id=job_id,
+            check_id=check_id,
             basis=head.attribution.basis,
         )
 

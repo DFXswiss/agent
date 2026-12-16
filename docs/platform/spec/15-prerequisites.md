@@ -418,6 +418,24 @@ packages that add them.
   - Why it is needed: an account is admitted only with keys the root or its invitation vouches for (ADR-060)
   - Handling: the step the platform starts (E-05): the operator certifies the account or it registers through an invitation
   - Started by: operator
+- Code: `image_incomplete`
+  - Where: operation
+  - Class: `technical`
+  - Why it is needed: the archive channel ended before an image archive held the size its device declared, so the central executor takes no partial archive for a complete one (ADR-538 section 4c point 4)
+  - Handling: the step the platform starts (E-05): the part file is removed and the device sends the archive again at its next pass
+  - Started by: runner
+- Code: `image_missing`
+  - Where: operation
+  - Class: `technical`
+  - Why it is needed: the central executor cannot publish an image build whose image archive never reached its spool (ADR-538 section 4c)
+  - Handling: the step the platform starts (E-05): the executor reports the step `error`, the hub ends the build and shows its reason, and the next head of the branch builds again
+  - Started by: runner
+- Code: `invalid_response`
+  - Where: operation
+  - Class: `technical`
+  - Why it is needed: GitHub answered the central executor's read of a rule's repository with a body of another form (ADR-538 section 4c)
+  - Handling: the step the platform starts (E-05): the executor reports the step `error` with this reason, the hub ends the build and shows it, and a new version of the rule judges the head again
+  - Started by: runner
 - Code: `invite_code_invalid`
   - Where: request
   - Class: `input`
@@ -693,6 +711,18 @@ packages that add them.
   - Why it is needed: the session cannot become the main orchestrator: not a running main session of the user's own task in the user's private organization on a platform device (ADR-082 §9.6, `detail.reason`); or `POST /v1/tasks` creates no hosted orchestrator: outside the user's private organization (`not_private`) or because the user has one already (`exists`, ADR-763)
   - Handling: the step the platform starts (E-05): the page offers the step only where the hub admits it; the user opens such a session or connects the agent from a computer; the page `/orchestrator` reads the existing hosted orchestrator again and opens it
   - Started by: user
+- Code: `not_placed`
+  - Where: operation
+  - Class: `third_party`
+  - Why it is needed: the central executor gives a build's head archive only to the device the hub placed the build on and takes its image archive only from it, so no other device reads the code or pushes an image (ADR-538 section 4c point 4)
+  - Handling: the step the platform starts (E-05): the request over the archive channel is refused; the device of the current placement takes the archive by its own order
+  - Started by: runner
+- Code: `oversized`
+  - Where: operation
+  - Class: `technical`
+  - Why it is needed: an image archive is larger than its build rule's `max_bytes`, which bounds the executor's spool (ADR-538 section 4c point 4)
+  - Handling: the step the platform starts (E-05): the partial archive is removed, the build ends `failed` with this reason and the hub shows it; the operator raises `max_bytes` with a new version of the rule
+  - Started by: runner
 - Code: `origin_mismatch`
   - Where: passkey ceremony
   - Class: `third_party`
@@ -1151,6 +1181,14 @@ packages that add them.
     A device whose runner does not know the code reads the code it read for the same refusal before, by the operation's type (`params_invalid`, for a `github.merge` `rights_denied`)
   - Handling: the step the platform starts (E-05): the message names the missing registration field; the operator updates the device's runner to the hub's release
   - Started by: operator
+- Code: `params_lost`
+  - Where: operation (hub, the routing of a registration that names `handover`, ADR-538 section 4b point 1)
+  - Class: `technical`
+  - Why it is needed: the central executor that the operation's route named and that kept the parameters of its pre-check no longer serves the session (offline, without its certification, or no longer assigned to the workgroup), or the registration names no route of its device, session and type, so the hub cannot hand the operation over (03-api.md §8.3).
+    Nothing ran.
+    A guest without the change `PARAMS-LOST` reads `upstream_error` with the same message
+  - Handling: the step the platform starts (E-05): the agent asks again; the new attempt gets a new route to an executor that serves the session
+  - Started by: agent
 - Code: `device_failed`
   - Where: operation (hub, after a device failure, or when a device runs a runner below the minimum version)
   - Class: `technical`
