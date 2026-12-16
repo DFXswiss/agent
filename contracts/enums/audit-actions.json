@@ -1578,6 +1578,10 @@
       "group": "read"
     },
     {
+      "action": "read.me.approval_passkeys",
+      "group": "read"
+    },
+    {
       "action": "read.mailbox",
       "group": "read"
     },

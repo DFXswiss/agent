@@ -5837,6 +5837,76 @@
     },
     {
       "method": "GET",
+      "path": "/v1/me/approval-passkeys",
+      "name": "approval-passkeys-list",
+      "section": "4.1b",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/approval-passkeys-list.request.json",
+      "response": "api/approval-passkeys-list.response.json",
+      "read_resource": "me.approval_passkeys",
+      "streaming": false,
+      "owner": "ADR-849"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/approval-passkeys/register/begin",
+      "name": "approval-passkeys-register-begin",
+      "section": "4.1b",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/approval-passkeys-register-begin.request.json",
+      "response": "api/approval-passkeys-register-begin.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-849"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/me/approval-passkeys/register/finish",
+      "name": "approval-passkeys-register-finish",
+      "section": "4.1b",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/approval-passkeys-register-finish.request.json",
+      "response": "api/approval-passkeys-register-finish.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-849"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/me/approval-passkeys/{credential_id}",
+      "name": "approval-passkeys-retire",
+      "section": "4.1b",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {
+        "credential_id": "credential_id"
+      },
+      "request_kind": "query",
+      "request": "api/approval-passkeys-retire.request.json",
+      "response": "api/approval-passkeys-retire.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-849"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/personal-rules",
       "name": "personal-rules-list",
       "section": "4.8",

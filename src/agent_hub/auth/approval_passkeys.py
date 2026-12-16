@@ -1,13 +1,13 @@
-"""Approval passkeys of deploy approvals (ADR-849 section 5, 03-api.md section 4.1a).
+"""Approval passkeys of deploy approvals (ADR-849 section 5, 03-api.md section 4.1b).
 
 An approval passkey is a dedicated ES256 credential on the platform's RP ID whose WebAuthn assertion a deploy device
 verifies as an OpenSSH `webauthn-sk-ecdsa-sha2-nistp256@openssh.com` signature. It is kept apart from the sign-in
 passkeys: its own table `hub.approval_passkey`, never in `hub.passkey`, so the sign-in (`login/finish`), the proof of a
 fresh assertion and the identity bundle never know it (`credential_invalid` there). A person may hold several.
 
-- `GET /v1/me/approval-passkeys`: the caller's approval passkeys, oldest first, with their 65-byte public point and the
-  RP ID, from which the browser builds the allowed-signers line and the fingerprint (`web/src/core/deploy/sshsig.ts`).
-  Retired ones are listed with `retired_at`.
+- `GET /v1/me/approval-passkeys`: the caller's active approval passkeys (at most `PER_USER`), oldest first, with their
+  65-byte public point and the RP ID, from which the browser builds the allowed-signers line and the fingerprint
+  (`web/src/core/deploy/sshsig.ts`). A further registration beyond `PER_USER` active ones is `413 quota_exceeded`.
 - `POST /v1/me/approval-passkeys/register/begin {assertion}`: like a further sign-in passkey, a session alone may not
   add one (04-crypto.md section 5.6): `assertion` is a fresh assertion of an active sign-in passkey of the caller over
   the challenge of `POST /v1/me/recovery/begin`, checked by `agent_hub.me.recovery_code` and audited as
@@ -63,6 +63,8 @@ KIND = "add_approval_passkey"
 PURPOSE = "approval"
 USER_NAME = "agent.dfx.swiss deploy approval"
 USER_HANDLE_BYTES = 16
+PER_USER = 20
+"""The most active approval passkeys of one user; a further registration is `413 quota_exceeded`."""
 
 
 class ApprovalBegin(Strict):
@@ -117,16 +119,15 @@ def listing(context: HubContext, principal: Principal) -> dict[str, Any]:
     """`GET /v1/me/approval-passkeys`."""
     with transaction(context.pool) as connection:
         rows = connection.execute(
-            "SELECT credential_id, public_key, created_at, retired_at FROM hub.approval_passkey WHERE user_id = %s"
-            " ORDER BY created_at, credential_id",
-            (_user(principal),),
+            "SELECT credential_id, public_key, created_at FROM hub.approval_passkey WHERE user_id = %s"
+            " AND retired_at IS NULL ORDER BY created_at, credential_id LIMIT %s",
+            (_user(principal), PER_USER),
         ).fetchall()
     keys = [
         {
             "credential_id": b64url_encode(bytes(row[0])),
             "public_key": b64url_encode(bytes(row[1])),
             "created_at": format_time(row[2]),
-            "retired_at": None if row[3] is None else format_time(row[3]),
         }
         for row in rows
     ]
@@ -190,6 +191,9 @@ def finish(context: HubContext, principal: Principal, body: ApprovalFinish) -> d
         raise HubError("credential_invalid")
     reference = credential_reference(registration.credential_id)
     with transaction(context.pool) as connection:
+        connection.execute("SELECT 1 FROM hub.principal WHERE id = %s FOR UPDATE", (user_id,))
+        if len(_approval_ids(connection, user_id)) >= PER_USER:
+            raise HubError("quota_exceeded")
         # a credential ID that is a sign-in passkey is never also an approval passkey
         sign_in = connection.execute(
             "SELECT 1 FROM hub.passkey WHERE credential_id = %s", (registration.credential_id,)

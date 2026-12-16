@@ -2680,6 +2680,13 @@
   "contracts/api/push-subscriptions-list.response.json": {
    "/properties/subscriptions/maxItems": "open"
   },
+  "contracts/api/approval-passkeys-list.response.json": {
+   "/properties/approval_passkeys/maxItems": "open"
+  },
+  "contracts/api/approval-passkeys-register-begin.response.json": {
+   "/properties/options/properties/excludeCredentials/maxItems": "answer",
+   "/properties/options/properties/pubKeyCredParams/maxItems": "answer"
+  },
   "contracts/api/me-agents-confirm.request.json": {
    "/properties/batches/items/properties/entries/maxItems": "answer",
    "/properties/batches/items/properties/wraps/maxItems": "answer",

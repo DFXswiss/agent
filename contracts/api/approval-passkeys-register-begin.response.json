@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/approval-passkeys-register-begin.response.json",
+  "title": "POST /v1/me/approval-passkeys/register/begin response",
+  "description": "Body of a successful response to POST /v1/me/approval-passkeys/register/begin (03-api.md section 4.1b, ADR-849 section 5): the ceremony and the creation options of an approval passkey - ES256 only, resident key and user verification required, a user handle of its own, the purpose as name, no extension.",
+  "type": "object",
+  "properties": {
+    "ceremony_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "options": {
+      "type": "object",
+      "properties": {
+        "rp": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 253
+            },
+            "name": {
+              "type": "string",
+              "const": "agent.dfx.swiss"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "user": {
+          "type": "object",
+          "description": "a random user handle of its own for each approval passkey (never the account's); name and displayName name the purpose",
+          "properties": {
+            "id": {
+              "$ref": "../common.json#/$defs/b64u_16"
+            },
+            "name": {
+              "type": "string",
+              "const": "agent.dfx.swiss deploy approval"
+            },
+            "displayName": {
+              "type": "string",
+              "const": "agent.dfx.swiss deploy approval"
+            }
+          },
+          "required": [
+            "id",
+            "name",
+            "displayName"
+          ],
+          "additionalProperties": false
+        },
+        "challenge": {
+          "$ref": "../common.json#/$defs/b64u_32"
+        },
+        "pubKeyCredParams": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "public-key"
+              },
+              "alg": {
+                "type": "integer",
+                "const": -7
+              }
+            },
+            "required": [
+              "type",
+              "alg"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 1
+        },
+        "authenticatorSelection": {
+          "type": "object",
+          "properties": {
+            "residentKey": {
+              "type": "string",
+              "const": "required"
+            },
+            "userVerification": {
+              "type": "string",
+              "const": "required"
+            },
+            "requireResidentKey": {
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "required": [
+            "residentKey",
+            "userVerification",
+            "requireResidentKey"
+          ],
+          "additionalProperties": false
+        },
+        "timeout": {
+          "type": "integer",
+          "const": 300000
+        },
+        "attestation": {
+          "type": "string",
+          "const": "none"
+        },
+        "excludeCredentials": {
+          "type": "array",
+          "description": "every active sign-in passkey (at most 64, as in creation_options) and approval passkey (at most 20) of the caller",
+          "minItems": 0,
+          "maxItems": 84,
+          "items": {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "public-key"
+              },
+              "id": {
+                "$ref": "../common.json#/$defs/credential_id"
+              }
+            },
+            "required": [
+              "type",
+              "id"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "rp",
+        "user",
+        "challenge",
+        "pubKeyCredParams",
+        "authenticatorSelection",
+        "timeout",
+        "attestation",
+        "excludeCredentials"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "ceremony_id",
+    "options"
+  ],
+  "additionalProperties": false
+}

@@ -1,6 +1,7 @@
 """Routes of the authentication area (03-api.md section 4.1): passkey registration and login, session end, recovery
-(`agent_hub.auth.recovery`), the removal of a passkey (`agent_hub.auth.passkeys_manage`) and the withdrawal of an
-unfinished registration (`agent_hub.auth.jobs.abandon_registration`, KOR-22).
+(`agent_hub.auth.recovery`), the removal of a passkey (`agent_hub.auth.passkeys_manage`), the withdrawal of an
+unfinished registration (`agent_hub.auth.jobs.abandon_registration`, KOR-22) and the approval passkeys of deploy
+approvals (`agent_hub.auth.approval_passkeys`, 03-api.md section 4.1b, ADR-849 section 5).
 
 The handlers run their database work in a worker thread; refusals leave as `{"error": "<code>"}`.
 """
@@ -12,7 +13,7 @@ from typing import Any
 
 from starlette.requests import Request
 
-from agent_hub.auth import jobs, login, passkeys_manage, recovery, register, sessions
+from agent_hub.auth import approval_passkeys, jobs, login, passkeys_manage, recovery, register, sessions
 from agent_hub.auth.fields import Empty
 from agent_hub.http.context import Context, CurrentPrincipal
 from agent_hub.http.pipeline import limit_source
@@ -31,6 +32,30 @@ async def register_finish(
     body: register.RegisterFinish, context: Context, principal: CurrentPrincipal
 ) -> dict[str, Any]:
     return await asyncio.to_thread(register.finish, context, body, principal)
+
+
+@router.get("/v1/me/approval-passkeys", auth="browser", right="user", read_resource="me.approval_passkeys")
+async def approval_passkeys_list(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+    return await asyncio.to_thread(approval_passkeys.listing, context, principal)
+
+
+@router.post("/v1/me/approval-passkeys/register/begin", auth="browser", right="user")
+async def approval_passkeys_begin(
+    body: approval_passkeys.ApprovalBegin, context: Context, principal: CurrentPrincipal
+) -> dict[str, Any]:
+    return await asyncio.to_thread(approval_passkeys.begin, context, principal, body)
+
+
+@router.post("/v1/me/approval-passkeys/register/finish", auth="browser", right="user")
+async def approval_passkeys_finish(
+    body: approval_passkeys.ApprovalFinish, context: Context, principal: CurrentPrincipal
+) -> dict[str, Any]:
+    return await asyncio.to_thread(approval_passkeys.finish, context, principal, body)
+
+
+@router.delete("/v1/me/approval-passkeys/{credential_id}", auth="browser", right="user")
+async def approval_passkeys_retire(credential_id: str, context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+    return await asyncio.to_thread(approval_passkeys.retire, context, principal, credential_id)
 
 
 @router.post("/v1/passkeys/login/begin", auth="anon", right="anon")

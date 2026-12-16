@@ -87,6 +87,7 @@ AUDIT_ACTIONS = frozenset(
         "read.me.mailboxes",
         "read.push.key",
         "read.me.push_subscriptions",
+        "read.me.approval_passkeys",
         "read.mailbox",
         "read.device.mailboxes",
         "read.me.personal_rules",

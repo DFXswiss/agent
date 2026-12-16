@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/approval-passkeys-register-finish.response.json",
+  "title": "POST /v1/me/approval-passkeys/register/finish response",
+  "description": "Body of a successful response to POST /v1/me/approval-passkeys/register/finish (03-api.md section 4.1b): the credential ID of the stored approval passkey.",
+  "type": "object",
+  "properties": {
+    "credential_id": {
+      "$ref": "../common.json#/$defs/credential_id"
+    }
+  },
+  "required": [
+    "credential_id"
+  ],
+  "additionalProperties": false
+}

@@ -103,12 +103,18 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["passkey_id"],
     },
     "auth.passkey_add": {
-        "properties": {"passkey_id": [{"type": "string", "pattern": "^(?:[A-Za-z0-9_-]{1,128}|sha256:[0-9a-f]{32})$"}]},
+        "properties": {
+            "passkey_id": [{"type": "string", "pattern": "^(?:[A-Za-z0-9_-]{1,128}|sha256:[0-9a-f]{32})$"}],
+            "purpose": [{"type": "string", "enum": ["approval"]}],
+        },
         "required": ["passkey_id"],
     },
     "auth.passkey_bundle": {"properties": {}, "required": []},
     "auth.passkey_remove": {
-        "properties": {"passkey_id": [{"type": "string", "pattern": "^(?:[A-Za-z0-9_-]{1,128}|sha256:[0-9a-f]{32})$"}]},
+        "properties": {
+            "passkey_id": [{"type": "string", "pattern": "^(?:[A-Za-z0-9_-]{1,128}|sha256:[0-9a-f]{32})$"}],
+            "purpose": [{"type": "string", "enum": ["approval"]}],
+        },
         "required": ["passkey_id"],
     },
     "auth.recovery": {
@@ -2742,6 +2748,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.github_identity": {"properties": {}, "required": []},
     "read.mailbox": {"properties": {}, "required": []},
     "read.me.agents": {"properties": {}, "required": []},
+    "read.me.approval_passkeys": {"properties": {}, "required": []},
     "read.me.attention.summary": {"properties": {}, "required": []},
     "read.me.audit": {"properties": {}, "required": []},
     "read.me.bundles.recovery": {"properties": {}, "required": []},

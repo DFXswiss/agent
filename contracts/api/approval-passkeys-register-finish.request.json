@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/approval-passkeys-register-finish.request.json",
+  "title": "POST /v1/me/approval-passkeys/register/finish request",
+  "description": "Body of POST /v1/me/approval-passkeys/register/finish (03-api.md section 4.1b): the attestation of the new approval passkey for an add_approval_passkey ceremony of the caller.",
+  "type": "object",
+  "properties": {
+    "ceremony_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "credential": {
+      "$ref": "objects.json#/$defs/attestation_credential"
+    }
+  },
+  "required": [
+    "ceremony_id",
+    "credential"
+  ],
+  "additionalProperties": false
+}
