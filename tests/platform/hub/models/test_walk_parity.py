@@ -114,10 +114,36 @@ def frozen() -> dict[str, str]:
     return {case: answer for answer, listed in document["answers"].items() for case in listed}
 
 
+def _refused(case: str) -> bool:
+    """A case whose own subscription its provider refused (the state `r`)."""
+    return case.split(":")[1][0] == "r"
+
+
 def test_the_hub_walks_the_kinds_as_the_runner_did() -> None:
-    expected = frozen()
+    """Every case but a refused own subscription: ADR-818 amendment 2026-12-16 departs from the runner's walk for that
+    one state (next test)."""
+    expected = {case: answer for case, answer in frozen().items() if not _refused(case)}
     differing = {case: (hub_answer(case), answer) for case, answer in expected.items() if hub_answer(case) != answer}
     assert differing == {}
+
+
+def test_a_refused_own_subscription_departs_from_the_runner_walk() -> None:
+    """ADR-818 amendment 2026-12-16: the runner's walk answered a refused own subscription like a free one, so the
+    review children of the incident of 2026-12-16 were placed on it. The hub's walk never finds it and never waits on
+    it, for a main session or a child, and answers the rest of the case as the runner did with the own subscription
+    out of the way - the owner still belongs to `own`, so the crossing rules decide as before."""
+    refused = [case for case in frozen() if _refused(case)]
+    assert len(refused) > 1000
+    for case in refused:
+        walked, orders = hub_answer(case).split(" -> ")
+        assert walked != "found=subscription", case
+        assert ":subscription" not in walked, case
+        assert "subscription@" not in orders, case
+        assert orders.split("/")[0] != "subscription", case
+    # where the runner found the free own subscription and another access would serve, the hub takes that one
+    assert hub_answer("auto:rfff:s10:all:o0").startswith("found=api_key ")
+    assert hub_answer("auto:rmff:s10:all:o0").startswith("found=operator ")
+    assert hub_answer("auto:rmff:n10:all:o0") == f"releases=;choice=1 -> !{access.UNAVAILABLE}"
 
 
 def test_the_table_holds_the_whole_grid_and_every_kind_of_answer() -> None:
@@ -138,8 +164,9 @@ def test_the_table_holds_the_whole_grid_and_every_kind_of_answer() -> None:
     assert any(answer.endswith(f"/!{access.QUOTA}/!{access.QUOTA}") for answer in answers)
     assert any(answer == f"refused -> !{access.UNAVAILABLE}" for answer in answers)
     # an own subscription its provider refused: the runner blocked token files only, so its walk answered every such
-    # case as the same case with a free own subscription - and `hub_answer` gives the hub's walk the state `refused`
-    refused = [case for case in listed if case.split(":")[1][0] == "r"]
+    # case as the same case with a free own subscription - and `hub_answer` gives the hub's walk the state `refused`,
+    # which it answers otherwise (`test_a_refused_own_subscription_departs_from_the_runner_walk`)
+    refused = [case for case in listed if _refused(case)]
     free = [case for case in listed if case.split(":")[1][0] == "f" and case.endswith("0")]  # without the hosted ones
     assert len(refused) == len(free) > 1000
     assert all(expected[case] == expected[case.replace(":r", ":f", 1)] for case in refused)

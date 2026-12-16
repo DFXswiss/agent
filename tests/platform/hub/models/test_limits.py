@@ -1202,9 +1202,11 @@ def test_an_answered_request_on_a_token_file_ends_nothing(keys: Keys) -> None:
     assert _held(keys, "operator:max-01") == [("blocked", None, None)]
 
 
-def test_a_block_of_an_own_subscription_ends_only_by_its_record(keys: Keys) -> None:
-    """The ends of a record that works again concern the records of the organization: the block of an owner's own
-    subscription ends by its stored record alone, not by a reading or an answered request."""
+def test_a_block_of_an_own_subscription_ends_by_its_record_or_a_reading_never_by_an_answer(keys: Keys) -> None:
+    """The block of an owner's own subscription counts for every session of the owner since the amendment of
+    2026-12-16 of ADR-818, so one wrong `401` must not keep the owner away until the next renewal: a readable reading
+    of the current version, taken after the block, ends it - the usage endpoint accepted that token. An answered
+    request, the untrusted guest's word, ends nothing."""
     meter, writer = keys.bill.meter, keys.bill.scene.writer
     meter.subscribe(writer)
     own = limits.own_key(writer.id)
@@ -1213,13 +1215,21 @@ def test_a_block_of_an_own_subscription_ends_only_by_its_record(keys: Keys) -> N
     _wait(keys, 120)
     assert _observe(keys, session, "401") == ("ok", None)
     assert _held(keys, own) == [("blocked", None, None)]
-    meter.desk.online(meter.low)
-    fetched = format_time(_wait(keys, 5))
-    assert meter.quota(writer.id, window("five_hour", 20, format_time(LATER)), fetched=fetched) == ("ok", None)
     [(primary,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND is_primary", writer.id)
     _answered(keys, session, keys.device, _wait(keys, 5))
     _answered(keys, session, keys.device, _wait(keys, 5), primary)
     assert _held(keys, own) == [("blocked", None, None)]
+    # a reading taken before the block ends nothing
+    meter.desk.online(meter.low)
+    before = format_time(_now(keys) - timedelta(minutes=10))
+    assert meter.quota(writer.id, window("five_hour", 20, format_time(LATER)), fetched=before) == ("ok", None)
+    assert _held(keys, own) == [("blocked", None, None)]
+    # a reading after it does: the block ends with the reading's time and the cause `reading`
+    at = _wait(keys, 5)
+    assert meter.quota(writer.id, window("five_hour", 20, format_time(LATER)), fetched=format_time(at)) == ("ok", None)
+    assert _held(keys, own) == [("blocked", None, at)]
+    ended = keys.rows("SELECT ended_by FROM hub.access_limit WHERE access_key = %s AND kind = 'blocked'", own)
+    assert ended == [("reading",)]
 
 
 def test_a_refusal_is_judged_by_the_record_version_its_gateway_held(keys: Keys) -> None:

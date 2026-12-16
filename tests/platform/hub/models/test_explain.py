@@ -121,41 +121,40 @@ def test_a_second_placement_counts_and_a_runner_that_does_not_obey_is_named(keys
     session = _session(keys)
     assert _decide(keys, session, AT + timedelta(seconds=1), applied=False) is not None
     found = _get(writer, session)["decision"]
-    # the first one carries a placement since its reading: 80 less 10 points ranks below 75
-    assert (found["applied"], found["chosen"]) == (False, _shared(second, 75.0))
-    assert found["candidates"] == [_shared(first, 80.0, placements=1, rank=pytest.approx(70.0))]
-    assert found["most_free"] is True  # by the rank the choice goes by
-    # and the hub says that the starts in flight decided: the other one had the higher figure (80 against 75)
-    assert found["in_flight"] is True
+    # the first one carries a placement since its reading, which decides nothing against its higher figure: 80 wins
+    # against 75 (the owner's rule of 2026-12-16)
+    assert (found["applied"], found["chosen"]) == (False, _shared(first, 80.0, placements=1))
+    assert found["candidates"] == [_shared(second, 75.0)]
+    assert found["most_free"] is True
+    assert found["in_flight"] is False  # no placement puts a freer subscription behind the chosen one any more
     # a freer subscription is released, and the runner of the second session starts to obey: the hub decides again,
-    # the session keeps the subscription it runs on (it is moved only when its access must change) and the order is
-    # recorded because it counts as a placement now. The hub says that the kept one is not the one with the most
-    # free quota, so no client has to compare the figures
+    # the session keeps the subscription it runs on (it is moved only when its access must change, no running work is
+    # interrupted) and the order is recorded because it counts as a placement now. The hub says that the kept one is
+    # not the one with the highest figure, so no client has to compare the figures
     freer = _further(keys, writer.id, 5)
     assert _decide(keys, session, AT + timedelta(seconds=2), applied=True, again=True, trigger="runner") is not None
     kept = _get(writer, session)["decision"]
     assert (kept["seq"], kept["trigger"], kept["applied"]) == (2, "runner", True)
-    assert (kept["chosen"]["subscription_id"], kept["most_free"]) == (second, False)
-    assert kept["in_flight"] is False  # it is kept, not ranked first: nothing is said about starts in flight
-    assert [item["subscription_id"] for item in kept["candidates"]] == [freer, first]
+    assert (kept["chosen"]["subscription_id"], kept["most_free"]) == (first, False)
+    assert kept["in_flight"] is False
+    assert [item["subscription_id"] for item in kept["candidates"]] == [freer, second]
 
 
 def test_candidates_of_one_rank_are_explained_in_the_order_of_the_choice(keys: Keys) -> None:
-    """Two candidates with the same rank: 80 % free with one placement since its reading, and 70 % free with none.
-    The choice takes the one with the lower key - the placements are in the rank already and order only candidates
-    without a figure (`access.order_key`). The explanation orders the logged candidates with the same function: the
-    chosen one is first, whatever its placements, and the hub says that it ranked first."""
+    """Two candidates with the same figure, 70 %, one with a placement since its reading and one without: the choice
+    takes the one without - at an equal figure the fewer placements decide, then the key (`access.order_key`). The
+    explanation orders the logged candidates with the same function: the chosen one is first and the hub says that
+    it ranked first."""
     writer = keys.bill.scene.writer
     low, high = sorted([_further(keys, writer.id, 20), _further(keys, writer.id, 20)])
     session = _session(keys)
     assert _decide(keys, session, AT, applied=True) is not None
-    for seq, (placed, free) in enumerate(((low, high), (high, low)), start=2):
-        # `placed` carries the placement and the higher figure, `free` neither: both rank 70
-        found = [access.Candidate(placed, SHARED, None, 80.0, T0, 1), access.Candidate(free, SHARED, None, 70.0, T0)]
+    for seq, (placed, free) in enumerate(((high, low), (low, high)), start=2):
+        found = [access.Candidate(placed, SHARED, None, 70.0, T0, 1), access.Candidate(free, SHARED, None, 70.0, T0)]
         assert [item.rank for item in found] == [70.0, 70.0]
         chosen = access.choose(found)
         assert chosen is not None
-        assert chosen.key == low  # the tie goes by key, not by the placements
+        assert chosen.key == free  # the tie goes by the placements first, whatever the key
         keys.execute(
             "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen,"
             " wait, reason, candidates, applied, decided_at) VALUES (%s, %s, %s, %s, %s, 'timer', 'subscription',"
@@ -170,10 +169,10 @@ def test_candidates_of_one_rank_are_explained_in_the_order_of_the_choice(keys: K
             AT,
         )
         shown = _get(writer, session)["decision"]
-        assert (shown["seq"], shown["chosen"]["subscription_id"], shown["most_free"]) == (seq, low, True)
-        assert [item["subscription_id"] for item in shown["candidates"]] == [high]
-        # the starts in flight decided only where the other one had the higher figure
-        assert shown["in_flight"] is (placed == high)
+        assert (shown["seq"], shown["chosen"]["subscription_id"], shown["most_free"]) == (seq, free, True)
+        assert [item["subscription_id"] for item in shown["candidates"]] == [placed]
+        # no candidate with a higher figure was put behind the chosen one
+        assert shown["in_flight"] is False
 
 
 def test_token_files_are_named_for_the_members_of_a_granted_organization(keys: Keys) -> None:

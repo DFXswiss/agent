@@ -33,6 +33,7 @@ from tests.platform.hub.models.test_access import (
     DEEPSEEK,
     FABLE,
     OPUS,
+    _candidates,
     _child,
     _current,
     _decide,
@@ -43,7 +44,7 @@ from tests.platform.hub.models.test_access import (
     _session,
     _settings,
 )
-from tests.platform.hub.models.test_choice import _record
+from tests.platform.hub.models.test_choice import _quota, _record
 from tests.platform.hub.models.test_reported import HELD
 from tests.platform.hub.orgs.support import Actor, new_id
 
@@ -134,6 +135,12 @@ def _mark(keys: Keys, key: str, kind: str, session: str, **columns: Any) -> None
     _limit(keys, key, kind, session, **{"at": _now(keys) - timedelta(seconds=1), **columns})
 
 
+def _fresh(keys: Keys, owner: str) -> None:
+    """A reading of the owner's own subscription with nothing used: 100 %, the highest figure (`access.product`)."""
+    for name in ("five_hour", "seven_day"):
+        _quota(keys, owner, name, 0, _now(keys) + timedelta(hours=5))
+
+
 def _end_limits(keys: Keys, key: str) -> None:
     keys.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s", _now(keys), key)
 
@@ -144,10 +151,11 @@ def _end_limits(keys: Keys, key: str) -> None:
 def test_a_move_writes_the_audit_row_the_notification_and_what_the_session_ran_on(keys: Keys) -> None:
     writer = keys.bill.scene.writer.id
     _record(keys, writer, SUBSCRIPTION)
+    _fresh(keys, writer)
     _settings(keys, "auto", OPUS, own_to_dfx=True)
     pooled = _further(keys, keys.bill.scene.reader.id, 20)
     session, order = _placed(keys)
-    assert order == Order("subscription", "own")
+    assert order == Order("subscription", "own")  # 100 % against 80 %: the higher figure
     assert (_switches(keys, session), _waits(keys, session)) == ([], (None, False, None))
     # the own subscription is used up: the hub moves the session to a subscription of the organization
     until = _now(keys) + timedelta(hours=2)
@@ -194,11 +202,12 @@ def test_the_reasons_a_session_leaves_its_access_for(keys: Keys) -> None:
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
     _record(keys, writer, SUBSCRIPTION)
+    _fresh(keys, writer)
     _record(keys, writer, "anthropic_api_key")
     _settings(keys, "auto", own_to_dfx=True)
     pooled = _further(keys, keys.bill.scene.reader.id, 20)
     session, order = _placed(keys, device)
-    assert order == Order("subscription", "own")
+    assert order == Order("subscription", "own")  # 100 % against 80 %: the higher figure
 
     def moved(trigger: str = access.TIMER) -> tuple[Any, ...]:
         _again(keys, session, trigger)
@@ -382,8 +391,9 @@ def test_a_refused_own_subscription_keeps_its_session_until_the_record_is_renewe
         held = limits.of(connection, OWN(writer.id), _now(keys))
     assert held is not None
     assert (held.kind, held.until) == ("blocked", None)
-    # a new session of the owner is tried on the refused record, as its runner did before the hub kept the block
-    assert _decide(keys, _session(keys), _now(keys)) == Order("subscription", "own")
+    # a new session of the owner is not placed on the refused record (ADR-818 amendment 2026-12-16): with nothing
+    # else allowed it gets no access, instead of a start that fails with `401`
+    assert _decide(keys, _session(keys), _now(keys)) == Order(reason=access.UNAVAILABLE)
     # the renewed record ends the block: the session gets the quiet line `renewed`, and nobody is notified
     _wait(keys, 60)
     keys.execute(
@@ -423,11 +433,26 @@ def test_a_refused_own_subscription_keeps_its_session_until_the_record_is_renewe
     assert [row["cause"] for row in _switches(keys, session)] == ["renewed", "unusable"]
 
 
-def test_a_start_is_tried_on_a_refused_own_subscription_as_the_runner_tried_it(keys: Keys) -> None:
-    """The runner's walk kept the block of a `401`/`403` for token files only (`agent_runner.model.access._own_step`
-    of the base read `Limits.active`, the used-up rows): a new session and a child session of the owner started on
-    the own subscription. The block the hub keeps counts for the session that got the refusal alone - a start of the
-    owner never fails `model_access_unavailable` because of it."""
+REFUSED_OWN = {
+    "key": "own",
+    "source": "own",
+    "eligible": False,
+    "reason": "blocked",
+    "free": None,
+    "measured_at": None,
+    "placements": 0,
+    "rank": None,
+    "until": None,
+}
+"""The owner's own subscription in the decision log while its provider refuses it (`access.Reader.logged`)."""
+
+
+def test_no_start_and_no_review_child_is_placed_on_a_refused_own_subscription(keys: Keys) -> None:
+    """The incident of 2026-12-16 (ADR-818 amendment): the own subscription expired, a `401` blocked it, the main
+    session moved away, and three review children started minutes later were all placed on the refused record and
+    failed with `401`. Now no start, no child and no decision made again is placed on it; each takes the next access
+    the rules allow, the decision log names why the own one was skipped, the model picker offers it as no access, and
+    the session still on it is not interrupted. A renewal restores it."""
     writer = keys.bill.scene.writer.id
     device = keys.bill.platform(keys.device)
     _record(keys, writer, SUBSCRIPTION)
@@ -440,35 +465,52 @@ def test_a_start_is_tried_on_a_refused_own_subscription_as_the_runner_tried_it(k
     # the session on the refused record leaves it: another access of its provider family is allowed (ADR-791)
     _again(keys, session, access.OBSERVATION)
     assert _current(keys, session)[:2] == (2, "api_key")
-    # a new session and a child session start on the own subscription
-    assert _decide(keys, _session(keys, device), _now(keys)) == Order("subscription", "own")
-    child = _child(keys, session, device, model_id=OPUS)
-    assert _decide(keys, child, _now(keys), trigger=access.CHILD) == Order("subscription", "own")
-    # the session that left it is not moved back while its access serves: for it the record is free, and not taken
+    # a new session and three review children of the same parent, in parallel: none on the refused record
+    assert _decide(keys, _session(keys, device), _now(keys)) == Order("api_key", "own")
+    children = [_child(keys, session, device, model_id=OPUS) for _ in range(3)]
+    for child in children:
+        assert _decide(keys, child, _now(keys), trigger=access.CHILD) == Order("api_key", "own")
+        assert _candidates(keys, child)["own"] == REFUSED_OWN
+    # the session that left it is not moved back
     _again(keys, session)
     assert _current(keys, session)[:2] == (2, "api_key")
-    # the model picker offers the subscription as a start gets it ("My subscriptions" shows the block)
+    # the model picker offers it as no access, as a start gets it ("My subscriptions" shows the block)
     with keys.hub.pool.connection() as connection:
         at = _now(keys)
-        assert choice._own(connection, UUID(writer), OPUS, at, True)["available"] is True
+        offered = choice._own(connection, UUID(writer), OPUS, at, True)
+        assert (offered["available"], offered["reason"]) == (False, choice.NO_ACCESS)
         assert quotas.own_release(connection, UUID(writer), [], at) == at
         assert quotas.own_release(connection, UUID(writer), [], at, blocked=False) is None
-    # used up besides the refusal: a start waits for the release, and the picker names it
-    until = _now(keys) + timedelta(hours=2)
-    _mark(keys, OWN(writer), "exhausted", session, until=until)
+    # without the API key a child takes the organization's subscription the crossing rule allows
+    keys.execute("DELETE FROM hub.credential WHERE owner_id = %s AND kind = 'anthropic_api_key'", writer)
+    pooled = _further(keys, keys.bill.scene.reader.id, 20)
+    child = _child(keys, session, device, model_id=OPUS)
+    assert _decide(keys, child, _now(keys), trigger=access.CHILD) == Order("subscription", SHARED, pooled)
+    assert _candidates(keys, child)["own"] == REFUSED_OWN
+    # used up besides the refusal and nothing else allowed: no access - neither a start nor a wait on the record
+    _mark(keys, OWN(writer), "exhausted", session, until=_now(keys) + timedelta(hours=2))
     _settings(keys, "subscription")
-    waiting = _session(keys, device)
-    assert _decide(keys, waiting, _now(keys), applied=True) == Order("subscription", "own", None, until, False)
-    with keys.hub.pool.connection() as connection:
-        offered = choice._own(connection, UUID(writer), OPUS, _now(keys), True)
-        assert (offered["available"], offered["until"]) == (False, format_time(until))
-    # the session that still runs on the refused record keeps its order: nothing else is allowed any more
+    assert _decide(keys, _session(keys, device), _now(keys), applied=True) == Order(reason=access.UNAVAILABLE)
+    # the session that still runs on the refused record keeps its order: no forced interruption
     _again(keys, kept, access.SETTING)
     assert _current(keys, kept)[:3] == (1, "subscription", "own")
     assert _switches(keys, kept) == []
-    # and the one that waits on it by an order its runner carried out runs on it as well: refused, it has no release
-    _again(keys, waiting)
-    assert _current(keys, waiting)[0] == 1
+    # a renewal stores the next version: the block ends, and a start takes the own subscription again
+    keys.execute(
+        "UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s AND kind = 'exhausted'",
+        _now(keys),
+        OWN(writer),
+    )
+    _wait(keys, 60)
+    keys.execute(
+        "UPDATE hub.credential SET version = 2, updated_at = %s WHERE owner_id = %s AND kind = %s",
+        _now(keys),
+        writer,
+        SUBSCRIPTION,
+    )
+    settings.unbind()  # the occasion binds the configuration itself
+    _stored(keys, writer)
+    assert _decide(keys, _session(keys, device), _now(keys)) == Order("subscription", "own")
 
 
 def _observe(keys: Keys, session: str, status: str) -> str:
