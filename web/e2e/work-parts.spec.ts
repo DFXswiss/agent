@@ -487,6 +487,8 @@ test('a member reads a notification by the key of its task, and a key she may no
   baseURL,
   newContext,
 }) => {
+  // two people, a second workgroup and the work data: longer than a test's default time beside the other projects
+  test.setTimeout(120_000);
   // Ada's organization with Bob, a member of its default workgroup; a task in "Private", a workgroup Bob is not in
   const { org, ada, bob } = await team(page, newContext, baseURL!);
   const seed = await seedWork(ada.user, org);

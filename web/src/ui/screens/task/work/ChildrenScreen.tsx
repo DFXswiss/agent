@@ -8,11 +8,10 @@
 // The task's row is read first when the store does not hold it (a link opened directly).
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { selectTaskRows } from '../../../../core/attention/view';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
 import type { StoreState } from '../../../../core/store/store';
 import { loadTask, sendErrorCode } from '../../../../core/tasks/send';
-import { CHILDREN_PAGE, loadChildren } from '../../../../core/work/children';
+import { CHILDREN_PAGE, loadChildren, selectRowsOf } from '../../../../core/work/children';
 import { taskWords } from '../../../../core/work/label';
 import { rowCategory } from '../../../../core/work/naming';
 import { FullListPage, type SortDef } from '../../../calm/FullListPage';
@@ -80,7 +79,7 @@ function ChildrenPage({ row }: { readonly row: TaskRow }) {
     };
   }, [app, wg, taskId, cursor]);
   const rows = useStore(
-    useMemo(() => selectTaskRows(read.ids), [read.ids]),
+    useMemo(() => selectRowsOf(read.ids), [read.ids]),
     app.store,
   );
   useTitles(rows);

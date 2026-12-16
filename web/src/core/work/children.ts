@@ -12,6 +12,7 @@
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import { isTaskRow, putTasks, type TaskRow } from '../store/slices/tasks';
+import type { StoreState } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { putListReaders } from './reader';
 
@@ -67,6 +68,22 @@ export function loadChildren(
   limit: number = CHILDREN_SHOWN,
 ): Promise<TaskPage> {
   return queryPage(context, wg, { query: childrenQuery(task), order: 'rank', before, limit });
+}
+
+/**
+ * A selector of the rows of `ids` the store holds, in that order: the same array while each of them is the same row,
+ * so a part that lists them renders again only when one of its own rows changed - not with every frame or read of
+ * another task (a task page with many linked tasks reads hundreds of rows). Create it once per list of IDs.
+ */
+export function selectRowsOf(ids: readonly string[]): (state: StoreState) => readonly TaskRow[] {
+  let last: readonly TaskRow[] = [];
+  return (state) => {
+    const tasks = state.tasks.tasks;
+    const next = ids.flatMap((id) => (tasks[id] === undefined ? [] : [tasks[id]]));
+    if (next.length === last.length && next.every((row, at) => row === last[at])) return last;
+    last = next;
+    return next;
+  };
 }
 
 /** Where a child moves: before or after another child (its anchor). */

@@ -11,12 +11,11 @@
 // at the child's new place. A sub-task holds no children: it shows no section.
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { selectTaskRows } from '../../../../core/attention/view';
 import { formatNumber } from '../../../../core/i18n';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
 import type { Directory } from '../../../../core/tasks/directory';
 import { sendErrorCode } from '../../../../core/tasks/send';
-import { type Anchor, CHILDREN_SHOWN, loadChildren, rankTask } from '../../../../core/work/children';
+import { type Anchor, CHILDREN_SHOWN, loadChildren, rankTask, selectRowsOf } from '../../../../core/work/children';
 import { ownTypeId, type WorkRow } from '../../../../core/work/naming';
 import { levelOf } from '../../../../core/work/parents';
 import { useStore } from '../../../hooks/useStore';
@@ -168,7 +167,7 @@ export function TaskChildren({
   }, [countKey]);
   const ids = read.status === 'ready' ? read.ids : NO_IDS;
   const rows = useStore(
-    useMemo(() => selectTaskRows(ids), [ids]),
+    useMemo(() => selectRowsOf(ids), [ids]),
     app.store,
   );
   useTitles(rows);

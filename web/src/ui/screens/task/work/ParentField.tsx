@@ -11,13 +11,12 @@
 // focus back to "Change the parent", which keeps it while the write waits and after the hub's answer.
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { selectTaskRows } from '../../../../core/attention/view';
 import { formatNumber } from '../../../../core/i18n';
 import type { OrgTypes } from '../../../../core/store/slices/work';
 import type { StoreState } from '../../../../core/store/store';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
 import { sendErrorCode } from '../../../../core/tasks/send';
-import { queryPage } from '../../../../core/work/children';
+import { queryPage, selectRowsOf } from '../../../../core/work/children';
 import { taskWords } from '../../../../core/work/label';
 import type { Level } from '../../../../core/work/codes';
 import { ownTypeId, type WorkRow } from '../../../../core/work/naming';
@@ -147,14 +146,14 @@ function Picker({
     };
   }, [app, row.wg_id, row.task_id, level, types, number]);
   const pageRows = useStore(
-    useMemo(() => selectTaskRows(page.ids), [page.ids]),
+    useMemo(() => selectRowsOf(page.ids), [page.ids]),
     app.store,
   );
   useTitles(pageRows);
   const info = useRowInfo(pageRows);
   const numberRows = useStore(
     useMemo(
-      () => selectTaskRows(numbered !== null && numbered.number === number ? numbered.ids : []),
+      () => selectRowsOf(numbered !== null && numbered.number === number ? numbered.ids : []),
       [numbered, number],
     ),
     app.store,

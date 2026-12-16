@@ -3,7 +3,14 @@
 // names of transitions and resolutions, an archived own type and a former key.
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { CHILDREN_SHOWN, childrenQuery, loadChildren, queryPage, rankTask } from '../../../src/core/work/children';
+import {
+  CHILDREN_SHOWN,
+  childrenQuery,
+  loadChildren,
+  queryPage,
+  rankTask,
+  selectRowsOf,
+} from '../../../src/core/work/children';
 import { resolveKey } from '../../../src/core/work/keys';
 import { loadResolutionNames, RESOLUTION_KIND, selectMoveNames, selectWorkNames } from '../../../src/core/work/names';
 import { defaultOffer, loadOffer, OFFER_MAX, parseOffer, withHeld } from '../../../src/core/work/offer';
@@ -20,6 +27,7 @@ import { ownTypeId } from '../../../src/core/work/naming';
 import { loadResolutions, parseResolutions, RESOLUTIONS_MAX } from '../../../src/core/work/resolutions';
 import { ownTypes } from '../../../src/core/work/types';
 import type { OwnType } from '../../../src/core/store/slices/work';
+import type { TaskRow } from '../../../src/core/store/slices/tasks';
 import { taskRow, taskWorld } from '../tasks/world';
 import { names, OWN_TYPE, putSealed, sealed, TOPIC } from './fixtures';
 
@@ -132,6 +140,23 @@ describe('the children', () => {
     });
     expect((await queryPage(t.context, t.wg, { query: '{}', before: null, limit: 5 })).ids).toEqual(['late']);
     expect(t.store.getState().tasks.tasks.late).toBeUndefined();
+  });
+
+  it('keeps the rows of a list as one array while none of them changes', async () => {
+    const t = await taskWorld();
+    const a = taskRow(t, { task_id: 'a' }) as TaskRow;
+    t.store.update('tasks', (state) => ({ ...state, tasks: { ...state.tasks, a } }));
+    const select = selectRowsOf(['a', 'missing']);
+    const first = select(t.store.getState());
+    expect(first).toEqual([a]);
+    // another task changes: the same array
+    const other = taskRow(t, { task_id: 'other' }) as TaskRow;
+    t.store.update('tasks', (state) => ({ ...state, tasks: { ...state.tasks, other } }));
+    expect(select(t.store.getState())).toBe(first);
+    // its own row changes: a new array
+    t.store.update('tasks', (state) => ({ ...state, tasks: { ...state.tasks, a: { ...a, state: 'closed' } } }));
+    expect(select(t.store.getState())).not.toBe(first);
+    expect(selectRowsOf([])(t.store.getState())).toEqual([]);
   });
 
   it('moves a child before or after its anchor and stores the moved row', async () => {
