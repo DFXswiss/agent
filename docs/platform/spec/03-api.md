@@ -2460,6 +2460,66 @@ quick filters of at most 2000 characters each (the largest body stays far below 
 The
 hub never reads it; a quick filter is stored here (WM-05), edited by WM-19 and applied by WM-20.
 
+#### 4.6.13 Start and due dates, overdue and the timeline (WM-09, ADR-906 §5 and §9)
+
+Everything here belongs to the feature `work_management` (§4.6, ADR-906 §11): while it is off the timeline answers
+like an unknown path, the two fields are refused at their pointer, the parameter `tz` is refused on `GET
+/v1/tasks/{task}` like any name the route does not have, a task row carries no `start_date` or `due_date`, an answer no
+`reader`, and the job `dates.due` does nothing.
+Stored dates and due days stay as they are, and the CHECKs stay on.
+The tables are 02-data-model.md §2.4.10, the contracts `contracts/changes/WM-09.md`.
+
+- **Two dates.**
+  `PUT /v1/tasks/{task}/fields` takes `start_date` and `due_date`, each a calendar day `YYYY-MM-DD` of the years
+  1900 to 2999 or null (anything else - another form, a day the calendar does not have - `400 request_invalid` at the
+  field); a start after the due date the task has once the request is applied is `400 request_invalid` at the pointers
+  of the dates the request names.
+  The route audits them in `task.fields`, keeps every overwritten date in the history (`task_history_dates`) and tells
+  the watchers `task.changed`.
+  `task_row` carries both (`start_date`, `due_date`, null without one).
+- **Overdue** (ADR-906 §12 invariant 15).
+  `task_reader.overdue` is true for a task in no `completed` status whose due date lies before the reader's day: the
+  day of the time zone the request names in `tz` (`UTC` or a region's zone of the zone database; an unknown name `400
+  request_invalid` at `/tz`), the UTC day without it.
+  `tz` is a parameter of the reader mechanism (`agent_hub.tasks.reader`), not of single routes: every route that
+  answers `reader` or `readers` takes it - `GET /v1/tasks/{task}`, `GET /v1/workgroups/{wg}/tasks`, the board view and
+  its column pages and the timeline -, the routes of a later package through the same mechanism.
+  No count, order or filter depends on it.
+- **The condition** `due_date_required` of a workflow transition (§4.6.7): the task has a due date once the move is
+  applied; the field `due_date` of the same request satisfies it.
+- **The query** (ADR-906 §6, WM-10): the hub fields `start` (alias `startdate`) and `due` (alias `duedate`), of the kind
+  `day` - a calendar day without a time zone; a value is a day, now moved by a duration or a function of the reader's
+  day, each of the latter two naming the day of its instant in the request's time zone, never an instant.
+  Both are empty without a date, the list is ordered by them, and the rows carry both.
+- **`GET /v1/orgs/{org}/topics/{topic}/timeline`** (`org:member`, read action `read.org.topic.timeline`):
+  `?from=&to=&parent=&tz=&cursor=&limit=` → `{rows: [{task, span}], readers, links, summary {epics_open,
+  due_in_window, late_links}, window {from, to}, next_cursor, total}`.
+  - The rows are the epics of the topic in the workgroups the caller reads, by rank; with `parent` the children of that
+    epic by rank, whatever their topic - a `parent` that is no epic of the topic the caller reads is `404 not_found`
+    like an unknown one; an unknown topic is `404` as well.
+  - `span {start, due, from_children}` of a row is its own bar where it has a date (a single date a bar of one day),
+    else the bar from the earliest start to the latest due day of its direct children; null when neither has a date.
+    A tree lives in one workgroup, so a span tells nothing of a task the caller cannot read.
+  - `links` are the `blocks` links between two rows of the page, by link ID, at most 1000, each with `late` where the
+    blocking span ends after the blocked one starts; a link to a task outside the page - and so every link to a task the
+    caller cannot read - is neither answered nor counted.
+  - `summary` counts over the epics of the topic the caller reads and their children, alike on every page:
+    `epics_open` (in no `completed` status), `due_in_window` (due date in the window) and `late_links`.
+  - The window (`from`, `to`, both or neither) is at most 731 days; without both it is the 91 days from the reader's
+    day; a malformed or too long window is `400 request_invalid` at `/from` or `/to`.
+    Rows are not filtered by it.
+  - Pages of at most 200 rows (default 50) after the row the opaque `cursor` names (`{id}`, the rank stays the hub's);
+    a cursor of no task of the organization the caller reads is `400` at `/cursor`; `total` is the number of rows of
+    the whole list.
+  - `readers` beside the rows: the progress of an epic's children is `readers[].children`, the overdue mark
+    `readers[].overdue` for the day of `tz`.
+- **The due-day job** `dates.due` (every five minutes): the open tasks whose due date is the current UTC day are
+  recorded once per task and day in `task_due_day` (the record of "once" and the event of the rules of ADR-906 §8), and
+  each recorded task tells its assignee `task.due` (§4.9) while that person reads the task and has not switched the
+  preference `due` off; one audit row `task.due {day, notified}` per recorded task.
+  A due day that passed while the job did not run is not told on a later day.
+  Two runs at once and a run after a crash tell every task once per due day.
+
 ### 4.7 Operations (read-only for browsers)
 
 `GET /v1/tasks/{task}/operations` (task:read) → newest first; `GET /v1/operations/{id}` (task:read) → operation
@@ -2699,7 +2759,7 @@ kind (`notification_detail` of `contracts/api/objects.json`: `task.attention` `{
 stage S4b: a session waits for the owner's laptop bridge; opens the task, pushed with the variant `laptop`), `message.direct` `{from,message}` (ADR-1050),
 `milestone.at_risk`, `milestone.overdue`, `milestone.reached` `{milestone,seq}` (ADR-1049, target kind `milestone` `{kind,org,milestone}`), a single ID as `{entry}`, `{prompt}`, `{subject}`, `{admin}`, `{wg}`, `{person}`,
 `{}` without a reference; the kinds of work management below: `task.assigned` `{by}`, `task.status` and `task.changed`
-`{by,fields}`, `task.mentioned` `{by,event}`; null for a `ref` of another form), and `target`, where opening it leads (`{kind,org?,wg?,
+`{by,fields}`, `task.mentioned` `{by,event}`, `task.due` `{day}`; null for a `ref` of another form), and `target`, where opening it leads (`{kind,org?,wg?,
 task?,level?,subscription?,with?}`, kinds `board`, `task`, `org`, `members`, `devices`, `workgroups`, `workgroup_settings`,
 `settings`, `subscriptions`, `messages` (`{kind,org,with}`: the conversation with the sender of a direct message,
 ADR-1050) and `org_skills` (`{kind,org}`: the page "Organization skills" `/o/:org/skills`, which
@@ -2737,11 +2797,11 @@ the web client opens the subscription's login with one click.
 `message.direct` (ADR-1050) to the recipient person of a new direct message, in the storing transaction, `ref` = `<sender>:<message>`; `rotation.required` is no longer created (KOR-34, ADR-058: owed rotations run silently in the admins' browsers); existing rows stay valid and render neutrally.
 
 Notifications of work management **(new, ADR-906 §9, work package WM-16a; feature `work_management`, §4.6)**.
-Four
-kinds tell of a task, each to people who read it; every row names its task, and its target is that task (`{kind:
+Each
+kind tells of a task, to people who read it; every row names its task, and its target is that task (`{kind:
 task}`).
-`ref` is `<by>:<what>`: `<by>` the person who made the change, empty when no person did (the hub itself, an
-agent's session, a rule), which `detail.by` gives as null.
+The `ref` of the four kinds of WM-16a is `<by>:<what>`: `<by>` the person who made the change, empty when no person did
+(the hub itself, an agent's session, a rule), which `detail.by` gives as null.
 
 - Kind: `task.assigned`
   - To: the person a task was assigned to, at its creation or by a change of its person
@@ -2763,6 +2823,11 @@ agent's session, a rule), which `detail.by` gives as null.
   - `ref`: `<by>:<event>`
   - `detail`: `{by, event}`
   - Preference key: `mentioned`
+- Kind: `task.due` (WM-09, ADR-906 §9)
+  - To: the person the task is assigned to, on its due day - the UTC day of the job `dates.due` (§4.6.13), once per task and due day
+  - `ref`: `<day>`, the due day `YYYY-MM-DD` (no `<by>`: no person acts)
+  - `detail`: `{day}`
+  - Preference key: `due`
 
 `<fields>` are the names of the changed task fields of `PUT /v1/tasks/{task}/fields` – codes of the hub, at most 32,
 separated by commas, in the order of the field registry –, never a value; a close names `status`.
@@ -2799,7 +2864,7 @@ audited per task, not a status change of a person.
 Rows written inside a request are published after its commit (`notification` frames with the recipient's unread
 count, as every other kind); the close of a task tells its watchers after the commit of the close, whichever route,
 job or agent closed it.
-None of the four kinds is pushed to installed apps.
+None of these kinds is pushed to installed apps.
 A later package adds a kind of its own
 data through the same mechanism: an entry of `agent_hub/<area>/notification_kinds.py` with its preference key and the
 split of its `ref`, and a call of `agent_hub.notifications.work.notify` with the recipients its data names

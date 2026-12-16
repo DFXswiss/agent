@@ -678,6 +678,13 @@ agent-platform task log-work --task <task_id> --time "1h 30m" --note "reproduced
 agent-platform task worklogs --task <task_id> [--void <worklog_id>]   # the logs with their notes, or void one
 # a void leaves the remaining estimate unless --remaining <time> sets it in the same step
 agent-platform task estimate --task <task_id>   # the task's time and the hub's sums over its children
+agent-platform task dates --task <task_id> --start 2026-12-01 --due 2026-12-24   # none clears a date
+# answers both dates and whether the task is overdue: due before your day and not completed - your day is the day of
+# --tz (default this machine's zone); the hub refuses a start after the due date (dates_order)
+agent-platform timeline show --org <org_id> --topic <topic_id> [--epic <task_id>]   # the epics, or one epic's children
+# each row: its dates, its span (its own dates, else its children's), the progress of its children and whether it is
+# overdue; the late blocks links between the rows; the summary; --from/--to (a window of at most 731 days), --tz,
+# --limit, --cursor <next_cursor>, --all (every page)
 agent-platform task history --task <task_id>    # who changed which field when, old and new value, oldest first
 ```
 

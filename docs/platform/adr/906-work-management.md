@@ -922,6 +922,44 @@ Settled by the package WM-09 in its own pull request, the due-day job and the no
 route, audit and read actions, contracts, database tables and indexes, bounds, pages and their routes, commands and
 options, tests.
 
+**Built by WM-09** (amendment of this section; the contract is 03-api.md §4.6.13, the tables 02-data-model.md §2.4.10,
+the contracts `contracts/changes/WM-09.md`).
+What it settled beyond the decision above:
+
+- **The two dates** are `task.start_date` and `task.due_date`, calendar days of the years 1900 to 2999 or null - one
+  bound for the fields route, the contract `work_day`, the CHECKs, the query language and the agent tool
+  (`agent_hub.tasks.days.DAY_MIN`, `DAY_MAX`).
+  "The start is never after the due date" is judged on the task as the request leaves it: a request may move both
+  dates at once; otherwise `400 request_invalid` at the pointers of the dates it names, and the CHECK
+  `task_dates_order` holds it for every writer.
+  A change of either tells the watchers `task.changed`; a cleared date is kept in the history (`task_history_dates`).
+- **Overdue** is `task_reader.overdue`: in no `completed` status and due before the reader's day.
+  The reader's day is the day of the time zone of the request's `tz`, UTC without it (invariant 15).
+  `tz` is a parameter of the reader mechanism (`agent_hub.tasks.reader`: `Reading`, `PARAMETERS`, a required argument
+  of `readers`), so every route that answers `reader` or `readers` takes it, those of later packages included; a field
+  reads the options with `reader.current()` and keeps its signature.
+  A completed task and a task without a due date are never overdue.
+- **The timeline** is `GET /v1/orgs/{org}/topics/{topic}/timeline` (`org:member`): the epics of the topic in the
+  workgroups the caller reads by rank, or with `parent` the children of one epic of the topic (another `parent` is `404`
+  like an unknown one).
+  The span of a row is its own bar where it has a date, else the bar of its direct children; a tree lives in one
+  workgroup (invariant 3), so no span tells of a task the caller cannot read.
+  The dependencies are the `blocks` links between two rows of a page, with `late`; a link to a task outside the page -
+  every link to a task the caller cannot read among them - is neither answered nor counted, so the answer is the same
+  whatever unreadable tasks exist (invariant 2).
+  The summary counts over the epics of the topic the caller reads and their children.
+  The window is at most 731 days, the 91 days from the reader's day without one; rows are not filtered by it.
+  Pages of at most 200 rows with an opaque cursor that names the last row, never its rank.
+- **The query** has a sixth kind of value, `day`, for the fields `start` and `due`: a day is compared as it is, a
+  duration or a function of the reader's day by the day of its instant in the request's zone; an instant is refused, as
+  for the client's custom field of type date.
+- **The condition** `due_date_required` joins the catalog of section 1.
+  The hub judges conditions only while the feature is on, which is also when `due_date` can be set.
+- **The due-day job** `dates.due` and the kind `task.due`: section 9, "Built by WM-09".
+- **Not built here, with the owner named by the package list:** the timeline page, the dates on the task page and in
+  "Create", and the sentence of `task.due` (WM-22); the table columns, groups and import columns of the dates (WM-25);
+  the trigger "a due day reached" (WM-14).
+
 ### 6. The query language
 
 **Decision.**
@@ -2027,6 +2065,27 @@ What it settled beyond the decision above:
 - **Not built here, with the owner named by the package list:** time tracking and estimates on the task page (WM-17),
   the unit `time` of a board (WM-07, which reads the remaining estimate, else the original one), the reports in time
   (WM-12), the table columns, groups and import columns of the fields (WM-25).
+
+#### Built by WM-09
+
+Work package WM-09 built the notification kind of a due day and the one due-day job beside the dates of section 5
+(its amendment there); the contract is 03-api.md §4.6.13 and §4.9, the table 02-data-model.md §2.4.10.
+
+- **The kind of a due day** is `task.due` (`agent_hub.dates.notification_kinds`, preference key `due`, reference and
+  `detail.day` the due day), to the person the task is assigned to; a task without a person tells nobody.
+  The kind does not collapse.
+- **The one job** `dates.due` (`agent_hub.dates.due`) runs every five minutes: the open tasks whose due date is the
+  current UTC day get one row of `hub.task_due_day` (task, day) each, inserted with `ON CONFLICT DO NOTHING`, and only a
+  row the run inserted tells the assignee and writes the audit row `task.due {day, notified}`.
+- **Once.**
+  The row is the record of "once": two runs at once and a run after a crash tell every task once per due day.
+  It is also the event of the rules of section 8: the trigger "a due day reached" of WM-14 reads the rows in the order
+  of `at`, then `task_id`, and builds no second job.
+- **Bounded.**
+  A step records at most 200 tasks and a run at most 10 steps; what is left is done by the next run.
+- **The day** is the UTC day (invariant 15): only the current one counts, so a due day that passed while the job did
+  not run is not told on a later day.
+  While the feature is off the job does nothing.
 
 ### 10. Navigation and visual design
 

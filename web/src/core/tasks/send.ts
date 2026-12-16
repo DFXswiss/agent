@@ -65,6 +65,7 @@ import { pullEvents } from './pull';
 import type { AgentTriple } from './combination';
 import { deriveTitle } from './title';
 import { putTaskReader } from '../work/reader';
+import { readWithZone } from '../work/zone';
 
 /** Prompts are 1–65 536 characters (`contracts/events/prompt.json`). */
 export const PROMPT_MAX = 65536;
@@ -538,7 +539,11 @@ export async function sendTask(
  */
 export async function loadTask(context: TasksContext, task: string): Promise<TaskRow> {
   const generation = context.store.generation;
-  const body = await context.client.request('GET', `/v1/tasks/${encodeURIComponent(task)}`);
+  // the reader's zone of `reader.overdue` while the hub has work management on (`core/work/zone.ts`)
+  const path = `/v1/tasks/${encodeURIComponent(task)}`;
+  const body = await readWithZone(context, (tz) =>
+    tz === null ? path : `${path}?${new URLSearchParams({ tz }).toString()}`,
+  );
   if (!isRecord(body) || !isTaskRow(body.task) || !Array.isArray(body.sessions)) throw new HubError('unavailable', 200);
   // an answer after a sign-out writes nothing into the next user's store (KOR-11: reloads run after every reconnect)
   if (context.store.generation !== generation) return body.task;
