@@ -203,6 +203,7 @@ def test_boundary_status_fails_closed_on_an_anchor_without_the_guard() -> None:
     stays until the install loaded the guard."""
     key = (*SUDO, "/sbin/pfctl", "-a", "com.apple/000.agent.workvm", "-sr")
     current = healthy()[key][1]
+    assert current is not None
     older = "\n".join(line for line in current.splitlines() if "user unknown" not in line) + "\n"
     assert current.count("user unknown") == 4
     status = service.boundary_status(SLOTS, FakeRun({**healthy(), key: (0, older)}), watching())
