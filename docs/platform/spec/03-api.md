@@ -3726,7 +3726,8 @@ The operator names a central executor with
 itself.
 
 **The operation protocol** (ADR-538 §4b, step P4; `limits.api` 6): the transfer relay and the six routes above marked as step P4 are built (`agent_hub.central.transfer`, `agent_hub.central.transfers`).
-Not built yet are the hand-over of a registration (`handover`, `boot_key`, `boot_sig`, §8.3), the fields of `central` `api` 3 (§6.1), the outbox item `central_channel` and the archive channel; until they are, no runner hands an operation over and nothing reaches the routes.
+The hub's side of the hand-over of a registration is built as well (`handover`, `boot_key`, `boot_sig`, §8.3): the registration is routed only to the executor of the operation's newest route, else `rejected` with `params_lost` (`agent_hub.central.store.route_operation`).
+Not built yet are the runner's hand-over, the fields of `central` `api` 3 (§6.1), the outbox item `central_channel` and the archive channel; until they are, no runner hands an operation over and nothing reaches the routes.
 The content of a handed-over operation passes the hub only in the **transfer relay**, a store in the memory of the hub's process like the laptop bridge's (`agent_hub.hostbridge.relay`).
 It holds the items of a pre-check request for the executor (`params`), the executor's pre-check answer (`check`), its git metadata answer (`gitstate`) and its result (`result`), each signed by the executor where it comes from it, keyed by operation and kind, never written to a table and never opened by the hub, which checks only their form and size.
 Each item's content is sealed once under a data key, and that key to the one executor the hub named for the operation (04-crypto.md §4.15g, `central-checks/route`); the device chooses no recipient (rule E-76); every request and answer of the protocol stays within the default body limit of 1 MiB, so none is a large transfer of ADR-1191 §5.
@@ -5204,9 +5205,11 @@ model its request asked for), so it would start the child on another model.
 With the setting null nothing of this
 applies, and every answer is the one of before.
 Central executors (ADR-538 §4, step P1, §4.16a): an accepted operation that needs a credential (`github.*`,
-`mail.find`, `dfx.debug`, `web.request` of ADR-904 S1b, `mail.draft`, `mail.send`, `mail.label` of ADR-904 S2a, `telegram.find`, `telegram.send` of ADR-904 S2b) of a session on a platform device goes to a central executor when the registering runner
-announced `central.handover` and an online valid central executor that announced `central.operations` serves the
-session's workgroup (the one with the smallest ID).
+`mail.find`, `dfx.debug`, `web.request` of ADR-904 S1b, `mail.draft`, `mail.send`, `mail.label` of ADR-904 S2a,
+`telegram.find`, `telegram.send` of ADR-904 S2b) of a session on a platform device goes to a central executor only
+when its registration names the hand-over below: to the executor the operation's route names, an online valid central
+executor that announced `central.operations` and serves the
+session's workgroup (the route names the one with the smallest ID, §4.16a).
 The row stores it (`executor_id`), the answer names it
 (`executor_id`, also on a repetition) and it gets the hint `reconcile`: it executes the operation and reports the
 result event and the steps (`operation_transition` in its own outbox, §6.1), and the session's device does not execute
@@ -5214,14 +5217,21 @@ it and may only report `expired` for it.
 The operation row of the `operation` frame and of the operation reads (§5)
 names it as `executor_id` (null: the session's device executes it), so a client accepts the `operation.result` event
 of that author.
-Without such a pair, for a device of an organization (D-538-1) and for an
+Without a hand-over, for a device of an organization (D-538-1) and for an
 older runner the session's device executes it as before; registration, rights and dedupe do not change.
-The hand-over per session (Target of ADR-538 §4b, step P4, not built; this and the next eight lines describe the target, and until it is built the routing above holds as it is).
+The hand-over per session (ADR-538 §4b point 1; the registration and its routing are built, `agent_hub.central.store.route_operation`, while no runner sends it yet, the next line names the runner's part, and the delivery of `boot_key` and `boot_sig` to the executor is the target of `central` `api` 3, §6.1).
 Sent only to a hub with `limits.api` 6, a registration names `handover: true`, the session's `boot_key` and the device's signature `boot_sig` over it (04-crypto.md §4.15f) only for a session whose guest reported a boot key and runs the guest change `ADR-538-P4-transfer`, and only after the central executor's pre-check answer (§4.16a).
-The hub stores `boot_key` and `boot_sig` with the operation and hands both to the executor, which seals nothing to a key whose signature does not verify against the session device's key in its own verified platform log.
-From `limits.api` 6 the hub routes an operation to a central executor only when its registration names `handover: true` and the registering runner announced `central.handover`; a registration without it stays with the session's device.
-A handed-over operation goes to the executor the hub named in its route (§4.16a, `central-checks/route`) and that answered its pre-check, which kept the parameters and the archive of that request for the execution; when that executor no longer serves the session, the operation is `rejected` with `params_lost` (nothing ran, retryable).
-The registration carries no content; the operation row keeps `boot_key` for the executor's result.
+The three come together and only with `local_check: "passed"` (`400 request_invalid` with the pointer `/handover` otherwise);
+the hub stores `boot_key` and `boot_sig` with the operation, compares both on a repetition (`409 id_conflict`) and never checks `boot_sig`:
+it hands both to the executor, which seals nothing to a key whose signature does not verify against the session device's key in its own verified platform log.
+From `limits.api` 6 the hub routes an operation to a central executor only when its registration names `handover: true` and the registering runner announced `central.handover`; a registration without it stays with the session's device, also from a runner that announced `central.handover`.
+A handed-over operation goes to the executor the operation's newest route names (§4.16a, `central-checks/route`),
+which answered its pre-check and kept the parameters and the archive of that request for the execution,
+while that route names the registering device, the session and the type and its executor is still among the executors that may take the operation under the certification of the route;
+otherwise - also from a runner that did not announce `central.handover` - the operation is `rejected` with `params_lost` (nothing ran, retryable), so the registration and the route never disagree.
+A registration with `handover: true` from a device that did not announce `central.handover` is `rejected` with `params_lost` as well, never `request_invalid`: nothing ran, and the runner registers the operation again without the hand-over.
+The hub's routing asks only that the route's executor still serves; whether that executor answered the pre-check it does not check, because the executor itself executes only parameters it kept from a pre-check request of that operation and refuses everything else.
+The registration carries no content; the operation row keeps `boot_key` and `boot_sig` (hub migration `20261216063512_operation_handover`) for the executor's result.
 The facts of H2a, H3a, H3b, H3c and H4c of a handed-over operation come from the central executor's pre-check answer (§4.16a, `POST /v1/device/central-checks`) instead of the device's own reads at GitHub; the checks and their order do not change.
 A handed-over operation's whole result reaches the session sealed to its boot key (04-crypto.md §4.15f) through the transfer relay, signed by the executor; the result event keeps the stored form (§10), and the session's git metadata comes back sealed to the device's key (kind `gitstate`), never in the stored form.
 Above 256 KiB and for an archive only the seal and the key item go through the relay, and the parts travel over the archive channel between the session's runner and the central executor (§4.16a).
@@ -6040,6 +6050,7 @@ With the hub's default such a request without a size gets 1 core; the runner ref
 `merge_release_base` (the hub refuses a `github.merge` of a release, which only a person merges: a pull request into `staging` or `main`, or one from `develop`, `staging` or `main` of the same repository into any base, also when its base or head cannot be read; ADR-695 addendum of 2026-12-14).
 `runner_outdated` (the hub refuses a registration of a runner older than its release that does not send what the hub needs to judge the operation; only to a device that announced `code.runner_outdated`, with `runner_outdated: {needs}`; `contracts/changes/RUNNER-OUTDATED.md`).
 Every other device reads for it the code of the same refusal before, by the operation's type (`params_invalid`, for a `github.merge` `rights_denied`), also in its lists of operations.
+`params_lost` (the hub cannot route a registration that names `handover` to the central executor of the operation's route, which kept the parameters of its pre-check: nothing ran, and a new attempt starts with a new route; §8.3, ADR-538 §4b point 1).
 Session failure reasons (in `session.state_reason`):
 `model_access_unavailable`, `vm_start_failed`, `vm_set_aside` (the workgroup's VM was set aside after a failed restart
 and no replacement could be made, HOT-34), `guest_unreachable`, `sandbox_failed`, `agent_start_failed`,

@@ -1331,6 +1331,18 @@
       "action": "Prüfe deine Eingabe und versuche es noch einmal."
     }
   },
+  "params_lost": {
+    "en": {
+      "title": "The central executor lost the operation",
+      "body": "The central executor that checked this operation no longer serves the session, so the platform could not hand the operation to it; nothing was done.",
+      "action": "Let the agent try again; the new attempt goes to a central executor that serves the session."
+    },
+    "de": {
+      "title": "Der zentrale Ausführer hat die Operation verloren",
+      "body": "Der zentrale Ausführer, der diese Operation geprüft hat, bedient die Sitzung nicht mehr, darum konnte die Plattform sie ihm nicht übergeben; es ist nichts geschehen.",
+      "action": "Lass den Agenten es noch einmal versuchen; der neue Versuch geht an einen zentralen Ausführer, der die Sitzung bedient."
+    }
+  },
   "path_invalid": {
     "en": {
       "title": "Invalid path",

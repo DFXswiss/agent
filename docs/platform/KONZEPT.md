@@ -3467,6 +3467,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die frühere Anweisung des Auftraggebers vom 2026-12-14 (06:39 UTC) sagt wörtlich: „If parity would weaken a security property, name it in one line with evidence and choose the variant that keeps it.“
   Bedingung 4 der Anweisung zu Entscheid A (10:05 UTC) setzt diesen Satz um.
   Weitere Erweiterungen erlaubt der Nachtrag nicht ([E-81](#e-81), Nachtrag vom 2026-12-14; [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md), Nachtrag vom 2026-12-14; [ADR-538](adr/538-a-runner-is-only-hardware.md) §3 und §7).
+- **Nachtrag 2026-12-16 (Auftraggeber, Ausnahme zu Punkt 8):**
+  Neue Runner-Geräte der Plattform kommen jetzt dazu, vor P6 von [ADR-538](adr/538-a-runner-is-only-hardware.md).
+  Der Auftraggeber hat genau das freigegeben, mit den Worten „do it! jetzt umsetzen!“.
+  Bedingungen: kein Geheimnis des Betreibers als Datei oder Einstellung („no operator secret file or setting“) und `LOGIN_AUTOMATION=off`; alles Übrige wie bei jedem Runner-Gerät ([runner-installation.md](runbooks/runner-installation.md)).
+  P6 entfernt bei ihnen dasselbe wie bei jedem anderen Runner-Gerät ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6 und §7).
+  Weiter reicht die Ausnahme nicht.
 
 <a id="e-79"></a>
 
@@ -4365,7 +4371,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Alarm und Ansicht für den Betreiber sind seit Pull Request #1379 die Alarmregeln `agent-hub-request-over-budget`, `agent-hub-open-call-over-budget` und `agent-hub-statement-over-budget` und das Dashboard `agent-platform-hub` ([08-monitoring.md Abschnitt 3.1](spec/08-monitoring.md#31-durations-of-hub-requests-and-statements)).
     Die offenen Aufrufe von ADR-1191 Abschnitt 5 alarmieren getrennt in `agent-hub-open-call-over-budget`: offen heisst nicht ausgenommen.
     Das Verzeichnis der bekannten Verstösse, das ADR-1191 Abschnitt 7 verlangt, ist [hub-call-inventory.md](hub-call-inventory.md): jede Route des Hubs mit ihrem Stand, jeder gemessene Verstoss mit Zahlen, Quelle und reparierendem Pull Request.
-    Von den Anforderungen von ADR-1191 Abschnitt 7 fehlen ein Test in CI, der fehlschlägt, wenn eine einzelne Anfrage oder Anweisung bei einem Volumen wie in Produktion länger als 100 ms braucht, und eine Grenze für gleiche teure Arbeit, die gleichzeitig mehrfach läuft.
+    Den Test von ADR-1191 Abschnitt 7 gibt es seit Pull Request #1382 zum Teil: `tests/platform/hub/volume/test_hub_calls_at_volume.py` (`make platform-volume`) schlägt fehl, wenn eine einzelne Anfrage oder Anweisung eines seiner zehn Aufrufe bei einem Volumen wie in Produktion länger als 100 ms braucht.
+    Offen sind sein Lauf in CI als Workflow auf einem eigenen Runner, die übrigen Routen (er misst 10 der 519 Zeilen des Verzeichnisses), ein Fehlschlag für die gelisteten Verstösse (`KNOWN_OVER` entscheidet kein Urteil), kalte Zellen mit leerem Seitencache und die Tabellen, die seine Szene leer lässt.
+    Ebenso fehlt eine Grenze für gleiche teure Arbeit, die gleichzeitig mehrfach läuft.
     Ebenso fehlen ein Statement-Timeout und Pool-Einstellungen, die zur Regel passen (der Pool des Hubs wartet bis 30 s auf eine Verbindung, ein Statement-Timeout setzt nur `agent_hub.tasks.query` mit 10 s), und eine Grenze für jedes Warten auf eine Sperre in einer Anfrage (ein `lock_timeout` setzt nur `agent_hub.autofix.store`).
   - Schließt: je ein Bugfix-Pull-Request mit Zahlen vorher und nachher nach ADR-1191 Abschnitt 6 oder ein Entscheid des Auftraggebers
 - Regel / Stelle: [E-87](#e-87) Die Routen des Routings der Prompts nach Pull Request #1190: der Gerätezustand eines grossen Batches und die kalten Anfragen

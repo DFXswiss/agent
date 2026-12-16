@@ -1151,6 +1151,14 @@ packages that add them.
     A device whose runner does not know the code reads the code it read for the same refusal before, by the operation's type (`params_invalid`, for a `github.merge` `rights_denied`)
   - Handling: the step the platform starts (E-05): the message names the missing registration field; the operator updates the device's runner to the hub's release
   - Started by: operator
+- Code: `params_lost`
+  - Where: operation (hub, the routing of a registration that names `handover`, ADR-538 section 4b point 1)
+  - Class: `technical`
+  - Why it is needed: the central executor that the operation's route named and that kept the parameters of its pre-check no longer serves the session (offline, without its certification, or no longer assigned to the workgroup), or the registration names no route of its device, session and type, so the hub cannot hand the operation over (03-api.md §8.3).
+    Nothing ran.
+    A guest without the change `PARAMS-LOST` reads `upstream_error` with the same message
+  - Handling: the step the platform starts (E-05): the agent asks again; the new attempt gets a new route to an executor that serves the session
+  - Started by: agent
 - Code: `device_failed`
   - Where: operation (hub, after a device failure, or when a device runs a runner below the minimum version)
   - Class: `technical`
