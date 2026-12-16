@@ -205,6 +205,22 @@ def test_a_refusal_of_the_second_programs_login_right_after_its_renewal_blocks_n
     assert _held(keys, first) == []
 
 
+def test_the_grace_read_of_a_record_and_of_a_token_file(keys: Keys) -> None:
+    """`_renewed_since` beside the own keys: an access key that is a record's ID is judged by the write of that record
+    (after `since`, not at it), and a token file (`operator:<label>`) has no record, so it was never renewed."""
+    _record(keys, "subscription")
+    [(record, written)] = keys.rows(
+        "SELECT id::text, updated_at FROM hub.credential WHERE owner_id = %s AND kind = %s",
+        keys.bill.scene.writer.id,
+        f"{FAMILY}_subscription",
+    )
+    assert limits.RECORD_RE.fullmatch(record)
+    with keys.hub.pool.connection() as connection:
+        assert limits._renewed_since(connection, record, written - timedelta(seconds=1)) is True
+        assert limits._renewed_since(connection, record, written) is False
+        assert limits._renewed_since(connection, limits.operator_key("max-01"), written - timedelta(days=1)) is False
+
+
 @pytest.mark.parametrize("kind", ["subscription", "api_key"])
 def test_a_runner_refusal_bars_only_the_refused_programs_own_step(keys: Keys, kind: str) -> None:
     """The runner's refusal of the second program's order is kept under its family's key, on that device: its own
