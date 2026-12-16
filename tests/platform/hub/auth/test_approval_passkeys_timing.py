@@ -1,8 +1,12 @@
-"""U-HUB-passkeys (approval, timing, ADR-1191, ADR-849 section 5): the four routes of the approval passkeys and the
-changed `POST /v1/passkeys/register/finish` answer each call within 100 ms in the hub's process, on a real PostgreSQL,
-at a volume above production's: 100,000 sign-in passkeys and 100,000 approval passkeys of other users, 100,000 used
-ceremonies, and for the measured user 19 active approval passkeys (one below `PER_USER`) besides those the measured
-calls add.
+"""U-HUB-passkeys (approval, timing, ADR-1191, ADR-849 section 5): every call this pull request adds or changes answers
+within 100 ms in the hub's process, on a real PostgreSQL, at a volume above production's: 100,000 sign-in passkeys and
+100,000 approval passkeys of other users, 100,000 used ceremonies, and for the measured user 19 active approval
+passkeys (one below `PER_USER`) besides those the measured calls add.
+
+Measured: the four routes of the approval passkeys; `POST /v1/passkeys/register/finish` on each path of its changed
+`_insert_passkey` (a further passkey, a first registration through an invitation, the passkey of a recovery); and
+`DELETE /v1/me/registration`, whose release (`jobs.USER_ROWS`) now deletes approval passkeys (three per withdrawn
+registration).
 
 Each call is measured as ADR-1191 section 2 says, by a timer around the hub app's whole ASGI stack (`Timer`, as in
 `tests/platform/hub/autofix/test_autofix_timing.py`): from the hand-over of the request to the app to the hand-over of
@@ -31,8 +35,9 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_core.signing import b64url_encode
-from agent_hub.auth import approval_passkeys
+from agent_core.signing import b64url_decode, b64url_encode
+from agent_hub.auth import approval_passkeys, recovery
+from agent_hub.crypto.recovery import recovery_id, sign_proof
 from agent_hub.http import limits
 from tests.platform.hub.auth.authenticator import Account, FakeBrowser, seed_invite
 from tests.platform.hub.auth.test_passkeys_manage import assertion, proof_begin
@@ -62,7 +67,8 @@ ANALYZE hub.passkey, hub.approval_passkey, hub.ceremony
 """
 POINT = b"\x04" + bytes.fromhex("ab" * 64)
 NO_CONTRACT = {"contract": False}
-"""The registrations lift `PER_USER`, so `excludeCredentials` grows beyond the 20 the contract allows in production."""
+"""The measured registrations add a key per call, so `excludeCredentials` grows beyond what the contracts allow in
+production: above the 20 approval passkeys of `PER_USER` (lifted) and above the 64 sign-in passkeys of a begin."""
 
 
 class Timer:
@@ -129,6 +135,8 @@ class Prepared:
     started: dict[str, Any] = field(default_factory=dict)
     credential: dict[str, Any] = field(default_factory=dict)
     retire: str = ""
+    body: dict[str, Any] = field(default_factory=dict)
+    withdrawer: Any = None
 
 
 def prepare(
@@ -138,6 +146,8 @@ def prepare(
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     hub = browser.hub
+    # the test client has one source address; its recoveries are measured, not the limit per source
+    monkeypatch.setattr(hub.app.state, "recovery_limit", recovery.SourceLimit(limit=10_000_000), raising=False)
     account = browser.register(seed_invite(hub))
     client = browser.client(browser.login(account))
     values = {"now": hub.clock(), "others": OTHERS, "active": ACTIVE, "user": account.user_id}
@@ -159,8 +169,37 @@ def prepare(
 
     def sign_in_begun() -> None:
         body = {"add": True, "assertion": proof()}
-        prepared.started = ok(client.post("/v1/passkeys/register/begin", json=body))
+        prepared.started = ok(client.post("/v1/passkeys/register/begin", json=body, extensions=NO_CONTRACT))
         prepared.credential = browser.authenticator.create(prepared.started["options"])
+
+    def first_begun() -> None:
+        """A first registration through a fresh invitation, up to the finish body (the measured call)."""
+        begun = ok(browser.register_begin(seed_invite(hub)))
+        credential = browser.authenticator.create(begun["options"])
+        prepared.body = browser.registration_body(begun, credential)[0]
+
+    def recovery_begun() -> None:
+        """A fresh user, its recovery up to the new passkey's finish body (the measured call)."""
+        user = browser.register(seed_invite(hub))
+        hub.clock.advance(60)  # the recovery happens after the registration wrote the recovery slot
+        started = ok(hub.anon.post("/v1/recovery/begin", json={"recovery_id": recovery_id(user.recovery_code)}))
+        challenge = b64url_decode(started["challenge"]) or b""
+        signed = sign_proof(user.identity.sig, started["user_id"], challenge)
+        body = {"user_id": started["user_id"], "challenge": started["challenge"], "proof": signed}
+        finished = ok(hub.anon.post("/v1/recovery/finish", json=body))
+        credential = browser.authenticator.create(finished["options"])
+        prepared.body = {"ceremony_id": finished["ceremony_id"], "credential": credential}
+
+    def withdrawable() -> None:
+        """A fresh unaccepted registration with three approval passkeys, signed in (`DELETE /v1/me/registration`)."""
+        user = browser.register(seed_invite(hub))
+        for _ in range(3):
+            owner.execute(
+                "INSERT INTO hub.approval_passkey (credential_id, user_id, public_key, sign_count, created_at)"
+                " VALUES (%s, %s, %s, 0, %s)",
+                (secrets.token_bytes(32), user.user_id, POINT, hub.clock()),
+            )
+        prepared.withdrawer = browser.client(browser.login(user))
 
     def retirable() -> None:
         raw = secrets.token_bytes(32)
@@ -178,6 +217,9 @@ def prepare(
 
         return call
 
+    def anon_finish() -> Any:
+        return ok(hub.anon.post("/v1/passkeys/register/finish", json=prepared.body))
+
     def begin() -> Any:
         body = {"assertion": prepared.started["assertion"]}
         return ok(client.post(f"{BASE}/register/begin", json=body, extensions=NO_CONTRACT))
@@ -192,12 +234,19 @@ def prepare(
         "POST /v1/me/approval-passkeys/register/finish": finish(f"{BASE}/register/finish"),
         "DELETE /v1/me/approval-passkeys/{credential_id}": lambda: ok(client.delete(f"{BASE}/{prepared.retire}")),
         "POST /v1/passkeys/register/finish (further passkey)": finish("/v1/passkeys/register/finish"),
+        "POST /v1/passkeys/register/finish (first registration)": anon_finish,
+        "DELETE /v1/me/registration": lambda: ok(prepared.withdrawer.delete("/v1/me/registration")),
+        # last: each reset advances the clock by a minute
+        "POST /v1/passkeys/register/finish (recovery)": anon_finish,
     }
     bench.resets = {
         "POST /v1/me/approval-passkeys/register/begin": begin_reset,
         "POST /v1/me/approval-passkeys/register/finish": approval_begun,
         "DELETE /v1/me/approval-passkeys/{credential_id}": retirable,
         "POST /v1/passkeys/register/finish (further passkey)": sign_in_begun,
+        "POST /v1/passkeys/register/finish (first registration)": first_begun,
+        "DELETE /v1/me/registration": withdrawable,
+        "POST /v1/passkeys/register/finish (recovery)": recovery_begun,
     }
     return bench, account, client
 
