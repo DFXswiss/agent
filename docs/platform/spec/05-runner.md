@@ -2003,6 +2003,7 @@ missing or refusing, or a new connection broken before the request left: it is s
 holds for every op.
 A `pending.wait` whose connection ended after it was sent is asked again for the rest of its time
 (it only reads; the pending call is in the journal).
+A `final` wait - the tool's only wait for a read or work VM call - ends a call still unanswered only at its own time limit, with `guest.error pending_unanswered`.
 So a control process that is back within that wait (a restart:
 about one to three seconds) ends no session through a failed hook (`hook_unavailable`) and fails no platform tool
 with "The platform is not reachable right now" (2026-12-04).
