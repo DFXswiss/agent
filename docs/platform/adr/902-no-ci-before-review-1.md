@@ -251,7 +251,7 @@ and the pull request through the API, check out no code of it and build or test 
   - Reason: point 1
 - Workflow: `platform-pr-check.yml`
   - Before: as `platform-static`, every base
-  - Now: as `platform-static`
+  - Now: as `platform-static`, and a run on the merge queue of develop (`merge_group`, ADR-1458)
   - Reason: point 1; still the required workflow of `.github/pr-guard.json`
 - Workflow: `ci-after-review-1.yml`
   - Before: -
@@ -259,7 +259,7 @@ and the pull request through the API, check out no code of it and build or test 
   - Reason: point 2
 - Workflow: `ci-cancel.yml`, `ci-cancel-nothing.yml`
   - Before: -
-  - Now: one run on every push and close of a pull request, one job per target in its group, the called job skipped (ADR-957; six workflows before)
+  - Now: one run on every push but to the merge queue's `gh-readonly-queue/**` (ADR-1458) and on every close of a pull request, one job per target in its group, the called job skipped (ADR-957; six workflows before)
   - Reason: point 3
 - Workflow: `a38-pr-event.yml`
   - Before: every pull request event

@@ -6,7 +6,9 @@ no control or signal workflow. The only way the light checks of an ordinary pull
 `ci-after-review-1.yml` (`issue_comment`, its job only for a trusted author's first-review comment), which checks the
 comment against the current head through the API and dispatches every light workflow with that head; a light job runs
 for a dispatch or for a push to develop, staging or main, whose result on the head's commit is the release pull
-request's (develop -> staging or staging -> main, ADR-957; no review comments by the repository's rule), and a
+request's (develop -> staging or staging -> main, ADR-957; no review comments by the repository's rule), and a light
+job of `QUEUE_FILES` also for the merge queue of develop, on the merge result of a pull request that enters it at its
+merge (ADR-1458), and a
 dispatched job whose `inputs.head != github.sha` fails closed in its first step, without checkout. A newer commit
 cancels everything of the older one at once without a runner (`ci-cancel.yml`, one run per push: each of its jobs
 enters the group of one light workflow or heavy suite of the branch and only calls `ci-cancel-nothing.yml`, whose job
