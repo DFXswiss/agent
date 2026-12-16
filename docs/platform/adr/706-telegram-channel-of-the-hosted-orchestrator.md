@@ -886,8 +886,7 @@ the same for a picture or a file, whose bytes go to the guest for the tool to at
 /v1/sessions/{id}/orchestrator/telegram/file`).
 The code of the central
 executor of ADR-538 exists since its step P2 (`src/agent_runner/central`: the logins, the checks, the measurement and
-the renewal of subscriptions), but it has no host yet (D-538-2, decided 2026-12-12, places it on a host of its own,
-but no machine is named yet), and the bridge has not moved to it: no step of ADR-538 has built that move, so the
+the renewal of subscriptions), but it is not deployed yet (D-538-2, decided 2026-12-12 and changed by the owner on 2026-12-16, places it on the hub host), and the bridge has not moved to it: no step of ADR-538 has built that move, so the
 bridge has nowhere else to run today.
 
 - Target: ADR-538 already places the bridge, its token and the device request `telegram.link` at the central

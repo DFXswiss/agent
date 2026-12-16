@@ -20,8 +20,11 @@ A table of P4 that would keep data only on a device
 reaches the hub as ciphertext.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-08, rule E-76): §1 - a runner device also decides nothing a central party can decide; §4a - the checks on content that move into the session's guest apply the rule and the limits the hub sends and have none of their own;
 §6 - what a runner keeps after the strip is limited to the physical necessities of ADR-820 §3 (the timing of the branch keeper's round moves to the hub as well).
-Amended 2026-12-12 (decision D-538-2 of the owner): the central executor runs on a host of its own - neither the hub host nor any runner device - that runs the login VMs of section 2; the machine is not named yet (sections 1, 8 and 9).
+Amended 2026-12-12 (decision D-538-2 of the owner): the central executor runs on a host of its own - neither the hub host nor any runner device - that runs the login VMs of section 2; the machine was not named then (sections 1, 8 and 9).
 The two further questions of the former D-538-2 stay open as D-538-4 and D-538-5 (section 9).
+Amended 2026-12-16 (decision of the owner, changes D-538-2 of 2026-12-12): the central executor runs on the hub host, never on a runner device (sections 1, 7, 8 and 9, Consequences).
+The owner's words: "nein, zentrale stelle ist [the hub host], niemals ein runner" and "auf [the hub host] löuft der agent api, das ist der hub, das ist die zentrale".
+Section 8 states the changed threat model; D-538-4 and D-538-5 stay open.
 Amended 2026-12-12 (pull request #1030, step P3 part 2): section 3a fixes the relay protocol - the boot key reported to
 the hub, the session grant issued by the central executor and sealed to the guest's boot key, the relay form of the
 gateway's provisioning, the relay's checks and reports - and the interface of provider families and wires through
@@ -136,9 +139,7 @@ sentence names devices of an organization itself, that sentence holds.
 - **Central executor.**
   A principal of the platform that runs on a host the platform operates – never on a runner
   device; its host must run the login VMs of section 2 (virtualization, the work image, room for parallel logins);
-  by decision D-538-2 of the owner (2026-12-12, section 9) it runs on a host of its own - neither the hub host nor any
-  runner device - that runs these login VMs; which machine that is, is not named yet, and no central executor is
-  installed in production before it is.
+  by decision D-538-2 of the owner, changed on 2026-12-16 (section 9), it runs on the hub host, never on a runner device, so the hub host must run these login VMs.
   It is the only holder of the
   central platform key (section 5), the only holder of any platform key after the strip (P6), and runs every
   function of section 2.
@@ -156,6 +157,7 @@ sentence names devices of an organization itself, that sentence holds.
   session is placed on it.
   More than one central executor may run; the existing election of the measuring device picks one per owner for the
   periodic work, and any of them answers a request.
+  The decision of 2026-12-16 (D-538-2) names the hub host only; where a second executor would run is open for the owner, and none is installed on another host until then.
 - **"Sealed to the central executor".**
   Before P5 this means sealed to the device key of every certified central
   executor (one recipient entry each, as the wraps of 04-crypto.md §6.3), so a replaced executor loses nothing; from
@@ -169,6 +171,7 @@ sentence names devices of an organization itself, that sentence holds.
   The central executor shares no key, account or process with the hub application; the hub
   stores what it stores today (ciphertext, wraps, signatures, metadata) and routes work to the central executor by
   rights and metadata only.
+  Since 2026-12-16 the central executor shares the host with the hub (D-538-2): the hub application stays blind as a process, but the host boundary between them is gone (section 8, "Compromised hub host").
   Changed by rule E-83 (2026-12-14): the hub application also holds the key of a read-only GitHub App and keeps the pull requests of the core repositories in the clear ([ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
 
 ### 2. What moves where
@@ -1207,6 +1210,7 @@ path is removed only after every running session moved over by itself.
    Built (code and runbook; no central executor is enrolled, certified or named by this step - that is the operator's
    step of [central-executor.md](../runbooks/central-executor.md); D-538-1 stays open, and by D-538-2 no central
    executor is installed in production before the owner names its host).
+   The owner named it on 2026-12-16: the hub host (D-538-2 as changed, section 9).
    **The
    program and its role:** the central executor is the runner program, enrolled and certified like a platform
    device, while a valid central certificate names it (`agent_runner.central.role`): the hub sends the certificate,
@@ -1377,6 +1381,7 @@ path is removed only after every running session moved over by itself.
   session; what it reaches is that one login, as today on a runner device.
   Residual: an escape from the VM would reach
   the host that holds the keys - the reason the login's browser runs in a VM and never as a process there.
+  Since 2026-12-16 that host is the hub host (D-538-2), so such an escape reaches the hub host as well.
 - *Claude Code on the central executor's host* (section 2): both login ways start the program in a terminal under the
   service's own account, with a clean environment but without a sandbox, as the runner does today - the setup-token
   relay (`claude setup-token`, `login/relay.py`) and the full login of a further subscription
@@ -1392,6 +1397,7 @@ path is removed only after every running session moved over by itself.
   open decision D-538-4 (section 9; recommendation: yes); until then this is an accepted residual.
   The host decision
   D-538-2 (2026-12-12) did not take it.
+  Its change of 2026-12-16 did not take it either; with the central executor on the hub host, a faulty or compromised release of that program runs on the hub host as well.
 - *Compromised device of an organization*: unchanged until D-538-1 (section 6): it holds what its organization's
   credentials and keys give it today, never the platform key (ADR-470).
 - *Compromised runner device* (of the platform): before, it could open every credential of the platform (ADR-470); after the strip it
@@ -1479,17 +1485,17 @@ path is removed only after every running session moved over by itself.
   (section 4a).
   Mitigation: decertification of the central executor (its certificate, a new epoch of the central
   platform key, rotation of the organization and workgroup keys by their holders and of every person's `CK` and every
-  organization's `cred` scope by the clients as in P6, and re-issue of the operator's secrets at their providers),
-  the hardening of its host and, by D-538-2, a host of its own that is neither the hub host nor a runner device, so
-  that it shares no host with the hub application or with session VMs.
+  organization's `cred` scope by the clients as in P6, and re-issue of the operator's secrets at their providers)
+  and the hardening of its host.
+  By D-538-2 as changed on 2026-12-16 that host is the hub host and never a runner device: the central executor shares no host with session VMs, but it shares its host with the hub application ("Compromised hub host" below).
 - *Hub application*: unchanged; it never holds the platform key, `CK` or a credential.
-- *Compromised hub host*: today it yields ciphertext only ([KONZEPT §5](../KONZEPT.md#k-5), ADR-003).
-  A central
-  executor on the hub host – as a process or in a service VM, which does not protect against the host's root – would
-  give whoever controls the host the platform key, every `CK` and the keys of every organization with platform access.
-  That would deviate from §5.
-  D-538-2 (2026-12-12) rules the hub host out: the central executor runs on a host of its
-  own, so no deviation from §5 arises from it, and none goes into [KONZEPT part D](../KONZEPT.md#d-offen).
+  Since 2026-12-16 it shares its host with the central executor, but no key, account or process (section 1).
+- *Compromised hub host*: since 2026-12-16 the central executor runs on the hub host (D-538-2 as changed, section 9).
+  Whoever controls the hub host therefore reaches the central executor's keys - the central platform key, every `CK` and the keys of every organization with platform access - and with them every credential these keys open: the same reach as a compromised central executor above.
+  This changes the threat model of D-538-2 of 2026-12-12, which had ruled the hub host out because a compromised hub host yielded ciphertext only ([KONZEPT §5](../KONZEPT.md#k-5), ADR-003).
+  What still separates the hub application from the central executor: separate processes under separate accounts, no shared key, and the central executor's keys and the credentials it opens never enter the hub's process, so the hub application stays blind as a process (section 1).
+  What no longer separates them: the host boundary; root on the hub host, or a process that escapes to it from the hub, from the central executor or from a login VM, reaches both.
+  The zero knowledge towards the hub of [KONZEPT §5](../KONZEPT.md#k-5) holds for the hub application, not against whoever controls the hub host; the decision of 2026-12-16 places the executor there despite that reach.
 
 ### 9. Open decisions
 
@@ -1511,16 +1517,13 @@ path is removed only after every running session moved over by itself.
   can take the credential - unlike section 3 for platform devices, where no provider credential reaches a VM.
   The
   customer accepts this for its own hardware with (b).
-- **D-538-2** Where the central executor runs - **decided by the owner on 2026-12-12** ("go" to the recommendation
-  (c)): the central executor runs on a host of its own - neither the hub host nor any runner device - that runs the
-  login VMs (Lima) of section 2.
-  Which physical machine becomes that host is not named yet; no central executor is
-  installed in production until a concrete host is named.
+- **D-538-2** Where the central executor runs - **decided by the owner on 2026-12-12, changed by the owner on 2026-12-16**: the central executor runs on the hub host, never on a runner device.
+  The owner's words of 2026-12-16: "nein, zentrale stelle ist [the hub host], niemals ein runner" and "auf [the hub host] löuft der agent api, das ist der hub, das ist die zentrale".
+  The decision of 2026-12-12 ("go" to the recommendation (c)) had placed it on a host of its own, neither the hub host nor any runner device, and had ruled out the options on the hub host because a compromised hub host would reach every credential and every organization key, against [§5](../KONZEPT.md#k-5).
+  The decision of 2026-12-16 places the executor there despite that reach (section 8, "Compromised hub host").
   The options were: (a) a process under its own account on
   the hub host; (b) a service VM on the hub host, which would need nested virtualization; (c) a host of its own that
   the platform operates, chosen with virtualization.
-  Options (a) and (b) are ruled out: with them a compromised hub
-  host would reach every credential and every organization key (section 8), against [§5](../KONZEPT.md#k-5).
   The
   requirement stays: the host must run the login VMs - hardware virtualization for Lima, the work image with its
   updates, and room for the parallel logins of ADR-100.
@@ -1732,6 +1735,7 @@ path is removed only after every running session moved over by itself.
 - Model traffic of every platform session passes the central executor's host, from P4 the workspace transfers and,
   with option (a) of D-538-3, from P7 all session content (prompts, events, checkpoints): its bandwidth and
   availability become a limit of the platform (more than one central executor, section 1).
+  The decision of 2026-12-16 (D-538-2) names the hub host only; where a second executor would run is open for the owner, and none is installed on another host until then.
 - New platform devices need neither Claude Code nor Chromium once P6 is done; until then the existing install steps
   stay for the devices that still run the old path.
   New runner devices added before P6 take these steps under the owner's exception of 2026-12-16 (section 6), with no operator secret file or setting and with `LOGIN_AUTOMATION=off`.
