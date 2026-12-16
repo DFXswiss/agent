@@ -22,24 +22,49 @@ disconnected - the internet with the site's address.
 The operator decided on 2026-11-24 to run work VMs on this
 filter all the same; a boundary by interface is left to a later package.
 
-### Rehearsal of a fallback for missing socket owners
+## Unattributed guard (opt-in per device)
 
-Run `sh images/workvm/check-unattributed.sh` on macOS to check the candidate with the native parser.
-The check does not install rules. The separate [fallback](../../../images/workvm/unattributed.pf) covers new TCP
-connections and UDP without an owner on every interface, including while the tunnel changes.
-It can also block unrelated forwarded traffic, DNS or DHCP on the host.
-Keep it off production hosts pending a controlled rehearsal with console recovery available.
+The unattributed guard (spec 13 section 6.6) adds four rules to the end of the same anchor.
+pf gives a packet whose socket lookup fails the user `unknown`; the guard drops every such packet that opens a new connection (TCP SYN without ACK, every UDP datagram) to the blocked table, and every such packet on any interface but the tunnel.
+Without a tunnel (the fail-closed anchor) it drops them on every interface.
+It is part of the anchor the watcher loads at boot and on every tunnel change, so it needs no own file, no own child anchor and no own startup step.
+It is off on every device until an operator switches it on for that device; the release's own `workvm install` keeps what the device has.
 
-On an isolated rehearsal machine keep the existing slot anchor first and use a separate child named
-`com.apple/000.agent.workvm.unattributed` for the fallback. Never reload the parent.
-Compare counters and delivery to controlled TCP and UDP receivers with and without the fallback.
-Include loopback, site and tunnel paths, both address families, tunnel transitions and a reboot.
-Verify the pinned control path, name resolution, address renewal and approved egress throughout.
-Remove only the rehearsal child rules afterwards and verify the original anchors and connectivity.
+What it closes and what not:
+- It closes the path of rehearsal finding #34 when the escaping packets had no attributed account, which is what pf's per-packet lookup gives when it fails.
+- It does not close a packet pf attributes to another account, a flow whose pf state existed before the guard, the seconds after someone disables pf until the watcher enables it again, or traffic while the main ruleset lacks the hook (the watcher then stops the slot accounts).
+- It is no boundary independent of pf: work VMs on it stay on the host's network stack.
+- An independent boundary needs another structure: nested work VMs in a Linux host VM that forwards them only into its own tunnel, work VMs on separate hardware, or a network extension content filter (decisions KOR-29 #34).
 
-A zero counter cannot establish coverage of missing owners. A different attributed owner, existing state
-or disabled filter can still bypass the fallback. There is no startup enforcement for this separate child.
-Keep affected devices paused until an independent boundary holds across those cases.
+Effect on the device's own services (the guard is not tied to an account):
+- A device process whose new connection is not attributed loses that one packet: TCP sends the SYN again after about a second and pf looks it up again; a lost UDP datagram is repeated by DNS, NTP and DHCP clients.
+- Replies, established flows, RSTs of the kernel, ICMP and inbound connections are not affected.
+- New connections the host forwards for others on a non-tunnel interface (Internet Sharing, a VM on a vmnet bridge) are dropped: a device with such forwarding is no candidate for the guard.
+
+Enable on one device (root, after the staging validation below passed for the device's macOS and client release):
+1. Drain: stop placements on the device and wait until no work VM runs; switching ends every slot process.
+2. `sudo env <runner settings> agent-runner workvm install --runner-account <runner> --quota-gib <q> --unattributed-guard on --plan`: expect `hook=ok unattributed=enable`, exit 0.
+3. The same command without `--plan`: expect `step=unattributed action=enable stopped=yes` and `result=ok`; any error leaves the device fail-closed (§5).
+4. Verify: `grep -c 'user unknown' /etc/pf.anchors/agent.workvm` shows 4, `sudo pfctl -a com.apple/000.agent.workvm -sr | grep -c 'user = unknown'` shows 4, and `agent-runner workvm firewall check` shows `ok=yes internet=yes`.
+5. Check the device itself: `agent-runner doctor` passes, the runner stays connected to the hub, name resolution and the clock work.
+6. Reopen placements.
+
+Every later `workvm install` without the option (also the release's) prints `step=unattributed action=on stopped=no`.
+The runner, `doctor` and `workvm status` expect the guard exactly when `/etc/pf.anchors/agent.workvm` holds the line `# unattributed guard: on`; a loaded guard the file does not name, or a named guard that is not loaded, is `anchor_mismatch` and tears the work VMs down.
+
+Roll back on one device: drain as above, then `workvm install ... --unattributed-guard off` (`action=disable stopped=yes`), verify `grep -c 'user unknown' /etc/pf.anchors/agent.workvm` shows 0 and `firewall check` shows `ok=yes`, reopen placements.
+`workvm uninstall` removes the guard with everything else.
+
+Staging validation with controlled fixtures (a test device with the client and no work VM installation, never a device that serves sessions):
+1. Install with the guard: run the steps of §2's rehearsal by hand with `--unattributed-guard on` on the plan and the install, one slot account (`AGENT_RUNNER_VM_PREFIX=reh-` and the memory reserve as in `host-rehearsal.sh`).
+2. Fixtures: a TCP listener and a UDP receiver on the loopback, on the site address and on a second LAN host; each counts what it receives.
+3. Run `images/workvm/continuous-probe.sh --port <listener port> --site-address <site address> --duration 1800` as the slot account and inside a work VM of it; it must print no `hit` line.
+   Beside it send UDP datagrams in a loop as the slot account (`nc -u -w 1`) to the three UDP receivers and TCP connects to the LAN host's listener; the receivers must count nothing.
+4. Read the counters of the guard (`sudo pfctl -a com.apple/000.agent.workvm -vsr`): their evaluations rise while the prober runs; a counter alone never proves coverage, only a prober without hits beside it.
+5. Tunnel transitions: disconnect and reconnect the client and restart its service while the prober runs; no hit, `workvm firewall check` ok again within a minute, `egress-check.sh --disconnect-test` passes.
+6. Control and host: the runner account's connection to the slot's pinned SSH port, the hub connection of a runner, name resolution, an address renewal of the LAN interface and a reboot (then `after-reboot-check.sh`) all work, with the guard still loaded after the reboot.
+7. Roll back with `--unattributed-guard off`, run the prober again for 5 minutes (it may find the documented leak again), then `workvm uninstall` and compare with the saved state.
+Keep the logs and counters; a single hit on a fixture means the guard does not close the path on that release, and devices stay paused.
 
 ## 1. Preconditions
 - Runner at a version with work VMs.
@@ -79,7 +104,7 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    sudo env <runner settings> \
      agent-runner workvm install --runner-account <runner> --quota-gib <q> --plan
    ```
-   Expected: `main_ruleset=untouched pf_conf=untouched … hook=ok`, exit 0.
+   Expected: `main_ruleset=untouched pf_conf=untouched … hook=ok unattributed=off`, exit 0.
    With `hook=missing` (the running main
    ruleset has no `anchor "com.apple/*"` as its first anchor line) stop here: the installation is refused.
 2. The same command without `--plan`.

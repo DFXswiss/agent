@@ -889,6 +889,21 @@ disconnected - the internet with the site's address.
 The operator decided on 2026-11-24 to run work VMs on this
 filter all the same; a boundary by interface is left to a later package.
 
+Unattributed guard (opt-in per device, off by default): `agent-runner workvm install --unattributed-guard on` appends to the anchor, after the slot and retired rules:
+```
+# unattributed guard: on
+block drop out quick proto tcp from any to <workvm_blocked> flags S/SA user unknown
+block drop out quick proto udp from any to <workvm_blocked> user unknown
+block drop out quick on ! utunN proto tcp from any to any flags S/SA user unknown   # without a tunnel: no `on`
+block drop out quick on ! utunN proto udp from any to any user unknown
+```
+- `user unknown` is pf's user of a packet whose socket lookup found no socket, i.e. exactly the packets that match no slot rule above.
+- The rules are not tied to an account: they also drop a new connection of a device process whose lookup failed once, which its sender repeats (TCP SYN again, UDP clients again); replies, established flows, RSTs of the kernel, ICMP and inbound connections are not affected, forwarded new connections off the tunnel are.
+- The guard is part of every anchor file `install` writes (fail-closed, sample and up template), so the watcher loads it at boot and with every tunnel change; with `on ! utunN` a tunnel that changed its interface stays closed until the watcher loads the new one.
+- The line `# unattributed guard: on` of `/etc/pf.anchors/agent.workvm` records the choice: `install` without the option keeps it (the release's own install changes nothing), an unreadable file refuses the install (`anchor_unreadable`), and `check` (runner, `doctor`, `workvm status`) expects the guard exactly when the file holds the line, else `anchor_mismatch`.
+- Switching the guard on or off ends every slot process first, while the old anchor holds (`step=unattributed action=enable|disable stopped=yes`), so no flow keeps a pf state from the other filter.
+- It does not cover a packet pf attributes to another account, a pf state from before, pf disabled until the watcher enables it again, or a missing hook; it is not the boundary independent of pf that KOR-29 #34 describes.
+
 ### 6.5 Template settings
 `mounts: []`, no port forwards (`portForwards` ignore all; `guestIPMustBeZero: false`), `ssh.overVsock: true`,
 `ssh.loadDotSSHPubKeys: false`, `forwardAgent: false`, `propagateProxyEnv: false`, `hostResolver.enabled: false`,
