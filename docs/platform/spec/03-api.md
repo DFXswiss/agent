@@ -2956,7 +2956,8 @@ Follow-up requests
   - Right: org:member; only sessions of workgroups with wg:read count
   - Request → Response:
     `?org=&range=` (the ranges of `GET /v1/monitoring/capacity`) →
-    `{from,to,step,rollup,people:[{user_id,core_seconds,measured_seconds,session_core_seconds|null,workvm_core_seconds|null,sessions,workvms,mean_cores,share}],total:{people,core_seconds|null,measured_seconds,sessions,workvms,mean_cores|null}}`: who used how much runner capacity in the window (08-monitoring.md §6.3).
+    `{from,to,step,rollup,pending:{from,to}|null,people:[{user_id,core_seconds,measured_seconds,session_core_seconds|null,workvm_core_seconds|null,sessions,workvms,mean_cores,share}],total:{people,core_seconds|null,measured_seconds,sessions,workvms,mean_cores|null}}`: who used how much runner capacity in the window (08-monitoring.md §6.3).
+    `pending` is the span of the window the hub's rollup pass has not reached and that lies before the window's newest hour: still being computed, its use is in no figure of the answer; null when every part of the window is counted.
     `core_seconds` is the measured CPU in core-seconds of the person's sessions and work VMs, `measured_seconds` the seconds their CPU samples cover, `session_core_seconds`/`workvm_core_seconds` the two parts (null where that kind measured nothing), `sessions`/`workvms` how many of them measured CPU in the window.
     `mean_cores` is `core_seconds` over the window's length in seconds, `share` the person's `core_seconds` over the total's (0 when the total is 0).
     People by `core_seconds` (descending), then `user_id`; only persons with a measured CPU value; `total.core_seconds` and `total.mean_cores` null when nothing was measured.

@@ -13,6 +13,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.monitoring import capacity, read
 from agent_hub.monitoring.rollup import (
     COARSE_SECONDS,
@@ -322,6 +323,38 @@ def test_the_raw_part_counts_a_work_vm_by_the_cores_of_its_guest(watch: Watch, r
     assert person["workvm_core_seconds"] == pytest.approx(10 * 15 * (2.0 + 3.0))
     assert person["measured_seconds"] == 3 * 10 * 15
     assert answer(watch, watch.admin, "1h")["people"] == old["people"]
+
+
+@pytest.mark.parametrize("rolled", [None, "lagging"])
+def test_a_raw_part_longer_than_an_hour_is_pending(watch: Watch, rolled: str | None) -> None:
+    """The rollup pass never ran, or it stalled 3 hours back, over a `5h` window (hub-call-inventory V14): the raw
+    samples are read for the window's newest hour only (`RAW_SPAN`); the span between the bucket the pass reached and
+    that hour counts nothing and is named as `pending` - per session and per person alike, through the hub too - and a
+    work VM with samples only in that span is neither counted nor found."""
+    (session,) = sessions(watch, watch.mine.default_wg, watch.admin.id, [(6, None)])
+    guest = {"session_id": session, "cpus": 4, "cpu_probe": "ok"}
+    for minute in range(0, 280, 5):
+        raw(watch, "session", session, minute + 1, 1.0)
+        raw(watch, "workvm", "wvm-2b2b2b2b", minute + 1, None, cpu_busy_ratio=0.5, **guest)
+    raw(watch, "workvm", "wvm-2c2c2c2c", 150, 3.0, **guest)  # only in the pending span
+    reached = None if rolled is None else bucket_start(watch.now() - timedelta(hours=3))
+    rolled_to(watch, NEVER if reached is None else reached)
+    watch.desk.execute("UPDATE hub.metric_rollup_cursor SET usage_before = %s, coarse_before = %s", NEVER, NEVER)
+    window = capacity.parse_window("5h", watch.now())
+    raw_from = window.end - timedelta(seconds=capacity.RAW_SPAN)
+    # the samples of the newest hour, each of 15 s
+    newest = sum(1 for minute in range(0, 280, 5) if watch.now() - timedelta(minutes=minute + 1) >= raw_from)
+    old, new = both(watch, watch.admin.id, "5h")
+    assert new == old
+    (person,) = old["people"]
+    assert person["session_core_seconds"] == pytest.approx(newest * 15 * 1.0)
+    assert person["workvm_core_seconds"] == pytest.approx(newest * 15 * 2.0)
+    assert (person["sessions"], person["workvms"], person["measured_seconds"]) == (1, 1, 2 * newest * 15)
+    body = answer(watch, watch.admin, "5h")
+    assert body["people"] == old["people"]
+    assert body["pending"] == {"from": format_time(reached or window.start), "to": format_time(raw_from)}
+    # a raw part within the newest hour is read whole: nothing pending
+    assert answer(watch, watch.admin, "1h")["pending"] is None
 
 
 @pytest.mark.parametrize("rolled", [None, "inside"])

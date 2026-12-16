@@ -222,16 +222,28 @@ def test_the_usage_plan() -> None:
     )
     # the pass beyond the window: no raw part
     assert usage_plan(window(24, 300), h(30), NEVER) == Plan((h(0), h(24)), (), None)
-    # a window starting within a two-hour bucket: 5-minute edges on both sides, the whole buckets between
+    # a window starting within a two-hour bucket: 5-minute edges on both sides, the whole buckets between; the pass
+    # 1.75 hours behind the window's end: its newest hour raw, the 45 minutes before pending
     start = h(1.5)
     assert usage_plan(window(24, 300, start=start), h(23.75), NEVER) == Plan(
-        (h(2), h(22)), ((h(1.5), h(2)), (h(22), h(23.75))), (h(23.75), h(25.5))
+        (h(2), h(22)), ((h(1.5), h(2)), (h(22), h(23.75))), (h(24.5), h(25.5)), pending=(h(23.75), h(24.5))
+    )
+    assert usage_plan(window(24, 300, start=start), h(24.75), NEVER) == Plan(
+        (h(2), h(24)), ((h(1.5), h(2)), (h(24), h(24.75))), (h(24.75), h(25.5))
     )
     # the back-fill has not reached the window's start yet; nothing complete at all
     assert usage_plan(window(24, 300), h(24), h(6)) == Plan((h(6), h(24)), ((h(0), h(6)),), None)
     assert usage_plan(window(24, 300), h(24), None) == Plan(None, ((h(0), h(24)),), None)
     # the pass before the window: all raw
     assert usage_plan(window(1, 300, start=h(3)), h(1), NEVER) == Plan(None, (), (h(3), h(4)))
+    # a raw part longer than `RAW_SPAN`: only the newest hour raw, the rest after the pass pending (V14)
+    assert usage_plan(window(5, 300, rollup_=False), None, None) == Plan(None, (), (h(4), h(5)), pending=(h(0), h(4)))
+    assert usage_plan(window(5, 300, rollup_=False), h(1), NEVER) == Plan(
+        None, ((h(0), h(1)),), (h(4), h(5)), pending=(h(1), h(4))
+    )
+    assert usage_plan(window(24, 300), h(20), NEVER) == Plan((h(0), h(20)), (), (h(23), h(24)), pending=(h(20), h(23)))
+    # exactly the newest hour after the pass: nothing pending
+    assert usage_plan(window(5, 300, rollup_=False), h(4), NEVER) == Plan((h(0), h(4)), (), (h(4), h(5)))
 
 
 def test_parts_of_a_plan() -> None:

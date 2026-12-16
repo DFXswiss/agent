@@ -331,9 +331,20 @@ def _runner_person(item: object) -> dict[str, Any]:
     return {name: item[name] for name in ("user_id", *PERSON_AMOUNTS, *PERSON_COUNTS, *PERSON_NULLABLE)}
 
 
+def _pending(value: object) -> dict[str, str] | None:
+    """The span of the runner usage the hub has not computed yet, as `capacity.ts` `parsePending` reads it: null (also
+    from a hub before the field, which counted the whole window) or its `from` and `to`."""
+    if value is None:
+        return None
+    if not (isinstance(value, dict) and isinstance(value.get("from"), str) and isinstance(value.get("to"), str)):
+        raise unverified("response_invalid")
+    return {"from": value["from"], "to": value["to"]}
+
+
 def runner_usage(account: Account, org: str, range_id: str) -> dict[str, Any]:
     """Who used how much runner capacity of `org` over `range_id` (`GET /v1/monitoring/runner-usage`): per person the
-    measured CPU in core-seconds, in the hub's order (most first), with the total; every figure the hub's."""
+    measured CPU in core-seconds, in the hub's order (most first), with the total, and the span still being computed
+    (`pending`, its use in no figure); every figure the hub's."""
     uuid_argument(org)
     answer = account.call("GET", f"/v1/monitoring/runner-usage?{urlencode({'org': org, 'range': range_id})}")
     people, total = answer.get("people"), answer.get("total")
@@ -347,6 +358,7 @@ def runner_usage(account: Account, org: str, range_id: str) -> dict[str, Any]:
     return {
         "org_id": org,
         **_hub_window(answer),
+        "pending": _pending(answer.get("pending")),
         "people": [_runner_person(item) for item in people],
         "total": {name: total[name] for name in (*TOTAL_COUNTS, *TOTAL_NULLABLE)},
     }
