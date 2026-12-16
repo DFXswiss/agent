@@ -82,14 +82,13 @@ def _walk(steps: dict[str, Step], preference: str = "auto", **options: Any) -> a
     asked: list[str] = options.pop("asked", [])
     allowed: frozenset[str] = options.pop("allowed", frozenset(steps))
     duplicate: bool = options.pop("duplicate", False)
-    on: str | None = options.pop("on", None)
 
     def look(step: str) -> Step:
         asked.append(step)
         return steps[step]
 
     serves = allowed.__contains__
-    return access.walk(preference, Settings(**options), serves, look, duplicate=duplicate, on=on)
+    return access.walk(preference, Settings(**options), serves, look, duplicate=duplicate)
 
 
 STEPS = {
@@ -136,34 +135,29 @@ def test_the_walk_keeps_inside_the_own_class_without_the_setting_or_the_consent(
     assert _walk(closed).releases == [(LATER, "subscription", None)]
 
 
-def test_a_refused_own_subscription_is_no_access_only_for_the_session_that_runs_on_it() -> None:
-    """The runner's walk kept the block of a `401`/`403` for token files only: a start was tried on the owner's own
-    subscription. The hub keeps that block (ADR-818 section 6), and it counts for the session that got the refusal."""
-    refused = {**STEPS, "subscription": Step(access.REFUSED), "api_key": Step(MISSING)}
-    # a start, and a session on any other access: the subscription is free
-    assert _walk(refused).found == ("subscription", Step(FREE))
-    assert _walk({**refused, "api_key": Step(FREE)}, on="api_key").found == ("subscription", Step(FREE))
-    # used up besides the refusal: they wait for its release, and may be offered the choice of DFX access
-    both = {**refused, "subscription": Step(access.REFUSED, until=LATER)}
-    waits, release = _walk(both), (LATER, "subscription", Step(USED_UP, until=LATER))
-    assert (waits.found, waits.releases, waits.choice) == (None, [release], True)
-    # the session that runs on it: no access and nothing to wait for - the owner still belongs to `own`
-    for steps in (refused, both):
-        held = _walk(steps, on="subscription")
-        assert (held.found, held.releases, held.choice) == (None, [], True)
-        assert _walk(steps, on="subscription", own_to_dfx=True).found == (OPERATOR, STEPS[OPERATOR])
-    # any other state is what it is for everybody
-    for step in (Step(FREE), Step(USED_UP, until=LATER), Step(UNUSABLE, until=LATER), Step(MISSING)):
-        assert access._unblocked(step) is step
-    # the own step a session runs on by its current order `(kind, source, key, wait, applied)`
-    wait = {"until": format_time(LATER), "dfx_choice": False}
-    assert access._on(("subscription", "own", None, None, True)) == "subscription"
-    assert access._on(("subscription", "own", None, wait, True)) == "subscription"
-    assert access._on(("api_key", "own", None, None, True)) == "api_key"
-    assert access._on(("subscription", "own", None, None, False)) is None  # no runner carried it out
-    assert access._on(("subscription", SHARED, "record", None, True)) is None
-    assert access._on(("platform", None, None, None, True)) is None
-    assert access._on(None) is None
+def test_a_refused_own_subscription_is_no_access_for_any_session() -> None:
+    """ADR-818 amendment 2026-12-16: an own subscription whose current version its provider refused, or that needs a
+    login, is no access for a start, a child or a session on another access alike - the incident of 2026-12-16 placed
+    three review children on such a record. The owner still belongs to `own`: the crossing rules stay."""
+    for why in (access.BLOCKED, access.TOKEN):
+        refused = {**STEPS, "subscription": Step(access.REFUSED, why=why), "api_key": Step(MISSING)}
+        # nothing to start on and nothing to wait for; a DFX access is offered as the choice the crossing rule bars
+        found = _walk(refused)
+        assert (found.found, found.releases, found.choice) == (None, [], True)
+        assert access.order_of(found, depth=0, credit_exhausted=False) == Order(reason=access.UNAVAILABLE)
+        assert access.order_of(found, depth=1, credit_exhausted=False) == Order(reason=access.UNAVAILABLE)
+        # with the setting or the task's consent the organization's subscriptions serve, and the own API key first
+        assert _walk(refused, own_to_dfx=True).found == (OPERATOR, STEPS[OPERATOR])
+        assert _walk(refused, consent=True).found == (OPERATOR, STEPS[OPERATOR])
+        assert _walk({**refused, "api_key": Step(FREE)}).found == ("api_key", Step(FREE))
+        # used up besides the refusal: still nothing to start on and no release - the release is no access either
+        both = {**refused, "subscription": Step(access.REFUSED, until=LATER, why=why)}
+        waits = _walk(both)
+        assert (waits.found, waits.releases, waits.choice) == (None, [], True)
+        # the model required needs only DFX access: the own record still puts the owner into `own`
+        assert _walk(refused, allowed=frozenset({"platform"})).choice is True
+        # an own access that only another session would read: the walk keeps no state between sessions
+        assert _walk(refused, own_to_dfx=True).found == _walk(refused, own_to_dfx=True).found
 
 
 def test_platform_after_used_up_subscriptions_of_the_organization_only_with_the_setting() -> None:

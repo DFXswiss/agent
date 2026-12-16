@@ -349,11 +349,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   Only the owner's sessions run on
   it: the hub moves a session on it when another access is allowed, and otherwise the session keeps its order and
   its runner continues it on the renewed record (ADR-081 §4 point 7); the stored record ends the block.
-  The block
-  counts for a session that runs on the record alone (`access.walk` with `on`): a new start of the owner, a child
-  session and a session on another access are tried on the record as before this decision - the runner's walk kept
-  such a block for token files only (section 2; the state `r` of `walk-vectors.json`) -, and the model picker
-  offers it as a start gets it, while "My subscriptions" shows the block.
+  The block counts for every session of the owner, as the amendment of 2026-12-16 below says.
   A
   subscription of the organization that refuses a session's model serves it again when the refusal's time has
   passed: without another one the session keeps its model and waits until then (ADR-081 §4 point 8).
@@ -382,6 +378,19 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The hub asks it with every decision that waits and, once per organization with a waiting session, in every pass of the periodic job, in a short transaction per organization (`agent_hub.models.occasions.outage`), so an outage that shows only after the orders were made is told within a minute.
   The job asks the session's own organization; a waiting session of the hosted orchestrator, whose decision asks the organization it uses, adds nothing to the job's check of that organization: an outage there that shows later is told within a minute while one of its own sessions waits, else with the next decision that waits on its subscriptions.
   Two writers of one organization's notice take the lock of the audit chain and then the lock of that organization in turn (`agent_hub.notifications.rules.NOTICE_LOCK`), so a decision and the job never write it twice and never wait for each other in a cycle.
+- **Amendment 2026-12-16: a refused or login-required own subscription is no access for any session** (contract note `contracts/changes/ADR-818-own-refused.md`).
+  On 2026-12-16 the owner's own subscription expired at 16:31 UTC, its measuring device reported the expired token at 16:39, and a session's `401` blocked it at 16:55:49.
+  The session on it moved to a subscription of the organization at 16:55:51, but three review children started at 17:06 and 17:07 were each placed on the refused record, because the block counted for the refused session alone; each exited with `401` and no token used.
+  So the own subscription is no access for every session - a new start, a child session, a session on another access and every decision made again - while its provider's refusal of its current version holds or while that version needs a login (`agent_hub.models.access.own_step`, `own_refusal`).
+  A login is needed while the measuring device reported the token of the primary record expired or refused since its newest version was stored (`hub.subscription_need`, the rule a further subscription already had as the reason `token`).
+  The walk skips such a record as it skips a missing one, except that the owner still belongs to `own`: the crossing rules, the pinned combination, the bound family and the rule of production logs stay as they are, so the session takes a subscription of the organization or DFX access only where they allowed it before.
+  A session that runs on the record keeps its order while nothing else is allowed (`_holds`), and a start with nothing else gets no access (`model_access_unavailable`) instead of a start that fails with `401`.
+  This departs from section 2 for this one state: the state `r` of `walk-vectors.json` is no longer answered like a free own subscription, and `test_walk_parity.py` checks those cases against the same walk with the own subscription skipped.
+  A block of the own subscription ends with its record's next version (`limits.renewed`, the renewal or the login) or with a readable reading of its current version taken after the block (`limits.read`), so one wrong `401` keeps the owner's sessions away no longer than until the next reading.
+  A refusal of the own subscription that names the version its gateway held is judged by that version, as a refusal of a record of the organization (amendment 2026-12-14): a late `401` of a token a rotation replaced blocks nothing.
+  The model picker offers the own subscription as `no_access` while it is refused or needs a login, and a further subscription that needs a login offers nothing (`agent_hub.models.choice`).
+  The decision log names the own subscription as the excluded candidate of source `own` with the reason `blocked` or `token`, which `GET /v1/sessions/{session}` shows without a name.
+  The ranking of the organization's subscriptions (section 4) is unchanged: a child is not preferred onto the subscription its parent runs on, because section 4 places by free quota and the starts in flight.
 - **When the hub decides again.**
   On a new reading, on an observation or a refusal of the runner, when a release
   changes (ADR-788 §4), when a setting, a consent or a credential changes, and from a periodic job (release times

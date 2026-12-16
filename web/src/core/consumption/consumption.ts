@@ -251,9 +251,11 @@ export function sessionSubscriptions(value: unknown): SessionSubscriptions | nul
 /** One subscription of the organization a decision of the model access looked at (ADR-818 section 8): named by its
  * record ID or the label of its token file where the hub shows it to the reader (both null otherwise), with the
  * figure "net free" the decision was made with (`freePercent`, the hub's number - never computed here), the sessions
- * placed on it since that reading, its rank and, when it was excluded, the reason and the release (Unix ms). */
+ * placed on it since that reading, its rank and, when it was excluded, the reason and the release (Unix ms). Source
+ * `own` is the owner's own subscription, listed without a name only while it was excluded as refused or needing a
+ * login (ADR-818 amendment 2026-12-16). */
 export interface AccessCandidate {
-  readonly source: 'shared' | 'file';
+  readonly source: 'own' | 'shared' | 'file';
   readonly subscriptionId: string | null;
   readonly label: string | null;
   readonly eligible: boolean;
@@ -289,8 +291,10 @@ const numberOrNull = (value: unknown): number | null | undefined =>
   value === null ? null : typeof value === 'number' && Number.isFinite(value) ? value : undefined;
 const timeOrNull = (value: unknown): number | null | undefined => (value === null ? null : (time(value) ?? undefined));
 
+const CANDIDATE_SOURCES: readonly unknown[] = ['own', 'shared', 'file'];
+
 function accessCandidate(value: unknown): AccessCandidate | undefined {
-  if (!isRecord(value) || (value.source !== 'shared' && value.source !== 'file')) return undefined;
+  if (!isRecord(value) || !CANDIDATE_SOURCES.includes(value.source)) return undefined;
   const [subscriptionId, label] = [textOrNull(value.subscription_id ?? null), textOrNull(value.label ?? null)];
   const [reason, placements] = [textOrNull(value.reason), count(value.placements)];
   const [freePercent, rank] = [numberOrNull(value.free_percent), numberOrNull(value.rank)];
@@ -300,7 +304,7 @@ function accessCandidate(value: unknown): AccessCandidate | undefined {
   if (freePercent === undefined || rank === undefined || measuredAt === undefined || until === undefined)
     return undefined;
   if (typeof value.eligible !== 'boolean') return undefined;
-  const { source, eligible } = value;
+  const [source, eligible] = [value.source as AccessCandidate['source'], value.eligible];
   return { source, subscriptionId, label, eligible, reason, freePercent, measuredAt, placements, rank, until };
 }
 

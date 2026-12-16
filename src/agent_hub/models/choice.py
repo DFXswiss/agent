@@ -23,7 +23,10 @@
     `not_offered` when the catalog does not allow the model for `subscription`,
     `no_access` without the access, `quota_used_up` with `until` when every subscription of it has used up a window
     that counts for the model (`quotas.subscription_state` with the model's family: the 5 hours, the week and the week
-    of that family; for Fable the week of Fable) - the earliest release among them, null when none is known; an
+    of that family; for Fable the week of Fable) - the earliest release among them, null when none is known; the own
+    subscription whose current version its provider refused or that needs a login is `no_access`, and a further
+    subscription that needs a login offers nothing, as the hub's decision excludes them (`access.own_refusal`,
+    `access.NEEDS_LOGIN`); an
     operator file the device reports `blocked` or `ignored` offers nothing, and a `deferred` one counts as used up
     until its deferral ends - or until the release of a window it has used up -: a task on the model waits for that
     time, as the hub's decision orders it (`agent_hub.models.access.pool`, ADR-818 section 3);
@@ -276,7 +279,11 @@ def _own(connection: Connection, user: UUID, model: str, now: datetime, held: bo
     # the windows "My subscriptions" shows: the newest measuring device's, never a stale row of another device
     reading = reading_of(connection, user, user, primary=True)
     windows = [] if reading is None else reading["windows"]
-    # as a new start sees it (`access.own_step`): a record its provider refused is tried, so its block is no reason
+    # as a new start sees it (`access.own_step`, `access.own_refusal`): a record whose current version its provider
+    # refused or that needs a login offers nothing - a task on the model gets no access by it
+    key = limits.own_key(user)
+    if access.own_refusal(connection, user, limits.active(connection, [key], now).get(key, [])) is not None:
+        return _entry("subscription", available=False, reason=NO_ACCESS)
     family = quotas.model_family(model)
     release = quotas.own_release(connection, user, windows, now, family=family, blocked=False)
     return _quota_entry("subscription", [] if release is None else [_release(release, now)], release is None)
@@ -323,12 +330,15 @@ def shared_with(
     ids = [release.id for release in released_in(connection, [str(org)], platform)]
     rows = connection.execute(SHARED_WITH, {"ids": ids}).fetchall()
     held = limits.states(connection, [record for record, _windows, _unreadable in rows], now)
+    # a record whose current version needs a login offers nothing, as the decision excludes it (`access.TOKEN`)
+    stale = {row[0] for row in connection.execute(access.NEEDS_LOGIN, (ids,)).fetchall()} if ids else set()
     found = []
     for record, windows, unreadable in rows:
         limit = held.get(record)
+        state = USABLE if limit is None else limit.kind
         found.append(
             {
-                "state": USABLE if limit is None else limit.kind,
+                "state": limits.BLOCKED if record in stale else state,
                 "windows": [] if windows is None or unreadable else list(windows),
                 "until": None if limit is None or limit.until is None else format_time(limit.until),
             }
