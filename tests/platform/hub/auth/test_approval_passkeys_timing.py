@@ -129,19 +129,100 @@ def ok(response: Any) -> Any:
 
 
 @dataclass
-class Prepared:
-    """What the reset of a route made for its one measured call."""
+class Scene:
+    """The measured user and its client, and what the reset of a route made for its one measured call; the methods
+    named `*_reset` run before a call, outside the timer, the others are the measured calls."""
 
+    browser: FakeBrowser
+    owner: psycopg.Connection[Any]
+    account: Account
+    client: SignedClient
     started: dict[str, Any] = field(default_factory=dict)
     credential: dict[str, Any] = field(default_factory=dict)
     retire: str = ""
     body: dict[str, Any] = field(default_factory=dict)
     withdrawer: Any = None
 
+    def proof(self) -> dict[str, str]:
+        """A fresh assertion of the measured user's sign-in passkey (`POST /v1/me/recovery/begin`)."""
+        return assertion(self.browser, self.account.credential_id, proof_begin(self.client))
+
+    def insert_approval(self, user_id: str) -> bytes:
+        """An approval passkey of `user_id` through the owner's connection, outside the hub."""
+        raw = secrets.token_bytes(32)
+        self.owner.execute(
+            "INSERT INTO hub.approval_passkey (credential_id, user_id, public_key, sign_count, created_at)"
+            " VALUES (%s, %s, %s, 0, %s)",
+            (raw, user_id, POINT, self.browser.hub.clock()),
+        )
+        return raw
+
+    def begin_reset(self) -> None:
+        self.started = {"assertion": self.proof()}
+
+    def begin(self) -> Any:
+        body = {"assertion": self.started["assertion"]}
+        return ok(self.client.post(f"{BASE}/register/begin", json=body, extensions=NO_CONTRACT))
+
+    def approval_reset(self) -> None:
+        body = {"assertion": self.proof()}
+        self.started = ok(self.client.post(f"{BASE}/register/begin", json=body, extensions=NO_CONTRACT))
+        self.credential = self.browser.authenticator.create(self.started["options"])
+
+    def sign_in_reset(self) -> None:
+        body = {"add": True, "assertion": self.proof()}
+        self.started = ok(self.client.post("/v1/passkeys/register/begin", json=body, extensions=NO_CONTRACT))
+        self.credential = self.browser.authenticator.create(self.started["options"])
+
+    def finish(self, path: str) -> Callable[[], Any]:
+        def call() -> Any:
+            body = {"ceremony_id": self.started["ceremony_id"], "credential": self.credential}
+            return ok(self.client.post(path, json=body))
+
+        return call
+
+    def retire_reset(self) -> None:
+        self.retire = b64url_encode(self.insert_approval(self.account.user_id))
+
+    def retire_call(self) -> Any:
+        return ok(self.client.delete(f"{BASE}/{self.retire}"))
+
+    def first_reset(self) -> None:
+        """A first registration through a fresh invitation, up to the finish body (the measured call)."""
+        begun = ok(self.browser.register_begin(seed_invite(self.browser.hub)))
+        credential = self.browser.authenticator.create(begun["options"])
+        self.body = self.browser.registration_body(begun, credential)[0]
+
+    def recovery_reset(self) -> None:
+        """A fresh user, its recovery up to the new passkey's finish body (the measured call)."""
+        hub = self.browser.hub
+        user = self.browser.register(seed_invite(hub))
+        hub.clock.advance(60)  # the recovery happens after the registration wrote the recovery slot
+        started = ok(hub.anon.post("/v1/recovery/begin", json={"recovery_id": recovery_id(user.recovery_code)}))
+        challenge = b64url_decode(started["challenge"]) or b""
+        signed = sign_proof(user.identity.sig, started["user_id"], challenge)
+        body = {"user_id": started["user_id"], "challenge": started["challenge"], "proof": signed}
+        finished = ok(hub.anon.post("/v1/recovery/finish", json=body))
+        credential = self.browser.authenticator.create(finished["options"])
+        self.body = {"ceremony_id": finished["ceremony_id"], "credential": credential}
+
+    def anon_finish(self) -> Any:
+        return ok(self.browser.hub.anon.post("/v1/passkeys/register/finish", json=self.body))
+
+    def withdraw_reset(self) -> None:
+        """A fresh unaccepted registration with three approval passkeys, signed in (`DELETE /v1/me/registration`)."""
+        user = self.browser.register(seed_invite(self.browser.hub))
+        for _ in range(3):
+            self.insert_approval(user.user_id)
+        self.withdrawer = self.browser.client(self.browser.login(user))
+
+    def withdraw(self) -> Any:
+        return ok(self.withdrawer.delete("/v1/me/registration"))
+
 
 def prepare(
     browser: FakeBrowser, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
-) -> tuple[Bench, Account, SignedClient]:
+) -> tuple[Bench, Scene]:
     """Seed the volume, sign the measured user in and put the timer around the app (module docstring)."""
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
@@ -157,98 +238,29 @@ def prepare(
     assert len(ok(client.get(BASE))["approval_passkeys"]) == ACTIVE
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
-    prepared = Prepared()
-
-    def proof() -> dict[str, str]:
-        return assertion(browser, account.credential_id, proof_begin(client))
-
-    def approval_begun() -> None:
-        body = {"assertion": proof()}
-        prepared.started = ok(client.post(f"{BASE}/register/begin", json=body, extensions=NO_CONTRACT))
-        prepared.credential = browser.authenticator.create(prepared.started["options"])
-
-    def sign_in_begun() -> None:
-        body = {"add": True, "assertion": proof()}
-        prepared.started = ok(client.post("/v1/passkeys/register/begin", json=body, extensions=NO_CONTRACT))
-        prepared.credential = browser.authenticator.create(prepared.started["options"])
-
-    def first_begun() -> None:
-        """A first registration through a fresh invitation, up to the finish body (the measured call)."""
-        begun = ok(browser.register_begin(seed_invite(hub)))
-        credential = browser.authenticator.create(begun["options"])
-        prepared.body = browser.registration_body(begun, credential)[0]
-
-    def recovery_begun() -> None:
-        """A fresh user, its recovery up to the new passkey's finish body (the measured call)."""
-        user = browser.register(seed_invite(hub))
-        hub.clock.advance(60)  # the recovery happens after the registration wrote the recovery slot
-        started = ok(hub.anon.post("/v1/recovery/begin", json={"recovery_id": recovery_id(user.recovery_code)}))
-        challenge = b64url_decode(started["challenge"]) or b""
-        signed = sign_proof(user.identity.sig, started["user_id"], challenge)
-        body = {"user_id": started["user_id"], "challenge": started["challenge"], "proof": signed}
-        finished = ok(hub.anon.post("/v1/recovery/finish", json=body))
-        credential = browser.authenticator.create(finished["options"])
-        prepared.body = {"ceremony_id": finished["ceremony_id"], "credential": credential}
-
-    def withdrawable() -> None:
-        """A fresh unaccepted registration with three approval passkeys, signed in (`DELETE /v1/me/registration`)."""
-        user = browser.register(seed_invite(hub))
-        for _ in range(3):
-            owner.execute(
-                "INSERT INTO hub.approval_passkey (credential_id, user_id, public_key, sign_count, created_at)"
-                " VALUES (%s, %s, %s, 0, %s)",
-                (secrets.token_bytes(32), user.user_id, POINT, hub.clock()),
-            )
-        prepared.withdrawer = browser.client(browser.login(user))
-
-    def retirable() -> None:
-        raw = secrets.token_bytes(32)
-        owner.execute(
-            "INSERT INTO hub.approval_passkey (credential_id, user_id, public_key, sign_count, created_at)"
-            " VALUES (%s, %s, %s, 0, %s)",
-            (raw, account.user_id, POINT, hub.clock()),
-        )
-        prepared.retire = b64url_encode(raw)
-
-    def finish(path: str) -> Callable[[], Any]:
-        def call() -> Any:
-            body = {"ceremony_id": prepared.started["ceremony_id"], "credential": prepared.credential}
-            return ok(client.post(path, json=body))
-
-        return call
-
-    def anon_finish() -> Any:
-        return ok(hub.anon.post("/v1/passkeys/register/finish", json=prepared.body))
-
-    def begin() -> Any:
-        body = {"assertion": prepared.started["assertion"]}
-        return ok(client.post(f"{BASE}/register/begin", json=body, extensions=NO_CONTRACT))
-
-    def begin_reset() -> None:
-        prepared.started = {"assertion": proof()}
-
+    scene = Scene(browser, owner, account, client)
     bench = Bench(timer)
     bench.routes = {
         "GET /v1/me/approval-passkeys": lambda: ok(client.get(BASE)),
-        "POST /v1/me/approval-passkeys/register/begin": begin,
-        "POST /v1/me/approval-passkeys/register/finish": finish(f"{BASE}/register/finish"),
-        "DELETE /v1/me/approval-passkeys/{credential_id}": lambda: ok(client.delete(f"{BASE}/{prepared.retire}")),
-        "POST /v1/passkeys/register/finish (further passkey)": finish("/v1/passkeys/register/finish"),
-        "POST /v1/passkeys/register/finish (first registration)": anon_finish,
-        "DELETE /v1/me/registration": lambda: ok(prepared.withdrawer.delete("/v1/me/registration")),
+        "POST /v1/me/approval-passkeys/register/begin": scene.begin,
+        "POST /v1/me/approval-passkeys/register/finish": scene.finish(f"{BASE}/register/finish"),
+        "DELETE /v1/me/approval-passkeys/{credential_id}": scene.retire_call,
+        "POST /v1/passkeys/register/finish (further passkey)": scene.finish("/v1/passkeys/register/finish"),
+        "POST /v1/passkeys/register/finish (first registration)": scene.anon_finish,
+        "DELETE /v1/me/registration": scene.withdraw,
         # last: each reset advances the clock by a minute
-        "POST /v1/passkeys/register/finish (recovery)": anon_finish,
+        "POST /v1/passkeys/register/finish (recovery)": scene.anon_finish,
     }
     bench.resets = {
-        "POST /v1/me/approval-passkeys/register/begin": begin_reset,
-        "POST /v1/me/approval-passkeys/register/finish": approval_begun,
-        "DELETE /v1/me/approval-passkeys/{credential_id}": retirable,
-        "POST /v1/passkeys/register/finish (further passkey)": sign_in_begun,
-        "POST /v1/passkeys/register/finish (first registration)": first_begun,
-        "DELETE /v1/me/registration": withdrawable,
-        "POST /v1/passkeys/register/finish (recovery)": recovery_begun,
+        "POST /v1/me/approval-passkeys/register/begin": scene.begin_reset,
+        "POST /v1/me/approval-passkeys/register/finish": scene.approval_reset,
+        "DELETE /v1/me/approval-passkeys/{credential_id}": scene.retire_reset,
+        "POST /v1/passkeys/register/finish (further passkey)": scene.sign_in_reset,
+        "POST /v1/passkeys/register/finish (first registration)": scene.first_reset,
+        "DELETE /v1/me/registration": scene.withdraw_reset,
+        "POST /v1/passkeys/register/finish (recovery)": scene.recovery_reset,
     }
-    return bench, account, client
+    return bench, scene
 
 
 def figures(durations: list[float]) -> tuple[float, float, float]:
@@ -262,7 +274,7 @@ def figures(durations: list[float]) -> tuple[float, float, float]:
 def test_every_route_of_the_approval_passkeys_stays_below_100_ms(
     browser: FakeBrowser, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bench, _account, _client = prepare(browser, owner, monkeypatch)
+    bench, _scene = prepare(browser, owner, monkeypatch)
     # the list first, with the measured user's 19 active approval passkeys; the registrations lift the quota after it
     measured = {"GET /v1/me/approval-passkeys": bench.measure("GET /v1/me/approval-passkeys")}
     monkeypatch.setattr(approval_passkeys, "PER_USER", 1_000_000)
