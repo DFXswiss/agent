@@ -182,7 +182,8 @@ def test_the_families_enter_the_relays_own_registry_once(relay_registry: None) -
 
 def test_the_upstream_of_each_family(relay_registry: None) -> None:
     context = SimpleNamespace(config=SimpleNamespace(model_upstream_google="https://google.example/"))
-    assert rf.upstream(context, "MODEL_UPSTREAM_OPENAI") == "https://api.openai.com"
+    # the second program's upstreams are no setting of the executor: the resolver takes the direct path's base
+    assert rf.upstream(context, "MODEL_UPSTREAM_OPENAI") is None
     assert rf.upstream(context, "MODEL_UPSTREAM_GOOGLE") == "https://google.example"
     assert rf.upstream(context, "MODEL_UPSTREAM_ANTHROPIC") is None
     resolver = ExecutorResolver(context, platform_key=lambda: None, sealed=lambda _owner, _use, _org: False)
@@ -190,12 +191,49 @@ def test_the_upstream_of_each_family(relay_registry: None) -> None:
     injection = families.injection("openai", "api_key")
     assert injection is not None
     assert resolver.upstream(injection) == "https://api.openai.com"
+    assert resolver.upstream(injection) == access.upstream_of(context, provision.OPENAI, "api_key")
     # the subscription login goes where its direct path goes: the fixed base, no setting of the executor
     subscription = families.injection("openai", "subscription")
     assert subscription is not None
     assert rf.upstream(context, "MODEL_UPSTREAM_OPENAI_SUBSCRIPTION") is None
     assert resolver.upstream(subscription) == "https://chatgpt.com/backend-api/codex"
     assert resolver.upstream(subscription) == access.upstream_of(context, provision.OPENAI, "subscription")
+
+
+def test_the_upstreams_follow_the_direct_paths_table(relay_registry: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """One table for both paths: a change of the direct path's base (`model.access.UPSTREAMS`) moves the relay too."""
+    rf.ensure_registered(families, wires)
+    monkeypatch.setitem(access.UPSTREAMS, (provision.OPENAI, "api_key"), "http://127.0.0.1:9/key/")
+    monkeypatch.setitem(access.UPSTREAMS, (provision.OPENAI, "subscription"), "http://127.0.0.1:9/login/")
+    resolver = ExecutorResolver(SimpleNamespace(), platform_key=lambda: None, sealed=lambda _owner, _use, _org: False)
+    for kind, expected in (("api_key", "http://127.0.0.1:9/key"), ("subscription", "http://127.0.0.1:9/login")):
+        injection = families.injection("openai", kind)
+        assert injection is not None
+        assert resolver.upstream(injection) == expected
+
+
+def test_the_subscription_path_is_the_direct_paths_own_table() -> None:
+    """The relay sends the login to the backend path of the guest's direct form, read from that table (no copy)."""
+    from agent_guest import relay_gateway  # noqa: PLC0415
+
+    derived = tuple(
+        sorted(
+            (path, target)
+            for (wire, kind, path), target in relay_gateway.UPSTREAM_PATHS.items()
+            if (wire, kind) == ("openai-responses", "subscription")
+        )
+    )
+    assert rf.SUBSCRIPTION_PATHS == derived
+    assert rf.SUBSCRIPTION_PATHS == (("/v1/responses", "/responses"),)
+    assert relay_gateway.UPSTREAM_PATHS[("openai-responses", "subscription", "/v1/responses")] == "/responses"
+
+
+def test_the_central_and_the_own_kinds_do_not_overlap() -> None:
+    """A kind is opened either from the records sealed only to the central executors or as the owner's record under
+    `CK`, never both: the second program's kinds are never central, and every kind of its injections is an own kind."""
+    assert rf.KINDS.isdisjoint(rf.OWN_KINDS)
+    assert rf.OWN_KINDS == {"openai_api_key", "openai_subscription"}
+    assert {injection.credential_kind for injection in families.FAMILIES["openai"].kinds.values()} == rf.OWN_KINDS
 
 
 def _listed(source: str | None = "own", kind: str = "api_key") -> Any:

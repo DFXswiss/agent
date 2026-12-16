@@ -18,9 +18,9 @@
 - `platform`: the platform key from the operator's central secret (`platform_key`, `relay.secrets`), never a file.
 - ADR-1027 (`program_families.KINDS`): `own` `api_key` of the family `google` - the owner's record sealed only to the
   central executors (`central_models.records`), its provider's base as the upstream.
-- Upstreams: `MODEL_UPSTREAM_ANTHROPIC`, `MODEL_UPSTREAM_OPENROUTER` (settings of this executor),
-  `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION` (the direct path's fixed base of the second program's subscription,
-  `model.access.upstream_of`), and the API-key bases of `program_families.upstream`.
+- Upstreams: `MODEL_UPSTREAM_ANTHROPIC`, `MODEL_UPSTREAM_OPENROUTER` (settings of this executor), the second
+  program's two injections (`program_families.OWN_UPSTREAMS`: the direct path's fixed base of each access kind,
+  `model.access.upstream_of`), and the relay-only family's API-key base of `program_families.upstream`.
 
 Every failure is a reason of `access_refused` (`model.orders`): `missing`, `unreadable`, `record_invalid`,
 `sealed_use`, `token_expired`, `order_invalid`. Nothing here chooses another access.
@@ -76,9 +76,10 @@ class ExecutorResolver:
         if injection.upstream == "MODEL_UPSTREAM_OPENROUTER":
             value = getattr(config, "model_upstream_openrouter", None)
             return value if isinstance(value, str) else DEFAULT_UPSTREAM_OPENROUTER
-        if injection.upstream == program_families.UPSTREAM_OPENAI_SUBSCRIPTION:
-            # the second program's subscription login: the base its direct path uses (`program_families`)
-            return upstream_of(self.context, provision.OPENAI, "subscription").rstrip("/")
+        kind = program_families.OWN_UPSTREAMS.get(injection.upstream)
+        if kind is not None:
+            # the second program's own records: the base its direct path uses for the kind (`program_families`)
+            return upstream_of(self.context, provision.OPENAI, kind).rstrip("/")
         # the families of ADR-1027 (`program_families`): the provider's base, else None
         return program_families.upstream(self.context, injection.upstream)
 

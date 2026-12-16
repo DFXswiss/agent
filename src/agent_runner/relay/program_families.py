@@ -21,8 +21,8 @@ their usage from the relay's usage reports).
 
 The injections (ADR-1027 section 7; ADR-538 section 3a, the rows ``openai`` and ``google``):
 
-* ``openai`` / ``api_key`` -> the owner's record ``openai_api_key`` under ``CK``, upstream ``MODEL_UPSTREAM_OPENAI``,
-  ``Authorization: Bearer <key>``;
+* ``openai`` / ``api_key`` -> the owner's record ``openai_api_key`` under ``CK``, upstream ``MODEL_UPSTREAM_OPENAI``
+  (the direct path's base, ``model.access.UPSTREAMS``), ``Authorization: Bearer <key>``;
 * ``openai`` / ``subscription`` -> the owner's record ``openai_subscription`` under ``CK``, upstream
   ``MODEL_UPSTREAM_OPENAI_SUBSCRIPTION`` (the direct path's base, ``model.access.UPSTREAMS``), ``Authorization: Bearer
   <access token>`` and ``chatgpt-account-id: <account>`` (the headers of the direct path, ``model.provision``), the
@@ -58,6 +58,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
+from agent_guest.relay_gateway import UPSTREAM_PATHS
 from agent_runner.central_models import checks, records
 from agent_runner.crypto import central_credential as fmt
 from agent_runner.model import orders, provision
@@ -77,24 +78,20 @@ REFUSAL_PARTS = (
 """Parts of a provider's error message (lower case) that say the access does not cover the requested model."""
 UPSTREAM_OPENAI = "MODEL_UPSTREAM_OPENAI"
 UPSTREAM_OPENAI_SUBSCRIPTION = "MODEL_UPSTREAM_OPENAI_SUBSCRIPTION"
-"""The upstream of the second program's subscription login: the direct path's fixed base, no device setting
-(``model.access.upstream_of``, read by ``resolver.ExecutorResolver.upstream``)."""
+OWN_UPSTREAMS = {UPSTREAM_OPENAI: "api_key", UPSTREAM_OPENAI_SUBSCRIPTION: "subscription"}
+"""The upstreams of the second program's injections -> their access kind: the direct path's fixed base of that kind,
+no device setting (``model.access.upstream_of``, read by ``resolver.ExecutorResolver.upstream``)."""
 UPSTREAM_GOOGLE = "MODEL_UPSTREAM_GOOGLE"
-UPSTREAMS = {
-    UPSTREAM_OPENAI: checks.PROVIDERS[fmt.OPENAI_API_KEY],
-    UPSTREAM_GOOGLE: checks.PROVIDERS[fmt.GOOGLE_API_KEY],
-}
-"""The upstream setting of an API-key injection -> the provider whose base it names (the base the key check uses)."""
+UPSTREAMS = {UPSTREAM_GOOGLE: checks.PROVIDERS[fmt.GOOGLE_API_KEY]}
+"""The upstream setting of the relay-only family's injection -> the provider whose base it names (the base the key
+check uses)."""
 KINDS = frozenset({fmt.GOOGLE_API_KEY})
 """The record kinds the relay opens from the records sealed only to the central executors (``secret``): the family
 ``google``'s API key (ADR-1027 section 12 b and c). The family ``openai``'s kinds are the owner's records under ``CK``
 (``OWN_KINDS``), never these."""
 OWN_KINDS = frozenset(provision.CREDENTIAL_KINDS[provision.OPENAI].values())
 """The second program's record kinds (``openai_api_key``, ``openai_subscription``): owner records under ``CK``, opened
-by the relay exactly as the first program's own records (module docstring)."""
-SUBSCRIPTION_PATHS = (("/v1/responses", "/responses"),)
-"""The wire path -> the backend path of the second program's subscription login (the direct path's
-``agent_guest.relay_gateway.UPSTREAM_PATHS``)."""
+by the relay exactly as the first program's own records (module docstring); disjoint from ``KINDS``."""
 
 
 def _json(body: bytes) -> object:
@@ -176,6 +173,13 @@ class Gemini:
 OPENAI_RESPONSES = OpenaiResponses()
 GEMINI = Gemini()
 WIRES = {OPENAI_RESPONSES.name: OPENAI_RESPONSES, GEMINI.name: GEMINI}
+SUBSCRIPTION_PATHS = tuple(
+    (path, target)
+    for (wire, access, path), target in sorted(UPSTREAM_PATHS.items())
+    if (wire, access) == (OPENAI_RESPONSES.name, "subscription")
+)
+"""The wire path -> the backend path of the second program's subscription login: the direct path's own table
+(``agent_guest.relay_gateway.UPSTREAM_PATHS``), never a copy."""
 
 
 def bearer(secret: Any) -> list[tuple[str, str]]:
