@@ -18,6 +18,7 @@ from tests.platform.hub.sprints.support import (
     planned,
     refusal,
     scrum,
+    second_wg,
     sprint_of,
     start,
     task_of,
@@ -127,3 +128,26 @@ def test_a_sprint_s_start_and_end_tell_its_assignees(desk: Desk) -> None:
     assert fields(desk, first, {"sprint_id": again}).status_code == 200
     start(desk, again, desk.scene.admin)
     assert len(told(reader)) == 2
+
+
+def test_an_assignee_is_told_of_a_task_they_read(desk: Desk) -> None:
+    """The row of `sprint.state` names the first task of the assignee in the sprint that the assignee reads - never one
+    of a workgroup the assignee does not read, even when it ranks first; an assignee who reads none of them hears
+    nothing."""
+    board, topic_id = scrum(desk)
+    sprint = sprint_of(desk, board)
+    admin, reader, writer = desk.scene.admin, desk.scene.reader, desk.scene.writer
+    (hidden,) = in_topic(desk, topic_id, 1, wg=second_wg(desk), actor=admin)
+    (shown,) = in_topic(desk, topic_id, 1)
+    (only_hidden,) = in_topic(desk, topic_id, 1, wg=second_wg(desk), actor=admin)
+    planned(desk, hidden, sprint, admin)
+    planned(desk, shown, sprint)
+    planned(desk, only_hidden, sprint, admin)
+    # assigned while the person could read them; the hub's check of an assignee is not under test here
+    desk.execute("UPDATE hub.task SET assignee_id = %s WHERE id = ANY(%s::uuid[])", reader.id, [hidden, shown])
+    desk.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", writer.id, only_hidden)
+    start(desk, sprint, admin)
+    rows = reader.browser.get("/v1/notifications").json()["notifications"]
+    assert [row["task_id"] for row in rows if row["kind"] == "sprint.state"] == [shown]
+    rows = writer.browser.get("/v1/notifications").json()["notifications"]
+    assert [row for row in rows if row["kind"] == "sprint.state"] == []

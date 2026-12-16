@@ -74,6 +74,23 @@ def test_a_sprint_takes_only_a_live_scrum_board_of_the_organization(desk: Desk) 
     assert put_sprint(desk, "0193a000-0000-4000-8000-000000000001", board_id=board).status_code == 404
 
 
+def test_a_new_sprint_never_takes_a_board_of_another_organization(desk: Desk) -> None:
+    """A live Scrum board of another organization is no board of this one: `400` at `/board_id`, nothing stored."""
+    foreign = new_id()
+    desk.execute(
+        "INSERT INTO hub.board (id, org_id, topic_id, mode, swimlane, position, created_by, created_at, updated_by,"
+        " updated_at) VALUES (%s, %s, %s, 'scrum', 'none', 0, %s, now(), %s, now())",
+        foreign,
+        new_id(),
+        topic(desk),
+        new_id(),
+        new_id(),
+    )
+    sprint = new_id()
+    assert refusal(put_sprint(desk, sprint, board_id=foreign)) == (400, "request_invalid", {"pointers": ["/board_id"]})
+    assert desk.rows("SELECT count(*) FROM hub.sprint WHERE id = %s", sprint) == [(0,)]
+
+
 def test_the_id_of_another_organization_s_sprint_is_taken(desk: Desk) -> None:
     """An ID the client chose that a sprint of another organization holds is `409 id_conflict`, and that sprint stays
     as it was; a read of it is `404` like an unknown one."""
@@ -99,16 +116,24 @@ def test_days_are_both_or_neither_in_order_and_bounded(desk: Desk) -> None:
         ({"start_date": START}, "/end_date"),
         ({"end_date": END}, "/start_date"),
         ({"start_date": END, "end_date": START}, "/end_date"),
+        # the end one day before the start
+        ({"start_date": "2026-11-17", "end_date": "2026-11-16"}, "/end_date"),
         ({"start_date": "2026-01-01", "end_date": "2027-01-02"}, "/end_date"),
         ({"start_date": "2026-02-30", "end_date": END}, "/start_date"),
+        # the years 1900 to 2999 only
+        ({"start_date": "1899-12-31", "end_date": "1900-01-05"}, "/start_date"),
+        ({"start_date": "2999-12-30", "end_date": "3000-01-02"}, "/end_date"),
     ]
     for body, pointer in cases:
         response = put_sprint(desk, sprint, checked=False, **body)
         assert response.status_code == 400, (body, response.text)
         assert refusal(response) == (400, "request_invalid", {"pointers": [pointer]}), body
-    # 366 days, the first and the last counted
+    # 366 days, the first and the last counted; one day; the first and the last day of the years
     longest = ok(put_sprint(desk, sprint, start_date="2026-01-01", end_date="2027-01-01"))["sprint"]
     assert (longest["start_date"], longest["end_date"]) == ("2026-01-01", "2027-01-01")
+    for first, last in (("2026-11-16", "2026-11-16"), ("1900-01-01", "1900-01-14"), ("2999-12-18", "2999-12-31")):
+        days = ok(put_sprint(desk, sprint, start_date=first, end_date=last))["sprint"]
+        assert (days["start_date"], days["end_date"]) == (first, last)
     cleared = ok(put_sprint(desk, sprint, start_date=None, end_date=None))["sprint"]
     assert cleared["start_date"] is None
     assert refusal(put_sprint(desk, sprint, board_id=scrum(desk)[0])) == (

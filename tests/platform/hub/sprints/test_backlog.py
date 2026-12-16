@@ -3,6 +3,7 @@ board of a Scrum board with its sprint, every figure in the board's unit, and sp
 
 from __future__ import annotations
 
+from tests.platform.hub.boards.support import column
 from tests.platform.hub.sprints.support import (
     END,
     START,
@@ -129,6 +130,24 @@ def test_the_board_of_a_scrum_board_shows_its_sprint(desk: Desk) -> None:
     ok(act(desk, running, "complete"))
     empty = ok(get(desk, f"/boards/{board}/view"))
     assert (empty["sprint"], empty["summary"]["total"], empty["summary"]["sprint"]) == (None, 0, None)
+
+
+def test_the_wip_of_a_scrum_board_counts_the_sprint_it_shows(desk: Desk) -> None:
+    topic_id = topic(desk)
+    board = new_id()
+    shown = [column(new_id(), "todo", wip_max=1), column(new_id(), "inProgress"), column(new_id(), "completed")]
+    body = {"expected_version": 0, "topic_id": topic_id, "mode": "scrum", "swimlane": "none", "columns": shown}
+    ok(desk.scene.admin.browser.put(f"/v1/orgs/{desk.org}/boards/{board}", json=body))
+    running, later = active(desk, board), sprint_of(desk, board)
+    tasks = in_topic(desk, topic_id, 4)
+    planned(desk, tasks[0], running)
+    planned(desk, tasks[1], later)
+    planned(desk, tasks[2], later)
+    # tasks[3] is in the backlog: no sprint's WIP counts it
+    todo = ok(get(desk, f"/boards/{board}/view"))["columns"][0]
+    assert (todo["count"], todo["wip_count"], todo["over_limit"]) == (1, 1, False)
+    other = ok(get(desk, f"/boards/{board}/view", sprint=later))["columns"][0]
+    assert (other["count"], other["wip_count"], other["over_limit"]) == (2, 2, True)
 
 
 def test_a_board_of_another_mode_takes_no_sprint(desk: Desk) -> None:

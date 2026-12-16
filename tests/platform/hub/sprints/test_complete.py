@@ -68,6 +68,20 @@ def test_completing_moves_the_writable_open_tasks_where_the_person_says(desk: De
     assert [row[3] for row in audited(desk, "sprint.complete")] == [{"board_id": board, "to_sprint_id": target}]
 
 
+def test_only_the_active_sprint_is_completed(desk: Desk) -> None:
+    board, topic_id = scrum(desk)
+    planned_sprint = sprint_of(desk, board)
+    (task,) = in_topic(desk, topic_id, 1)
+    planned(desk, task, planned_sprint)
+    assert refusal(act(desk, planned_sprint, "complete")) == (409, "conflict", {"reason": "state"})
+    assert state(desk, planned_sprint) == ("planned", False)
+    assert sprints(desk, [task]) == [planned_sprint]
+    closed = active(desk, board)
+    ok(act(desk, closed, "complete"))
+    assert refusal(act(desk, closed, "complete")) == (409, "conflict", {"reason": "state"})
+    assert len(audited(desk, "sprint.complete")) == 1
+
+
 def test_the_target_of_a_completion_is_a_planned_sprint_of_the_board(desk: Desk) -> None:
     board, _topic = scrum(desk)
     other, _topic2 = scrum(desk)
