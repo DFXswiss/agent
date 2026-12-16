@@ -24,7 +24,8 @@ import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { ToggleGroup } from '../../../responsive/ToggleGroup';
 import { useAppEnv } from '../../../shell/context';
-import { LiveRegion, PendingMark, RefusalBox } from '../../../work/DragDrop';
+import { LiveRegion } from '../../../a11y/LiveRegion';
+import { PendingMark, RefusalBox } from '../../../work/DragDrop';
 import { EpicBadge } from '../../../work/EpicBadge';
 import { useOwnType, useWorkNames } from '../../../work/hooks';
 import { useTaskLabel } from '../../../work/TaskName';
@@ -157,7 +158,7 @@ export function TypeField({ row, writer }: { readonly row: WorkRow; readonly wri
           testId="task.type.refused"
         />
       )}
-      <LiveRegion message={said.text} round={said.round} testId="task.type.live" />
+      <LiveRegion text={said.text} round={said.round} testId="task.type.live" />
     </DetailItem>
   );
 }
@@ -225,7 +226,7 @@ function EpicColour({ row, writer }: { readonly row: WorkRow; readonly writer: b
           testId="task.color.refused"
         />
       )}
-      <LiveRegion message={said.text} round={said.round} testId="task.color.live" />
+      <LiveRegion text={said.text} round={said.round} testId="task.color.live" />
     </DetailItem>
   );
 }

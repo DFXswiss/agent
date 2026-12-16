@@ -33,7 +33,8 @@ import { loadTypes } from '../../../../core/work/types';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
-import { LiveRegion, PendingMark, RefusalBox } from '../../../work/DragDrop';
+import { LiveRegion } from '../../../a11y/LiveRegion';
+import { PendingMark, RefusalBox } from '../../../work/DragDrop';
 import { useOwnType } from '../../../work/hooks';
 import { TaskKey } from '../../../work/TaskName';
 import { useRowInfo, useTitle, useTitles } from '../../tasks/hooks';
@@ -276,7 +277,7 @@ function Picker({
         {statusText}
       </p>
       {/* the live region says a search once it settled, never "Searching" with every key */}
-      <LiveRegion message={announced} round={announced === '' ? 0 : 1} testId="task.parent.announce" />
+      <LiveRegion text={announced} testId="task.parent.announce" />
       {numberFailed !== null && (
         <button
           type="button"
@@ -523,7 +524,7 @@ export function ParentField({ row, writer }: { readonly row: WorkRow; readonly w
           testId="task.parent.refused"
         />
       )}
-      <LiveRegion message={said.text} round={said.round} testId="task.parent.live" />
+      <LiveRegion text={said.text} round={said.round} testId="task.parent.live" />
     </DetailItem>
   );
 }

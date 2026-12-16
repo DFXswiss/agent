@@ -490,7 +490,7 @@ describe('the parent picker', () => {
     await waitFor(() => expect(region).toHaveTextContent('No task one level above matches.'));
     said.stop();
     expect(said.texts).toEqual(['No task one level above matches.']);
-    expect(region).toHaveAttribute('role', 'status');
+    expect(region).toHaveAttribute('aria-live', 'polite');
   });
 
   it('says the hub refusal of a parent in words', async () => {

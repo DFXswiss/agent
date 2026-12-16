@@ -2759,7 +2759,7 @@ blocks (§12.3c).
   Each event (pending, accepted, refused) is said once by the part's polite live region (for the status and the
   children the `Announcer` of the drag and drop), also an event that says the same as the one before (its text stands
   in a node of its own); a refusal is no alert.
-  The live region and the refusal box of a field (type, colour, parent) are those of the drag and drop (`LiveRegion`, `RefusalBox`), which its `Announcer` and `Refusal` show.
+  A field (type, colour, parent) says its events in the shared live region (`web/src/ui/a11y/LiveRegion.tsx`), as the drag and drop's `Announcer` does, and shows a refusal in the drag and drop's refusal box (`RefusalBox`, which its `Refusal` shows).
   A move is said in the words of the drag and drop ("… moved to …, waiting for confirmation.", "… is now in ….") by
   the status it leads to, as the lozenge shows it, never by the transition's name; a type, a colour and a parent are
   said in words of their own change.

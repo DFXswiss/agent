@@ -16,8 +16,8 @@
 // - `Announcer`: the live region that says each step, the hub's answer and a refusal in words;
 // - `PendingMark` and `Refusal`: the mark of an item on its way and the hub's refusal beside the item, back at its old
 //   place;
-// - `LiveRegion` and `RefusalBox`: the live region and the refusal box `Announcer` and `Refusal` show, also for a write
-//   of a place that is no move (a field of the task page, WM-08).
+// - `RefusalBox`: the refusal box `Refusal` shows, also for a write of a place that is no move (a field of the task
+//   page, WM-08); `Announcer` says its words in the shared live region (`ui/a11y/LiveRegion.tsx`), as such a field does.
 //
 // After a drop the item holds its drop place with the pending mark until the hub answers; the page shows it there
 // (`placeOf`) and changes no figure meanwhile. Accepted: the store holds the hub's answer and the item stands there.
@@ -40,6 +40,7 @@ import {
 } from 'react';
 import { keepMove } from '../../core/store/slices/work';
 import { type DragAction, type DragState, dragReducer, IDLE, refusalOf, stepTarget } from '../../core/work/dnd';
+import { LiveRegion } from '../a11y/LiveRegion';
 import { useI18n } from '../i18n';
 import { useAppEnvOrNull } from '../shell/context';
 import '../../core/i18n/lazy/work';
@@ -729,27 +730,7 @@ export function MoveMenu({
  * so the same words said again (the same refusal twice) are heard again.
  */
 export function Announcer({ drag, testId = 'work.dnd.live' }: { readonly drag: DragDrop; readonly testId?: string }) {
-  return <LiveRegion message={drag.message} round={drag.round} testId={testId} />;
-}
-
-/**
- * A polite live region: the message of each round stands in a node of its own (keyed by the round), so the same words
- * said again replace the node and a screen reader says them again; round 0 says nothing.
- */
-export function LiveRegion({
-  message,
-  round,
-  testId,
-}: {
-  readonly message: string;
-  readonly round: number;
-  readonly testId: string;
-}) {
-  return (
-    <span className="sr-only" aria-live="polite" role="status" data-testid={testId}>
-      {round > 0 && <span key={round}>{message}</span>}
-    </span>
-  );
+  return <LiveRegion text={drag.message} round={drag.round} testId={testId} />;
 }
 
 /** The mark of an item whose move waits for the hub. */
