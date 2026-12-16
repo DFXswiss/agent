@@ -278,6 +278,10 @@ def view(
         )
         lanes, total = _lanes(connection, board, cards, params, after=None, limit=LANES)
         wip = _wip(connection, board, asked)
+    # the cards in the order of the board's columns, each column's by rank: the order of `readers` follows the board,
+    # never the IDs of its columns
+    place = {column["column_id"]: index for index, column in enumerate(board["columns"])}
+    first = sorted(first, key=lambda found: place[str(found[0])])
     ids = [task for _column, task in first]
     tasks, readers = rows_of(connection, user, ids)
     by_id = {task["task_id"]: task for task in tasks}

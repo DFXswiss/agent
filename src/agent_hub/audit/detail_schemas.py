@@ -3745,6 +3745,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "notify_status": [{"type": "boolean"}],
             "notify_changed": [{"type": "boolean"}],
             "notify_mentioned": [{"type": "boolean"}],
+            "notify_sprint": [{"type": "boolean"}],
         },
         "required": ["model_access", "model_id", "locale"],
     },
