@@ -23,7 +23,7 @@ deleted (E-66; the writer may only insert); a device that is no longer valid kee
 - `requests` (`central.requests`): `GET /v1/me/devices?purpose=` prefers it for the purposes that need a credential
   (`agent_hub.requests.purposes`);
 - `operations` (`central.operations`): the credential operations of sessions on platform devices are routed to it
-  (`route_operation`);
+  (`candidates`, which the route of a pre-check names and the registration of a hand-over takes, `route_operation`);
 - `pull_outcomes` (`central.pull_outcomes`): named in the flag only; `POST /v1/device/pr-outcomes` accepts the reports
   of every valid central executor for sessions on platform devices anyway (`agent_hub.tasks.completion`);
 - `measurement` (`central.measurement`, step P2): the election of the device that measures and renews an owner's
