@@ -103,22 +103,20 @@ describe('the reads that bring readers', () => {
       if (target.includes('tz=')) throw refused;
       return { answered: true };
     });
-    expect(await readWithZone(t.context, (tz) => (tz === null ? '/v1/tasks/a' : `/v1/tasks/a?tz=${tz}`))).toEqual({
-      answered: true,
-    });
+    const read = (path: string) => (tz: string | null) =>
+      t.client.request('GET', tz === null ? path : `${path}?tz=${tz}`);
+    expect(await readWithZone(t.store.getState(), read('/v1/tasks/a'))).toEqual({ answered: true });
     expect(targets).toEqual([`/v1/tasks/a?tz=${browserZone()}`, '/v1/tasks/a']);
     t.client.on('GET /v1/tasks/b', () => {
       throw new HubError('not_found', 404);
     });
-    await expect(readWithZone(t.context, (tz) => `/v1/tasks/b${tz === null ? '' : '?tz=' + tz}`)).rejects.toThrow(
-      'not_found',
-    );
+    await expect(readWithZone(t.store.getState(), read('/v1/tasks/b'))).rejects.toThrow('not_found');
     // with the switch off a refusal of the zone is no reason to read again: nothing named a zone
     setConfig(t.store, withFeatures({ work_management: false }));
     t.client.on('GET /v1/tasks/c', () => {
       throw refused;
     });
-    await expect(readWithZone(t.context, () => '/v1/tasks/c')).rejects.toBe(refused);
+    await expect(readWithZone(t.store.getState(), read('/v1/tasks/c'))).rejects.toBe(refused);
     expect(t.client.calls.filter((call) => call.target === '/v1/tasks/c')).toHaveLength(1);
   });
 });

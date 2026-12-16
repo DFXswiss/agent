@@ -541,8 +541,8 @@ export async function loadTask(context: TasksContext, task: string): Promise<Tas
   const generation = context.store.generation;
   // the reader's zone of `reader.overdue` while the hub has work management on (`core/work/zone.ts`)
   const path = `/v1/tasks/${encodeURIComponent(task)}`;
-  const body = await readWithZone(context, (tz) =>
-    tz === null ? path : `${path}?${new URLSearchParams({ tz }).toString()}`,
+  const body = await readWithZone(context.store.getState(), (tz) =>
+    context.client.request('GET', tz === null ? path : `${path}?${new URLSearchParams({ tz }).toString()}`),
   );
   if (!isRecord(body) || !isTaskRow(body.task) || !Array.isArray(body.sessions)) throw new HubError('unavailable', 200);
   // an answer after a sign-out writes nothing into the next user's store (KOR-11: reloads run after every reconnect)

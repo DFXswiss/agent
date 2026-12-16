@@ -12,7 +12,6 @@
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { StoreState } from '../store/store';
-import type { TasksContext } from '../tasks/pull';
 import { workManagementOn } from './features';
 
 /** The form of a zone the hub takes (`ZONE_RE` of `agent_hub.tasks.days`, `common.json#/$defs/reader_tz`). */
@@ -46,19 +45,16 @@ export function zoneRefused(error: unknown): boolean {
 }
 
 /**
- * A read that brings readers: `target(tz)` with the reader's zone while the hub has work management on (`readerZone`),
- * else `target(null)` as before; a zone the hub does not list (`zoneRefused`) is read again without it, for the UTC
- * day.
+ * A read that brings readers: `read(tz)` with the reader's zone while the hub has work management on (`readerZone`),
+ * else `read(null)` as before; a zone the hub does not list (`zoneRefused`) is read again without it, for the UTC day.
+ * The caller makes the request itself, so the module that reads the hub stays the one that names it.
  */
-export async function readWithZone(
-  context: Pick<TasksContext, 'store' | 'client'>,
-  target: (tz: string | null) => string,
-): Promise<unknown> {
-  const zone = readerZone(context.store.getState());
+export async function readWithZone(state: StoreState, read: (tz: string | null) => Promise<unknown>): Promise<unknown> {
+  const zone = readerZone(state);
   try {
-    return await context.client.request('GET', target(zone));
+    return await read(zone);
   } catch (error) {
     if (zone === null || !zoneRefused(error)) throw error;
-    return context.client.request('GET', target(null));
+    return read(null);
   }
 }

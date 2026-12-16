@@ -88,7 +88,9 @@ export async function loadTasks(
   if (!refresh) listLoading(store, wg, filter);
   try {
     const before = more ? list.nextBefore : null;
-    const body = await readWithZone(context, (tz) => listTarget(wg, filter, before, tz));
+    const body = await readWithZone(store.getState(), (tz) =>
+      context.client.request('GET', listTarget(wg, filter, before, tz)),
+    );
     const valid =
       isRecord(body) &&
       Array.isArray(body.tasks) &&
