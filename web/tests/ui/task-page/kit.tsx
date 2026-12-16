@@ -45,6 +45,19 @@ export function withoutOrgKey(t: WorkWorld): void {
   });
 }
 
+/**
+ * What a live region says, event by event: the text of every node added to it, as a screen reader hears a change of
+ * the region (an identical text set again without a change of the region is not heard and not recorded).
+ */
+export function heard(region: HTMLElement): { readonly texts: string[]; readonly stop: () => void } {
+  const texts: string[] = [];
+  const observer = new MutationObserver((records) => {
+    for (const record of records) for (const node of record.addedNodes) texts.push(node.textContent ?? '');
+  });
+  observer.observe(region, { childList: true, subtree: true });
+  return { texts, stop: () => observer.disconnect() };
+}
+
 /** A promise the test resolves or rejects: a held answer of the hub. */
 export function held<T>() {
   let resolve!: (value: T) => void;

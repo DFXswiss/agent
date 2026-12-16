@@ -50,20 +50,31 @@ const NO_DEFAULTS: ReadonlySet<string> = new Set();
  * The name of a move's target: the transition's name, else the status it leads to as the lozenge will show it - a
  * default status (`defaults`) by its category, as every place shows a task in it (module comment).
  */
-function useTargetName(row: WorkRow, names: WorkNames | null, defaults: ReadonlySet<string>): (move: Move) => string {
+function useTargetName(
+  row: WorkRow,
+  names: WorkNames | null,
+  defaults: ReadonlySet<string>,
+): { readonly target: (move: Move) => string; readonly status: (move: Move) => string } {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const moveNames = useStore(names === null ? noNames : selectMoveNames(row.org_id), app.store);
-  return useCallback(
+  // the status a move leads to, as the lozenge shows a task in it: what a pending move and its acceptance announce
+  const status = useCallback(
     (move: Move) => {
-      const named = move.transition === null ? undefined : moveNames?.transitions.get(move.transition);
-      if (named !== undefined) return named;
       const to = move.to !== null && defaults.has(move.to) ? null : move.to;
       const label = statusLabel({ ...row, status: move.category, status_id: to }, names);
       return label.name ?? t(`tickets.status.${label.category}`);
     },
-    [moveNames, names, row, t, defaults],
+    [names, row, t, defaults],
   );
+  const target = useCallback(
+    (move: Move) => {
+      const named = move.transition === null ? undefined : moveNames?.transitions.get(move.transition);
+      return named ?? status(move);
+    },
+    [moveNames, status],
+  );
+  return useMemo(() => ({ target, status }), [target, status]);
 }
 
 /** The version of a task the moves depend on: they are read again when it changes. */
@@ -93,6 +104,9 @@ function ResolutionStep({
   const names = useStore(selectMoveNames(row.org_id), app.store);
   const sealed = useStore(orgSealed(row.org_id), app.store);
   const first = useRef<HTMLInputElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const group = useRef<HTMLFieldSetElement>(null);
+  const retry = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     let live = true;
     if (sealed) void loadResolutionNames(app.tasks, row.org_id).catch(() => 0);
@@ -104,12 +118,19 @@ function ResolutionStep({
       live = false;
     };
   }, [app, row.org_id, sealed, round]);
-  const ready = read.status === 'ready';
+  // the step takes the focus when it opens (its group, named by its legend), so Escape cancels at once and the focus
+  // never falls to the body while the resolutions are read
+  useEffect(() => group.current?.focus(), []);
+  // once read: the first resolution, or "Read the resolutions again" after a failure - only while the focus is still in
+  // the step (or lost to the body), never taken from where the person moved it
+  const status = read.status;
   useEffect(() => {
-    if (ready) first.current?.focus();
-  }, [ready]);
+    const target = status === 'ready' ? first.current : status === 'error' ? retry.current : null;
+    focusBack(target, form.current);
+  }, [status]);
   return (
     <form
+      ref={form}
       className="flex w-full flex-col gap-2 rounded border border-theme-border bg-theme-surface p-2"
       onSubmit={(event) => {
         event.preventDefault();
@@ -122,7 +143,13 @@ function ResolutionStep({
       }}
       data-testid="task.status.resolution"
     >
-      <fieldset className="flex min-w-0 flex-col gap-1">
+      <fieldset
+        ref={group}
+        tabIndex={-1}
+        className="flex min-w-0 flex-col gap-1 focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus"
+        aria-busy={read.status === 'loading'}
+        data-testid="task.status.resolution.group"
+      >
         <legend className="text-sm font-medium text-theme-text">{t('work.page.resolution.legend', { target })}</legend>
         {read.status === 'loading' && (
           <p className="text-sm text-theme-text-muted" data-testid="task.status.resolution.loading">
@@ -133,12 +160,18 @@ function ResolutionStep({
           <p className="flex flex-wrap items-center gap-2 text-sm text-theme-danger-text" data-code={read.code}>
             {t('work.page.resolution.failed', { reason: error(read.code).title })}
             <button
+              ref={retry}
               type="button"
               className="min-h-11 rounded border border-theme-border px-3"
-              onClick={() => setRound((value) => value + 1)}
+              onClick={() => {
+                // the button goes while the resolutions are read again: the focus waits on the step's group
+                group.current?.focus();
+                setRead({ status: 'loading' });
+                setRound((value) => value + 1);
+              }}
               data-testid="task.status.resolution.retry"
             >
-              {t('work.page.status.retry')}
+              {t('work.page.resolution.retry')}
             </button>
           </p>
         )}
@@ -207,7 +240,7 @@ export function StatusButton({
   const [defaults, setDefaults] = useState<{ readonly workflow: string; readonly ids: ReadonlySet<string> } | null>(
     null,
   );
-  const targetName = useTargetName(row, names, defaults?.ids ?? NO_DEFAULTS);
+  const { target: targetName, status: statusName } = useTargetName(row, names, defaults?.ids ?? NO_DEFAULTS);
   const menuId = useId();
   const root = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
@@ -225,12 +258,22 @@ export function StatusButton({
   // earlier version of the task is dropped (`live`)
   const [wanted, setWanted] = useState(false);
   const want = () => setWanted(true);
+  // whether the open menu shows moves, and an answer that arrived meanwhile (shown once the menu closes)
+  const showing = useRef(false);
+  const later = useRef<Read | null>(null);
   useEffect(() => {
     if (!writer || !wanted) return;
     let live = true;
+    // while the menu shows moves, a new answer waits until it closes: its items never shift under the pointer (a move
+    // chosen from it the hub judges again, and refuses in words where it no longer holds)
+    const answer = (next: Read) => {
+      if (!live) return;
+      if (showing.current) later.current = next;
+      else setRead(next);
+    };
     loadMoves(app.tasks, row.task_id).then(
-      (moves) => live && setRead({ status: 'ready', moves }),
-      (failure: unknown) => live && setRead({ status: 'error', code: sendErrorCode(failure) }),
+      (moves) => answer({ status: 'ready', moves }),
+      (failure: unknown) => answer({ status: 'error', code: sendErrorCode(failure) }),
     );
     return () => {
       live = false;
@@ -253,21 +296,32 @@ export function StatusButton({
   useEffect(() => {
     if (open) menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
   }, [open, read]);
+  useEffect(() => {
+    showing.current = open && read.status === 'ready';
+  }, [open, read]);
   const moves = useMemo(() => (read.status === 'ready' ? read.moves.moves : []), [read]);
   const close = (focus: boolean) => {
     setOpen(false);
+    showing.current = false;
+    // the answer that came while the menu was open
+    if (later.current !== null) {
+      setRead(later.current);
+      later.current = null;
+    }
     if (focus) button.current?.focus();
   };
   const go = async (move: Move, resolution: string | null) => {
     const target = targetName(move);
+    // announced: the status the task comes into, as its lozenge shows it - never the transition's name
+    const status = statusName(move);
     setAsking(null);
     setRefused(null);
     setPending(target);
-    say(t('work.dnd.pending', { task, target }));
+    say(t('work.page.status.pending', { task, status }));
     button.current?.focus();
     try {
       await moveTask(app.tasks, row, move, resolution);
-      say(t('work.dnd.accepted', { task, target }));
+      say(t('work.page.status.accepted', { task, status }));
     } catch (failure) {
       const found = pageRefusal(failure);
       setRefused({ refused: found, target });
@@ -281,6 +335,7 @@ export function StatusButton({
   };
   const choose = (move: Move) => {
     if (otherBlocks(move).length > 0) return;
+    // a move that needs a resolution: the step that opens takes the focus itself (`ResolutionStep`)
     close(!needsResolution(move));
     if (needsResolution(move)) setAsking(move);
     else void go(move, null);
@@ -317,7 +372,8 @@ export function StatusButton({
             onClick={() => {
               want();
               if (pending !== null) return;
-              setOpen((was) => !was);
+              if (open) close(false);
+              else setOpen(true);
               setAsking(null);
               if (read.status === 'error') setRound((value) => value + 1);
             }}

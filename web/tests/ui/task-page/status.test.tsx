@@ -9,7 +9,7 @@ import type { TaskRow } from '../../../src/core/store/slices/tasks';
 import { StatusButton } from '../../../src/ui/screens/task/work/StatusButton';
 import { putSealed, sealed, STATUS, WORKFLOW } from '../../core/work/fixtures';
 import { mountWork, workWorld } from '../work/world';
-import { held, named, stored, TASK, withoutOrgKey } from './kit';
+import { heard, held, named, stored, TASK, withoutOrgKey } from './kit';
 
 afterEach(cleanup);
 
@@ -196,7 +196,8 @@ describe('the status button of a writer', () => {
     expect(button()).toHaveFocus();
     expect(screen.getByTestId('task.status.pending')).toHaveTextContent('Waiting for confirmation');
     expect(button()).toHaveAttribute('aria-disabled', 'true');
-    expect(live()).toHaveTextContent('#9 Fix the login moved to Send to review, waiting for confirmation.');
+    // the status the task comes into, as the lozenge will show it - not the transition's name "Send to review"
+    expect(live()).toHaveTextContent('#9 Fix the login moves to In review, waiting for confirmation.');
     // nothing the hub has not answered: the lozenge keeps the status the hub holds
     expect(screen.getByTestId('task.status.lozenge')).toHaveTextContent('To do');
     // while it waits, the button opens nothing
@@ -205,10 +206,45 @@ describe('the status button of a writer', () => {
     expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)[0]!.body).toEqual({ status_id: STATUS });
     await act(async () => answer.resolve({ task: { ...row, status: 'inProgress', status_id: STATUS } }));
     await waitFor(() => expect(screen.queryByTestId('task.status.pending')).toBeNull());
-    expect(live()).toHaveTextContent('#9 Fix the login is now in Send to review.');
+    expect(live()).toHaveTextContent('#9 Fix the login is now in In review.');
     expect(button()).toHaveFocus();
     expect(t.store.getState().tasks.tasks[TASK]).toMatchObject({ status_id: STATUS });
     await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/transitions`)).toHaveLength(2));
+  });
+
+  it('says each event again, also the same refusal of the same move twice in a row', async () => {
+    const { t, row } = await world();
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => {
+      throw new HubError('conflict', 409, { reason: 'transition' });
+    });
+    mountWork(t, <StatusButton row={row} writer />);
+    const said = heard(live());
+    for (let round = 0; round < 2; round += 1) {
+      await openMenu();
+      fireEvent.click(items()[0]!);
+      await waitFor(() => expect(screen.queryByTestId('task.status.pending')).toBeNull());
+    }
+    await waitFor(() => expect(said.texts).toHaveLength(4));
+    said.stop();
+    expect(said.texts[0]).toBe(said.texts[2]);
+    expect(said.texts[1]).toBe(said.texts[3]);
+    expect(said.texts[0]).toContain('waiting for confirmation');
+  });
+
+  it('keeps the items of an open menu while the task changes, and shows the new moves once it closes', async () => {
+    const { t, row } = await world();
+    const view = mountWork(t, <StatusButton row={row} writer />);
+    await openMenu();
+    expect(items()).toHaveLength(4);
+    // someone else moved the task: its moves are read again, the open menu keeps its items
+    t.client.on(`GET /v1/tasks/${TASK}/transitions`, () => moves({ transitions: [] }));
+    view.update(<StatusButton row={{ ...row, status: 'inProgress' } as TaskRow} writer />);
+    await waitFor(() => expect(t.client.of(`GET /v1/tasks/${TASK}/transitions`)).toHaveLength(2));
+    await act(async () => undefined);
+    expect(items()).toHaveLength(4);
+    fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+    fireEvent.click(button());
+    expect(await within(screen.getByRole('menu')).findByText('The workflow offers no move from here.')).toBeVisible();
   });
 
   it('writes the default status of a category by the category alone', async () => {
@@ -352,17 +388,48 @@ describe('a move that needs a resolution', () => {
     expect(screen.getByTestId('task.status.resolution')).toBeInTheDocument();
   });
 
-  it('says when the resolutions cannot be read and reads them again', async () => {
+  it('says when the resolutions cannot be read and reads them again, the focus on the retry and never on the body', async () => {
     let fail = true;
     const { t } = await asked(() => {
       if (fail) throw new HubError('unavailable', 503);
       return { resolutions: [{ resolution_id: 'r1' }] };
     });
     expect(await screen.findByText(/The resolutions could not be read/)).toBeInTheDocument();
+    const retry = screen.getByTestId('task.status.resolution.retry');
+    // it names what it reads
+    expect(retry).toHaveTextContent('Read the resolutions again');
+    await waitFor(() => expect(retry).toHaveFocus());
     fail = false;
-    fireEvent.click(screen.getByTestId('task.status.resolution.retry'));
-    expect(await screen.findAllByTestId('task.status.resolution.option')).toHaveLength(1);
+    fireEvent.click(retry);
+    // while they are read again the focus waits on the step
+    expect(document.activeElement).not.toBe(document.body);
+    const options = await screen.findAllByTestId('task.status.resolution.option');
+    expect(options).toHaveLength(1);
+    expect(options[0]).toHaveFocus();
     expect(t.client.of(`GET /v1/orgs/${t.org}/resolutions`)).toHaveLength(2);
+  });
+
+  it('gives the step the focus while the resolutions are read, and Escape cancels from there', async () => {
+    const answer = held<unknown>();
+    await asked(() => answer.promise);
+    const group = screen.getByTestId('task.status.resolution.group');
+    expect(screen.getByTestId('task.status.resolution.loading')).toBeInTheDocument();
+    // the group named by its legend has the focus, never the body
+    expect(group).toHaveFocus();
+    expect(group).toHaveAccessibleName('Resolution for Completed');
+    fireEvent.keyDown(group, { key: 'Escape' });
+    expect(screen.queryByTestId('task.status.resolution')).toBeNull();
+    expect(button()).toHaveFocus();
+  });
+
+  it('gives the focus to the first resolution only while the focus is still in the step', async () => {
+    const answer = held<unknown>();
+    await asked(() => answer.promise);
+    // the person moved out of the step meanwhile: the answer leaves the focus where it is
+    button().focus();
+    await act(async () => answer.resolve({ resolutions: [{ resolution_id: 'r1' }] }));
+    await screen.findAllByTestId('task.status.resolution.option');
+    expect(button()).toHaveFocus();
   });
 
   it('asks for the resolutions also when their names cannot be pulled', async () => {
