@@ -241,7 +241,7 @@ body-sha256 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
   Each credential gets a user handle of its own (not the account's); the hub's `user.name`/`displayName` names the purpose ("agent.dfx.swiss deploy approval"), and the browser may add the person's name and a name of the person's choice before it calls the authenticator.
   Before the ceremony opens, the person gives a fresh assertion of a sign-in passkey, as for a further sign-in passkey (04-crypto.md section 5.6), so a stolen session alone adds no approval passkey.
 - The hub verifies the attestation as for sign-in passkeys and refuses another algorithm (`credential_invalid`), a missing user-verification flag (`user_verification_missing`) and any extension output (`credential_invalid`).
-  It stores the credential with the purpose `approval`: the sign-in refuses it (`credential_invalid`), and only the approval page offers it.
+  It stores the credential as an approval passkey in a table of its own (below; the audit detail names the purpose `approval`): the sign-in refuses it (`credential_invalid`), and only the approval page offers it.
 - **A person may register several approval passkeys** (Q6), for example one synced passkey and one hardware key, at most 20 active ones.
   The hub stores no name for a key (it knows no names); the authenticator keeps the name the browser gave it, and the section lists the keys by fingerprint and date.
 - The hub keeps them in a table of their own, `approval_passkey`, never among the sign-in passkeys, so the sign-in and a fresh proof never know them (03-api.md section 4.1b).

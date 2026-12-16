@@ -3,7 +3,8 @@
 An approval passkey is a dedicated ES256 credential on the platform's RP ID whose WebAuthn assertion a deploy device
 verifies as an OpenSSH `webauthn-sk-ecdsa-sha2-nistp256@openssh.com` signature. It is kept apart from the sign-in
 passkeys: its own table `hub.approval_passkey`, never in `hub.passkey`, so the sign-in (`login/finish`), the proof of a
-fresh assertion and the identity bundle never know it (`credential_invalid` there). A person may hold several.
+fresh assertion and the identity bundle never know it (`credential_invalid` for the first two, `403 forbidden` for a
+bundle slot `passkey:<credential>`). A person may hold several.
 
 - `GET /v1/me/approval-passkeys`: the caller's active approval passkeys (at most `PER_USER`), oldest first, with their
   65-byte public point and the RP ID, from which the browser builds the allowed-signers line and the fingerprint

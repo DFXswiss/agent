@@ -441,7 +441,7 @@ New audit actions: `auth.method_add`,
 ### 4.1b Approval passkeys **(new, ADR-849 section 5)**
 
 An approval passkey is a dedicated ES256 credential whose WebAuthn assertion a deploy device verifies itself as an OpenSSH `webauthn-sk-ecdsa-sha2-nistp256@openssh.com` signature (ADR-849 section 1).
-It lives in `approval_passkey`, apart from the sign-in passkeys, so the sign-in, a fresh proof and the identity bundle never know it (`credential_invalid` there).
+It lives in `approval_passkey`, apart from the sign-in passkeys, so the sign-in, a fresh proof and the identity bundle never know it (the sign-in and a fresh proof answer `credential_invalid`, a bundle slot `passkey:<credential>` of it `403 forbidden`).
 A user holds at most 20 active ones; the hub stores no name for a key, the authenticator keeps the name the browser gives it.
 
 - Endpoint: `GET /v1/me/approval-passkeys`
