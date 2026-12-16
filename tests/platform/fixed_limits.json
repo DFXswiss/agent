@@ -2271,6 +2271,9 @@
   }
  },
  "slices": {
+  "src/agent_runner/ci/central_build.py": {
+   "hashlib.sha256(str(order['build_id']).encode()).hexdigest()[:24]": "integer"
+  },
   "src/agent_guest/apisock.py": {
    "list(detail)[:32]": "answer"
   },
