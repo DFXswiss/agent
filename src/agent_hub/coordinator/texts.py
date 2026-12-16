@@ -167,20 +167,21 @@ def _ask(order: Order, repo: str, number: int) -> list[str]:
 
 
 def closing_comment(order: Order, repo: str, number: int) -> str:
-    """The closing comment of the job `closing` (module docstring): one visible sentence, the facts in `<details>`."""
+    """The closing comment of the job `closing` (module docstring): one visible sentence, the facts in `<details>`. It
+    links the two A38 records by their comment IDs and restates no review result: the platform refuses a comment that
+    reports review results outside a marked A38 record (`github.comment`, `comment_rules=review_unmarked`)."""
     review1, review2 = order.comments
     return "\n".join(
         (
-            f"Finished at head {_short(order.head)}: Review 1 and Review 2 report no defect and every check of the head"
-            " passed.",
+            f"Finished at head {_short(order.head)}: both A38 records of this head are posted above and every check of"
+            " the head passed.",
             "",
             "<details>",
             "<summary>Facts</summary>",
             "",
             f"- Pull request: {repo}#{number}",
             f"- Head: {order.head}",
-            f"- Review 1: comment {review1}",
-            f"- Review 2: comment {review2}",
+            f"- A38 records: comments {review1} and {review2}",
             "- Checks: success",
             "- Written by the coordinator of agent.dfx.swiss from the hub's records.",
             "",

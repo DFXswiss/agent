@@ -248,9 +248,13 @@ def test_every_job_has_the_hub_s_text() -> None:
     comment = texts.closing_comment(_order("closing", comments=(101, 102)), REPO, 7)
     assert comment in closing
     assert comment.splitlines()[0] == (
-        f"Finished at head {HEAD[:12]}: Review 1 and Review 2 report no defect and every check of the head passed."
+        f"Finished at head {HEAD[:12]}: both A38 records of this head are posted above and every check of the head"
+        " passed."
     )
-    assert "- Review 2: comment 102" in comment
+    assert "- A38 records: comments 101 and 102" in comment
+    # the platform refuses a comment that restates review results outside a marked A38 record (review_unmarked)
+    assert "Review 1" not in comment
+    assert "Review 2" not in comment
     # Ready as today: nothing is requested where the repository's guard owns Ready (lifecycle.auto_ready)
     assert texts.READY in closing
     assert "request nothing - the guard or a person marks it ready" in closing
