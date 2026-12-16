@@ -18,6 +18,7 @@ the base (`AFTER_ONLY`); the base's figure of `access.program_step` and of the d
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -27,6 +28,7 @@ import pytest
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.models import access, limits
+from agent_hub.scheduler import settings
 from agent_hub.subscriptions import store
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide
@@ -41,6 +43,16 @@ FROM hub.credential c WHERE c.kind IN ('claude_subscription', 'openai_subscripti
 ON CONFLICT (credential_id) DO NOTHING
 """
 """A reading of every stored subscription login of another owner (`_estate` stored 100 000 records of other owners)."""
+
+
+@pytest.fixture(autouse=True)
+def bound(keys: Keys) -> Iterator[None]:
+    """The test hub's configuration bound, as in `test_program_limits_timing.py`: the decision reads its feature
+    switches (`multi_agent` on in the test hub) and its keys from there; unbound every feature reads off and a task
+    pinned to the second program gets no access (`feature_off`)."""
+    settings.bind(keys.hub.config)
+    yield
+    settings.unbind()
 
 
 def _body(keys: Keys, seconds: float, used: float) -> dict[str, Any]:
@@ -87,7 +99,9 @@ def test_the_second_programs_quota_statements_answer_within_100_ms_at_production
             lambda: store.family_reading(connection, writer, FAMILY)
         )
         figures["access.program_step (with the reading)"] = _slowest(lambda: access.program_step(connection, facts))
-    figures["access.decide (pinned session, with the reading)"] = _slowest(lambda: _decide(keys, codex, now, again=True))
+    figures["access.decide (pinned session, with the reading)"] = _slowest(
+        lambda: _decide(keys, codex, now, again=True)
+    )
 
     def used_up() -> None:
         # each push a newer reading at 100 % with a reset in the future: `limits.read` with `full=True`, the decision

@@ -118,7 +118,7 @@ def os_version(text: str) -> str:
     parts = text.strip().split(".")
     while parts and parts[-1] == "":
         parts.pop()  # `split_terminator`: no empty part after a final dot
-    numbers = parts[:1] + (parts[1:] + ["0", "0"])[:2]
+    numbers = [*parts[:1], *[*parts[1:], "0", "0"][:2]]
     if not parts or len(parts) > 3 or not all(part.isascii() and part.isdigit() for part in numbers):
         return text
     return ".".join(str(int(part)) for part in numbers)
