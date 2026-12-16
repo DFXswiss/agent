@@ -4895,6 +4895,8 @@ covers that.
   - Items: none - crypto: the sealed formats of an operation handed to a central executor and the runner's signature over the boot key (ADR-538 step P4; 04-crypto.md sections 4.15f and 4.15g); seal, open, sign and verify only, nothing is chosen
 - Module: `src/agent_runner/central/minted.py`
   - Items: none - the central executor's code and the hand-over to it (ADR-538 step P4): a runner device seals and sends the hash of a GitHub token it minted and carries out the hub's answer; the executor keeps what verifies and confirms it; nothing is chosen
+- Module: `src/agent_runner/central/operations.py`
+  - Items: none - the central executor's part of the operation protocol (ADR-538 section 4b, step P4 part 3): it answers what the hub lists or names for it and seals to the keys of its verified platform log; its copies stay in memory the protocol's 30 minutes while the process lives (lost on restart until the persistent table); nothing is chosen
 - Module: `src/agent_runner/central/reconcile.py`
   - Items: none - registers the reconcile step that calls `central/minted.py` with the desired state; nothing is chosen
 - Module: `src/agent_runner/central/renewals.py`
