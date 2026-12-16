@@ -1149,12 +1149,20 @@ The real host is the only limit; there is no count of VM slots (ADR-364, `agent_
 memory plus its host share of 208 MiB; the host's real use is read with `vm_stat` as macOS counts it (anonymous less
 purgeable + wired + compressor pages; the file cache is free memory the OS gives back, ADR-953):
 
-    real room    = physical RAM − real use − base need − VMs admitted but not yet measured   (hard floor)
+    real room    = physical RAM − real use − base need − clones in flight − VMs still settling   (hard floor)
     promise room = MEMORY_OVERCOMMIT (2) × budget_mib − memory promised to every VM not stopped
+    room         = real room, up to the count ceiling max_vms     (with a reading, ADR-364 addendum of 2026-12-15)
     room         = min(real room, promise room)          (without a reading the promise is the real use)
 
+A VM settles while it boots, for the `START_S` (30 s) a booting VM holds its core in (§3.8) - a clone or restart, a warm pool VM added or handed to a session,
+a work, browser, test or CI VM started, resumed or handed over from its warm pool (`Admission.settling_mib`) - and a
+work VM pool entry while it boots: its guest has not touched its memory yet, so it counts with its whole memory and
+host share beside the reading, as long as the VM still holds its memory (deleted or stopped, it counts no more).
+With a reading, no more VMs run than `max_vms` (MEMORY_OVERCOMMIT × RAM in VMs of 2 GiB with their host share, the
+count the daemon's open files are sized for, `files.need`).
 A new VM fits when its memory plus host share fits into the room; what idle work VMs yield (§3.7) counts for a
-workgroup VM, not for the warm pool's refill.
+workgroup VM, not for the warm pool's refill - with a reading by their configured size, at most the real use, and once
+they gave way the workgroup VM's start reads the room again and is refused with `memory` when it is still short.
 Stopped VMs hold nothing (RAM is returned on stop; Spike A
 high-water-mark finding).
 Reported in every heartbeat (`capacity`, `02-data-model.md` §2.1) with true values:
@@ -1649,8 +1657,9 @@ use it up to 100 %.
   any more (Release 44, 2026-12-02: macOS counts briefly waiting threads of the virtualisation in it - load 38.1 on 36
   cores with 18 % idle - and it lags a minute, so the admission stayed shut for 13 minutes, then let four starts
   through in three seconds); the VM's RAM plus its host share fits into the room
-  of §3.4 - the memory the host really has free beyond its base need, and the bounded promise of the VMs of every kind
-  (ADR-364); the disk it needs is free; at most **2 macOS VMs per Mac** (`MACOS_VMS_MAX`, Apple's
+  of §3.4 - the memory the host really has free beyond its base need less the VMs still settling, up to the count
+  ceiling; without a reading also the bounded promise of the VMs of every kind (ADR-364 and its addendum of
+  2026-12-15); the disk it needs is free; at most **2 macOS VMs per Mac** (`MACOS_VMS_MAX`, Apple's
   licence, 16 §8.4) - the only fixed number; then the turn (above).
 - **Running work is never ended** to make room.
   What gives way: warm pool entries (they stay while the volume of the
@@ -4862,7 +4871,8 @@ Pipeline for every `request_operation`:
    the migration check of a base that
    declares series reads the pull request's files with its `pull_requests` read (`merge.MIGRATION_READS`, ADR-855); `github.create_pull_request` and
    `github.update_pull_request` `pull_requests` write, with a `body` also `contents` read (`app.reads_of`), with
-   `draft` also `contents` write (`app.writes_of`, `app.DRAFT`: GitHub refuses the draft mutations without it);
+   `draft` also `contents` write (`app.writes_of`, `app.DRAFT`: GitHub refuses the draft mutations without it; the
+   Ready rule of ADR-1298 reads the pull request, its comments and the trusted file with these and the read token);
    `github.comment` `issues` write and `pull_requests` write (`app.EITHER`: GitHub decides a comment on an issue
    number by `issues` on an issue and by `pull_requests` on a pull request, and refuses `issues` alone there), an A38
    review comment, always on a pull request, `pull_requests` write and `contents` read (`app.ON_PULL`);
@@ -5022,8 +5032,26 @@ Pipeline for every `request_operation`:
 - Type: `github.update_issue`
   - Steps: `PATCH /repos/{r}/issues/{n}` with the given fields only (`state_reason` with `state`; `labels` replaces all)
 - Type: `github.update_pull_request` (HOT-30)
-  - Steps: `GET /repos/{r}/pulls/{n}` → `title`/`body`: `PATCH /repos/{r}/pulls/{n}` with exactly those fields → `labels`: `PATCH /repos/{r}/issues/{n} {labels}` (replaces all) → `draft` other than the current state: GraphQL `convertPullRequestToDraft` / `markPullRequestReadyForReview` with the node id (the one GraphQL call of the runner: REST cannot change the draft state;
-    `POST <api>/graphql`, for an API URL `<host>/api/v3` `<host>/api/graphql`) → `GET /repos/{r}/pulls/{n}` for the result; never a merge, review or close
+  - Steps: `GET /repos/{r}/pulls/{n}` → `title`/`body`: `PATCH /repos/{r}/pulls/{n}` with exactly those fields → `labels`: `PATCH /repos/{r}/issues/{n} {labels}` (replaces all)
+    → `draft` other than the current state: GraphQL `convertPullRequestToDraft` / `markPullRequestReadyForReview` with the node id (the one GraphQL mutation of the runner, ADR-1298's allowlist: REST cannot change the draft state;
+    `POST <api>/graphql`, for an API URL `<host>/api/v3` `<host>/api/graphql`) → `GET /repos/{r}/pulls/{n}` for the result; never a merge, review or close;
+    `markPullRequestReadyForReview` only after the Ready rule passed once more right before it (`ready_rule.check`, ADR-1298: the trusted `.github/pr-guard.json`, then the A38 review comments of the head with `review_rule`; else `rights_denied` with `ready_rule=<code>` and the log line `runner.github ready_refused`) and under its permit (`ready_rule.permit`)
+- Type: Ready chokepoint of the GitHub client (ADR-1298, `ready_shapes`, `client.ReadyRefused`)
+  - Steps: before every write request, after the name rule: a GraphQL `query` that names `markPullRequestReadyForReview` (any case, any whitespace inside, aliased or beside other mutations), any write to the list of pull requests without `draft: true` and any other write to a path of pull requests with `draft` other than `true`
+    (a path of pull requests: one whose normalised reading of its percent escapes is as a whole `/repos/{o}/{r}/pulls[/{n}]` or `/repositories/{id}/pulls[/{n}]`, any case, with `/api/v3` or no prefix, `ready_shapes.pull_routes`; a path still escaped counts as a create)
+    are refused before they are sent, unless the permit of the Ready rule names exactly that pull request (its node id, `owner/name#n` of `/repos/{o}/{r}/pulls/{n}`),
+    and a REST create only under the CI controller's sealed release permit of exactly its repository, head and base, which `ready_shapes.release_permit` gives only for a release rule of the repository from its own branch (`ready_shapes.release_create`, 16-ci-runners.md section 18.2);
+    the query string of every write (of its path or URL and its `params`, every decoded reading, keys and values; `ready_shapes.query_refusal`, shared with `web.request`) refuses when it names either mutation, or `draft` other than `true` on a path of pull requests;
+    every GraphQL write whose query text contains `createPullRequest` or `revertPullRequest` anywhere (any case, also in a comment or a string) is refused and never permitted, draft or not: the platform opens pull requests over REST only;
+    a GraphQL mutation goes out only when every top-level field of every mutation of its document is on the allowlist of the mutations the runner sends (`ready_shapes.ALLOWED_MUTATIONS`: `convertPullRequestToDraft`, `markPullRequestReadyForReview` under the permit;
+    `ready_shapes.mutation_refusal`, read by `graphql_fields.mutation_fields`), judged only for a write to a GraphQL endpoint (`ready_shapes.graphql_path`: a last path segment `graphql` in any decoded reading, `/graphql` or `/api/graphql`, or a path still escaped)
+    and there for a query of `graphql_read` whose text contains the word `mutation`; a REST body that merely contains the word goes out; a document it cannot classify is refused;
+    an operation's refusal is `rights_denied` with `ready_rule=ready_not_permitted`;
+    `web.request` refuses the same shapes in its formal check on any host (`vaultuse.web.ready_refusal`),
+    and on a GitHub GraphQL endpoint (`ready_shapes.github_graphql`: `api.github.com` with `/graphql`, any host with `/api/graphql`, or a path still escaped) any mutation off the allowlist without the Ready mutation (`ready_shapes.web_mutation`), fail closed:
+    a body whose decoded texts or strict JSON do not read to the end (escapes left, a key twice, too deep, no JSON) is refused, and every query text of the parsed body is classified, whatever its raw text names;
+    on any GraphQL path of any host (`ready_shapes.graphql_path`) such a body is refused too, on any path a body nested too deep, and the three names are judged on the decoded strings and keys of a parsed body as well (`ready_shapes.web_body`);
+    on every other host and path (another service's GraphQL API, every REST write) only `createPullRequest`, `revertPullRequest` and `markPullRequestReadyForReview` in any text are refused
 - Type: `github.list_pull_requests`
   - Steps: `GET /repos/{r}/pulls?state&base&sort&direction&per_page&page` (one page; `next_page` from the `Link` header)
 - Type: `github.request_connection`
@@ -5766,6 +5794,16 @@ The device decides nothing (rule E-76); the hub decides every use.
   All of this only while the device state carries `capacity_move` (`remote.moving`): to another hub the runner
   sends no item `child_prompt` and no `jobs` (an instruction or stop of a remote child then fails `upstream_error`),
   starts no child listed with `parent_elsewhere` and keeps no `operation.params` of other devices.
+- **A child refused for capacity** (the owner's order of 2026-12-15, `subagents/retries.py`, contracts/changes/SUBAGENT-RETRY.md): the runner announces `subagent.retry`.
+  A child a device fails `capacity_exhausted` before it ever started gets a next attempt from the hub on another device (`agent_hub.sessions.child_retry`), never on its parent's device, with the request as its first instruction.
+  The parent's device records the attempt `remote_children` lists with `retry_of` and `operation_id` as a remote child, and `get_subagent_result`, `subagent.instruct` and `subagent.stop` with the first child's ID act on the newest attempt.
+  The hub decides in the refusal's transaction whether an attempt follows - only while another active device of the workgroup announced `subagent.retry` - and lists its decision in `refused_children` (the refused child with `attempt_id`, or without one); the device keeps no clock of its own.
+  The hub lists the decision as long as the parent has not ended, also to a device that reads its state only much later; the device keeps it with the session once first seen (`runner.session.retry_decided`), so it still counts after a restart and after the parent's end.
+  A refused local child the hub has not listed yet is answered `requested` and its end is not pinged; listed with an attempt its own end is never pinged, listed without one its end counts as before and the answer says that no other device can take it.
+  The answer of a failed child and of a child that waits for capacity carries `reason` (`{code, detail?}`, e.g. `capacity_exhausted`, `disk`) and `cause` for a guest with the change `SUBAGENT-RETRY`; an older guest gets its answer as before.
+  The `cause` of a child whose attempt is listed says that the platform tries it again on another device; that of a child the hub has not decided about yet says only that the hub has not decided yet whether another device takes it.
+  The failure reason and the refused resource are kept with the session (`runner.session.failure_reason`, `failure_detail`).
+  As the attempt's device the runner takes an instruction that names the first child (`sessions[].retry_of`).
 
 ### 13.1 Rights profiles (KOR-51, ADR-094 §3)
 

@@ -619,6 +619,10 @@ class Deps:
     log: Callable[[str], None]
     emit: Callable[[Any, str, Mapping[str, Any]], Awaitable[None]] = field(default_factory=lambda: _no_emit)
     """Writes an event of the session (`Identity`, kind, body); default: none."""
+    real_free_memory_mib: Callable[[], Awaitable[int]] | None = None
+    """`free_memory_mib` without the VMs still settling, for the pressure pass (`pressure_pass`): their memory is
+    already in the reading as far as their guests touched it, so the pass acts on the memory really free alone
+    (ADR-364 addendum of 2026-12-15). None: `free_memory_mib`."""
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     scratch: Path = field(default_factory=lambda: Path(tempfile.gettempdir()))
     exhausted: Callable[[str], bool] = field(default_factory=lambda: _never)
@@ -1608,7 +1612,10 @@ class WorkVms:
                         row = build(slot)
                         waiter.workvm_id = row.id
                         inserted = await self._insert(row)
-                        await self.deps.admission.started(kind)  # it boots: the next one sees its cores taken
+                        # it boots: the next one sees its cores taken and its memory settling
+                        await self.deps.admission.started(
+                            kind, memory_mib=vm_footprint_mib(memory_mib), key=inserted.id
+                        )
                         # only a VM whose row exists; an implicit start names the earlier time of its call
                         self.requested.setdefault(inserted.id, requested)
                         return inserted
@@ -1980,11 +1987,13 @@ class WorkVms:
 
     async def pressure_pass(self) -> int:
         """Watch the host while VMs run (ADR-364): when the memory the host really has free falls below the reserve
-        (or the promised memory over its bound), idle work VMs give way until it is back; running work is never ended.
+        (without a measurement: the promised memory over its bound), idle work VMs give way until it is back; running
+        work is never ended. The VMs still settling do not count here (`Deps.real_free_memory_mib`): they hold back new
+        starts, never stop an idle VM.
         Returns the MiB given back. Nothing while the volume of the slot homes is away (`volume_away`)."""
         if await self.volume_away():
             return 0
-        free = await self.deps.free_memory_mib()
+        free = await (self.deps.real_free_memory_mib or self.deps.free_memory_mib)()
         if free >= 0:
             return 0
         released = await self.give_way(-free)
@@ -2250,6 +2259,8 @@ class WorkVms:
         if vm is None:
             return None
         self.requested.setdefault(vm.id, requested)  # only once the row is assigned
+        # its work starts now and touches the guest's memory: it settles (ADR-364 addendum of 2026-12-15)
+        self.deps.admission.settle(vm_footprint_mib(vm.memory_mib), vm.id)
         self.pool_wanted.set()
         result = await self.deps.shell_for(vm)(
             jobs.list_argv(), stdin=None, timeout=POOL_HEALTH_TIMEOUT, limit=jobs.LIST_LIMIT
@@ -3003,7 +3014,10 @@ class WorkVms:
                         raise _Gone
                     if fits:
                         mine = True  # from here on an exit before `_start_stopped` puts the row back
-                        await self.deps.admission.started(waiter.kind)  # it boots: the next one sees its cores taken
+                        # it boots: the next one sees its cores taken and its memory settling
+                        await self.deps.admission.started(
+                            waiter.kind, memory_mib=vm_footprint_mib(vm.memory_mib), key=vm.id
+                        )
                         return current
                 # no pool entry goes while the volume is away: its deletion would count as done (`volume_away`)
                 if not await self.volume_away() and (

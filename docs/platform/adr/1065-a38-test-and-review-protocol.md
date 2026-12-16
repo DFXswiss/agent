@@ -14,7 +14,7 @@ cover); it replaces and weakens no rule of them or of [ADR-863](863-heavy-suites
   A feature pull request goes into `develop`; after the defect-free Review 1 comment of its head the light checks run as before and cover every light test the change touches, selected fail-closed.
   The release pull request `develop` -> `staging` runs only the light checks.
   Before every merge of the release pull request `staging` -> `main`, every heavy suite of the repository (full CI, end-to-end, visual and the others), each still started by hand, has passed on exactly its head, together with a release review and the Cloudflare security review of the released range.
-  A core repository without `staging` gets the release review and the Cloudflare security review before every merge of its release pull request `develop` -> `main`.
+  A core repository without `staging` needs neither review for its release pull request `develop` -> `main` (owner decision of 2026-12-15).
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -88,10 +88,10 @@ A required
 check of `main` that is green only when every heavy suite succeeded on that head, set by the repository's
 administrators, enforces 2; until a repository has one, the person who merges checks 1 to 4 on the head.
 
-A core repository without `staging` (`DFXswiss/packages`, `DFXswiss/docs`) reaches `main` through its release pull
-request `develop` -> `main`.
-Before every merge of it, on exactly its head: its own checks of that pull request as
-today, and items 3 and 4 above; item 2 has nothing to run, since neither repository has a heavy suite.
+A core repository without `staging` (`DFXswiss/packages`, `DFXswiss/docs`) reaches `main` through its release pull request `develop` -> `main`.
+It needs only its own checks of that pull request: items 3 and 4 and the release gate (section 7) do not apply to it, and item 2 has nothing to run, since neither repository has a heavy suite.
+This is the owner's decision of 2026-12-15, asked whether to remove the release gate from `DFXswiss/packages` and whether that holds for `DFXswiss/docs` too: "ja, entfernen, auch für docs".
+Until then this section asked for both reviews there.
 
 ### 5. The Cloudflare security review
 
@@ -151,7 +151,8 @@ The conditions of section 4 are unchanged; only what the gate shows, and when, c
 
 ## Consequences
 
-- A merge into `main` costs one full run of every heavy suite and one scoped security review per release head.
+- A merge `staging` -> `main` costs one full run of every heavy suite and one scoped security review per release head.
+- A core repository without `staging` pays neither (section 4).
 - Feature pull requests keep their flow; only the selection their light checks run is defined.
 - Where a repository has no required check of `main` for its heavy suites yet, the person who merges checks stage 3;
   the A38 table says which repository has what.

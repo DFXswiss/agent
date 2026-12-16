@@ -1805,6 +1805,11 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): A runner device runs CI jobs, the sessions of tasks and Ubuntu VMs, plus only what these strictly need; every other activity is coordination and runs on the hub only, which decides and carries it out with its own GitHub credentials and rate-limit budget, shows every read failure with GitHub's error and the quota, and has no device fallback.
   - Status: offen
   - Where: [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) (rule, boundary, open decisions D-1 to D-6); [runner-coordination-inventory.md](../runner-coordination-inventory.md) (jobs, modules, work packages P1 to P12); the guard `tests/platform/test_runner_coordination.py`
+- ID: E-89
+  - Ref: [E-89](../KONZEPT.md#e-89)
+  - Rule (short): A device whose running runner is below the runner version the hub release expects, or names none, gets no new work from the hub (sessions, moves, subagents, handed operations); running work goes on, other work waits `device_outdated` and is never placed on the old device, and the device lists show `below_minimum_version` with both versions.
+  - Status: gebaut
+  - Where: [ADR-1299](../adr/1299-no-work-for-a-device-below-the-minimum-runner-version.md): `agent_hub.device.runner_version`, `agent_hub.scheduler.core` (point 1a), `agent_hub.scheduler.load`, `agent_hub.operations.placement`, `agent_hub.central.store.route_operation`, `agent_runner.sync.ws.RUNNER_VERSION`, hub migration `20261215141500_device_runner_version`; no feature switch
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

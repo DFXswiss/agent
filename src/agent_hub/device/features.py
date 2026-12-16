@@ -130,6 +130,10 @@ device otherwise), a central executor included.
 `capacity.move` (ADR-1284 decision 6): the runner takes part in the moves of ADR-631 - `child_elsewhere`, the release
 requests of `capacity_move` and the claims of `outside_claims` (`CAPACITY_MOVE`). The hub uses them only with devices
 that announced it; a device without it keeps the behaviour it had before.
+
+`subagent.retry` (the owner's order of 2026-12-15): the runner follows the hub's next attempt of a subagent a device
+refused for lack of capacity (`SUBAGENT_RETRY`, `agent_hub.sessions.child_retry`). For a parent whose device has not
+announced it a refused child ends as before.
 """
 
 from __future__ import annotations
@@ -211,16 +215,24 @@ it (`agent_hub.operations.placement.device_for`) and moves a task by ADR-631 or 
 and to such devices (`agent_hub.capacity.room.for_moves`); a device without it keeps the behaviour it had before: its
 children stay with it and no ADR-631 move asks it to release a session. The queue moves of ADR-953 after 600 s are
 unchanged (`queue_move`, which such a runner answers)."""
+SUBAGENT_RETRY = "subagent.retry"
+"""The runner follows the hub's next attempt of a subagent a device refused for lack of capacity (the owner's order of
+2026-12-15, `agent_hub.sessions.child_retry`): it records the attempt `remote_children[]` lists with `retry_of`, acts
+on it with the first child's session ID and names the reason in `get_subagent_result`, and as the attempt's device it
+takes an instruction that names the first child (`sessions[].retry_of`). The hub creates an attempt only for a parent
+whose device announced it, places it only on a device that announced it and lists the fields only to such a device:
+the parser of an older runner refuses unknown fields of the device state."""
 MAX_FEATURES = 48
-"""Room for every token a runner announces (at most 42 since `review.once`, ADR-1145, `capacity.move`, ADR-1284,
-`login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106, `profile.tools`, ADR-1012, `agent.codex-app-server` and
-`agent.antigravity-cli`, ADR-1027, and ADR-538 steps P2 and P3: the 31 of `agent_runner.sync.ws.FEATURES` with
-`telegram`, ADR-706, `orchestrator.lookups`, ADR-912, `profile.tools`, `mac.booking`, `vm.cpus`, `capacity.move` and
-`review.once`, the three GitHub ways and `ci.checks` after a CI area, ADR-631, the two
-`agent_runner.sync.ws.RELAY_FEATURES` of an installation with the relay's settings, the two
-`agent_runner.sync.ws.CENTRAL_FEATURES` every runner of these steps announces, the two runtime features of an
-attested golden and `login.program` of a device that runs the second program's login) and some more; a token cut off
-here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the runner's full announcement whole."""
+"""Room for every token a runner announces (at most 43 since `subagent.retry`, the owner's order of 2026-12-15,
+`review.once`, ADR-1145, `capacity.move`, ADR-1284, `login.program`, `vm.cpus`, ADR-1085, `mac.booking`, ADR-1106,
+`profile.tools`, ADR-1012, `agent.codex-app-server` and `agent.antigravity-cli`, ADR-1027, and ADR-538 steps P2 and
+P3: the 32 of `agent_runner.sync.ws.FEATURES` with `telegram`, ADR-706, `orchestrator.lookups`, ADR-912,
+`profile.tools`, `mac.booking`, `vm.cpus`, `capacity.move`, `review.once` and `subagent.retry`, the three GitHub ways
+and `ci.checks` after a CI area, ADR-631, the two `agent_runner.sync.ws.RELAY_FEATURES` of an installation with the
+relay's settings, the two `agent_runner.sync.ws.CENTRAL_FEATURES` every runner of these steps announces, the two
+runtime features of an attested golden and `login.program` of a device that runs the second program's login) and
+some more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test keeps the
+runner's full announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 
