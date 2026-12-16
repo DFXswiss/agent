@@ -1,6 +1,6 @@
 """Which prompt belongs to which main session and which ones were delivered (03-api.md sections 4.6.3, 6.1).
 
-The hub keeps no prompt table: everything is derived from rows it already has.
+The hub keeps no prompt table: everything is derived from rows it already has (also the stored starts, "Starts").
 
 - **Routing.** Prompts address the task (`prompt` events with the task's ID, ordered by `scope_seq`). A prompt belongs
   to the main session that was current when the hub received it: the newest session of depth 0 with `created_at <=
@@ -195,7 +195,7 @@ def task_prompts(connection: Connection, task_ids: Sequence[UUID | str]) -> dict
 
 
 PROMPTS_SINCE_SQL = (
-    "SELECT e.task_id, e.id, e.scope_id, e.scope_seq, e.received_at, e.author_id"
+    "SELECT e.task_id::text, e.id::text, e.scope_id::text, e.scope_seq, e.received_at, e.author_id::text"
     " FROM unnest(%s::uuid[], %s::timestamptz[]) AS b(task_id, since) JOIN hub.event e ON e.task_id = b.task_id"
     " AND e.kind = 'prompt' AND (b.since IS NULL OR e.received_at >= b.since)"
     " JOIN hub.task t ON t.id = e.task_id AND t.wg_id = e.scope_id"
@@ -205,14 +205,15 @@ PROMPTS_SINCE_SQL = (
 """The prompts of each task received since its time (all of them for NULL), in event order, without the withdrawn ones.
 Read from the index `event_task_prompt_route` alone (migration `20261215234413_prompt_route_start_index`): the rows of
 hub.event hold the sealed prompt, and the prompts of a task lie spread over the table in the order the hub received
-them, so reading them from the table took seconds when its pages were not cached (ADR-1191, KONZEPT E-87)."""
+them, so reading them from the table took seconds when its pages were not cached (ADR-1191, KONZEPT E-87). The IDs
+come as text, as `Prompt` holds them (no conversion per row in the hub)."""
 
 
 def _prompts_since(connection: Connection, since: Mapping[str, datetime | None]) -> dict[str, list[Prompt]]:
     found: dict[str, list[Prompt]] = {task: [] for task in since}
     tasks = list(since)
     for row in connection.execute(PROMPTS_SINCE_SQL, ([UUID(task) for task in tasks], [since[t] for t in tasks])):
-        found[str(row[0])].append(Prompt(str(row[1]), str(row[2]), int(row[3]), row[4], str(row[5])))
+        found[row[0]].append(Prompt(row[1], row[2], row[3], row[4], row[5]))
     return found
 
 

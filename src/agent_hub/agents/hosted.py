@@ -46,6 +46,7 @@ makes by hand; what is new here:
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
@@ -217,6 +218,17 @@ def skip_gesture(connection: Connection, user: UUID, pairing_id: UUID) -> bool:
 def keeps_on_suspend(connection: Connection, session_id: UUID) -> bool:
     """Whether a suspend of the session keeps its orchestrator (a hosted orchestrator's main session)."""
     return is_hosted_session(connection, session_id)
+
+
+def kept_on_suspend(connection: Connection, session_ids: Sequence[UUID | str]) -> set[str]:
+    """`keeps_on_suspend` of several sessions in one read: the IDs (as text) of those whose suspend keeps their
+    orchestrator (`GET /v1/device/state`, ADR-1191)."""
+    rows = connection.execute(
+        f"SELECT s.id::text FROM hub.session s JOIN {ROWS} h ON h.task_id = s.task_id"
+        " WHERE s.id = ANY(%s::uuid[]) AND s.depth = 0",
+        ([str(session) for session in session_ids],),
+    ).fetchall()
+    return {str(row[0]) for row in rows}
 
 
 STARTING = frozenset(
