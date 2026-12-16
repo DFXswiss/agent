@@ -223,7 +223,7 @@ def test_the_subscription_path_is_the_direct_paths_own_table() -> None:
             if (wire, kind) == ("openai-responses", "subscription")
         )
     )
-    assert rf.SUBSCRIPTION_PATHS == derived
+    assert derived == rf.SUBSCRIPTION_PATHS
     assert rf.SUBSCRIPTION_PATHS == (("/v1/responses", "/responses"),)
     assert relay_gateway.UPSTREAM_PATHS[("openai-responses", "subscription", "/v1/responses")] == "/responses"
 
@@ -232,7 +232,7 @@ def test_the_central_and_the_own_kinds_do_not_overlap() -> None:
     """A kind is opened either from the records sealed only to the central executors or as the owner's record under
     `CK`, never both: the second program's kinds are never central, and every kind of its injections is an own kind."""
     assert rf.KINDS.isdisjoint(rf.OWN_KINDS)
-    assert rf.OWN_KINDS == {"openai_api_key", "openai_subscription"}
+    assert {"openai_api_key", "openai_subscription"} == rf.OWN_KINDS
     assert {injection.credential_kind for injection in families.FAMILIES["openai"].kinds.values()} == rf.OWN_KINDS
 
 

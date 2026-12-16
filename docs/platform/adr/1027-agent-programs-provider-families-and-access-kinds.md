@@ -303,8 +303,10 @@ Every other triple is refused (`400 request_invalid`).
   at `<relay>/<wire>` with the session grant, so the program inside the VM is pointed at the gateway (section 9) and
   never holds a provider credential.
   The renewal of a short-lived subscription token is the central executor's
-  (ADR-538 §3a), never the relay request's. Whether the subscription upstream of the row `google` is allowed and
-  technically reachable this way stays open (section 12, points a and b). For the row `openai` it is decided (section
+  (ADR-538 §3a), never the relay request's.
+  Whether the subscription upstream of the row `google` is allowed and
+  technically reachable this way stays open (section 12, points a and b).
+  For the row `openai` it is decided (section
   12, point c, amendment of 2026-12-14; the owner confirmed on 2026-12-16 that subscription logins of the second
   program are wanted, not only an API key): the relay injects the owner's `openai_subscription` from the record under
   `CK`, with the login's account, to the direct path's upstream.

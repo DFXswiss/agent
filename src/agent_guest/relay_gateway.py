@@ -27,9 +27,12 @@ Each request goes through these steps; the first that fails answers ``{"error": 
    Anything else, or none, is ``503 combination_unavailable`` detail ``relay``. The model must be one of the
    provisioning's (``400 model_not_allowed``). The session token never leaves the VM. The answer is streamed back
    unchanged (status, end-to-end headers, body). An unreachable relay or provider is ``502 unavailable``. The direct
-   form journals one ``usage`` record per request; one it answered itself (``400 model_not_allowed``, ``403
+   form, and the relay form of the second program (``_gated``), take a model-request slot, pass the turn gate and the
+   budget and journal one ``usage`` record per request, as the first program's gateway does in both of its forms
+   (ADR-538 section 3a, steps 5 and 7); one it answered itself (``400 model_not_allowed``, ``403
    turn_unconfirmed``, ``429 budget_exceeded``, ``502 unavailable``) carries ``gateway_refusal: true``, as every answer
-   the first program's gateway gives itself.
+   the first program's gateway gives itself. The relay form of a relay-only program journals nothing: the relay
+   reports.
 
 The control process unreachable is ``503 unavailable`` (``api_routes/model.py``).
 """
@@ -51,7 +54,7 @@ from agent_guest import peer
 from agent_guest.apisock import ApiClient, ApiSockError, AuthLimited
 from agent_guest.gateway import GATEWAY_REFUSAL, RESPONSE_DROPPED, Gateway, gateway_for
 from agent_guest.gateway_credentials import Credential
-from agent_guest.relay import DETAIL_RELAY, UNAVAILABLE
+from agent_guest.relay import DETAIL_RELAY, DIRECT_WIRES, UNAVAILABLE
 from agent_guest.responses_usage import ResponsesMeter
 from agent_guest.routing import Request, Response, json_response
 from agent_guest.wires import Wire, WireRefused, WireRequest, wire_for
@@ -288,22 +291,33 @@ def _direct_refusal(gateway: Gateway, call: RelayCall, credential: Credential, o
     return None if refused is None else _own_refusal(gateway, call, credential, refused)
 
 
+def _gated(credential: Credential, call: RelayCall) -> bool:
+    """The gateway's own checks and its usage journal apply to the call (module docstring, step 3): the direct form,
+    and the relay form of a wire whose program also has a direct form (the second program, ``relay.DIRECT_WIRES``) -
+    in either form exactly as the first program's gateway applies them in both of its forms (ADR-538 section 3a, steps
+    5 and 7: the gateway keeps every check, and the usage of a request stays the guest's usage record). The relay form
+    of a relay-only program keeps the relay's reports alone."""
+    return not credential.relay or call.wire.name in DIRECT_WIRES.values()
+
+
 def through_relay(call: RelayCall) -> Response:
     """``FORWARD``: the request to the central model relay or, in the direct form, to the provider (module
-    docstring, step 3). The direct form holds one of the VM's model-request slots of the first program's gateway from
-    its checks until its answer ended (``gateway.Gateway.model_slot``; none free: ``529 overloaded``) and passes the
-    turn and budget checks (``_direct_refusal``), as the first program's requests do. The direct form journals its own
-    ``400 model_not_allowed`` and ``502 unavailable`` with ``gateway_refusal`` as well (``_own_refusal``); the relay
-    form journals nothing, the relay reports."""
+    docstring, step 3). A gated call (``_gated``: the direct form, and the relay form of the second program) holds one
+    of the VM's model-request slots of the first program's gateway from its checks until its answer ended
+    (``gateway.Gateway.model_slot``; none free: ``529 overloaded``), passes the turn and budget checks
+    (``_direct_refusal``) and journals one ``usage`` record per request (``_Metered``), as the first program's requests
+    do; its own ``400 model_not_allowed`` and ``502 unavailable`` are journaled with ``gateway_refusal``
+    (``_own_refusal``). The relay form of a relay-only program journals nothing, the relay reports."""
     gateway = gateway_for(call.control, call.peer_table)
     found = gateway.provisioned(call.session_id)
     if found is None or not (found[0].relay or _direct(found[0], call)):
         return not_connected(call)
     credential, observed = found
+    gated = _gated(credential, call)
     if credential.policy.context_window(call.checked.model) is None:
         refused = relay_error(400, "model_not_allowed", "The model is not allowed for this session.")
-        return refused if credential.relay else _own_refusal(gateway, call, credential, refused)
-    if credential.relay:
+        return _own_refusal(gateway, call, credential, refused) if gated else refused
+    if not gated:
         return _forward(gateway, call, credential, None)
     slot = gateway.model_slot()
     if not slot.take():
@@ -319,8 +333,8 @@ def through_relay(call: RelayCall) -> Response:
 
 def _forward(gateway: Gateway, call: RelayCall, credential: Credential, slot: Any) -> Response:
     """The checked request to its upstream and the answer streamed back (module docstring, step 3); `slot`: the
-    model-request slot of a direct request, given back when its answer ended. A provider the direct form cannot reach
-    is its own ``502`` (``_own_refusal``)."""
+    model-request slot of a gated request (``_gated``), given back when its answer ended, None for an ungated one. An
+    upstream a gated request cannot reach is its own ``502`` (``_own_refusal``)."""
     query = {name: value for name, value in call.request.query.items() if name in call.checked.forwarded_query}
     path = UPSTREAM_PATHS.get((str(credential.wire), credential.policy.access, call.path), call.path)
     target = credential.base_path + path + (f"?{urlencode(query)}" if query else "")
@@ -338,17 +352,18 @@ def _forward(gateway: Gateway, call: RelayCall, credential: Credential, slot: An
         if connection is not None:
             connection.close()
         if credential.relay:
-            return relay_error(502, "unavailable", "The central model relay could not be reached.")
-        unreached = relay_error(502, "unavailable", "The model provider could not be reached.")
-        return _own_refusal(gateway, call, credential, unreached)
+            unreached = relay_error(502, "unavailable", "The central model relay could not be reached.")
+        else:
+            unreached = relay_error(502, "unavailable", "The model provider could not be reached.")
+        return unreached if slot is None else _own_refusal(gateway, call, credential, unreached)
     headers: dict[str, str] = {}
     for name, value in upstream.getheaders():
         if name.lower() not in RESPONSE_DROPPED:
             headers[name] = f"{headers[name]}, {value}" if name in headers else value
     content_type = upstream.getheader("Content-Type") or "application/json"
     body: _Body
-    if credential.relay:
-        body = _Body(connection, upstream)  # the relay reports what the provider answered (ADR-538 section 3a)
+    if slot is None:
+        body = _Body(connection, upstream)  # a relay-only program: the relay reports (ADR-538 section 3a)
     else:
         streaming = content_type.lower().startswith("text/event-stream")
         meter = ResponsesMeter(streaming=streaming, status=upstream.status)

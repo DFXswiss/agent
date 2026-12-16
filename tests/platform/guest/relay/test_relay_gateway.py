@@ -280,7 +280,23 @@ def test_a_model_outside_the_provisioning_never_reaches_the_relay(
     status, raw = post(api_port, OPENAI, {**RESPONSES, "model": "gpt-other"})
     assert (status, error(raw)["code"]) == (400, "model_not_allowed")
     assert relayed.seen == []
-    assert found.journaled == []  # the relay form journals nothing: the relay reports (05-runner.md section 10.2a)
+    # the second program's relay form journals the gateway's own refusal, as its direct form and as the first
+    # program's gateway in both forms (ADR-538 section 3a, steps 5 and 7)
+    [(kind, usage, sid)] = found.journaled
+    assert (kind, sid, usage["model"], usage["status"], usage["gateway_refusal"]) == (
+        "usage",
+        SESSION_ID,
+        "gpt-other",
+        400,
+        True,
+    )
+    # the relay form of the relay-only program journals nothing: the relay reports (05-runner.md section 10.2a)
+    only = gateway(monkeypatch, provisioning(relayed.port, "gemini"))
+    target = "/model/google/v1beta/models/gemini-other:streamGenerateContent?alt=sse"
+    status, raw = post(api_port, target, {"contents": []}, {"x-goog-api-key": SESSION_TOKEN})
+    assert (status, error(raw)["code"]) == (400, "model_not_allowed")
+    assert relayed.seen == []
+    assert only.journaled == []
 
 
 def test_an_unreachable_relay_is_unavailable(api_port: int, session: Session, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -291,7 +307,16 @@ def test_an_unreachable_relay_is_unavailable(api_port: int, session: Session, mo
     status, raw = post(api_port, OPENAI, RESPONSES)
     assert (status, error(raw)["code"]) == (502, "unavailable")
     assert error(raw)["message"] == "The central model relay could not be reached."
-    assert found.journaled == []
+    # the second program's relay form: the gateway's own answer, journaled, its slot given back
+    [(kind, usage, sid)] = found.journaled
+    assert (kind, sid, usage["status"], usage["gateway_refusal"]) == ("usage", SESSION_ID, 502, True)
+    assert (found.slots.taken, found.slots.given, found.slots.free) == (1, 1, 4)
+    # the relay-only program's relay form journals nothing and takes no slot
+    only = gateway(monkeypatch, provisioning(port, "gemini"))
+    status, raw = post(api_port, GOOGLE, {"contents": []}, {"x-goog-api-key": SESSION_TOKEN})
+    assert (status, error(raw)["code"]) == (502, "unavailable")
+    assert only.journaled == []
+    assert only.slots.taken == 0
 
 
 def test_the_gateway_forwards_through_the_relay() -> None:
@@ -529,14 +554,104 @@ def test_the_direct_form_journals_the_usage_of_each_request(
     assert ACCOUNT not in json.dumps(body)
 
 
-def test_the_relay_form_journals_no_usage_the_relay_reports(
+def test_the_relay_form_of_the_second_program_journals_the_usage_of_each_request(
     api_port: int, session: Session, context: Any, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    gateway(monkeypatch, provisioning(relayed.port, "openai-responses"))
-    assert post(api_port, OPENAI, RESPONSES)[0] == 200
+    """ADR-538 section 3a step 7: the usage of a request for billing stays the guest's usage record, in the relay form
+    as in the direct form and as the first program's gateway journals it in both forms. The relay reports only what
+    the provider answered about the access (`access_observation`, `quota`), never tokens, so nothing counts twice."""
+    relayed.answer = (
+        b'data: {"type":"response.created"}\n\n'
+        + b"data: "
+        + json.dumps({"type": "response.completed", "response": {"usage": USAGE}}).encode()
+        + b"\n\n"
+    )
+    found = gateway(monkeypatch, provisioning(relayed.port, "openai-responses"))
+    status, raw = post(api_port, OPENAI, RESPONSES)
+    assert (status, raw) == (200, relayed.answer)
+    [(sid, body)] = usage_records(context)
+    assert sid == SESSION_ID
+    assert {name: body[name] for name in ("model", "input_tokens", "cache_read_tokens", "output_tokens")} == {
+        "model": "gpt-6-codex",
+        "input_tokens": 100,
+        "cache_read_tokens": 20,
+        "output_tokens": 30,
+    }
+    assert (body["thinking_tokens"], body["status"], body["context_window_tokens"]) == (7, 200, 400000)
+    assert "gateway_refusal" not in body  # the relay's answer, not the gateway's own
+    assert GRANT_TOKEN not in json.dumps(body)
+    deadline = time.monotonic() + 5  # the handler closes a streamed answer just after the client read it
+    while found.slots.given < 1 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert (found.slots.taken, found.slots.given, found.slots.free) == (1, 1, 4)  # the slot was taken and came back
+
+
+def test_the_relay_form_of_the_relay_only_program_journals_no_usage_the_relay_reports(
+    api_port: int, session: Session, context: Any, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    found = gateway(monkeypatch, provisioning(relayed.port, "gemini"))
+    assert post(api_port, GOOGLE, {"contents": []}, {"x-goog-api-key": SESSION_TOKEN})[0] == 200
     time.sleep(0.2)
     records, _ = context.journal.read(0, 1000)
     assert [record for record in records if record["kind"] == "usage"] == []
+    assert found.slots.taken == 0
+
+
+def test_the_relay_form_of_the_second_program_forwards_an_acting_request_only_in_a_confirmed_turn(
+    api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The turn gate of the first program's gateway in the relay form too (ADR-538 section 3a step 5): outside a
+    confirmed turn a request that can make the agent act never reaches the relay; it is refused, journaled
+    `turn_unconfirmed` and as the gateway's own `usage`, and its slot comes back."""
+    found = gateway(monkeypatch, provisioning(relayed.port, "openai-responses"))
+    found.confirmed = False
+    status, raw = post(api_port, OPENAI, ACTING)
+    assert (status, error(raw)["code"]) == (403, "turn_unconfirmed")
+    assert relayed.seen == []
+    assert found.journaled[0][:2] == ("guest.error", {"code": "turn_unconfirmed"})
+    assert found.journaled[1][0] == "usage"
+    assert (found.journaled[1][1]["status"], found.journaled[1][1]["gateway_refusal"]) == (403, True)
+    assert len(found.journaled) == 2
+    assert (found.slots.taken, found.slots.given, found.slots.free) == (1, 1, 4)
+    found.confirmed = True
+    assert post(api_port, OPENAI, ACTING)[0] == 200
+    assert len(relayed.seen) == 1
+
+
+def test_the_relay_form_of_the_second_program_takes_a_model_request_slot(
+    api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The VM's model-request slots of the first program's gateway bound the relay form too: none free, nothing goes
+    to the relay (`529 overloaded`)."""
+    found = gateway(monkeypatch, provisioning(relayed.port, "openai-responses"))
+    found.slots.free = 0
+    status, raw = post(api_port, OPENAI, RESPONSES)
+    assert (status, error(raw)["code"]) == (529, "overloaded")
+    assert relayed.seen == []
+    assert found.slots.taken == 0
+
+
+def test_the_relay_form_of_the_second_program_refuses_a_spent_budget(
+    api_port: int, session: Session, relayed: Relayed, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = {
+        "upstream_base_url": f"http://127.0.0.1:{relayed.port}/relay/v1/openai-responses",
+        "auth_header": "authorization",
+        "auth_value": f"Bearer {GRANT_TOKEN}",
+        "extra_headers": [],
+        "relay": True,
+        "access": "api_key",
+        "models_allowed": [{"model_id": "gpt-6-codex", "context_window": 400000}],
+        "budget": {"usd_per_day": 1.0, "spent_usd": 0.5},
+    }
+    found = gateway(monkeypatch, parse_credential(body))
+    found.observed = 0.5
+    status, raw = post(api_port, OPENAI, RESPONSES)
+    assert (status, error(raw)["code"]) == (429, "budget_exceeded")
+    assert relayed.seen == []
+    [(kind, usage, sid)] = found.journaled
+    assert (kind, sid, usage["status"], usage["gateway_refusal"]) == ("usage", SESSION_ID, 429, True)
+    assert found.slots.free == 4
 
 
 def test_the_meter_of_a_responses_answer() -> None:
@@ -775,8 +890,8 @@ def test_an_upstream_that_breaks_after_the_connect_is_unavailable_and_its_connec
     """The upstream accepts the connection and drops it without an HTTP answer, so the connect succeeds and the request
     breaks after it (``getresponse``), unlike an unreachable upstream whose connect fails. The gateway closes its
     connection - ``http.client`` closes it itself only on a connection error, not on a line that is no HTTP status
-    line - and answers ``502 unavailable``: the direct form journals one ``usage`` record as its own answer and gives
-    its model-request slot back, the relay form journals nothing."""
+    line - and answers ``502 unavailable``: in both forms of the second program it journals one ``usage`` record as
+    its own answer and gives its model-request slot back."""
     relayed.broken = reply
     opened = opened_connections(monkeypatch)
     credential = direct(relayed.port, "api_key") if form == "direct" else provisioning(relayed.port, "openai-responses")
@@ -785,12 +900,8 @@ def test_an_upstream_that_breaks_after_the_connect_is_unavailable_and_its_connec
     assert (status, error(raw)["code"]) == (502, "unavailable")
     assert len(relayed.seen) == 1  # the request reached the upstream: the connect itself succeeded
     assert [connection.sock for connection in opened] == [None]  # closed
-    if form == "relay":
-        assert error(raw)["message"] == "The central model relay could not be reached."
-        assert found.journaled == []
-        assert found.slots.taken == 0
-        return
-    assert error(raw)["message"] == "The model provider could not be reached."
+    expected = "The central model relay" if form == "relay" else "The model provider"
+    assert error(raw)["message"] == f"{expected} could not be reached."
     [(kind, usage, sid)] = found.journaled
     assert (kind, sid, usage["status"], usage["gateway_refusal"]) == ("usage", SESSION_ID, 502, True)
     assert usage["response_bytes"] == len(raw)
