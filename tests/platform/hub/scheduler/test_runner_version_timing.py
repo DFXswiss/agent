@@ -32,9 +32,11 @@ from agent_hub.central import store as central
 from agent_hub.credentials.eligibility import eligible_device_ids
 from agent_hub.failover import sweep as failover_sweep
 from agent_hub.scheduler import load
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
 from tests.platform.hub.placement.test_placement import grant_operator
+from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks.support import Desk
 
 BASE = os.environ.get("E87_BASE") == "1"
@@ -62,6 +64,16 @@ DEVICES = 300
 TASKS = 100_000
 SESSIONS = 500_000
 RESTING = 20_000
+SEEDED = (
+    "hub.principal",
+    "hub.device",
+    "hub.org_member",
+    "hub.wg_device",
+    "hub.device_presence",
+    "hub.task",
+    "hub.session",
+)
+"""The tables `_estate` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 
 V7 = (
     "(lpad(to_hex((extract(epoch FROM clock_timestamp()) * 1000)::bigint), 12, '0') || '7'"
@@ -131,14 +143,15 @@ def _copied(connection: Any, statement: str, table: str, values: dict[str, str])
     return statement.replace("<columns>", columns).replace("<values>", copied)
 
 
-def _slowest(call: Callable[[], object]) -> float:
-    """The slowest of `TRIES` calls, each measured on its own (ADR-1191 section 2: every single call)."""
-    slowest = 0.0
+def _slowest(call: Callable[[], object]) -> list[float]:
+    """The durations of `TRIES` calls in seconds, each measured on its own (ADR-1191 section 2: every single call); the
+    slowest is the figure held to the bound."""
+    found = []
     for _ in range(TRIES):
         started = time.perf_counter()
         call()
-        slowest = max(slowest, time.perf_counter() - started)
-    return slowest
+        found.append(time.perf_counter() - started)
+    return found
 
 
 def _ok(response: Any) -> None:
@@ -167,7 +180,7 @@ def _estate(desk: Desk) -> tuple[str, str]:
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_minimum_runner_version_answers_within_100_ms_at_production_volume(
-    world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+    world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     desk = Desk(org_device_scene(world))
     scene, hub = desk.scene, desk.hub
@@ -182,7 +195,8 @@ def test_the_minimum_runner_version_answers_within_100_ms_at_production_volume(
         # the old device: the scene's device, whose runner named no version
         desk.execute("UPDATE hub.device SET runner_version = NULL WHERE id = %s", device)
     now, online = hub.clock(), hub.config.device_online_seconds
-    figures: dict[str, float] = {}
+    quiet(migrated_db, *SEEDED)
+    figures: dict[str, list[float]] = {}
     with hub.pool.connection() as connection:
         figures["load.candidates (_rows)"] = _slowest(lambda: load.candidates(connection, desk.wg, now, online))
         figures["central.route_operation"] = _slowest(
@@ -238,8 +252,14 @@ def test_the_minimum_runner_version_answers_within_100_ms_at_production_volume(
     figures["POST /v1/tasks/{task}/prompts"] = _slowest(prompted)
     started = time.perf_counter()
     failover_sweep.sweep(hub.app.state.hub)
-    figures["failover sweep pass (job)"] = time.perf_counter() - started
+    figures["failover sweep pass (job)"] = [time.perf_counter() - started]
     label = "E-87 before" if BASE else "E-87"
-    print("\n".join(f"{label} {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
-    calls = {name: seconds for name, seconds in figures.items() if name in BOUNDED}
+    # the slowest call (the figure held to the bound), then every call of the figure in milliseconds
+    print(
+        "\n".join(
+            f"{label} {name}: {max(found) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in found]}"
+            for name, found in figures.items()
+        )
+    )
+    calls = {name: max(found) for name, found in figures.items() if name in BOUNDED}
     assert all(seconds < BOUND for seconds in calls.values()), figures

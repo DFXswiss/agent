@@ -35,6 +35,7 @@ import pytest
 from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.models import access, limits, occasions
 from agent_hub.scheduler import settings
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide
 from tests.platform.hub.models.test_program_limits import (
@@ -47,6 +48,7 @@ from tests.platform.hub.models.test_program_limits import (
     _refuse,
     _wait,
 )
+from tests.platform.hub.quiet import quiet
 
 BEFORE = os.environ.get("AGENT_HUB_E87_BEFORE") == "1"
 """The run on the base branch's source (module docstring); never set in CI."""
@@ -74,6 +76,8 @@ VOLUME_TABLES = (
     "hub.task, hub.task_combination, hub.session, hub.session_access, hub.access_decision, hub.access_limit,"
     " hub.access_observation, hub.device"
 )
+SEEDED = (*VOLUME_TABLES.replace(" ", "").split(","), "hub.credential")
+"""The tables `_estate` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 
 _COLUMNS = (
     "SELECT column_name FROM information_schema.columns WHERE table_schema = 'hub' AND table_name = %s"
@@ -284,14 +288,10 @@ def _estate(keys: Keys, owner: psycopg.Connection[Any], session: str) -> None:
     owner.execute("ANALYZE hub.credential")
 
 
-def _slowest(call: Callable[[], object]) -> float:
-    """The slowest of `TRIES` calls, each measured on its own (ADR-1191 section 2: every single call, no percentile)."""
-    slowest = 0.0
-    for _ in range(TRIES):
-        started = time.perf_counter()
-        call()
-        slowest = max(slowest, time.perf_counter() - started)
-    return slowest
+def _slowest(call: Callable[[], object]) -> list[float]:
+    """The durations of `TRIES` calls in seconds, each measured on its own (ADR-1191 section 2: every single call, no
+    percentile); the slowest is the figure held to the bound."""
+    return _slowest_prepared(lambda: None, call)
 
 
 def _ok(result: Any) -> None:
@@ -318,15 +318,15 @@ def _on_session(node: dict[str, Any]) -> bool:
     return node.get("Relation Name") == "session" and node.get("Schema") == "hub"
 
 
-def _slowest_prepared(prepare: Callable[[], object], call: Callable[[], object]) -> float:
+def _slowest_prepared(prepare: Callable[[], object], call: Callable[[], object]) -> list[float]:
     """`_slowest` of calls that each find what `prepare` made for them outside the measure."""
-    slowest = 0.0
+    found = []
     for _ in range(TRIES):
         prepare()
         started = time.perf_counter()
         call()
-        slowest = max(slowest, time.perf_counter() - started)
-    return slowest
+        found.append(time.perf_counter() - started)
+    return found
 
 
 def _blocks(keys: Keys, key: str) -> int:
@@ -358,12 +358,12 @@ def _orders(keys: Keys, session: str) -> int:
     return int(count)
 
 
-def _outbox(keys: Keys, session: str, label: str) -> tuple[dict[str, float], dict[str, int]]:
+def _outbox(keys: Keys, session: str, label: str) -> tuple[dict[str, list[float]], dict[str, int]]:
     """`POST /v1/device/outbox` with an observation (`429`), a success and a runner's refusal of `session`, each kind
     `TRIES` times through the hub's application; the figures, and how many orders of the session each kind changed
     (also printed). A changed order is the decision reacting to the fact (written, announced and audited after the
     push); on the base the pinned session's own step did not read its limits, so its order never changed there."""
-    figures: dict[str, float] = {}
+    figures: dict[str, list[float]] = {}
     changed: dict[str, int] = {}
     pushes: tuple[tuple[str, Callable[[], object]], ...] = (
         ("access_observation", lambda: _ok(_observe(keys, session, "429"))),
@@ -378,11 +378,11 @@ def _outbox(keys: Keys, session: str, label: str) -> tuple[dict[str, float], dic
     return figures, changed
 
 
-def _after_only(keys: Keys, codex: str, own: str, now: datetime) -> dict[str, float]:
+def _after_only(keys: Keys, codex: str, own: str, now: datetime) -> dict[str, list[float]]:
     """The figures of this change's own calls: the decision after a stored record of the second program and a reading
     under the family's keys."""
     writer = keys.bill.scene.writer.id
-    figures: dict[str, float] = {}
+    figures: dict[str, list[float]] = {}
     # the routes that store the second program's own subscription (`PUT /v1/me/credentials/{kind}`,
     # `PUT /v1/device/credentials/{owner}/{kind}`) decide again after their commit (`occasions.credential_stored`),
     # which ends the blocks of the family's key (`limits.renewed`): each call finds one to end
@@ -410,11 +410,12 @@ def _after_only(keys: Keys, codex: str, own: str, now: datetime) -> dict[str, fl
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_second_programs_limit_statements_answer_within_100_ms_at_production_volume(
-    keys: Keys, owner: psycopg.Connection[Any]
+    keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     _record(keys, "subscription")
     codex = _pinned(keys, "subscription")
     _estate(keys, owner, codex)
+    quiet(migrated_db, *SEEDED)
     writer = keys.bill.scene.writer.id
     own, api = _own(writer)
     session = UUID(codex)
@@ -471,9 +472,15 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
     figures.update(timed)
     if not BEFORE:  # the cases of this change's own calls (module docstring)
         figures.update(_after_only(keys, codex, own, now))
-    # one line per timed call, each at the start of a line (pytest's progress may stand before the first print)
-    print("".join(f"\nE-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
-    assert all(seconds < BOUND for seconds in figures.values()), figures
+    # one line per figure, each at the start of a line (pytest's progress may stand before the first print): the slowest
+    # call (the figure held to the bound), then every call in milliseconds
+    print(
+        "".join(
+            f"\nE-87 {name}: {max(found) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in found]}"
+            for name, found in figures.items()
+        )
+    )
+    assert all(max(found) < BOUND for found in figures.values()), figures
     # the first program reacts as on the base: its streak's third `429` changes its order once, a success none, and
     # each runner's refusal of its order one
     assert first_changed == {"access_observation": 1, "usage success": 0, "access_refused": TRIES}, first_changed

@@ -19,9 +19,12 @@ import psycopg
 import pytest
 
 from agent_hub.http import limits
+from tests.platform.hub.autofix.test_autofix_timing import figures
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.quiet import quiet
 
 TOTAL, TASKS, MINE, CALLS = 2_000_000, 20_000, 50_000, 200
 BOUND_SECONDS = 0.100
@@ -53,18 +56,19 @@ def call(scene: Scene, task: str, **query: str) -> dict[str, Any]:
     return dict(response.json())
 
 
-def measure(scene: Scene, task: str, query: dict[str, str]) -> tuple[float, float]:
+def measure(scene: Scene, task: str, query: dict[str, str]) -> list[float]:
+    """The durations of `CALLS` calls in seconds."""
     durations = []
     for _ in range(CALLS):
         started = time.perf_counter()
         call(scene, task, **query)
         durations.append(time.perf_counter() - started)
-    return statistics.quantiles(durations, n=100)[94], max(durations)
+    return durations
 
 
 @pytest.mark.timing
 def test_every_call_of_the_removed_events_read_stays_below_100_ms(
-    scene: Scene, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+    scene: Scene, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # the test measures the read, not the rate limit of one browser session (`agent_hub.http.limits`)
     monkeypatch.setitem(limits.PER_MINUTE, "session", 5 * CALLS * 2)
@@ -80,6 +84,7 @@ def test_every_call_of_the_removed_events_read_stays_below_100_ms(
     }
     for statement in SEED.split(";"):
         owner.execute(statement, params if "%(" in statement else None)
+    quiet(migrated_db, "hub.event_removed")
     newest = call(scene, task)
     assert [item["scope_seq"] for item in newest["removed"]][:2] == [MINE, MINE - 1]
     assert (len(newest["removed"]), newest["next_before"]) == (1000, MINE - 999)
@@ -89,10 +94,12 @@ def test_every_call_of_the_removed_events_read_stays_below_100_ms(
         "the last page": {"before": "500"},
         "a task without placeholders": {},
     }
-    found: dict[str, tuple[float, float]] = {}
+    found: dict[str, list[float]] = {}
     for name, query in reads.items():
         found[name] = measure(scene, new_id() if name == "a task without placeholders" else task, query)
-    print({name: (round(p95 * 1000, 1), round(slowest * 1000, 1)) for name, (p95, slowest) in found.items()})
+    for name, durations in found.items():
+        print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
+        print("ms p95", name, round(statistics.quantiles(durations, n=100)[94] * 1000, 1))
     # the statement alone, as the route runs it (`agent_hub.events.removed.removed_of_task`), on the newest page
     plan = owner.execute(
         "EXPLAIN (ANALYZE, FORMAT JSON) SELECT scope_seq, kind, ts, task_id, session_id, author_id, received_at,"
@@ -104,5 +111,5 @@ def test_every_call_of_the_removed_events_read_stays_below_100_ms(
     statement_ms = plan[0][0]["Execution Time"]
     print({"statement_ms": statement_ms, "plan": plan[0][0]["Plan"]["Plans"][0]["Node Type"]})
     assert statement_ms < BOUND_SECONDS * 1000
-    for name, (_p95, slowest) in found.items():
-        assert slowest < BOUND_SECONDS, (name, slowest)
+    for name, durations in found.items():
+        assert max(durations) < BOUND_SECONDS, (name, max(durations))

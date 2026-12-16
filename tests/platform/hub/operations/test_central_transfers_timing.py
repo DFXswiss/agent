@@ -34,6 +34,7 @@ import pytest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.central import store, transfers
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_central_transfers import (
     ANSWER,
@@ -45,6 +46,7 @@ from tests.platform.hub.operations.test_central_transfers import (
     Scene,
 )
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.quiet import quiet
 
 OPERATIONS = int(os.environ.get("AGENT_HUB_TRANSFER_VOLUME_OPERATIONS", "1000000"))
 TRANSFERS_PER_OPERATION = 4
@@ -55,6 +57,16 @@ ORGS = 1_000
 RUNS = 100
 BOUND_S = 0.100
 PATHS = frozenset({ROUTE, CHECKS, ANSWER, PEEK, TAKE, REDELIVER})
+SEEDED = (
+    "hub.operation",
+    "hub.central_route",
+    "hub.central_transfer",
+    "hub.membership_entry",
+    "hub.device",
+    "hub.org_member",
+    "hub.wg_device",
+)
+"""The tables `seed` and `seed_routing` fill, quieted before the measurement (`tests/platform/hub/quiet.py`)."""
 V7 = (
     "(substr(md5(random()::text), 1, 12) || '7' || substr(md5(random()::text), 1, 3) || '8'"
     " || substr(md5(random()::text), 1, 15))::uuid"
@@ -165,7 +177,9 @@ def plan(ops: Ops, query: str, *params: object) -> str:
 
 
 @pytest.mark.timing
-def test_the_protocol_holds_the_bound_at_production_volume(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_protocol_holds_the_bound_at_production_volume(
+    ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
     scene = Scene(ops)  # real platform devices, a real central certificate: nothing of the routing is replaced
     session = scene.session()
     seed(ops, scene, session)
@@ -183,6 +197,7 @@ def test_the_protocol_holds_the_bound_at_production_volume(ops: Ops, monkeypatch
     # the statement of `store.candidates`, which lost its `LIMIT 1`: it returns at most the present executors
     text = plan(ops, store.candidates_sql(), UUID(ops.scene.wg), [actor.id for actor in executors])
     assert "Seq Scan on membership_entry" not in text, text
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
 
     hub_time = HubTime(ops.hub.app.middleware_stack)
     monkeypatch.setattr(ops.hub.app, "middleware_stack", hub_time)
