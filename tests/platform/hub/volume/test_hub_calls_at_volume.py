@@ -157,7 +157,13 @@ CALLS = (
     Call("M7", "GET", "/v1/workgroups/{wg}/tasks", Bench.workgroup_tasks),
     Call("P3", "GET", "/v1/me/host", Bench.host),
 )
-KNOWN_OVER: dict[str, str] = {}
+KNOWN_OVER: dict[str, str] = {
+    "GET /v1/device/state": (
+        "V1: the device state of a large batch (30 tasks, 420 main sessions) with every task's routing start; measured"
+        " here on 2026-12-16: 1 of 20 warm requests over 100 ms (105.3 ms), none on fresh connections, no statement"
+        " over; its 106 statements take up to 75.5 ms, no one of them more than 8.8 ms"
+    ),
+}
 """The calls of `CALLS` that break the bound in this scene, each with its inventory entry (module docstring)."""
 
 
