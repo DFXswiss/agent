@@ -49,15 +49,22 @@ PAGE_DEFAULT, PAGE_MAX = 50, 200
 
 
 def _part(
-    board: dict[str, Any], readable: Sequence[UUID], where: tuple[list[str], list[Any]], sprint: UUID | None
+    board: dict[str, Any],
+    readable: Sequence[UUID],
+    where: tuple[list[str], list[Any]],
+    sprint: UUID | Sequence[UUID] | None,
 ) -> tuple[str, list[Any]]:
-    """The statement of one part's tasks (`id`, `rank` and the columns the unit sums) under the request's filters: the
-    tasks of `sprint`, or the backlog proper (module docstring)."""
+    """The statement of one part's tasks (`id`, `sprint_id`, `rank` and the columns the unit sums) under the request's
+    filters: the tasks of `sprint` (of each of several sprints, for the statements over every sprint of the backlog,
+    `_sprint_parts`), or the backlog proper (module docstring)."""
     clauses = ["t.topic_id = %s", "t.wg_id = ANY(%s::uuid[])", *where[0]]
     params: list[Any] = [board["topic_id"], list(readable), *where[1]]
-    if sprint is not None:
+    if isinstance(sprint, UUID):
         clauses.append("t.sprint_id = %s")
         params.append(sprint)
+    elif sprint is not None:
+        clauses.append("t.sprint_id = ANY(%s::uuid[])")
+        params.append(list(sprint))
     elif board["mode"] == "scrum" and not board["computed"]:
         clauses += [
             "t.sprint_id IS NULL",
@@ -67,10 +74,34 @@ def _part(
     else:
         clauses += ["t.status = 'todo'", "hub.task_level(t.issue_type, t.type_id) <> 'epic'"]
     sql = (
-        "SELECT t.id, t.rank, t.status, t.points, t.remaining_seconds, t.estimate_seconds FROM hub.task t"
+        "SELECT t.id, t.sprint_id, t.rank, t.status, t.points, t.remaining_seconds, t.estimate_seconds FROM hub.task t"
         f" WHERE {' AND '.join(clauses)}"
     )
     return sql, params
+
+
+def _sprint_parts(
+    connection: Connection, unit: str, part: tuple[str, list[Any]], limit: int
+) -> tuple[dict[UUID, tuple[int, int]], dict[UUID, list[UUID]]]:
+    """The figures and the first `limit` tasks by rank of every sprint of `part` (a part over several sprints): two
+    statements for all of them, whatever their number - one statement per sprint would cost a round trip and a plan
+    each, the most of the backlog's time at a volume like production's (rule E-87)."""
+    sql, params = part
+    figures = {
+        row[0]: (int(row[1]), int(row[2]))
+        for row in connection.execute(
+            f"SELECT sprint_id, count(*), {store.UNIT_SQL[unit]} FROM ({sql}) t GROUP BY sprint_id", params
+        ).fetchall()
+    }
+    first: dict[UUID, list[UUID]] = {}
+    for task, sprint in connection.execute(
+        "SELECT id, sprint_id FROM (SELECT c.id, c.sprint_id,"
+        f" row_number() OVER (PARTITION BY c.sprint_id ORDER BY c.rank) AS n FROM ({sql}) c) r"
+        " WHERE n <= %s ORDER BY sprint_id, n",
+        (*params, limit),
+    ).fetchall():
+        first.setdefault(sprint, []).append(task)
+    return figures, first
 
 
 def _figures(connection: Connection, unit: str, part: tuple[str, list[Any]]) -> tuple[int, int]:
@@ -107,10 +138,14 @@ def backlog(connection: Connection, user: UUID, org: UUID, ref: boards.BoardRef,
     sections = []
     shown: list[UUID] = []
     with task_query.bounded(connection, True):
+        figures: dict[UUID, tuple[int, int]] = {}
+        firsts: dict[UUID, list[UUID]] = {}
+        if sprints:
+            part = _part(board, readable, asked, [sprint.id for sprint in sprints])
+            figures, firsts = _sprint_parts(connection, unit, part, SPRINT_ROWS)
         for sprint in sprints:
-            part = _part(board, readable, asked, sprint.id)
-            count, estimate = _figures(connection, unit, part)
-            first = _first(connection, part, SPRINT_ROWS)
+            count, estimate = figures.get(sprint.id, (0, 0))
+            first = firsts.get(sprint.id, [])
             shown += first
             sections.append((sprint, count, estimate, first))
         part = _part(board, readable, asked, None)
