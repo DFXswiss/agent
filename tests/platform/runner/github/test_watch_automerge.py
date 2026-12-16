@@ -149,7 +149,11 @@ class World:
             self.opened.append((op_type, ordered.identity_id))
             yield Client(), SETTINGS
 
+        async def facts_read(env: Any, target: automerge.Target, ordered: automerge.Order) -> Any:
+            return await facts_of(env, target, ordered), None  # a read that fails names no cause here
+
         monkeypatch.setattr(automerge, "facts_of", facts_of)
+        monkeypatch.setattr(automerge, "facts_read", facts_read)
         monkeypatch.setattr(automerge, "merger_client", merger_client)
         monkeypatch.setattr(merge, "migration_refusal", migration_refusal)
 
