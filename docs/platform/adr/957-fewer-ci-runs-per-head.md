@@ -208,7 +208,7 @@ Each came from the creation of a feature branch at the tip of `develop`: GitHub 
 The same happened at `33315c9` and `191b1ac`, the tips of `develop` before it.
 It does not matter who creates the branch: the platform's `github.create_branch`, `git push origin develop:<branch>` or the branch button of GitHub's web page.
 
-What else puts a canceller run on a commit (observed on GitHub, 2026-12-17):
+What else puts a canceller run on a commit (observed on GitHub in the runs named here):
 
 - The close of a pull request runs on the pull request's head commit, also when it was merged, not on the merge commit on its base: the close of #1498 (merged as `33315c9`) ran on its head `8c75672` (run 50168044018).
   For a feature pull request that commit is the branch's own; for a release pull request it is the tip of `develop` or `staging`, the head of the release pull request itself.
