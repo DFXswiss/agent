@@ -41,6 +41,9 @@ from tests.platform.hub.pulls.test_github_app import NOW, Clock, GitHub
 
 OLD = "b" * 40
 TREE, OTHER_TREE = "1" * 40, "2" * 40
+MB, MOVED = "3" * 40, "4" * 40
+"""The merge base of the older head with the base branch, and a later one after a merge of the moved base."""
+CUT = '<https://api.github.test/x?page=2>; rel="next"'
 ON = Switches("local", frozenset({COORDINATOR_REVIEW_CARRY}))
 BASE = "develop"
 PREFIX = f"/repos/{REPO}"
@@ -87,8 +90,10 @@ def patch(*lines: str, start: int = 1) -> str:
     return "\n".join((f"@@ -{start},0 +{start},{len(lines)} @@ def context()", *(f"+{line}" for line in lines)))
 
 
-def compared(github: GitHub, sha: str, files: Any, *, link: str | None = None) -> None:
-    github.queue(f"{PREFIX}/compare/{BASE}...{sha}", ok({"status": "ahead", "files": files}, link=link))
+def compared(github: GitHub, sha: str, files: Any, *, merge_base: str | None = MB, link: str | None = None) -> None:
+    """GitHub's comparison of the base branch with the head `sha`: its merge base and the files of the own diff."""
+    data = {"status": "ahead", "merge_base_commit": None if merge_base is None else {"sha": merge_base}, "files": files}
+    github.queue(f"{PREFIX}/compare/{BASE}...{sha}", ok(data, link=link))
 
 
 def changed_file(text: str = patch("x = 1"), name: str = "src/a.py", **extra: Any) -> dict[str, Any]:
@@ -156,10 +161,15 @@ def test_a_comparison_that_proves_nothing_has_no_patch_id(files: Any) -> None:
 # ------------------------------------------------------------------------------------------------- the judgement
 
 
-def test_the_same_tree_carries_both_runs(app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A message-only change (or a head that changes nothing) keeps the tree: both runs carry over with the evidence
-    `tree`, and each address is read once for both runs."""
+def test_the_same_tree_on_the_same_merge_base_carries_both_runs(
+    app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A message-only change (or a head that changes nothing) keeps the tree and the merge base: both runs carry over
+    with the evidence `tree`, also when the comparison is too long to prove a patch-id, and each address is read once
+    for both runs."""
     monkeypatch.setattr(carry, "_model", lambda _repo, _base: None)
+    compared(github, HEAD, [changed_file()], link=CUT)
+    compared(github, OLD, [changed_file()], link=CUT)
     commit(github, HEAD, TREE)
     commit(github, OLD, TREE)
     second_comment(github, 302)
@@ -169,6 +179,25 @@ def test_the_same_tree_carries_both_runs(app: GitHubApp, github: GitHub, monkeyp
         machine.Carry(2, "carried", OLD, 302, AT, "tree", TREE),
     ]
     assert github.paths().count(f"{PREFIX}/git/commits/{HEAD}") == 1
+    assert github.paths().count(f"{PREFIX}/compare/{BASE}...{HEAD}") == 1
+
+
+def test_the_same_tree_on_a_moved_merge_base_is_judged_by_its_own_diff(app: GitHubApp, github: GitHub) -> None:
+    """A merge of the moved base whose conflict was resolved by keeping the own side keeps the tree, but the own diff
+    now reverts the base's change: no carry by the tree, the patch-ids decide - here `changed`; a comparison that names
+    no merge base proves nothing by the tree either."""
+    compared(github, HEAD, [changed_file(patch("-b-base-fix", "+B-pr"))], merge_base=MOVED)
+    compared(github, OLD, [changed_file(patch("-b", "+B-pr"))])
+    commit(github, HEAD, TREE)
+    commit(github, OLD, TREE)
+    [found] = judge(app, due(1), AT) or []
+    assert (found.outcome, found.evidence, found.value) == ("changed", "patch_id", None)
+    compared(github, HEAD, [changed_file()], merge_base=None, link=CUT)
+    compared(github, OLD, [changed_file()], merge_base=None)
+    commit(github, HEAD, TREE)
+    commit(github, OLD, TREE)
+    [unproven] = judge(app, due(1), AT) or []
+    assert unproven.outcome == "unproven"
 
 
 def test_a_base_move_with_the_same_own_diff_carries_by_patch_id(
@@ -180,7 +209,7 @@ def test_a_base_move_with_the_same_own_diff_carries_by_patch_id(
     monkeypatch.setattr(carry, "_model", lambda _repo, _base: None)
     commit(github, HEAD, TREE)
     commit(github, OLD, OTHER_TREE)
-    compared(github, HEAD, [changed_file(patch("x = 1", start=9))])
+    compared(github, HEAD, [changed_file(patch("x = 1", start=9))], merge_base=MOVED)
     compared(github, OLD, [changed_file(patch("x = 1", start=2))])
     second_comment(github, 302)
     found = judge(app, due(1, 2), AT) or []
@@ -200,10 +229,8 @@ def test_another_own_diff_is_changed_and_an_unread_one_unproven(app: GitHubApp, 
     [found] = judge(app, due(1), AT) or []
     assert (found.outcome, found.evidence, found.value) == ("changed", "patch_id", None)
     commit(github, HEAD, None)  # a commit without a tree proves nothing by its tree
-    commit(github, OLD, OTHER_TREE)
-    compared(github, HEAD, [changed_file()], link='<https://api.github.test/x?page=2>; rel="next"')  # may be cut
-    compared(github, OLD, [changed_file()])
-    app.etags.clear()
+    compared(github, HEAD, [changed_file()], link=CUT)  # may be cut
+    github.queue(f"{PREFIX}/compare/{BASE}...{OLD}", ok([]))  # an answer out of form names nothing
     [unproven] = judge(app, due(1), AT) or []
     assert (unproven.outcome, unproven.evidence, unproven.value) == ("unproven", None, None)
 
@@ -232,6 +259,8 @@ def test_review_2_of_the_policy_s_model_and_a_comment_that_is_no_record(
 ) -> None:
     monkeypatch.setattr(carry, "_model", lambda _repo, _base: reviews.NUMBER)
     second_comment(github, 302)
+    compared(github, HEAD, [changed_file()])
+    compared(github, OLD, [changed_file()])
     commit(github, HEAD, TREE)
     commit(github, OLD, TREE)
     [found] = judge(app, due(2), AT) or []
@@ -260,14 +289,15 @@ def test_the_model_comes_from_the_approval_policy(monkeypatch: pytest.MonkeyPatc
 def test_a_failed_read_ends_holds_or_proves_nothing(app: GitHubApp, github: GitHub) -> None:
     """A read the budget holds ends the pass (raised); a transient failure records nothing (None); any other failure
     leaves every run `unproven`."""
-    github.queue(f"{PREFIX}/git/commits/{HEAD}", httpx.Response(429, headers={"retry-after": "30"}))
+    compare = f"{PREFIX}/compare/{BASE}...{HEAD}"
+    github.queue(compare, httpx.Response(429, headers={"retry-after": "30"}))
     with pytest.raises(GitHubAppError) as held:
         judge(app, due(1, 2), AT)
     assert held.value.code == "rate_limited"
     app.guard.hold_until = None
-    github.queue(f"{PREFIX}/git/commits/{HEAD}", httpx.Response(502))
+    github.queue(compare, httpx.Response(502))
     assert judge(app, due(1, 2), AT) is None
-    github.queue(f"{PREFIX}/git/commits/{HEAD}", httpx.Response(404, json={"message": "Not Found"}))
+    github.queue(compare, httpx.Response(404, json={"message": "Not Found"}))
     found = judge(app, due(1, 2), AT) or []
     assert [(item.run, item.outcome, item.comment_id) for item in found] == [(1, "unproven", 301), (2, "unproven", 302)]
 
@@ -353,6 +383,8 @@ def test_a_pass_judges_keeps_and_the_machine_counts_the_carry(
     _session(ops, session, "idle")
     assert _sweep(ops, now) == 0  # an older clean review could carry over: the head waits for the judgement
     assert _state(ops, task).step == "observe"
+    compared(github, HEAD, [changed_file()])
+    compared(github, OLD, [changed_file()])
     commit(github, HEAD, TREE)
     commit(github, OLD, TREE)
     second_comment(github, 302)
@@ -378,12 +410,13 @@ def test_a_pass_waits_holds_back_and_takes_every_task_in_turn(
     task, _session_id, _repo, now = _observed(ops)
     assert asyncio.run(carry.judge_due(_context(ops, now, Switches("local")), app)) == 0  # the switch off
     assert carry._last[0] is None
-    github.queue(f"{PREFIX}/git/commits/{HEAD}", httpx.Response(502))
+    compare = f"{PREFIX}/compare/{BASE}...{HEAD}"
+    github.queue(compare, httpx.Response(502))
     assert asyncio.run(carry.judge_due(_context(ops, now), app)) == 0  # transient: nothing kept
     assert asyncio.run(carry.judge_due(_context(ops, now + timedelta(seconds=10)), app)) == 0  # within the pass time
     assert _state(ops, task).carry == ()
     monkeypatch.setattr(carry, "PER_PASS", 1)
-    github.queue(f"{PREFIX}/git/commits/{HEAD}", httpx.Response(404, json={"message": "Not Found"}))
+    github.queue(compare, httpx.Response(404, json={"message": "Not Found"}))
     assert asyncio.run(carry.judge_due(_context(ops, now + timedelta(minutes=1)), app)) == 1
     assert carry._after[0] == UUID(task)  # a full pass: the next one goes on after it
     assert [item.outcome for item in _state(ops, task).carry] == ["unproven", "unproven"]

@@ -7,16 +7,18 @@ Review 2 of a new head when the hub proves that the task's own diff did not chan
 - **Candidates** (`candidates`): for each review run the newest A38 review comment of the pull request's author on
   another head (`hub.core_review`, the author's comments only, as the guard counts them); a run whose newest comment
   reports no defect may carry over to the head.
-- **Judged** (`judge`): with the hub's read-only App (ADR-1137), never with a device. First the tree of both heads
-  (`GET /repos/{repo}/git/commits/{sha}`): the same tree - a message-only change, or a head that changes nothing - is
-  `carried` with the evidence `tree`. Else the own diff of each head against the base branch (`GET
-  /repos/{repo}/compare/{base}...{sha}`: the diff from the merge base to the head, so a base that moved is no change):
-  the same `patch_id` is `carried` with the evidence `patch_id`, another one `changed`. A comparison that may be cut
-  (`MAX_FILES` files, a next page) or a file without a patch (binary, too large, a mode change) proves nothing:
-  `unproven`. Review 2 carries over only when its comment's block names the older head with the integer defects 0 and,
-  where the approval policy names the model of Review 2 for the base, that model on every pass lane (ADR-1153) - else
-  `unproven`. A read the budget holds ends the pass (`HOLDING`); a transient failure (`TRANSIENT`) records nothing, so
-  the next pass reads again; any other failure is `unproven`.
+- **Judged** (`judge`): with the hub's read-only App (ADR-1137), never with a device. The comparison of each head with
+  the base branch (`GET /repos/{repo}/compare/{base}...{sha}`) names its merge base and its own diff, the diff from the
+  merge base to the head. The same tree of both heads (`GET /repos/{repo}/git/commits/{sha}`) on the same merge base -
+  a message-only change, or a head that changes nothing - is `carried` with the evidence `tree`; the same tree on
+  another merge base is no proof (a merge of the base resolved by keeping the own side keeps the tree and changes the
+  own diff). Else the same `patch_id` of the own diffs is `carried` with the evidence `patch_id`, another one
+  `changed`. A comparison that may be cut (`MAX_FILES` files, a next page) or a file without a patch (binary, too
+  large, a mode change) proves no patch-id: `unproven`, unless tree and merge base prove it. Review 2 carries over
+  only when its comment's block names the older head with the integer defects 0 and, where the approval policy names
+  the model of Review 2 for the base, that model on every pass lane (ADR-1153) - else `unproven`. A read the budget
+  holds ends the pass (`HOLDING`); a transient failure (`TRANSIENT`) records nothing, so the next pass reads again;
+  any other failure is `unproven`.
 - **The patch-id** (`patch_id`): `git patch-id --stable --verbatim` on GitHub's patches - each file's hunks without
   their line numbers, every line with its whitespace (an indentation can change what code does), the files in the
   order of their names, hashed with SHA-256 together with each file's status and names. Two heads with the same
@@ -30,7 +32,8 @@ Review 2 of a new head when the hub proves that the task's own diff did not chan
   current head and lacks a judgement of a run that has a candidate and no review comment of the head. Each pass goes
   on after the last task the pass before looked at, so every task is looked at in turn.
 - **Counted** (`covered`): a merge obligation of ADR-1153 counts a carried run as the review of the merged head
-  (`agent_hub.tasks.obligations`).
+  (`agent_hub.tasks.obligations`): a record the hub wrote while the switch was on keeps counting for the head it names;
+  the machine counts a record only while the switch is on (`machine.Facts.carry_on`).
 """
 
 from __future__ import annotations
@@ -175,7 +178,7 @@ class Reads:
         self.app = app
         self.item = item
         self.trees: dict[str, str | None] = {}
-        self.diffs: dict[str, str | None] = {}
+        self.diffs: dict[str, tuple[str | None, str | None]] = {}
 
     async def tree(self, sha: str) -> str | None:
         """The tree SHA of a commit, None out of form."""
@@ -186,14 +189,17 @@ class Reads:
             self.trees[sha] = value if isinstance(value, str) and SHA.fullmatch(value) else None
         return self.trees[sha]
 
-    async def diff(self, sha: str) -> str | None:
-        """The patch-id of the head's own diff against the base branch (`patch_id`), read without the ETag cache."""
+    async def diff(self, sha: str) -> tuple[str | None, str | None]:
+        """The merge base of the head with the base branch and the patch-id of its own diff against it (`patch_id`),
+        read without the ETag cache; None for what does not read."""
         if sha not in self.diffs:
             base = quote(self.item.base, safe="")
             answer = await self.app.rest(f"/repos/{self.item.repo}/compare/{base}...{sha}", keep=False)
-            data = answer.data
-            files = data.get("files") if isinstance(data, dict) and not answer.has_next else None
-            self.diffs[sha] = patch_id(files)
+            data = answer.data if isinstance(answer.data, dict) else {}
+            merge_base = data.get("merge_base_commit")
+            found = merge_base.get("sha") if isinstance(merge_base, dict) else None
+            files = None if answer.has_next else data.get("files")
+            self.diffs[sha] = (found if isinstance(found, str) and SHA.fullmatch(found) else None, patch_id(files))
         return self.diffs[sha]
 
     async def review2_counts(self, found: Candidate) -> bool:
@@ -229,11 +235,10 @@ async def _judged(reads: Reads, found: Candidate, now: datetime) -> Carry:
     judged = Carry(found.run, UNPROVEN, found.head, found.comment_id, now)
     if found.run == 2 and not await reads.review2_counts(found):
         return judged
+    (base, mine), (their_base, theirs) = await reads.diff(head), await reads.diff(found.head)
     tree = await reads.tree(head)
-    if tree is not None and tree == await reads.tree(found.head):
+    if tree is not None and tree == await reads.tree(found.head) and base is not None and base == their_base:
         return replace(judged, outcome=CARRIED, evidence=TREE, value=tree)
-    mine = await reads.diff(head)
-    theirs = await reads.diff(found.head)
     if mine is None or theirs is None:
         return judged
     if mine == theirs:

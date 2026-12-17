@@ -25,8 +25,9 @@ Every wait counts from the delivery of the job that started its step (`_began`).
 A job that fixes something counts one round; the round after `ROUNDS` asks the person instead. A fix job after which no
 new head comes within `FIX_WAIT` asks the person too. Every number is a constant of version 1 (ADR-1417 section 4).
 
-**Carry-over** (ADR-1468, switch `coordinator_review_carry`): a run without a review comment of the head counts the
-hub's judgement `carried` of that run (`State.carry`, written by `agent_hub.coordinator.carry`) as its review - the
+**Carry-over** (ADR-1468, switch `coordinator_review_carry`): while the switch is on (`Facts.carry_on`), a run without
+a review comment of the head counts the hub's judgement `carried` of that run (`State.carry`, written by
+`agent_hub.coordinator.carry`) as its review - the
 comment of the older head whose own diff the hub proved the same (`Review.carried_from`). While the switch is on and an
 older clean review of a run could carry (`Facts.carriable`), a newly observed head waits at most `CARRY_WAIT` for the
 judgement before the run's job is given. A carried Review 1 starts no light checks of the head (ADR-902 dispatches them
@@ -147,6 +148,8 @@ class Facts:
     fixer: bool
     carriable: frozenset[int] = frozenset()
     """The runs an older clean review could carry over to the head while the switch is on (ADR-1468)."""
+    carry_on: bool = False
+    """The switch `coordinator_review_carry` is on: only then does a judgement `carried` count (ADR-1468)."""
     light_ran: bool = False
     """The light checks of the trusted lifecycle have a run on the head (`light_missing` false in auto-merge's facts of
     the head)."""
@@ -327,7 +330,7 @@ def _carried(facts: Facts, state: State, run: int) -> Review | None:
     repository, whose full suite and local CI report need review comments of the head (ADR-655) -, else None."""
     own = facts.review1 if run == 1 else facts.review2
     judged = state.judged(run)
-    if own is not None or judged is None or judged.outcome != CARRIED or facts.private:
+    if own is not None or judged is None or judged.outcome != CARRIED or facts.private or not facts.carry_on:
         return own
     if run == 1 and state.own_review1:
         return own

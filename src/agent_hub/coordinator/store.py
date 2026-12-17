@@ -132,9 +132,9 @@ def facts(
         for row in connection.execute(_REVIEWS, (repo_id, number, head)).fetchall()
     }
     carriable: frozenset[int] = frozenset()
+    carry_on = switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY)
     # a judgement can come: the reader reads the repository, and it is public (a private one carries nothing)
-    reads = pull[19] == "ok" and pull[20] is None and not private
-    if reads and switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY):
+    if carry_on and pull[19] == "ok" and pull[20] is None and not private:
         from . import carry  # noqa: PLC0415 - the carry-over reads this module
 
         carriable = frozenset(carry.candidates(connection, repo_id, number, head, author))
@@ -155,6 +155,7 @@ def facts(
         turn_ended=session in TURN_ENDED,
         fixer=merge == "conflict" and autofix.in_effect(connection, switches, pull_id),
         carriable=carriable,
+        carry_on=carry_on,
         # the light checks have a run on the head, whatever the freshness of the facts' other values (ADR-1468)
         light_ran=pull[13] == head and built is not None and built.get("light_missing") is False,
     )

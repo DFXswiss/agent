@@ -37,6 +37,7 @@ def facts(**changes: object) -> Facts:
         review2=None,
         turn_ended=True,
         fixer=False,
+        carry_on=True,  # the switch `coordinator_review_carry` on; without a judgement it changes nothing
     )
     return replace(base, **changes)  # type: ignore[arg-type]
 
@@ -245,6 +246,9 @@ def test_a_carried_review_counts_as_the_head_s_and_its_jobs_name_it() -> None:
     private = step(facts(private=True, light_ran=True), observed(judged(1), judged(2)))
     assert private.order is not None
     assert private.order.kind == "review_1"  # a private repository's suite needs a Review 1 comment of the head
+    off = step(facts(carry_on=False, light_ran=True), observed(judged(1), judged(2)))
+    assert off.order is not None
+    assert off.order.kind == "review_1"  # the switch off: no judgement counts, also one recorded while it was on
     for outcome in (machine.CHANGED, machine.UNPROVEN):
         given = step(facts(carriable=frozenset({1})), observed(judged(1, outcome)))
         assert given.order is not None

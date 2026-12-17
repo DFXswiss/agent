@@ -4,7 +4,7 @@ Status: Proposed (2026-12-17, decision of the owner); amends [ADR-1153](1153-a-m
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67)
 - Deviates from DESIGN.md: no
-- Summary: For a task in the working mode `coordinator`, the hub proves with its read-only App whether a new head has the same own diff as the head of the last clean Review 1 or Review 2: the same tree, or the same patch-id of the own diff against the merge base after a base move.
+- Summary: For a task in the working mode `coordinator`, the hub proves with its read-only App whether a new head has the same own diff as the head of the last clean Review 1 or Review 2: the same tree on the same merge base, or the same patch-id of the own diff against the merge base after a base move.
   It records the judgement with its evidence, and a carried review counts as the review of the new head: the coordinator gives no review job for it, and a merge obligation of ADR-1153 counts it.
   The checks still run on the new head; a private repository, whose full suite needs a Review 1 comment of the head, carries nothing.
   A head whose conflict resolution changed the own diff keeps today's reduced review (ADR-1193).
@@ -38,12 +38,14 @@ The decision, as the task's order states it:
 - Candidates (`agent_hub.coordinator.carry.candidates`): per review run, the newest A38 review comment of the pull request's author on another head of the pull request; a run whose newest comment reports no defect may carry over.
 - A run that has a review comment of the head itself needs no judgement: the comment of the head always wins.
 - The hub judges in its pull reader's pass, on the reader's loop and rate budget, at most every 30 seconds and five tasks at a time (`judge_due`).
-- First the trees of both heads (`GET /repos/{repo}/git/commits/{sha}`): the same tree - a message-only change, or a head that changes nothing - is `carried` with the evidence `tree`.
-- Else the own diff of each head against the base branch (`GET /repos/{repo}/compare/{base}...{sha}`, the diff from the merge base to the head): the same patch-id is `carried` with the evidence `patch_id`, another one `changed`.
+- The comparison of each head with the base branch (`GET /repos/{repo}/compare/{base}...{sha}`) names its merge base and its own diff, the diff from the merge base to the head.
+- The same tree of both heads (`GET /repos/{repo}/git/commits/{sha}`) on the same merge base - a message-only change, or a head that changes nothing - is `carried` with the evidence `tree`.
+- The same tree on another merge base proves nothing by itself: a merge of the moved base whose conflict was resolved by keeping the own side keeps the tree and changes the own diff (it now reverts the base's change).
+- Else the same patch-id of the two own diffs is `carried` with the evidence `patch_id`, another one `changed`.
 - The patch-id is `git patch-id --stable --verbatim` on GitHub's patches: hunks without their line numbers, every line with its whitespace, files in the order of their names, hashed with SHA-256 together with each file's status and names.
 - It keeps the whitespace that the default `git patch-id` drops, because an indentation can change what code does: stricter than the owner's `--stable`, so it carries fewer heads, never a head with another meaning.
 - A base change inside a hunk's context changes the patch-id, so such a head is not carried.
-- A comparison that may be cut (300 files, a further page) or a file without a patch (binary, too large, a mode change) proves nothing: `unproven`.
+- A comparison that may be cut (300 files, a further page) or a file without a patch (binary, too large, a mode change) proves no patch-id: `unproven`, unless the same tree on the same merge base proves the head.
 - Review 2 carries over only when its comment's block names the older head with the integer defects 0 and, where the approval policy names the model of Review 2 for the base, that model on every pass lane (ADR-1153 decision 3); else `unproven`.
 - A read the budget holds ends the pass, a transient failure records nothing (the next pass reads again), any other failure is `unproven`.
 
@@ -59,11 +61,13 @@ The decision, as the task's order states it:
 
 ### 3. Where a carried review counts
 
-- The coordinator's machine (`agent_hub.coordinator.machine`): a run without a review comment of the head counts the judgement `carried` as its review, so it gives no review job for it.
+- The coordinator's machine (`agent_hub.coordinator.machine`): while the switch is on, a run without a review comment of the head counts the judgement `carried` as its review, so it gives no review job for it.
+- With the switch off the machine counts no judgement, also one recorded while it was on: switching it off stops every carry of an open head at once.
 - A newly observed head waits at most 10 minutes (`CARRY_WAIT`) for the judgement while an older clean review could carry over and the hub's reader reads the repository; where it does not read (throttled, a read error), no judgement can come and the head does not wait.
 - Review 2's job names a carried Review 1 with its older head, and the closing comment names every carried A38 record with its head (`texts.CARRIED_LINE`).
 - The merge obligation of ADR-1153 decision 4 (`agent_hub.tasks.obligations.carried`): a word `missing` or `stale` of a carried run becomes `ok` (Review 1) or `clean` (Review 2) in the facts of the hub and of the device before they open or change an obligation.
 - The words a device reported are kept as read (`hub.merge_review`).
+- A record the hub wrote while the switch was on keeps counting for the merge obligation of the head it names, whatever the switch says later: the head was reviewed under that record when it was merged.
 
 ### 4. The light checks and the full suite
 
@@ -78,7 +82,7 @@ The decision, as the task's order states it:
 
 ### 5. What stays as it is
 
-- Without the mode, or with the switch off, nothing of this ADR runs and every head is reviewed as today.
+- Without the mode, or with the switch off, the hub judges nothing and the machine counts no judgement, so every head is reviewed as today; only the merge obligation of a head merged under a record written while the switch was on counts that record (section 3).
 - A head whose own diff changed - also by a conflict resolution - keeps today's process, and a `merge` or `markdown` head the reduced review of ADR-1193.
 - No new rule, refusal or gate.
 

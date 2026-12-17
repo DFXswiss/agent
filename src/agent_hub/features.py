@@ -131,8 +131,9 @@ COORDINATOR_REVIEW_CARRY = "coordinator_review_carry"
 """The carry-over of Review 1 and Review 2 in the working mode `coordinator` (ADR-1468, `agent_hub.coordinator.carry`):
 the hub judges whether a new head of a pull request of a task in the mode has the same own diff as the head of its last
 clean review, records the judgement in the mode's driver state, and the machine counts a carried review as the head's.
-While it is off the hub judges nothing and the machine works as ADR-1417 version 1; judgements recorded while it was on
-stay in the driver state's history."""
+While it is off the hub judges nothing and the machine counts no judgement, so it works as ADR-1417 version 1; a
+judgement recorded while it was on stays in the driver state and keeps counting for the merge obligation of the head it
+names (ADR-1153)."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,

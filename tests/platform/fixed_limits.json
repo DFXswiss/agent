@@ -2254,6 +2254,9 @@
    "MAX_APPROVALS": "external",
    "MAX_FILES": "external"
   },
+  "src/agent_hub/coordinator/carry.py": {
+   "MAX_FILES": "external"
+  },
   "src/agent_hub/automerge/rules/gate.py": {
    "BRANCH_MAX": "size",
    "COMMAND_MAX": "size",

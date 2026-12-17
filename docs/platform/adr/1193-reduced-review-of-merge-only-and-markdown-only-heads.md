@@ -85,7 +85,7 @@ A head that only merged the base therefore needs a Review 1 and a Review 2 that 
 ## Addendum (2026-12-17): the hub's carry-over record of the coordinator mode
 
 The owner decided on 2026-12-17, in his words: "macht das alles sinn? falls ja dann go" ([ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md), "Owner decision of 2026-12-17").
-For a task in the working mode `coordinator`, "Review 2 names exactly the merged head" also holds when the hub's carry-over record names that head: the hub proved the task's own diff unchanged against the head of a clean review (the same tree, or the same patch-id of the own diff against the merge base).
+For a task in the working mode `coordinator`, "Review 2 names exactly the merged head" also holds when the hub's carry-over record names that head: the hub proved the task's own diff unchanged against the head of a clean review (the same tree on the same merge base, or the same patch-id of the own diff against the merge base).
 Such a record carries Review 1 and Review 2 over a `merge` head whose own diff did not change, so the reduced review of section 2 is not needed for it.
 A `merge` head whose conflict resolution changed the own diff has another patch-id: the hub does not carry it, and it keeps the reduced review of this ADR.
 Where the record counts today and where not yet is ADR-1468 sections 3 and 6.
