@@ -22,11 +22,13 @@ responsible task: a reviewer is not the author.
 Rules 1 to 4 hold for an open and a closed task alike.
 
 5. while the switch `pull_supervision` is on (ADR-1490, the owner's decision of 2026-12-17, option A): the hub's
-   supervision of the responsible task has woken its session for this head or escalated it (`hub.task_supervision`, a
-   `woken` or `escalated` row whose `heads` name this pull request's row at exactly this head, whatever row is the
-   task's newest). That head is the supervision's; neither guard wakes the session twice for it. The skip is per head:
-   a new head is decided again unless the supervision woke or escalated that one too. With the switch off the rule
-   reads nothing, whatever rows exist.
+   supervision has woken a session for this head or escalated it, for any task (`hub.task_supervision`, a `woken` or
+   `escalated` row whose `heads` name this pull request's row at exactly this head, whatever row is that task's
+   newest). The supervision wakes the task that moved the head after a person's input, which need not be the
+   responsible task (a task that pushed to, rebased or resolved the conflicts of another task's pull request). That
+   head is the supervision's; neither guard wakes a session for it again. The skip is per head: a new head is decided
+   again unless the supervision woke or escalated that one too. With the switch off the rule reads nothing, whatever
+   rows exist.
 
 Otherwise the hub orders once per pull request, head and session (`hub.core_pull_order`, unique):
 
@@ -45,10 +47,12 @@ row of the pull request).
 
 **Locks.** The task's prompt lock is tried first (`tasks.service.PROMPT_LOCK`, the first lock of every writer of a
 task's prompts), then the task row without waiting (`watch._task_free`): a pull request whose task another writer holds
-is decided by the next pass, nothing waits (ADR-1191 section 3). The supervision decides a task under the same row,
-taken the same way (`agent_hub.supervision.store.step`, `FOR UPDATE SKIP LOCKED`), and rule 5 reads its rows only
-under it: of two sweeps that decide the same task at once, one skips it and decides on its next pass, after the other
-committed its row or its order, so they never both wake the session for one head.
+is decided by the next pass, nothing waits (ADR-1191 section 3). While the switch `pull_supervision` is on, the lock of
+the pull request follows, tried as well (`agent_hub.supervision.facts.pull_lock`, keyed by its row), and rule 5 reads
+the supervision's rows only under it. The supervision takes the same lock of every pull request of the task it decides
+before it reads the guard's orders (`agent_hub.supervision.store.step`): of two sweeps that decide one pull request at
+once, for the same task or for two, one skips it and decides on its next pass, after the other committed its row or its
+order, so they never both wake a session for one head (ADR-1490 section 5).
 """
 
 from __future__ import annotations
@@ -70,6 +74,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import create_main_session
 from agent_hub.sessions.prompts import OPEN_PULL_REASON
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task
+from agent_hub.supervision.facts import HEAD_ROLES, pull_lock
 from agent_hub.tasks.completion import RUNNING
 
 Connection = psycopg.Connection[Any]
@@ -107,11 +112,14 @@ _BUSY = (
     " OR EXISTS (SELECT 1 FROM hub.task_mode WHERE task_id = %(task)s AND mode = %(mode)s AND state = 'on')"
 )
 _SUPERVISED = (
-    "SELECT EXISTS (SELECT 1 FROM hub.task_supervision s WHERE s.task_id = %s AND s.event IN ('woken', 'escalated')"
+    "SELECT EXISTS (SELECT 1 FROM hub.task_supervision s WHERE s.task_id IN (SELECT ct.task_id FROM hub.core_pull_task"
+    " ct WHERE ct.repo_id = %s AND ct.number = %s AND ct.role = ANY(%s)) AND s.event IN ('woken', 'escalated')"
     " AND s.heads @> %s)"
 )
-"""Rule 5: a wake or an escalation of the supervision of the task naming the pull request's row at its head (the rows
-of the task by the index `task_supervision_task`)."""
+"""Rule 5: a wake or an escalation of the supervision of any task naming the pull request's row at its head. The
+supervision names a pull request only for a task with a link that moved its head (`supervision.facts.HEAD_ROLES`), and
+the hub deletes no link (E-66), so the tasks of those links (by the index `core_pull_task_pull`) are every task such a
+row can belong to, and their rows are read by the index `task_supervision_task`: no index over `heads` is needed."""
 
 
 @dataclass(frozen=True)
@@ -248,11 +256,11 @@ def _held(connection: Connection, task: TaskRow, now: datetime) -> tuple[Step | 
     return None, newest
 
 
-def supervised(connection: Connection, pull: Pull, task_id: UUID) -> bool:
-    """Rule 5 (module docstring): the supervision of the task woke its session for the pull request's head or
-    escalated it; read under the task's row lock."""
+def supervised(connection: Connection, pull: Pull) -> bool:
+    """Rule 5 (module docstring): the supervision woke a session for the pull request's head or escalated it, for any
+    task; read under the pull request's lock (`step`)."""
     head = Jsonb([{"id": str(pull.pull_id), "head": pull.head_sha}])
-    row = connection.execute(_SUPERVISED, (task_id, head)).fetchone()
+    row = connection.execute(_SUPERVISED, (pull.repo_id, pull.number, list(HEAD_ROLES), head)).fetchone()
     return bool(cast(tuple[bool], row)[0])
 
 
@@ -286,8 +294,11 @@ def step(
     # `tasks.responsible` names only a task of `hub.task`, and the hub never deletes a task (E-66); `_unlocked` returned
     # a task, so the pull request was read and is not None - the casts only narrow the types
     task, pull = cast(TaskRow, lock_task(connection, found)), cast(Pull, pull)
-    if supervision and supervised(connection, pull, task.id):
-        return Step("left", why="supervision")
+    if supervision:
+        if not pull_lock(connection, pull.pull_id):
+            return Step("busy")  # the supervision decides a task of this pull request now
+        if supervised(connection, pull):
+            return Step("left", why="supervision")
     held, newest = _held(connection, task, now)
     if held is not None:
         return held

@@ -29,10 +29,16 @@
   so an unchanged row keeps its older `read_at` and still counts as read. A reader that is not configured, failed or
   has not completed a reconciliation since the turn end leaves it unread (`Facts.unread`).
 - While the switch `open_pull_guard` is on, a pull request is `guarded` when the guard of ADR-1517 ordered a notice or
-  a start for this task at exactly its current head (`hub.core_pull_order`, the index `core_pull_order_once`): that
-  head is the guard's, and the supervision does not wake the session for it again (`rules.case`, the owner's decision
-  of 2026-12-17, option A). The caller holds the task's row, under which the guard orders too
-  (`agent_hub.openpulls.store`). With the switch off no order counts, whatever rows exist.
+  a start for any task at exactly its current head (`hub.core_pull_order`, the index `core_pull_order_once`): that
+  head is the guard's, and the supervision does not wake a session for it again (`rules.case`, the owner's decision
+  of 2026-12-17, option A). The guard orders for the pull request's responsible task, which need not be the task the
+  supervision decides (a task that pushed to, rebased or resolved the conflicts of another task's pull request), so
+  the skip is per pull request and head, whatever the task. With the switch off no order counts, whatever rows exist.
+- Before the caller reads the facts with the guard's orders it holds the lock of every open pull request whose head the
+  task moved (`lock_pulls`, `PULL_LOCK`), tried and never waited for; the guard takes the same lock of the pull request
+  it decides before it reads the supervision's rows (`agent_hub.openpulls.store.step`). So of two decisions of one
+  pull request at once, for the same task or for two, one skips it and decides on its next pass, after the other
+  committed its wake or its order (ADR-1490 section 5).
 """
 
 from __future__ import annotations
@@ -75,7 +81,7 @@ _PULLS = (
     + ", "
     + _REVIEW.format(run=2)
     + ", (%s AND EXISTS (SELECT 1 FROM hub.core_pull_order o WHERE o.repo_id = p.repo_id AND o.number = p.number"
-    " AND o.head_sha = p.head_sha AND o.kind IN ('notice', 'start') AND o.task_id = ct.task_id))"
+    " AND o.head_sha = p.head_sha AND o.kind IN ('notice', 'start')))"
     " FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE ct.task_id = %s AND ct.role = ANY(%s) AND ct.at > %s AND r.full_name IS NOT NULL AND r.unlisted_at IS NULL"
@@ -84,6 +90,29 @@ _PULLS = (
     " AND NOT (p.mergeable = 'conflict' AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha)"
     " ORDER BY p.id"
 )
+PULL_LOCK = 742181490
+"""The class of the lock of one core pull request (`pg_try_advisory_xact_lock(PULL_LOCK, hashtext(hub.core_pull.id))`)
+that the supervision and the guard of ADR-1517 take before either reads the other's rows of it (module docstring).
+Only these two take it, and both only try it: no transaction ever waits for it."""
+_MOVED = (
+    "SELECT DISTINCT p.id FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id"
+    " AND p.number = ct.number WHERE ct.task_id = %s AND ct.role = ANY(%s) AND p.state = 'open' ORDER BY p.id"
+)
+"""The open pull requests whose head the task ever moved (by the index `core_pull_task_task`): every pull request
+`_PULLS` can name, whatever the newest input of a person."""
+
+
+def pull_lock(connection: Connection, pull_id: UUID) -> bool:
+    """The lock of the pull request's row (`PULL_LOCK`), tried and never waited for; whether it is held now."""
+    row = connection.execute("SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (PULL_LOCK, str(pull_id)))
+    return bool(cast(tuple[bool], row.fetchone())[0])
+
+
+def lock_pulls(connection: Connection, task_id: UUID) -> bool:
+    """The locks of every open pull request whose head the task moved (`_MOVED`, module docstring), in the order of
+    their rows; False as soon as another transaction holds one (the caller then decides the task on its next pass)."""
+    moved = connection.execute(_MOVED, (task_id, list(HEAD_ROLES))).fetchall()
+    return all(pull_lock(connection, cast(UUID, row[0])) for row in moved)
 
 
 def read(connection: Connection, task_id: UUID, now: datetime, *, guard: bool = False) -> Facts | None:

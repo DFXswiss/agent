@@ -13,6 +13,7 @@ guard decides as on develop.
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -28,11 +29,13 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.supervision import store
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.supervision.test_supervision import (
+    BACKEND,
     HEAD_APP,
     HEAD_BACKEND,
     Scene,
     _advance,
     _incident,
+    _link,
     _now,
     _push,
     _rows,
@@ -253,3 +256,131 @@ def test_a_head_the_guard_ordered_for_is_left_out_of_the_supervisions_case(ops: 
     _ordered(ops, scene, [(2184, HEAD_APP)])
     assert _sweep(ops, BOTH) == 1
     assert _woken_heads(ops, scene) == [{HEAD_BACKEND}]
+
+
+# The creating task and the pushing task differ (the incident's setup: a task fixes the conflicts of another task's
+# draft after a person's input). The guard orders for the responsible task (`pulls.tasks.responsible`: the newest
+# `created` link of an open task), the supervision wakes the task that moved the head; the skip is per pull request
+# and head, whatever the task.
+
+
+def _creator(ops: Ops, pusher: Scene) -> Scene:
+    """Task A, whose newest `created` link makes it the responsible task of #7026, while the incident's task B pushed
+    its head after the person's input. A's session ended its turn when it was made; A moved no head after an input of
+    a person, so the supervision never names a pull request for it."""
+    task, session = ops.session()
+    ops.desk.transition(session, "idle")
+    at = pusher.person + timedelta(seconds=56)  # after B's own `created` link of #7026
+    _link(ops, pusher.repos[BACKEND], 7026, task, role="created", at=at)
+    return Scene(task, session, pusher.person, pusher.ended, pusher.repos)
+
+
+def _two(ops: Ops) -> tuple[Scene, Scene]:
+    """The creating task A and the pushing task B, both due for the guard; the guard answers #7026 to A."""
+    pusher = _incident(ops)
+    creator = _creator(ops, pusher)
+    _advance(ops, LATER)
+    with ops.hub.pool.connection() as connection:
+        pull = guard.read_pull(connection, UUID(pusher.repos[BACKEND]), 7026)
+    assert pull is not None
+    assert str(pull.task_id) == creator.task
+    return creator, pusher
+
+
+def _order_tasks(ops: Ops) -> list[tuple[Any, ...]]:
+    found: list[tuple[Any, ...]] = ops.desk.rows(
+        "SELECT number, kind, head_sha, task_id::text FROM hub.core_pull_order WHERE org_id = %s"
+        " ORDER BY number, ordered_at",
+        ops.desk.org,
+    )
+    return found
+
+
+def _decide(ops: Ops, number: int) -> guard.Step:
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        return _guard_step(connection, ops, number)
+
+
+def test_the_guard_skips_the_creators_order_for_a_head_the_supervision_woke_the_pusher_for(ops: Ops) -> None:
+    """Supervision woke B at #7026's head: the guard orders nothing for A at that head."""
+    creator, pusher = _two(ops)
+    assert _sweep(ops, BOTH) == 1
+    assert _woken_heads(ops, pusher) == [{HEAD_APP, HEAD_BACKEND}]
+    assert _rows(ops, creator.task) == []
+    assert _guard(ops, BOTH) == {"left": 2, "notice": 1}
+    assert [row[:2] for row in _orders(ops)] == [(7024, "notice")]
+    assert _decide(ops, 7026) == guard.Step("left", why="supervision")
+
+
+def test_the_supervision_does_not_wake_the_pusher_for_a_head_the_guard_ordered_for_the_creator(ops: Ops) -> None:
+    """The guard told A of #7026 at its head first: the supervision's case of B names #2184 alone."""
+    creator, pusher = _two(ops)
+    assert _decide(ops, 7026).kind == "notice"
+    assert _order_tasks(ops) == [(7026, "notice", HEAD_BACKEND, creator.task)]
+    assert _sweep(ops, BOTH) == 1
+    assert _woken_heads(ops, pusher) == [{HEAD_APP}]
+
+
+@pytest.mark.parametrize("event", ["woken", "escalated"])
+def test_a_wake_or_an_escalation_of_the_pusher_makes_the_guard_skip_the_creators_head(ops: Ops, event: str) -> None:
+    creator, pusher = _two(ops)
+    _supervised(ops, pusher, event, [(7026, HEAD_BACKEND)])
+    assert _decide(ops, 7026) == guard.Step("left", why="supervision")
+    _supervised(ops, creator, event, [(7026, "f" * 40)])  # a row of A at another head is none
+    assert _order_tasks(ops) == []
+
+
+def test_a_new_head_is_eligible_again_for_both_whatever_the_task(ops: Ops) -> None:
+    """The guard's order for A at the old head leaves B's case without #7026; B's new head of #7026 is woken. Then that
+    head is the supervision's for the guard, and a further head is the guard's again."""
+    creator, pusher = _two(ops)
+    _ordered(ops, creator, [(7026, HEAD_BACKEND)])
+    assert _sweep(ops, BOTH) == 1
+    _push(ops, 7026, "9" * 40)
+    assert _sweep(ops, BOTH) == 1  # a new case under the same input: the second wake
+    assert _woken_heads(ops, pusher) == [{HEAD_APP}, {HEAD_APP, "9" * 40}]
+    assert _decide(ops, 7026) == guard.Step("left", why="supervision")
+    _push(ops, 7026, "8" * 40)
+    assert _decide(ops, 7026).kind == "notice"
+    assert [row for row in _order_tasks(ops) if row[2] != HEAD_BACKEND] == [(7026, "notice", "8" * 40, creator.task)]
+
+
+def test_the_switches_decide_alone_across_tasks(ops: Ops) -> None:
+    """With `pull_supervision` off the guard orders for A whatever rows of B name the head; with `open_pull_guard` off
+    the supervision wakes B whatever orders for A name it."""
+    creator, pusher = _two(ops)
+    _supervised(ops, pusher, "woken", [(7026, HEAD_BACKEND)])
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        repo = UUID(pusher.repos[BACKEND])
+        online = ops.hub.app.state.hub.config.device_online_seconds
+        alone = guard.step(connection, repo, 7026, _now(ops), online_seconds=online, effects=Effects())
+    assert alone.kind == "notice"
+    assert _order_tasks(ops) == [(7026, "notice", HEAD_BACKEND, creator.task)]
+    assert _sweep(ops, SUPERVISION_ONLY) == 1
+    assert {HEAD_APP, HEAD_BACKEND} in _woken_heads(ops, pusher)
+
+
+def test_two_sweeps_deciding_the_two_tasks_at_once_wake_once_per_head(ops: Ops) -> None:
+    """Concurrency: the supervision decides B while the guard decides #7026 for A, two different task rows. The lock
+    of the pull request makes the later one skip (`busy`, None) and decide on its next pass, after the other
+    committed; one wake per head results, either way round."""
+    creator, pusher = _two(ops)
+    task = UUID(pusher.task)
+    with ops.hub.pool.connection() as first, first.transaction():
+        stepped = store.step(first, task, _now(ops), Effects(), guard=True)
+        assert stepped is not None
+        assert stepped.event == "woken"
+        with ops.hub.pool.connection() as second, second.transaction():
+            assert _guard_step(second, ops, 7026) == guard.Step("busy")  # A's row is free, the pull request is not
+    assert _decide(ops, 7026) == guard.Step("left", why="supervision")
+    assert _order_tasks(ops) == []
+    # the other way round, for a new head of #7026 nobody woke yet
+    _push(ops, 7026, "e" * 40)
+    with ops.hub.pool.connection() as first, first.transaction():
+        assert _guard_step(first, ops, 7026).kind == "notice"
+        with ops.hub.pool.connection() as second, second.transaction():
+            assert store.step(second, task, _now(ops), Effects(), guard=True) is None  # B's row is free, #7026 not
+    assert _sweep(ops, BOTH) == 1
+    assert _woken_heads(ops, pusher) == [{HEAD_APP, HEAD_BACKEND}, {HEAD_APP}]
+    assert _order_tasks(ops) == [(7026, "notice", "e" * 40, creator.task)]
+    assert _rows(ops, creator.task) == []

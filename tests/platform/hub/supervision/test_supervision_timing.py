@@ -197,7 +197,8 @@ def test_the_statements_of_the_sweep_stay_below_100_ms(
     """The sweep is a job, no request, but its statements hold rows a request may wait for: the candidates
     (`store.candidates`, `_CANDIDATES`, a whole pass of `SWEEP_LIMIT`) and the facts of one woken task (`facts.read`:
     its task, session, attention inputs and pull requests, with the guard's orders of ADR-1490 section 5), each within
-    100 ms on the same volume; and the guard's rule 5 of ADR-1517 (`openpulls.store.supervised`) for a woken head."""
+    100 ms on the same volume; the guard's rule 5 of ADR-1517 (`openpulls.store.supervised`, any task) for a woken
+    head, and the locks of the woken task's pull requests (`facts.lock_pulls`, ADR-1490 section 5)."""
     _wakes(ops)
     session, _listed = _seed(ops, owner, monkeypatch)
     _volume(ops, owner, session)
@@ -217,8 +218,9 @@ def test_the_statements_of_the_sweep_stay_below_100_ms(
         "sweep facts (facts.read, woken task)": lambda connection: facts.read(connection, task, now, guard=True),
         "sweep facts without the guard's orders": lambda connection: facts.read(connection, task, now),
         "guard rule 5 (openpulls.store.supervised)": lambda connection: guard.supervised(
-            connection, cast(guard.Pull, guard.read_pull(connection, repo_id, number)), task
+            connection, cast(guard.Pull, guard.read_pull(connection, repo_id, number))
         ),
+        "sweep pull locks (facts.lock_pulls, woken task)": lambda connection: facts.lock_pulls(connection, task),
     }
     measured: dict[str, list[float]] = {}
     with ops.hub.pool.connection() as connection:
@@ -226,7 +228,8 @@ def test_the_statements_of_the_sweep_stay_below_100_ms(
         assert facts.read(connection, task, now) is not None
         found_pull = guard.read_pull(connection, repo_id, number)
         assert found_pull is not None
-        assert guard.supervised(connection, found_pull, task)  # the woken head is named
+        assert guard.supervised(connection, found_pull)  # the woken head is named
+        assert facts.lock_pulls(connection, task)
         for name, statement in statements.items():
             for _ in range(WARM):
                 statement(connection)

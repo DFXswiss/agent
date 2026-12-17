@@ -5,10 +5,11 @@
   The newest row of a task is always its newest row that is not `delivered` (`rules.newest`): a delivery reported
   after the hub escalated that wake is stored (E-66) and never takes the place of the escalation.
 - `step`: one decision of one task in the caller's transaction. The task row is taken `FOR UPDATE SKIP LOCKED` (a task
-  another transaction holds is decided by the next pass, nothing waits); the guard of ADR-1517 orders for the task
-  under the same row taken the same way (`agent_hub.openpulls.store`), so the two never decide one task at once and
-  each reads the other's committed rows (the owner's decision of 2026-12-17, option A). Then the facts are read
-  (`facts.read`), the rule
+  another transaction holds is decided by the next pass, nothing waits). While the switch `open_pull_guard` is on, the
+  locks of the task's pull requests follow, tried as well (`facts.lock_pulls`): the guard of ADR-1517 takes the lock of
+  a pull request the same way before it reads this table and orders for it (`agent_hub.openpulls.store`), whatever task
+  it orders for, so the two never decide one pull request at once and each reads the other's committed rows (the
+  owner's decision of 2026-12-17, option A; ADR-1490 section 5). Then the facts are read (`facts.read`), the rule
   decides (`rules.decide`), and its one row is appended with the audit row `task.supervision {event, reason, pulls}` by
   the hub; an `escalated` or `cleared` row refreshes the task's attention record (`blocked/pulls_unfinished`, ADR-076).
   A `woken` row names the device of the session to tell (the hint `notice_now`, after the commit). A `resolved` row ends
@@ -128,6 +129,8 @@ def step(
     if connection.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE SKIP LOCKED", (task_id,)).fetchone() is None:
         return None
     task = cast(TaskRow, lock_task(connection, task_id))
+    if guard and not reading.lock_pulls(connection, task_id):
+        return None  # the guard decides one of the task's pull requests now: decided on the next pass
     found = reading.read(connection, task_id, now, guard=guard)
     rows = rows_of(connection, task_id)
     decision = None if found is None else decide(found, rows, now)
