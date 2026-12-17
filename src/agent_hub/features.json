@@ -193,6 +193,14 @@
         "local": true
       }
     },
+    "coordinator_light_on_push": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "pull_supervision": {
       "environments": {
         "dev": false,

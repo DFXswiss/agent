@@ -57,6 +57,7 @@ ALL = frozenset(
         "coordinator_review_carry",
         "coordinator_review1_scope",
         "coordinator_check_triage",
+        "coordinator_light_on_push",
         "pull_supervision",
     }
 )
@@ -132,6 +133,7 @@ def test_the_features_the_hub_knows() -> None:
         "coordinator_review_carry",
         "coordinator_review1_scope",
         "coordinator_check_triage",
+        "coordinator_light_on_push",
         "pull_supervision",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
@@ -155,6 +157,8 @@ def test_the_features_the_hub_knows() -> None:
     assert features.COORDINATOR_REVIEW1_SCOPE not in features.KIND_FEATURES.values()
     assert features.COORDINATOR_CHECK_TRIAGE == "coordinator_check_triage"
     assert features.COORDINATOR_CHECK_TRIAGE not in features.KIND_FEATURES.values()
+    assert features.COORDINATOR_LIGHT_ON_PUSH == "coordinator_light_on_push"
+    assert features.COORDINATOR_LIGHT_ON_PUSH not in features.KIND_FEATURES.values()
     assert features.PULL_SUPERVISION == "pull_supervision"
     assert features.PULL_SUPERVISION not in features.KIND_FEATURES.values()
 
@@ -217,11 +221,11 @@ def test_switches_of_an_environment() -> None:
         (
             changed(("features",), {}),
             "features misses keys: ai_value, auto_fix_conflicts, coordinator_base_merge, coordinator_check_triage,"
-            " coordinator_review1_scope, coordinator_review_carry, cost_monitoring, device_capacity_charts,"
-            " device_retirement, direct_messages, mac_booking, milestones, multi_agent, pull_supervision,"
-            " pulls_stale_by_person, referral, repo_overview, start_device_capacity, start_net_free, task_glance,"
-            " task_handling,"
-            " urgency_quota_pause, vm_classes, work_management, workspace_usage",
+            " coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry, cost_monitoring,"
+            " device_capacity_charts, device_retirement, direct_messages, mac_booking, milestones, multi_agent,"
+            " pull_supervision, pulls_stale_by_person, referral, repo_overview, start_device_capacity,"
+            " start_net_free, task_glance, task_handling, urgency_quota_pause, vm_classes, work_management,"
+            " workspace_usage",
         ),
         (changed(("features", "ai_value"), drop=True), "features misses keys: ai_value"),
         (changed(("features", "start_device_capacity"), drop=True), "features misses keys: start_device_capacity"),
@@ -253,6 +257,10 @@ def test_switches_of_an_environment() -> None:
         (
             changed(("features", "coordinator_check_triage"), drop=True),
             "features misses keys: coordinator_check_triage",
+        ),
+        (
+            changed(("features", "coordinator_light_on_push"), drop=True),
+            "features misses keys: coordinator_light_on_push",
         ),
         (changed(("features", "milestones"), drop=True), "features misses keys: milestones"),
         (changed(("features", "device_retirement"), drop=True), "features misses keys: device_retirement"),
@@ -371,6 +379,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "coordinator_review_carry",
                 "coordinator_review1_scope",
                 "coordinator_check_triage",
+                "coordinator_light_on_push",
                 "pull_supervision",
             }
         ),

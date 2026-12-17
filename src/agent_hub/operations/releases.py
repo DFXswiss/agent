@@ -49,6 +49,19 @@ class ReleaseFacts(Strict):
     head_release: bool | None
 
 
+SESSION_CODE = "rights_denied"
+"""The refusal of every other `github.merge` of a session (`session_refusal`): a code every runner knows."""
+
+
+def session_refusal(operation_type: str) -> str | None:
+    """Sessions never merge (ADR-1433, the owner's words of 2026-12-16: "der claude session selbst sollte es nicht
+    zustehen zu mergen, eigentlich ist das agent hub arbeit"): every `github.merge` that passed the release checks
+    (`refusal`) is `denied` with `SESSION_CODE`, whatever the session's profile (also `merge` and the orchestrator
+    session's). The hub merges a finished pull request itself (`agent_hub.automerge`), under a person's merge order
+    (`agent_hub.automerge.orders`) or by its class; everything else a person merges."""
+    return SESSION_CODE if operation_type == MERGE_TYPE else None
+
+
 def refusal(operation_type: str, facts: ReleaseFacts | None) -> str | None:
     """The error code of the hub's refusal of a release merge, None when it does not refuse (module docstring)."""
     if operation_type != MERGE_TYPE:

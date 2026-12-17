@@ -148,6 +148,11 @@ COORDINATOR_CHECK_TRIAGE = "coordinator_check_triage"
 """The coordinator of the working mode `coordinator` triages a red check before it wakes the model (ADR-1467,
 `agent_hub.coordinator.checks`): it leaves out the failures of an older head on the head and has a red run re-run once.
 Read only for a task in the mode; off, the coordinator reads the checks as ADR-1417 does. No route is behind it."""
+COORDINATOR_LIGHT_ON_PUSH = "coordinator_light_on_push"
+"""The light checks of a task in the working mode `coordinator` start on push, in parallel with Review 1 (ADR-1478):
+the coordinator's Review 1 job names their dispatch and a red light check stops the wait for Review 1, and the hub's
+check H4c admits the dispatch of a light check only for a task in the mode (`agent_hub.operations.dispatch`). Off, a
+light check starts only through the CI gate after Review 1 (ADR-902). No route is behind it."""
 PULL_SUPERVISION = "pull_supervision"
 """The hub's supervision of unfinished pull request work (ADR-1490, `agent_hub.supervision`): the job
 `supervision.sweep` wakes a main session that ended its turn normally while a pull request its task changed after the
@@ -179,6 +184,7 @@ FEATURES = (
     COORDINATOR_REVIEW_CARRY,
     COORDINATOR_REVIEW1_SCOPE,
     COORDINATOR_CHECK_TRIAGE,
+    COORDINATOR_LIGHT_ON_PUSH,
     PULL_SUPERVISION,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""

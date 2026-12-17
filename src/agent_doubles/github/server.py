@@ -114,7 +114,8 @@ Control routes (not journaled, not counted): ``GET /_double/state``, ``GET /_dou
 ``POST /_double/expect`` (``{"expectations": [...]}``), ``GET|POST /_double/device`` (grants; user decision),
 ``POST /_double/clock`` (``{"advance": seconds}``), ``POST /_double/tokens`` (``{"revoke": "<token>"}``),
 ``POST /_double/organizations`` (an organisation's OAuth App and classic-token policies, KOR-65),
-``POST /_double/commits`` (advance a branch by one commit, ``{"sha"}``; `agent_doubles.github.repos`, KOR-48) and
+``POST /_double/commits`` (advance a branch by one commit, ``{"sha"}``; `agent_doubles.github.repos`, KOR-48),
+``POST /_double/merges`` (a person merges an open pull request on GitHub, ``{"sha", "merged"}``; ADR-1433) and
 ``GET /_double/repos/{owner}/{repo}`` (refs, issues, pull requests and comments for assertions).
 
 ``GET …/pulls/{number}`` answers ``mergeable`` and ``mergeable_state`` as GitHub computes them, asynchronously: the
@@ -2642,6 +2643,7 @@ class _Handler(DoubleHandler):
             "/_double/tokens": ("POST",),
             "/_double/organizations": ("POST",),
             "/_double/commits": ("POST",),
+            "/_double/merges": ("POST",),
         }
         inspect = re.match(r"^/_double/repos/([^/]+)/([^/]+)$", path)
         allowed = ("GET",) if inspect else routes.get(path)
@@ -2685,6 +2687,7 @@ class _Handler(DoubleHandler):
             ("POST", "/_double/tokens"): lambda: self._tokens(body),
             ("POST", "/_double/organizations"): lambda: self._organizations(body),
             ("POST", "/_double/commits"): lambda: self._commits(body),
+            ("POST", "/_double/merges"): lambda: self._merges(body),
         }
         return 200, actions[(self.command, path)]()
 
@@ -2739,6 +2742,11 @@ class _Handler(DoubleHandler):
         """``POST /_double/commits``: advance a branch by one commit (`World.add_commit`, KOR-48)."""
         with self.double.world.lock:
             return {"sha": self.double.world.add_commit(body)}
+
+    def _merges(self, body: Any) -> dict[str, Any]:
+        """``POST /_double/merges``: a person merges an open pull request on GitHub (`World.merge_pull`, ADR-1433)."""
+        with self.double.world.lock:
+            return {"sha": self.double.world.merge_pull(body), "merged": True}
 
     def _known_login(self, login: str) -> str | None:
         world = self.double.world

@@ -455,19 +455,12 @@ Operation types and parameter examples:
   `{"type": "review.verdict", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0", "outcome": "passed", "summary": "The change is correct and the tests pass.", "evidence": [{"kind": "test_run", "ref": "tr-0123456789ab"}]}}`
 - `security.report` – report the structured result of a security scan you ran with `test.run` (kind `security`):
   `{"type": "security.report", "params": {"repo": "example-org/example-repo", "ref": "fix-typo", "tool": "semgrep", "passed": true, "findings": {"critical": 0, "high": 0, "medium": 1, "low": 2, "info": 0}, "run_id": "tr-0123456789ab"}}`
-- `github.merge` – merge a pull request at exactly `head_sha` when your instruction asks for it; the workgroup may
-  require verdicts of review sessions, green checks or GitHub approvals first, and the refusal names what is missing.
-  Whatever the workgroup requires, a base with A38 reviews needs a Review 1 and a Review 2 without any defect that both
-  name exactly that head (refused with `review_rule=<code>`; a Review 2 of an older head carried over a merge of the
-  base does not count), and every head needs its light checks passed in their newest run on exactly that head (refused
-  with `checks_rule=<code>`).
-  `method` (`merge`, the default, `squash` or `rebase`) names the merge method; a base branch that allows only some of
-  them (for example squash only) is refused by GitHub, and the refusal names the methods it allows - request it again
-  with one of them, never with `merge_method`.
-  A release is never merged by the platform: a pull request into `staging` or `main`, or one from `develop`,
-  `staging` or `main` of the same repository, is refused with `merge_release_base` - a person merges releases; never
-  look for another way to merge it:
-  `{"type": "github.merge", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0", "method": "squash"}}`
+- `github.merge` – no session merges (ADR-1433): the hub refuses every `github.merge` of a session with
+  `rights_denied`, whatever its profile.
+  The hub merges a finished pull request itself - by its class, or under a person's merge order set centrally on
+  the hub - and a person merges everything else; a release (`staging`, `main`) only a person merges.
+  Never look for another way to merge, and never ask for a merge the hub may do:
+  `{"type": "github.merge", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0"}}`
 - `mail.find` – read a mailbox its owner released to this workgroup, named by its name or ID: the newest mails by
   sender, subject, time and folder (`inbox`, `spam`, `all`), or one mail (`id`) with its text and links; with
   `wait_seconds` (up to 300) the platform waits for a new mail for you.
@@ -524,10 +517,14 @@ Operation types and parameter examples:
   with `failed_only: false`; a run of another pull request or one that still runs is refused (`rights_denied`):
   `{"type": "github.rerun", "params": {"repo": "example-org/example-repo", "run_id": 123456789}}`
 - `github.workflow_dispatch` – start a GitHub Actions workflow on the head branch of an open pull request of this task,
-  for an artefact only a workflow produces (visual baselines, goldens): `workflow` is the file name below
-  `.github/workflows/`, `ref` the branch, `inputs` optional (at most 10 texts).
+  for an artefact only a workflow produces (visual baselines, goldens), or for the light checks a Review 1 job of the
+  working mode `coordinator` names (ADR-1478): `workflow` is the file name below `.github/workflows/`, `ref` the
+  branch, `inputs` optional (at most 10 texts).
   The operation's contract holds the list of workflows per repository that may be started (today the visual baselines
-  of DFXswiss/app and the goldens of RealUnitCH/app), never one whose name holds deploy, release, prd, prod,
+  of DFXswiss/app and the goldens of RealUnitCH/app, and the light checks `platform-pr-check.yml` and
+  `platform-static.yml` of DFXswiss/agent and `pr.yml` of DFXswiss/app, which the platform admits only for a task in
+  the working mode `coordinator` while the switch `coordinator_light_on_push` is on, else `light_not_coordinated`),
+  never one whose name holds deploy, release, prd, prod,
   production or publish, and never a dispatch on develop, staging, main or master, a `refs/`, `heads/`, `tags/` or
   `remotes/` name or a SHA: such a request is refused at once (`params_invalid`, the pointer names the field).
   It runs only while the workflow file on your branch is the same as on the repository's default branch (a changed or
@@ -699,9 +696,9 @@ of the subagent ended.
 `mcp__platform__get_context` tells you your name and handle (a main agent `#42`, its subagents `#42.1`, `#42.2`), your
 main agent and your helpers (your own subagents with their handles and states).
 
-To keep work, review and release apart, start one subagent per role: one with `profile` `development` writes and
-pushes, one with `profile` `review` reads the pull request and gives `review.verdict`, one with `profile` `merge`
-requests `github.merge`.
+To keep work and review apart, start one subagent per role: one with `profile` `development` writes and
+pushes, one with `profile` `review` reads the pull request and gives `review.verdict`; the merge is the hub's
+(ADR-1433), never a session's.
 A session works with the rights of its profile; when the platform refuses an operation for
 the profile, ask the session that started you or the person – never look for another way.
 
@@ -813,6 +810,9 @@ A new head needs a new Review 1 comment before its next full run.
   A newer commit cancels the CI of the older one.
   Only the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from the repository's own
   branch) keep their light checks without a Review 1 comment.
+  ADR-1478 amends this narrowly: a task in the working mode `coordinator` starts the light checks of its own branch on
+  push with `github.workflow_dispatch` when its Review 1 job names them, in parallel with Review 1 and without the
+  label `ci` (section "Working mode: coordinator").
   A pull request becomes ready on its light checks alone;
   that a heavy suite did not run is no failure and no defect of the change, and checks that wait for Review 1 are no
   defect either.
@@ -1082,6 +1082,7 @@ and change nothing.
 A person chose that the platform merges the pull requests of this task by itself (ADR-695).
 Since the owner decision of 2026-12-14 the platform merges every finished pull request into `develop` this way also without the mode ("merge by default"; a pull request a person set `off` stays out).
 Since the owner's rule of 2026-12-15 (ADR-1276, corrected by the owner on 2026-12-16) it merges only a pull request whose head is in a class that changes nothing in production - tests only, a bug fix with its test, or a feature behind a feature switch that stays off on staging and production -, whatever the pull request's setting or the mode say; the platform reads the class itself (ADR-1316 P5).
+A pull request a person's merge order covers (ADR-1433) needs no class: the platform merges it on the same conditions.
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch.
 The platform judges no kind of change: Review 1 and Review 2 of the head each confirm the class with one line `Auto-merge class confirmed: <class>` in their comment, outside the machine block, and a wrong class is a review defect; the platform checks only mechanical facts.
 A pull request in no class, or whose declared class does not hold, shows "Auto-merge: waiting - not_eligible: <reason>"; such a pull request is merged by a person, and the platform does not tell your session of it.
@@ -1094,7 +1095,8 @@ The platform - not you and not a model - merges a pull request of this task into
 every condition holds on exactly its current head: the guard's status `success` (in a repository without the guard,
 the approval gate's `agent/approval`), Review 1 and a Review 2 without any
 defect, every required check green, no conflict, no protected path changed.
-Never request `github.merge` for it, never ask a person to merge a pull request the platform may merge (one in a class),
+Never request `github.merge` for it, never ask a person to merge a pull request the platform may merge (one in a class
+or one a person's merge order covers),
 and never switch auto-merge on for another task or pull request.
 A release pull request, a
 pull request from a fork and a change of the merge rules themselves (workflows, `.github/pr-guard.json`,
@@ -1146,6 +1148,9 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
 2. The platform then gives you one job at a time as a prompt of the platform (not a person) that starts with
    `Platform job` and names the pull request, the head and the job's steps: start a review run, fix review findings,
    re-run a red check once, fix red checks, resolve a conflict, post the closing comment, or ask the person.
+   A Review 1 job may also name the light checks of your head to start at once with `github.workflow_dispatch`, in
+   parallel with the review (ADR-1478); start exactly those, only on that job - the platform refuses them to every
+   task without this mode, and the section "The full test suite runs only after Review 1" holds for everything else.
    Do exactly that job on the same pull request and its branch, then end your turn: the hub reads the result itself.
 3. Never merge, close or replace the pull request, and never open a second one for the same change.
 4. You may switch the mode off (`task.mode` with `on: false`) when the person asks for it; then the sections above
@@ -1284,8 +1289,8 @@ You read code with
    Their findings go back to the executing subagent; you never fix them yourself.
 4. Post review comments and give `review.verdict` as the repository's rules say; comment, set titles, labels and the
    draft state of a pull request and re-run its checks with the operations your profile allows.
-5. Merge only under the repository's merge rule and only when your instruction asks for it (`github.merge`, or a
-   subagent with `profile` `merge`); with the working mode `auto_merge` the platform merges, never you.
+5. Never merge and never have a subagent merge: no session merges (ADR-1433); the hub merges a finished pull request,
+   by its class or under a person's merge order, and a person merges everything else.
 6. Ask the person with `human.question` or `human.approval` when only a person can decide, as the section "When only a
    person can decide" says.
 7. A refused operation or tool is no defect: give the work to a subagent instead, never look for a way around it.

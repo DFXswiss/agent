@@ -3,8 +3,8 @@
 // that stays signed in, rule E-40), then the app
 // with its router – or the blocking error page / the unsupported-browser page. Once the hub is known, the long-task
 // early warning starts (ADR-086 section 5), signed in or not; its code is a lazy chunk (not in the first load). The
-// error texts of the locale are a lazy chunk as well, loaded next to the configuration check, so the error page and the
-// app show them from their first page.
+// error texts of the locale are a lazy chunk as well: requested with the configuration check, awaited only by the
+// blocking error page; the app renders without them and again once they are there (App, also for the person's locale).
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Credentials } from '../../core/account/ceremony';
@@ -76,8 +76,12 @@ export async function boot(input: BootInput): Promise<ConfigResult> {
       </StrictMode>,
     );
   page(<BootLoader />);
-  const [result] = await Promise.all([checkConfig({ fetch, rootKey, origin }), loadErrorTexts(i18n.locale)]);
+  // requested now, waited for only by the blocking error page: the configuration is preloaded with the page, so a wait
+  // here would add the chunk's round trip to every first load (06-web.md section 12.2)
+  const errorTexts = loadErrorTexts(i18n.locale);
+  const result = await checkConfig({ fetch, rootKey, origin });
   if (!result.ok) {
+    await errorTexts;
     page(<ErrorPage code={result.code} />);
     return result;
   }
@@ -102,8 +106,6 @@ export async function boot(input: BootInput): Promise<ConfigResult> {
     share: input.share ?? null,
   });
   await app.restore();
-  // the locale of the person's setting may differ from the browser's (App)
-  await loadErrorTexts(pickLocale(store.getState().session.locale, languages));
   root.render(
     <StrictMode>
       <App env={{ app, credentials: input.credentials, origin }} languages={languages} />

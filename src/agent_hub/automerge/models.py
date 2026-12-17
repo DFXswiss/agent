@@ -150,6 +150,21 @@ class ConditionsModel(BaseModel):
         return Conditions(self.github_approvals, tuple(self.checks), self.quiet_minutes)
 
 
+Repo = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$")]
+"""`owner/name` of a GitHub repository (`api/workgroup-merge-orders-post.request.json`)."""
+Branch = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9._/-]{1,255}$")]
+
+
+class OrderRequest(BaseModel):
+    """Body of `POST /v1/workgroups/{wg}/merge-orders` (ADR-1433, `agent_hub.automerge.orders`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    person_id: Uuid7
+    repo: Repo
+    base: Branch = "develop"
+    until: Time | None = None
+
+
 class LinkRequest(BaseModel):
     """Body of `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge`."""
 

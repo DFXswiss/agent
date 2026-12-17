@@ -67,6 +67,10 @@
         "ci": 0,
         "stopped": 1,
         "broken": 0
+      },
+      "active": {
+        "sessions": 22,
+        "vms": 1
       }
     }
   ],
@@ -161,7 +165,10 @@
   "summary": {
     "devices": 1,
     "online": 1,
+    "paused": 1,
     "vms": 2,
-    "memory_alarms": 1
+    "memory_alarms": 1,
+    "active_vms": 1,
+    "active_sessions": 22
   }
 }

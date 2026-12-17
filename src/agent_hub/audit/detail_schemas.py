@@ -294,6 +294,58 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["cause", "ended", "added"],
     },
     "board.unarchive": {"properties": {}, "required": []},
+    "build_rule.put": {
+        "properties": {
+            "result": [{"type": "string", "enum": ["stored"]}],
+            "version": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+        },
+        "required": ["result", "version"],
+    },
+    "central_build.read": {
+        "properties": {
+            "label": [{"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"}],
+            "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}, {"type": "null"}],
+            "failure": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+            "status": [{"type": "integer", "minimum": 100, "maximum": 599}, {"type": "null"}],
+            "remaining": [{"type": "integer", "minimum": 0}, {"type": "null"}],
+            "limit": [{"type": "integer", "minimum": 0}, {"type": "null"}],
+            "reset": [
+                {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["label", "head", "failure", "status", "remaining", "limit", "reset"],
+    },
+    "central_build.state": {
+        "properties": {
+            "build_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "label": [{"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"}],
+            "state": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "waiting",
+                        "judge",
+                        "fetch",
+                        "placing",
+                        "building",
+                        "upload",
+                        "publish",
+                        "superseded",
+                        "published",
+                        "retagged",
+                        "unchanged",
+                        "failed",
+                        "error",
+                    ],
+                }
+            ],
+            "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+        },
+        "required": ["build_id", "label", "state", "reason"],
+    },
     "central_credential.put": {
         "properties": {
             "kind": [
@@ -317,13 +369,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "version": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
         },
         "required": ["kind", "version"],
-    },
-    "build_rule.put": {
-        "properties": {
-            "result": [{"type": "string", "enum": ["stored"]}],
-            "version": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-        },
-        "required": ["result", "version"],
     },
     "central_secret.put": {
         "properties": {
@@ -2691,6 +2736,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                     ],
                 }
             ],
+            "merge_order": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
             "review1": [{"type": "string", "enum": ["clean", "defects", "missing"]}],
             "guard_source": [{"type": "string", "enum": ["status", "approval"]}],
             "migration_files": [{"type": "boolean"}],
@@ -2928,8 +2976,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.workflow": {"properties": {}, "required": []},
     "read.org.workflows": {"properties": {}, "required": []},
     "read.personal_rules": {"properties": {}, "required": []},
-    "read.platform.central": {"properties": {}, "required": []},
     "read.platform.build_rules": {"properties": {}, "required": []},
+    "read.platform.central": {"properties": {}, "required": []},
     "read.platform.central_secrets": {"properties": {}, "required": []},
     "read.platform.enrollments": {"properties": {}, "required": []},
     "read.platform.fleet": {"properties": {}, "required": []},
@@ -3190,57 +3238,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup": {"properties": {}, "required": []},
     "read.workgroup.logs": {"properties": {}, "required": []},
     "read.workgroup.mac_booking": {"properties": {}, "required": []},
+    "read.workgroup.merge_orders": {"properties": {}, "required": []},
     "read.workgroup.placement": {"properties": {}, "required": []},
     "read.workgroup.pr_involvement": {"properties": {}, "required": []},
     "read.workgroup.pr_link": {"properties": {}, "required": []},
     "read.workgroup.pr_links": {"properties": {}, "required": []},
     "read.workgroup.tasks": {"properties": {}, "required": []},
     "read.wraps": {"properties": {}, "required": []},
-    "central_build.read": {
-        "properties": {
-            "label": [{"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"}],
-            "head": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}, {"type": "null"}],
-            "failure": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
-            "status": [{"type": "integer", "minimum": 100, "maximum": 599}, {"type": "null"}],
-            "remaining": [{"type": "integer", "minimum": 0}, {"type": "null"}],
-            "limit": [{"type": "integer", "minimum": 0}, {"type": "null"}],
-            "reset": [
-                {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
-                {"type": "null"},
-            ],
-        },
-        "required": ["label", "head", "failure", "status", "remaining", "limit", "reset"],
-    },
-    "central_build.state": {
-        "properties": {
-            "build_id": [
-                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
-            ],
-            "label": [{"type": "string", "pattern": "^[A-Za-z0-9._-]{1,64}$"}],
-            "state": [
-                {
-                    "type": "string",
-                    "enum": [
-                        "waiting",
-                        "judge",
-                        "fetch",
-                        "placing",
-                        "building",
-                        "upload",
-                        "publish",
-                        "superseded",
-                        "published",
-                        "retagged",
-                        "unchanged",
-                        "failed",
-                        "error",
-                    ],
-                }
-            ],
-            "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
-        },
-        "required": ["build_id", "label", "state", "reason"],
-    },
     "relay_grant.put": {
         "properties": {
             "stored": [{"type": "integer", "minimum": 0, "maximum": 500}],
@@ -4583,6 +4587,42 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": ["enabled", "identity_id"],
+    },
+    "workgroup.merge_order": {
+        "properties": {
+            "person_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "until": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                },
+                {"type": "null"},
+            ],
+        },
+        "required": ["person_id", "until"],
+    },
+    "workgroup.merge_order_end": {
+        "properties": {
+            "person_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "until": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                },
+                {"type": "null"},
+            ],
+        },
+        "required": ["person_id", "until"],
     },
     "wrap.put": {
         "properties": {

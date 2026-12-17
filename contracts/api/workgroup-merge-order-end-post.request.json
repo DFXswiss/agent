@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-merge-order-end-post.request.json",
+  "title": "POST /v1/workgroups/{wg}/merge-orders/{order}/end request",
+  "description": "POST /v1/workgroups/{wg}/merge-orders/{order}/end carries no body (ADR-1433): an admin of the organization ends the order; an ended order stays ended.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}
