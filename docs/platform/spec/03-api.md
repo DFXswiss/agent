@@ -227,6 +227,7 @@ The hub is operated as exactly one process
     `urgency_quota_pause` is the switch of the urgency rule (ADR-1148 §9): while it is off the hub holds no session by urgency and its answers name no `urgency_hold` (§4.6) and no `urgency_holds` (§4.8).
     `start_net_free` is the switch of the start page of the web client that shows the net free figure of "DFX Workspace" and its course (contracts/changes/START-NET-FREE.md); no route of the hub is behind it.
     That start page also shows the numbers of the situations without a single task (06-web.md §4.0, ADR-1189 §9).
+    `coordinator_check_triage` is the switch of the triage of red checks in the working mode `coordinator` (ADR-1467 §4); no route of the hub is behind it.
     A feature on for `local` and off for `prd` is off in production only through its DNS host (the decision of ADR-906 §11): a production hub's public URL names a DNS host with a zone (`agent_hub.config.parse_public_url` refuses an IP address as its host), never a single-label name such as `localhost`, the one kind of host that reads as `local`.
     Absent from a hub before the switches, which every client reads as off
 - Endpoint: `GET /v1/public/vm-offers` **(rule E-84 point 8, ADR-1085 D14)**

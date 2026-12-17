@@ -1,0 +1,91 @@
+# ADR-1467: The coordinator leaves out the failures of an older head and has a red run re-run once before its fix job
+
+Status: Proposed (2026-12-17); amends [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md) §3 (step `checks`) and §5 (the jobs).
+
+- [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-87](../KONZEPT.md#e-87)
+- Deviates from DESIGN.md: no
+- Summary: In the working mode `coordinator` the hub no longer wakes the model for a failed light check that is a failure of an older head on the current head (the CI gate's "the branch moved after the gate's check"), and it has a red run re-run once before it gives the job `fix_checks`.
+  Both are options inside the mode behind the switch `coordinator_check_triage` (`src/agent_hub/features.json`); without the mode, or with the switch off, everything works as before.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Owner decision of 2026-12-17
+
+David May, an owner of this repository, decided on 2026-12-17, after the analysis of task #1654 was explained to him, in the owner's words: "macht das alles sinn? falls ja dann go".
+For this ADR that is: the coordinator discards the failures of stale heads instead of waking the model, and it re-runs a red check once automatically before it wakes the model, respecting the re-run rules of ADR-692 and the rule that a run held for Review 1 is never re-run.
+
+## Context
+
+- The evidence of task #1654 (8.4 days, 303 failed light checks in DFXswiss/agent and DFXswiss/app): 32 % were stale heads that failed on purpose in the light workflow's first step within 45 seconds, 7 % were flakes that a plain re-run turned green, 45 % were real failures.
+- About 420 model wake-ups in 30 days were avoidable this way.
+- The stale failure: the CI gate of ADR-902 checks the Review 1 comment of head H and dispatches the light workflows on the branch.
+- When the branch moved to H' in between, the dispatched run checks out nothing and fails in its first step with the error `ci after review 1` "the branch moved after the gate's check (H -> H')" (`.github/workflows/platform-pr-check.yml`, `platform-static.yml`).
+- Its check run belongs to the commit H', the new head, so a reader of the head's checks sees a red check of H' that says nothing about H'.
+- Until a newer run of the same name exists on H', and while that run is queued or running, the red stale run stays among the head's check runs, and ADR-1417's coordinator gives the job `fix_checks` for it.
+- The hub has no GitHub write credential (ADR-1417 §6, open decision D-1 of ADR-1316): every GitHub write of the process is an operation of the task's session.
+- The only device orders with a write account are auto-merge's start of the CI gate and its Ready (`agent_hub.automerge.store`, "Carried out"); they run only for a candidate of auto-merge that is no draft and in a class, which a pull request in the coordinator's step `checks` mostly is not, and a new device order would add coordination to the device, which E-88 forbids.
+
+## Decision
+
+### 1. The triage is a fact of the hub's own build
+
+- The hub's build of auto-merge's facts (`hubfacts.build`, ADR-1316 P5) adds the fact `triage` for the pull request of a task in the mode (`hubfacts._COORDINATED`, `Due.coordinated`); auto-merge's decision does not read it.
+- For every failed check run of the head the build reads its annotations (`GET /repos/{repo}/check-runs/{id}/annotations`), at most 10 per build, with the reader's read-only App and budget (`agent_hub.coordinator.checks`).
+- A failed run whose annotation under the title `ci after review 1` names "the branch moved after the gate's check (<old> -> <head>)" with `<head>` the current head and `<old>` another commit is `stale`.
+- Another failure of the gate's first step or of ADR-692's hold (titles `ci after review 1`, `review 1`) is `gate`; every other failed run is `plain`; a run whose annotations do not read is `unread`.
+- `triage` holds `stale` (the number of `stale` runs), `red` and `checks` (auto-merge's `red_checks` and `checks` over the same lists without the `stale` runs; `checks` is `failure` where auto-merge's gate rules hold the head) and `rerun` (section 2).
+- The hub keeps only the counts, the states and the run IDs with their attempts, never an annotation's text (E-67).
+- A read that fails for any cause but the budget gives the fail-safe value (`unread`, nothing to re-run), so the coordinator wakes the model as before; a failure of the budget holds the build like every other read.
+
+### 2. A red run is re-run once, then the model fixes it
+
+- `rerun` names the GitHub Actions runs of the head as `[run id, attempt]`, only when every red check left after the `stale` ones is a `plain` check run of the head whose workflow run (by its check suite) has finished below its third attempt.
+- A red status, a red run of GitHub's merge commit, a `gate` or `unread` run, or a run without its workflow run leaves `rerun` empty: the model has to look at it anyway.
+- The machine (`agent_hub.coordinator.machine`, step `checks`) gives a red head the new job `rerun` with those runs, once per head (`State.reran`), and counts no round.
+- While the attempts the job named are still the red ones, it waits up to `RERUN_WAIT` (15 minutes) after the job's delivery; then, or when the re-run failed again (a higher attempt), it gives `fix_checks` as before.
+- The rules of ADR-692 hold: a run still going is never re-run, a run at its third attempt is left failed, and a run held for Review 1 (`gate`) or a stale run is never re-run - a stale run would fail again in its first step, since a re-run keeps the event and its inputs.
+
+### 3. Who carries out the re-run, and the gap
+
+- The hub cannot re-run a run itself (section "Context"), so the job `rerun` is the cheapest bounded job of the session: its text names the runs, the session requests `github.rerun` for each, changes nothing, reads no logs and ends its turn (`agent_hub.coordinator.texts`).
+- The trade-off: a flake (7 %) costs one short turn instead of a fix turn that reads logs and often pushes a needless new head, which then needs both reviews again; a real failure (45 %) costs one short turn more before its fix job.
+- With D-1 the hub re-runs the run itself and the job `rerun` disappears; the decision of section 2 stays as it is.
+- The stale part of this ADR needs no write at all and saves its wake-ups in full.
+
+### 4. The switch
+
+- `coordinator_check_triage` in `src/agent_hub/features.json` switches the triage on or off per environment; it is read only by the coordinator, for a task in the mode (`agent_hub.coordinator.store.facts`).
+- Off, the coordinator reads `red_checks` and `checks` as ADR-1417 does and orders no `rerun`; the build of `triage` for a task in the mode stays, since it only reads.
+
+### 5. The measurement
+
+The hub's own records count the model wake-ups per red check, for the measurement script of the phase-2 task (its item 7):
+
+- Every state of the machine is kept: the current one in `hub.task_mode.driver_state` (mode `coordinator`) and every earlier one in `hub.row_history` (table `task_mode`, E-66).
+- A job is `driver_state.order` with its `id`, `kind` and `head`; a delivered job has `delivered_at`, and the device audits its delivery `task.mode_driver {mode, step}`.
+- Model wake-ups for red checks of a head: the distinct `order.id` of kind `fix_checks` (a fix turn) and of kind `rerun` (a short turn) with that `order.head` and a `delivered_at`.
+- Failures of an older head the hub left out on a head: the highest `driver_state.stale` of the states with that `head`.
+- Re-runs that turned the head green: heads with a delivered `rerun` and no `fix_checks` after it.
+- The comparison is per head with a red check, with the switch on against off, or against the states before this change.
+
+## What stays as it is
+
+- The CI rule (ADR-902, ADR-655), the re-run rules of ADR-692, the review rules (ADR-1153, ADR-1193), auto-merge (ADR-695, ADR-1276) and its facts are unchanged.
+- No new rule, refusal or gate; no route of the hub changes (ADR-1191: the notices route only hands one more kind of job text).
+- No device code changes, and the runner version stays (E-89): the job `rerun` reaches the session like every other job of the mode.
+
+## Later
+
+- The hub re-runs a red run itself once D-1 gives it a write credential.
+
+## Consequences
+
+- A task in the mode with the switch on spends no model turn on a failure of an older head on its head.
+- Plaintext at the hub: the number of left-out runs and the IDs and attempts of the runs to re-run, beside the facts auto-merge already keeps.
+- One more read per failed check run of a coordinated head, conditional with the reader's ETag (a `304` costs no budget), at most 10 per build.
+
+## Alternatives considered
+
+- **Telling a stale run by its duration or start time**: a run that fails within 45 seconds may also be a real failure, and the start time does not name the head the gate checked; the annotation names both commits.
+- **Re-running through auto-merge's start of the CI gate with the merge account**: it runs only for a candidate that is no draft and in a class, and a new device order for the coordinator would add coordination to the device (E-88).
+- **No re-run before D-1**: rejected, the owner ordered it; the switch lets the effect be measured.

@@ -506,6 +506,40 @@ def test_merge_methods_out_of_form_are_none(rules: Rules) -> None:
     assert build(read).facts["merge_methods"] == []
 
 
+STALE_NOTE = {
+    "title": "ci after review 1",
+    "message": f"the branch moved after the gate's check ({'d' * 40} -> {HEAD}); post Review 1 for the new head",
+}
+
+
+def test_the_triage_of_a_coordinated_head(rules: Rules) -> None:
+    """ADR-1467: the build of a coordinated head adds `triage` - the gate's failure of an older head on this head left
+    out of `red` and `checks`, which the gate rules hold like `checks` -; auto-merge's own facts stay as they are, and
+    a build without `triage` reads no annotation."""
+    read = world()
+    base = f"/repos/{REPO}"
+    read.answers[f"{base}/commits/{HEAD}/check-runs"] = {
+        "check_runs": [run_("check", "failure", ident=21), run_("check", ident=22)]
+    }
+    read.answers[f"{base}/check-runs/21/annotations"] = [STALE_NOTE]
+    built = asyncio.run(hubfacts.build(read, REPO, NUMBER, protected=(), now=NOW, triage=True))
+    assert (built.facts["red_checks"], built.facts["checks"]) == (True, "failure")
+    assert built.facts["triage"] == {"stale": 1, "red": False, "checks": "success", "rerun": []}
+    rules.light = False
+    built = asyncio.run(hubfacts.build(read, REPO, NUMBER, protected=(), now=NOW, triage=True))
+    assert built.facts["triage"]["checks"] == "failure"
+    rules.light, rules.gate = True, False
+    built = asyncio.run(hubfacts.build(read, REPO, NUMBER, protected=(), now=NOW, triage=True))
+    assert built.facts["triage"]["checks"] == "failure"
+    rules.gate = True
+    read.answers[f"{base}/actions/runs"] = GitHubAppError("unavailable", 502)  # the required workflows do not read
+    built = asyncio.run(hubfacts.build(read, REPO, NUMBER, protected=(), now=NOW, triage=True))
+    assert built.facts["triage"]["checks"] == "failure"
+    read.answers[f"{base}/commits/{HEAD}/check-runs"] = GitHubAppError("unavailable", 502)
+    assert "triage" not in asyncio.run(hubfacts.build(read, REPO, NUMBER, protected=(), now=NOW, triage=True)).facts
+    assert build(world()).facts == EXPECTED  # without the mode: no triage, no annotation read
+
+
 def test_the_rule_modules_are_the_interfaces_names() -> None:
     """`_rules` imports exactly the modules of the interface (`rules.__init__`), each by its name."""
     assert hubfacts.RULE_MODULES == ("gate", "guard", "guard_config", "migrations", "policy", "text")
