@@ -1145,7 +1145,7 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    Then end your turn; never start the reviews, wait for checks or decide what comes next yourself.
 2. The platform then gives you one job at a time as a prompt of the platform (not a person) that starts with
    `Platform job` and names the pull request, the head and the job's steps: start a review run, fix review findings,
-   fix red checks, resolve a conflict, post the closing comment, or ask the person.
+   re-run a red check once, fix red checks, resolve a conflict, post the closing comment, or ask the person.
    Do exactly that job on the same pull request and its branch, then end your turn: the hub reads the result itself.
 3. Never merge, close or replace the pull request, and never open a second one for the same change.
 4. You may switch the mode off (`task.mode` with `on: false`) when the person asks for it; then the sections above

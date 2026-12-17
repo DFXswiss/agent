@@ -12,6 +12,9 @@
   (`agent_hub.modes.store.keep_hub_driver`). The hub deletes nothing (E-66): the row's history keeps every earlier
   state (`hub.keep_row`).
 - `delivered`: the device's outcome `delivered` of a job (`agent_hub.notices.coordinator`).
+- The triage of ADR-1467 (`checks_of`, `triage_of`): while the switch `coordinator_check_triage` is on
+  (`src/agent_hub/features.json`), the checks of the head leave out the failures of an older head on it, and the runs
+  the hub may re-run once reach the machine (`Facts.rerun`); off, the facts are read as before.
 
 A person's `on` clears the driver state (`agent_hub.modes.store.switch_on`), so the machine starts over; `off` keeps it
 and the machine no longer runs.
@@ -29,7 +32,7 @@ import psycopg
 from agent_hub.autofix import store as autofix
 from agent_hub.automerge import hubfacts
 from agent_hub.crypto.ids import uuid7
-from agent_hub.features import Switches
+from agent_hub.features import COORDINATOR_CHECK_TRIAGE, Switches
 from agent_hub.modes import store as modes
 from agent_hub.sessions.taskstate import TaskRow
 
@@ -59,19 +62,37 @@ _PULL = (
 )
 
 
-def checks_of(found: dict[str, Any] | None) -> str:
+def checks_of(found: dict[str, Any] | None, triage: bool = False) -> str:
     """The checks of the head as auto-merge judges them (`hub.core_pull_facts`, ADR-1316 P5), `found` the facts only
     while auto-merge itself may decide on them (`hubfacts.fresh` and read checks; else None), never the raw rollup of
     `hub.core_pull.ci`: `failure` only when a check of the head is red (`red_checks`, the A38 verdicts left out),
     `success` only when every check ran and passed (`checks`) and the light checks of the trusted lifecycle have a run
-    (`light_missing` false); everything else - pending checks, missing, stale or unread facts - is `pending`."""
+    (`light_missing` false); everything else - pending checks, missing, stale or unread facts - is `pending`.
+    With `triage` (the switch `coordinator_check_triage`, ADR-1467) `red_checks` and `checks` are those of the fact
+    `triage`, which leaves out the failures of an older head on this head, where the build wrote it; a red head whose
+    re-run waits for a workflow run still going (`going`) is `pending`."""
     if found is None:
         return "pending"
-    if found.get("red_checks") is True:
+    judged = found.get("triage") if triage else None
+    if isinstance(judged, dict):
+        # a red run that waits for its workflow run to end before its re-run is no red head yet (`going`, ADR-1467)
+        red, state = judged.get("red") is True and judged.get("going") is not True, judged.get("checks")
+    else:
+        red, state = found.get("red_checks") is True, found.get("checks")
+    if red is True:
         return "failure"
-    if found.get("checks") == "success" and found.get("light_missing") is False:
+    if state == "success" and found.get("light_missing") is False:
         return "success"
     return "pending"
+
+
+def triage_of(found: dict[str, Any] | None, triage: bool) -> tuple[machine.Runs, int]:
+    """The runs the hub may re-run once and the number of failures of an older head it left out (ADR-1467): the fact
+    `triage` of the usable facts with the switch on, else none."""
+    judged = found.get("triage") if found is not None and triage else None
+    if not isinstance(judged, dict):
+        return (), 0
+    return machine.runs_of(judged.get("rerun")), int(judged.get("stale") or 0)
 
 
 _REVIEWS = (
@@ -120,7 +141,10 @@ def facts(
         return None
     pull_id, repo, number, state, head, draft, labels, private, mergeable, current, repo_id, read = pull[:12]
     usable = read and hubfacts.fresh((head, *pull[12:]), now)
-    ci = checks_of(cast(dict[str, Any], pull[13]) if usable else None)
+    kept = cast(dict[str, Any], pull[13]) if usable else None
+    triage = switches is not None and switches.enabled(COORDINATOR_CHECK_TRIAGE)
+    ci = checks_of(kept, triage)
+    rerun, stale = triage_of(kept, triage)
     reviews = {
         row[0]: machine.Review(result=row[1], comment_id=row[2], at=row[3])
         for row in connection.execute(_REVIEWS, (repo_id, number, head)).fetchall()
@@ -141,6 +165,8 @@ def facts(
         review2=reviews.get(2),
         turn_ended=session in TURN_ENDED,
         fixer=merge == "conflict" and autofix.in_effect(connection, switches, pull_id),
+        rerun=rerun,
+        stale=stale,
     )
     return found, device
 

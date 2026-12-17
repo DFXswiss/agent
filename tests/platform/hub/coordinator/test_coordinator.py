@@ -11,6 +11,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
+from agent_hub import features
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.automerge import hubfacts
 from agent_hub.coordinator import jobs, machine, store, texts
@@ -99,11 +100,13 @@ def _checks(
     red: bool = False,
     head: str = HEAD,
     failure: str | None = None,
+    triage: dict[str, Any] | None = None,
 ) -> None:
     """Auto-merge's facts of the head as the hub built them at `built` (`hub.core_pull_facts`, ADR-1316 P5), with a
-    later build's `failure` beside them when one is given; `source_read_at` is the row's newest read or change, as the
-    build records it (`hubfacts._DUE`)."""
-    facts = Jsonb({"checks": checks, "light_missing": light_missing, "red_checks": red})
+    later build's `failure` beside them when one is given and the fact `triage` of ADR-1467 when given;
+    `source_read_at` is the row's newest read or change, as the build records it (`hubfacts._DUE`)."""
+    kept: dict[str, Any] = {"checks": checks, "light_missing": light_missing, "red_checks": red}
+    facts = Jsonb(kept if triage is None else {**kept, "triage": triage})
     ops.desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, failure,"
         " built_at, source_read_at) SELECT %s, %s, %s, %s, 'develop', %s, true, %s, %s,"
@@ -343,14 +346,76 @@ def test_the_checks_are_read_as_auto_merge_judges_them() -> None:
     assert store.checks_of({"checks": "pending", "red_checks": False, "light_missing": False}) == "pending"
 
 
+def test_the_triage_is_read_only_with_its_switch() -> None:
+    """ADR-1467 section 4: with the switch, `red` and `checks` of the fact `triage` decide where the build wrote it;
+    the runs to re-run and the left-out failures reach the machine only then."""
+    stale = {"stale": 2, "red": False, "checks": "success", "rerun": []}
+    found = {"checks": "failure", "red_checks": True, "light_missing": False, "triage": stale}
+    assert store.checks_of(found) == "failure"  # off: as ADR-1417
+    assert store.checks_of(found, True) == "success"
+    assert store.checks_of({**found, "triage": {**stale, "checks": "pending"}}, True) == "pending"
+    assert store.checks_of({**found, "triage": {**stale, "red": True}}, True) == "failure"
+    assert store.checks_of({**found, "triage": None}, True) == "failure"  # a build without the mode's triage
+    going = {**stale, "red": True, "checks": "failure", "going": True}  # Review 2 of #1467: waits for the run's end
+    assert store.checks_of({**found, "triage": going}, True) == "pending"
+    assert store.checks_of(None, True) == "pending"
+    assert store.triage_of(found, True) == ((), 2)
+    assert store.triage_of({**found, "triage": {"red": True, "rerun": [[5, 1], [6, 2]]}}, True) == (((5, 1), (6, 2)), 0)
+    assert store.triage_of(found, False) == ((), 0)
+    assert store.triage_of(None, True) == ((), 0)
+    assert store.triage_of({"checks": "success"}, True) == ((), 0)
+
+
+def test_a_stale_failure_wakes_nobody_and_a_red_run_is_re_run_once(ops: Ops) -> None:
+    """ADR-1467 on the real path: the failure of an older head on the head is left out (the head waits for its checks,
+    the count kept), a red run the hub may re-run gets the job `rerun` once, the same attempt still red waits, and
+    after a re-run that failed again comes `fix_checks`; the switch off reads the checks as before."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _review(ops, repo, 1, "no_defect", comment=601, at=now)
+    _review(ops, repo, 2, "no_defect", comment=602, at=now)
+    stale = {"stale": 1, "red": False, "checks": "pending", "rerun": []}
+    _checks(ops, repo, "failure", built=now, red=True, triage=stale)
+    assert _sweep(ops, now) == 0
+    state = _state(ops, task)
+    assert (state.step, state.order, state.stale) == ("checks", None, 1)
+    red = {"stale": 1, "red": True, "checks": "failure", "rerun": [[77, 1]]}
+    _checks(ops, repo, "failure", built=now, red=True, triage=red)
+    assert _sweep(ops, now) == 1
+    rerun = _state(ops, task)
+    assert rerun.order is not None
+    assert (rerun.step, rerun.order.kind, rerun.order.runs, rerun.reran, rerun.rounds) == (
+        "rerun",
+        "rerun",
+        ((77, 1),),
+        ((77, 1),),
+        0,
+    )
+    [job] = _jobs(ops)
+    assert f'{{"repo": "{REPO}", "run_id": 77}} (attempt 1)' in job["text"]
+    _post(ops, job["id"], session)
+    assert _sweep(ops, now + timedelta(minutes=5)) == 0  # the re-run has not shown yet
+    with ops.hub.pool.connection() as connection:
+        off = store.facts(connection, UUID(task), features.Switches("prd"), now)
+    assert off is not None
+    assert (off[0].ci, off[0].rerun, off[0].stale) == ("failure", (), 0)
+    _checks(ops, repo, "failure", built=now + timedelta(minutes=6), red=True, triage={**red, "rerun": [[77, 2]]})
+    assert _sweep(ops, now + timedelta(minutes=6)) == 1  # the re-run failed again
+    fixing = _state(ops, task)
+    assert fixing.order is not None
+    assert (fixing.step, fixing.order.kind, fixing.rounds) == ("fixing", "fix_checks", 1)
+
+
 def test_auto_merge_builds_the_facts_of_the_coordinator_s_pull_request(ops: Ops) -> None:
     """A pull request the coordinator serves gets its facts built like an auto-merge candidate, also when only its
     title links it to the task (no involvement row); without the mode it is not due."""
     task, _session = _on(ops)
     repo = _pull(ops, task)
     with ops.hub.pool.connection() as connection:
-        due = [(str(pull.repo_id), pull.number) for pull in hubfacts.due(connection, _now(ops), limit=100)]
-    assert (repo, NUMBER) in due
+        found = {(str(pull.repo_id), pull.number): pull for pull in hubfacts.due(connection, _now(ops), limit=100)}
+    assert found[(repo, NUMBER)].coordinated is True  # its build reads the triage of ADR-1467
     _off(ops, task)
     with ops.hub.pool.connection() as connection:
         due = [(str(pull.repo_id), pull.number) for pull in hubfacts.due(connection, _now(ops), limit=100)]
