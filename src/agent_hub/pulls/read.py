@@ -35,6 +35,7 @@ release or not) and only their changes. Each pull request says whether the calle
 
 from __future__ import annotations
 
+import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -56,12 +57,15 @@ BLOCKING = ("develop", "staging")
 PULL_COLUMNS: LiteralString = (
     "p.id, r.full_name, r.alias, p.number, p.title, p.author, p.draft, p.labels, p.state, p.base, p.head, p.head_sha,"
     " p.merged_by, p.created_at, p.updated_at, p.merged_at, p.closed_at, p.review_decision, p.mergeable,"
-    " p.mergeable_head_sha, p.mergeable_base_sha, p.mergeable_current, p.mergeable_pending_since, p.ci, p.ci_counts,"
+    " p.mergeable_head_sha, p.mergeable_base_sha, p.mergeable_current, p.mergeable_pending_since, p.ci,"
+    " p.ci_counts::text,"
     " p.review1_count, p.review1_result, p.review1_head_sha, p.review1_on_head, p.review2_count, p.review2_result,"
     " p.review2_head_sha, p.review2_on_head, p.comments, p.comment_id, p.comment_author, p.comment_at, p.class,"
     " p.counted, p.merge_ready, p.release, p.read_at, p.written_by, p.delivery_seq, " + tasks.RESPONSIBLE_COLUMNS
 )
-"""The columns of a pull request with its repository and responsible task (`_pull` reads them in this order)."""
+"""The columns of a pull request with its repository and responsible task (`_pull` reads them in this order).
+`ci_counts` comes as its JSON text: a page decodes the texts of all its rows in one `json.loads` (`_ci_counts`)
+instead of one decode per row (ADR-1191)."""
 PULL_WIDTH = 52
 """The number of `PULL_COLUMNS`: 44 of the pull request, 8 of its task (`tasks.RESPONSIBLE_COLUMNS`)."""
 
@@ -80,26 +84,31 @@ COUNT_COLUMNS: LiteralString = (
     " count(*) FILTER (WHERE p.counted AND p.class = 'superseded') AS superseded,"
     " count(*) FILTER (WHERE p.release) AS release"
 )
-"""The counts of the open pull requests `p` (`COUNTS`). The summary counts them once over a repository's open pull
-requests (`c`) and once over those the caller ignores (`x`, the caller's few rows by `core_pull_ignore_user`) and
-answers the difference: a probe per pull request would cost the summary its 100 ms (ADR-1137 section 7)."""
+"""The counts of the open pull requests `p` (`COUNTS`). The summary counts them once over the open pull requests of
+the listed repositories (`c`, grouped by repository) and once over those the caller ignores (`x`, from the caller's few
+rows by `core_pull_ignore_user`, each pull request by its key) and answers the difference: a probe per pull request
+would cost the summary its 100 ms (ADR-1137 section 7)."""
 
 SUMMARY: LiteralString = (
-    "SELECT r.id, r.full_name, r.alias, r.github_id, r.private, r.default_branch, r.listed_at, r.read_at,"
-    " r.read_error, r.open_issues, r.reader, r.reconcile_seconds, r.reader_reset_at,"
-    " c.open - x.open, c.draft - x.draft, c.conflict - x.conflict, c.red - x.red, c.merge_ready - x.merge_ready,"
-    " c.superseded - x.superseded, c.release - x.release, b.branches, x.ignored"
-    " FROM hub.core_repo r"
-    " CROSS JOIN LATERAL (SELECT "
-    + COUNT_COLUMNS
-    + " FROM hub.core_pull p WHERE p.repo_id = r.id AND p.state = 'open') c"
-    " CROSS JOIN LATERAL (SELECT " + COUNT_COLUMNS + ", count(*) AS ignored"
+    "WITH listed AS MATERIALIZED (SELECT r.id, r.full_name, r.alias, r.github_id, r.private, r.default_branch,"
+    " r.listed_at, r.read_at, r.read_error, r.open_issues, r.reader, r.reconcile_seconds, r.reader_reset_at"
+    " FROM hub.core_repo r WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL),"
+    " c AS (SELECT p.repo_id, " + COUNT_COLUMNS + " FROM hub.core_pull p"
+    " WHERE p.repo_id = ANY(ARRAY(SELECT id FROM listed)) AND p.state = 'open' GROUP BY p.repo_id),"
+    " x AS (SELECT p.repo_id, " + COUNT_COLUMNS + ", count(*) AS ignored"
     " FROM hub.core_pull_ignore i JOIN hub.core_pull p ON p.id = i.core_pull_id"
-    " WHERE i.user_id = %(user)s AND i.removed_at IS NULL AND p.repo_id = r.id AND p.state = 'open') x"
+    " WHERE i.user_id = %(user)s AND i.removed_at IS NULL AND p.state = 'open' GROUP BY p.repo_id)"
+    " SELECT r.id, r.full_name, r.alias, r.github_id, r.private, r.default_branch, r.listed_at, r.read_at,"
+    " r.read_error, r.open_issues, r.reader, r.reconcile_seconds, r.reader_reset_at,"
+    " coalesce(c.open, 0) - coalesce(x.open, 0), coalesce(c.draft, 0) - coalesce(x.draft, 0),"
+    " coalesce(c.conflict, 0) - coalesce(x.conflict, 0), coalesce(c.red, 0) - coalesce(x.red, 0),"
+    " coalesce(c.merge_ready, 0) - coalesce(x.merge_ready, 0), coalesce(c.superseded, 0) - coalesce(x.superseded, 0),"
+    " coalesce(c.release, 0) - coalesce(x.release, 0), b.branches, coalesce(x.ignored, 0)"
+    " FROM listed r LEFT JOIN c ON c.repo_id = r.id LEFT JOIN x ON x.repo_id = r.id"
     " CROSS JOIN LATERAL (SELECT coalesce(jsonb_agg(jsonb_build_object('name', b.name, 'head_sha', b.head_sha,"
     " 'ci', b.ci, 'ci_counts', b.ci_counts, 'read_at', b.read_at) ORDER BY b.listed_at, b.name), '[]'::jsonb)"
     " AS branches FROM hub.core_branch b WHERE b.repo_id = r.id AND b.unlisted_at IS NULL) b"
-    " WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL ORDER BY r.listed_at, r.id"
+    " ORDER BY r.listed_at, r.id"
 )
 
 PULL: LiteralString = (
@@ -197,8 +206,14 @@ def _review(count: int, result: str | None, head_sha: str | None, on_head: bool)
     return {"count": int(count), "result": result, "head_sha": head_sha, "on_head": on_head}
 
 
-def _pull(row: Sequence[Any]) -> dict[str, Any]:
-    """One pull request of `PULL_COLUMNS` (its first `PULL_WIDTH` values)."""
+def _ci_counts(rows: Sequence[Sequence[Any]]) -> list[Any]:
+    """The `ci_counts` of each row of `PULL_COLUMNS`, decoded from their JSON texts in one `json.loads` (`null` for a
+    row without them)."""
+    return list(json.loads("[" + ",".join("null" if row[24] is None else row[24] for row in rows) + "]"))
+
+
+def _pull(row: Sequence[Any], ci_counts: Any) -> dict[str, Any]:
+    """One pull request of `PULL_COLUMNS` (its first `PULL_WIDTH` values) with its decoded `ci_counts`."""
     mergeable_for = None if row[19] is None else {"head_sha": row[19], "base_sha": row[20]}
     comment = None if row[34] is None else {"id": int(row[34]), "author": row[35], "at": _time(row[36])}
     return {
@@ -225,7 +240,7 @@ def _pull(row: Sequence[Any]) -> dict[str, Any]:
         "mergeable_current": row[21],
         "mergeable_pending_since": _time(row[22]),
         "ci": row[23],
-        "ci_counts": row[24],
+        "ci_counts": ci_counts,
         "review1": _review(row[25], row[26], row[27], row[28]),
         "review2": _review(row[29], row[30], row[31], row[32]),
         "comments": int(row[33]),
@@ -344,7 +359,10 @@ def pulls(connection: Any, org: UUID, user: UUID, found: Filter) -> dict[str, An
         + " ORDER BY p.repo_id DESC, p.number DESC"
     )
     rows = connection.execute(query, params).fetchall()
-    items = [{**_pull(row), "ignored": found.ignored} for row in rows[:PULLS_MAX]]
+    page = rows[:PULLS_MAX]
+    items = [
+        {**_pull(row, counts), "ignored": found.ignored} for row, counts in zip(page, _ci_counts(page), strict=True)
+    ]
     more = len(rows) > PULLS_MAX
     return {"pulls": items, "more": more, "next": items[-1]["id"] if more else None}
 
@@ -355,7 +373,7 @@ def pull(connection: Any, org: UUID, user: UUID, full_name: str, number: int) ->
     row = connection.execute(PULL, {"org": org, "user": user, "name": full_name, "number": number}).fetchone()
     if row is None:
         raise HubError("not_found")
-    item = _pull(row)
+    item = _pull(row, _ci_counts([row])[0])
     item["ignored"] = row[PULL_WIDTH + 2]
     item["checks"] = [
         {

@@ -9,6 +9,7 @@ import { frames } from '../../src/core/store/slices/repos';
 import { usePulls, useSummary } from '../../src/ui/screens/repos/hooks';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 interface Read<T> {
   readonly query: unknown;
@@ -35,7 +36,7 @@ const OLDER: RepoSummary = { ...EMPTY, blocked: 7 };
 const pull = (number: number) => ({ id: `p${number}`, number }) as unknown as RepoPull;
 
 function wrapper(t: TaskWorld) {
-  const app = { store: t.store, tasks: t.context } as never;
+  const app = appStandIn({ store: t.store, tasks: t.context });
   return ({ children }: { children: ReactNode }) => (
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>{children}</AppEnvProvider>
   );

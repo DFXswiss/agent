@@ -42,6 +42,7 @@ import conversationsNoTotal from '../../../contracts/fixtures/api/direct-message
 import listReply from '../../../contracts/fixtures/api/direct-messages-list.response/valid/reply.json';
 import textInClear from '../../../contracts/fixtures/api/direct-messages-list.response/invalid/text-in-clear.json';
 import { mount, names } from './org-world';
+import { appStandIn } from './app-stand-in';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -861,7 +862,7 @@ describe('the reads of the screens', () => {
   function wrapper(w: DirectWorld) {
     const app = { store: w.store, tasks: w.context, client: w.client };
     return ({ children }: { readonly children: ReactNode }) => (
-      <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+      <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={createI18n('en')}>{children}</I18nProvider>
       </AppEnvProvider>
     );

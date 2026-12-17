@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -11,7 +11,7 @@ import pytest
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.placement import place
-from agent_hub.audit.recorder import RECORDER, Noted, committed, deferred, recording, unchanged
+from agent_hub.audit.recorder import RECORDER, Noted, any_committed, committed, deferred, recording, unchanged
 from tests.platform.hub.conftest import FIXED_NOW, uuid7
 from tests.platform.hub.core.test_read_log import seed_scope
 
@@ -57,6 +57,39 @@ def test_committed_keeps_only_stored_rows_with_their_hash(writer: psycopg.Connec
     later = append_audit(writer, row())
     assert later.seq == rolled_back.seq
     assert committed(writer, found.rows) == [Noted(seq=kept.seq, hash=kept.hash, result="ok")]
+
+
+class Counted:
+    """A connection that counts the statements it runs (`any_committed` reads as few as it can)."""
+
+    def __init__(self, connection: psycopg.Connection[Any]) -> None:
+        self.connection = connection
+        self.statements = 0
+
+    def execute(self, query: Any, params: Any = None) -> Any:
+        self.statements += 1
+        return self.connection.execute(query, params)
+
+
+def test_any_committed_probes_the_newest_row_first(writer: psycopg.Connection[Any]) -> None:
+    """Fails when `any_committed` reads every noted row although the newest one is stored, answers without a stored
+    row, or misses an older stored row behind a rolled-back newest one."""
+    counted = Counted(writer)
+    assert not any_committed(cast(psycopg.Connection[Any], counted), [])
+    assert counted.statements == 0
+    with recording() as found:
+        kept = [append_audit(writer, row()) for _ in range(3)]
+    counted = Counted(writer)
+    assert any_committed(cast(psycopg.Connection[Any], counted), found.rows)
+    assert counted.statements == 1  # the newest row alone
+    with recording() as lost, pytest.raises(RuntimeError):
+        rolled_back_append(writer)
+    counted = Counted(writer)
+    assert not any_committed(cast(psycopg.Connection[Any], counted), lost.rows)
+    assert counted.statements == 1  # nothing older to read
+    newest_lost = [Noted(seq=kept[0].seq, hash=kept[0].hash, result="ok"), *lost.rows]
+    assert any_committed(writer, newest_lost)
+    assert not any_committed(writer, [Noted(seq=kept[0].seq, hash="0" * 64, result="ok"), *lost.rows])
 
 
 def member(connection: psycopg.Connection[Any], org: UUID, principal: UUID) -> None:

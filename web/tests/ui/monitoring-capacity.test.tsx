@@ -29,6 +29,7 @@ import {
   USER_A,
   USER_B,
 } from '../core/monitoring/capacity-fixtures';
+import { appStandIn } from './app-stand-in';
 
 const OVERVIEW = {
   devices: [],
@@ -87,7 +88,7 @@ function open(path: string, answer: Answer = hub(), options: { on?: boolean; loc
     { initialEntries: [path] },
   );
   const view = render(
-    <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+    <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(options.locale ?? 'en')}>
         <RouterProvider router={router} />
       </I18nProvider>

@@ -17,6 +17,7 @@ import { REFRESH_MS } from '../../../src/ui/shell/header/billing';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { BOB, ORG, overview, personAnswer, personTask } from '../../core/costs/fixtures';
 import { open, paramsOf, reconnect, showPage } from './world';
+import { appStandIn } from '../app-stand-in';
 
 vi.mock('../../../src/ui/charts/UPlotChart', () => ({ default: () => <p data-testid="uplot" /> }));
 vi.mock('../../../src/ui/pulls/hooks', () => ({ useTaskTitle: () => ({ status: 'missing' }) }));
@@ -161,7 +162,7 @@ function mount(page: Page) {
   );
   const app = { store, tasks: { store, client: { request }, now: () => Date.now() } };
   const wrapper = ({ children }: { readonly children: ReactNode }) => (
-    <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+    <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
       {children}
     </AppEnvProvider>
   );

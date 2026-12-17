@@ -24,6 +24,7 @@ import { type OrgWorld, orgWorld } from '../core/org/world';
 import { type SupportWorld, supportWorld, TASK } from '../core/support/world';
 import { taskRow } from '../core/tasks/world';
 import { mount, names } from './org-world';
+import { appStandIn } from './app-stand-in';
 
 afterEach(() => {
   vi.useRealTimers();
@@ -352,7 +353,7 @@ describe('members see support', () => {
   function renderPrompt(w: OrgWorld, author: string, names: ((id: string) => string | null) | null = null) {
     const app = { store: w.store, tasks: w.context, client: w.client };
     render(
-      <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+      <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={createI18n('en')}>
           <AuthorNames.Provider value={names}>
             <chatItem.Component item={promptOf(author)} />
