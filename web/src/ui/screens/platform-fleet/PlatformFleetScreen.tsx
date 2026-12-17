@@ -4,9 +4,12 @@
 // - `/platform/fleet` (`PlatformFleetScreen`), the landing page: the figures – devices, online (with the paused ones),
 //   active sessions (with the active VMs), every VM (the inventory, with reserve, stopped and set aside), VMs that need
 //   attention (the hub's count of memory alarms), devices with low capacity – and at most ten devices as one row each
-//   (name, online and paused state in words, active work, every VM with its groups, warning, CPU and memory as bars),
-//   ordered by a click on a column;
-// - `/platform/fleet/all` (`PlatformFleetAllScreen`), every device with search, order and filters;
+//   (name; the hardware in columns of their own – type, model, chip and variant of the hardware name, the logical CPUs,
+//   the installed RAM and the size of the VM volume, `fleet-view.ts` "the hardware of a device" –; online and paused
+//   state in words, active work, every VM with its groups, warning, CPU and memory use as bars), ordered by a click on
+//   a column; the table scrolls sideways inside its frame from `md` on;
+// - `/platform/fleet/all` (`PlatformFleetAllScreen`), every device with search, order and filters, its hardware in a
+//   line of its row;
 // - `/platform/fleet/:device` (`PlatformFleetDeviceScreen`), one device: its values (kind, state, reachability,
 //   version, uptime, last contact, CPU and memory as used / present, disk, network, the organizations it serves) and
 //   its VMs in the hub's six groups – agent VMs, reserve (pool), work VMs, CI VMs, stopped and set aside
@@ -67,6 +70,10 @@ import {
   type DeviceSort,
   fleetCounts,
   groupNeedsAttention,
+  type Hardware,
+  hardwareOf,
+  hardwareTotals,
+  type HardwareTotals,
   NUMERIC_SORTS,
   vmCount,
   vmStateKey,
@@ -378,6 +385,13 @@ interface DeviceItem {
   readonly name: string;
   /** Where the name comes from and the number it carries. */
   readonly shown: ShownName;
+  /** The parts of the hardware name (`hardwareOf`), null for a name that is not of a Mac's form or none. */
+  readonly hardware: Hardware | null;
+  /** A hardware name that is not of a Mac's form, whole, where the shown name does not already say it: it stands in
+   *  the column of the model, so no reported name is lost; null otherwise. */
+  readonly rawHardware: string | null;
+  /** The figures of the hardware (`hardwareTotals`). */
+  readonly totals: HardwareTotals;
 }
 
 const deviceKey = (item: DeviceItem): string => item.device.device_id;
@@ -405,7 +419,10 @@ function useDeviceItems(fleet: Fleet | null, names: KnownNames): readonly Device
         shown.number === null
           ? base
           : t('platform-fleet.device.name-number', { name: base, number: units.number(shown.number) });
-      return { device, name, shown };
+      const hardware = hardwareOf(device.name_hint);
+      const hint = device.name_hint?.trim() ?? '';
+      const rawHardware = hardware === null && hint !== '' && shown.source !== 'hint' ? hint : null;
+      return { device, name, shown, hardware, rawHardware, totals: hardwareTotals(device) };
     });
   }, [fleet, names, t, units]);
 }
@@ -482,6 +499,64 @@ function ActiveWork({ device }: { readonly device: FleetDevice }) {
   );
 }
 
+// --- the hardware of a device ---
+
+/** The parts of the hardware name in their columns (`fleet-view.ts`, "the hardware of a device"). */
+const PARTS = ['type', 'model', 'chip', 'variant'] as const;
+type Part = (typeof PARTS)[number];
+
+/** A part of the hardware name, a dash where the name holds none. A name that is not of a Mac's form stands whole in
+ *  the column of the model (`rawHardware`), marked `data-raw`. */
+function HardwarePart({ item, part }: { readonly item: DeviceItem; readonly part: Part }) {
+  const raw = part === 'model' && item.hardware === null ? item.rawHardware : null;
+  const value = raw ?? item.hardware?.[part] ?? null;
+  return (
+    <span data-testid={`platform-fleet.device.${part}`} {...(raw !== null && { 'data-raw': '' })}>
+      {value ?? '–'}
+    </span>
+  );
+}
+
+/** A figure of the hardware, a dash where the device reported none. */
+function HardwareFigure(props: { readonly value: number | null; readonly format: (value: number) => string }) {
+  return <span className="whitespace-nowrap">{orNone(props.value, props.format)}</span>;
+}
+
+/** The catalog keys of the hardware columns, in their order. */
+const HARDWARE_HEADERS = {
+  type: 'platform-fleet.col.type',
+  model: 'platform-fleet.col.model',
+  chip: 'platform-fleet.col.chip',
+  variant: 'platform-fleet.col.variant',
+  cores: 'platform-fleet.col.cores',
+  ram: 'platform-fleet.col.ram',
+  disk: 'platform-fleet.col.disk',
+} as const;
+
+/** The hardware of a device in one line of the full list: each known part and figure with its column's name; nothing
+ *  for a device that reported none. */
+function HardwareLine({ item }: { readonly item: DeviceItem }) {
+  const { t } = useI18n();
+  const units = useUnits();
+  const { hardware, rawHardware, totals } = item;
+  const parts: [string, string | null][] = [
+    [HARDWARE_HEADERS.type, hardware?.type ?? null],
+    [HARDWARE_HEADERS.model, hardware?.model ?? rawHardware],
+    [HARDWARE_HEADERS.chip, hardware?.chip ?? null],
+    [HARDWARE_HEADERS.variant, hardware?.variant ?? null],
+    [HARDWARE_HEADERS.cores, totals.cores === null ? null : units.number(totals.cores)],
+    [HARDWARE_HEADERS.ram, totals.memoryBytes === null ? null : units.bytes(totals.memoryBytes)],
+    [HARDWARE_HEADERS.disk, totals.diskBytes === null ? null : units.bytes(totals.diskBytes)],
+  ];
+  const known = parts.filter((entry): entry is [string, string] => entry[1] !== null);
+  if (known.length === 0) return null;
+  return (
+    <span className="text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid="platform-fleet.device.hardware-line">
+      {known.map(([key, value]) => t('platform-fleet.hardware.part', { name: t(key), value })).join(' · ')}
+    </span>
+  );
+}
+
 // --- the landing page ---
 
 function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: KnownNames }) {
@@ -542,8 +617,35 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       ...(counts.low > 0 && { tone: 'warn' as const }),
     },
   ];
+  // the hardware from `md` on: the table then scrolls sideways inside its frame; a phone's card keeps the short form
+  // and the full list shows the hardware in a line of every row
+  const parts = PARTS.map(
+    (part): Column<DeviceItem> => ({
+      id: part,
+      header: t(HARDWARE_HEADERS[part]),
+      cell: (item) => <HardwarePart item={item} part={part} />,
+      priority: 2,
+      sortable: true,
+    }),
+  );
+  const figuresOf = (
+    id: 'cores' | 'ram' | 'disk',
+    value: (totals: HardwareTotals) => number | null,
+    format: (value: number) => string,
+  ): Column<DeviceItem> => ({
+    id,
+    header: t(HARDWARE_HEADERS[id]),
+    cell: (item) => <HardwareFigure value={value(item.totals)} format={format} />,
+    align: 'end',
+    priority: 2,
+    sortable: true,
+  });
   const columns: Column<DeviceItem>[] = [
     { id: 'name', header: t('platform-fleet.col.device'), cell: (item) => <DeviceName item={item} />, sortable: true },
+    ...parts,
+    figuresOf('cores', (totals) => totals.cores, units.number),
+    figuresOf('ram', (totals) => totals.memoryBytes, units.bytes),
+    figuresOf('disk', (totals) => totals.diskBytes, units.bytes),
     {
       id: 'state',
       header: t('platform-fleet.col.state'),
@@ -614,6 +716,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
             rows={rows}
             getKey={deviceKey}
             rowAttributes={deviceAttributes}
+            scroll
             {...(sort !== null && { sort })}
             onSort={(column) => {
               // a number is asked for with the most first, a name or a state from its start; a second click turns it
@@ -803,6 +906,9 @@ function DeviceLine({ item }: RowProps<DeviceItem>) {
           label={t('platform-fleet.bar.memory', { name: item.name })}
           testId="platform-fleet.device.memory"
         />
+      </span>
+      <span className="md:col-span-6">
+        <HardwareLine item={item} />
       </span>
       <span className="md:col-span-6">
         <DeviceWarnings device={device} />
@@ -1080,7 +1186,7 @@ function DeviceDetail({
   shown,
   fleet,
   names,
-}: DeviceItem & { readonly fleet: Fleet; readonly names: KnownNames }) {
+}: Pick<DeviceItem, 'device' | 'name' | 'shown'> & { readonly fleet: Fleet; readonly names: KnownNames }) {
   const { t, locale } = useI18n();
   const units = useUnits();
   const latest = device.latest;
