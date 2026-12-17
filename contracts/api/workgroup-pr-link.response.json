@@ -92,7 +92,7 @@
         },
         "outcome_at": {
           "$ref": "../common.json#/$defs/time",
-          "description": "contracts/changes/PR-LINKS.md: GitHub's time of the outcome"
+          "description": "contracts/changes/PR-LINKS.md: GitHub's time of the outcome, or the hub's time of the conflict watch's read for a merge the hub booked before the device reported it"
         },
         "watch": {
           "$ref": "objects.json#/$defs/pr_watch"

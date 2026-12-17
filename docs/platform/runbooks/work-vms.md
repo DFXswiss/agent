@@ -21,6 +21,50 @@ single connections, the device's loopback services, the site network and - while
 disconnected - the internet with the site's address.
 The operator decided on 2026-11-24 to run work VMs on this
 filter all the same; a boundary by interface is left to a later package.
+The unattributed guard (next section) narrows this limit; it does not remove it.
+
+## Unattributed guard
+
+The unattributed guard (spec 13 section 6.6) is part of every work VM installation, the same on every device; there is no option, setting or step per device.
+It adds four rules to the end of the anchor.
+pf gives a packet whose socket lookup fails the user `unknown`; the guard drops every such packet that opens a new connection (TCP SYN without ACK, every UDP datagram) to the blocked table, and every such packet on any interface but the tunnel.
+Without a tunnel (the fail-closed anchor) it drops them on every interface.
+It is part of every anchor file `workvm install` writes, so the watcher loads it at boot and on every tunnel change.
+
+What it closes and what not:
+- It closes the path of rehearsal finding #34 when the escaping packets had no attributed account, which is what pf's per-packet lookup gives when it fails.
+- It does not close a packet pf attributes to another account, a flow whose pf state existed before the guard, the seconds after someone disables pf until the watcher enables it again, or traffic while the main ruleset lacks the hook (the watcher then stops the slot accounts).
+- It is no boundary independent of pf: work VMs on it stay on the host's network stack.
+- An independent boundary needs another structure: nested work VMs in a Linux host VM that forwards them only into its own tunnel, work VMs on separate hardware, or a network extension content filter (decisions KOR-29 #34).
+
+Effect on the device's own services (the guard is not tied to an account):
+- A device process whose new connection is not attributed loses that one packet: TCP sends the SYN again after about a second and pf looks it up again; a lost UDP datagram is repeated by DNS, NTP and DHCP clients.
+- TCP replies and established TCP flows (no SYN), packets of an existing pf state, RSTs of the kernel, ICMP and inbound packets are not affected.
+- An unattributed outbound UDP datagram is dropped whatever its flow, also a reply of a UDP service of the device, unless a pf state passes it; its sender or client repeats it.
+- New connections the host forwards for others on a non-tunnel interface (Internet Sharing, a VM on a vmnet bridge) are dropped; a runner device runs no such forwarding.
+
+How it arrives (no step by hand):
+- The release that brings the guard changes the code of the work VM installation, so on every device with work VMs it restarts the runner and then runs `workvm install` (platform-release.md §2).
+- The runner's restart ends its work VMs as every restart does.
+- Between the restart and the install the new runner's check finds the older anchor without the guard (`anchor_mismatch`): it starts no work VM and answers requests "not ready" (fail-closed).
+- `workvm install` writes and loads the anchor with the guard and ends `result=ok` only when the loaded anchor matches (`verify`); the runner offers work VMs again within a minute.
+- An install that fails keeps the device fail-closed with the alert `workvm_boundary` (§5).
+- A release that goes back to a runner without the guard runs that runner's `workvm install` the same way; until then its check finds the guard it does not know (`anchor_mismatch`), fail-closed as well.
+
+Check on a device: `grep -c 'user unknown' /etc/pf.anchors/agent.workvm` shows 4, `sudo pfctl -a com.apple/000.agent.workvm -sr | grep -c 'user = unknown'` shows 4 while the client is connected, and `agent-runner workvm firewall check` shows `ok=yes internet=yes`.
+While the client is disconnected the loaded anchor shows only 2 such rules: pfctl's optimizer leaves out the two table rules, which the rules for every interface cover, as it leaves out each slot's lo0, table and port 25 blocks before the slot's final block; `firewall check` accepts exactly these omissions and no other.
+
+Hardware validation before the release (a test device outside the fleet, with the client and no work VM installation; once per macOS and client release, like §2):
+1. Install the release under test with one slot account as §2's rehearsal does (`AGENT_RUNNER_VM_PREFIX=reh-` and the memory reserve as in `host-rehearsal.sh`).
+2. Fixtures: a TCP listener and a UDP receiver on the loopback, on the site address and on a second LAN host; each counts what it receives.
+3. Run `images/workvm/continuous-probe.sh --port <listener port> --site-address <site address> --duration 1800` as the slot account and inside a work VM of it; it must print no `hit` line.
+   Beside it send UDP datagrams in a loop as the slot account (`nc -u -w 1`) to the three UDP receivers and TCP connects to the LAN host's listener; the receivers must count nothing.
+4. Read the counters of the guard (`sudo pfctl -a com.apple/000.agent.workvm -vsr`): their evaluations rise while the prober runs; a counter alone never proves coverage, only a prober without hits beside it.
+5. Tunnel transitions: disconnect and reconnect the client and restart its service while the prober runs; no hit, `workvm firewall check` ok again within a minute, `egress-check.sh --disconnect-test` passes.
+6. Control and host: the runner account's connection to the slot's pinned SSH port, a runner's hub connection, name resolution, an address renewal of the LAN interface and a reboot (then `after-reboot-check.sh`) all work, with the guard still loaded after the reboot.
+7. Upgrade: install the previous release first, then the release under test; `firewall check` shows `anchor_mismatch` in between and `ok=yes` after the install.
+8. `workvm uninstall` and compare with the saved state.
+Keep the logs and counters; a single hit on a fixture means the guard does not close the path on that macOS and client release, and the release does not go to the devices.
 
 ## 1. Preconditions
 - Runner at a version with work VMs.
