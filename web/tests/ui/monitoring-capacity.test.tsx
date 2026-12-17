@@ -158,8 +158,9 @@ describe('the charts as collapsible monitoring sections (06-web.md section 12.3c
     await waitFor(() => expect(capacity).toHaveAttribute('data-open', 'true'));
     expect(capacity).toHaveAttribute('data-attention', 'true');
     expect(runners).toHaveAttribute('data-open', 'false');
-    // the warning stays in sight above, each section has a heading of its own and a lock of its own
-    expect(screen.getByRole('heading', { level: 2, name: /Net free over time/ })).toBeVisible();
+    // the warning stays in sight above, each section has a lock of its own
+    // the toggles carry no heading of their own: the charts inside name themselves
+    expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
     await waitFor(() => expect(t.reads('capacity').length).toBeGreaterThan(0));
     expect(t.reads('runner-usage')).toEqual([]);
     // locked closed: the chart stays closed, its address key does not reopen it

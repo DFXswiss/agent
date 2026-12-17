@@ -105,7 +105,6 @@ export function MonitoringScreen() {
         <Disclosure
           summary={t('monitoring.hours.title')}
           urlKey="hours"
-          heading={2}
           lockId={orgSection(org, 'monitoring.hours')}
           testId="monitoring.hours.disclosure"
         >

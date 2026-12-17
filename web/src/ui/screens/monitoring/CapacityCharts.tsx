@@ -207,7 +207,6 @@ export function CapacityCharts({ org, attention = false }: { readonly org: strin
       <Disclosure
         summary={t('monitoring.capacity.title')}
         urlKey="capacity"
-        heading={2}
         attention={attention}
         lockId={orgSection(org, 'monitoring.capacity')}
         testId="monitoring.capacity.disclosure"
@@ -217,7 +216,6 @@ export function CapacityCharts({ org, attention = false }: { readonly org: strin
       <Disclosure
         summary={t('monitoring.runners.title')}
         urlKey="runners"
-        heading={2}
         lockId={orgSection(org, 'monitoring.runners')}
         testId="monitoring.runners.disclosure"
       >

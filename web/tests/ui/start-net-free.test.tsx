@@ -675,7 +675,7 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
     expect(screen.queryByTestId('subscriptions.charts.head')).toBeNull();
   });
 
-  it('names the section "Net free over time" alone, and "Subscriptions: net free" beside the devices', async () => {
+  it('names the section "Subscriptions: net free" with or without the devices, never as the title of its chart', async () => {
     const t = await world();
     const locks = prefsCollapseLocks(new Prefs(null), 'user-test');
     const pages = PAGES.map((page) => ({
@@ -684,8 +684,10 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
     }));
     mount(t, pages, `/o/${t.org}`);
     const alone = await screen.findByTestId('home.netfree.section');
-    expect(within(alone).getByRole('heading', { level: 2 })).toHaveTextContent(/^Net free over time$/);
-    expect(screen.getByTestId('home.netfree.section.lock')).toHaveAccessibleName('Lock “Net free over time”');
+    expect(within(alone).getByRole('heading', { level: 2 })).toHaveTextContent(/^Subscriptions: net free$/);
+    expect(screen.getByTestId('home.netfree.section.lock')).toHaveAccessibleName('Lock “Subscriptions: net free”');
+    // the chart inside keeps its own title, which the section does not repeat
+    expect(within(alone).getAllByRole('heading', { name: 'Subscriptions: net free' })).toHaveLength(1);
     expect(screen.queryByTestId('home.netfree.heading')).toBeNull();
     cleanup();
     // with the device capacity on the start page (ADR-1291): the heading of the subscriptions' part names them

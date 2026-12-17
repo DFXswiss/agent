@@ -519,28 +519,20 @@ export function SubscriptionsScreen() {
             {t('subscriptions.empty')}
           </p>
           {/* the page lists no subscription (no course): the token use per hour of other people's subscriptions, with
-              the range switch of its own (SUB-HOURS), a collapsible section like the charts of a page with
-              subscriptions */}
-          <Disclosure
-            summary={t('subscriptions.hours.title')}
-            heading={2}
-            lockId="subscriptions.charts"
-            defaultOpen
-            testId="subscriptions.charts.section"
+              the range switch of its own (SUB-HOURS), open like the charts of a page with subscriptions; the page's
+              only chart, so no section of its own around it */}
+          <section
+            className="flex min-w-0 flex-col"
+            aria-label={t('subscriptions.hours.title')}
+            data-testid="subscriptions.charts"
           >
-            <section
-              className="flex min-w-0 flex-col"
-              aria-label={t('subscriptions.hours.title')}
-              data-testid="subscriptions.charts"
-            >
-              <TokenUseChart
-                range={historyRange(rangeId)}
-                onRange={setRangeId}
-                hours={use.hours}
-                workspace={use.workspace}
-              />
-            </section>
-          </Disclosure>
+            <TokenUseChart
+              range={historyRange(rangeId)}
+              onRange={setRangeId}
+              hours={use.hours}
+              workspace={use.workspace}
+            />
+          </section>
         </>
       )}
       {/* the login stays while a variant just switched to is read: it depends on the rows, not on a variant */}

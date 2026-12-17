@@ -100,11 +100,9 @@ export function HomeNetFreeScreen() {
         // and opens again by itself on a warning of the subscriptions after it was closed (`calm/Disclosure.tsx`)
         <Disclosure
           summary={
-            <span data-testid={devices ? 'home.netfree.heading' : undefined}>
-              {t(devices ? 'subscriptions.start.heading' : 'subscriptions.history.title')}
-            </span>
+            <span data-testid={devices ? 'home.netfree.heading' : undefined}>{t('subscriptions.start.heading')}</span>
           }
-          name={t(devices ? 'subscriptions.start.heading' : 'subscriptions.history.title')}
+          name={t('subscriptions.start.heading')}
           heading={2}
           attention={countsNeedAttention(counts!)}
           lockId={orgSection(org, 'home.subscriptions')}
