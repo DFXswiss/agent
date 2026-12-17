@@ -96,7 +96,7 @@ push to staging and a dispatch; its jobs are exactly one call per heavy suite, s
 RELEASE_SUITES_CONDITION = "github.ref == 'refs/heads/staging'"
 """The exact condition of each call of a heavy suite in the release suites: staging only (a dispatch on another branch
 skips them)."""
-RELEASE_REPORT_STEP = {
+RELEASE_REPORT_STEP: dict[str, Any] = {
     "name": "Let the release gate judge the suite",
     "env": {"GH_TOKEN": "${{ github.token }}", "REPO": "${{ github.repository }}"},
     "run": (
