@@ -28,7 +28,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Measured per request: 64 rows - 26 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 38 held (two of them, `GET /v1/device/pull` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Partly measured: 12 rows.
 - Not measured: 338 rows besides the 118 open calls without a figure here, among them the 16 pages of [C4](#c4).
-- These counts are the rows of the section [Routes](#routes) by their state, recounted by #1495 after its merge of `develop` 2ba061d (#1507, #1524 and #1527 had recounted them before; earlier, several blocks of counts written by different pull requests stood here side by side).
+- These counts are the rows of the section [Routes](#routes) by their state, recounted by #1495 after its merge of `develop` 5518400 (#1507, #1524, #1527 and #1535 had recounted them before; earlier, several blocks of counts written by different pull requests stood here side by side).
 - How these counts came about: since #1382 P3 became M8 and M6 became the violation V12 on run 9 of its volume test, since #1437 the violation V15 of #1415 became M32, since #1433 three merge-order routes hold, since #1447 M7 became the violation [V16](#v16), since #1499 six routes are the violation [V17](#v17), since #1508 two routes hold.
 - Since #1395: `GET /v1/me/github-identities` holds as [M25](#m25).
 - Since #1433: the three merge-order routes `/v1/workgroups/{wg}/merge-orders` hold as [M34](#m34) to [M36](#m36).
