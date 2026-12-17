@@ -667,8 +667,13 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - POST delivered: base 28.4, 34.7, 42.2, 98.4; head 27.2, 32.3, 43.6, 97.2.
 - POST delivered again: base 14.3, 21.5, 29.9, 89.3; head 13.9, 15.8, 18.1, 44.9.
 - The coordinator's kind (head only, `tests/platform/hub/coordinator/test_coordinator_timing.py`, 400 requests each in the same rounds): GET 15.9, 19.4, 23.3, 105.8; held 11.2, 14.1, 16.6, 31.6; delivered 16.0, 19.0, 23.9, 57.2; delivered again 12.6, 15.1, 20.0, 24.4.
-- The kind `pull` of ADR-1517 (#1517) adds one statement to the read, from the device's main sessions whose turn ended to their undelivered orders by the index `core_pull_order_open`, and a row lock, an update and an audit row to the delivered outcome.
-- Measured 2026-12-17 for #1517 on one 4-core work VM, `tests/platform/hub/openpulls/test_openpulls_timing.py` (100 listed `pull` orders and 20,000 undelivered orders of ended sessions beside the volume above), median, p99 and slowest in ms: GET 3.8, 8.6, 8.8; held 2.7, 4.1, 4.3; delivered 3.5, 5.7, 6.0; delivered again 3.2, 4.8, 5.0.
+- The kind `pull` of ADR-1517 (#1517) adds one statement to the read: from the device's main sessions whose turn ended to their undelivered orders by the index `core_pull_order_open`, joined with the order's `hub.core_pull` row (open at the ordered head, no `waits-for:` label) and without a task in the mode `coordinator`.
+- It adds to the delivered outcome the read of the order with its row lock (`_HANDED`), an update and an audit row.
+- Measured 2026-12-17 for #1517 at the statements of head 9650891, on one 4-core work VM, `tests/platform/hub/openpulls/test_openpulls_timing.py` (100 listed `pull` orders and 20,000 undelivered orders of ended sessions beside the volume above), three runs, median, p99 and slowest in ms.
+- GET: 4.1, 50.3, 85.7; 6.2, 12.2, 12.5; 5.0, 7.3, 8.2 (the first run, right after other suites on the shared VM, had single slow requests; no request reached 100 ms).
+- Held: 3.1, 4.9, 5.1; 3.2, 5.5, 6.7; 3.6, 5.4, 5.4.
+- Delivered: 4.1, 5.9, 6.4; 4.3, 5.7, 6.6; 4.7, 7.0, 7.6.
+- Delivered again: 3.0, 4.2, 4.4; 3.4, 4.9, 5.0; 3.1, 4.8, 5.0.
 - The monitor notices' timing test on the same VM, base develop 65dd025 and head 78eb7d5, median, p99 and slowest in ms: GET base 3.1, 4.0, 4.1, head 3.2, 3.7, 3.9; delivered base 12.7, 23.0, 23.1, head 17.8, 22.5, 24.5; the head is not slower than the base within the noise of the shared VM.
 - The head is not slower than the base: its p50 and p95 are equal or lower on every route, its p99 within 1.5 ms; one request of 2,000 at the head (100.9 ms) and one of the coordinator's 1,600 (105.8 ms) went over 100 ms, single requests the base shows just below it (98.4 ms).
 - By the decision of 2026-12-16 in task 01a27f02 ("If the head is not slower than the base within noise, the outliers are the VM"), these single requests are the contention of the shared work VM and no violation.

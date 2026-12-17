@@ -53,6 +53,8 @@ The owner answered the orchestrator's finding that open draft pull requests of D
 
 - The text names the pull request and its head, asks the session to bring it to its finished state or close it with a reason, and says how to record a person-wait.
 - It says that a refused subagent or work VM start is no reason to stop or to ask a person: the session asks again later and goes on with what does not need it.
+- An undelivered order is handed only while it still holds: its pull request is open at the ordered head, waits for no person (no label `waits-for:<login>`) and its task is not in the working mode `coordinator`; an order that no longer holds is never handed.
+- The device's report `delivered` is taken in any state of the session, since the session starts its turn with the prompt before the device reports it.
 - A runner of version 3 drops a notice of an unknown kind, so the runner of this release names the kind and the runner version becomes 4 (`agent_runner.sync.ws.RUNNER_VERSION`, `agent_hub.device.runner_version.MINIMUM`).
 
 ### 4. The orchestrator reads which task answers for a pull request
