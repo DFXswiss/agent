@@ -40,6 +40,7 @@ const SHARED = 'octo-org/shared';
 const ADA_LOGIN = 'kz53-ada-h3v8';
 /** Not GitHub-shaped on purpose: tokens of the double only. */
 const ADA_TOKEN = ['kz53', 'ada', 'tok', 'm4q7z1c9'].join('-');
+const ADA_NAME = 'Ada kz53-name-a1';
 const WENDY_NAME = 'Wendy kz53-name-w4';
 const FIRST = 'E2E53-ADA-FIRST kz53-prompt-a-g2s5: get ready for the review of the shared issue';
 const WENDY_ONE = `E2E53-WENDY-ONE kz53-prompt-v-k8d1: note on issue 1 in ${SHARED} that I am looking at it`;
@@ -85,7 +86,6 @@ test("@E2E-53 @needs-vm in a shared task every GitHub operation acts with the ta
   await releaseGitHub(page, []);
   const wendy = await joinAsNewUser(browser, e2e, org, await inviteMember(page, org, {}), WENDY_NAME);
   await expect(wendy.page.getByTestId('bell.link')).toBeVisible();
-  await connectGitHubToken(wendy.page, WENDY_TOKEN, WENDY_LOGIN);
 
   // Ada's task, answered with text.
   await home(page);

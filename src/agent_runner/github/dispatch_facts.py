@@ -13,12 +13,16 @@ Whether the workflow may run as the branch holds it is the hub's decision as wel
 `workflow` - the file on the head is the same blob as on the repository's default branch (`SAME`), another one
 (`CHANGED`), or the default branch has none (`NEW`) - and the hub refuses `CHANGED`, `NEW` and a missing or unknown
 value. A refusal of H4c answers its reason (`dispatch_pull: {refused}`, `parse_refused`), so the session reads the
-sentence of that reason (`sentence`): `NOT_OWN`, `WORKFLOW_CHANGED` or `WORKFLOW_NEW`.
+sentence of that reason (`sentence`): `NOT_OWN`, `WORKFLOW_CHANGED`, `WORKFLOW_NEW` or `LIGHT_REFUSED`.
+
+A light check of the CI gate (`agent_runner.operations.contract.light`, ADR-1478) is the fact `light`: the hub admits it
+only for a task in the working mode `coordinator` while its switch is on, and refuses it otherwise with the reason
+`light_not_coordinated` (ADR-902: every other session gets its light checks from the gate after Review 1).
 
 - `hub_takes_facts(desired)`: the hub takes `dispatch_pull` (`limits.api` `HUB_API` or more); towards an older hub the
   registration names none, the hub decides nothing, and the executor carries nothing out (`carried_out`).
-- `registration(...)`: `dispatch_pull` of the registration, `{epoch, tags, workflow?}` (`workflow` only when the
-  pre-check read it: not for a branch without a pull request).
+- `registration(...)`: `dispatch_pull` of the registration, `{epoch, tags, workflow?, light?}` (`workflow` only when
+  the pre-check read it: not for a branch without a pull request; `light` only for a pair of `$defs/light`, ADR-1478).
 - `parse(value)`: the hub's answer `dispatch_pull` `{tag}` (`ValueError` for any other form; None when absent).
 - `carried_out(operation)`: the executor's check that the hub decided - the tag the hub answered (kept with the checks
   under `DATA`) is one of the tags this registration reported; otherwise `upstream_error` with `decision_missing` and
@@ -54,6 +58,14 @@ WORKFLOW_CHANGED = (
     "The workflow file on the branch differs from the one on {base}; a person dispatches a changed workflow."
 )
 WORKFLOW_NEW = "The workflow file does not exist on {base}; a person dispatches a new workflow."
+LIGHT_REFUSED = (
+    "The light checks start only after Review 1 (ADR-902): the CI gate dispatches them once a Review 1 comment names"
+    " the head. Only a task in the working mode coordinator starts them on push, while the hub has that switched on"
+    " (ADR-1478)."
+)
+LIGHT = "light"
+"""The key of the fact a light check of the CI gate (`contract.light`, ADR-1478) in the pre-check data and in the
+registration's `dispatch_pull`: present, and true, only for such a pair."""
 WORKFLOW = "workflow"
 """The key of the fact in the pre-check data and in the registration's `dispatch_pull`."""
 BASE = "default_branch"
@@ -61,7 +73,12 @@ BASE = "default_branch"
 device)."""
 SAME, CHANGED, NEW = "same", "changed", "new"
 """The values of the fact `workflow` (`contracts/api/device-operations.request.json`)."""
-REFUSED_SENTENCES = {"not_own": NOT_OWN, "workflow_changed": WORKFLOW_CHANGED, "workflow_new": WORKFLOW_NEW}
+REFUSED_SENTENCES = {
+    "not_own": NOT_OWN,
+    "workflow_changed": WORKFLOW_CHANGED,
+    "workflow_new": WORKFLOW_NEW,
+    "light_not_coordinated": LIGHT_REFUSED,
+}
 """The hub's reasons of a refusal of H4c (`dispatch_pull: {refused}` of a rejected answer) and their sentences."""
 
 
@@ -73,16 +90,27 @@ def hub_takes_facts(desired: Mapping[str, Any] | None) -> bool:
 
 
 def registration(
-    repo: str, numbers: Iterable[int], *, workgroup_key: bytes, epoch: int, workflow: str | None = None
+    repo: str,
+    numbers: Iterable[int],
+    *,
+    workgroup_key: bytes,
+    epoch: int,
+    workflow: str | None = None,
+    light: bool = False,
 ) -> dict[str, Any]:
-    """`dispatch_pull` of the registration: the epoch, the link tag of each pull request and the fact `workflow` when
-    the pre-check read it (module docstring)."""
+    """`dispatch_pull` of the registration: the epoch, the link tag of each pull request, the fact `workflow` when
+    the pre-check read it, and `light` only for a light check of the CI gate (module docstring), so the registration of
+    every other dispatch stays as an older hub takes it."""
     key = crypto_context.pr_link_key(workgroup_key)
     facts: dict[str, Any] = {
         "epoch": epoch,
         "tags": [crypto_context.pr_link_tag(key, repo, number) for number in numbers],
     }
-    return facts if workflow is None else {**facts, WORKFLOW: workflow}
+    if workflow is not None:
+        facts[WORKFLOW] = workflow
+    if light:
+        facts[LIGHT] = True
+    return facts
 
 
 def parse_refused(value: object) -> str | None:

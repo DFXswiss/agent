@@ -110,6 +110,9 @@ installation's level; anything else is ``422`` with GitHub's message). The token
 `World.add_commit` (``POST /_double/commits``) advances an existing branch by one commit in the seed's commit format
 (``{"repo": "octo-org/hello", "branch": "main", "commit": {"message": "...", "files": {"README.md": "new\\n"}}}``),
 so a test can move a base with a conflicting change; it answers the new commit id.
+
+`World.merge_pull` (``POST /_double/merges``, ``{"repo": "octo-org/hello", "number": 1, "login": "octo-user"}``)
+merges an open pull request as a person does on GitHub (ADR-1433: no session merges); it answers the merge commit id.
 """
 
 from __future__ import annotations
@@ -1503,6 +1506,36 @@ class World:
             raise SeedError(f"branch {name!r} does not exist")
         sha = self._seed_commit(repo, parent, _object(data.get("commit", {}), "commit"))
         repo.refs[f"refs/heads/{name}"] = sha
+        return sha
+
+    def merge_pull(self, raw: Any) -> str:
+        """Merge an open pull request as a person does on GitHub, outside the API and its rules (``POST
+        /_double/merges``, ADR-1433: no session merges, a person or the hub does): a merge commit of the head into the
+        base by the seeded user `login`; the commit id. A pull request that is not open, a draft or does not merge
+        cleanly is refused."""
+        data = _object(raw, "merge request")
+        _check_keys(data, {"repo", "number", "login"}, "merge request")
+        full_name = _text(data, "repo", "merge request")
+        repo = self.repos.get(full_name.lower())
+        if repo is None:
+            raise SeedError(f"repository {full_name!r} is not seeded")
+        number = data.get("number")
+        pull = repo.pulls.get(number) if isinstance(number, int) and not isinstance(number, bool) else None
+        if pull is None:
+            raise SeedError(f"pull request {number!r} does not exist")
+        user = self.users[self._seeded_login(_text(data, "login", "merge request")).lower()]
+        head, base = repo.head_of(pull), repo.branch(pull.base)
+        if pull.state != "open" or pull.draft or head is None or base is None or not repo.merges_cleanly(base, head):
+            raise SeedError(f"pull request {number} is not mergeable")
+        when = self.stamp()
+        signature = Signature(user.name or user.login, noreply_email(user), when)
+        message = f"Merge pull request #{pull.number} from {(pull.source or repo).owner}/{pull.head}"
+        sha = repo.objects.put_commit(
+            Commit(repo.merged_tree(base, head), (base, head), signature, signature, message, None)
+        )
+        repo.refs[f"refs/heads/{pull.base}"] = sha
+        repo.pushed = when
+        pull.state, pull.merged_sha, pull.merged_at, pull.closed, pull.updated = "closed", sha, when, when, when
         return sha
 
     def _signature(self, raw: Any, when: int) -> Signature:

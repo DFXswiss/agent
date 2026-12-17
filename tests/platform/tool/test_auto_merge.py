@@ -87,8 +87,12 @@ def test_valid_auto_merge_and_conditions() -> None:
         assert pulls.valid_auto_merge({**MERGE, "reason": reason})
     assert pulls.valid_auto_merge({**MERGE, "reason": "read_throttled", "detail": THROTTLED})
     assert pulls.valid_auto_merge({**MERGE, "reason": "not_tied", "detail": {}})
+    # the person's merge order that covers the link (ADR-1433)
+    assert pulls.valid_auto_merge({**MERGE, "merge_order": uuid7()})
     for wrong in (
         "x",
+        {**MERGE, "merge_order": "x"},
+        {**MERGE, "merge_order": None},
         {**MERGE, "extra": 1},
         {**MERGE, "detail": "x"},
         {**MERGE, "detail": None},  # absent, never null (contracts/changes/ADR-695.md, "Reasons without facts")
@@ -368,3 +372,83 @@ def test_wg_auto_merge_refusals(tool: Tool, hub: HubFake, account: User) -> None
 
         hub.hooks[("GET", path)] = served
         assert tool.run("wg", "auto-merge", "--wg", wg)[1]["reason"] == "response_invalid", answer
+
+
+# --- wg merge-orders (ADR-1433) ---
+
+
+def _order(**changes: Any) -> dict[str, Any]:
+    found: dict[str, Any] = {
+        "id": uuid7(),
+        "person_id": uuid7(),
+        "repo": "octo/repo",
+        "base": "develop",
+        "until": None,
+        "set_by": uuid7(),
+        "set_at": "2026-12-16T20:00:00.000Z",
+        "ended_by": None,
+        "ended_at": None,
+    }
+    return {**found, **changes}
+
+
+def test_wg_merge_orders_lists_sets_and_ends(tool: Tool, hub: HubFake, account: User) -> None:
+    wg = default_wg(hub, account)
+    path = f"/v1/workgroups/{wg}/merge-orders"
+    stored = _order()
+    ended = {**stored, "ended_by": account.id, "ended_at": "2026-12-16T21:00:00.000Z"}
+    hub.hooks[("GET", path)] = lambda body, request: (200, {"orders": [stored], "cut": True})
+    hub.hooks[("POST", path)] = lambda body, request: (200, stored)
+    hub.hooks[("POST", f"{path}/{stored['id']}/end")] = lambda body, request: (200, ended)
+    assert tool.run("wg", "merge-orders", "--wg", wg)[1] == {"ok": True, "wg_id": wg, "orders": [stored], "cut": True}
+    person = str(stored["person_id"])
+    found = tool.run("wg", "merge-orders", "--wg", wg, "--person", person, "--repo", "Octo/Repo")[1]
+    assert found == {"ok": True, "wg_id": wg, "order": stored}
+    tool.run(
+        "wg", "merge-orders", "--wg", wg, "--person", person, "--repo", "Octo/Repo", "--base", "next",
+        "--until", "2027-01-01T00:00:00.000Z",
+    )  # fmt: skip
+    assert bodies(hub, "POST", path) == [
+        {"person_id": person, "repo": "Octo/Repo"},
+        {"person_id": person, "repo": "Octo/Repo", "base": "next", "until": "2027-01-01T00:00:00.000Z"},
+    ]
+    assert tool.run("wg", "merge-orders", "--wg", wg, "--end", stored["id"])[1] == {
+        "ok": True,
+        "wg_id": wg,
+        "order": ended,
+    }
+
+
+def test_wg_merge_orders_refusals(tool: Tool, hub: HubFake, account: User) -> None:
+    wg = default_wg(hub, account)
+    person = uuid7()
+    for args in (
+        ("--wg", "x"),
+        ("--wg", wg, "--person", person),
+        ("--wg", wg, "--repo", "octo/repo"),
+        ("--wg", wg, "--person", "x", "--repo", "octo/repo"),
+        ("--wg", wg, "--end", "x"),
+        ("--wg", wg, "--person", person, "--repo", "octo/repo", "--end", uuid7()),
+    ):
+        assert tool.run("wg", "merge-orders", *args)[1]["error"] == "invalid_argument", args
+    path = f"/v1/workgroups/{wg}/merge-orders"
+    hub.hooks[("POST", path)] = lambda body, request: (403, {"error": "mode_needs_instruction"})
+    refused = tool.run("wg", "merge-orders", "--wg", wg, "--person", person, "--repo", "octo/repo")[1]
+    assert (refused["error"], refused["hub_error"]) == ("hub_refused", "mode_needs_instruction")
+    answers: tuple[Any, ...] = (
+        [],
+        {"orders": "x", "cut": False},
+        {"orders": [], "cut": False, "more": 1},
+        {"orders": []},
+        {"orders": [], "cut": 1},
+        {"orders": [{"id": "x"}], "cut": False},
+        {"orders": [_order(repo=1)], "cut": False},
+        {"orders": [_order(until=1)], "cut": False},
+    )
+    for answer in answers:
+
+        def served(body: Any, request: Any, answer: Any = answer) -> tuple[int, Any]:
+            return 200, answer
+
+        hub.hooks[("GET", path)] = served
+        assert tool.run("wg", "merge-orders", "--wg", wg)[1]["reason"] == "response_invalid", answer
