@@ -143,7 +143,7 @@ export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRo
             lockId="subscriptions.usage.people"
             testId="subusage.people"
           >
-            <div className="flex min-w-0 flex-col gap-3">
+            <div className="flex min-w-0 flex-col gap-4">
               <UnitNote range={range} />
               <OverviewList
                 items={items}

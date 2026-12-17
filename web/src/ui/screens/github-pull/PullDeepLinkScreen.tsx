@@ -245,13 +245,16 @@ function Landing({
   const { t } = useI18n();
   return (
     <main
-      className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-3 p-4"
+      className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
       data-testid="deeplink.screen"
       data-pull={pullLabel(pull)}
       data-status={status.kind}
     >
       <div className="flex min-w-0 flex-col gap-1">
-        <h1 className="text-xl font-semibold [overflow-wrap:anywhere]" data-testid="deeplink.title">
+        <h1
+          className="text-[26px] font-bold leading-8 tracking-tight [overflow-wrap:anywhere]"
+          data-testid="deeplink.title"
+        >
           {t('pulls.deeplink.title', { name: pullLabel(pull) })}
         </h1>
         <a
