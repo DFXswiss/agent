@@ -103,6 +103,44 @@ def test_the_owners_own_record_is_an_occasion(desk: Desk, calls: list[Call], pub
     assert len(calls) == 3
 
 
+def test_only_a_login_of_the_account_the_record_holds_is_the_same_account(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-818 section 6, amendment 2026-12-17: the occasion of a stored own subscription keeps its used-up marks
+    only for an upload that names the account its current version was named with (the owner tool's sync of the same
+    login, `accounts.same`); a first upload, another account, an upload that names none (a setup token) and a login
+    on a device end them."""
+    seen: list[bool] = []
+
+    def credential(connection: Any, owner: UUID, kind: str, now: Any, **options: Any) -> list[UUID]:
+        seen.append(options["same_account"])
+        return []
+
+    monkeypatch.setattr(occasions, "credential", credential)
+    writer, device = desk.scene.writer, desk.scene.device
+    first = desk.record(writer, KIND)
+    record_id = first["header"]["id"]
+
+    def upload(version: int, ref: str | None) -> None:
+        record = first if version == 1 else desk.record(writer, KIND, version=version, record_id=record_id)
+        body = {"record": record, "expected_version": version - 1, **({} if ref is None else {"account_ref": ref})}
+        assert writer.browser.put(f"/v1/me/credentials/{KIND}", json=body).status_code == 200
+
+    one, other = "a" * 64, "b" * 64
+    upload(1, one)  # nothing was named before
+    upload(2, one)  # the sync stores the same login again
+    upload(3, other)  # a login of another account
+    upload(4, None)  # a setup token names no account
+    upload(5, other)  # the version before named none: the account is unknown
+    upload(6, other)
+    assert seen == [False, True, False, False, False, True]
+    # a login on a device may be any account
+    request = _request(desk, writer, device)
+    newer = desk.record(writer, KIND, version=7, author=device, record_id=record_id)
+    assert _own_device_put(desk.client(device), writer, newer, 6, request).status_code == 200
+    assert seen[6:] == [False]
+
+
 def test_a_further_subscription_is_an_occasion(desk: Desk, calls: list[Call], published: MemoryPublisher) -> None:
     writer, device = desk.scene.writer, desk.scene.device
     record = _created(desk, writer)

@@ -22,6 +22,10 @@ selection (ADR-081 section 3) and spend the same quota twice.
   gone, or primary when a further one was named, is left alone.
 - `duplicate_owners(connection, owners)`: the owners among `owners` (all owners when None) whose primary record is a
   duplicate.
+- `same(connection, owner, ref)`: an upload of the owner's primary record is a login of the account its current
+  version was named with - the naming made since that version was written (by its upload or its measurement) names
+  `ref`; never for an upload that names no account. A new version of such a login keeps the `exhausted` marks of the
+  own subscription (`agent_hub.models.limits.renewed`).
 """
 
 from __future__ import annotations
@@ -92,6 +96,20 @@ def uploaded(connection: Connection, owner: UUID, ref: str | None, now: datetime
 def measured(connection: Connection, owner: UUID, subscription: UUID | None, ref: str, at: datetime) -> None:
     """The naming of a record by the device that measured it (module docstring)."""
     _name(connection, owner, subscription, ref=ref, at=at, source="measured")
+
+
+SAME = (
+    "SELECT 1 FROM hub.subscription_account p"
+    " JOIN hub.credential c ON c.id = p.credential_id AND c.kind = 'claude_subscription' AND c.is_primary"
+    " WHERE p.owner_id = %s AND p.account_ref = %s AND p.seen_at >= c.updated_at"
+)
+"""The naming of the owner's primary record names the account and was made since its current version was written."""
+
+
+def same(connection: Connection, owner: UUID, ref: str | None) -> bool:
+    """The upload naming `ref` is a login of the account the primary record's current version holds (module
+    docstring); read before the upload is written."""
+    return ref is not None and connection.execute(SAME, (owner, ref)).fetchone() is not None
 
 
 def duplicate_owners(connection: Connection, owners: Iterable[UUID] | None = None) -> list[UUID]:

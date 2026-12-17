@@ -27,8 +27,12 @@ of it as `effect`):
 - `402` of a DFX key: `exhausted` until `at + DFX_KEY`, again at each further one;
 - `model_not_in_plan` of a subscription: `refused_model` for that model until `at + REFUSED_MODEL`, and for a record
   only while its version is the refused one;
-- `429` of an own subscription counts towards its streak; a `401`/`403` of it blocks it (`blocked`, ADR-081 section
-  4 point 7) until its record changes (`renewed`: a new version or the removal of the record ends the block) or -
+- `429` of an own subscription counts towards its streak - unless the owner's primary record was written within
+  `GRACE` before it or after it: a `429` names no record version (`agent_hub.outbox.bodies`), so it is judged by the
+  time of the write as every observation without one (below) - also every `429` of a request made before the write:
+  that request may still have carried the former login, so its late `429` is nothing (`none`) and marks no new login
+  used up; a `401`/`403` of it blocks it (`blocked`, ADR-081 section 4 point 7) until its record changes (`renewed`:
+  a new version or the removal of the record ends the block) or -
   while the block is not confirmed (`_OWN_WORKS`) - a readable reading of the current version taken after the block
   shows its token works (`read`) -
   unless the record was written within `GRACE` before the refusal or after it: that request may still have carried
@@ -76,9 +80,18 @@ of it as `effect`):
 A limit ends by its `until`, by a new version of its record, or by a newer fact (`read`: a reading that shows the
 access used up carries the provider's own release, so it replaces a streak mark; a streak mark that a reading does not
 confirm keeps its probe time, because the figures may lag; a mark from a provider's `retry_after` ends at a reading
-that shows the access free). A newer fact sets `ended_at` and names itself in `ended_by` (`reading`, `success`; NULL
-for an end made before the column existed and for the end of an own subscription's block by its stored record).
-Nothing is deleted (E-66).
+that shows the access free). A newer fact sets `ended_at` and names itself in `ended_by` (`reading`, `success`,
+`version`; NULL for an end made before the column existed and for the end of an own subscription's block by its stored
+record). Nothing is deleted (E-66).
+
+**A new version of an own subscription** (`renewed`) ends its blocks, and its `exhausted` marks - of a streak and of a
+provider's `retry_after` alike, with `ended_by` `version` - unless the hub can tell that the new version is a login
+of the same account (`same_account`: a renewal of the stored login by its device, or an upload that names the account
+the current version was named with, `agent_hub.subscriptions.accounts.same`): a new login of another account (a
+setup token above all, whose quota no reading shows) is tried at once instead of waiting until the former login's
+release. If it is used up too, its provider's next `429` marks it again by the rules above. The automatic re-store of
+the same login (a device's renewal, the owner tool's sync every few hours) keeps the marks: ending them would place
+every waiting session of the owner on it again at each re-store, for nothing.
 
 **A record that works again.** A block of a subscription record of the organization ends by itself, without a person,
 when the record's current version is shown to work after the block (measured 2026-12-11 to 2026-12-14: 54 blocks, each
@@ -215,8 +228,9 @@ longest time of a probation (module docstring, "Bounded flapping")."""
 PROBATION_SPACING = ONE_ACT
 """While a record is on probation, a further session is placed on it only this long after the newest placement on it
 (module docstring, "Bounded flapping")."""
-ENDED_BY_READING, ENDED_BY_SUCCESS = "reading", "success"
-"""The newer facts that end a limit (`ended_by`)."""
+ENDED_BY_READING, ENDED_BY_SUCCESS, ENDED_BY_VERSION = "reading", "success", "version"
+"""The newer facts that end a limit (`ended_by`); `version`: a new version of an own subscription ended its `exhausted`
+mark (`renewed`)."""
 RECORD_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 """An access key that is the ID of a subscription record."""
 
@@ -369,15 +383,34 @@ def refusals(connection: Connection, keys: Iterable[str], now: datetime, *, mode
     return found
 
 
-def renewed(connection: Connection, owner: UUID | str, at: datetime, family: str | None = None) -> list[UUID]:
+_RENEWED_MARKS = (
+    "UPDATE hub.access_limit SET ended_at = %s, ended_by = %s WHERE access_key = %s AND kind = 'exhausted'"
+    " AND ended_at IS NULL AND (until IS NULL OR until > %s)"
+)
+"""End the `exhausted` marks of an own subscription that still hold at a new version of it (`renewed`)."""
+
+
+def renewed(
+    connection: Connection,
+    owner: UUID | str,
+    at: datetime,
+    family: str | None = None,
+    *,
+    same_account: bool = False,
+) -> list[UUID]:
     """The owner's own subscription record changed (a new version, a new record or its removal): the blocks of it
-    end (module docstring; nothing is deleted, E-66) - of the first program's record, or with `family` of that
-    further program's record only (`own_key`). The sessions whose refusals made them, by ID."""
+    end, and - unless the new version is a login of the same account (`same_account`, module docstring: "A new
+    version of an own subscription") - its `exhausted` marks that still hold, with `ended_by` `version` (nothing is
+    deleted, E-66); of the first program's record, or with `family` of that further program's record only
+    (`own_key`). The sessions whose refusals made the blocks, by ID - an ended mark adds none."""
+    key = own_key(owner, family)
     rows = connection.execute(
         "UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s AND kind = 'blocked' AND ended_at IS NULL"
         " RETURNING session_id",
-        (at, own_key(owner, family)),
+        (at, key),
     ).fetchall()
+    if not same_account:
+        connection.execute(_RENEWED_MARKS, (at, ENDED_BY_VERSION, key, at))
     return sorted({UUID(str(row[0])) for row in rows})
 
 
@@ -498,13 +531,15 @@ def _subscription(connection: Connection, seen: Observed, key: str) -> tuple[str
     if seen.status == "402":
         return NONE, None
     if key.startswith(OWN):
-        if seen.status == "429":
-            return COUNTED, None
         # judged by the version it names like a record of the organization (`_pool`): a late refusal of a token a
-        # rotation replaced is no fact about the record of now
+        # rotation replaced is no fact about the record of now; a `429` names no version (`outbox.bodies`), so it is
+        # judged by the time of the write, as every observation without one: a late `429` of the former login is no
+        # fact about the new one
         replaced = _own_replaced(connection, seen, key)
         guard = GRACE if replaced is None else REACH
-        return (NONE if replaced or _renewed_since(connection, key, seen.at - guard) else BLOCKED), None
+        if replaced or _renewed_since(connection, key, seen.at - guard):
+            return NONE, None
+        return (COUNTED if seen.status == "429" else BLOCKED), None
     return _pool(connection, seen, key)
 
 

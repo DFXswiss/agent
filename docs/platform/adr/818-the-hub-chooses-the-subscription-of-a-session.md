@@ -421,6 +421,18 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The guards around the record's write (`GRACE`, `REACH`), the version a refusal names and the limit of one act per session stay as they are.
   The block is what its owner sees: "My subscriptions" names the need `provider_refused` of the blocked record and its tile "Needs a decision" counts it, as before.
   No further notification is sent, because a renewal or the next readable reading ends many blocks by itself.
+- **Amendment 2026-12-17: a new login of an own subscription ends its used-up mark.**
+  The limits of an own subscription are kept per owner (`own:<owner>`, `own:<family>:<owner>`), not per record version, and a new version ended only its block.
+  An `exhausted` mark - of a streak, or of a provider's `retry_after` of up to 8 days - held until its time, and a reading that shows the access free ends a `retry_after` mark, but the usage endpoint refuses a setup token, so no reading ever ended it.
+  So an owner whose subscription was used up and who stored a login of another account with free quota kept every session waiting until the former account's release, and the new login was never tried.
+  Now a new version of the owner's own subscription also ends its `exhausted` marks that still hold, of either kind, with `ended_by` `version` (`limits.renewed`); its waiting sessions are decided again at once with the stored record (`occasions.credential`) and run on the new login.
+  If the new login is used up too, its provider's next `429` marks it again by the rules above.
+  The marks stay when the hub can tell that the new version is a login of the same account: a device's renewal of the stored login, or an upload that names the account the current version was named with (`agent_hub.subscriptions.accounts.same`, HOT-39).
+  The owner tool's sync stores the same login again every few hours; ending the marks there would place every waiting session of the owner on a used-up account at each re-store.
+  A new version of another or of an unknown account (a setup token names none) ends them; it costs at most one request per waiting session until the next `429` marks it again, and a person stores such a version, never a periodic job.
+  A `429` of an own subscription names no record version, so it is judged by the time of the record's write as every observation without one: while the record was written within 60 s (`GRACE`) before the `429` or after it - so for every request made before the write as well - it is nothing (`none`), because that request may still have carried the former login; a late `429` of the former login never marks the new one.
+  The windows of the former login (`hub.quota_snapshot`) and its observed limit (`hub.quota_limit`) still hold until the first reading of the new version, which the measuring device takes at once: a readable one replaces them and decides again for the waiting sessions, as before, and one the usage endpoint refuses (`unavailable`) drops the windows and releases the limit, and now decides again for the sessions that wait on the own subscription as well.
+  A subscription of the organization, a token file and the removal of the record keep their rules; the blocks keep theirs, and the sessions with the row `renewed` are still only those whose refusal made a block.
 - **When the hub decides again.**
   On a new reading, on an observation or a refusal of the runner, when a release
   changes (ADR-788 §4), when a setting, a consent or a credential changes, and from a periodic job (release times
