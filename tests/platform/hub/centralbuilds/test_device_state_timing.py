@@ -3,7 +3,7 @@
 call inventory, so the change must not make it slower: the same estate is measured on this branch and, with
 `E87_BASE=1`, on a hub from before it (develop at the branch's base; the parts the change adds are left out there).
 
-The estate: `AUDIT_ROWS` audit rows; on this branch also `RULES` build rules (through the seam of #1397) with `BUILDS`
+The estate: `AUDIT_ROWS` audit rows; on this branch also `RULES` build rules (through the seams) with `BUILDS`
 builds of `ROWS` rows each, a build of each rule running at the executor and placed on the runner device, so both
 lists are long. Measured, each single request at the hub as ADR-1191 section 2 says (`HubTime`), `RUNS` warm requests
 each: the state of a central executor that announced `central.builds`, of a runner device that announced
@@ -13,7 +13,9 @@ here: it is violation V1, near or over 100 ms on a hub from before the change as
 request of its own (ADR-1191 section 6, as `tests/platform/hub/scheduler/test_runner_version_timing.py` records it);
 the change must only not make it slower.
 
-Marked `timing` like the other volume tests of the hub: it runs without the coverage tracer.
+Before the first timed request the seeded tables are vacuumed and analyzed and the server is quieted
+(`tests.platform.hub.quiet`, ADR-1191 section 2). Marked `timing` like the other volume tests of the hub: it runs
+without the coverage tracer.
 """
 
 from __future__ import annotations
@@ -31,8 +33,10 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from tests.platform.hub.central.test_central import certificate, features, post
 from tests.platform.hub.central.test_renewals import online
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.quiet import quiet
 
 BASE = os.environ.get("E87_BASE") == "1"
 RULES = int(os.environ.get("E87_RULES", "20"))
@@ -63,6 +67,26 @@ FROM generate_series(1, %(rules)s) r CROSS JOIN generate_series(1, %(builds)s) b
   CROSS JOIN generate_series(1, %(rows)s) s
 """
 RULE_IDS = "SELECT DISTINCT rule_id FROM hub.central_build WHERE label LIKE 'seeded-%%'"
+STORED = os.environ.get("E87_SEAMS") == "stored"
+VERSIONS = 10
+CHANNELS = 1000
+SEED_RULES = """
+INSERT INTO hub.build_rule (id, version, label, removed, rule, created_at, sig, stored_at)
+SELECT DISTINCT ON (b.rule_id, v) b.rule_id, v, b.label, false,
+  jsonb_build_object('task', '01a27e33-0000-7000-8000-0000000000e2', 'repo', 'example-org/api', 'branch', 'develop',
+    'app', 'example-builds', 'registry', 'registry-1.docker.io', 'image', 'example-org/api', 'tag', 'beta', 'cpus', 4,
+    'timeout_seconds', 3600, 'max_bytes', 8589934592),
+  now(), decode(repeat('ab', 64), 'hex'), now()
+FROM hub.central_build b CROSS JOIN generate_series(1, %(versions)s) v WHERE b.label LIKE 'seeded-%%'
+"""
+SEEDED = ("hub.audit", "hub.central_build", "hub.build_rule", "hub.central_channel")
+"""The tables the estate seeds, vacuumed and analyzed by the test server's superuser before the first timed request
+(`tests.platform.hub.quiet`): the writer pool owns none of them, so an `ANALYZE` of its own is skipped, and autovacuum
+would work off the seed during the timed requests."""
+SEED_CHANNELS = """
+INSERT INTO hub.central_channel (executor_id, url, reported_at)
+SELECT %(executor)s, 'https://executor.test:' || (8000 + i), now() FROM generate_series(1, %(count)s) i
+"""
 
 
 class HubTime:
@@ -93,19 +117,24 @@ def _audit(desk: Desk) -> None:
         found = connection.execute("SELECT seq, hash, at FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
         head, last, at = (0, "0" * 64, None) if found is None else (found[0], found[1], found[2])
         connection.execute(SEED_AUDIT, {"head": head, "hash": last, "at": at or datetime.now(UTC), "count": AUDIT_ROWS})
-        connection.execute("ANALYZE hub.audit")
 
 
 def _builds(desk: Desk, executor: Actor, runner: Actor, monkeypatch: pytest.MonkeyPatch) -> None:
-    """The rules and builds of this branch (module docstring); not on a hub from before it."""
+    """The rules and builds of this branch (module docstring); not on a hub from before it. With `E87_SEAMS=stored`
+    the rules are rows of `hub.build_rule` (`VERSIONS` versions each) and the executor's channel `CHANNELS` reported
+    addresses, read through the seams as the hub reads them; otherwise the seams are replaced by the same items."""
     from agent_hub.centralbuilds import seams  # noqa: PLC0415 - absent on a hub from before the change
 
     with desk.hub.pool.connection() as connection:
         connection.autocommit = True
         values = {"rules": RULES, "builds": BUILDS, "rows": ROWS, "executor": executor.id, "device": runner.id}
         connection.execute(SEED_BUILDS, values)
-        connection.execute("ANALYZE hub.central_build")
         ids = [str(row[0]) for row in connection.execute(RULE_IDS).fetchall()]
+        if STORED:
+            connection.execute(SEED_RULES, {"versions": VERSIONS})
+            connection.execute(SEED_CHANNELS, {"executor": executor.id, "count": CHANNELS})
+    if STORED:
+        return
     rule = {
         "task": "01a27e33-0000-7000-8000-0000000000e2",
         "repo": "example-org/api",
@@ -138,14 +167,17 @@ def _figures(name: str, seconds: list[float]) -> None:
     ordered = sorted(seconds)
     p99 = ordered[max(0, round(0.99 * len(ordered)) - 1)] * 1000
     print(
-        f"GET {PATH} {name} base={BASE}: rules={0 if BASE else RULES} rows={0 if BASE else RULES * BUILDS * ROWS}"
+        f"GET {PATH} {name} base={BASE} stored={STORED}: rules={0 if BASE else RULES}"
+        f" rows={0 if BASE else RULES * BUILDS * ROWS}"
         f" audit={AUDIT_ROWS} runs={len(ordered)} p50_ms={statistics.median(ordered) * 1000:.2f} p99_ms={p99:.2f}"
         f" max_ms={ordered[-1] * 1000:.2f}"
     )
 
 
 @pytest.mark.timing
-def test_the_device_state_with_the_builds_holds_the_bound(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_device_state_with_the_builds_holds_the_bound(
+    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
     executor: Actor = desk.fleet.platform_device()[0]
     post(desk, certificate(desk, executor))
     online(desk, executor)
@@ -156,6 +188,7 @@ def test_the_device_state_with_the_builds_holds_the_bound(desk: Desk, monkeypatc
         features(desk, executor, "central.builds")
         features(desk, runner, "ci.central_build")
         _builds(desk, executor, runner, monkeypatch)
+    quiet(migrated_db, *SEEDED)  # the seed worked off before the first timed request
     stack = desk.hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)

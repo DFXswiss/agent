@@ -17,9 +17,10 @@ newest desired state (`device_step`, reconcile step 75):
   `ci_image`) in a task of its own; a placement counts as uploaded only once that succeeded, and a failed upload is
   sent again by the next pass. The executor confirms the complete upload to the hub.
 
-The order names the task, the cores and the limits, never the repository, branch, image or tag. The archive channel and
-the CI area's build without a repository come with #1384 (`agent_runner.central.buildseams`); until then the device
-announces no `ci.central_build`, so the hub places no build on it.
+The order names the task, the cores and the limits, never the repository, branch, image or tag. The archive channel's
+reads and writes and the CI area's build without a repository come with the archive channel's transport, the executor's
+TLS front of D-538-6, which is not built (`agent_runner.central.buildseams`); until then the device announces no
+`ci.central_build`, so the hub places no build on it.
 """
 
 from __future__ import annotations

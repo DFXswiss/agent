@@ -284,7 +284,7 @@ Paste the key in PEM form, then Ctrl-D, or name the downloaded file with `--file
 **4. The hub's read-only App on the rules' repositories.**
 The hub reads the head of every rule's branch with its own read-only GitHub App ([hub-operation.md §2.1](hub-operation.md#21-the-reader-of-the-core-repositories-pull-requests-adr-1137-rule-e-83), ADR-1137), never with the App of step 2.
 An owner of the GitHub organization adds every repository a build rule names to that App's installation (**Settings → GitHub Apps → the hub's App → Configure → Repository access**, **Only select repositories**); it needs no permission beyond the ones it has.
-- Check: the installation lists the repository; the hub's loop (section 10) shows the head of a rule's branch, or GitHub's error for a repository it cannot read, as its check 2 says, once a later pull request wires the loop to the build rules of this section (`agent_hub.centralbuilds.seams`); until then the loop reads no rule.
+- Check: the installation lists the repository; once a rule of step 5 is stored, the hub's loop (section 10) shows the head of its branch, or GitHub's error for a repository it cannot read, as its check 2 says.
 - Way back: remove the repository from the installation, unless the hub reads it for another reason (a core repository of `docs/a38.md` stays); the rule's builds then stop with GitHub's error until the rule is removed (step 5).
 
 **5. A build rule.**
@@ -319,10 +319,12 @@ It reads the head of each rule's branch with its read-only App, keeps every stat
 Release order: the hub first, then the runner devices, then the central executor.
 
 Built: the hub's loop, its states, the placement, the desired-state fields and the reports; the executor's steps (`agent_runner.central.builds`) with its setting `CENTRAL_BUILDS=on`; the device's build job (`agent_runner.ci.central_build`) with its `ci.job` rows; the archive channel kinds `ci_head` and `ci_image` of the chunked form.
-Not built yet: the archive channel's transport and the report `central_channel` and the CI area's build without a repository (pull request #1384), and the wiring of the seams `agent_hub.centralbuilds.seams` and `agent_runner.central.buildseams` to the build rules, their verification and the records of section 9 (a later pull request).
-Until #1384 and that wiring are merged the executor announces no `central.builds`, the devices announce no `ci.central_build`, and the hub orders no build, whatever the rules say.
+The executor reports the address of its archive channel, its setting `ARCHIVE_URL`, in the outbox item `central_channel`.
+The seams read the records of section 9: the hub's loop reads only the rules stored in `hub.build_rule`, each signed by the root, and each executor's newest reported channel address (`agent_hub.centralbuilds.seams`); the executor verifies every rule against the platform root and the content check, and opens its `registry_token` and `github_app` records (`agent_runner.central.buildseams`).
+So the hub reads the branch heads of the rules the root signed (check 2), and orders a step only of an executor that announces `central.builds` and reported its channel.
+Not built yet: the archive channel's transport (the executor's TLS front of D-538-6, ADR-538 section 4b point 3) and the CI area's build without a repository; until they are, `agent_runner.central.buildseams.channel_ready` is false, so no executor announces `central.builds`, no device announces `ci.central_build`, and the hub orders no step and places no build, whatever the rules say.
 
-The executor's setting (after #1384 and the wiring pull request, on the central executor only): `CENTRAL_BUILDS=on` in its runner configuration, then a restart of the runner.
+The executor's setting (once the archive channel's transport is built, on the central executor only): `CENTRAL_BUILDS=on` in its runner configuration, then a restart of the runner.
 Check: the executor's announced features name `central.builds` (`SELECT features FROM hub.device WHERE id = '<executor id>'`).
 Way back: the setting removed and the runner restarted; the executor stops announcing `central.builds` and the hub orders no step and places no build any more.
 

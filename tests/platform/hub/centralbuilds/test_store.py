@@ -1,9 +1,9 @@
 """U-HUB-centralbuilds (ADR-538 section 4c points 2 and 3): the build loop at the hub with a real PostgreSQL
-(`agent_hub.centralbuilds.store`) - the rules come through the seam of #1397 and the executor's archive channel through
-the seam of #1384 (`agent_hub.centralbuilds.seams`), which the tests drive directly.
+(`agent_hub.centralbuilds.store`) - the rules and the executor's archive channel come through the seams
+(`agent_hub.centralbuilds.seams`, read from the stored records in `test_seams.py`), which these tests drive directly.
 
-The kinds `registry_token` and `github_app` of `hub.central_secret` come with #1397's migration; until it is merged a
-test that needs such a record widens the kind CHECK inside its own transaction, which it rolls back."""
+A test that needs records of the kinds `registry_token` and `github_app` writes them in a transaction of its own, which
+it rolls back."""
 
 from __future__ import annotations
 
@@ -95,7 +95,6 @@ def records(migrated_db: HubDatabase) -> Any:
 @contextmanager
 def _records(database: HubDatabase, executor: Actor, *kinds: tuple[str, str]) -> Iterator[psycopg.Connection[Any]]:
     with database.admin(autocommit=False) as connection:
-        connection.execute("ALTER TABLE hub.central_secret DROP CONSTRAINT central_secret_kind_check")
         for number, (kind, name) in enumerate(kinds):
             connection.execute(
                 "INSERT INTO hub.central_secret"
@@ -122,11 +121,11 @@ def _rows(connection: psycopg.Connection[Any]) -> list[tuple[str, str | None, in
 
 
 def test_no_rule_reads_and_orders_nothing(desk: Desk, executor: Actor) -> None:
-    """Before #1397 and #1384 the seams give no rule and no channel: nothing is read, nothing ordered."""
+    """Without a stored rule and a reported channel the seams give none: nothing is read, nothing ordered."""
     with desk.hub.pool.connection() as connection:
         assert store.to_read(connection) == []
         assert store.serving(connection, root_public(), desk.hub.clock(), ONLINE_SECONDS) == []
-        assert seams.item(connection, RULE_ID, 1) is None
+        assert seams.items(connection, [(RULE_ID, 1)]) == {}
         assert seams.channel(connection, UUID(executor.id)) is None
         assert store.executor_orders(connection, UUID(executor.id)) == []
 
@@ -352,7 +351,7 @@ def test_a_build_of_a_replaced_version_is_ordered_through_the_seam(
         _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
         wired[:] = [item(2)]
         assert store.executor_orders(connection, UUID(executor.id)) == []  # the seam has no older version yet
-        monkeypatch.setattr(seams, "item", lambda connection, rule_id, version: item(version))
+        monkeypatch.setattr(seams, "items", lambda connection, wanted: {key: item(key[1]) for key in wanted})
         [order] = store.executor_orders(connection, UUID(executor.id))
         assert order["rule"]["version"] == 1
 

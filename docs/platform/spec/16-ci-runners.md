@@ -66,7 +66,7 @@ permission: nothing of it is set up on a device anew or extended.
   - Runs in: Linux CI VM, trust class T (§5)
   - Reason: Needs Docker/Buildx and short-lived registry credentials only.
     As decided (ADR-865, ADR-538 section 4c, §18.8): the VM gets no credential and only writes an OCI archive; the central executor checks it and pushes it with the registry token, a central secret only it opens; the CI controller on a pool device builds nothing and keeps no registry token; the VM is of kind `ci` in the shared pool, no layer cache.
-    The hub's loop and the executor's steps are built (#1419), but they read no rule and no record until a later pull request wires their seams to them, and they need the archive channel of #1384, so no image is built yet
+    The hub's loop and the executor's steps are built and read the root-signed rules and the records; the archive channel's transport (D-538-6) is not built, so no image is built yet
 - Class: macOS
   - Examples (by kind): iOS/macOS app builds, iOS simulator, golden (pixel) tests, script tests that need real macOS tools
   - Runs in: macOS CI VM (§8), at most 2 per device
@@ -2881,7 +2881,7 @@ GitHub Actions stays off (D-2 (e)); the DEV and STG hosts of a product repositor
    That App has Contents read and Metadata read only and is installed only on the build rules' repositories; it is never the App "agent CI".
    The build rules name no secret: the hub schedules the builds (rule E-88), so they are records in clear at the hub, each version signed by the platform root (04-crypto.md §4.15i), written with `agent-hub platform build-rule` and stored in `hub.build_rule`; the runbook [central-executor.md](../runbooks/central-executor.md) names the steps.
    A build rule names `task` (the repository's fixed task, which the build VM belongs to and is billed to), `repo`, `branch`, `app` (the slug of a `github_app` record), `registry` (the host of a `registry_token` record), `image`, `tag`, `cpus`, `timeout_seconds` (default 3600) and `max_bytes` (default 8 GiB).
-   The operator's command refuses before it signs and the hub before it stores, with one check (`agent_hub.central.buildrule.rule_refusal`; the central executor's steps, built by #1419, apply its copy before they build once a later pull request wires `agent_runner.central.buildseams` to it):
+   The operator's command refuses before it signs and the hub before it stores, with one check (`agent_hub.central.buildrule.rule_refusal`; the central executor's steps apply its copy before they build, `agent_runner.central.buildseams.refusal`):
    - a rule on `main`, `master`, `HEAD` or a name that may resolve to another branch (first segment `refs`, `heads`, `tags` or `remotes`, or a symbolic ref; any case) with `build_branch_production`;
    - a channel tag `latest` or of the form of a commit SHA with `build_tag_reserved`;
    - cores that are no size of the package catalogue with `vm_size_invalid`.
@@ -2894,7 +2894,8 @@ GitHub Actions stays off (D-2 (e)); the DEV and STG hosts of a product repositor
    The fixed command of `agent_runner.ci.build` is `docker buildx build --platform linux/arm64 --file Dockerfile --build-arg GIT_COMMIT=<sha> --provenance=false --output type=oci,dest=/var/agent-image/image.tar .` with the BuildKit image pinned in `images/versions.json`, and no credential.
    The checks and the push are those of `agent_runner.ci.publish` (`check_archive`, `Publisher.state`, `Publisher.retag`, `Publisher.publish`).
    The loop of the build rules at the hub, the credential steps of the central executor on the hub's orders, the build VM and the archives over the archive channel are ADR-538 section 4c points 2 to 5: the loop, the executor's steps and the device's build job are built (#1419, [central-executor.md section 10](../runbooks/central-executor.md#10-image-builds-the-loop-at-the-hub-p4-q3-part-b)).
-   They read no rule and no record of point 1 until a later pull request wires their seams (`agent_hub.centralbuilds.seams`, `agent_runner.central.buildseams`), and the archive channel's transport comes with #1384, so no image is built yet.
+   Their seams read the records of point 1 (`agent_hub.centralbuilds.seams`, `agent_runner.central.buildseams`): the hub reads the branch heads only of the rules the root signed, and orders a step only of an executor that announces `central.builds` and reported its channel.
+   The archive channel's transport (the executor's TLS front of D-538-6) and the CI area's build without a repository are not built, so no executor announces `central.builds` and no image is built yet.
 
 Tests:
 - `tests/platform/hub/central/test_build_secrets.py`: the two secrets, the operator's command and the executor's refusals;

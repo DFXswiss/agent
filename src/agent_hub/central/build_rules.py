@@ -65,7 +65,8 @@ def _time(value: datetime) -> str:
     return value.strftime("%Y-%m-%dT%H:%M:%S.") + f"{value.microsecond // 1000:03d}Z"
 
 
-def _item(row: tuple[Any, ...]) -> dict[str, Any]:
+def signed_item(row: tuple[Any, ...]) -> dict[str, Any]:
+    """The signed item of a stored version, from the row `(id, version, label, removed, rule, created_at, sig)`."""
     return {
         "id": str(row[0]),
         "version": int(row[1]),
@@ -78,7 +79,7 @@ def _item(row: tuple[Any, ...]) -> dict[str, Any]:
 
 
 def _newest(connection: Connection) -> list[dict[str, Any]]:
-    return [_item(row) for row in connection.execute(NEWEST).fetchall()]
+    return [signed_item(row) for row in connection.execute(NEWEST).fetchall()]
 
 
 def _audit(connection: Connection, now: datetime, result: str, version: int) -> None:
