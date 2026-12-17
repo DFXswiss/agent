@@ -1,9 +1,10 @@
 // The device capacity charts of the monitoring page (08-monitoring.md section 6.3, 06-web.md section 9.1; feature
 // `device_capacity_charts`), built like the two charts of "My subscriptions" and closed until asked for (ADR-796 C6):
 //
-// - "Net free over time" (`CapacityChart`): the hub's free device capacity in percent 0..100 per step - the total line
-//   and, for at most `DEVICE_LINES` devices, one line per device -, a step without a figure as a gap, with the range
-//   switch of "My subscriptions" (1 h to 90 days), the legend and the data table of the shared `Chart`;
+// - "Net free over time" (`CapacityChart`): the hub's free device capacity in percent 0..100 per step - the total line,
+//   the hub's core-weighted average of the devices, and, for at most `DEVICE_LINES` devices, one line per device -, a
+//   step without a figure as a gap, with the range switch of "My subscriptions" (1 h to 90 days), the legend and the
+//   data table of the shared `Chart`, and the sentence that this is measured headroom, not schedulable capacity;
 // - "Who used how much" (`RunnerUsage`): the runner capacity per person as the overview of "Who used how much" of the
 //   subscriptions shows its people - the figures of the hub's total, the ten people who used most, each with the hub's
 //   share as a bar and its core hours, and "Show all {n}" to the full list (`RunnerUsageScreen`), which keeps the range;
@@ -75,7 +76,12 @@ export function CapacityChart({ org }: { readonly org: string }) {
   const title = t('monitoring.capacity.title');
   return (
     <section className="flex min-w-0 flex-col gap-2" data-testid="monitoring.capacity" data-range={range.id}>
-      <p className="text-sm text-gray-700">{t('monitoring.capacity.intro')}</p>
+      <p className="text-sm text-gray-700" data-testid="monitoring.capacity.intro">
+        {t('monitoring.capacity.intro')}
+      </p>
+      <p className="text-sm text-gray-700" data-testid="monitoring.capacity.headroom">
+        {t('monitoring.capacity.headroom')}
+      </p>
       <RangeRow testId="monitoring.capacity.range" rangeKey={CAPACITY_RANGE_KEY} />
       <ReadState read={read} {...CAPACITY_READ} testId="monitoring.capacity" />
       {chart !== null && (

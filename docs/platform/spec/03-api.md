@@ -3017,7 +3017,7 @@ Follow-up requests
   - Request → Response:
     `?org=&range=` (`range` one of `1h`, `5h`, `24h`, `7d`, `30d`, `90d`) →
     `{from,to,step,rollup,points:[[ts,free_percent|null]],available:[[ts,count]],devices:[{device_id,name_hint?,cpus|null,points:[[ts,free_percent|null]]}],devices_truncated,device_points}`: the free device capacity of the organization over time (08-monitoring.md §6.3).
-    `points` holds one entry per step of the window `[from, to)`, `ts` the step's start; `free_percent` (0..100) is the product of the device-free values of the devices available in the step, null for a gap.
+    `points` holds one entry per step of the window `[from, to)`, `ts` the step's start; `free_percent` (0..100) is the average of the device-free values of the devices available in the step, each weighted by its CPU cores (sum(cpus x free) / sum(cpus)), null for a gap; it is measured headroom, not schedulable capacity.
     `available` holds the number of devices available in each step (0 where none was), `devices` each device that was a device of the organization in the window with its own device-free value per step (null where it was not available or had no figure), in the order of the device list.
     A device counts only in the steps that lie wholly within one of its memberships and start before it was retired (08-monitoring.md §6.3).
     `device_points` false when more devices are listed than the chart draws lines for (3, `agent_hub.monitoring.capacity.DEVICE_LINES`): then every device's `points` is empty, so the answer holds at most 3 devices times the window's steps of device points.

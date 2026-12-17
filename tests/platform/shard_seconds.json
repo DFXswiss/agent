@@ -595,6 +595,7 @@
   "hub/monitor/test_rules.py": 6.4,
   "hub/monitoring/test_capacity.py": 59.9,
   "hub/monitoring/test_capacity_formula.py": 0.4,
+  "hub/monitoring/test_capacity_timing.py": 0.0,
   "hub/monitoring/test_cpu_health.py": 16.8,
   "hub/monitoring/test_device_pause.py": 27.2,
   "hub/monitoring/test_device_retire.py": 40.1,

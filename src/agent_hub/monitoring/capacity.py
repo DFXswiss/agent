@@ -27,9 +27,11 @@ after the bucket the rollup pass reached, the raw samples as the 5-minute rollup
 A device that has a sample (a rollup) in a step is available in it. The owner's formula is `device_free` and
 `total_free`: the CPU utilisation is the averaged `cpu_ratio` over the device's `cpus`, the RAM utilisation the
 averaged used over the averaged present memory, each by the one rule `agent_hub.monitoring.read.share`; a device is
-free by the product of its free CPU and free RAM share, and the organization by the product over its available
-devices, in percent. A step without an available device is null, and so is a step in which an available device has
-no figure: the product without it would claim it free.
+free by the product of its free CPU and free RAM share, and the organization by the average of its available devices'
+free shares weighted by their CPU cores (`cpus`), in percent (order of 2026-12-16: the product over the devices fell
+towards 0 % with every device added). This is measured headroom - CPU and memory the devices did not use -, not the
+VMs the scheduler could still place. A step without an available device is null, and so is a step in which an
+available device has no figure: the average without it would claim the rest for the whole.
 
 **Runner capacity per person.** The measured CPU core-seconds of the sessions and work VMs of the organization's
 workgroups the caller reads (`wg:read`), integrated by the rule of a task's consumption (ADR-477 section 2): a raw
@@ -296,12 +298,21 @@ def device_free(
     return (1 - cpu) * (1 - ram)
 
 
-def total_free(values: Sequence[float | None]) -> float | None:
-    """The free capacity in percent 0..100 of the devices available in a step (their `device_free` values): the
-    product over them; None without an available device or when one of them has no figure."""
-    if not values or any(value is None for value in values):
+Weighted = tuple[int | None, float | None]
+"""One device available in a step: its CPU cores (`cpus` of its reported capacity) and its `device_free` value."""
+
+
+def total_free(values: Sequence[Weighted]) -> float | None:
+    """The free capacity in percent 0..100 of the devices available in a step (their CPU cores and `device_free`
+    values): the average of the device-free values weighted by the cores, sum(cpus x free) / sum(cpus), so eight devices
+    80 % free are 80 % free together, not 0.8 to the eighth. None without an available device, or when one of them has
+    no figure or no positive number of cores: the average without it would claim the rest for the whole, and a weight
+    of 0 would leave it out silently. Summed with `math.fsum`, so the figure does not depend on the order of the
+    devices."""
+    if not values or any(free is None or cpus is None or cpus <= 0 for cpus, free in values):
         return None
-    return 100 * math.prod(value for value in values if value is not None)
+    pairs = cast(Sequence[tuple[int, float]], values)
+    return 100 * math.fsum(cpus * free for cpus, free in pairs) / math.fsum(cpus for cpus, _ in pairs)
 
 
 def _percent(value: float | None) -> float | None:
@@ -352,13 +363,13 @@ def _share(used: str, whole: str) -> str:
 
 def device_frees(
     connection: Connection, devices: Sequence[Member], window: Window, plan: Plan
-) -> dict[int, list[float | None]]:
-    """`step index -> the device-free values of the devices counted in the step`, in the order of `devices`: what the
-    Python loop of `capacity` collects from `device_steps`, computed in the database - each device's share by the
+) -> dict[int, list[Weighted]]:
+    """`step index -> (cores, device-free value) of the devices counted in the step`, in the order of `devices`: what
+    the Python loop of `capacity` collects from `device_steps`, computed in the database - each device's share by the
     rule of `device_free` (`read.share` in `float8`, as Python's `float`), only in the steps of its memberships
-    (`Member.steps`, one row per membership; they never overlap) - so a window of many devices hands over one array per
-    step instead of a row per device and step. The product stays Python's (`total_free`), over the same values in the
-    same order, so both give the same figure."""
+    (`Member.steps`, one row per membership; they never overlap), each with the cores of its member row - so a window of
+    many devices hands over two arrays per step instead of a row per device and step. The weighted average stays
+    Python's (`total_free`), over the same pairs in the same order, so both give the same figure."""
     if not devices:
         return {}
     query, params = _device_query([device.device_id for device in devices], window, plan)
@@ -380,12 +391,12 @@ def device_frees(
         f"WITH s (id, step, cpu, used, present) AS ({query}),"
         " d AS (SELECT * FROM unnest(%(member_ids)s::text[], %(member_cpus)s::int[], %(member_low)s::int[],"
         " %(member_high)s::int[], %(member_ord)s::int[]) AS d (id, cpus, low, high, ord))"
-        f" SELECT s.step, array_agg({free} ORDER BY d.ord) FROM s JOIN d ON d.id = s.id"
-        " WHERE s.step >= d.low AND s.step < d.high GROUP BY s.step",
+        f" SELECT s.step, array_agg(d.cpus ORDER BY d.ord), array_agg({free} ORDER BY d.ord)"
+        " FROM s JOIN d ON d.id = s.id WHERE s.step >= d.low AND s.step < d.high GROUP BY s.step",
         params,
         binary=True,
     ).fetchall()
-    return {int(row[0]): list(row[1]) for row in rows}
+    return {int(row[0]): list(zip(row[1], row[2], strict=True)) for row in rows}
 
 
 def _device_query(ids: Sequence[str], window: Window, plan: Plan) -> tuple[str, dict[str, Any]]:
@@ -519,7 +530,7 @@ def capacity(connection: Connection, org: UUID, user: UUID, window: Window) -> d
         plan = device_plan(window, *progress(connection), steps_progress(connection))
         lines = len(devices) <= DEVICE_LINES
         found: dict[str, dict[int, tuple[Any, ...]]] = {}
-        frees: dict[int, list[float | None]] = {}
+        frees: dict[int, list[Weighted]] = {}
         if lines:
             found = device_steps(connection, [device.device_id for device in devices], window, plan)
         else:
@@ -527,7 +538,7 @@ def capacity(connection: Connection, org: UUID, user: UUID, window: Window) -> d
             frees = device_frees(connection, devices, window, plan)
     moments = window.moments()
     shown = []
-    free: list[list[float | None]] = [frees.get(index, []) for index in range(len(moments))]
+    free: list[list[Weighted]] = [frees.get(index, []) for index in range(len(moments))]
     for device in devices:
         points: list[list[Any]] = [[moment, None] for moment in moments] if lines else []
         counted = device.steps(window)
@@ -536,7 +547,7 @@ def capacity(connection: Connection, org: UUID, user: UUID, window: Window) -> d
         for index, values in found.get(device.device_id, {}).items():
             if any(index in steps for steps in counted):
                 value = device_free(values[0], device.cpus, values[1], values[2])
-                free[index].append(value)
+                free[index].append((device.cpus, value))
                 points[index][1] = _percent(value)
         name = {} if device.name_hint is None else {"name_hint": device.name_hint}
         shown.append({"device_id": device.device_id, **name, "cpus": device.cpus, "points": points})

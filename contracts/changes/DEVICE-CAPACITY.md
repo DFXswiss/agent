@@ -48,6 +48,12 @@ Every figure is the hub's (`agent_hub.monitoring.capacity`): the free percent of
   A device counts only in the steps that lie wholly within one of its memberships (the receipts of the log entries `joined_seq` and `removed_seq` of the new projection table `hub.org_member_span`, one row per membership) and start before it was retired, so a past step no longer changes when a device leaves or joins again.
 - The newest steps of `24h` and longer, after the bucket the rollup pass reached, are read from the raw samples instead of answering null.
 
+## `GET /v1/monitoring/capacity`: the total is the core-weighted average (order of 2026-12-16)
+
+- `points` holds per step the average of the device-free values of the devices available in it, each weighted by its CPU cores, instead of their product; the shape of the answer is unchanged.
+- Each device's own `points` and `available` are unchanged.
+- The figure of every stored step changes with the hub's release, since the hub computes it at read time; no stored sample or rollup is rewritten.
+- The web needs no change to read it; its texts name the new rule.
 ## `GET /v1/monitoring/runner-usage`: `pending` (repair of hub-call-inventory V15, now M32)
 
 - New required field `pending`, `{from, to}` or null: the span of the window that the rollup pass has not reached and that lies before the newest hour up to the hub's clock (`agent_hub.monitoring.capacity.RAW_SPAN`; a window of `30d` or `90d` ends hours after the clock).

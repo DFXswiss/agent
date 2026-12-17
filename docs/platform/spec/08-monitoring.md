@@ -989,14 +989,21 @@ So a step already past never changes when a device leaves later, and the organiz
 Per device and step the hub reads the device's own samples (entity `device`): the CPU in use, `cpu_ratio` (1.0 = one core), and the memory in use, `mem_used_bytes` against `mem_limit_bytes` (the RAM of the whole device), each averaged over the step as `GET /v1/monitoring/series` averages a gauge (the rollups weighted by their sample count).
 The CPU utilisation is the averaged `cpu_ratio` over the device's CPUs (`cpus` of its reported capacity, the CPU share of the platform overview, §6.2); the RAM utilisation is the averaged used memory over the averaged present memory.
 Both are shares 0..1 by the one rule `agent_hub.monitoring.read.share` (null without both values, without a positive whole or when the used value exceeds it).
-The owner's formula (2026-12-14), in one pure function each (`agent_hub.monitoring.capacity.device_free` and `total_free`), so it changes in one place:
+The owner's formula (2026-12-14, the total changed by the order of 2026-12-16 below), in one pure function each (`agent_hub.monitoring.capacity.device_free` and `total_free`), so it changes in one place:
 - free CPU share = 1 - CPU utilisation, free RAM share = 1 - RAM utilisation;
 - device free = free CPU share x free RAM share, so a device whose CPU or RAM is at 100 % is 0;
-- total free = the product of the device-free values of every device available in the step, shown in percent 0..100.
+- total free = the average of the device-free values of every device available in the step, each weighted by its CPU cores (`cpus` of its reported capacity): sum(cpus x device free) / sum(cpus), shown in percent 0..100.
+The order of 2026-12-16 replaced the product over the devices by this average: the product fell towards 0 % with every device added, also while every device had much headroom (eight devices of the owner's snapshot, each 38.9 % to 82.3 % free, gave 2.56 % as a product and give 62.93 % as the average).
+So identical devices keep their own share however many there are, a saturated device lowers the total by its share of the cores only, all devices busy is 0 and all free is 100.
+The sum runs in `math.fsum`, so the figure does not depend on the order of the devices.
+The figure is measured headroom - the CPU and memory the devices did not use in the step -, not schedulable capacity: how many more VMs the scheduler can place also depends on their sizes and on what is already reserved, which this chart does not read; the web says so beside the chart.
 A device is available in a step when it sent a device sample in that step: its runner was up and measuring then.
 The hub keeps no history of the presence itself (`hub.device_presence` holds only the newest heartbeat), and a runner samples its device every 15 s while it runs, so the samples are the stored record of when a device was there.
-A device without a sample in a step is not available in it and is left out of that step's product.
-Gaps: a step in which no device is available is null; a step in which an available device has no figure (its sample measured no CPU or no memory, its capacity names no `cpus`, or a share is null by the rule above) is null as a whole, never 0 and never 100, because the product without that device would claim it free.
+A device without a sample in a step is not available in it and is left out of that step's average, with its cores.
+Gaps: a step in which no device is available is null; a step in which an available device has no figure (its sample measured no CPU or no memory, its capacity names no `cpus`, or a share is null by the rule above) is null as a whole, never 0 and never 100, because the average without that device would claim the others for the whole.
+A device without a positive number of cores has no figure (the share of its CPU is null), so no weight is ever missing or 0: the total never leaves a device out silently.
+The weights are the cores of each device's reported capacity at the time of the read, as for its CPU share; the stored samples and rollups are not rewritten, so the whole history of every range reads by the new rule from the release on.
+The path of at most 3 devices (`device_steps`, the loop in Python) and the path of more (`device_frees`, the device-free values computed in the database and handed over per step with the cores of each device, in the order of the devices) give the same pairs, and `total_free` takes the average of both in Python, so both give the same figure, bit for bit.
 The answer also names, per device, its own device-free value per step (null where it was not available or had no figure), and per step how many devices were available.
 The chart draws a line per device only for at most 3 devices (`DEVICE_LINES` of the web and of `agent_hub.monitoring.capacity`); with more devices listed the hub leaves every device's points out and says so (`device_points` false, each `points` empty), so the answer holds at most 3 devices times the window's steps of device points beside the total.
 

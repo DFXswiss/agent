@@ -4,7 +4,8 @@
 // free percent -, `GET /v1/monitoring/runner-usage` who used how much runner capacity in the same window, as measured
 // CPU in core-seconds per person with the total.
 //
-// The hub computes every figure (the product of the devices, the sums, the shares, the means); this module only reads
+// The hub computes every figure (the core-weighted average of the devices, the sums, the shares, the means); this
+// module only reads
 // the answers and lays the points out for the chart, a null value stays a gap. Both routes take the ranges of the chart
 // "Net free over time" of "My subscriptions" by their IDs (`CAPACITY_RANGES`); their length and step are the hub's.
 // Nothing here keeps an answer: the page holds the newest one of its range while it is open (`useCapacity`).
