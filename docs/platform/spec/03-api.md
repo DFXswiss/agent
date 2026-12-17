@@ -38,6 +38,7 @@ places and their reasons are listed there.
   - Rule: `agent-request-v1` exactly as in `agent_core.signing.request_text`: lines `agent-request-v1`, key ID, METHOD, host, target (path + `?query` as sent), time (`YYYY-MM-DDTHH:MM:SSZ`), nonce (b64u 16 B), `sha256_hex(body)`.
     Headers `Agent-Key`, `Agent-Time`, `Agent-Nonce`, `Agent-Signature`.
     Window 120 s, nonce replay store 600 s, body ≤ 1 MiB unless stated (event batches ≤ 4 MiB).
+    The nonce's transaction commits without waiting for the disk (`synchronous_commit` off for that transaction only, `agent_hub.http.nonces`): a request that stores anything flushes it with its own synchronous commit, any other request's nonce reaches the disk within three times `wal_writer_delay`.
 - Topic: Key IDs
   - Rule: browser: `session.<32 hex>` (P-256 raw `r‖s` signature, `agent_core.passkey.encoding.verify_session_signature`); device: `device.<32 hex>` = device UUID without dashes (Ed25519); agent: `agent.<32 hex>` = agent ID without dashes (Ed25519; acts for its user within the scope of `11-agent-access.md` §6);
     access key **(new, ADR-563, AUTH-04)**: `key.<32 hex>` = the access key's ID without dashes (Ed25519; the account itself, with every right of a browser session of the account, `04-crypto.md` §4.16).

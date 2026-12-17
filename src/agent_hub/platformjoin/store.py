@@ -28,6 +28,7 @@ hash) answers the stored head (`replayed`), so a runner that lost the answer doe
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -79,12 +80,26 @@ def certified_seq(connection: Connection, device: UUID, root_key: bytes) -> int 
     ).fetchone()
     if row is None or row[0] is None:
         return None
+    return certified_seqs(connection, [(device, int(row[0]))], root_key).get(device)
+
+
+def certified_seqs(connection: Connection, rows: Iterable[tuple[UUID, int | None]], root_key: bytes) -> dict[UUID, int]:
+    """`certified_seq` of many devices with one read of the verified platform log (ADR-1191: no two reads per device):
+    `rows` are the device IDs with the `certified_seq` of their `hub.device` row, read by the caller's own statement
+    with the conditions of `certified_seq` (an active platform device; None otherwise); a device without a valid
+    certification is left out. No read while no row names a `certified_seq`."""
+    found = [(device, int(seq)) for device, seq in rows if seq is not None]
+    if not found:
+        return {}
     platform = logs.platform_state(connection, root_key)
-    seq = int(row[0])
-    if platform is None or not platform.valid(seq):
-        return None
-    found = platform.certification(seq)
-    return seq if found is not None and found.device == str(device) else None
+    if platform is None:
+        return {}
+    valid: dict[UUID, int] = {}
+    for device, seq in found:
+        certification = platform.certification(seq) if platform.valid(seq) else None
+        if certification is not None and certification.device == str(device):
+            valid[device] = seq
+    return valid
 
 
 def joinable(connection: Connection, device: UUID, root_key: bytes) -> list[dict[str, Any]]:

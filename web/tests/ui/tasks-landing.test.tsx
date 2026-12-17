@@ -15,6 +15,7 @@ import { TasksLandingScreen } from '../../src/ui/screens/tasks/TasksLandingScree
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { record as attention } from '../core/attention/rows';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 function mount(t: TaskWorld, query = '', locale: 'en' | 'de' = 'en') {
   const router = createMemoryRouter(
@@ -24,7 +25,7 @@ function mount(t: TaskWorld, query = '', locale: 'en' | 'de' = 'en') {
     ],
     { initialEntries: [`/o/${t.org}/tasks${query}`] },
   );
-  const app = { store: t.store, tasks: t.context } as never;
+  const app = appStandIn({ store: t.store, tasks: t.context });
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>

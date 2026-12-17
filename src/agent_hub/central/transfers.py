@@ -108,6 +108,12 @@ ROUTE_NEWEST = (
     " WHERE operation_id = %s ORDER BY id DESC LIMIT 1"
 )
 RECORD = "SELECT id, step, kind, device_id, at FROM hub.central_transfer WHERE operation_id = %s ORDER BY id"
+ASKING = (
+    "SELECT s.device_id, s.wg_id, coalesce(d.kind = 'platform' AND %s = ANY(d.features), false)"
+    " FROM hub.session s LEFT JOIN hub.device d ON d.id = %s WHERE s.id = %s"
+)
+"""The session of a route with its device and workgroup, and whether the asking device is a platform device that
+announced `central.handover` (`route`): one statement, not three (ADR-1191)."""
 INSERT = (
     "INSERT INTO hub.central_transfer (operation_id, session_id, step, kind, device_id, executor_id, boot_key,"
     " boot_sig, at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
@@ -268,12 +274,10 @@ def route(
     connection: Connection, device: UUID, *, operation: UUID, session: UUID, operation_type: str, presence: Presence
 ) -> dict[str, Any]:
     """`POST /v1/device/central-checks/route` (module docstring)."""
-    row = connection.execute("SELECT device_id, wg_id FROM hub.session WHERE id = %s", (session,)).fetchone()
+    row = connection.execute(ASKING, (store.HANDOVER, device, session)).fetchone()
     if row is None:
         raise HubError("not_found")
-    if row[0] != device or not store.is_platform_device(connection, device):
-        raise HubError("forbidden")
-    if not store._announced(connection, [device], store.HANDOVER):
+    if row[0] != device or not row[2]:
         raise HubError("forbidden")
     none: dict[str, Any] = {"executor_id": None, "seq": None, "channel": None}
     if not store.needs_credential(operation_type):

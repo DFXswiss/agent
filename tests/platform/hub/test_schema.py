@@ -3550,6 +3550,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("prompt_route_start", "(task_id, created_at, session_id)"),
         ("event", "(task_id, received_at) INCLUDE (id, scope_id, scope_seq, author_id) WHERE (kind = 'prompt'::text)"),
         ("event", "(task_id, scope_id, scope_seq) INCLUDE (received_at) WHERE (kind = 'prompt'::text)"),
+        # rule E-87, migration 20261217172331_quota_push_indexes: an owner's credentials by kind (the device that polls
+        # the owner, `agent_hub.usage.polling`) and the orders without an access (`agent_hub.models.limits._UNSERVED`)
+        ("credential", "(owner_id, kind)"),
+        ("session_access", "(session_id) WHERE (kind IS NULL)"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:

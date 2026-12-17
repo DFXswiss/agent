@@ -13,6 +13,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { TaskOrg, useTaskOrg } from '../../src/ui/task-org';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 const SELECTED = '0190f000-0000-7000-8000-0000000000dd';
 
@@ -31,7 +32,7 @@ function profile(t: TaskWorld): EventEntry {
 }
 
 function wrapper(t: TaskWorld, org: string | null) {
-  const app = { store: t.store, tasks: t.context } as never;
+  const app = appStandIn({ store: t.store, tasks: t.context });
   return function Wrap({ children }: { readonly children: ReactNode }) {
     return (
       <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
