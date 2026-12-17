@@ -10,6 +10,7 @@ import type { BrowserContext } from '../../src/core/browser/watch';
 import { I18nProvider } from '../../src/ui/i18n';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import type { TaskWorld } from '../core/tasks/world';
+import { type AppParts, appStandIn } from './app-stand-in';
 
 export const TASK = '0190f000-0000-7000-8000-000000000001';
 export const MAIN = '0190f000-0000-7000-8000-0000000000a1';
@@ -38,13 +39,14 @@ export function mount(
   locale: 'en' | 'de' = 'en',
   browser: BrowserContext = emptyBrowser(t),
   prefs: Prefs = new Prefs(null),
-  extra: Readonly<Record<string, unknown>> = {},
+  extra: AppParts = {},
 ): Mounted {
   const router = createMemoryRouter([...routes, { path: '*', element: <p data-testid="elsewhere">elsewhere</p> }], {
     initialEntries: [path],
   });
-  // `extra`: further members of the app a screen calls (such as `activate`), as test doubles
-  const app = { store: t.store, tasks: t.context, browser, prefs, ...extra } as never;
+  // `extra`: further members of the app a screen calls (such as `activate`), as test doubles; without a signed-in user
+  // of the app (the session pages compare it with a session's owner) and with a hub that switches no feature on
+  const app = appStandIn({ store: t.store, tasks: t.context, browser, prefs, userId: null, config: {}, ...extra });
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>

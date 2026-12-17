@@ -19,9 +19,10 @@ import { ReaderLabel, repoLabel } from '../../src/ui/screens/repos/parts';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { AT, pullRow, summary, summaryRepo, TASK, taskOf, ZERO } from '../core/repos/answers';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 function wrap(t: TaskWorld, children: ReactNode) {
-  const app = { store: t.store, tasks: t.context } as never;
+  const app = appStandIn({ store: t.store, tasks: t.context });
   return (
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>{children}</I18nProvider>

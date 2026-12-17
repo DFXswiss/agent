@@ -14,6 +14,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { InviteSection } from '../../src/ui/screens/members/InviteSection';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { FakeClient } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 const ORG_ID = 'org-1';
 const FIXTURE = join(
@@ -80,7 +81,7 @@ describe('the shared invitation-status fixture in the browser', () => {
     client.on(`GET /v1/orgs/${ORG_ID}/invites`, () => ANSWER);
     const app = { store: {}, tasks: { client, now: () => Date.parse('2026-11-22T12:00:00.000Z') }, config: {} };
     render(
-      <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+      <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={createI18n('en')}>
           <InviteSection
             org={ORG_ID}

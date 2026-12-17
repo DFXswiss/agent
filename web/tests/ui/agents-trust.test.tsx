@@ -12,6 +12,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { AgentsSection } from '../../src/ui/settings/sections/agents';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { trustWorld } from '../core/org/trust-world';
+import { appStandIn } from './app-stand-in';
 
 configure({ asyncUtilTimeout: 10_000 });
 
@@ -45,7 +46,7 @@ describe('AgentsSection: organizations to confirm', () => {
     const router = createMemoryRouter([{ path: '/settings', element: <AgentsSection /> }], {
       initialEntries: ['/settings'],
     });
-    const app = { store: t.store, tasks: t.context, client: t.client } as never;
+    const app = appStandIn({ store: t.store, tasks: t.context, client: t.client });
     render(
       <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={createI18n('en')}>
@@ -87,7 +88,7 @@ describe('AgentsSection: organizations to confirm', () => {
     const router = createMemoryRouter([{ path: '/settings', element: <AgentsSection /> }], {
       initialEntries: ['/settings'],
     });
-    const app = { store: t.store, tasks: t.context, client: t.client } as never;
+    const app = appStandIn({ store: t.store, tasks: t.context, client: t.client });
     render(
       <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={createI18n('en')}>
@@ -132,7 +133,7 @@ describe('AgentsSection: organizations to confirm', () => {
     const router = createMemoryRouter([{ path: '/settings', element: <AgentsSection /> }], {
       initialEntries: ['/settings'],
     });
-    const app = { store: t.store, tasks: t.context, client: t.client } as never;
+    const app = appStandIn({ store: t.store, tasks: t.context, client: t.client });
     render(
       <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={createI18n('en')}>
