@@ -1531,7 +1531,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   On `grant` the runner makes one physical check with its own admission (below, §3.8); a start that does not fit gives the grant back with `refuse`, and the hub decides again.
   On `moving` the hub has asked to release the task's session to another device (§6.7), and the request waits for that.
   A poll the hub does not answer (transport, 429, 5xx) is asked again with the same ticket and action; a refusal of the hub (an older hub without the route answers 404) ends the request with `workvm_unavailable`, retryable.
-  At `WORKVM_QUEUE_SECONDS` the request answers `timeout` (retryable, `retry_after` `WORKVM_QUEUE_SECONDS` + 61 s); a cancel, a failure or the end of the boot closes the ticket with `close`.
+  At `WORKVM_QUEUE_SECONDS` the request answers `timeout` (retryable, `retry_after` 61 s, `ASK_AGAIN_S`: no place is kept on the runner, and the next request asks the hub again at once); a cancel, a failure or the end of the boot closes the ticket with `close`.
   A request that can start only on this device - the resume of a stopped VM in its own slot, a login VM - gets one physical check without a ticket; without room it answers `timeout`, retryable, and a stopped VM keeps its disk.
   A central image build carries the hub's placement already and reports a refusal through the build protocol.
   Places, the estimate, the `runner.workvm_wait` mirror and the FIFO order below remain only for a runner without a hub (`Deps.start_request` None, the harnesses).

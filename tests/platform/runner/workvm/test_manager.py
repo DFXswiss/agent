@@ -3106,3 +3106,25 @@ def test_central_request_the_hub_ended_is_retryable(world: World) -> None:
     with pytest.raises(OperationFailed) as caught:
         world.run(body)
     assert (caught.value.code, caught.value.retryable) == ("workvm_unavailable", True)
+
+
+def test_a_central_time_out_asks_again_after_61_s(world: World) -> None:
+    """A central wait that gets no grant within `WORKVM_QUEUE_SECONDS` answers `timeout`, retryable, with `retry_after`
+    61 s (`ASK_AGAIN_S`): no place is kept on the runner (05-runner.md section 3.7)."""
+    world.settings = replace(world.settings, queue_seconds=4)
+    actions: list[str] = []
+
+    async def body(vms: WorkVms) -> None:
+        async def send(data: Any) -> str:
+            actions.append(data["action"])
+            return "closed" if data["action"] == "close" else "waiting"
+
+        vms.deps.start_request = send
+        await request(vms)
+
+    with pytest.raises(OperationFailed) as caught:
+        world.run(body)
+    failure = caught.value
+    assert (failure.code, failure.retryable, failure.retry_after) == ("timeout", True, manager_module.ASK_AGAIN_S)
+    assert manager_module.ASK_AGAIN_S == 61.0
+    assert actions[-1] == "close"
