@@ -1,10 +1,11 @@
 """The guard's decision for one open pull request (ADR-1517 section 2).
 
-**Which pull requests.** Every pull request the hub keeps open in a listed core repository (`hub.core_pull`,
-ADR-1137) with a responsible task, by the rule of ADR-1137 section 6 that the read routes answer
-(`agent_hub.pulls.tasks.responsible`): the task of the newest `created` link while it is open, else the newest open
-task in a working role, else the closed task of the newest `created` link, else the task its title names. A link by a
-read, a comment or a review names no responsible task: a reviewer is not the author.
+**Which pull requests.** Every pull request the hub keeps open in a listed, coordinated core repository
+(`hub.core_pull`, ADR-1137; a repository the hub reads only for the overview of ADR-1516 is none) with a
+responsible task, by the rule of ADR-1137 section 6 that the read routes answer (`agent_hub.pulls.tasks.responsible`):
+the task of the newest `created` link while it is open, else the newest open task in a working role, else the closed
+task of the newest `created` link, else the task its title names. A link by a read, a comment or a review names no
+responsible task: a reviewer is not the author.
 
 **The rule** (`step`, one pull request in the caller's transaction): the pull request is left alone when
 
@@ -76,13 +77,14 @@ NOTICE, START, GAVE_UP = "notice", "start", "gave_up"
 
 _CANDIDATES = (
     "SELECT p.repo_id, p.number FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
-    " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.full_name IS NOT NULL AND (p.repo_id, p.number) > (%s, %s)"
+    " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
+    " AND (p.repo_id, p.number) > (%s, %s)"
     " ORDER BY p.repo_id, p.number LIMIT %s"
 )
 _PULL = (
     "SELECT p.org_id, r.full_name, p.head_sha, p.labels, p.id FROM hub.core_pull p"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
-    " WHERE p.repo_id = %s AND p.number = %s AND p.state = 'open' AND r.unlisted_at IS NULL"
+    " WHERE p.repo_id = %s AND p.number = %s AND p.state = 'open' AND r.unlisted_at IS NULL AND r.coordinated"
 )
 _NEWEST = (
     "SELECT s.id, s.state, s.device_id, (SELECT max(t.at) FROM hub.session_transition t WHERE t.session_id = s.id)"
