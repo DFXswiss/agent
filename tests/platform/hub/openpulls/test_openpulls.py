@@ -185,9 +185,12 @@ def test_an_idle_task_with_an_open_pull_request_is_woken(ops: Ops, published: Me
     assert len(_notices(ops)) == 1
     assert _post(ops, notice["id"], session, covers=[str(uuid7())]).status_code == 400
     assert _post(ops, notice["id"], str(uuid7())).status_code == 404
+    # the prompt started the session's turn before the device reports it: the report is taken all the same
+    _session(ops, session, "working", now)
     taken = _post(ops, notice["id"], session)
     assert (taken.status_code, taken.json()) == (200, {"state": "delivered"}), taken.text
     assert _post(ops, notice["id"], session).json() == {"state": "delivered"}  # a repeat changes nothing
+    _session(ops, session, "idle", now)
     assert _notices(ops) == []
     assert _orders(ops, repo) == [("notice", session, HEAD, True)]
     # a new head starts the rule anew for the same session
@@ -235,6 +238,36 @@ def test_an_orphaned_pull_request_gets_a_takeover(ops: Ops) -> None:
     assert len(_main_sessions(ops, task)) == 2
     assert _steps(ops, task) == ["start", "delivered", "gave_up"]
     assert [row[0] for row in _orders(ops, repo)] == ["start", "gave_up"]
+
+
+def test_an_order_that_no_longer_holds_is_never_handed(ops: Ops) -> None:
+    """An undelivered order is listed only while its pull request is open at the ordered head, waits for no person
+    and its task is not in the mode `coordinator`; one that stopped holding is not handed. The outcome of a notice the
+    device handed before is still taken."""
+    now = _now(ops)
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    _session(ops, session, "idle", now)
+    assert _sweep(ops, now + LATER) == {"notice": 1}
+    [notice] = _notices(ops)
+    changes = (
+        "UPDATE hub.core_pull SET state = 'merged' WHERE repo_id = %s",  # it ended
+        "UPDATE hub.core_pull SET head_sha = 'd' || substr(head_sha, 2) WHERE repo_id = %s",  # a new head
+        "UPDATE hub.core_pull SET labels = '{waits-for:owner-login}' WHERE repo_id = %s",  # a person-wait
+    )
+    for change in changes:
+        ops.desk.execute(
+            "UPDATE hub.core_pull SET state = 'open', head_sha = %s, labels = '{}' WHERE repo_id = %s", HEAD, repo
+        )
+        assert len(_notices(ops)) == 1
+        ops.desk.execute(change, repo)
+        assert _notices(ops) == [], change
+    ops.desk.execute("UPDATE hub.core_pull SET labels = '{waits-for: }' WHERE repo_id = %s", repo)
+    assert len(_notices(ops)) == 1  # an empty login names nobody
+    assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/coordinator", json={}).status_code == 200
+    assert _notices(ops) == []
+    assert ops.scene.writer.browser.delete(f"/v1/tasks/{task}/modes/coordinator").status_code == 200
+    assert _post(ops, notice["id"], session).json() == {"state": "delivered"}
 
 
 def test_a_task_whose_session_ended_is_started_again(ops: Ops) -> None:

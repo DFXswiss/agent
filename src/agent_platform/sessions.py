@@ -337,7 +337,7 @@ def _places(account: Account, query: Dashboard) -> list[tuple[str, list[str]]]:
 def filtered_here(query: Dashboard, sealed: bool, custom: bool) -> bool:
     """Whether the dashboard filters the rows here, after the hub listed them: a title search, a sealed field
     (`sealed`: GitHub organisation, repository, label) or a custom field (`custom`). Only every page of such a list
-    finds every task it names (ADR-1517 section 3: `task list --org --repo` read at most `OVERVIEW_PAGES` pages per
+    finds every task it names (ADR-1517 section 4: `task list --org --repo` read at most `OVERVIEW_PAGES` pages per
     workgroup and missed every older task of a long list)."""
     return bool(search_text(query.search)) or sealed or custom
 
@@ -354,7 +354,7 @@ def _org_rows(
     custom = tickets.row_filter(account, org, query.filters, strict=query.org is not None)
     shown = Shown(account)  # the task's handling while the hub has the switch on (ADR-1012)
     # a filter applied here (the title search, a sealed field such as `--repo`, a custom field) finds a task only among
-    # the rows read: such a list reads every page (ADR-1517 section 3), any other stops after `OVERVIEW_PAGES`
+    # the rows read: such a list reads every page (ADR-1517 section 4), any other stops after `OVERVIEW_PAGES`
     pages = None if filtered_here(query, sealed, custom is not None) else OVERVIEW_PAGES
     rows: list[dict[str, Any]] = []
     for wg in wgs:

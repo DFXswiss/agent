@@ -1,13 +1,15 @@
-"""The notices of the guard of open pull requests as the hub hands them (ADR-1517 section 2, ADR-1316 P4).
+"""The notices of the guard of open pull requests as the hub hands them (ADR-1517 sections 2 and 3, ADR-1316 P4).
 
 - `listed`: while the switch `open_pull_guard` is on, every order `notice` or `start` (`agent_hub.openpulls.store`)
   that is not delivered and whose session is its open task's newest main session, runs on the requesting device and has
-  ended its turn (`idle`, `suspended`), with the hub's text (`text`). `prompt_id` is derived from the order and the
-  session (`agent_hub.autofix.delivery.prompt_id`), so a repeated hand-over is the same prompt and the guest takes it
-  once.
+  ended its turn (`idle`, `suspended`), while the order still holds (`_OPEN`), with the hub's text (`text`).
+  `prompt_id` is derived from the order and the session (`agent_hub.autofix.delivery.prompt_id`), so a repeated
+  hand-over is the same prompt and the guest takes it once.
 - `outcome`: `delivered` sets the order's `delivered_at` and `delivered_by` once, audited `pr.unattended` with the step
-  `delivered` by the device; `held` and `refused` change nothing - the order stays listed. An order that is not listed
-  for the session and device is `404 not_found`; a repeated `delivered` of a delivered one changes nothing.
+  `delivered` by the device, in whatever state the session is by then (it starts its turn with the prompt); `held` and
+  `refused` change nothing - the order stays listed while it holds. An order that is not of the session and device,
+  or whose session is no longer its open task's newest main session, is `404 not_found`; a repeated `delivered` of a
+  delivered one changes nothing.
 """
 
 from __future__ import annotations
@@ -39,14 +41,32 @@ _OPEN = (
     "SELECT o.id, o.kind, o.session_id, o.number, o.head_sha, r.full_name FROM hub.session s"
     " JOIN hub.core_pull_order o ON o.session_id = s.id AND o.delivered_at IS NULL AND o.kind IN ('notice', 'start')"
     " JOIN hub.task t ON t.id = o.task_id AND t.state <> 'closed' JOIN hub.core_repo r ON r.id = o.repo_id"
+    " JOIN hub.core_pull p ON p.repo_id = o.repo_id AND p.number = o.number AND p.state = 'open'"
+    " AND p.head_sha = o.head_sha"
     " WHERE s.device_id = %s AND s.depth = 0 AND s.state IN ('idle', 'suspended')"
+    " AND NOT EXISTS (SELECT 1 FROM unnest(p.labels) l WHERE lower(l) LIKE 'waits-for:%%'"
+    " AND btrim(substr(l, 11)) <> '')"
+    " AND NOT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = o.task_id AND m.mode = 'coordinator'"
+    " AND m.state = 'on')"
     " AND s.id = (SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id AND n.depth = 0"
-    " ORDER BY n.created_at DESC, n.id DESC LIMIT 1) {key} ORDER BY o.ordered_at, o.id LIMIT %s{lock}"
+    " ORDER BY n.created_at DESC, n.id DESC LIMIT 1) ORDER BY o.ordered_at, o.id LIMIT %s"
 )
 """The undelivered orders of the device's main sessions whose turn has ended and that are their open task's newest
-(module docstring): read from the device's sessions, so the orders of sessions that ended long ago, which stay
-undelivered (E-66), are never read (the index `core_pull_order_open` by session). The outcome takes the order's row
-(`FOR UPDATE OF o`): a second report of the same order waits for the first and then finds it delivered."""
+(module docstring), while the order still holds: its pull request is open at the ordered head, waits for no person
+(a label `waits-for:<login>`, `agent_hub.openpulls.store.person_wait`) and its task is not in the working mode
+`coordinator` - an order that no longer holds is never handed (ADR-1517 section 3).
+Read from the device's sessions, so the orders of sessions that ended long ago, which stay undelivered (E-66), are
+never read (the index `core_pull_order_open` by session)."""
+_HANDED = (
+    "SELECT o.delivered_at IS NOT NULL FROM hub.core_pull_order o JOIN hub.task t ON t.id = o.task_id"
+    " JOIN hub.session s ON s.id = o.session_id WHERE o.id = %s AND o.session_id = %s AND o.kind IN ('notice', 'start')"
+    " AND s.device_id = %s AND t.state <> 'closed' AND s.id = (SELECT n.id FROM hub.session n"
+    " WHERE n.task_id = s.task_id AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1) FOR UPDATE OF o"
+)
+"""The order of an outcome: of the session it was handed to, run on the reporting device and still its open task's
+newest main session - in any state, since the session starts its turn with the prompt before the device reports, and
+whatever changed of the pull request since it was handed. It takes the order's row (`FOR UPDATE OF o`): a second
+report of the same order waits for the first and then finds it delivered."""
 
 
 def text(kind: str, repo: str, number: int, head_sha: str) -> str:
@@ -77,7 +97,7 @@ def listed(connection: Any, device: UUID, limit: int, switches: Switches) -> lis
     is off or for a `limit` below one."""
     if limit < 1 or not switches.enabled(OPEN_PULL_GUARD):
         return []
-    rows = connection.execute(_OPEN.format(key="", lock=""), (device, limit)).fetchall()
+    rows = connection.execute(_OPEN, (device, limit)).fetchall()
     return [
         {
             "id": str(order),
@@ -98,20 +118,16 @@ def outcome(
     """The device's outcome of the order `key` handed to `session` (module docstring)."""
     if covers != [key]:
         raise HubError("request_invalid", detail={"pointers": ["/covers"]})
-    keyed = _OPEN.format(key="AND o.id = %s AND o.session_id = %s", lock=" FOR UPDATE OF o")
-    if connection.execute(keyed, (device, key, session, 1)).fetchone() is None:
-        delivered = connection.execute(
-            "SELECT 1 FROM hub.core_pull_order WHERE id = %s AND session_id = %s AND delivered_by = %s",
-            (key, session, device),
-        ).fetchone()
-        if delivered is None:
-            raise HubError("not_found")
+    handed = connection.execute(_HANDED, (key, session, device)).fetchone()
+    if handed is None:
+        raise HubError("not_found")
+    if handed[0]:
         unchanged()  # a repeated report of a delivered order
         return {"state": "delivered"}
     if outcome != "delivered":
         unchanged()
         return {"state": "open"}
-    # the order's row is held and undelivered (`keyed`): the update finds it
+    # the order's row is held and undelivered (`_HANDED`): the update finds it
     org_id, wg_id, task_id, pull_id, number = connection.execute(_DELIVER, (now, device, key)).fetchone()
     append_audit(
         connection,

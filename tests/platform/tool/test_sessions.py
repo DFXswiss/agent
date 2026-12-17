@@ -224,7 +224,7 @@ def test_task_overview(tool: Tool, hub: HubFake, account: User) -> None:
 def test_a_list_filtered_here_reads_every_page(
     tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-1517 section 3: `task list --org` with a filter applied here (`--search`, a sealed field such as `--repo`, a
+    """ADR-1517 section 4: `task list --org` with a filter applied here (`--search`, a sealed field such as `--repo`, a
     custom field) reads every page of each workgroup's list - before, it stopped after `OVERVIEW_PAGES` pages and missed
     every older task (1,007 of 1,962 read on 2026-12-17); a list without such a filter keeps the bound."""
     org, wg, _device = assign_device(tool, hub, account)

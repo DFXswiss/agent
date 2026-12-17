@@ -533,7 +533,7 @@ PR_WRITES = [
 
 @pytest.mark.parametrize("argv", PR_READS, ids=" ".join)
 def test_the_orchestrator_reads_which_task_answers_for_a_pull_request(orch: Tool, argv: list[str]) -> None:
-    """ADR-1517 section 3: the hosted orchestrator maps a pull request to its task with `pr show` and `pr list`, two
+    """ADR-1517 section 4: the hosted orchestrator maps a pull request to its task with `pr show` and `pr list`, two
     reads the hub and the runner already admit for its agent (every `GET`)."""
     assert relay.refused_in_session(argv) is False
     assert connector.tool_run({"args": argv}, orch.env).get("error") != "not_in_session"

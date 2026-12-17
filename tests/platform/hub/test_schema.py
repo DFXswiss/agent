@@ -3045,6 +3045,9 @@ PLAINTEXT_ALLOWED = {
     # the facts of auto-merge the hub builds (ADR-1316 P5, migration 20261215213012_core_pull_facts): the repository's
     # row ID, never a name
     ("core_pull_facts", "repo_id"),
+    # the orders of the guard of open pull requests (ADR-1517, migration 20261217203000_core_pull_orders): the
+    # repository's row ID, never a name
+    ("core_pull_order", "repo_id"),
     # the core repository row of a merge obligation (ADR-1153, migration 20261214132141_merge_obligation), an ID of
     # `core_repo` and never a name
     ("merge_obligation", "repo_id"),

@@ -205,15 +205,13 @@ def _start(connection: Connection, task: TaskRow, now: datetime, online_seconds:
     return created
 
 
-def _unlocked(connection: Connection, pull: Pull | None) -> Step | UUID:
-    """The task to decide on, or why the pull request is left alone before any lock (rule 1, or no known task); a
-    title may name a task the hub does not know."""
+def _unlocked(pull: Pull | None) -> Step | UUID:
+    """The task to decide on, or why the pull request is left alone before any lock (rule 1, or no responsible task:
+    the rule of ADR-1137 section 6 names only a task of `hub.task`, `tasks.responsible`)."""
     if pull is None or pull.task_id is None:
         return Step("left", why="no_task")
     if person_wait(pull.labels) is not None:
         return Step("left", why="person")
-    if connection.execute("SELECT 1 FROM hub.task WHERE id = %s", (pull.task_id,)).fetchone() is None:
-        return Step("left", why="no_task")
     return pull.task_id
 
 
@@ -245,13 +243,13 @@ def step(
 ) -> Step:
     """The rule for one pull request in the caller's transaction (module docstring)."""
     pull = read_pull(connection, repo_id, number)
-    found = _unlocked(connection, pull)
+    found = _unlocked(pull)
     if isinstance(found, Step):
         return found
     if not _prompt_lock(connection, found) or not watch._task_free(connection, found, "UPDATE"):
         return Step("busy")
-    # the task's row exists (`_unlocked`) and the hub never deletes a task (E-66); `_unlocked` returned a task, so the
-    # pull request was read and is not None - the casts only narrow the types
+    # `tasks.responsible` names only a task of `hub.task`, and the hub never deletes a task (E-66); `_unlocked` returned
+    # a task, so the pull request was read and is not None - the casts only narrow the types
     task, pull = cast(TaskRow, lock_task(connection, found)), cast(Pull, pull)
     held, newest = _held(connection, task, now)
     if held is not None:

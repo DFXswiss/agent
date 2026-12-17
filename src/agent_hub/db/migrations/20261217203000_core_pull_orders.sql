@@ -9,12 +9,13 @@
 -- started session ended without a new head.
 --
 -- The hub does not delete (E-66): the grants hold no DELETE, and an overwritten row (its `delivered_at`) is copied by
--- `hub.keep_row()`. Organization, repository, task and session IDs are plain IDs without a foreign key.
+-- `hub.keep_row()`. `repo_id` references `hub.core_repo`, as every table of the core pull requests (ADR-1137) does;
+-- organization, task and session IDs are plain IDs without a foreign key.
 
 CREATE TABLE hub.core_pull_order (
   id            uuid        PRIMARY KEY,
   org_id        uuid        NOT NULL,
-  repo_id       uuid        NOT NULL,
+  repo_id       uuid        NOT NULL REFERENCES hub.core_repo (id),
   number        integer     NOT NULL CHECK (number > 0),
   head_sha      text        NOT NULL CHECK (head_sha ~ '^([0-9a-f]{{40}}|[0-9a-f]{{64}})$'),
   task_id       uuid        NOT NULL,
