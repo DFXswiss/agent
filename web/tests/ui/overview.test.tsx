@@ -17,6 +17,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { record as attention } from '../core/attention/rows';
 import { idOf } from '../core/log/world';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 /** The full list (`/o/:org/tasks/all`); by default with "More filters" opened by the address (`?filters=1`). */
 function mount(t: TaskWorld, locale: 'en' | 'de' = 'en', query = '?filters=1') {
@@ -27,7 +28,7 @@ function mount(t: TaskWorld, locale: 'en' | 'de' = 'en', query = '?filters=1') {
     ],
     { initialEntries: [`/o/${t.org}/tasks/all${query}`] },
   );
-  const app = { store: t.store, tasks: t.context } as never;
+  const app = appStandIn({ store: t.store, tasks: t.context });
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>

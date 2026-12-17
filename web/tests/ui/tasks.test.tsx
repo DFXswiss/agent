@@ -28,6 +28,7 @@ import { ACCENT } from '../../src/ui/task-tabs/terminal/theme';
 import { MOVE_ACTION } from '../../src/core/sessions/moves';
 import { FROM, moveRow, TO } from '../core/sessions/move-rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 afterEach(() => vi.useRealTimers());
 
@@ -42,7 +43,7 @@ function mount(t: TaskWorld, routes: { path: string; element: ReactNode }[], pat
   const router = createMemoryRouter([...routes, { path: '*', element: <p data-testid="elsewhere">elsewhere</p> }], {
     initialEntries: [path],
   });
-  const app = { store: t.store, tasks: t.context } as never;
+  const app = appStandIn({ store: t.store, tasks: t.context });
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>

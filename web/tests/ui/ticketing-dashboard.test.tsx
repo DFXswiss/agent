@@ -21,6 +21,7 @@ import { PROVIDER_FUTURE, ROUTER_FUTURE } from '../../src/ui/router';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 const A = '0190f000-0000-7000-8000-00000000000a';
 const B = '0190f000-0000-7000-8000-00000000000b';
@@ -120,7 +121,7 @@ function mount(t: TaskWorld, search = '') {
     initialEntries: [`/o/${t.org}/tasks/all${search === '' ? '?filters=1' : `${search}&filters=1`}`],
     future: ROUTER_FUTURE,
   });
-  const app = { store: t.store, tasks: t.context } as never;
+  const app = appStandIn({ store: t.store, tasks: t.context });
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>

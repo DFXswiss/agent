@@ -18,6 +18,7 @@ import {
 } from '../../src/ui/composer/TextComposer';
 import { I18nProvider } from '../../src/ui/i18n';
 import { AppEnvProvider } from '../../src/ui/shell/context';
+import { appStandIn } from './app-stand-in';
 
 const TEXTS: ComposerTexts = {
   label: 'direct.composer.label',
@@ -30,7 +31,7 @@ function mount(props: Partial<TextComposerProps> = {}) {
   const onSend = vi.fn(async (_text: string) => undefined);
   const app = { store };
   const view = render(
-    <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+    <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>
         <TextComposer
           onSend={onSend}

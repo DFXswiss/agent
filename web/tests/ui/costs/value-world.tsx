@@ -19,6 +19,7 @@ import { ValueScreen } from '../../../src/ui/screens/costs/value/ValueScreen';
 import { ValueSubscriptionsScreen } from '../../../src/ui/screens/costs/value/ValueSubscriptionsScreen';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { ORG } from '../../core/costs/fixtures';
+import { appStandIn } from '../app-stand-in';
 
 export { ORG };
 
@@ -129,7 +130,7 @@ export function open(path: string, answer: Answer, options: Options = {}) {
   };
   const router = createMemoryRouter(PAGES, { initialEntries: [path] });
   const view = render(
-    <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+    <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(options.locale ?? 'en')}>
         <RouterProvider router={router} />
       </I18nProvider>
