@@ -2628,8 +2628,8 @@ agent-platform telegram test   # one test message of the monitors' alerts to the
 
 A monitor that has had no successful run for its stale time is told to the linked chats straight from the hub, without
 any model turn (ADR-1495): `Monitor #<n> läuft seit <HH:MM> nicht mehr: <Grund>. Neustart läuft|gescheitert.`, once
-more when the restart failed for good, and `Monitor #<n> läuft wieder.` when it runs again. `telegram test` sends one
-such message, so the user sees that the path works.
+more when the restart failed for good, and `Monitor #<n> läuft wieder.` when it runs again.
+`telegram test` sends one such message, so the user sees that the path works.
 
 The guest of the orchestrator's session turns a Telegram text into the prompt with one command of its own, which only
 the guest runs and which is not available to you or the model (neither on a command line nor through `run`); the

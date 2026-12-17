@@ -3,7 +3,8 @@
 Status: Proposed (2026-12-11); built in the packages of §11, the first (P1, the hub) with this ADR, the second (P2,
 the operations, the runs and the wakes) in pull request #949
 Amended by work package P4 of ADR-1316 (rule E-88, pull request #1316): the hub writes the text of the notices to the owner's hosted orchestrator and hands them through its generic notice route (`GET /v1/device/notices`, `POST /v1/device/notices/{id}`); the section `monitor` of the device state no longer lists them, and `PUT /v1/device/monitor/notices/{notice}` is gone (§7, §10).
-Amended by [ADR-1495](1495-monitor-self-heal-deadman.md) (pull request #1495): a monitor's main session that failed is placed again with a backoff and at most three monitor placements per hour, with one restart prompt (§3); a monitor without a successful run for its stale time is told to the owner's Telegram as a plain message the device sends without a model turn, through the notice kind `telegram`, and `POST /v1/me/telegram/test` sends a test message (§7, §8, §9).
+Amended by [ADR-1495](1495-monitor-self-heal-deadman.md) (pull request #1495): a monitor's main session that failed is placed again with a backoff and at most three monitor placements per hour, with one restart prompt (§3).
+ADR-1495 also tells a monitor without a successful run for its stale time to the owner's Telegram as a plain message the device sends without a model turn, through the notice kind `telegram`, and `POST /v1/me/telegram/test` sends a test message (§7, §8, §9).
 
 - [KONZEPT](../KONZEPT.md): [E-32](../KONZEPT.md#e-32), [E-76](../KONZEPT.md#e-76), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-69](../KONZEPT.md#e-69), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§10 Punkt 3](../KONZEPT.md#k-10-b3)
 - Deviates from DESIGN.md: no
@@ -491,7 +492,8 @@ run:
 - Kind: device route (ADR-1316 P4)
   - Name: `GET /v1/device/notices`, `POST /v1/device/notices/{id}`
   - Who: `device:any`
-  - What: the listed notices of one owner, with the hub's text, as one prompt to the owner's hosted orchestrator by the device of its live session, `{id}` the newest; `delivered` delivers each with the older ones of its task it superseded; audited `monitor.notice`. ADR-1495: the kind `monitor` also carries a restart prompt to the live session it is for, and the kind `telegram` an owner's monitor messages to the device of the newest main session of the owner's hosted orchestrator, whatever its state; `delivered` and `refused` (with its code) are stored once; audited `monitor.message`
+  - What: the listed notices of one owner, with the hub's text, as one prompt to the owner's hosted orchestrator by the device of its live session, `{id}` the newest; `delivered` delivers each with the older ones of its task it superseded; audited `monitor.notice`.
+    ADR-1495: the kind `monitor` also carries a restart prompt to the live session it is for, and the kind `telegram` an owner's monitor messages to the device of the newest main session of the owner's hosted orchestrator, whatever its state; `delivered` and `refused` (with its code) are stored once; audited `monitor.message`
 - Kind: route (ADR-1495)
   - Name: `POST /v1/me/telegram/test`
   - Who: `user`

@@ -4636,7 +4636,8 @@ text (the bridge's `inbound.send_fixed`, respecting the bot's pause after a `429
 whose bridge row (`runner.telegram_poll`) names the notice's session and is served by this device, and reports
 `delivered` (at least one chat took it), `held` (not served here now, a record version not confirmed yet, the bot's
 pause) or `refused` with its `code` (`no_bot`, `no_linked_chat`, `token_revoked`, `send_failed`); the hub stores the
-code and lists the message no more. A runner before ADR-1495 leaves the kind out and the hub keeps the message listed.
+code and lists the message no more.
+A runner before ADR-1495 leaves the kind out and the hub keeps the message listed.
 
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 

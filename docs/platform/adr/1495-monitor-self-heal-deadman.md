@@ -41,27 +41,35 @@ Status: Proposed (2026-12-17); amends [ADR-940](940-monitor-mode.md) §3 (the pl
 
 ### 2. The dead-man alert straight to Telegram (amends ADR-940 §7)
 
-- **Down** (`agent_hub.monitorops.deadman`, in the transaction of the monitor's sweep, after the placement): the mode is on, the task not closed, the check has a version, a person has not paused the monitor, and no run succeeded for longer than `rules.stale_after(interval)` (max(3 × interval, 600 s); 15 minutes for #1635), counted from `last_ok_at`, else from the first published check version (else the monitor's creation), and never from before a person's resume (`cap_since`).
+- **Down** (`agent_hub.monitorops.deadman`, in the transaction of the monitor's sweep, after the placement): the mode is on, the task not closed, the check has a version, a person has not paused the monitor, and no run succeeded for longer than `rules.stale_after(interval)` (max(3 × interval, 600 s); 15 minutes for #1635).
+  That time counts from `last_ok_at`, else from the first published check version (else the monitor's creation), and never from before a person's resume (`cap_since`).
   A pause of a cap (`wake_cap`, `cost_cap`) counts as down.
 - **Messages**, German and plain, ordered by the hub:
   - up -> down: `Monitor #<n> läuft seit <HH:MM Europe/Zurich of the time counted from> nicht mehr: <Grund>. Neustart <läuft|gescheitert>.`
   - while down: nothing more, except once when the restart state goes from `läuft` to `gescheitert`: `Monitor #<n>: Neustart gescheitert, bitte prüfen.` It does not go back to `läuft` while down.
   - down -> up by a successful run: `Monitor #<n> läuft wieder.`
   - A monitor that is no longer down without a successful run (a person paused or resumed it, its check lost its version) ends its told state without a message: the person acted on it.
-- **Reasons**, without jargon: the newest main session failed `stalled` -> `die Sitzung hängt`; failed for want of a VM or device (`vm_start_failed`, `vm_set_aside`, `capacity_exhausted`, `device_*`, `unassigned`) or waiting unplaced -> `keine Maschine frei`; paused `wake_cap` -> `zu viele Weckrufe, pausiert`; `cost_cap` -> `Tageskostengrenze erreicht, pausiert`; a check that keeps failing (`degraded`) -> `die Prüfung schlägt fehl`; otherwise `keine Prüfung gemeldet`.
+- **Reasons**, without jargon:
+  - the newest main session failed `stalled` -> `die Sitzung hängt`;
+  - failed for want of a VM or device (`vm_start_failed`, `vm_set_aside`, `capacity_exhausted`, `device_*`, `unassigned`) or waiting unplaced -> `keine Maschine frei`;
+  - paused `wake_cap` -> `zu viele Weckrufe, pausiert`; `cost_cap` -> `Tageskostengrenze erreicht, pausiert`;
+  - a check that keeps failing (`degraded`) -> `die Prüfung schlägt fehl`; otherwise `keine Prüfung gemeldet`.
 - **Restart state**: `gescheitert` when the hub places no further session by itself - the newest main session has ended and the cap of the hour is reached or a person stopped it, or the monitor is paused (a paused monitor wants no run, so no session is placed for it) -; else `läuft` (a placed session still starts or runs, or a placement can still come).
 - **Told state** on `hub.monitor` (`down_since`: when the hub told the owner that the monitor is down; `down_restart`: `running` or `failed`), so nothing repeats while unchanged and a restart of the hub changes nothing.
-- **Only with a hosted orchestrator**: the messages are ordered only for an owner who has one (`agent_hub.agents.hosted_rows.ROWS`), whose device holds the owner's bot; without one the in-app notification `monitor.alert` stays the owner's channel. The told state is kept all the same.
+- **Only with a hosted orchestrator**: the messages are ordered only for an owner who has one (`agent_hub.agents.hosted_rows.ROWS`), whose device holds the owner's bot; without one the in-app notification `monitor.alert` stays the owner's channel.
+  The told state is kept all the same.
 - **The task's number only**: the hub cannot read task titles (sealed, E-62), so a message names the number, a time and fixed words.
 - The `stale` and `recovered` notices to the orchestrator stay as they are.
 
 ### 3. Delivery: the notice kind `telegram` (amends ADR-940 §8)
 
 - `GET /v1/device/notices` lists the kind `telegram`: an owner's open messages, oldest first, to the device of `hosted.newest_main(owner)` **whatever that session's state** - the Telegram bridge on that device keeps serving the chat after the session ended (ADR-706 §10) -, `session_id` that session, `text` the hub's message, `covers` the message alone.
-- `POST /v1/device/notices/{id}` with `kind` `telegram`: `delivered` (sent to at least one linked chat) sets the outcome once; `refused` with its code (`no_bot`, `no_linked_chat`, `token_revoked`, `send_failed`) is stored and not listed again; `held` (the bot's pause, a device that does not serve the channel now) leaves it listed. Another device or session is `404 not_found`.
+- `POST /v1/device/notices/{id}` with `kind` `telegram`: `delivered` (sent to at least one linked chat) sets the outcome once; `refused` with its code (`no_bot`, `no_linked_chat`, `token_revoked`, `send_failed`) is stored and not listed again; `held` (the bot's pause, a device that does not serve the channel now) leaves it listed.
+  Another device or session is `404 not_found`.
 - The runner (`agent_runner.notices.telegram`) sends the text as a fixed text (`agent_runner.telegram.inbound.send_fixed`) to every linked chat of the owner's bot - the owner of the bridge's row (`runner.telegram_poll`) whose session is the notice's session, only while this device serves that row - and respects the bot's pause after a `429`.
   No model turn takes part.
-- A runner before this change does not know the kind: its parser leaves the notice out, and the message stays listed until the device runs the updated runner. Nothing is lost.
+- A runner before this change does not know the kind: its parser leaves the notice out, and the message stays listed until the device runs the updated runner.
+  Nothing is lost.
 
 ### 4. The test message
 
