@@ -1142,6 +1142,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("head_sha", T),  # 20261215213012_core_pull_facts (ADR-1316 P5): the head of the hub's own facts
         ("class_reason", T),  # 20261216021500_auto_merge_class_reason
     ],
+    # the merge orders of a person (ADR-1433, migration 20261216200512_auto_merge_orders): ended, never deleted
+    "auto_merge_order": [
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("person_id", U),
+        ("repo", T),
+        ("base", T),
+        ("until", TS),
+        ("set_by", U),
+        ("set_at", TS),
+        ("ended_by", U),
+        ("ended_at", TS),
+    ],
     # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull
     # request of the central state, the hub's orders and blocked conflicts, and the newest version decided
     "pr_fix_setting": [("pull_id", U), ("org_id", U), ("setting", T), ("set_by", U), ("set_at", TS)],
@@ -3051,6 +3065,10 @@ PLAINTEXT_ALLOWED = {
     # the core repository row of a merge obligation (ADR-1153, migration 20261214132141_merge_obligation), an ID of
     # `core_repo` and never a name
     ("merge_obligation", "repo_id"),
+    # the repository a merge order names (ADR-1433, migration 20261216200512_auto_merge_orders): `owner/name` in lower
+    # case, which the hub matches against the core pull requests it reads in the clear (ADR-1137 section 8) - a name,
+    # never a file or a text of the repository
+    ("auto_merge_order", "repo"),
     # the address of a central executor's archive channel, routing metadata the executor reports from its setting
     # `ARCHIVE_URL` - an operator's host, never a user's content (ADR-538 section 4b point 3, migration
     # 20261216122457_central_channel)
@@ -3863,6 +3881,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "auto_merge_release",
             "pr_link_auto_merge",
             "auto_merge_state",
+            "auto_merge_order",  # ended, never deleted (E-66, migration 20261216200512_auto_merge_orders)
             "core_pull_facts",  # never deleted (E-66, migration 20261215213012_core_pull_facts)
             "pr_fix_setting",
             "pr_fix",
