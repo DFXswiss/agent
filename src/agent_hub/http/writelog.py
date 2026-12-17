@@ -106,8 +106,9 @@ def guard_row(
 
 def _recorded(connection: psycopg.Connection[Any], recorded: Recording, status: int) -> bool:
     """The request's committed rows record its outcome (any row for a success, a row that is not `ok` for a
-    refusal). A deferred success needs no read; otherwise one read that stops at the first such row (`any_committed`),
-    none when the request noted no such row."""
+    refusal). A deferred success needs no read, and a request that noted no such row none either; otherwise one probe
+    of the newest such row by the primary key, and a read of the others only when that row is not stored
+    (`any_committed`)."""
     if status < 400:
         return recorded.deferred or any_committed(connection, recorded.rows)
     return any_committed(connection, [row for row in recorded.rows if row.result != "ok"])
