@@ -1345,7 +1345,8 @@ export function TableView(props: TableViewProps) {
               <col key={column} style={{ width: width(column) }} />
             ))}
           </colgroup>
-          <thead className="bg-gray-50">
+          {/* the design's table head: on the card's surface, no tinted row, a 1 px line below, the small secondary text */}
+          <thead className="bg-white">
             <tr>
               {columns.map((column) => {
                 const direction = sort?.column === column ? sort.direction : null;
@@ -1353,7 +1354,7 @@ export function TableView(props: TableViewProps) {
                   <th
                     key={column}
                     scope="col"
-                    className="relative border-b border-gray-200 px-1 text-left font-medium"
+                    className="relative border-b border-gray-200 px-2 text-left text-xs font-medium text-gray-600"
                     aria-sort={direction === null ? 'none' : direction === 'asc' ? 'ascending' : 'descending'}
                     data-testid="table.header"
                     data-column={column}
@@ -1365,7 +1366,34 @@ export function TableView(props: TableViewProps) {
                       data-testid="table.sort"
                     >
                       <span className="truncate">{names.column(column)}</span>
-                      {direction !== null && <span aria-hidden="true">{t(`ticketing.table.${direction}`)}</span>}
+                      {/* the former text mark of the order stays in the text (aria-sort names the order), the arrow shows it */}
+                      {direction !== null && (
+                        <span aria-hidden="true" className="sr-only">
+                          {t(`ticketing.table.${direction}`)}
+                        </span>
+                      )}
+                      <svg
+                        viewBox="0 0 16 16"
+                        className="h-3 w-3 shrink-0"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                        focusable="false"
+                        data-sorted={direction ?? 'none'}
+                      >
+                        <path
+                          d={
+                            direction === null
+                              ? 'M5 6l3-3 3 3M5 10l3 3 3-3'
+                              : direction === 'desc'
+                                ? 'M4 6l4 4 4-4'
+                                : 'M4 10l4-4 4 4'
+                          }
+                        />
+                      </svg>
                     </button>
                     <Resizer
                       width={width(column)}

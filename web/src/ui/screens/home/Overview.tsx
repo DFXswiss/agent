@@ -82,8 +82,9 @@ function TileCount({ name, count, pressed, onShow }: TileProps) {
   return (
     <button
       type="button"
-      className={`-my-1 inline-flex min-h-11 min-w-11 items-center rounded px-2 text-left underline decoration-gray-400 underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 ${
-        pressed ? 'bg-blue-50 text-blue-800 decoration-blue-700' : ''
+      // the whole tile is the switch (the design's tile, `ui/calm/Overview.tsx`): the button's hit area covers the tile
+      className={`inline-flex min-h-11 min-w-11 items-center rounded text-left after:absolute after:inset-0 after:rounded-lg after:content-[''] focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-0 ${
+        pressed ? 'text-blue-800' : ''
       }`}
       aria-pressed={pressed}
       aria-label={`${t(`attention.overview.${name}`)}: ${count === null ? '–' : formatNumber(count, locale)}`}
@@ -156,7 +157,7 @@ export function MoreTiles({
   return (
     <ul className="grid min-w-0 grid-cols-1 gap-x-6 sm:grid-cols-2" aria-label={t('attention.overview.more')}>
       {tiles.map((name) => (
-        <li key={name} className="flex min-w-0 flex-wrap items-center gap-x-3">
+        <li key={name} className="relative flex min-w-0 flex-wrap items-center gap-x-4">
           <span className="text-xl font-semibold tabular-nums">{value(name)}</span>
           <span className="font-medium">{t(`attention.overview.${name}`)}</span>
           <TileHint name={name} />
