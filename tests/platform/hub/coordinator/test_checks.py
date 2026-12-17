@@ -1,0 +1,228 @@
+"""U-HUB-coordinator triage: the coordinator's view of the red checks of a coordinated head (ADR-1467 section 1 and 2;
+`agent_hub.coordinator.checks`) - GitHub as an in-memory read, every answer form of the two reads it adds."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass, field
+from typing import Any
+
+import pytest
+
+from agent_hub.coordinator import checks
+from agent_hub.pulls.github_app import GitHubAppError
+
+REPO = "o/r"
+HEAD = "a" * 40
+OLD = "b" * 40
+MOVED = f"the branch moved after the gate's check ({OLD} -> {HEAD}); post Review 1 for the new head"
+APP_MOVED = (
+    f"The branch moved after the gate's check (dispatched for {OLD}, the branch is at {HEAD}); post Review 1 for the"
+    " new head."
+)
+"""DFXswiss/app's first step of its light jobs (`.github/workflows/pr.yml`, `::error::` without a title)."""
+APP_NOT_RELEASE = (
+    "Not a release pull request (head o/r:feature into staging, compared case-sensitively); light checks start only"
+    " after Review 1."
+)
+VERDICTS = frozenset({"agent/approval"})
+
+
+@dataclass
+class Answers:
+    """GitHub as the triage reads it: answers by path, a failure where it is an exception; every read is counted."""
+
+    answers: dict[str, Any] = field(default_factory=dict)
+    reads: list[str] = field(default_factory=list)
+
+    def _found(self, path: str) -> Any:
+        self.reads.append(path)
+        found = self.answers.get(path, GitHubAppError("not_found", 404))
+        if isinstance(found, Exception):
+            raise found
+        return found
+
+    async def get(self, path: str, params: Any = None) -> Any:
+        return self._found(path)
+
+    async def items(self, path: str, *, key: str | None = None, params: Any = None, max_pages: int = 10) -> Any:
+        found = self._found(path)
+        return found[key] if key is not None else found
+
+
+def run_(ident: int, conclusion: str = "failure", *, name: str = "check", suite: int | None = 1) -> dict[str, Any]:
+    return {"id": ident, "name": name, "status": "completed", "conclusion": conclusion, "suite": suite}
+
+
+def notes(ident: int) -> str:
+    return f"/repos/{REPO}/check-runs/{ident}/annotations"
+
+
+def workflow(ident: int, suite: int, attempt: int = 1, status: str = "completed") -> dict[str, Any]:
+    return {"id": ident, "check_suite_id": suite, "run_attempt": attempt, "status": status}
+
+
+RUNS = f"/repos/{REPO}/actions/runs"
+
+
+def triage(read: Answers, head_runs: list[dict[str, Any]], **change: Any) -> dict[str, Any]:
+    params: dict[str, Any] = {
+        "head_runs": head_runs,
+        "merge_runs": [],
+        "statuses": [],
+        "verdicts": VERDICTS,
+        "ran": VERDICTS | {"agent/migrations"},
+        "ignored": frozenset(),
+        "lifecycle": None,
+        "names": (),
+        **change,
+    }
+    return asyncio.run(checks.triage(read, REPO, HEAD, **params))
+
+
+@pytest.mark.parametrize(
+    ("annotations", "kind"),
+    [
+        ([{"title": "ci after review 1", "message": MOVED}], "stale"),
+        ([{"title": "other"}, "x", {"title": "ci after review 1", "message": MOVED.upper()}], "stale"),
+        # DFXswiss/app words it without a title (.github/workflows/pr.yml)
+        ([{"title": None, "message": APP_MOVED}], "stale"),
+        ([{"title": "", "message": APP_MOVED.replace(OLD, HEAD)}], "gate"),
+        ([{"message": APP_NOT_RELEASE}], "gate"),
+        # the gate's run of this very head moved to another commit: no failure of an older head on this head
+        ([{"title": "ci after review 1", "message": MOVED.replace(HEAD, "c" * 40)}], "gate"),
+        ([{"title": "ci after review 1", "message": f"the branch moved after the gate's check ({HEAD} -> {HEAD})"}],
+         "gate"),
+        ([{"title": "ci after review 1", "message": None}], "gate"),
+        ([{"title": "review 1", "message": "no Review 1 comment names the head"}], "gate"),
+        ([{"title": "test failed", "message": "assert 1 == 2"}, {"title": None, "message": None}], "plain"),
+        ([], "plain"),
+        ({"not": "a list"}, "unread"),
+        (None, "unread"),
+    ],
+)  # fmt: skip
+def test_the_kind_of_a_failed_run(annotations: object, kind: str) -> None:
+    assert checks.kind_of(annotations, HEAD) == kind
+    assert checks.kind_of(annotations, HEAD.upper()) == kind  # GitHub's SHA in the message is lower case
+
+
+def test_failed_is_auto_merges_red() -> None:
+    assert checks.failed(run_(1))
+    assert checks.failed(run_(1, "timed_out"))
+    assert not checks.failed(run_(1, "success"))
+    assert not checks.failed(run_(1, "skipped"))
+    assert not checks.failed({**run_(1), "status": "in_progress"})
+
+
+def test_a_stale_failure_is_left_out_and_counted() -> None:
+    read = Answers({notes(1): [{"title": "ci after review 1", "message": MOVED}]})
+    found = triage(read, [run_(1)])
+    assert found == {"stale": 1, "red": False, "checks": "none", "rerun": [], "going": False}  # no check ran yet
+    assert read.reads == [notes(1)]  # nothing red is left: the workflow runs are not read
+    read.answers[notes(1)] = [{"title": None, "message": APP_MOVED}]  # DFXswiss/app's words
+    assert triage(read, [run_(1)])["stale"] == 1
+
+
+def test_a_stale_failure_beside_a_newer_run_of_the_same_name() -> None:
+    """The gate's run of the new head is still running: the stale one is left out, the head is pending, not red; once
+    it passed, the required check `check` passes without the stale run."""
+    read = Answers({notes(1): [{"title": "ci after review 1", "message": MOVED}]})
+    found = triage(read, [run_(1), {**run_(2), "status": "in_progress", "conclusion": None}])
+    assert found == {"stale": 1, "red": False, "checks": "pending", "rerun": [], "going": False}
+    required = {"lifecycle": "success", "names": ("check",)}
+    assert triage(read, [run_(1), run_(2, "success")], **required)["checks"] == "success"
+    read.answers[notes(1)] = []  # the same failure as a plain one keeps the required check red
+    assert triage(read, [run_(1), run_(2, "success")], **required)["checks"] == "failure"
+
+
+def test_a_plain_failure_is_re_run_once_below_the_third_attempt() -> None:
+    read = Answers({notes(1): [], notes(2): [], RUNS: {"workflow_runs": [workflow(50, 1), workflow(60, 2, 2), "x"]}})
+    found = triage(read, [run_(1), run_(2, suite=2), run_(3, "success", suite=1)])
+    assert found == {"stale": 0, "red": True, "checks": "failure", "rerun": [[50, 1], [60, 2]], "going": False}
+    read.answers[RUNS] = {"workflow_runs": [workflow(50, 1, 3)]}
+    assert triage(read, [run_(1)])["rerun"] == []  # the third attempt is left failed (ADR-692)
+
+
+def test_a_red_run_whose_workflow_run_is_still_going_waits_for_its_end() -> None:
+    """Review 2 of #1467: a job that failed early while the other jobs of its workflow run go on (DFXswiss/app) is
+    never re-run while going (ADR-692) - the triage says `going` instead, and orders the re-run once it ended; a run
+    at its third attempt beside it leaves nothing to wait for."""
+    read = Answers({notes(1): [], notes(2): []})
+    read.answers[RUNS] = {"workflow_runs": [workflow(50, 1, status="in_progress"), workflow(60, 2)]}
+    found = triage(read, [run_(1), run_(2, suite=2)])
+    assert (found["red"], found["rerun"], found["going"]) == (True, [], True)
+    read.answers[RUNS] = {"workflow_runs": [workflow(50, 1, status="in_progress"), workflow(60, 2, 3)]}
+    capped = triage(read, [run_(1), run_(2, suite=2)])
+    assert (capped["rerun"], capped["going"]) == ([], False)
+    read.answers[RUNS] = {"workflow_runs": [workflow(50, 1), workflow(60, 2)]}
+    assert triage(read, [run_(1), run_(2, suite=2)])["rerun"] == [[50, 1], [60, 1]]
+
+
+@pytest.mark.parametrize(
+    ("answers", "head_runs", "change"),
+    [
+        # a failure of the gate's first step or of ADR-692's hold: never re-run
+        ({notes(1): [{"title": "review 1", "message": "no Review 1 comment"}]}, [run_(1)], {}),
+        ({notes(1): [{"title": None, "message": APP_NOT_RELEASE}]}, [run_(1)], {}),
+        # annotations that do not read
+        ({notes(1): GitHubAppError("unavailable", 502)}, [run_(1)], {}),
+        # a run without its check suite, or whose suite has no workflow run, or two, or one still going
+        ({notes(1): []}, [run_(1, suite=None)], {}),
+        ({notes(1): [], RUNS: {"workflow_runs": []}}, [run_(1)], {}),
+        ({notes(1): [], RUNS: {"workflow_runs": [workflow(50, 1), workflow(51, 1)]}}, [run_(1)], {}),
+        ({notes(1): [], RUNS: {"workflow_runs": [{**workflow(50, 1), "id": "x"}]}}, [run_(1)], {}),
+        ({notes(1): [], RUNS: {"workflow_runs": [{**workflow(50, 1), "run_attempt": 0}]}}, [run_(1)], {}),
+        ({notes(1): [], RUNS: GitHubAppError("unavailable", 502)}, [run_(1)], {}),
+        # something else is red as well: the model has to look anyway
+        ({notes(1): []}, [run_(1)], {"merge_runs": [run_(9, suite=None)]}),
+        ({notes(1): []}, [run_(1)], {"statuses": [{"context": "agent/ci", "state": "error"}]}),
+        # only a red status: nothing to re-run
+        ({}, [], {"statuses": [{"context": "agent/ci", "state": "failure"}]}),
+        # only a run of the merge commit
+        ({}, [], {"merge_runs": [run_(9, suite=None)]}),
+        # a red run without an ID is no run the hub can name
+        ({}, [{**run_(1), "id": None}], {}),
+    ],
+)
+def test_nothing_is_re_run_where_the_model_has_to_look(
+    answers: dict[str, Any], head_runs: list[dict[str, Any]], change: dict[str, Any]
+) -> None:
+    found = triage(Answers(answers), head_runs, **change)
+    assert (found["red"], found["rerun"], found["going"]) == (True, [], False)
+
+
+def test_the_verdicts_are_no_red_runs_and_are_not_read() -> None:
+    read = Answers()
+    found = triage(read, [run_(1, name="agent/approval")])
+    assert found == {"stale": 0, "red": False, "checks": "none", "rerun": [], "going": False}
+    assert read.reads == []
+    assert triage(read, [], statuses=[{"context": "agent/approval", "state": "failure"}])["red"] is False
+
+
+def test_the_lifecycle_and_the_ignored_suites_decide_checks_as_for_auto_merge() -> None:
+    read = Answers()
+    assert triage(read, [run_(1, "success")], lifecycle="pending")["checks"] == "pending"
+    assert triage(read, [run_(1, "success")], lifecycle="failure")["checks"] == "failure"  # runs that did not read
+    assert triage(read, [run_(1, "success")], lifecycle="success", names=("lint",))["checks"] == "pending"
+    assert triage(read, [run_(1, "success")], lifecycle="success", names=("check",))["checks"] == "success"
+    assert triage(read, [run_(1, "success")], ignored=None)["checks"] == "failure"  # the ignored suites did not read
+    ignored = [run_(1, "success"), run_(2, "cancelled", suite=7)]
+    assert triage(read, ignored, ignored=frozenset({7}))["checks"] == "success"  # a run of an ignored workflow
+    assert triage(read, ignored)["checks"] == "failure"
+
+
+def test_at_most_reads_annotations_per_build() -> None:
+    runs = [run_(ident, suite=ident) for ident in range(1, checks.READS + 3)]
+    read = Answers({notes(ident): [] for ident in range(1, checks.READS + 3)})
+    read.answers[RUNS] = {"workflow_runs": [workflow(100 + ident, ident) for ident in range(1, checks.READS + 3)]}
+    found = triage(read, runs)
+    assert len([path for path in read.reads if path.endswith("/annotations")]) == checks.READS
+    assert found["rerun"] == []  # the runs beyond the bound are unread: never re-run
+
+
+@pytest.mark.parametrize("path", [notes(1), RUNS])
+def test_the_budget_holds_the_triage(path: str) -> None:
+    read = Answers({notes(1): [], RUNS: {"workflow_runs": [workflow(50, 1)]}})
+    read.answers[path] = GitHubAppError("rate_limited", 403)
+    with pytest.raises(GitHubAppError, match="rate_limited"):
+        triage(read, [run_(1)])

@@ -9,7 +9,7 @@ import { fromUtf8, utf8 } from '../encoding/bytes';
 import { formatSeconds } from '../encoding/time';
 import { p256SignRaw } from '../crypto/keys';
 import { random } from '../crypto/subtle';
-import errorCatalog from '../i18n/errors.en.json';
+import errorCodes from '../i18n/errors.codes.json';
 import { checkResponse, type HubKey, requestText, type SentRequest, sha256Hex } from './responseCheck';
 
 export const NONCE_BYTES = 16;
@@ -28,7 +28,8 @@ export interface Session {
 
 export type SessionNotice = 'expiring' | 'expired';
 
-const KNOWN_CODES: ReadonlySet<string> = new Set(Object.keys(errorCatalog));
+/** The codes of the error catalog (`errors.codes.json`; its texts are lazily loaded chunks, not part of the first load). */
+const KNOWN_CODES: ReadonlySet<string> = new Set(errorCodes);
 
 /**
  * Statuses the hub answers before its signature gate, hence unsigned (`agent_hub.http.pipeline`: malformed request

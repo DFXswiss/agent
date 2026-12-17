@@ -65,7 +65,8 @@ permission: nothing of it is set up on a device anew or extended.
   - Examples (by kind): container image builds and publishing
   - Runs in: Linux CI VM, trust class T (§5)
   - Reason: Needs Docker/Buildx and short-lived registry credentials only.
-    As built (ADR-865, §18.8): the VM gets no credential and only writes an OCI archive; the CI controller checks it and pushes it with the registry token it keeps; the VM is of kind `ci` in the shared pool, no layer cache
+    As decided (ADR-865, ADR-538 section 4c, §18.8): the VM gets no credential and only writes an OCI archive; the central executor checks it and pushes it with the registry token, a central secret only it opens; the CI controller on a pool device builds nothing and keeps no registry token; the VM is of kind `ci` in the shared pool, no layer cache.
+    The hub's loop and the executor's steps are built and read the root-signed rules and the records; the archive channel's transport (D-538-6) is not built, so no image is built yet
 - Class: macOS
   - Examples (by kind): iOS/macOS app builds, iOS simulator, golden (pixel) tests, script tests that need real macOS tools
   - Runs in: macOS CI VM (§8), at most 2 per device
@@ -2267,6 +2268,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    runs the command as a job of the VM's job helper (`bash -lc` as root in `/workspace/<cwd>`) and follows it like a test run ([ADR-080](../adr/080-test-runs-as-operations.md)): time limit on the host clock (`timed_out`), credit of the organization (`cancelled`, `credit_exhausted`), cancellation by the controller (`superseded`, `closed`), a VM that stops answering (`error`, `vm_lost`).
    As for a test run (HOT-45), a poll without an answer does not end the check: the area asks again every poll, reports the silence to the work VMs (their alarm `workvm_unresponsive` after two minutes) and ends the check `vm_lost` only after 15 minutes without any answer (log line `runner.ci unresponsive`), at once when the VM no longer knows the job or its row is no longer `running`.
    Always: the counts of the summary line are read (`testrun.summarize`), the log reference is taken (`{bytes, kept: "nowhere"}`: the complete output goes with the VM, the hub stores no full log, ADR-080 addendum of 2026-12-12) and the VM is deleted (`ci_ended`).
+   A check that ended `failed`, `timed_out` or `error` keeps its failure tail before the VM goes: the last 8 KiB of the output, secrets masked (`agent_runner.ci.tail`), for its final `ci.check` event only (ADR-080, clarification of 2026-12-16).
    Since [ADR-817](../adr/817-ci-never-queues-for-hours.md) the controller names the head with every `check` (repository, pull request number, head SHA, base branch) and the runner gives the command these, checked, as `AGENT_CI_REPOSITORY`, `AGENT_CI_PULL_REQUEST`, `AGENT_CI_HEAD_SHA` and `AGENT_CI_BASE_REF` - names and numbers,
    no credential - so a command can fetch the history the archive leaves out; and when room is short the controller starts the checks of release pull requests first, then those of a repair of the target branch (title "Unblocks develop" or label `unblocks-develop`), then the rest, each rank in the order the controller accepted the heads (ADR-889;
    before, the order the Review 1 comments were found); once a check finds no room, no check of a later head starts in that tick (no smaller check overtakes a larger one).
@@ -2422,7 +2424,9 @@ test counts and the log reference).
 The web shows the runs on the task's tab **CI**; one run alone is `<task_url>?tab=ci&run=<run>` (`CiConfig.page`), the target of every status of the head's checks (`Controller.target`): the aggregate `agent/ci` and each `agent/<name>`, in every setting of `statuses`.
 The status of a definition that does not fit links to the task (the head has no checks), and so does every status once the runner answered `report` with `unknown_op` (an older runner, whose page would stay empty), until the controller restarts.
 The log of an ended check is only its reference `{bytes, kept: "nowhere"}` (step 5): the hub stores no full log (ADR-080, addendum of 2026-12-12), so the page shows the state, the counts and the size of the output and says that the full log is not kept by the hub; a log stored before (`{object_id, ...}`, under the job ID of the check's command) is still shown; there is no live log.
-The event carries names, states, closed reasons, times and counts - never the command, its environment or a line of output - and the hub takes it only from a device assigned to the workgroup, for a session that runs on it or registered its pull request's link (the binding of the log, §18.6), into a run that device wrote first; devices never pull it.
+The final event of a red check also carries `tail`, its masked failure tail of step 5 (ADR-080, clarification of 2026-12-16), which the page shows under the check.
+The event carries names, states, closed reasons, times and counts and, of the output, only that tail - never the command or its environment - and the hub takes it only from a device assigned to the workgroup, for a session that runs on it or registered its pull request's link (the binding of the log, §18.6), into a run that device wrote first; devices never pull it.
+A device of the task's workgroup reads the task's events for a session's `get_task` with `ci` (`GET /v1/device/tasks/{task}/ci`), and `agent-platform task ci` reads them as the page does.
 The readers are the task's readers.
 A report that fails changes no check and no status.
 A running check is reported once more when its VM is ready (its start); a final report waits while the area still ends the check (`not_ready`: its summary and log reference are not taken yet), and the last reports of a head that ended are asked again for up to 15 minutes.
@@ -2548,6 +2552,7 @@ Repository permissions: Pull requests: write (reading the open pull requests, th
 since 2026-12-06, opening the release pull requests of §18.2); Contents: read (head tarball, the commits and
 `REVIEW.md` the A38 guard's check reads, `.agent/ci.json`, the base's `.agent/migrations.json` and migration
 directories, the comparison of a release rule's branches); Commit statuses: write (`setup.PERMISSIONS`).
+Checks: write, also in `setup.PERMISSIONS`: the results as check runs (`github.check_run`, ADR-871 section 10).
 An app created
 before 2026-12-06 holds Pull requests: read: an owner of the organisation raises it to write in the app's settings and
 approves the changed permissions of each installation (runbook ci-controller.md); until then the controller checks as
@@ -2577,9 +2582,9 @@ statuses keep their contexts - `agent/ci` (the aggregate) and/or `agent/<name>` 
   - Content: One test repository: checks of agent pull requests of any pool device (§18.6), side by side with its existing workflows, the controller installed on one pool device (§18.7); then its merge gate on
   - Exit: configuration entry removed, gate off
 - Stage: R4
-  - Content: Release pull request opened by the controller through the app under the repository's fixed task, per release rule (§18.2, built 2026-12-06); the container images of DEV and STG built from every new head of a build rule's branch in a fresh CI VM and published under the commit SHA and the channel tag (§18.8, ADR-865, built 2026-12-09);
+  - Content: Release pull request opened by the controller through the app under the repository's fixed task, per release rule (§18.2, built 2026-12-06); the container images of DEV and STG of every new head of a build rule's branch are no part of the controller any more: the build rules are root-signed records at the hub and the builds are ADR-538 section 4c (§18.8);
     build and signing of the production release in a run VM (open, R5)
-  - Exit: release rule or build rule removed from the configuration (nothing is opened or built any more)
+  - Exit: release rule removed from the configuration (nothing is opened any more)
 - Stage: R5
   - Content: Signed pull deployment on the target servers (D-1 (c)); `main` as the only deploy source
   - Exit: old deploy path kept until R5 holds
@@ -2736,20 +2741,19 @@ for Review 1; without a rule it is still not checked.
   `agent-ci uninstall` first, then `agent-ci install`.
 - **Directories** below `--base` (default `/var/agent-ci`): the base and `log/` (controller, 0750), `spool/`
   (controller, 0750; the archives 0640, group-readable by the runner), `run/` (the socket directory: runner, group of
-  the controller, 0750; not `/var/run`, which macOS empties at boot), `images/` (the image archives of builds, §18.8:
-  runner, group of the controller, 0770), `registry/` (the registry tokens, §18.8: controller, 0700) and the textfile
+  the controller, 0750; not `/var/run`, which macOS empties at boot), `images/` (where an earlier version's builds
+  left image archives, which the controller sweeps, §18.8: runner, group of the controller, 0770) and the textfile
   directory (`--textfile-dir`, default `<base>/metrics`, 0755).
+  Install creates no `registry/` any more; `agent-ci uninstall --purge` still removes the registry tokens an earlier
+  version wrote there (§18.8).
 - **Configuration** (`--config`, controller, 0600): repositories (`--repository
-  repo=,org=,wg=,task=,session=[,statuses=checks|both|aggregate][,release=<head>><base>]...
-  [,build=<branch>><image>:<tag>]...[,build_cpus=<cores>]`, the fixed task of each, D-12; no size for the checks,
-  which name their own `cpus` in `.agent/ci.json` (the former `size=` is refused `vm_size_invalid`; a `size` of an
-  older configuration is ignored with a logged warning); `build_cpus=` the cores of a build's VM, a size of the
-  catalogue (§7.2), required with `build=`; `statuses=` the commit statuses of its heads,
-  §18.1 step 6; `release=` repeatable, the release rules of §18.2, e.g. `release=develop>main`, `repository_invalid` for
-  a branch name or pair that does not fit; `build=` repeatable, the build rules of §18.8, e.g.
-  `build=develop>example-org/example-api:beta`, `build_branch_production` for a rule on `main` or `master`),
-  `task_url`, `poll_seconds`, `socket`, `spool`, `images`, `app.key_file` (`<base>/app.pem`) and, once a repository has
-  build rules, the registry entry of Docker Hub (§18.8; an existing one stays).
+  repo=,org=,wg=,task=,session=[,statuses=checks|both|aggregate][,reports=<mode>][,release=<head>><base>]...`, the
+  fixed task of each, D-12; no size for the checks, which name their own `cpus` in `.agent/ci.json` (the former
+  `size=` is refused `vm_size_invalid`; a `size` of an older configuration is ignored with a logged warning);
+  `statuses=` the commit statuses of its heads, §18.1 step 6; `release=` repeatable, the release rules of §18.2, e.g.
+  `release=develop>main`, `repository_invalid` for a branch name or pair that does not fit; the former `build=` and
+  `build_cpus=` are refused `build_rule_central`, §18.8), `task_url`, `poll_seconds`, `socket`, `spool`, `images` and
+  `app.key_file` (`<base>/app.pem`).
   An existing `client_id`, `app_id`,
   `slug`, `key_file` and every repository's `installation_id` stay; `--repository` describes the whole entry of its
   repository, so a later install with `--repository` and without `release=` drops the rule, one without `statuses=`
@@ -2869,81 +2873,33 @@ interpreter and `pip`, commands as the controller's account, files as root); `te
 from GitHub with the guard's real check against `agent_doubles.ci.github`), the hub's route and rules in
 `tests/platform/hub/contexts/` and `tests/platform/hub/outbox/test_workvm_metrics.py`.
 
-### 18.8 Container images of branch heads (ADR-865, built 2026-12-09)
-[ADR-865](../adr/865-container-images-of-branch-heads.md) decides it; this section is the flow as built.
-GitHub Actions
-stays off (D-2 (e)); the DEV and STG hosts of a product repository follow a channel tag of its image by a pull agent of
-their own, outside this repository.
+### 18.8 Container images of branch heads (ADR-865, ADR-538 section 4c)
+[ADR-865](../adr/865-container-images-of-branch-heads.md) decided the image builds of branch heads; [ADR-538](../adr/538-a-runner-is-only-hardware.md) section 4c moves them to the central executor, because rule [E-78](../KONZEPT.md#e-78) allows no build rule and no registry token on a device.
+GitHub Actions stays off (D-2 (e)); the DEV and STG hosts of a product repository follow a channel tag of its image by a pull agent of their own, outside this repository.
 
-1. **Build rules** (`repos.py`, operator configuration only): `builds: [{"branch", "image", "tag"}]` of a repository
-   entry (`--repository ...,build=develop>example-org/example-api:beta,build_cpus=8`, repeatable), with `build_cpus`
-   (the cores of the build's VM, a size of the catalogue, §7.2; required with build rules, no default; a `build_size`
-   of an older configuration is read as the cores the catalogue gives its old name, with a logged warning), `build_max_bytes` (default 8 GiB) and
-   `build_timeout_seconds` (default 3600).
-   A rule on `main` or `master`,
-   or on a name that is not the plain branch name (first segment `refs`, `heads`, `tags` or `remotes`, or a symbolic
-   ref such as `HEAD`; any case), is refused (`build_branch_production`), and a head is taken only when GitHub's answer
-   names exactly the configured branch; each branch and each image tag once per repository; an image belongs to
-   one repository; a tag of 40 hexadecimal digits is refused (those are the commit tags).
-   Every rule's image is at
-   Docker Hub (`registry-1.docker.io`), whose entry in `registries` names the token file and the token service's host
-   (`auth.docker.io`).
-   No file of the repository decides any of this.
-2. **Trigger** (`controller.py` step 7): on every poll the head of each rule's branch (`GET
-   /repos/{repo}/branches/{branch}`, Contents: read); a missing branch is logged once (`ci.build_branch_missing
-   rule=<index>`).
-   A head not judged in this start of the controller is queued; one build per rule at a time; a newer
-   head replaces a waiting one that has not started (`superseded`), never a running one.
-   A head that ended in any way
-   is not built again in this start; the next head or a restart is.
-   A build is a deploy step, not a check of
-   `.agent/ci.json`: the CI start rule of [ADR-889](../adr/889-one-ci-start-rule.md) leaves its category "deploy"
-   unchanged, so a build has no kind (light or heavy), starts on a new branch head without a manual start, is never
-   held for Review 1, never paused for a draft or a label, never named by `/agent-ci run`, and has no entry in the
-   ledger `open-heads.json` (ADR-865 §2).
-3. **Restart without state**: before it builds, the controller asks the registry (`HEAD` of the manifests of
-   `<sha>` and `<tag>`): both name the same digest - nothing to do (`unchanged`); only the commit tag - the channel tag
-   is moved (`retagged`); else it builds.
-   A registry that does not answer leaves the head waiting until the next poll.
-4. **Build** (runner, op `build` of the CI area, `build.py`): a fresh CI VM of kind `ci` and the entry's `build_cpus` (it ranks
-   with the release pull requests' checks, first), the head's archive unpacked into `/workspace`, the platform's fixed
-   command - `docker-buildx` installed when missing, a `docker-container` builder of the BuildKit image pinned in
-   `images/versions.json` (`buildkit_image`), `docker buildx build --platform linux/arm64 --file Dockerfile
-   --build-arg GIT_COMMIT=<sha> --provenance=false --output type=oci,dest=/var/agent-image/image.tar .` -, no
-   credential.
-   The archive is copied out into `<base>/images/` (at most `build_max_bytes`, else `image_too_large`;
-   within 30 minutes, `area.IMAGE_COPY_TIMEOUT`, else `image_missing`), its name, size and SHA-256 reported; log, VM
-   deletion and end states as for a check.
-5. **Check and push** (`publish.py`, in the controller, in a thread): the archive read as a stream (only `oci-layout`,
-   `index.json`, `blobs/sha256/<hex>` and their two directories; one manifest, an index of one followed once;
-   `linux/arm64`; every blob with its digest and size; manifest, index and configuration at most 4 MiB; `archive_*`
-   otherwise, the build ends `failed`); then the OCI distribution v2 push: the `Bearer` challenge answered at the
-   realm only when it is on the configured token host, with the scope `repository:<image>:pull,push`; missing blobs
-   uploaded; the manifest under `<sha>`, confirmed by its digest, only then under `<tag>`.
-   A push that fails ends
-   `error` (`publish_<call>`) and leaves the channel tag where it was.
-   The archive is deleted whatever the outcome;
-   archives older than 6 h are swept with the spool.
-6. **Report**: the commit status `agent/image` (informational) - `pending` "building", `success` "published
-   <image>:<sha12> and :<tag>", `failure`, `error` - with the link of the fixed task; audit rows `ci.job` (`accepted`,
-   `ended`; event `push`, basis `repository_task`, an opaque target of repository, branch and head; the `ended` row
-   names the build command's `job_id` when the runner reported one, JOB-TIMELINE) and the VM's log
-   under the repository's fixed task.
-   Log lines and metrics name the rule's index and closed codes, never the image,
-   the tag or the token.
-   Metrics: `agent_ci_builds_total{outcome}`, `agent_ci_build_seconds_sum`,
-   `agent_ci_builds_waiting`, `agent_ci_publish_errors_total{call}`.
-7. **The registry token** (withdrawn by [E-78](../KONZEPT.md#e-78): none is set up any more; as built, the former exception of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6, "Registry token of the CI controller",
-   until P4): `agent-ci --config <file> registry set
-   --host registry-1.docker.io --username <name>` as root reads the token from standard input, checks it once at the
-   token service for every image of the build rules at that registry, and writes `<base>/registry/<host>.json`
-   (controller, 0600, directory 0700).
-   Only the controller reads it, only to answer a challenge; no VM, no runner, no
-   pull request and no hub row sees it.
-   The runbook [ci-controller.md](../runbooks/ci-controller.md) names how to
-   create the token at Docker Hub and the strip check of the file.
+1. **Records** (ADR-538 section 4c point 1): the registry token and a private key of the dedicated GitHub App of the image builds are central secrets of the kinds `registry_token` and `github_app` ([04-crypto.md](04-crypto.md) §4.15e), written with `agent-hub platform secret --kind registry|github-app` and sealed to every valid central executor.
+   That App has Contents read and Metadata read only and is installed only on the build rules' repositories; it is never the App "agent CI".
+   The build rules name no secret: the hub schedules the builds (rule E-88), so they are records in clear at the hub, each version signed by the platform root (04-crypto.md §4.15i), written with `agent-hub platform build-rule` and stored in `hub.build_rule`; the runbook [central-executor.md](../runbooks/central-executor.md) names the steps.
+   A build rule names `task` (the repository's fixed task, which the build VM belongs to and is billed to), `repo`, `branch`, `app` (the slug of a `github_app` record), `registry` (the host of a `registry_token` record), `image`, `tag`, `cpus`, `timeout_seconds` (default 3600) and `max_bytes` (default 8 GiB).
+   The operator's command refuses before it signs and the hub before it stores, with one check (`agent_hub.central.buildrule.rule_refusal`; the central executor's steps apply its copy before they build, `agent_runner.central.buildseams.refusal`):
+   - a rule on `main`, `master`, `HEAD` or a name that may resolve to another branch (first segment `refs`, `heads`, `tags` or `remotes`, or a symbolic ref; any case) with `build_branch_production`;
+   - a channel tag `latest` or of the form of a commit SHA with `build_tag_reserved`;
+   - cores that are no size of the package catalogue with `vm_size_invalid`.
+   The operator's command and the hub also refuse a rule whose image and tag, whose image from another repository, or whose branch of the same repository another rule in force names (`build_rule_conflict`).
+   The central executor holds the opened secrets in memory only (`agent_runner.relay.secrets.CentralSecrets`: `registry_token`, `github_app`).
+2. **The CI controller on the pool device builds nothing** (ADR-538 section 4c point 8): `agent-ci install` refuses `build=` and `build_cpus=` of `--repository`, and `agent-ci registry set` is refused, both with `build_rule_central`.
+   A configuration that still names build rules or registries (`builds`, `build_cpus`, `build_size`, `build_max_bytes`, `build_timeout_seconds` of an entry, `registries`) is read without them and starts with the warning `ci.build_rules_ignored`, so a device keeps running.
+   The controller sweeps the image archives an earlier version left in `<base>/images/`; `agent-ci uninstall --purge` removes a registry token an earlier version wrote below `<base>/registry/`.
+3. **The build command and the checks of an archive** stay the platform's.
+   The fixed command of `agent_runner.ci.build` is `docker buildx build --platform linux/arm64 --file Dockerfile --build-arg GIT_COMMIT=<sha> --provenance=false --output type=oci,dest=/var/agent-image/image.tar .` with the BuildKit image pinned in `images/versions.json`, and no credential.
+   The checks and the push are those of `agent_runner.ci.publish` (`check_archive`, `Publisher.state`, `Publisher.retag`, `Publisher.publish`).
+   The loop of the build rules at the hub, the credential steps of the central executor on the hub's orders, the build VM and the archives over the archive channel are ADR-538 section 4c points 2 to 5: the loop, the executor's steps and the device's build job are built (#1419, [central-executor.md section 10](../runbooks/central-executor.md#10-image-builds-the-loop-at-the-hub-p4-q3-part-b)).
+   Their seams read the records of point 1 (`agent_hub.centralbuilds.seams`, `agent_runner.central.buildseams`): the hub reads the branch heads only of the rules the root signed, and orders a step only of an executor that announces `central.builds` and reported its channel.
+   The CI area's build without a repository is built (#1461); only the archive channel's transport (the executor's TLS front of D-538-6, task #1589 on agent.dfx.swiss) is not built, so no executor announces `central.builds` and no image is built yet.
 
-Tests: `tests/platform/runner/ci/test_builds.py` (the controller's flow), `test_publish.py` (archive checks and the push
-against `agent_doubles.ci.registry`, with every answer of a registry and a token service), `test_build.py` (the
-command and the rules), the build op in `test_area.py`, `test_install_builds.py` (`build=`, the directories,
-`registry set`) and the branch head in `test_github.py`.
+Tests:
+- `tests/platform/hub/central/test_build_secrets.py`: the two secrets, the operator's command and the executor's refusals;
+- `tests/platform/hub/central/test_build_rules.py`: the build rules, the hub's store and refusals, and the operator's command;
+- `tests/platform/runner/ci/test_build.py`: the command and an older configuration;
+- `test_install_builds.py`: the refusals, the warning and the strip check;
+- `test_publish.py`: archive checks and the push against `agent_doubles.ci.registry`, and the build op in `test_area.py`.

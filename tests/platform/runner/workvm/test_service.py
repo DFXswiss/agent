@@ -197,6 +197,22 @@ def test_boundary_status_names_the_watcher_before_the_filter() -> None:
     )
 
 
+def test_boundary_status_fails_closed_on_an_anchor_without_the_guard() -> None:
+    """Upgrade (spec 13 section 6.6): the new runner starts before the release's `workvm install` loads the anchor with
+    the unattributed guard; the anchor of the older installation is `anchor_mismatch`, so no work VM starts and none
+    stays until the install loaded the guard."""
+    key = (*SUDO, "/sbin/pfctl", "-a", "com.apple/000.agent.workvm", "-sr")
+    current = healthy()[key][1]
+    assert current is not None
+    older = "\n".join(line for line in current.splitlines() if "user unknown" not in line) + "\n"
+    assert current.count("user unknown") == 4
+    status = service.boundary_status(SLOTS, FakeRun({**healthy(), key: (0, older)}), watching())
+    assert status is not None
+    assert status.problems == ("anchor_mismatch",)
+    ok, _, _ = check({**healthy(), key: (0, older)})
+    assert ok is False
+
+
 def test_boundary_status_refuses_a_slot_the_anchor_refuses() -> None:
     answers = {**healthy(), ("/usr/bin/id", "-u", "agentwvm01"): (0, "601\n")}  # the same UID twice
     assert service.boundary_status(SLOTS, FakeRun(answers), watching()) is None

@@ -58,6 +58,7 @@ ITEM_KINDS = (
     "job_memory",
     "orchestrator_claim",
     "relay_key",
+    "central_channel",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
 OUTBOX_AUDIT_ACTIONS = (
@@ -148,6 +149,7 @@ OPERATION_ERROR_CODES = (
     "vm_size_invalid",
     "merge_release_base",
     "runner_outdated",
+    "params_lost",
 )
 """A copy of `contracts/enums/operation-error-codes.json` (a test compares them)."""
 
@@ -174,6 +176,7 @@ ItemKind = Literal[
     "job_memory",
     "orchestrator_claim",
     "relay_key",
+    "central_channel",
 ]
 Time = Annotated[
     str,
@@ -238,6 +241,7 @@ OperationErrorCode = Literal[
     "vm_size_invalid",
     "merge_release_base",
     "runner_outdated",
+    "params_lost",
 ]
 
 
@@ -573,12 +577,19 @@ class QuotaBody(Strict):
     """The account behind the measured token (HOT-39, ADR-081 section 8); only with windows."""
     need: QuotaNeed | None = None
     """What the subscription needs (2026-12-01); absent: nothing, or an older runner."""
+    family: Literal["openai"] | None = None
+    """The owner's own subscription login of the second agent program (owner decision of 2026-12-14, only towards
+    `subscriptions.api >= 8`); absent: the first program's records."""
 
     @model_validator(mode="after")
     def _windows_once(self) -> QuotaBody:
-        _absent_not_null(self, ("subscription_id", "unavailable", "limited", "account_ref", "need"))
+        _absent_not_null(self, ("subscription_id", "unavailable", "limited", "account_ref", "need", "family"))
         if self.account_ref is not None and self.unavailable is not None:
             raise ValueError("an unavailable quota names no account")
+        if self.family is not None and any(
+            value is not None for value in (self.subscription_id, self.account_ref, self.limited, self.need)
+        ):
+            raise ValueError("a reading of a family's own login names no further subscription, account, limit or need")
         # exactly one of the two forms of the contract: windows (at least one), or the marker without `windows`
         if ("unavailable" in self.model_fields_set) == ("windows" in self.model_fields_set) or (
             self.unavailable is None and not self.windows
@@ -739,6 +750,14 @@ class RelayKeyBody(Strict):
 
     session_id: Uuid7
     boot_key: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{43}$")]
+    at: Time
+
+
+class CentralChannelBody(Strict):
+    """`central_channel` (ADR-538 section 4b point 3): the URL of a central executor's archive channel, its setting
+    `ARCHIVE_URL`; the hub keeps it as routing metadata of that executor (`agent_hub.central.channel`)."""
+
+    url: Annotated[str, StringConstraints(pattern=r"^https://[!-~]+$", max_length=2048)]
     at: Time
 
 
@@ -1193,10 +1212,14 @@ class CiJob(Strict):
     """The cores of the check's VM, a size of its device's class (16 on M5; 13-work-vm.md section 2); absent from older
     runners and where `size` is null for
     another reason (no VM yet), never null."""
+    check_id: Annotated[str, StringConstraints(pattern=r"^ck-[0-9a-f]{12}$")] | None = None
+    """The row's log reference (stage `ended`): the check whose `ci.check` event of the task holds its state and, for a
+    red check, the masked failure tail (ADR-080 clarification of 2026-12-16); absent from older controllers and from a
+    check that never started, never null."""
 
     @model_validator(mode="after")
     def _optional(self) -> CiJob:
-        _absent_not_null(self, ("cpus",))
+        _absent_not_null(self, ("cpus", "check_id"))
         if self.cpus is not None and self.cpus not in vm_size.ALL_SIZES:
             raise ValueError("cpus is no size of a class")  # `common.json#/$defs/vm_cpus` (ADR-1085 D1, D15)
         return self
@@ -1381,6 +1404,7 @@ BODIES: dict[str, type[Strict]] = {
     "job_memory": JobMemoryBody,
     "orchestrator_claim": OrchestratorClaimBody,
     "relay_key": RelayKeyBody,
+    "central_channel": CentralChannelBody,
 }
 
 

@@ -16,6 +16,7 @@ import BrowserTab, { RECORD_ROWS } from '../../src/ui/browser/BrowserTab';
 import { chatItem } from '../../src/ui/chat-items/browser.state';
 import { KNOWN_TYPES } from '../../src/ui/chat-items/operation/Card';
 import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
+import { TaskOrg } from '../../src/ui/task-org';
 import {
   action,
   BROWSER,
@@ -110,6 +111,34 @@ describe('chat item browser.state', () => {
     expect(screen.queryByTestId('browser.watch') !== null).toBe(watch);
     // a closed browser session keeps the way to its record (idea 44: the record stays after the teardown)
     expect(screen.queryByTestId('browser.record.open') !== null).toBe(!watch);
+  });
+
+  it("leads into the task's org on a page whose address names none (the hosted orchestrator, ADR-763 §3a)", async () => {
+    const t = await taskWorld();
+    const { Component } = chatItem;
+    const item = { key: 'k', kind: 'browser.state', at: START, seq: 1, sessionId: MAIN, author: null, body: state() };
+    // the task page provides its task's org; the address `/orchestrator` has none
+    const { router } = mount(
+      t,
+      [
+        {
+          path: '/orchestrator',
+          element: (
+            <TaskOrg.Provider value={t.org}>
+              <Component item={item} />
+            </TaskOrg.Provider>
+          ),
+        },
+      ],
+      '/orchestrator',
+    );
+    fireEvent.click(await screen.findByTestId('browser.watch'));
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/s/${MAIN}`);
+    // without a task page and without an org in the address there is no way into a session
+    cleanup();
+    mount(t, [{ path: '/orchestrator', element: <Component item={item} /> }], '/orchestrator');
+    await screen.findByTestId('chat.browser.state');
+    expect(screen.queryByTestId('browser.watch')).toBeNull();
   });
 
   it('has no "Watch live" without a session and a neutral row for a body that does not follow the contract', async () => {

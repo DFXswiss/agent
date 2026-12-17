@@ -49,6 +49,7 @@ Its prompt contains this reminder: `Read CONTRIBUTING.md and REVIEW.md at the ba
 
 Quality judges the diff against these files, read at the base revision.
 Logic judges whether the diff is sound and complete, and whether it adds a second mechanism for a job these files say to reuse.
+In the working mode `coordinator`, Review 1 of a later round judges the interdiff and the touched files the hub names in its prompt, with the context they need; Review 2 judges the whole diff (owner decision of 2026-12-17, "macht das alles sinn? falls ja dann go", [ADR-1476](docs/platform/adr/1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)).
 A missing issue is not a defect.
 
 A missed reuse is a defect unless the pull request names the element and the different job, as the deviation section says.
@@ -62,6 +63,16 @@ A title or text that breaks the rule in `CONTRIBUTING.md` ("Pull request text", 
 That includes a title without the session prefix, a summary over its bound or without its `EN:` label, a missing, empty or repeated `Production impact` or `Depends on` in a pull request that is not Markdown-only, a Markdown-only pull request without `Production impact: none — docs only`, and visible text after the sections outside `<details>`.
 It also includes a line of the pull request template that a section does not show once as `- <name>: <answer>`, a line without an answer or with the template's placeholder, and a `none` without a reason of at least three words.
 The finding names the part and the fix; the release pull requests of the release automation are exempt, as `CONTRIBUTING.md` says.
+
+## The declared class of auto-merge (ADR-1276)
+
+A pull request may declare the auto-merge class `bugfix`, `feature_off` or `tests` in its text (`CONTRIBUTING.md`, "Auto-merge only for changes that alter nothing in production").
+The hub judges no kind of change: it merges a declared class only when both review runs of the head confirm it.
+Both review runs check the declaration against the diff.
+A review run without a defect that agrees with the declared class writes one line `Auto-merge class confirmed: <class>` into its comment, outside the machine block; a run that does not agree writes no such line and reports the wrong class as a defect.
+A declared `bugfix` that adds a new function, or whose test would pass without the fix, is a defect.
+A declared `feature_off` whose new behaviour is not completely behind its named switch, or that changes anything that runs while the switch is off (an unswitched job, a query rework, a data backfill), is a defect.
+A change that clearly is a bug fix or a switched feature but declares no class is no defect; a person then merges it.
 
 ## Every view in one place (web client)
 
@@ -311,6 +322,9 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   changes these rules.
   The default of 1 core of E-84 point 2 (2026-12-15) above is the owner's own change, recorded in KONZEPT E-84 and
   CONTRIBUTING.md.
+  The exception of 2026-12-16 for new runner devices before P6 is the owner's own change as well ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78), [ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md) §6, CONTRIBUTING.md), in the owner's words "do it! jetzt umsetzen!".
+  It allows new runner devices of the platform before P6, with no operator secret file or setting and with `LOGIN_AUTOMATION=off`, everything else as for a runner device, stripped by P6.
+  Recording or applying exactly this exception is no defect; anything wider is.
   Not a defect: a row in part D and its `DEVIATIONS` entry for a contradiction that already exists
   on the base branch, when the pull request names the base commit and the place.
   A row about a runner device that does

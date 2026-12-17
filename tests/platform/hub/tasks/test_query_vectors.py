@@ -17,7 +17,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Iterator
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from random import Random
 from typing import Any, cast
 from uuid import UUID
@@ -137,6 +137,29 @@ def test_the_rule_of_days_follows_the_shared_vectors() -> None:
     assert {case["rule"] for case in DAYS["cases"]} == {"day_start", "shifted", "start_of", "end_of"}
     for case in DAYS["cases"]:
         assert format_time(_instant(case)) == case["instant"], case
+
+
+def test_an_end_names_the_last_day_of_its_day_or_week_as_in_the_tool() -> None:
+    """A field of days against a function of the reader's day: an end (`QueryFunction.ends`, the tool's `ENDS`) names
+    the last day of the day or week it ends, a start and now the day they fall on - the same day the agent tool's
+    evaluator takes, in every zone."""
+    registered = query.functions()
+    assert {name for name, entry in registered.items() if entry.ends} == set(queryplan.ENDS)
+    now = datetime(2026, 11, 21, 23, 30, 0, tzinfo=ZoneInfo("UTC"))
+    for zone_name in ("UTC", "Europe/Zurich", "Pacific/Kiritimati", "America/Los_Angeles"):
+        zone = ZoneInfo(zone_name)
+        reader = query.Reader(UUID(int=1), now, zone)
+        client = queryplan.Reader("u", now, zone)
+        for name in queryplan.MOMENTS:
+            for args, given in (((), []), (((1, "d"),), [{"duration": "1d"}])):
+                if name == "now" and args:
+                    continue
+                day = query.day_of(query.Call(name, registered[name], args), reader)
+                assert day.isoformat() == queryplan._day_of({"fn": name, "args": given}, client), (zone_name, name)
+                if name in queryplan.ENDS:
+                    # the end is the first instant of the following day: its day is the one after the day named
+                    after = cast(datetime, query._plain(query.Call(name, registered[name], args), reader))
+                    assert day == after.astimezone(zone).date() - timedelta(days=1), (zone_name, name)
 
 
 # --- the values at their edges: what is accepted where it enters can be computed everywhere after ---
@@ -474,6 +497,7 @@ PROBE_SQL = {
     "status": "t.status",
     "number": "t.number",
     "created_at": "t.created_at",
+    "due_date": "t.due_date",  # the probe of the kind `day` (WM-09)
 }
 """The expression over `hub.task t` of each row path a probe field of `extension.json` names."""
 

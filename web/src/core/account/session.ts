@@ -35,7 +35,7 @@ import { EventReader } from '../store/reader';
 import { noteSession, sessionRenewed } from '../store/slices/connection';
 import { setIdentity, setProfile, setSession } from '../store/slices/me';
 import { addKeys, ensureOrg, setLog } from '../store/slices/orgs';
-import { setActiveOrg, setLocale, setPhase, setPrfMissing, setTheme } from '../store/slices/session';
+import { setActiveOrg, setLiveOrg, setLocale, setPhase, setPrfMissing, setTheme } from '../store/slices/session';
 import { settingsTheme, type ThemeChoice } from '../theme/theme';
 import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
@@ -141,6 +141,8 @@ export class AppSession {
   #runner: JobRunner | null = null;
   #reader: EventReader | null = null;
   #live: { readonly org: string; readonly connection: Promise<LiveConnection | null> } | null = null;
+  /** The showings of orgs a page shows without making them active (`show`), oldest first; each is its own object. */
+  #showings: readonly { readonly org: string }[] = [];
   /** The handle of the `interval` timer while unlocked. */
   #interval: unknown = null;
   /** This browser keeps the signed-in user's identity with its device key (rule E-40). */
@@ -239,7 +241,7 @@ export class AppSession {
     }
     if (identity === null) return;
     try {
-      await this.#unlock(identity);
+      if (!(await this.#unlock(identity))) return;
     } catch (caught) {
       // another identity than the registered one can never unlock either
       if (caught instanceof CryptoError && caught.code === 'decrypt_failed') await forget();
@@ -292,8 +294,11 @@ export class AppSession {
 
   /** `GET /v1/me` into the store (profile, locale, orgs); returns the body. */
   async loadMe(): Promise<Readonly<Record<string, unknown>>> {
+    const generation = this.store.generation;
     const me = await this.client.request('GET', '/v1/me');
     if (!isRecord(me) || me.user_id !== this.userId) fail('header_invalid');
+    // an answer after a sign-out writes nothing into the next person's store
+    if (this.store.generation !== generation) return me;
     setProfile(this.store, me);
     setLocale(this.store, settingsLocale(me));
     setTheme(this.store, settingsTheme(me));
@@ -306,8 +311,7 @@ export class AppSession {
    * `unlocked`.
    */
   async unlock(identity: Identity): Promise<void> {
-    await this.#unlock(identity);
-    await this.#stayOnBrowser(identity);
+    if (await this.#unlock(identity)) await this.#stayOnBrowser(identity);
   }
 
   /**
@@ -388,20 +392,33 @@ export class AppSession {
     // signed out (or in again) while the hub answered: nothing of the old session is stored again
     if (this.#session?.keyId !== stored.keyId) return;
     await persist.saveSession(renewed);
+    // signed out (or in again) while the entry was written: the old session neither comes back into memory nor stays
+    // stored (a new sign-in's entry is left as it is)
+    if (this.#session?.keyId !== stored.keyId) {
+      const left = await persist.loadSession().catch(() => null);
+      if (left?.keyId === stored.keyId) await persist.clearSession().catch(() => undefined);
+      return;
+    }
     this.#take(renewed);
     sessionRenewed(this.store);
   }
 
-  async #unlock(identity: Identity): Promise<void> {
+  /** The unlock itself; false when a sign-out came in between (then nothing of it is in the store). */
+  async #unlock(identity: Identity): Promise<boolean> {
+    const generation = this.store.generation;
     const me = await this.loadMe();
     if (!sameIdentity(identity, me.identity)) fail('decrypt_failed');
+    // an answer after a sign-out writes nothing into the next person's store: no identity, no phase `unlocked`
+    if (this.store.generation !== generation) return false;
     setIdentity(this.store, identity);
     const runner = this.#jobs();
     const orgs = meOrgs(me);
     for (const org of orgs) ensureOrg(this.store, org.org_id);
     await Promise.all(orgs.map((org) => runner.trigger('login', org.org_id)));
+    if (this.store.generation !== generation) return false;
     setPhase(this.store, 'unlocked');
     this.#startInterval();
+    return true;
   }
 
   /**
@@ -483,11 +500,53 @@ export class AppSession {
   }
 
   /**
-   * Makes `org` the active org: its live channel runs (one org at a time, 03-api.md section 5). The channel of the
-   * org before is stopped first; only then does the new one start, so a switch never holds two streams.
+   * Makes `org` the active org: its live channel runs (one org at a time, 03-api.md section 5), unless a page still
+   * shows another org (`show`), whose channel then runs until its last showing ends. The channel of the org before is
+   * stopped first; only then does the new one start, so a switch never holds two streams.
    */
   activate(org: string): void {
     setActiveOrg(this.store, org);
+    if (this.store.getState().session.phase === 'unlocked') this.rememberOrg(org);
+    // a showing still running keeps its channel (the shell activates the landing org on the way to the orchestrator
+    // page); the active org's channel runs once the last showing ended (`show`)
+    this.#connect(this.shownOrg ?? org);
+  }
+
+  /**
+   * Shows `org` on a page that belongs to no organization (the hosted orchestrator, ADR-320, ADR-763): its live channel
+   * runs, but the active org - the org switcher, the remembered org and every section of the active org - stays as
+   * the user chose it. Every call is a showing of its own (the shell and the page may show the same org at once); the
+   * returned function ends only this one. While another showing is left, its org's channel runs; after the last one
+   * the channel of the active org runs again, unless the page that follows made an org active or showed one
+   * meanwhile, so leaving to that org never starts a second stream in between.
+   */
+  show(org: string): () => void {
+    const showing = { org };
+    this.#showings = [...this.#showings, showing];
+    this.#connect(org);
+    return () => {
+      if (!this.#showings.includes(showing)) return;
+      this.#showings = this.#showings.filter((item) => item !== showing);
+      const left = this.#showings.at(-1);
+      if (left !== undefined) {
+        this.#connect(left.org);
+        return;
+      }
+      // after the navigation's effects: a page of the org path that follows has activated its org by then
+      queueMicrotask(() => {
+        const active = this.store.getState().session.activeOrg;
+        if (this.#showings.length === 0 && active !== null) this.#connect(active);
+      });
+    };
+  }
+
+  /** The org a page shows without making it the active one (`show`; the newest showing), else null. */
+  get shownOrg(): string | null {
+    return this.#showings.at(-1)?.org ?? null;
+  }
+
+  /** Runs the live channel of `org` (one org at a time); nothing while it already runs or the identity is locked. */
+  #connect(org: string): void {
     if (this.#live?.org === org || this.store.getState().session.phase !== 'unlocked') return;
     const stopped = this.#stopLive();
     const start = this.#deps.live ?? connectLive;
@@ -514,7 +573,7 @@ export class AppSession {
     };
     const connection = stopped.then(() => start(wiring)).catch(() => null);
     this.#live = { org, connection };
-    this.rememberOrg(org);
+    setLiveOrg(this.store, org);
   }
 
   /**
@@ -594,6 +653,7 @@ export class AppSession {
   #stopLive(): Promise<void> {
     const live = this.#live;
     this.#live = null;
+    setLiveOrg(this.store, null);
     return live === null ? Promise.resolve() : live.connection.then((connection) => connection?.stop());
   }
 
@@ -621,7 +681,10 @@ export class AppSession {
       model_id: typeof settings.model_id === 'string' ? settings.model_id : null,
       locale,
     };
+    const generation = this.store.generation;
     const saved = await this.client.request('PUT', '/v1/me/settings', { body });
+    // an answer after a sign-out writes nothing into the next person's store
+    if (this.store.generation !== generation) return;
     setProfile(this.store, { ...profile, settings: isRecord(saved) ? saved : body });
     setLocale(this.store, locale);
   }
@@ -638,8 +701,11 @@ export class AppSession {
       locale,
       theme,
     };
+    const generation = this.store.generation;
     const saved = await this.client.request('PUT', '/v1/me/settings', { body });
     if (!isRecord(saved) || saved.theme !== theme) throw new HubError('unavailable', 200);
+    // an answer after a sign-out writes nothing into the next person's store
+    if (this.store.generation !== generation) return;
     setProfile(this.store, { ...profile, settings: saved });
     setLocale(this.store, locale);
     setTheme(this.store, theme);

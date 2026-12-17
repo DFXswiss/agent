@@ -73,10 +73,11 @@ WS_TARGET = "/v1/device/ws"
 FEATURES_HEADER = "Agent-Features"
 NAME_HEADER = "Agent-Device-Name"
 VERSION_HEADER = "Agent-Runner-Version"
-RUNNER_VERSION = 2
+RUNNER_VERSION = 3
 """The runner version of this release (KONZEPT E-89, ADR-1299), named in `VERSION_HEADER` on every connection: a
 release raises it when its hub needs the runner of that release (2 since ADR-1316 P5: the hub orders attempts with its
-own head key and the head in the clear, which a runner of version 1 never carries out). The hub gives a device whose
+own head key and the head in the clear, which a runner of version 1 never carries out; 3 since ADR-1417: the hub lists
+notices of the kind `coordinator`, which a runner of version 2 drops). The hub gives a device whose
 running runner is below the version it expects (`agent_hub.device.runner_version.MINIMUM`, kept equal to this by a
 test) no work. A fact of the release that the runner only reports; it decides nothing with it (rule E-76)."""
 FEATURES = (
@@ -290,6 +291,10 @@ def features(context: Any) -> tuple[str, ...]:
 
     if configured(context):
         found.extend(RELAY_FEATURES)
+    from agent_runner.central import buildrun, builds  # noqa: PLC0415 - the central area imports the sync area
+
+    if buildrun.configured(context):
+        found.append(builds.FEATURE)  # ADR-538 section 4c point 9: the setting and the archive channel
     found.extend(CENTRAL_FEATURES)
     return tuple(found)
 
@@ -586,24 +591,37 @@ class WsClient:
         await self._hooks("pull")
 
     async def _receive(self, socket: Socket) -> None:
-        await self.on_connect()
+        """Read the socket from the start, also while the connect hooks run (`on_connect`): a pull of many minutes
+        never leaves the keepalive's pong unread (ADR-538 section 6a). The hints are dispatched in arrival order once
+        the hooks are done; a failure of the hooks or of the dispatch ends the connection as before."""
         pending: asyncio.Queue[str | bytes] = asyncio.Queue()
         worker = asyncio.ensure_future(self._dispatch_all(pending))
+        reader = asyncio.ensure_future(self._read(socket, pending))
         try:
-            async for message in socket:
-                # the socket is read on while a handler waits; what waits beyond `HINT_BUFFER` becomes one `reconcile`
-                if pending.qsize() >= HINT_BUFFER:
-                    while not pending.empty():
-                        pending.get_nowait()
-                    pending.put_nowait(OVERFLOW_HINT)
-                    self.line(f"hints_overflow buffer={HINT_BUFFER}")
-                pending.put_nowait(message)
+            done, _ = await asyncio.wait((worker, reader), return_when=asyncio.FIRST_COMPLETED)
         finally:
-            worker.cancel()
-            await asyncio.gather(worker, return_exceptions=True)
+            for task in (worker, reader):
+                task.cancel()
+            await asyncio.gather(worker, reader, return_exceptions=True)
+        for task in done:
+            task.result()
+
+    async def _read(self, socket: Socket, pending: asyncio.Queue[str | bytes]) -> None:
+        """The frames of the socket into `pending` until it ends (`_receive`)."""
+        async for message in socket:
+            # the socket is read on while a hook or a handler waits; what waits beyond `HINT_BUFFER` becomes one
+            # `reconcile`
+            if pending.qsize() >= HINT_BUFFER:
+                while not pending.empty():
+                    pending.get_nowait()
+                pending.put_nowait(OVERFLOW_HINT)
+                self.line(f"hints_overflow buffer={HINT_BUFFER}")
+            pending.put_nowait(message)
 
     async def _dispatch_all(self, pending: asyncio.Queue[str | bytes]) -> None:
-        """The hints of the socket one after the other, in arrival order (`_receive`)."""
+        """The connect hooks (`on_connect`), then the hints of the socket one after the other, in arrival order
+        (`_receive`)."""
+        await self.on_connect()
         while True:
             await dispatch(self.handlers, self.context, await pending.get(), self.log)
 

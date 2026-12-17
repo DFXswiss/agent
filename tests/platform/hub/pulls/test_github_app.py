@@ -25,6 +25,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 
 from agent_hub.config import ConfigError, load_config
+from agent_hub.http import timing
 from agent_hub.pulls import github_app
 from agent_hub.pulls.github_app import (
     AppCredentials,
@@ -338,6 +339,17 @@ def test_the_app_jwt_is_rs256_for_nine_minutes(app_credentials: AppCredentials, 
     )
 
 
+def test_each_call_to_github_is_an_outbound_call_of_its_owner(app: GitHubApp, github: GitHub) -> None:
+    """The token exchange and the query count as two outbound calls of the request or job that made them
+    (`outbound_ms` of a slow request's line), also a call that fails."""
+    github.token()
+    github.queue("/graphql", ok(rate()), httpx.ConnectError("down"))
+    with timing.attributed("test.outbound") as owner:
+        query(app)
+        assert failure(app).code == "unreachable"
+    assert owner.outbound_calls == 3
+
+
 def test_the_token_is_taken_once_and_kept_in_memory(
     app: GitHubApp, github: GitHub, clock: Clock, key: rsa.RSAPrivateKey, key_b64: str
 ) -> None:
@@ -553,12 +565,16 @@ def test_the_rate_limit_is_read_from_the_answer(app: GitHubApp, github: GitHub) 
         "/graphql",
         httpx.Response(
             200,
-            headers={"x-ratelimit-remaining": "4000", "x-ratelimit-reset": str(int(NOW) + 100)},
+            headers={
+                "x-ratelimit-remaining": "4000",
+                "x-ratelimit-reset": str(int(NOW) + 100),
+                "x-ratelimit-limit": "5000",
+            },
             json={"data": rate(950, iso(NOW + 1200))},
         ),
     )
     query(app)
-    assert (app.guard.remaining, app.guard.reset_at) == (950, NOW + 1200)
+    assert (app.guard.remaining, app.guard.reset_at, app.guard.limit) == (950, NOW + 1200, 5000)
     assert app.status() == {"reader": "ok", "reconcile_seconds": 300}
 
 

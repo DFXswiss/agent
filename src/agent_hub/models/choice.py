@@ -23,7 +23,10 @@
     `not_offered` when the catalog does not allow the model for `subscription`,
     `no_access` without the access, `quota_used_up` with `until` when every subscription of it has used up a window
     that counts for the model (`quotas.subscription_state` with the model's family: the 5 hours, the week and the week
-    of that family; for Fable the week of Fable) - the earliest release among them, null when none is known; an
+    of that family; for Fable the week of Fable) - the earliest release among them, null when none is known; the own
+    subscription whose current version its provider refused or that needs a login is `no_access`, and a further
+    subscription that needs a login offers nothing, as the hub's decision excludes them (`access.own_refusal`,
+    `access.NEEDS_LOGIN`); an
     operator file the device reports `blocked` or `ignored` offers nothing, and a `deferred` one counts as used up
     until its deferral ends - or until the release of a window it has used up -: a task on the model waits for that
     time, as the hub's decision orders it (`agent_hub.models.access.pool`, ADR-818 section 3);
@@ -270,13 +273,20 @@ def _release(found: datetime | None, now: datetime) -> datetime | None:
     return None if found is None or found <= now else found
 
 
+def _own_refused(connection: Connection, user: UUID, now: datetime) -> bool:
+    """The own subscription's current version is refused by its provider or needs a login (`access.own_refusal`)."""
+    key = limits.own_key(user)
+    return access.own_refusal(connection, user, limits.active(connection, [key], now).get(key, [])) is not None
+
+
 def _own(connection: Connection, user: UUID, model: str, now: datetime, held: bool) -> dict[str, Any]:
+    # `held` is False as well for a record whose current version its provider refused or that needs a login
+    # (`org_models`, `_own_refused`, as a new start sees it: `access.own_step`): it offers nothing
     if not held:
         return _entry("subscription", available=False, reason=NO_ACCESS)
     # the windows "My subscriptions" shows: the newest measuring device's, never a stale row of another device
     reading = reading_of(connection, user, user, primary=True)
     windows = [] if reading is None else reading["windows"]
-    # as a new start sees it (`access.own_step`): a record its provider refused is tried, so its block is no reason
     family = quotas.model_family(model)
     release = quotas.own_release(connection, user, windows, now, family=family, blocked=False)
     return _quota_entry("subscription", [] if release is None else [_release(release, now)], release is None)
@@ -323,12 +333,15 @@ def shared_with(
     ids = [release.id for release in released_in(connection, [str(org)], platform)]
     rows = connection.execute(SHARED_WITH, {"ids": ids}).fetchall()
     held = limits.states(connection, [record for record, _windows, _unreadable in rows], now)
+    # a record whose current version needs a login offers nothing, as the decision excludes it (`access.TOKEN`)
+    stale = {row[0] for row in connection.execute(access.NEEDS_LOGIN, (ids,)).fetchall()} if ids else set()
     found = []
     for record, windows, unreadable in rows:
         limit = held.get(record)
+        state = USABLE if limit is None else limit.kind
         found.append(
             {
-                "state": USABLE if limit is None else limit.kind,
+                "state": limits.BLOCKED if record in stale else state,
                 "windows": [] if windows is None or unreadable else list(windows),
                 "until": None if limit is None or limit.until is None else format_time(limit.until),
             }
@@ -355,7 +368,9 @@ def _crossing(found: list[dict[str, Any]], walked: frozenset[str], accesses: dic
     pool = next(entry for entry in found if entry["kind"] == "operator")
     pool_used_up = "operator" in walked and pool["reason"] == QUOTA
     settings = access.Settings(accesses["own_to_dfx"], accesses["operator_to_platform"])
-    barred = access.barred(settings, own=own, pool_used_up=pool_used_up)
+    # a refused own subscription bars the paid DFX access as the decision does (`access.walk`, `barred`)
+    refused = "subscription" in walked and bool(accesses.get("refused"))
+    barred = access.barred(settings, own=own, pool_used_up=pool_used_up, refused=refused)
     return [
         _entry(entry["kind"], available=False, reason=DFX_SETTING)
         if entry["kind"] in barred and (entry["available"] or entry["reason"] == QUOTA)
@@ -500,13 +515,19 @@ def org_models(
     granted = platform is not None and platform.operator_subscribed(str(org))
     shared = shared_with(connection, org, platform, now)
     pool = (quotas.operator_files(connection, org, now) if granted else []) + shared
+    held = access.has_record(connection, user, "claude_subscription") and user not in duplicate_owners(
+        connection, [user]
+    )
+    refused = held and _own_refused(connection, user, now)
     accesses = {
+        "refused": refused,
         "preference": "auto" if settings is None else settings[0],
         "own_to_dfx": False if settings is None else settings[2],
         "operator_to_platform": True if settings is None else settings[3],
         "user": user,
-        "subscription": access.has_record(connection, user, "claude_subscription")
-        and user not in duplicate_owners(connection, [user]),
+        # a refused or login-required own subscription is no own access, as for the decision (`access.walk`): it bars
+        # no DFX access by the crossing rules and offers nothing
+        "subscription": held and not refused,
         "operator": pool if granted or shared else None,
         "api_key": access.has_record(connection, user, "anthropic_api_key"),
         "platform": quotas.platform_available(connection, org, now, window),

@@ -15,8 +15,9 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   (`record_version`, the amendment of 2026-12-14 of ADR-818 section 6). The hub
   keeps the observation and the limit it makes (`agent_hub.models.limits.observe`:
   `hub.access_observation`, `hub.access_limit`) and decides again for the sessions on an access that is limited now
-  (not for a deferral, which holds for new placements only). Only the item's own content refuses it: an error of
-  the hub or its database fails the push.
+  (not for a deferral, which holds for new placements only). A refusal of a session that ran on no other access
+  before counts also within the grace after its order (`limits.Observed.before`). Only the item's own content
+  refuses it: an error of the hub or its database fails the push.
 - `access_refused` (ADR-818 section 5; `device:session` and an unknown `seq` as `access_observation`): the runner's
   own check refused the access order `seq` of a session and provisioned nothing. The hub keeps the refusal with the
   runner's reason (`agent_hub.models.limits.refuse`: the access is none on that device for a time) - except a refusal
@@ -25,7 +26,9 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   new order is announced with the hint `reconcile {}`, as for every order the hub changes from an outbox item of this
   area.
 - `quota` (an extension after the usage area's handler): a stored reading of a subscription - a further one or the
-  owner's own - is a new reading of its access, as a token file's (`_read`).
+  owner's own - is a new reading of its access, as a token file's (`_read`). A reading of the second program's login
+  (`family`) while `multi_agent` is off is ignored, as the usage area's handler drops it
+  (`agent_hub.usage.binding.family_ignored`).
 - `dfx_key_state` (platform devices only): `issuer: true` enters the device in `hub.dfx_issuer`, `false` removes it
   (`agent_hub.models.dfx.issuer` elects among them).
 - `dfx_key_issued`, `dfx_key_usage` (platform devices only): `agent_hub.models.dfx.issued` and `usage_booked`.
@@ -54,6 +57,9 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   access the session runs on, while the session's order in effect at that time named it - made before that time of
   the record's current version, and the record's probation (`limits.worked`); the hub then decides again as after a
   reading that ended a limit, with the trigger `observation`.
+- `relay_key` and `central_channel` (ADR-538 sections 3a and 4b): the boot key a runner reported for a session
+  (`relay_key`), and the address of a valid central executor's archive channel (`central_channel`, any other device
+  `403 forbidden`, `agent_hub.central.channel`); both appended, never changed (E-66).
 
 **Deciding again** (`access_observation`, `access_refused`, `quota`, `operator_quota`). The handler keeps the fact and
 its limit in the push and finds the sessions concerned (`limits.sessions_on`), but it does not decide in the push: a
@@ -94,7 +100,8 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
-from agent_hub.central import relay
+from agent_hub.central import channel, relay
+from agent_hub.central import store as central_store
 from agent_hub.errors import HubError
 from agent_hub.models import access, dfx, limits, occasions, quotas
 from agent_hub.notifications import rules
@@ -103,6 +110,7 @@ from agent_hub.outbox.bodies import (
     AccessObservationBody,
     AccessRefusedBody,
     AuditBody,
+    CentralChannelBody,
     DfxKeyStateBody,
     OperatorQuotaBody,
     QuotaBody,
@@ -114,6 +122,7 @@ from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task, refresh_task
 from agent_hub.stream.publish import hint
 from agent_hub.subscriptions import history
+from agent_hub.usage import binding
 
 RENEWED = "renewed"
 GITHUB_QUOTA = "github_quota"
@@ -209,10 +218,16 @@ def operator_quota(item: ItemContext, body: OperatorQuotaBody) -> None:
 
 def quota_read(item: ItemContext, body: QuotaBody) -> None:
     """After the usage area stored a reading of a subscription (module docstring): the limits and the sessions on
-    it."""
-    if body.unavailable:
+    it - for a reading of a further program's own login (`family`) under that family's own key
+    (`limits.own_key(owner, family)`, `own:<family>:<owner>`), never the first program's. While `multi_agent` is off
+    such a reading is ignored here as in the usage area's handler (`binding.family_ignored`): it ends no limit and
+    leaves no decision."""
+    if body.unavailable or binding.family_ignored(body.family):
         return
-    key = body.subscription_id or limits.own_key(body.owner_id)
+    if body.family is not None:
+        key = limits.own_key(body.owner_id, body.family)
+    else:
+        key = body.subscription_id or limits.own_key(body.owner_id)
     _read(item, [(key, [entry.model_dump() for entry in body.windows], moment(body.fetched_at))])
 
 
@@ -256,6 +271,15 @@ def relay_key(item: ItemContext, body: RelayKeyBody) -> None:
         item.after.append(tell)
 
 
+def central_channel(item: ItemContext, body: CentralChannelBody) -> None:
+    """Keep the address of a central executor's archive channel (ADR-538 section 4b point 3,
+    `agent_hub.central.channel`): only from a valid central executor (any other device `403 forbidden`), appended as
+    routing metadata at the executor's time, never later than the hub's."""
+    if not central_store.is_executor(item.connection, item.device, item.push.root_key):
+        raise HubError("forbidden")
+    channel.record(item.connection, item.device, body.url, min(moment(body.at), item.now))
+
+
 def relayed_elsewhere(item: ItemContext, session_id: str) -> bool:
     """The session runs through the central model relay and the pushing device is not the executor that serves it
     (ADR-538 section 3a, `agent_hub.central.relay.relayed`): what such a device saw is the relay's answer, also the
@@ -275,10 +299,10 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
     org, _wg, _task, session = session_of(item, body.session_id)
     if relayed_elsewhere(item, body.session_id):
         return
-    found = limits.ordered(item.connection, session, body.seq)
+    found = limits.ordered_before(item.connection, session, body.seq)
     if found is None:
         raise HubError("not_found")
-    key, provisioned = found
+    key, provisioned, before = found
     # the device's time, never later than the hub's: a limit never starts or ends by a clock that runs ahead
     at = min(moment(body.at), item.now)
     seen = limits.Observed(
@@ -293,6 +317,7 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
         provisioned,
         body.retry_after,
         body.record_version,
+        before,
     )
     made = limits.observe(item.connection, seen, item.now)
     # a deferral holds for new placements only: the sessions on the access stay
@@ -411,6 +436,7 @@ HANDLERS: Mapping[str, Handler] = {
     "access_observation": access_observation,
     "access_refused": access_refused,
     "relay_key": relay_key,
+    "central_channel": central_channel,
 }
 BASE_KINDS = frozenset(
     {
@@ -422,6 +448,7 @@ BASE_KINDS = frozenset(
         "access_observation",
         "access_refused",
         "relay_key",
+        "central_channel",
     }
 )
 """This area's handlers are the base handlers of these kinds (`agent_hub.outbox.chains`, ADR-037)."""

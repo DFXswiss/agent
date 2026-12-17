@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-12-11); amends [ADR-902](902-no-ci-before-review-1.md) (section 1 points 1, 3 and 4: the light
 workflows' release trigger, the cancellers and the guard's `workflow_run`)
+Amended by [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md): `platform-pr-check` also runs on the merge queue of develop (`merge_group`), and the canceller leaves out the merge queue's `gh-readonly-queue/**`.
+Amended by the addendum "A push to develop, staging or main starts no canceller run" below: the canceller's push trigger also leaves out exactly `develop`, `staging` and `main`.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -34,7 +36,7 @@ comment and two guard runs of the light completions.
 
 1. **The release pull requests take the push results.**
    `platform-static.yml` and `platform-pr-check.yml` run on
-   `push` to `develop`, `staging` and `main` and on the gate's dispatch, nothing else.
+   `push` to `develop`, `staging` and `main` and on the gate's dispatch, nothing else; `platform-pr-check.yml` alone also runs on the merge queue of develop (`merge_group`, ADR-1458).
    A release pull request's head is
    the tip of `develop` or `staging`, and every commit there is pushed, so the push run of exactly that commit exists;
    its check runs (`static`, `check`) belong to the commit, which is the head the pull request shows.
@@ -54,7 +56,7 @@ comment and two guard runs of the light completions.
    `staging` of this repository as a release head's run, and a completed run of event `workflow_dispatch` (the light
    runs after Review 1), as before; a cancelled or skipped run and a failed release head's run start no guard job.
 3. **One canceller run per push.**
-   `ci-cancel.yml` runs on a push to every branch and on the close of a pull request.
+   `ci-cancel.yml` runs on a push to every branch but exactly `develop`, `staging`, `main` and the merge queue's `gh-readonly-queue/**` (ADR-1458; addendum "A push to develop, staging or main starts no canceller run" below), on no tag, and on the close of a pull request.
    It has no workflow-level group; its job `<target>` (`platform-static`, `platform-pr-check`, `test`,
    `platform-runner`, `platform-web`, `platform-web-e2e`) has the job-level group of its target, exactly the group the
    six canceller workflows had, with `cancel-in-progress: true`, and only calls `ci-cancel-nothing.yml`.
@@ -63,11 +65,9 @@ comment and two guard runs of the light completions.
    branch.
    A job that calls a workflow runs on no runner itself, and the one job of `ci-cancel-nothing.yml` is skipped
    by `if: false`.
-   The light workflows' jobs give a push to `develop`, `staging` or `main` a group of its own
-   (`<name>-none-<run id>`), so they never cancel the push runs of these branches, which are the light checks and the
-   release pull requests' results.
-   The heavy suites' jobs do the same (addendum below), so a suite a person started on one of these branches runs to
-   its end and reports on the commit it started on.
+   A push to `develop`, `staging` or `main` starts no canceller run (addendum of that name below), so no job cancels the push
+   runs of these branches, which are the light checks and the release pull requests' results, and a heavy suite a
+   person started on one of these branches runs to its end and reports on the commit it started on.
 4. **Why not `concurrency` inside the targets.**
    A target workflow with its own `push` and `closed` triggers would
    create a run with skipped jobs on every push, and a skipped job's check run carries the job's name (`static`,
@@ -98,7 +98,7 @@ The measured 20 on #941 also hold the guard runs of the older head's cancelled p
   The push run of `develop` or
   `staging` produces `check` and `static` on exactly that commit.
 - **No skipped light job.**
-  A light job runs for every event it has (a push of a long-lived branch, a dispatch); a push
+  A light job runs for every event it has (a push of a long-lived branch, a dispatch, for `platform-pr-check` a run of the merge queue of develop, ADR-1458); a push
   of a case variant (`Develop`) fails in the first step.
   No other event is a trigger, and the tests pin the triggers:
   an added trigger would skip the job, not fail it.
@@ -165,7 +165,8 @@ run alone and has no `branches-ignore`; an adopter that wants point 2 adapts its
 ## Addendum: a push to develop, staging or main spares the heavy suites
 
 The heavy suites' canceller jobs (`test`, `platform-runner`, `platform-web`, `platform-web-e2e`) take the key of the
-light jobs: a push to `develop`, `staging` or `main` gives them a group of their own (`<name>-none-<run id>`).
+light jobs: a push to `develop`, `staging` or `main` joins no group of a target (since the addendum "A push to develop, staging or main starts no canceller run" such a push
+starts no canceller run at all).
 A heavy suite a person started by hand on one of these branches was cancelled by the next commit of that branch, since
 the canceller of that push joined the suite's workflow-level group `<suite>-<ref>`.
 On `develop` the hand-started `test`, `platform-runner`, `platform-web` and `platform-web-e2e` of `3acbeaef` ended
@@ -177,3 +178,20 @@ A push of a feature branch and the close of a pull request cancel as before, and
 on the same branch still cancels the older one through the suite's own group with `cancel-in-progress: true`.
 No gate becomes weaker: the release gate reads only the runs of the head's commit (`head_sha`), so a stale run never
 counts for a newer head.
+
+## Addendum: a push to develop, staging or main starts no canceller run
+
+The push trigger of `ci-cancel.yml` is `branches: ["**", "!develop", "!staging", "!main", "!gh-readonly-queue/**"]`.
+Before, a push to `develop`, `staging` or `main` started one canceller run whose six jobs each took a group of their own, keyed by the run's ID, so they cancelled nothing.
+That run still put six `cancel older runs (<target>)` checks with a skipped `nothing to run` job on every release push, next to the light checks of the commit the release pull requests read.
+Now such a push starts no canceller run, so the commit shows no cancel check.
+The exclusion names the three branches exactly: a branch such as `develop/x`, `fix/main` or `main-hotfix` is a feature branch and its push still cancels.
+`**` takes nested names (`fix/a/b`); the merge queue's branches stay out as ADR-1458 decided.
+A filter of branches alone starts no run for a tag push, as before.
+The push-only guard in each job's group is gone, since no push it guarded reaches the canceller any more: every job's group is `<target>-` plus the key of the close, which is the pushed ref for a push.
+Nothing else changes.
+The close of a pull request cancels as before: a feature branch of this repository by `refs/heads/<head_ref>`, a release, fork or back-merge pull request by its own `refs/pull/<n>/merge`, so a close never joins the push group of develop, staging or main.
+The six groups stay one per target, a heavy suite a person started on develop, staging or main runs to its end, a newer manual run of the same suite still replaces the older one through the suite's own group, and the newer light push run of such a branch still replaces the older one in its own group.
+No job name is a required check, and the merge queue keeps its run of `check`.
+The release pull request's light checks remain the push runs of its head, which no canceller touched before either.
+`tests/platform/test_ci_start_rule.py` pins the trigger, models GitHub's push filter (the last matching pattern decides, `*` stops at `/`, a filter of branches alone takes no tag) and checks which refs start a canceller run.

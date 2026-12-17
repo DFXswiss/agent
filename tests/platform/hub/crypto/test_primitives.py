@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
+import tracemalloc
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -168,6 +170,74 @@ def test_parse_json_is_strict() -> None:
     for raw in (b'{"a":1,"a":2}', b"NaN", b'{"a":Infinity}', b"\xff", b"{", b'{"a":-Infinity}'):
         with refused("header_invalid"):
             encoding.parse_json(raw)
+
+
+RELAY_RAW_BYTES = 196608
+"""The raw bytes whose base64url text is exactly the relay bound of 262144 characters (`handover.RELAY_BYTES`)."""
+
+
+def test_parse_json_refuses_nesting_beyond_the_recursion_limit() -> None:
+    # #1367: up to Python 3.13 the decoder signals such nesting as RecursionError, from 3.14 on it parses it; both
+    # are malformed input like any other
+    for opening, closing, depth in ((b"[", b"]", 50_000), (b'{"a":', b"}", 30_000)):
+        raw = opening * depth + b"1" + closing * depth
+        assert len(raw) < RELAY_RAW_BYTES
+        with refused("header_invalid"):
+            encoding.parse_json(raw)
+
+
+def test_parse_json_allows_the_depth_of_the_typescript_twin() -> None:
+    """The root is depth 0 and a value deeper than `MAX_DEPTH` (64) is refused, as in `web/src/core/encoding/json.ts`;
+    an empty container at depth 64 holds no deeper value."""
+    limit = encoding.MAX_DEPTH
+    assert limit == 64
+    expected: object = 1
+    for _ in range(limit):
+        expected = [expected]
+    assert encoding.parse_json(b"[" * limit + b"1" + b"]" * limit) == expected
+    assert encoding.parse_json(b'{"a":' * limit + b"null" + b"}" * limit) is not None
+    assert encoding.parse_json(b"[" * (limit + 1) + b"]" * (limit + 1)) is not None
+    for raw in (
+        b"[" * (limit + 1) + b"1" + b"]" * (limit + 1),
+        b'{"a":' * (limit + 1) + b"null" + b"}" * (limit + 1),
+        b'{"a":' * limit + b"[{}]" + b"}" * limit,
+        b"[" * (limit + 2) + b"]" * (limit + 2),
+    ):
+        with refused("header_invalid"):
+            encoding.parse_json(raw)
+
+
+@pytest.mark.parametrize("leaf", ["1", "[]", "{}", '{"a":1}'])
+@pytest.mark.parametrize("depth", [0, 1, 63, 64, 65, 66, 5000])
+def test_parse_json_counts_the_depth_of_every_leaf_like_the_twin(depth: int, leaf: str) -> None:
+    """`depth` arrays around `leaf`: taken exactly when its deepest value lies at most `MAX_DEPTH` below the root (an
+    empty container holds none deeper, `{"a":1}` holds one)."""
+    deepest = depth + (1 if leaf == '{"a":1}' else 0)
+    raw = b"[" * depth + leaf.encode() + b"]" * depth
+    if deepest <= encoding.MAX_DEPTH:
+        assert encoding.parse_json(raw) is not None
+    else:
+        with refused("header_invalid"):
+            encoding.parse_json(raw)
+    # the walk itself, also where the decoder of Python 3.13 and earlier stops first
+    value: object = json.loads(leaf)
+    for _ in range(depth):
+        value = [value]
+    assert encoding._within_depth(value) is (deepest <= encoding.MAX_DEPTH)
+
+
+def test_the_depth_walk_keeps_no_state_per_child() -> None:
+    """#1367 Review 2: the walk holds one iterator per open container, never the children of a wide container."""
+    wide_list = [[1, 2]] * 200_000
+    wide_dict = {str(index): [index] for index in range(20_000)}
+    for value in (wide_list, wide_dict, [wide_list]):
+        tracemalloc.start()
+        try:
+            assert encoding._within_depth(value)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert peak < 16 * 1024, peak
 
 
 def test_times() -> None:

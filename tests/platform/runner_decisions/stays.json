@@ -284,6 +284,8 @@
     "WORKVM_SLOTS_SELF": "MI-13",
     "WORKVM_SSH_PORT_BASE": "MI-13",
     "RELAY_URL": "MQ-54",
-    "RELAY_LISTEN": "MQ-54"
+    "RELAY_LISTEN": "MQ-54",
+    "ARCHIVE_URL": "MQ-54",
+    "CENTRAL_BUILDS": "MQ-55"
   }
 }

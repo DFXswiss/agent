@@ -752,8 +752,9 @@ pass  out quick on utunN proto { tcp udp } from any to any user U keep state \
       (if-bound, max 4096, max-src-conn 2048, max-src-conn-rate 2000/10)   # only while the client is connected
 block return out quick user U
 ```
-Every rule names a slot account: the device's own traffic (runner, hub, remote access) and the client's own rules are
-never affected, and there are no device-wide rules (ICMP of the device is governed by the client's default deny).
+Every rule above names a slot account: the device's own traffic (runner, hub, remote access) and the client's own rules
+are never affected by them (ICMP of the device is governed by the client's default deny).
+The only rules that name no account are those of the unattributed guard at the end of the anchor (section 6.6).
 Because our anchor is evaluated first and decides every TCP and UDP packet of a slot account with a `quick` rule, the
 client's `pass out quick … to <private network>` never applies to them.
 ICMP is not matched by pf's `user`, and the
@@ -889,6 +890,24 @@ disconnected - the internet with the site's address.
 The operator decided on 2026-11-24 to run work VMs on this
 filter all the same; a boundary by interface is left to a later package.
 
+Unattributed guard (the same on every device with work VMs, no option and no setting): every anchor `install` renders ends, after the slot and retired rules, with:
+```
+# unattributed guard (spec 13 section 6.6), the same on every device
+block drop out quick proto tcp from any to <workvm_blocked> flags S/SA user unknown
+block drop out quick proto udp from any to <workvm_blocked> user unknown
+block drop out quick on ! utunN proto tcp from any to any flags S/SA user unknown   # without a tunnel: no `on`
+block drop out quick on ! utunN proto udp from any to any user unknown
+```
+- `user unknown` is pf's user of a packet whose socket lookup found no socket: the part of the packets that match no slot rule because pf attributed them to no account.
+  Packets pf attributes to the runner, root or any other account that is no slot also match no slot rule; the guard does not cover them.
+- The rules are not tied to an account: they also drop a new connection of a device process whose lookup failed once, which its sender repeats (TCP SYN again, UDP clients again); forwarded new connections off the tunnel are dropped as well.
+  TCP replies and established TCP flows (no SYN), packets of an existing pf state, RSTs of the kernel, ICMP and inbound packets are not affected; an unattributed outbound UDP datagram is dropped whatever its flow, also a reply, unless a pf state passes it.
+- The guard is part of every anchor file `install` writes (fail-closed, sample and up template), so the watcher loads it at boot and with every tunnel change; with `on ! utunN` a tunnel that changed its interface stays closed until the watcher loads the new one.
+- `check` (runner, `doctor`, `workvm status`) and `verify` always expect the guard: an anchor without it - loaded by an installation before it - is `anchor_mismatch`, an empty one `anchor_missing`, so a device whose runner is newer than its installation starts no work VM until the release's `workvm install` has loaded the guard (fail-closed); the runner's restart has ended its work VMs before.
+- pfctl's ruleset optimizer leaves out a block rule that a later block rule of the same run of block rules covers; on the fail-closed anchor that is each slot's lo0, table and port 25 blocks and the guard's two table rules (seen with `pfctl -nv` on the devices: 4 guard rules with a tunnel, 2 without).
+  `check` compares direction, `quick`, interface (with `!`), protocol, port, user, table and the flags of block rules, accepts exactly the omissions such a covering rule makes redundant, and refuses every other missing or additional rule.
+- It does not cover a packet pf attributes to another account, a pf state from before, pf disabled until the watcher enables it again, or a missing hook; it is not the boundary independent of pf that KOR-29 #34 describes.
+
 ### 6.5 Template settings
 `mounts: []`, no port forwards (`portForwards` ignore all; `guestIPMustBeZero: false`), `ssh.overVsock: true`,
 `ssh.loadDotSSHPubKeys: false`, `forwardAgent: false`, `propagateProxyEnv: false`, `hostResolver.enabled: false`,
@@ -969,6 +988,7 @@ machine-id at first boot (cloud-init new instance-id).
   second listing failed or still names the instance, with the sentence that the stopped VM could not be started yet
   and is kept instead of the volume's. It
   is deleted after `WORKVM_KEEP_STOPPED_SECONDS` stopped.
+  A stopped VM whose slot another VM holds is deleted without the mark `deleting`, which would hold the slot (`workvm_slot_held`); when Lima fails it stays stopped and a release of it answers `upstream_error`.
   The runner runs at most one `limactl start` per CPU of
   the host at once (workgroup and work VMs; the platform device: 36), no fixed number; a failed start counts in
   `agent_runner_workvm_start_failures_total` (alert `agent-runner-vm-start-failed`).
@@ -1077,7 +1097,7 @@ machine-id at first boot (cloud-init new instance-id).
   the hub leaves it out of the device's free RAM for the capacity warning only: the warning then names the queue
   (`queued`, CAPACITY-STATE) - not the memory while the RAM itself is free.
   The queue orders nothing: a new session goes
-  to the eligible device with the lowest load score (ADR-819 §4).
+  to the eligible device with the smallest occupancy, then the lowest load score (ADR-1452, ADR-819 §4).
   But a device with VMs in its queue (`vms_queued`
   above 0 or the reason `queued`) is *strained* and gets no new session while another eligible device is not strained
   (ADR-819 §5 point 8, ADR-910); the work of the tasks already on it stays there unless ADR-631 moves them.

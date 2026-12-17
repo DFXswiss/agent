@@ -17,6 +17,7 @@ import { setLoad } from '../../src/core/store/slices/chat';
 import { frames, putTaskTotals, type SessionUsage } from '../../src/core/store/slices/usage';
 import { loadTask } from '../../src/core/tasks/send';
 import { section as credentialsSection, CredentialsSection } from '../../src/ui/settings/sections/credentials';
+import { CLOCK_MS } from '../../src/ui/calm/TimeLabel';
 import { section as modelSection, ModelSection } from '../../src/ui/settings/sections/model';
 import { CredentialRotationToasts, headerItem, TOAST_MS } from '../../src/ui/shell/header/credentials';
 import { REFRESH_MS as SUBSCRIPTIONS_REFRESH_MS } from '../../src/ui/subscriptions/useSubscriptions';
@@ -291,7 +292,83 @@ describe('credentials list', () => {
     const expiry = screen.getByTestId('credentials.item.claude_subscription.expiry');
     expect(expiry).toHaveAttribute('data-expired', 'true');
     expect(expiry).toHaveTextContent(/^Expired /);
+    // why the platform cannot renew it; the one control of the login reads "Log in again"
+    expect(screen.getByTestId('credentials.item.claude_subscription.why')).toHaveTextContent(
+      'a login of Claude Code is renewed only on the computer it comes from',
+    );
+    expect(screen.getByTestId('claude.connect')).toHaveTextContent('Log in again');
+    expect(screen.getByTestId('claude.connect')).toHaveAttribute('data-renew', 'true');
+    expect(screen.getAllByRole('button', { name: 'Log in again' })).toHaveLength(1);
     noSecrets();
+  });
+
+  it('logs an expired token in again with "Log in again"; the entry then shows the new login', async () => {
+    const t = await world();
+    const d = device(t);
+    await seed(t, 'claude_subscription', { ...LOGIN_TOKEN, expires_at: '2000-01-01T00:00:00.000Z' });
+    credentialsPage(t);
+    expect(screen.queryByTestId('claude.flow')).toBeNull();
+    fireEvent.click(await screen.findByTestId('claude.connect'));
+    expect(await screen.findByTestId('claude.flow')).toBeVisible();
+    fireEvent.click(await screen.findByTestId('claude.start'));
+    await screen.findByTestId('claude.waiting');
+    expect(d.sent[0]).toMatchObject({ kind: 'claude.login', follows: '' });
+    await d.respond(0, { step: 'authorize', url: 'https://claude.ai/x' });
+    fireEvent.change(await screen.findByTestId('claude.code'), { target: { value: 'abc' } });
+    fireEvent.click(screen.getByTestId('claude.code.send'));
+    await screen.findByText('Code sent');
+    t.hub.records.set('claude_subscription', {
+      record: (await seed(t, 'claude_subscription', SUBSCRIPTION, { author: t.device }))!,
+      version: 2,
+      epoch: 1,
+      updated_at: '2026-11-21T12:00:00.000Z',
+    });
+    await d.respond(1, { step: 'done', email: 'claude@example.com' }, true);
+    expect(await screen.findByTestId('claude.connected')).toBeVisible();
+    await waitFor(() =>
+      expect(screen.getByTestId('credentials.item.claude_subscription.origin')).toHaveTextContent('Long-lived token'),
+    );
+    expect(screen.queryByTestId('credentials.item.claude_subscription.expiry')).toBeNull();
+    expect(screen.queryByTestId('credentials.item.claude_subscription.why')).toBeNull();
+    expect(screen.getByTestId('claude.connect')).toHaveTextContent('Connect again');
+    expect(screen.getByTestId('claude.connect')).toHaveAttribute('data-renew', 'false');
+    noSecrets();
+  });
+
+  it('shows a token that ends while the page is open as ended, with its reason and "Log in again"', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    try {
+      const t = await world();
+      const ends = new Date(Date.now() + CLOCK_MS / 2).toISOString();
+      await seed(t, 'claude_subscription', { ...LOGIN_TOKEN, expires_at: ends });
+      credentialsPage(t);
+      const expiry = await screen.findByTestId('credentials.item.claude_subscription.expiry');
+      expect(expiry).toHaveAttribute('data-expired', 'false');
+      expect(screen.getByTestId('claude.connect')).toHaveTextContent('Connect again');
+      act(() => vi.advanceTimersByTime(CLOCK_MS));
+      expect(screen.getByTestId('credentials.item.claude_subscription.expiry')).toHaveAttribute('data-expired', 'true');
+      expect(screen.getByTestId('credentials.item.claude_subscription.why')).toBeVisible();
+      expect(screen.getByTestId('claude.connect')).toHaveTextContent('Log in again');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('opens the login at once from a link that asks for it (`?renew=1`), takes the mark once and keeps the anchor', async () => {
+    const t = await world();
+    await seed(t, 'claude_subscription', { ...LOGIN_TOKEN, expires_at: '2000-01-01T00:00:00.000Z' });
+    const { router } = mount(
+      t,
+      [{ path: '/settings', element: <CredentialsSection /> }],
+      '/settings?renew=1&x=2#settings-credentials',
+    );
+    expect(await screen.findByTestId('claude.flow')).toBeVisible();
+    await waitFor(() => expect(router.state.location.search).toBe('?x=2'));
+    expect(router.state.location.hash).toBe('#settings-credentials');
+    // the mark is gone: closing the login keeps it closed
+    fireEvent.click(screen.getByTestId('claude.close'));
+    expect(screen.queryByTestId('claude.flow')).toBeNull();
+    expect(screen.getByTestId('claude.connect')).toHaveTextContent('Log in again');
   });
 
   it('shows a valid login token with its expiry', async () => {
@@ -301,6 +378,8 @@ describe('credentials list', () => {
     const expiry = await screen.findByTestId('credentials.item.claude_subscription.expiry');
     expect(expiry).toHaveAttribute('data-expired', 'false');
     expect(expiry).toHaveTextContent(/^Valid until /);
+    expect(screen.queryByTestId('credentials.item.claude_subscription.why')).toBeNull();
+    expect(screen.getByTestId('claude.connect')).toHaveTextContent('Connect again');
   });
 
   it('shows a long-lived token without expiry', async () => {

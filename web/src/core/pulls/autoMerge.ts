@@ -62,8 +62,21 @@ export const AUTO_MERGE_REASONS = [
   'outdated',
   'stopped',
 ] as const;
-/** `auto_merge_class_reason` (ADR-1276): why a head is in no class; every one has a text in de and en. */
-export const AUTO_MERGE_CLASS_REASONS = ['unread', 'no_class', 'not_asked'] as const;
+/**
+ * `auto_merge_class_reason` (ADR-1276 and its correction of 2026-12-16): why a head is in no class, also why the class
+ * its pull request declares does not hold; every one has a text in de and en.
+ */
+export const AUTO_MERGE_CLASS_REASONS = [
+  'unread',
+  'no_class',
+  'not_asked',
+  'class_declaration',
+  'class_unconfirmed',
+  'class_paths',
+  'bugfix_without_test',
+  'switch_on',
+  'switch_unread',
+] as const;
 
 /**
  * The codes a detail names (`auto_merge_read_detail.code`): the hub's GitHub App client's (`hub.core_repo.read_failure`
@@ -219,13 +232,14 @@ export function conditionsBody(conditions: AutoMergeConditions): Record<string, 
   };
 }
 
-/** Sets the link's auto-merge (module comment); the hub's answer is stored and returned. */
+/** Sets the link's auto-merge (module comment); the hub's answer is stored (not after a sign-out) and returned. */
 export async function setAutoMerge(
   context: TasksContext,
   link: PullLink,
   setting: AutoMergeSetting,
   conditions: AutoMergeConditions,
 ): Promise<AutoMerge> {
+  const generation = context.store.generation;
   const answer = await context.client.request(
     'PUT',
     `/v1/workgroups/${encodeURIComponent(link.wg)}/pr-links/${link.epoch}/${encodeURIComponent(link.tag)}/auto-merge`,
@@ -233,6 +247,8 @@ export async function setAutoMerge(
   );
   const parsed = parseAutoMerge(answer);
   if (parsed === null) throw new HubError('unavailable', 200);
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation !== generation) return parsed;
   setLinkAutoMerge(context.store, link, parsed);
   return parsed;
 }

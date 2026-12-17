@@ -6,13 +6,14 @@ import { Prefs, type PrefStorage } from '../../../src/core/account/prefs';
 import { register } from '../../../src/core/account/register';
 import { AppSession, exclusiveOf, meOrgs, RENEW_EVERY_MS, settingsLocale } from '../../../src/core/account/session';
 import { Identity } from '../../../src/core/crypto/keys';
+import { JobRunner } from '../../../src/core/jobs';
 import type { LiveConnection, LiveWiring } from '../../../src/core/net/live';
 import type { LiveShare } from '../../../src/core/net/shared';
 import { Persist } from '../../../src/core/persist';
 import { DeviceKeys } from '../../../src/core/persist/device-key';
 import { createStore } from '../../../src/core/store';
-import { setProfile } from '../../../src/core/store/slices/me';
-import { setActiveOrg, setLocale, setPhase, setPrfMissing } from '../../../src/core/store/slices/session';
+import { setProfile, setSession } from '../../../src/core/store/slices/me';
+import { setActiveOrg, setLiveOrg, setLocale, setPhase, setPrfMissing } from '../../../src/core/store/slices/session';
 import { FakeAuthenticator, giveRecoveryCode } from './authenticator';
 import { CONFIG, HubFailure, ORIGIN, RENEW_MS, SimHub, T0 } from './hub';
 
@@ -88,15 +89,19 @@ describe('session slice', () => {
     setLocale(store, 'de');
     setActiveOrg(store, 'o');
     setPrfMissing(store, true);
+    setLiveOrg(store, 'p');
+    setLiveOrg(store, 'p');
     expect(store.getState().session).toEqual({
       phase: 'locked',
       locale: 'de',
       // the hub named no theme yet (`core/theme/theme.ts`)
       theme: null,
       activeOrg: 'o',
+      // the org of the live channel (`AppSession.show`): its frames belong to it
+      liveOrg: 'p',
       prfMissing: true,
     });
-    expect(listener).toHaveBeenCalledTimes(4);
+    expect(listener).toHaveBeenCalledTimes(5);
   });
 });
 
@@ -394,6 +399,117 @@ describe('AppSession: stay signed in (rule E-40)', () => {
     expect(await persist.loadSession()).toBeNull();
   });
 
+  it('neither stores nor takes the renewed session when the tab signed out while it was written', async () => {
+    let now = T0;
+    const { app, hub, persist, store } = await staying({ now: () => now });
+    now = T0 + RENEW_EVERY_MS;
+    hub.now = now;
+    const save = persist.saveSession.bind(persist);
+    vi.spyOn(persist, 'saveSession').mockImplementationOnce(async (session) => {
+      // the sign-out clears the entry first, then the renewal's write lands
+      await app.signOut();
+      await save(session);
+    });
+    await app.renewIfDue();
+    expect(hub.renewals).toHaveLength(2);
+    expect(await persist.loadSession()).toBeNull();
+    expect(store.getState().me.session).toBeNull();
+    expect(store.getState().me.userId).toBeNull();
+    expect(store.getState().session.phase).toBe('anonymous');
+  });
+
+  /** A renewal whose entry is written right after a sign-out; `then` runs after that write. */
+  async function signedOutWhileWritten(then: (persist: Persist) => Promise<void>) {
+    let now = T0;
+    const context = await staying({ now: () => now });
+    now = T0 + RENEW_EVERY_MS;
+    context.hub.now = now;
+    const save = context.persist.saveSession.bind(context.persist);
+    vi.spyOn(context.persist, 'saveSession').mockImplementationOnce(async (session) => {
+      await context.app.signOut();
+      await save(session);
+      await then(context.persist);
+    });
+    await context.app.renewIfDue();
+    expect(context.hub.renewals).toHaveLength(2);
+    expect(context.store.getState().me.session).toBeNull();
+    expect(context.store.getState().session.phase).toBe('anonymous');
+    return context;
+  }
+
+  it('keeps the entry of a new sign-in stored while the renewal was written', async () => {
+    const { persist } = await signedOutWhileWritten(async (persist) => {
+      const stored = (await persist.loadSession())!;
+      // another tab signs in again before this one looks at the entry
+      await persist.saveSession({ ...stored, keyId: 'session.next' });
+    });
+    expect((await persist.loadSession())!.keyId).toBe('session.next');
+  });
+
+  it('takes nothing when the entry written after a sign-out cannot be read again', async () => {
+    let failed = false;
+    const { persist, login } = await signedOutWhileWritten(async (persist) => {
+      vi.spyOn(persist, 'loadSession').mockImplementationOnce(async () => {
+        failed = true;
+        throw new Error('blocked');
+      });
+    });
+    expect(failed).toBe(true);
+    // the entry it could not read stays; its key ended at the hub with the sign-out
+    expect((await persist.loadSession())!.keyId).toBe(login.keyId);
+  });
+
+  it('takes nothing when the entry written after a sign-out cannot be deleted', async () => {
+    let failed = false;
+    const { persist, login } = await signedOutWhileWritten(async (persist) => {
+      vi.spyOn(persist, 'clearSession').mockImplementationOnce(async () => {
+        failed = true;
+        throw new Error('blocked');
+      });
+    });
+    expect(failed).toBe(true);
+    expect((await persist.loadSession())!.keyId).toBe(login.keyId);
+  });
+
+  it('stays locked and keeps nothing when a sign-out comes during the unlock at start-up', async () => {
+    const { again, hub } = await staying();
+    const reloaded = again();
+    const loadMe = reloaded.loadMe.bind(reloaded);
+    vi.spyOn(reloaded, 'loadMe').mockImplementationOnce(async () => {
+      const me = await loadMe();
+      // a sign-out while the profile of the unlock is read
+      reloaded.store.reset();
+      return me;
+    });
+    await reloaded.restore();
+    expect(reloaded.store.getState().me.identity).toBeNull();
+    expect(reloaded.store.getState().session.phase).not.toBe('unlocked');
+    expect(reloaded.staysSignedIn).toBe(false);
+    expect(hub.renewals).toHaveLength(1);
+  });
+
+  it('keeps no device-key entry when a sign-out comes during a passkey unlock', async () => {
+    const { again, registration } = await staying();
+    const remember = vi.fn(async () => ({ userId: registration.userId, createdAt: T0 }));
+    // no entry on this browser: the start-up stays locked, the person unlocks with the passkey
+    const reloaded = again({
+      device: async () => ({ remember, unlock: async () => null, forget: async () => undefined }),
+    });
+    await reloaded.restore();
+    expect(reloaded.store.getState().session.phase).toBe('locked');
+    const loadMe = reloaded.loadMe.bind(reloaded);
+    vi.spyOn(reloaded, 'loadMe').mockImplementationOnce(async () => {
+      const me = await loadMe();
+      // a sign-out while the profile of the unlock is read
+      await reloaded.signOut();
+      return me;
+    });
+    await expect(reloaded.unlock(registration.identity)).resolves.toBeUndefined();
+    expect(remember).not.toHaveBeenCalled();
+    expect(reloaded.staysSignedIn).toBe(false);
+    expect(reloaded.store.getState().session.phase).toBe('anonymous');
+  });
+
   it('starts and stops renewing when the settings change the entry, and not without a session', async () => {
     const { app, manual, hub } = await staying();
     app.noteRemembered(false);
@@ -632,6 +748,108 @@ describe('AppSession', () => {
     await vi.waitFor(() => expect(stops).toEqual([prepared.org, 'other', 'third']));
   });
 
+  it('shows an org without making it the active one, and runs the active one again when the showing ends', async () => {
+    const order: string[] = [];
+    const live = vi.fn(async (wiring: LiveWiring) => {
+      order.push(`start ${wiring.org}`);
+      return { channel: {} as never, stop: () => void order.push(`stop ${wiring.org}`) };
+    });
+    const context = await setup({ live });
+    const { app, store } = context;
+    // locked: nothing runs, nothing is shown in the active org's place
+    const early = app.show('early');
+    expect(app.shownOrg).toBe('early');
+    expect(live).not.toHaveBeenCalled();
+    early();
+    early(); // a second end changes nothing
+    expect(app.shownOrg).toBeNull();
+    const { prepared } = await onboarded(context);
+    app.activate(prepared.org);
+    await vi.waitFor(() => expect(order).toEqual([`start ${prepared.org}`]));
+    // the hosted orchestrator's org: its channel runs, the active and the remembered org stay
+    const ended = app.show('private');
+    expect(app.shownOrg).toBe('private');
+    await vi.waitFor(() => expect(order).toEqual([`start ${prepared.org}`, `stop ${prepared.org}`, 'start private']));
+    expect(store.getState().session.activeOrg).toBe(prepared.org);
+    expect(app.landingOrg()).toBe(prepared.org);
+    // the channel's frames belong to the shown org
+    expect(store.getState().session.liveOrg).toBe('private');
+    // leaving the page: the active org's channel runs again
+    ended();
+    expect(app.shownOrg).toBeNull();
+    await vi.waitFor(() => expect(order.slice(3)).toEqual(['stop private', `start ${prepared.org}`]));
+    // leaving it for a page of the shown org (an explicit click): that org becomes active, no stream in between
+    order.length = 0;
+    const again = app.show('private');
+    await vi.waitFor(() => expect(order).toEqual([`stop ${prepared.org}`, 'start private']));
+    again();
+    app.activate('private');
+    await Promise.resolve();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(order).toEqual([`stop ${prepared.org}`, 'start private']);
+    expect(store.getState().session.activeOrg).toBe('private');
+    // an end after another showing began leaves that showing alone
+    const first = app.show('x');
+    app.show('y');
+    first();
+    expect(app.shownOrg).toBe('y');
+    // a showing that begins right after one ended keeps its channel: the active org does not start in between
+    const y = app.show('y');
+    y();
+    app.show('z');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await vi.waitFor(() => expect(order.at(-1)).toBe('start z'));
+    expect(order.filter((line) => line === 'start private')).toHaveLength(1);
+    expect(store.getState().session.liveOrg).toBe('z');
+    await app.signOut();
+    expect(store.getState().session.liveOrg).toBeNull();
+  });
+
+  it('ends only its own showing: two showings of the same org keep its channel until the last one ends', async () => {
+    const order: string[] = [];
+    const live = vi.fn(async (wiring: LiveWiring) => {
+      order.push(`start ${wiring.org}`);
+      return { channel: {} as never, stop: () => void order.push(`stop ${wiring.org}`) };
+    });
+    const context = await setup({ live });
+    const { app } = context;
+    const { prepared } = await onboarded(context);
+    app.activate(prepared.org);
+    await vi.waitFor(() => expect(order).toEqual([`start ${prepared.org}`]));
+    // the shell and the orchestrator page show the private org at once
+    const shell = app.show('private');
+    const page = app.show('private');
+    await vi.waitFor(() => expect(order.at(-1)).toBe('start private'));
+    // the shell's showing ends (a navigation inside the page): the page's showing keeps the channel
+    shell();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(app.shownOrg).toBe('private');
+    expect(order).toEqual([`start ${prepared.org}`, `stop ${prepared.org}`, 'start private']);
+    // a showing of another org that ends returns to the one still shown
+    const other = app.show('other');
+    await vi.waitFor(() => expect(order.at(-1)).toBe('start other'));
+    other();
+    await vi.waitFor(() => expect(order.at(-1)).toBe('start private'));
+    expect(app.shownOrg).toBe('private');
+    // the last showing ends: the active org's channel runs again
+    page();
+    await vi.waitFor(() => expect(order.at(-1)).toBe(`start ${prepared.org}`));
+    expect(app.shownOrg).toBeNull();
+    // an org activated while a showing runs (the landing org on the way to the orchestrator page) becomes the active
+    // one, but the shown org keeps its channel until its showing ends
+    order.length = 0;
+    const redirect = app.show('private');
+    await vi.waitFor(() => expect(order.at(-1)).toBe('start private'));
+    app.activate('landing');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(app.store.getState().session.activeOrg).toBe('landing');
+    expect(app.shownOrg).toBe('private');
+    expect(order).toEqual([`stop ${prepared.org}`, 'start private']);
+    redirect();
+    await vi.waitFor(() => expect(order.at(-1)).toBe('start landing'));
+    await app.signOut();
+  });
+
   it("hands the browser profile's sharing to the live channel", async () => {
     const share = { locks: {} as never, channel: () => ({}) as never, lifecycle: null };
     const live = vi.fn(async (_wiring: LiveWiring) => ({ channel: {} as never, stop: () => undefined }));
@@ -722,6 +940,90 @@ describe('AppSession', () => {
     await app.saveTheme('dark', 'de');
     expect(user.settings).toEqual({ model_access: 'auto', model_id: null, locale: 'de', theme: 'dark' });
     expect(store.getState().session.theme).toBe('dark');
+  });
+
+  it('writes nothing of a GET /v1/me answer that arrives after a sign-out', async () => {
+    const context = await setup();
+    const { app, hub, store } = context;
+    const { registration } = await onboarded(context);
+    const body = { user_id: registration.userId, settings: { locale: 'de', theme: 'dark' } };
+    let signedOut = null as ReturnType<typeof store.getState> | null;
+    hub.override.set('GET /v1/me', () => {
+      store.reset();
+      // the same person signs in again before the answer arrives
+      setSession(store, registration.userId, { keyId: 'session.next', expiresAt: T0 + RENEW_MS });
+      signedOut = store.getState();
+      return body;
+    });
+    await expect(app.loadMe()).resolves.toEqual(body);
+    expect(store.getState().me).toBe(signedOut!.me);
+    expect(store.getState().session).toBe(signedOut!.session);
+    expect(store.getState().me.profile).toBeNull();
+  });
+
+  it('puts neither the identity nor the phase unlocked back after a sign-out during the unlock', async () => {
+    const context = await setup();
+    const { app, hub, auth, store } = context;
+    const registration = await register(app.anon, auth, hub.addInvite());
+    await app.begin(await signIn({ anon: app.anon, credentials: auth, origin: ORIGIN }));
+    const loadMe = app.loadMe.bind(app);
+    vi.spyOn(app, 'loadMe').mockImplementationOnce(async () => {
+      const me = await loadMe();
+      await app.signOut();
+      return me;
+    });
+    await expect(app.unlock(registration.identity)).resolves.toBeUndefined();
+    expect(store.getState().me.identity).toBeNull();
+    expect(store.getState().session.phase).toBe('anonymous');
+    expect(store.getState().orgs.byId).toEqual({});
+    expect(app.staysSignedIn).toBe(false);
+  });
+
+  it('does not put the phase unlocked back after a sign-out while the login jobs run', async () => {
+    const context = await setup();
+    const { registration, prepared } = await onboarded(context);
+    const reloaded = new AppSession({
+      store: createStore(),
+      fetch: context.hub.fetch,
+      config: CONFIG,
+      rootKey: CONFIG.platform_root_key,
+      persist: context.persist,
+      prefs: new Prefs(null),
+      now: () => T0,
+    });
+    await reloaded.restore();
+    expect(reloaded.store.getState().session.phase).toBe('locked');
+    const trigger = vi.spyOn(JobRunner.prototype, 'trigger').mockImplementationOnce(async () => {
+      // a sign-out while the log and wrap jobs of the org run
+      reloaded.store.reset();
+      return true;
+    });
+    try {
+      await expect(reloaded.unlock(registration.identity)).resolves.toBeUndefined();
+      expect(trigger).toHaveBeenCalledWith('login', prepared.org);
+    } finally {
+      trigger.mockRestore();
+    }
+    expect(reloaded.store.getState().me.identity).toBeNull();
+    expect(reloaded.store.getState().session.phase).not.toBe('unlocked');
+    expect(reloaded.staysSignedIn).toBe(false);
+  });
+
+  it('writes no saved locale or theme into the store after a sign-out', async () => {
+    const context = await setup();
+    const { app, hub, store } = context;
+    await onboarded(context);
+    let signedOut = null as ReturnType<typeof store.getState> | null;
+    hub.override.set('PUT /v1/me/settings', (body) => {
+      store.reset();
+      signedOut = store.getState();
+      return body;
+    });
+    await expect(app.saveLocale('de')).resolves.toBeUndefined();
+    expect(store.getState()).toBe(signedOut);
+    await expect(app.saveTheme('dark', 'de')).resolves.toBeUndefined();
+    expect(store.getState()).toBe(signedOut);
+    expect(store.getState().session).toMatchObject({ locale: signedOut!.session.locale, theme: null });
   });
 
   it('signs out at the hub, clears IndexedDB and memory, also when the hub is gone', async () => {

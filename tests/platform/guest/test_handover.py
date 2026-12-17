@@ -13,6 +13,7 @@ import json
 import os
 import sys
 import tarfile
+import tracemalloc
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,7 @@ from agent_guest.state import Session
 from agent_runner.central import handover as runner
 from agent_runner.crypto import aead, hpke, keys
 from agent_runner.crypto.encoding import body_json
+from agent_runner.crypto.encoding import parse_json as runner_parse
 from agent_runner.crypto.errors import CryptoError
 
 from .conftest import ControlClient
@@ -134,6 +136,78 @@ def test_encodings_and_the_parser_refuse_every_other_form() -> None:
 UNENCODABLE = (b'{"a":1,"a":2}', b'{"a":1e400}', b'{"a":"\\ud800"}')
 """Plaintexts the runner's parser refuses or body JSON cannot encode again: a repeated key, a number out of range and
 a lone surrogate."""
+
+
+def nested(depth: int) -> bytes:
+    """A body JSON whose deepest value lies ``depth`` levels below the root."""
+    return b'{"a":' * depth + b"1" + b"}" * depth
+
+
+def test_the_parser_allows_the_depth_of_the_runner_and_the_web() -> None:
+    """#1367: the root is depth 0, a value at ``MAX_DEPTH`` (64) is taken, one deeper is ``Invalid`` - on every Python
+    version, also 3.14, whose decoder parses 50000 levels without a ``RecursionError``."""
+    assert handover.MAX_DEPTH == 64
+    assert handover.parse(nested(64), "/p") == json.loads(nested(64))
+    assert handover.parse(b"[" * 65 + b"]" * 65, "/p") is not None  # an empty container at depth 64
+    for raw_json in (nested(65), b"[" * 66 + b"]" * 66, b"[" * 50_000 + b"1" + b"]" * 50_000):
+        with pytest.raises(handover.Invalid) as error:
+            handover.parse(raw_json, "/p")
+        assert error.value.pointer == "/p"
+    assert handover.within_depth([[]])
+    assert not handover.within_depth(json.loads(nested(65)))
+
+
+@pytest.mark.parametrize("leaf", ["1", "[]", "{}", '{"a":1}'])
+@pytest.mark.parametrize("depth", [0, 1, 63, 64, 65, 66, 5000])
+def test_the_parser_counts_the_depth_of_every_leaf_like_the_runner(depth: int, leaf: str) -> None:
+    """The verdicts of the runner's ``parse_json``: ``depth`` arrays around ``leaf`` are taken exactly when the deepest
+    value lies at most ``MAX_DEPTH`` below the root."""
+    deepest = depth + (1 if leaf == '{"a":1}' else 0)
+    raw_json = b"[" * depth + leaf.encode() + b"]" * depth
+    taken = deepest <= handover.MAX_DEPTH
+    if taken:
+        assert handover.parse(raw_json, "/p") == runner_parse(raw_json)
+    else:
+        with pytest.raises(handover.Invalid):
+            handover.parse(raw_json, "/p")
+        with pytest.raises(CryptoError, match=r"^header_invalid$"):
+            runner_parse(raw_json)
+    value: object = json.loads(leaf)
+    for _ in range(depth):
+        value = [value]
+    assert handover.within_depth(value) is taken
+
+
+def test_the_depth_walk_keeps_no_state_per_child() -> None:
+    """#1367 Review 2: the walk holds one iterator per open container, never the children of a wide result."""
+    wide_list = [[1, 2]] * 200_000
+    wide_dict = {str(index): [index] for index in range(20_000)}
+    for value in (wide_list, wide_dict, [wide_list]):
+        tracemalloc.start()
+        try:
+            assert handover.within_depth(value)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        assert peak < 16 * 1024, peak
+
+
+def test_an_item_is_sealed_only_with_a_body_the_executor_parses() -> None:
+    """``seal_item`` refuses a body deeper than ``MAX_DEPTH`` before it seals it (``Invalid`` at ``/params``); a body
+    at the limit opens at the runner's ``open_item``."""
+    identity = executor_identity()
+    executor = guest_executor(identity, "web.request")
+    at_limit: Json = {"params": json.loads(nested(63))}
+    item = handover.seal_item(executor, OP, SID, at_limit)
+    named = {"operation_id": OP, "session_id": SID, "executor": EXECUTOR}
+    assert runner.open_item(identity.kem, item, seq=7, **named) == ("params", at_limit)
+    deep: Any = 1
+    for _ in range(50_000):
+        deep = [deep]
+    for body in ({"params": json.loads(nested(64))}, {"params": deep}):
+        with pytest.raises(handover.Invalid) as error:
+            handover.seal_item(executor, OP, SID, body)
+        assert error.value.pointer == "/params"
 
 
 def test_an_item_is_bounded_by_its_encoded_content() -> None:

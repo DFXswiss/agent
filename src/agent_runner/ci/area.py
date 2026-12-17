@@ -44,8 +44,13 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   the build `error` (`image_too_large`), a copy that fails `error` (`image_missing`), and the partial file is removed -
   and the final
   `result` names it: `image` = `{"name", "bytes", "sha256"}` (the file's name in `images`, its size and SHA-256). The
-  build gets no credential; the controller reads and deletes the archive. A build is not handed to another device yet:
-  an open deviation from rule E-78 (no work is tied to a device), never a property to build on.
+  build gets no credential. The CI controller orders no build any more (ADR-538 section 4c point 8); the builds the
+  hub orders for the central executor are ADR-538 section 4c points 3 and 4.
+- **central build** (`build_head`, ADR-538 section 4c point 3, called by `agent_runner.ci.central_build.build`, not
+  over the socket): the same build without a repository and without a controller - the head archive is a file of the
+  device's spool (where the executor's archive channel puts it), the owner is the rule's fixed task with its
+  organization, workgroup and main session as the hub's order names them, so the credit check and the credit's cancel
+  of a check apply and the VM is billed to that session; the archive goes to the file the order's upload takes.
 
 - **app**: the controller reads its app's slug from GitHub (`GET /app` with the app's JWT) and names it every tick;
   the area keeps `<slug>[bot]` in memory, so after a restart of the runner the merge gate refuses until the next tick
@@ -96,7 +101,8 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   exit code, the summary counts, the log reference and the job ID of a job with output (`job_id`) - and a `check_id`
   of another owner or check is refused. A final report of a check the area has not ended yet (it still reads the
   summary and deletes the VM) is answered `not_ready` (`NOT_READY`) and asked again. A reason off the closed list is
-  `other`. No command, no environment and no line of output goes into the event.
+  `other`. No command and no environment goes into the event, and of the output only the masked failure tail of a red
+  check (`tail`, at most 8 KiB, `ci.tail`; ADR-080 clarification of 2026-12-16).
 - A final result stays readable for `KEEP_S` seconds. After a restart of the runner every check is gone (`result`
   answers `not_found`) and the work VM reconciliation deletes the VMs left over; the controller marks the status
   `error` and never repeats a check silently (decision D-14, the takeover of running VMs, is open): it runs one again
@@ -139,6 +145,7 @@ from agent_runner.ci.github import REF
 from agent_runner.ci.link import LinkRefused
 from agent_runner.ci.repos import SIZE_CODE, CpusInvalid, cpus_of, old_cpus, repo_name
 from agent_runner.ci.setup import SLUG
+from agent_runner.ci.tail import TAIL_STATES, failure_tail
 from agent_runner.crypto.encoding import format_time
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import OperationFailed
@@ -176,10 +183,25 @@ check again under a new key (`Run.attempt`), but a restarted controller that no 
 that ended asks for the first key again (post-merge Review 1 of #895): joining would hand it the stopped check's
 `cancelled` instead of a result."""
 RESULTS = frozenset({"ok", "denied", "failed"})
-DETAIL_KEYS = ("stage", "event", "basis", "reason", "result", "cpus", "duration_ms", "workvm_id", "job_id")
-"""The keys of a `ci.job` detail; `job_id` (JOB-TIMELINE) may be absent (a controller of an earlier version). A
-controller of an earlier version names `size` instead of `cpus`: the area reads its old name as cores (`cpus_in`) and
-sends `cpus`, so the hub gets the cores only."""
+DETAIL_KEYS = (
+    "stage",
+    "event",
+    "basis",
+    "reason",
+    "result",
+    "cpus",
+    "duration_ms",
+    "workvm_id",
+    "job_id",
+    "check_id",
+)
+"""The keys of a `ci.job` detail; `job_id` (JOB-TIMELINE) and `check_id` (the check whose `ci.check` event holds the
+failure tail: the row's log reference) may be absent (a controller of an earlier version). A controller of an earlier
+version names `size` instead of `cpus`: the area reads its old name as cores (`cpus_in`) and sends `cpus`, so the hub
+gets the cores only."""
+DETAIL_REQUIRED = tuple(key for key in DETAIL_KEYS if key not in ("job_id", "check_id"))
+DETAIL_OPTIONAL = frozenset({"cpus", "job_id", "check_id"})
+"""The keys of a `ci.job` detail that the hub takes absent but never null (`audit`)."""
 FINAL = frozenset({"passed", "failed", "timed_out", "cancelled", "error"})
 BROWSER_TOOLS = frozenset({"browser_navigate", "browser_evaluate", "browser_click", "browser_snapshot", "browser_wait"})
 """The actions `agent-ci setup` needs; never typing, uploads or downloads."""
@@ -212,7 +234,7 @@ REPORT_REASONS = frozenset(
 BUILD_NAME = "build"
 """The name of a build's spec (`Spec.name`): a build is not a check of `.agent/ci.json`."""
 BUILD_MAX_BYTES = (1024**2, 64 * 1024**3)
-"""The bounds of a build's `max_bytes` (`repos.BUILD_MAX_BYTES_RANGE`)."""
+"""The bounds of a build's `max_bytes` (those of a build rule, `buildrule.MAX_BYTES_RANGE` of the hub's format)."""
 IMAGE_COPY_TIMEOUT = 1800.0
 """Seconds for copying an image archive out of its VM."""
 IMAGE_TOO_LARGE, IMAGE_MISSING = "image_too_large", "image_missing"
@@ -435,6 +457,9 @@ class Check:
     output_bytes: int = 0
     summary: dict[str, int | None] | None = None
     log: dict[str, Any] | None = None
+    tail: str | None = None
+    """The masked failure tail of a red check (`ci.tail.failure_tail`): only in its `ci.check` event, never in the
+    controller's answer."""
     workvm_id: str | None = None
     job_id: str | None = None
     job_started_at: datetime | None = None
@@ -468,6 +493,9 @@ class Check:
             "reason": self.reason if final else None,
             "workvm_id": self.workvm_id,
             "job_id": self.job_id,
+            # the log reference of the controller's audit row (CI-LOGS): its `ci.job` detail takes `check_id` only
+            # from an area that names it here, so a newer controller never sends this area's predecessor the key
+            "check_id": self.check_id,
         }
         if self.image_max is not None:  # a build: the answer of a check stays as it is
             answer["image"] = self.image if final else None
@@ -720,6 +748,39 @@ class Area:
         # the cores the build's VM gets on this device (a former size name read by its class, ADR-1085 D4)
         return {"check_id": found.check_id, "cpus": spec.cpus}
 
+    async def build_head(
+        self, owner: Owner, sha: str, *, cpus: int, timeout_seconds: int, max_bytes: int, head: Path, image: Path
+    ) -> Check:
+        """A central image build without a repository (module docstring, **central build**; ADR-538 section 4c point
+        3): the head archive `head` (a file of the device's spool) unpacked into a fresh CI VM of scope `ci` billed to
+        `owner`, the platform's fixed command for `sha` with the order's cores and time limit, the OCI archive copied to
+        `image` with at most `max_bytes` bytes. Runs to its end and answers the ended check. The VM is deleted on every
+        path: at the build's end, and when the caller is cancelled (the hub no longer orders the build, the daemon
+        stops) the build's task is cancelled and awaited, so its `_finish` deletes the VM before the cancel goes on; a
+        build without its archive leaves no file at `image`."""
+        await bulkio.run(image.unlink, missing_ok=True)  # a former attempt's archive: the copy creates it anew
+        found = Check(
+            "ck-" + secrets.token_hex(6),
+            "central-" + secrets.token_hex(6),
+            owner,
+            Spec(BUILD_NAME, build_command(sha), ".", cpus, timeout_seconds),
+            head,
+            image_max=max_bytes,
+            image_target=image,
+        )
+        self.checks[found.check_id] = found
+        self.log(f"runner.ci central_build_started check_id={found.check_id} task_id={owner.task_id}")
+        self._start(found)
+        task = found.task
+        assert task is not None  # `_start` made it
+        try:
+            await asyncio.wait({task})  # its end in every way, also a cancelled task (`_settled`)
+        except asyncio.CancelledError:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)  # `_finish` deleted the VM (shielded in `_run`)
+            raise
+        return found
+
     async def _check(
         self, key: str, owner: Owner, spec: Spec, path: Path, head: dict[str, Any] | None
     ) -> Mapping[str, Any]:
@@ -912,9 +973,12 @@ class Area:
         except WorkVmError:
             answered = False
         else:
-            found.summary = summarize(jobs.text(piece.body)[-TAIL_CHARS:])
+            output = jobs.text(piece.body)
+            found.summary = summarize(output[-TAIL_CHARS:])
             found.output_bytes = max(found.output_bytes, piece.output_bytes)
             found.duration_ms = max(found.duration_ms, piece.duration_ms)
+            if found.state in TAIL_STATES:  # the failure tail of a red check, masked (owner decision of 2026-12-16)
+                found.tail = failure_tail(output)
         found.log = log_reference(found.output_bytes, NOWHERE)
         return answered
 
@@ -1052,8 +1116,9 @@ class Area:
             or TARGET.fullmatch(target) is None
             or result not in RESULTS
             or not isinstance(detail, dict)
-            or set(detail) not in (set(DETAIL_KEYS), set(DETAIL_KEYS) - {"job_id"})
+            or not set(DETAIL_REQUIRED) <= set(detail) <= set(DETAIL_KEYS)
             or not (detail.get("job_id") is None or jobs.JOB_ID_RE.fullmatch(str(detail["job_id"])))
+            or not (detail.get("check_id") is None or CHECK_ID.fullmatch(str(detail["check_id"])))
             or not (detail["cpus"] is None or cpus_in(detail))
         ):
             raise LinkRefused("request_invalid")
@@ -1063,7 +1128,13 @@ class Area:
             "task_id": task,
             "target_kind": "ci_job",
             "target_id": target,
-            "detail": {key: detail[key] for key in DETAIL_KEYS if key in detail},
+            # an optional key is left out rather than sent as null: the hub refuses a null one (`ci.job` of
+            # `contracts/audit`), and a row of an accepted or refused head has no VM, so no cores and no job yet
+            "detail": {
+                key: detail[key]
+                for key in DETAIL_KEYS
+                if key in detail and not (key in DETAIL_OPTIONAL and detail[key] is None)
+            },
         }
         await self.enqueue_audit(item)
         return {}
@@ -1134,7 +1205,7 @@ class Area:
             return {"check_id": found.check_id, "started_at": started} | dict.fromkeys(
                 ("job_id", "duration_ms", "exit_code", "summary", "log")
             )
-        return {
+        facts = {
             "check_id": found.check_id,
             "job_id": found.job_id if found.log is not None else None,
             "started_at": started,
@@ -1143,6 +1214,9 @@ class Area:
             "summary": found.summary,
             "log": found.log,
         }
+        # the failure tail only where there is one (ADR-080, 2026-12-16): an event without it keeps the form a reader
+        # of an earlier version takes, which refuses an unknown field
+        return facts if found.tail is None else facts | {"tail": found.tail}
 
     async def close(self) -> None:
         """Stop the checks (daemon shutdown): each deletes its VM; the rest goes with the work VM reconciliation."""

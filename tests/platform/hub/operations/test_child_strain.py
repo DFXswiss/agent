@@ -42,6 +42,8 @@ def placed(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setattr(placement, "_bound", lambda *_args: False)
     monkeypatch.setattr(placement, "below_minimum", lambda _connection, device: str(device) in old)
     monkeypatch.setattr(load, "inputs", inputs)
+    # the occupancy the candidates carry (ADR-1452): no database read again
+    monkeypatch.setattr(load, "refreshed", lambda _connection, candidates: candidates)
     monkeypatch.setattr(load, "task_model", lambda *_args: False)
     monkeypatch.setattr(placement, "room", lambda _connection, item, _now: not item.capacity.low)
 

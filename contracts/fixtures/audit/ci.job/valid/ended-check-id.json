@@ -1,0 +1,12 @@
+{
+  "stage": "ended",
+  "event": "pull_request",
+  "basis": "pull_request",
+  "reason": null,
+  "result": "failed",
+  "duration_ms": 228100,
+  "workvm_id": "wvm-0123abcd",
+  "job_id": "j-0123456789ab",
+  "cpus": 4,
+  "check_id": "ck-0123456789ab"
+}

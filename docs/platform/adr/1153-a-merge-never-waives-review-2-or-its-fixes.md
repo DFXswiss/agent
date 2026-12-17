@@ -73,6 +73,7 @@ Why they passed:
    Its state is `review` ("merged, review pending") while a review of the merged head is missing, stale, unread or of another model, `fix` ("merged, fix pending") once both reviews are there and Review 2 found a defect, and `met` when the reviews are there and, after a defect, the fix pull request merged.
    The fix pull request is another pull request of the same task whose merge came after the Review 2 defect was first seen (the first facts with `review2` `defects`), whenever it was opened; a pull request that merged before the defect was known fixes nothing.
    For a link that is its merge time at GitHub (`outcome_at`); the base of a link is repository data that stays on the device, and the task's pull requests target the base branch.
+   A link whose `outcome_at` may be the hub's time of a read of the conflict watch (ADR-608) is no fix: a link no device reports (a `github.merge_base` row), and a merge the hub booked from the watch while it waits for its device's review facts.
    For an obligation of a core pull request it is a core pull request of the same task into the same base, by its `merged_at`.
    The obligation and every change of it are append-only rows (E-66); nothing is removed.
 5. **The instruction.**
@@ -120,3 +121,17 @@ Why they passed:
 - An obligation the hub opened from its own state reaches the task's session once a device reports the task's link of that pull request; until then it is recorded, shown on the link once joined and blocks the completion.
 - A task whose main session is not on the reporting device, or not running and not resumable, gets the instruction once a session of it runs there; the obligation is shown and blocks the completion meanwhile.
 - A merged link whose facts never read (a repository the task's identity can no longer read, a policy that does not load) keeps its task open with waiting `reviews` until a person closes the task: the platform fails closed.
+
+## Amendment (2026-12-17): the hub's carry-over record counts as Review 1 and Review 2
+
+David May, an owner of this repository, decided on 2026-12-17 after the analysis of task #1654 was explained to him, in his words: "macht das alles sinn? falls ja dann go" ([ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md), "Owner decision of 2026-12-17").
+
+- A carry-over record written by the hub counts as Review 1 / Review 2 of a new head when the hub proves the task's own diff did not change: the identical tree on the same merge base (also a message-only change), or the identical patch-id of the own diff against the merge base after a base move.
+- The record names the new head and carries the evidence: the older reviewed head, its review comment, and the tree SHA or the patch-id.
+- The hub writes such records only for tasks in the working mode `coordinator` in a public repository, while its switch `coordinator_review_carry` is on (ADR-1468 sections 1, 2 and 4).
+- A carried Review 2 counts only where the older head's Review 2 reports the integer defects 0 and, where the base names `review2_model`, names that model on every pass lane (decision 3).
+- The full suite still runs on the new head, and its light checks must pass there (decision 10).
+- Heads whose conflict resolution changed the own diff keep the reduced review of ADR-1193.
+- Everything else of this ADR stays strict: Review 1 and Review 2 do not run in parallel, and a Review 2 with any defect blocks the merge.
+- Decision 4 counts the record today: a merged head whose runs the hub carried owes no review; a record written while the switch was on keeps counting for its head after the switch is off.
+- Decisions 1 and 2 (`github.merge`, the device's check of auto-merge) and the Ready rule of ADR-1298 read only the review comments on GitHub and do not count the record yet; the gap and its follow-up are ADR-1468 section 6.

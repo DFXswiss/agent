@@ -19,8 +19,9 @@ from tests.platform.hub.conftest import HubDatabase
 from .support import Person, RealHub, pair, person, real_hub, run_ok
 
 KINDS = ("task.assigned", "task.status", "task.changed", "task.mentioned")
-ALL_ON = {"assigned": True, "changed": True, "conflict_fixes": True, "mentioned": True, "status": True}
-"""Every preference key of the local hub: work management and auto-fix (ADR-1088, `pr.conflict_unfixable`) are on."""
+ALL_ON = {"assigned": True, "changed": True, "conflict_fixes": True, "due": True, "mentioned": True, "status": True}
+"""Every preference key of the local hub: work management (`due` of WM-09 included) and auto-fix (ADR-1088,
+`pr.conflict_unfixable`) are on."""
 
 
 def _setup(real: RealHub) -> tuple[Person, Person, str, str]:
@@ -130,7 +131,7 @@ def test_a_person_sets_the_preference_per_kind(real: RealHub) -> None:
     assert run_ok(bob.tool, "notifications", "settings")["work_notifications"] == {**ALL_ON, "changed": False}
     # the other settings stay as they were
     assert run_ok(ada.tool, "notifications", "settings")["work_notifications"] == ALL_ON
-    for value in ("due=off", "changed=never", "changed"):
+    for value in ("nope=off", "changed=never", "changed"):
         assert _refused(bob, "notifications", "settings", "--set", value) == ("invalid_argument", "preference_unknown")
     run_ok(ada.tool, "task", "edit", "--task", task, "--urgency", "high")
     run_ok(ada.tool, "task", "edit", "--task", task, "--status", "inProgress")

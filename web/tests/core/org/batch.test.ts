@@ -134,6 +134,20 @@ describe('submitBatch', () => {
     await expect(submitBatch(w.context, w.org, removePlan(bob.id))).rejects.toThrow('network');
   });
 
+  it('keeps neither the log nor the new keys when the hub answers after a sign-out', async () => {
+    const { w } = await withMembers();
+    const { bob } = w.others;
+    w.client.on(`POST /v1/orgs/${w.org}/log`, (body) => {
+      // a sign-out while the batch is appended
+      w.store.reset();
+      return w.hub.append(w.me.id, body as never);
+    });
+    const { built, attempts } = await submitBatch(w.context, w.org, removePlan(bob.id));
+    expect(attempts).toBe(1);
+    expect(built!.log.head).toEqual(w.world.log!.head);
+    expect(w.store.getState().orgs.byId[w.org]).toBeUndefined();
+  });
+
   it('refuses an answer that does not name the new head', async () => {
     const { w } = await withMembers();
     const { bob } = w.others;

@@ -17,11 +17,21 @@ announced a central function.
 
 **Decisions of the owner** (ADR-538 §9):
 
-- **D-538-2, which host runs the central executor - decided 2026-12-12:** a host of its own, neither the hub host nor
-  any runner device, that runs the login VMs of the logins (hardware virtualization for Lima, the work image, room for
-  parallel logins, ADR-100).
-  Which machine that is has not been named yet: do not install a central executor in
-  production before the owner names it.
+- **D-538-2, which host runs the central executor - decided 2026-12-12, changed by the owner on 2026-12-16:** the hub host, never a runner device.
+  In the owner's words: "nein, zentrale stelle ist [the hub host], niemals ein runner" and "auf [the hub host] löuft der agent api, das ist der hub, das ist die zentrale".
+  Whoever controls the hub host reaches the central executor's keys and the credentials they open (ADR-538 §8, "Compromised hub host").
+- **The login sandbox on the hub host - the owner's words of 2026-12-16 and a proposal open for the owner's confirmation** (ADR-538 §2).
+  The owner's words (quoted verbatim): "ich kann nicht glauben dass es für sowas eine eigene vm braucht, und wenn dnn kannst ja ne extra lim vm dafür daneben aufbauen".
+  They decide two things only: the owner doubts that a login needs a VM of its own, and if one is needed, it runs in a separate Lima VM next to the hub host.
+  The container per login below is the proposal of pull request #1448, worked out on the orchestrator's request to propose a lighter way; the owner has not confirmed it yet.
+  Proposed: the logins of the central executor do not run in nested VMs inside the hub host's VM.
+  Each login runs in its own container on the hub host, which already runs Docker: one container per login, removed with the login, under its own unprivileged user.
+  The container mounts and reaches none of the central executor's keys, the operator's secrets or another login's directory, and has its own network boundary: only the provider's sign-in pages and the login's mailbox, as the outside boundary of the work VMs allows.
+  The token is still created by the login program in the central executor, never in the container.
+  Reason: ADR-100 §3 wants every login in its own browser sandbox, separated from the other logins and from the central executor's keys; a container with its own user and no key mounts gives that separation for the minutes of a login.
+  What it does not give compared to a VM is a kernel of its own: the container shares the hub host's kernel, so an escape through the kernel reaches the hub host; that is the remaining difference.
+  Only if that difference is judged not enough, the login VMs run in a separate Lima VM next to the hub host's VM on the Mac that runs it, reached over the existing internal path and never nested; that needs its own VM definition in the operator's infrastructure records.
+  This is a target: `LOGIN_SANDBOX` has `vm` and `process` today; a container mode is not built yet and is a later step of ADR-538 P4.
 - **D-538-4, still open:** whether Claude Code of the two login ways runs as a process of that host (as built today)
   or in a login VM, like the login's browser.
 - **D-538-1, still open - devices of an organization.**
@@ -34,12 +44,15 @@ announced a central function.
   [platform-release.md](platform-release.md)).
   A runner device of an older release keeps a pending renewal it cannot
   write any more (§5 "A runner device of an older release").
-- The host of D-538-2 meets the prerequisites of a platform device
-  ([runner-installation.md §1](runner-installation.md#1-prerequisites)): macOS, Lima, the work image for the login VMs,
-  Claude Code at the golden's pin and the `login` extra with Chromium - on this host these are **not** a legacy path:
-  the login programs belong to the central executor (ADR-538 §2).
-  The host is hardened as the operator hardens the hub
-  host: whoever controls it reaches every credential of the platform (ADR-538 §8, "Compromised central executor").
+- The host of D-538-2 is the hub host.
+  Of the prerequisites of a platform device ([runner-installation.md §1](runner-installation.md#1-prerequisites)) these apply inside it: Claude Code at the golden's pin and the `login` extra - on this host they are **not** a legacy path: the login programs belong to the central executor (ADR-538 §2).
+  These do not apply inside it: macOS, and Lima with the work image for the login VMs, because no login VM runs inside the hub host.
+  Once the container mode of the logins is built (a later step of ADR-538 P4), the hub host needs Docker for the login containers; it already runs Docker rootful.
+  The hub host is a Lima VM (`vmType: vz`, aarch64, a Linux guest from Lima's `docker-rootful` template with Docker rootful, 8 CPU, 16 GiB) on a Mac Studio M3 Ultra running macOS, with Lima 2.3.0 on the Mac that runs it (the operator's infrastructure records).
+  The operator measures the exact releases with `cat /etc/os-release` inside the hub host and `sw_vers` on the Mac that runs it.
+  The hub host is itself a vz VM, so login VMs inside it would need nested virtualization, which neither the owner's words of 2026-12-16 nor the proposal above uses: the logins run in containers on the hub host (the proposal, open for the owner's confirmation), or, if a VM is needed, in a separate Lima VM next to it on the Mac that runs it (the owner's words).
+  The host is the hub host: whoever controls it reaches every credential of the platform and the hub as well (ADR-538 §8, "Compromised central executor" and "Compromised hub host").
+  The central executor runs there as a process of its own under an account of its own, shares no key with the hub, and its keys never enter the hub's process (ADR-538 §1).
 - The platform root key is at hand for two steps: the certification and the central certificate
   ([platform-root-key.md](platform-root-key.md)).
 
@@ -48,11 +61,20 @@ announced a central function.
 Install the runner program as on a platform device ([runner-installation.md §2 and §3](runner-installation.md#2-configuration)).
 There is no setting of the role: the root names the central executor with the central certificate (step 4), the hub
 sends it, and the program checks it against its own verified platform log (ADR-538 §1, ADR-820 §3).
-Keep
+On a host of a central executor that is not itself a VM, keep
 `LOGIN_SANDBOX` at its default `vm`: the browser of a login runs in a login VM of this host, one per login, never as a
 process of the host that holds the keys (ADR-538 §2, ADR-100 §3).
 The login VMs are the host's work VMs of the scope
 `login`; they need no setting of their own.
+The hub host is itself a VM: there no login runs in a nested VM, and by the proposal above, open for the owner's confirmation, the logins run in a container each.
+That mode of `LOGIN_SANDBOX` is not built yet (a later step of ADR-538 P4).
+Until it is built, no subscription login runs on the hub host: the logins stay where they run today, on the runner devices, which keep them until P6.
+For the hub host, step 3 (enrolment and certification) and step 4 (its central certificate) therefore wait until the container mode of the logins is built, and step 3 is done only when step 4 can follow at once.
+The reason: once a valid central certificate names it, the hub prefers it for new subscription logins and the checks (§4), and without that mode it has no sandbox to run them in; certified without a central certificate it would be an ordinary platform device that may receive sessions (§3).
+This hold is the decision of pull request #1448 in reply to a review finding, open for the owner's confirmation; it is no decision of the owner.
+Its consequence: every central function needs a valid central certificate and no second central executor is allowed (§6).
+So until the container mode exists the measurement, the renewals, the hand-overs of renewals and of minted tokens, the relay and the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) stay on the runner devices, and none of these functions of the central executor runs on the hub host.
+The operator's secrets stay in their files on the runner devices, and no central secret is written before a valid central executor exists.
 
 Every runner of this release announces the central functions it can take (`central.requests`,
 `central.measurement`, and `central.relay` and `central.secrets` while `RELAY_URL` and `RELAY_LISTEN` are set); the hub uses them only for a device a valid central certificate names, so the announcement
@@ -63,6 +85,8 @@ Never name a host that provides VMs for sessions in a central certificate (step 
 
 ## 3. Enroll and certify
 
+On the hub host this step waits too (§2): no enrolment and no certification before the container mode of the logins is built and step 4 can follow at once.
+
 Exactly as a platform device ([device-certification.md §1](device-certification.md#1-platform-device)): platform
 invitation, `agent-runner enroll`, `agent-hub platform certify`.
 The device then joins every organization with platform
@@ -71,8 +95,13 @@ certified platform device.
 Wait until `agent-runner doctor` shows `hub` ok and the platform key is held
 (`runner.platform_key` in the log), then do step 4 at once: until a central certificate names it, the host is an
 ordinary platform device that reports its VM capacity and may receive sessions.
+The hub host must take no session in that window (rule E-78, rule E-88 and the owner's words "niemals ein runner"); how that is prevented technically is open for the owner, and this runbook names no mechanism for it.
 
 ## 4. Name it: the central certificate
+
+On the hub host this step waits until the container mode of the logins is built (§2): a valid central certificate makes the hub send new subscription logins and the checks to the host (below), and until that mode exists no login may run there.
+Every central function needs this certificate, so until then the measurement, the renewals, the hand-overs of renewals and of minted tokens, the relay and the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) stay on the runner devices.
+The operator's secrets stay in their files on the runner devices, and no central secret is written before a valid central executor exists.
 
 On the operator's machine, with the root key:
 
@@ -136,7 +165,7 @@ From this moment, once the executor's runner is connected:
   - Expected: no `store:github_minted`
 - What: Logins
   - Where: start a login of a further subscription in the web
-  - Expected: the request goes to the executor (its log shows the login), the login VM starts on its host
+  - Expected: the request goes to the executor (its log shows the login); on the hub host the login runs in its own container (the container mode, once built, §2), never in a login VM; on another host of a central executor that is not itself a VM, the login VM starts on that host
 
 **A hand-over that waits.**
 `runner.central handover_waiting … reason=no_executor` on a runner device: the device
@@ -176,7 +205,8 @@ row by hand.
 ## 6. A second central executor
 
 More than one central executor may run (ADR-538 §1).
-Repeat steps 2 to 4 on the second host.
+No second central executor now: by D-538-2 as changed on 2026-12-16 the central executor runs only on the hub host, and a second one would be a new decision of the owner (answered on 2026-12-16 by the orchestrator under the owner's delegation of that day).
+Only after such a decision: repeat steps 2 to 4 on the second host.
 The election names one of
 them per owner (the online one with the smallest device ID); a runner device seals each hand-over for every central
 executor it confirms, and the first confirmation that ended the renewal (`written`, `gone`, `superseded`) ends it for
@@ -232,3 +262,113 @@ Plan a second executor before the first one is the only way.
 - A client may still address a login or a check to a runner device it names itself; the hub only prefers the central
   executor.
   The old path ends with the strip.
+
+## 9. Image builds (P4, Q3)
+
+The image builds of branch heads for DEV and STG are to be scheduled by the hub, with their credential steps at the central executor ([ADR-538](../adr/538-a-runner-is-only-hardware.md) section 4c, spec 16 §18.8).
+This section holds the records: the two central secrets and the build rules (ADR-538 section 4c point 1); the hub's loop, the executor's steps, the build VM and the archives (section 4c points 2 to 5) are section 10.
+The CI controller on a pool device builds nothing and refuses build rules and registry tokens (`build_rule_central`, [ci-controller.md, "Build rule"](ci-controller.md#build-rule-the-container-images-of-dev-and-stg)).
+The operator writes two kinds of central secret with `agent-hub platform secret`, each signed by the platform root and sealed to every valid central executor, and the build rules with `agent-hub platform build-rule`, each signed by the platform root and stored in clear at the hub; one command per record.
+A token or a key is read only from standard input (`--file -`) or from a file, never from an argument, so it is in no shell history or process list.
+Run the commands where the root key lies (`--key-file`); `<hub>` is the hub's address.
+
+**Release order.**
+The hub first (it takes the two kinds and the build rules, hub migration `20261216102453_central_build_records`), then the runner devices, then the central executor.
+Nothing is built before the root signed a build rule.
+
+**1. The registry token.**
+Create a new token for the central executor at the registry, never the token of a pool device, with read and write on exactly the image repositories of the build rules (at Docker Hub: the organization's **Settings → Access tokens → Generate access token**, **Repository access** only those repositories, permission **Read & Write**); copy it once.
+
+```sh
+agent-hub platform secret --key-file <root key file> --hub <hub> --kind registry \
+  --name registry-1.docker.io --username <account> --token-host auth.docker.io --file -
+```
+
+Paste the token, press Enter, then Ctrl-D.
+- Check: the command prints `secret registry_token registry-1.docker.io version <n>: <executor id>:stored` for every central executor; a refusal names its code (`secret_invalid`, `body_invalid`, `name_invalid`, `no_central_executor`).
+- Way back: `agent-hub platform secret --key-file <root key file> --hub <hub> --kind registry --name registry-1.docker.io --remove` (only these options: a new version without the token), and the token revoked at the registry.
+
+**2. The GitHub App of the image builds.**
+The builds use a dedicated GitHub App of their own, never the App "agent CI" of the CI controller: its key can read the code of the build rules' repositories and nothing else.
+An owner of the GitHub organization of the repositories creates it from a manifest (**Settings → Developer settings → GitHub Apps → New GitHub App**, or `POST https://github.com/organizations/<org>/settings/apps/new` with the manifest).
+- Permissions: the repository permissions **Contents: Read-only** and **Metadata: Read-only** only, no organization or account permission, no webhook, no event; installable only on this account.
+- Installation: **Install App** with **Only select repositories**, exactly the repositories the build rules name and no other; a later rule on another repository adds that repository to the installation first.
+- Check: the App's page shows only those two permissions, and its installation lists only those repositories.
+- Way back: remove a repository from the installation (its rules then build nothing), or uninstall and delete the App at GitHub, which ends every key of it.
+
+**3. The key of that App.**
+Generate a private key for the central executor in the App's settings (**Private keys → Generate a private key**); the executor reads only the head and the tarball of a rule's branch with it, through installation tokens narrowed to the rule's repository.
+Never move the key file of a pool device, which stays where it is until the strip deletes it at GitHub (ADR-538 section 6).
+
+```sh
+agent-hub platform secret --key-file <root key file> --hub <hub> --kind github-app \
+  --name <app slug> --app-id <app id> --file -
+```
+
+Paste the key in PEM form, then Ctrl-D, or name the downloaded file with `--file <path>` and delete the file afterwards.
+- Check: `secret github_app <app slug> version <n>: <executor id>:stored`.
+- Way back: `agent-hub platform secret --key-file <root key file> --hub <hub> --kind github-app --name <app slug> --remove` (only these options: a new version without the key), and the key deleted in the App's settings at GitHub.
+
+**4. The hub's read-only App on the rules' repositories.**
+The hub reads the head of every rule's branch with its own read-only GitHub App ([hub-operation.md §2.1](hub-operation.md#21-the-reader-of-the-core-repositories-pull-requests-adr-1137-rule-e-83), ADR-1137), never with the App of step 2.
+An owner of the GitHub organization adds every repository a build rule names to that App's installation (**Settings → GitHub Apps → the hub's App → Configure → Repository access**, **Only select repositories**); it needs no permission beyond the ones it has.
+- Check: the installation lists the repository; once a rule of step 5 is stored, the hub's loop (section 10) shows the head of its branch, or GitHub's error for a repository it cannot read, as its check 2 says.
+- Way back: remove the repository from the installation, unless the hub reads it for another reason (a core repository of `docs/a38.md` stays); the rule's builds then stop with GitHub's error until the rule is removed (step 5).
+
+**5. A build rule.**
+
+```sh
+agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <label> --task <fixed task id> \
+  --repo <owner>/<name> --branch <branch> --app <app slug> --registry registry-1.docker.io \
+  --image <namespace>/<image> --tag <channel tag> --cpus <cores> [--timeout-seconds <s>] [--max-bytes <bytes>]
+```
+
+- The command refuses before it signs, and the hub before it stores:
+  - `build_branch_production`: `main`, `master`, `HEAD` or a name that may resolve to another branch, any case;
+  - `build_tag_reserved`: `latest`, or a tag of the form of a commit SHA;
+  - `vm_size_invalid`: `--cpus` is no size of `contracts/vm/packages.json`;
+  - `build_rule_invalid`: a field out of form;
+  - `build_rule_conflict`: another rule in force names the image and tag, the image from another repository, or the same branch of the same repository;
+  - `label_taken` (the hub only): a version of another rule's ID carried the label once, so a label belongs to one rule for good and a removed rule comes back under its own ID;
+  - `label_changed` (the hub only): the version renames its rule (a label stays with its rule);
+  - `task_unknown` (the hub only): the hub knows no task `--task`, the repository's fixed task the build VM belongs to and is billed to.
+- Defaults: `--timeout-seconds` 3600, `--max-bytes` 8 GiB.
+- Check: the command prints `build-rule <label> version <n>: stored`; a refusal prints `refused (<code>)` and ends with exit status 1.
+- Way back: the same command with `--label <label> --remove` and no other option: a new version with `removed`, which ends the rule; the channel tag stays on the last image pushed.
+
+**Check of the whole.**
+`agent-hub platform central` lists the valid central executors; every one of them must appear in the line of each `secret` command.
+After a new central executor is named (section 4), run each `secret` command again: it seals the newest value for it as well; the build rules need nothing, the hub keeps them.
+
+## 10. Image builds: the loop at the hub (P4, Q3, part B)
+
+The hub runs the loop of the build rules ([ADR-538 section 4c](../adr/538-a-runner-is-only-hardware.md) points 2 and 3, job `centralbuilds.loop`, `agent_hub.centralbuilds`).
+It reads the head of each rule's branch with its read-only App, keeps every state of a build in `hub.central_build` and orders the central executor's steps and the runner device's build.
+Release order: the hub first, then the runner devices, then the central executor.
+
+Built: the hub's loop, its states, the placement, the desired-state fields and the reports; the executor's steps (`agent_runner.central.builds`) with its setting `CENTRAL_BUILDS=on`; the device's build job (`agent_runner.ci.central_build`) with its `ci.job` rows; the archive channel kinds `ci_head` and `ci_image` of the chunked form.
+Built as well: the CI area's build without a repository (`agent_runner.ci.central_build.build`, pull request #1461): the device builds from the head archive in its spool in a fresh CI VM of scope `ci` of the rule's fixed task, billed to that task's main session and ended by its organization's credit, which the hub's order names (`org_id`, `wg_id`, `session_id`).
+The spools are apart: the central executor keeps the fetched heads and received images in `<home>/central-builds`, the building runner device its heads and images in `<home>/central-device-builds`; the device's job runs on the executor too and clears only its own directory of builds no longer ordered.
+The executor reports the address of its archive channel, its setting `ARCHIVE_URL`, in the outbox item `central_channel`.
+The seams read the records of section 9: the hub's loop reads only the rules stored in `hub.build_rule`, each signed by the root, and each executor's newest reported channel address (`agent_hub.centralbuilds.seams`); the executor verifies every rule against the platform root and the content check, and opens its `registry_token` and `github_app` records (`agent_runner.central.buildseams`).
+So the hub reads the branch heads of the rules the root signed (check 2), and orders a step only of an executor that announces `central.builds` and reported its channel.
+Not built yet: only the archive channel's transport (the executor's TLS front of D-538-6, ADR-538 section 4b point 3), task #1589 on agent.dfx.swiss.
+Until it is, `agent_runner.central.buildseams.channel_ready` is false and the device's `fetch_head` and `upload_image` carry nothing, so no executor announces `central.builds`, no device announces `ci.central_build`, and the hub orders no step and places no build, whatever the rules say.
+
+The executor's setting (once the archive channel's transport, task #1589 on agent.dfx.swiss, is built, on the central executor only): `CENTRAL_BUILDS=on` in its runner configuration, then a restart of the runner.
+Check: the executor's announced features name `central.builds` (`SELECT features FROM hub.device WHERE id = '<executor id>'`).
+Way back: the setting removed and the runner restarted; the executor stops announcing `central.builds` and the hub orders no step and places no build any more.
+
+Checks after the hub release, each read-only:
+
+1. The job runs: the hub's log shows no error of `centralbuilds.loop`, and while no rule is in force it reads nothing.
+2. A rule's branch is read: the hub's log shows `centralbuilds.read label=<label> head=<sha> failure=None ...` once per change of the read, and the audit row `central_build.read` carries the label and the head.
+   A failed read shows `head=None`, GitHub's code (`failure=`), HTTP status (`status=`), the App account's quota (`remaining=`, `limit=`, `reset=` in UTC) and GitHub's message (`message=`) in the log line, once until it changes.
+   The audit row `central_build.read` carries the same without the message, and `hub.central_build_read` keeps all of it.
+   The codes: `not_configured` without the hub's read App, `not_found` for a branch the App cannot see or that does not exist, `rate_limited` or `throttled` while the account's quota is spent until `reset`.
+3. A build's states: the audit rows `central_build.state` with the build's ID, the rule's label, the state and its reason, one per state, and the log line `centralbuilds.loop rows=<n>` of every pass that wrote some.
+4. A build that waits names why by its newest row: `waiting` (no executor that announced `central.builds`, reported its channel and holds the rule's `registry_token` and `github_app` records), `placing` (no runner device of the platform with `ci.central_build` and room for the rule's cores), `error` with `unreachable`, `lost`, `executor_lost` or `no_owner`.
+   `no_owner`: the rule's fixed task is gone or has no main session, so nobody would bear the build's VM.
+
+Way back of the hub part: a hub release without it; the tables stay and nothing reads them, and the hub orders no build any more.
+No device changes by it, and the channel tags stay on the last image pushed.

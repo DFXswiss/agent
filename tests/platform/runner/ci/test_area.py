@@ -24,6 +24,8 @@ from psycopg.types.json import Jsonb
 from agent_hub.capacity import ci_retry
 from agent_runner import vm_size
 from agent_runner.admission import CI
+from agent_runner.central import buildseams
+from agent_runner.ci import central_build
 from agent_runner.ci.area import (
     NOT_READY,
     TIME,
@@ -41,6 +43,7 @@ from agent_runner.ci.build import IMAGE_PATH
 from agent_runner.ci.build import command as build_command
 from agent_runner.ci.controller import target_of
 from agent_runner.ci.link import LinkRefused
+from agent_runner.ci.tail import TAIL_BYTES
 from agent_runner.crypto.encoding import b64u_encode, body_json, format_time
 from agent_runner.crypto.event import new_header, seal_event
 from agent_runner.crypto.ids import uuid7
@@ -1394,6 +1397,8 @@ def test_audit_rows_go_through_the_outbox_with_ids_only(world: World) -> None:
         "workvm_id": None,
     }
     target = target_of(b"k" * 32, REPO, 7, SHA)
+    # a row without a VM has no cores: the key is left out, never sent as null, which the hub refuses (`CiJob`)
+    unsized = {key: value for key, value in detail.items() if key != "cpus"}
 
     async def body(area: Area, audits: list[Mapping[str, Any]]) -> None:
         await area.handle("audit", {"task_id": PR_TASK, "target_id": target, "result": "denied", "detail": detail})
@@ -1404,22 +1409,36 @@ def test_audit_rows_go_through_the_outbox_with_ids_only(world: World) -> None:
                 "task_id": PR_TASK,
                 "target_kind": "ci_job",
                 "target_id": target,
-                "detail": detail,
+                "detail": unsized,
             }
         ]
         # JOB-TIMELINE: an ended check names its job; a controller before it sends no `job_id` (taken as it is above)
         ended = {**detail, "stage": "ended", "reason": None, "result": "passed", "cpus": 8, "job_id": "j-0123456789ab"}
         await area.handle("audit", {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": ended})
         assert audits[-1]["detail"] == ended
+        # the log reference (ADR-080, 2026-12-16): the check whose `ci.check` event holds its failure tail
+        referenced = {**ended, "result": "failed", "check_id": "ck-0123456789ab"}
+        await area.handle("audit", {"task_id": PR_TASK, "target_id": target, "result": "failed", "detail": referenced})
+        assert audits[-1]["detail"] == referenced
+        # a job or check the controller names as null is left out as well
+        await area.handle(
+            "audit",
+            {
+                "task_id": PR_TASK,
+                "target_id": target,
+                "result": "ok",
+                "detail": {**ended, "job_id": None, "check_id": None},
+            },
+        )
+        assert audits[-1]["detail"] == {key: value for key, value in ended.items() if key != "job_id"}
         # a controller of an earlier version names the size: the hub gets its cores (D4), never the name
         older = {key: value for key, value in ended.items() if key != "cpus"} | {"size": "large"}
         await area.handle("audit", {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": older})
         assert audits[-1]["detail"] == ended
-        unsized = {key: value for key, value in detail.items() if key != "cpus"}
         await area.handle(
             "audit", {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": unsized | {"size": None}}
         )
-        assert audits[-1]["detail"] == detail
+        assert audits[-1]["detail"] == unsized
         for wrong in ({**ended, "cpus": 13}, {**ended, "cpus": "8"}, unsized | {"size": "huge"}):
             with pytest.raises(LinkRefused, match="vm_size_invalid"):
                 await area.handle("audit", {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": wrong})
@@ -1427,6 +1446,8 @@ def test_audit_rows_go_through_the_outbox_with_ids_only(world: World) -> None:
             {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": {**ended, "size": "large"}},
             {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": {**ended, "job_id": "tr-0123456789ab"}},
             {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": {**ended, "job_id": 5}},
+            {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": {**ended, "check_id": "ck-x"}},
+            {"task_id": PR_TASK, "target_id": target, "result": "ok", "detail": unsized},
             {"task_id": "x", "target_id": target, "result": "ok", "detail": detail},
             {"task_id": PR_TASK, "target_id": "bad target", "result": "ok", "detail": detail},
             {"task_id": PR_TASK, "target_id": f"pull:7:{SHA[:12]}", "result": "ok", "detail": detail},
@@ -1520,6 +1541,9 @@ def test_a_report_is_an_event_of_the_owner_with_the_area_s_own_facts(world: Worl
         None,
         None,
     )
+    # a check without a failure tail names none: the field is left out, as an event of an earlier runner
+    assert "tail" not in running
+    assert "tail" not in passed  # a check that passed keeps no tail (owner decision of 2026-12-16)
     assert TIME.fullmatch(running["started_at"])
     assert passed["check_id"] == check_id
     assert passed["job_id"] is not None
@@ -1539,6 +1563,39 @@ def test_a_report_is_an_event_of_the_owner_with_the_area_s_own_facts(world: Worl
     assert PASSING not in text
     assert "collected" not in text
     assert any(line.startswith(f"runner.ci reported run={RUN} state=passed") for line in world.logs)
+
+
+FAILING_TAIL = (
+    b"x" * 40000
+    + b"\nFAIL src/example.spec.ts\nexport GITHUB_TOKEN=ghp_"
+    + b"a" * 36
+    + b"\nTests: 1 failed, 41 passed, 42 total\n"
+)
+
+
+def test_a_red_check_reports_its_masked_failure_tail_and_nothing_more(world: World, spool: Path) -> None:
+    """ADR-080, clarification of 2026-12-16: a check that failed carries the last 8 KiB of its output, secrets masked,
+    in its `ci.check` event - never in the controller's answer, never more than `TAIL_BYTES`."""
+    world.scripts[PASSING] = (FAILING_TAIL, "exited", 1)
+    events, emit = _emitter()
+
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> Mapping[str, Any]:
+        check_id = str((await area.handle("check", request()))["check_id"])
+        await _ended(area, check_id)
+        await area.handle("report", report("failed", check_id=check_id))
+        return await area.handle("result", {"check_id": check_id})
+
+    answer = _run(world, body, spool=spool, emit=emit)
+    assert "tail" not in answer  # the controller never gets output
+    [(_who, _ref, failed)] = events
+    assert (failed["state"], failed["exit_code"]) == ("failed", 1)
+    tail = failed["tail"]
+    assert isinstance(tail, str)
+    assert len(tail.encode()) == TAIL_BYTES
+    assert tail.endswith("Tests: 1 failed, 41 passed, 42 total\n")
+    assert "export GITHUB_TOKEN=[masked]\n" in tail  # masked once, not `[masked]]`
+    assert "ghp_" not in tail
+    Contracts.load().validate("events/ci.check.json", failed)
 
 
 def test_a_final_report_waits_until_the_area_has_ended_the_check(world: World, spool: Path) -> None:
@@ -1862,3 +1919,176 @@ def test_builds_need_the_spool_the_images_and_the_archive(world: World, spool: P
         assert area.checks == {}
 
     _run(world, body, spool=spool)
+
+
+# -- central image builds (ADR-538 section 4c point 3) ---------------------------------------------------------------
+
+BUILD_ID = "01a27e33-0000-7000-8000-0000000000b1"
+
+
+def central_order(**changes: Any) -> dict[str, Any]:
+    """An order of `central_builds` of the device state, as the hub names it (`store.device_orders`)."""
+    order: dict[str, Any] = {
+        "build_id": BUILD_ID,
+        "executor": "01a27e33-0000-7000-8000-0000000000c1",
+        "channel": "https://executor.test:8443",
+        **FIXED_OWNER,
+        "cpus": 8,
+        "timeout_seconds": 1800,
+        "max_bytes": 1024**2,
+        "head": SHA,
+        "placement": 1,
+        "state": "building",
+    }
+    order.update(changes)
+    return order
+
+
+async def _metered(workvms: WorkVms) -> list[Any]:
+    async with workvms.deps.db.connection() as conn:
+        return await work_vms(SimpleNamespace(config=SimpleNamespace(vm_class="M6")), conn)
+
+
+def _central(
+    world: World, spool: Path, order: Mapping[str, Any], monkeypatch: pytest.MonkeyPatch, held: list[Any] | None = None
+) -> Any:
+    """`central_build.build` of `order` from its head file in the spool, with the world's work VMs (put into `held`)."""
+    head = spool / f"{order['build_id']}.head"
+    head.write_bytes(head_archive())
+    context = SimpleNamespace(log=io.StringIO())
+
+    async def main(workvms: WorkVms) -> Any:
+        if held is not None:
+            held.append(workvms)
+        monkeypatch.setattr(central_build, "workvms_for", lambda found: workvms)
+        built = await buildseams.run_build(context, order, head)
+        return built, context.log.getvalue(), await _metered(workvms)
+
+    return world.run(main)
+
+
+def test_a_central_build_runs_from_the_head_file_and_leaves_the_image_for_the_upload(
+    world: World, spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.scripts[build_command(SHA)] = (b"#1 DONE\n", "exited", 0)
+    world.built = BUILT
+    built, log, _metered = _central(world, spool, central_order(), monkeypatch)
+    image = spool / f"{BUILD_ID}.image"
+    assert built == central_build.Built(
+        "built", image, len(BUILT), hashlib.sha256(BUILT).hexdigest(), workvm_id=built.workvm_id
+    )
+    assert image.read_bytes() == BUILT
+    assert stat.S_IMODE(image.stat().st_mode) == 0o640
+    started = world.started[-1]
+    assert (started["command"], started["cwd"], started["timeout"]) == (build_command(SHA), "/workspace", "1800")
+    assert started["env"] == {}  # no credential and no repository: the platform's command only
+    assert "runner.ci central_build_started" in log
+    assert f"task_id={FIXED_TASK}" in log
+
+
+def test_a_central_build_vm_belongs_to_the_fixed_task_and_its_session(
+    world: World, spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While the build runs, its CI VM is metered to the fixed task's main session the order names (ADR-865 section 2)
+    and admitted as a VM of that task's organization."""
+    world.scripts[build_command(SHA)] = (b"", "exited", 0)
+    world.built = BUILT
+    held: list[WorkVms] = []
+    metered: list[Any] = []
+    rows: list[tuple[str, str, str]] = []
+
+    async def copying() -> None:
+        metered.extend(await _metered(held[0]))
+        rows.extend((row.task_id, row.org_id, row.scope) for row in await records.live(held[0].deps.db))
+
+    world.on_copy = copying
+    built, _log, after = _central(world, spool, central_order(), monkeypatch, held)
+    assert built.outcome == "built"
+    assert [vm.sessions for vm in metered if vm.vm_kind == "ci"] == [(FIXED_SESSION,)]
+    assert rows == [(FIXED_TASK, ORG, "ci")]
+    assert [vm for vm in after if vm.vm_kind == "ci"] == []  # the VM is gone after the build
+
+
+@pytest.mark.parametrize(
+    ("script", "image", "reason"),
+    [
+        ((b"error: no Dockerfile\n", "exited", 1), BUILT, "exit"),
+        ((b"", "timed_out", None), BUILT, "timeout"),
+        ((b"", "exited", 0), b"x" * (1024**2 + 1), "oversized"),
+        ((b"", "exited", 0), None, "error"),
+        ((b"", "killed", 137), BUILT, "error"),
+    ],
+)
+def test_a_central_build_that_ends_without_its_image_reports_its_reason(  # noqa: PLR0917 - fixtures and the case
+    world: World,
+    spool: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    script: tuple[bytes, str, int | None],
+    image: bytes | None,
+    reason: str,
+) -> None:
+    world.scripts[build_command(SHA)] = script
+    world.built = image
+    built, _log, _metered = _central(world, spool, central_order(), monkeypatch)
+    assert (built.outcome, built.reason, built.path) == ("failed", reason, None)
+    assert not (spool / f"{BUILD_ID}.image").exists()  # no partial archive for the upload
+
+
+def test_a_central_build_of_an_organization_without_credit_ends_error(
+    world: World, spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.exhausted.add(ORG)  # the credit check when the VM is asked for
+    built, log, _metered = _central(world, spool, central_order(), monkeypatch)
+    assert (built.outcome, built.reason, built.workvm_id) == ("failed", "error", None)
+    assert "code=credit_exhausted" in log
+
+
+def test_a_cancelled_central_build_deletes_its_vm_and_leaves_no_image(
+    world: World, spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub no longer orders the build (or the daemon stops) while its archive is copied: the cancel reaches the
+    build's task, whose end deletes the VM before the cancel goes on, and no partial image is left for an upload. The
+    cancel names the VM the build had, for the `ci.job` row `withdrawn` of `carry`."""
+    world.scripts[build_command(SHA)] = (b"", "exited", 0)
+    world.built = BUILT
+    copying = asyncio.Event()
+
+    async def hang() -> None:
+        copying.set()
+        await asyncio.Event().wait()
+
+    world.on_copy = hang
+    head = spool / f"{BUILD_ID}.head"
+    head.write_bytes(head_archive())
+    withdrawn: list[str | None] = []
+
+    async def main(workvms: WorkVms) -> list[Any]:
+        monkeypatch.setattr(central_build, "workvms_for", lambda found: workvms)
+        running = asyncio.ensure_future(central_build.build(SimpleNamespace(log=io.StringIO()), central_order(), head))
+        await copying.wait()
+        built = [vm.id for vm in await records.live(workvms.deps.db) if vm.scope == "ci"]
+        running.cancel()
+        with pytest.raises(central_build.Withdrawn) as ended:
+            await running
+        withdrawn.extend([ended.value.workvm_id, *built])
+        return [vm for vm in await records.live(workvms.deps.db) if vm.scope == "ci"]
+
+    assert world.run(main) == []  # the VM was deleted before the cancel went on
+    assert not (spool / f"{BUILD_ID}.image").exists()
+    assert withdrawn[0] is not None
+    assert withdrawn[0] == withdrawn[1]  # the VM the build had
+
+
+def test_a_former_attempts_image_is_replaced_and_a_device_without_work_vms_fails(
+    world: World, spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.scripts[build_command(SHA)] = (b"", "exited", 0)
+    world.built = BUILT
+    (spool / f"{BUILD_ID}.image").write_bytes(b"a former attempt")
+    built, _log, _metered = _central(world, spool, central_order(), monkeypatch)
+    assert (built.outcome, (spool / f"{BUILD_ID}.image").read_bytes()) == ("built", BUILT)
+
+    monkeypatch.setattr(central_build, "workvms_for", lambda context: None)
+    head = spool / "h.head"
+    alone = asyncio.run(central_build.build(SimpleNamespace(log=io.StringIO()), central_order(), head))
+    assert (alone.outcome, alone.reason) == ("failed", "error")

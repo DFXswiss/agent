@@ -515,7 +515,7 @@
       "additionalProperties": false
     },
     "body_quota": {
-      "description": "The windows the device fetched for the owner, or `unavailable: true` when the usage endpoint refused the owner's subscription token (401/403; 05-runner.md section 10.6): the hub then drops the owner's older windows. Optional `limited` (KOR-50, ADR-081 section 6): the latest observed limit of the owner's subscription; sent only to a hub whose device state carries model_fallback.api >= 1. Optional `subscription_id` (KOR-69, ADR-090 section 4): the reading belongs to that non-primary subscription record of the owner (without it: the owner's primary record); sent only to a hub whose device state carries subscriptions.api >= 1.",
+      "description": "The windows the device fetched for the owner, or `unavailable: true` when the usage endpoint refused the owner's subscription token (401/403; 05-runner.md section 10.6): the hub then drops the owner's older windows. Optional `limited` (KOR-50, ADR-081 section 6): the latest observed limit of the owner's subscription; sent only to a hub whose device state carries model_fallback.api >= 1. Optional `subscription_id` (KOR-69, ADR-090 section 4): the reading belongs to that non-primary subscription record of the owner (without it: the owner's primary record); sent only to a hub whose device state carries subscriptions.api >= 1. Optional `family` (the owner's own subscription login of the second agent program, owner decision of 2026-12-14): the reading belongs to the owner's own record of that provider family, kept under the family's own key; with it the item names no subscription_id, account_ref, limited or need; sent only to a hub whose device state carries subscriptions.api >= 8.",
       "anyOf": [
         {
           "type": "object",
@@ -525,6 +525,9 @@
             },
             "subscription_id": {
               "$ref": "../common.json#/$defs/uuid"
+            },
+            "family": {
+              "$ref": "#/$defs/quota_family"
             },
             "windows": {
               "type": "array",
@@ -565,6 +568,9 @@
             "subscription_id": {
               "$ref": "../common.json#/$defs/uuid"
             },
+            "family": {
+              "$ref": "#/$defs/quota_family"
+            },
             "unavailable": {
               "type": "boolean",
               "const": true
@@ -587,6 +593,13 @@
           "additionalProperties": false
         }
       ]
+    },
+    "quota_family": {
+      "type": "string",
+      "enum": [
+        "openai"
+      ],
+      "description": "the provider family of the second agent program whose own subscription login the reading belongs to (owner decision of 2026-12-14); only towards a hub with subscriptions.api >= 8"
     },
     "psi_percent": {
       "anyOf": [
@@ -3642,6 +3655,7 @@
                   ]
                 },
                 "reason": {
+                  "description": "the reason of the row; a central image build (event central_build, ADR-538 section 4c point 3) ends with exit, timeout, oversized or error as its report names them, or withdrawn when the hub no longer ordered it on the device and the device cancelled it (agent_runner.ci.central_build)",
                   "anyOf": [
                     {
                       "type": "string",
@@ -3714,8 +3728,13 @@
                   ]
                 },
                 "cpus": {
-                  "description": "the VM packages of the check (1 core and 2 GiB each, 13-work-vm.md section 2), a size of the table of the class of the device that ran it (ADR-1085 D10, D15), sent by every runner of the packages, which leaves size out (or sends it null); absent from older runners, whose size names the old size (history, optional since the VM packages)",
+                  "description": "the VM packages of the check (1 core and 2 GiB each, 13-work-vm.md section 2), a size of the table of the class of the device that ran it (ADR-1085 D10, D15), sent by every runner of the packages, which leaves size out (or sends it null); absent from older runners, whose size names the old size (history, optional since the VM packages), and absent from a row without a VM (accepted, refused)",
                   "$ref": "../common.json#/$defs/vm_cpus"
+                },
+                "check_id": {
+                  "description": "the log reference of the row (stage ended): the check whose ci.check event of the task holds its state, exit code and, for a red check, the masked failure tail (ADR-080 clarification of 2026-12-16; agent-platform task ci --job, get_task with ci); absent from controllers before it and from a check that never started",
+                  "type": "string",
+                  "pattern": "^ck-[0-9a-f]{12}$"
                 }
               },
               "required": [
@@ -5037,6 +5056,27 @@
             "body"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "origin_seq": {
+              "$ref": "../common.json#/$defs/positive"
+            },
+            "item_kind": {
+              "type": "string",
+              "const": "central_channel"
+            },
+            "body": {
+              "$ref": "#/$defs/body_central_channel"
+            }
+          },
+          "required": [
+            "origin_seq",
+            "item_kind",
+            "body"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -5646,6 +5686,25 @@
       "required": [
         "session_id",
         "boot_key",
+        "at"
+      ],
+      "additionalProperties": false
+    },
+    "body_central_channel": {
+      "description": "ADR-538 section 4b point 3 (contracts/changes/ADR-538.md, step P4 part 2b): the URL of a central executor's archive channel, its setting ARCHIVE_URL; sent only by a central executor to a hub whose central.api is 3 or more; the hub takes it only from a valid central executor, keeps every report as routing metadata and names the newest as channel in the route answer and in central.transfers",
+      "type": "object",
+      "properties": {
+        "url": {
+          "type": "string",
+          "pattern": "^https://[!-~]+$",
+          "maxLength": 2048
+        },
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "url",
         "at"
       ],
       "additionalProperties": false

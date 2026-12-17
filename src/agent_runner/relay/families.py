@@ -10,10 +10,14 @@ kind of the hub's order (ADR-818 section 5) it has an *injection*:
   the caller, never by this module;
 - `headers(secret)` - the headers that carry the credential (a `Secret` holds the opened value and the record's
   further fields an injection may need, such as an account header of a subscription);
-- `betas` - values appended to `anthropic-beta` (the subscription's `oauth-2025-04-20`).
+- `betas` - values appended to `anthropic-beta` (the subscription's `oauth-2025-04-20`);
+- `paths` - `(wire path, upstream path)` pairs where the provider's path differs from the wire's route (the second
+  program's subscription login: `/v1/responses` -> `/responses`, the path its direct form uses,
+  `agent_guest.relay_gateway.UPSTREAM_PATHS`); `upstream_path(path)` names the path the relay forwards to.
 
 `upstream_headers(incoming, injection, secret)` is the one place where a credential enters a request: it removes
-whatever the request carries that could name a credential or a connection (`STRIPPED`), then adds the injection.
+whatever the request carries that could name a credential, an account or a connection (`STRIPPED`), then adds the
+injection.
 
 ADR-1027 registers its families with `register` (`program_families`, at the end of this module); nothing else of the
 relay changes for a new family.
@@ -34,6 +38,7 @@ STRIPPED = frozenset(
         "authorization",
         "x-api-key",
         "x-goog-api-key",
+        "chatgpt-account-id",
         "proxy-authorization",
         "cookie",
         "host",
@@ -50,7 +55,8 @@ STRIPPED = frozenset(
     }
 )
 """Request headers the relay never forwards: every header that can carry a credential (the grant itself arrives in
-`authorization`), and the transport and hop-by-hop headers (RFC 9110 section 7.6.1)."""
+`authorization`) or name the account of one (`chatgpt-account-id`, which only the injection of the second program's
+subscription sets), and the transport and hop-by-hop headers (RFC 9110 section 7.6.1)."""
 
 
 @dataclass(frozen=True, repr=False)
@@ -72,6 +78,11 @@ class Injection:
     upstream: str
     headers: Callable[[Secret], list[tuple[str, str]]]
     betas: tuple[str, ...] = ()
+    paths: tuple[tuple[str, str], ...] = ()
+
+    def upstream_path(self, path: str) -> str:
+        """The provider's path of the wire path `path` (module docstring): `path` itself unless `paths` names it."""
+        return dict(self.paths).get(path, path)
 
 
 @dataclass(frozen=True)

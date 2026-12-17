@@ -16,6 +16,20 @@ one recipient:
 - `sig` = Ed25519 of the platform root over `P‖"central-secret-sig\0"‖canonical({...fields, sealed})`: the operator
   authors every central secret; a recipient and the hub take none the root did not sign.
 
+The image builds of the CI controller's loop (ADR-538 section 4c point 1, step P4, question Q3) add two kinds, each
+named by the operator (`NAME_RE`), with a body of its own (`BODIES`, checked by `body_refusal` before the operator CLI
+seals and when the central executor opens):
+
+- `registry_token`, named by the registry host (`HOST_RE`, for Docker Hub `registry-1.docker.io`): `{secret, username,
+  token_host}` - the token with read and write on the images of the build rules, the account it belongs to and the
+  host of the registry's token service;
+- `github_app`, named by the App's slug: `{secret, app_id}` - a private key of the dedicated GitHub App of the image
+  builds (Contents read and Metadata read only, never the App "agent CI") in PEM form (`pem`) and
+  the App's numeric ID.
+
+The build rules themselves name no secret: they are root-signed records in clear at the hub
+(`agent_hub.central.buildrule`).
+
 The operator CLI seals (`seal`, `agent-hub platform secret`); the hub only verifies (`verify`) and stores; the central
 executor opens (`agent_runner.relay.secrets`). The runner devices of the platform receive none (ADR-538 section 5:
 never the platform key of ADR-470).
@@ -39,17 +53,84 @@ from agent_hub.crypto.keys import ed25519_sign, ed25519_verify_b64u
 
 LABEL = b"central-secret\x00"
 LABEL_SIG = b"central-secret-sig\x00"
+REGISTRY_TOKEN, GITHUB_APP = "registry_token", "github_app"
 KINDS = {
     "platform_model_key": "platform",
     "platform_management_key": "management",
     "operator_subscription": None,
+    REGISTRY_TOKEN: None,
+    GITHUB_APP: None,
 }
-"""The kinds and their fixed name (None: the name is the label of the pool entry, `NAME_RE`)."""
+"""The kinds and their fixed name (None: the operator names it, `NAME_RE` - the label of the pool entry, the registry
+host or the App's slug)."""
+BODIES = {
+    "platform_model_key": frozenset({"secret"}),
+    "platform_management_key": frozenset({"secret"}),
+    "operator_subscription": frozenset({"secret", "owner", "expires_at"}),
+    REGISTRY_TOKEN: frozenset({"secret", "username", "token_host"}),
+    GITHUB_APP: frozenset({"secret", "app_id"}),
+}
+"""The names a body of each kind may hold (module docstring)."""
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$")
 FIELD_NAMES = frozenset({"created_at", "device", "id", "kind", "name", "version"})
 ITEM_NAMES = FIELD_NAMES | {"sealed", "sig"}
 MAX_VERSION = 2**31 - 1
+HOST_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
+"""A host of a registry or of its token service (the form of `agent_runner.ci.repos.HOST`)."""
+USERNAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,254}$")
+"""The account a registry token belongs to (the form `agent-ci registry set` took)."""
+MAX_APP_ID = 2**53 - 1
+"""The largest numeric ID of a GitHub App the body takes (an integer JSON carries exactly)."""
+PEM_RE = re.compile(r"^-----BEGIN [A-Z ]{1,40}-----\n(?:[A-Za-z0-9+/=]{1,76}\n){1,60}-----END [A-Z ]{1,40}-----$")
+"""A private key in PEM form, lines ended by `\\n` (`pem`): what GitHub generates for an App (an RSA key of 4096 bits
+takes 51 lines, so the sealed body stays within the 6144 bytes `hub.central_secret` takes)."""
+TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
+"""A token of a `registry_token` body: printable characters without blank."""
+BODY_INVALID = "body_invalid"
+"""The code of a body of `body_refusal` that is no body of its kind."""
+
+
+def _matches(value: object, *patterns: re.Pattern[str]) -> bool:
+    return isinstance(value, str) and all(pattern.fullmatch(value) is not None for pattern in patterns)
+
+
+def pem(text: str) -> str | None:
+    """`text` as the private key of a `github_app` body - PEM lines ended by `\\n`, surrounding blank space and `\\r`
+    dropped - or None when it is no such key."""
+    lines = [line.strip() for line in text.strip().replace("\r\n", "\n").split("\n")]
+    found = "\n".join(lines)
+    return found if PEM_RE.fullmatch(found) is not None else None
+
+
+def _secret_refusal(kind: str, data: Mapping[str, Any]) -> str | None:
+    """`registry_token` and `github_app`: the form of the body; a removed secret (`secret` null) holds nothing else."""
+    fits: bool
+    secret = data["secret"]
+    if secret is None:
+        fits = set(data) == {"secret"}
+    elif set(data) != BODIES[kind]:
+        fits = False
+    elif kind == GITHUB_APP:
+        app_id = data["app_id"]
+        number = isinstance(app_id, int) and not isinstance(app_id, bool) and 1 <= app_id <= MAX_APP_ID
+        fits = number and isinstance(secret, str) and pem(secret) == secret
+    else:
+        fits = (
+            _matches(secret, TOKEN_RE)
+            and _matches(data["username"], USERNAME_RE)
+            and _matches(data["token_host"], HOST_RE)
+        )
+    return None if fits else BODY_INVALID
+
+
+def body_refusal(kind: str, body: object) -> str | None:
+    """`BODY_INVALID` for a body of a `registry_token` or `github_app` secret that does not fit (module docstring), None
+    for a body that may be sealed or taken."""
+    if not isinstance(body, Mapping) or kind not in (REGISTRY_TOKEN, GITHUB_APP):
+        return BODY_INVALID
+    data = cast(Mapping[str, Any], body)
+    return _secret_refusal(kind, data) if "secret" in data else BODY_INVALID
 
 
 def check_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
@@ -60,6 +141,8 @@ def check_fields(fields: Mapping[str, Any]) -> dict[str, Any]:
     if kind not in KINDS or not isinstance(name, str) or not NAME_RE.fullmatch(name):
         fail("header_invalid")
     if KINDS[kind] is not None and name != KINDS[kind]:
+        fail("header_invalid")
+    if kind == REGISTRY_TOKEN and HOST_RE.fullmatch(name) is None:
         fail("header_invalid")
     if isinstance(version, bool) or not isinstance(version, int) or not 1 <= version <= MAX_VERSION:
         fail("header_invalid")

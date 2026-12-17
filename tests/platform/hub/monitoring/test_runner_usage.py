@@ -13,6 +13,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.monitoring import capacity, read
 from agent_hub.monitoring.rollup import (
     COARSE_SECONDS,
@@ -116,7 +117,7 @@ def both(watch: Watch, user: str, range_id: str) -> tuple[dict[str, Any], dict[s
     org = UUID(watch.mine.id)
     with watch.hub.pool.connection() as connection, connection.transaction():
         wgs = read.readable_wgs(connection, org, UUID(user))
-        plan = capacity.usage_plan(window, *capacity.progress(connection))
+        plan = capacity.usage_plan(window, watch.now(), *capacity.progress(connection))
         old = capacity.measured_entities(connection, org, wgs, window, plan)
         new = capacity.measured(connection, org, wgs, window, plan)
     return capacity.people_of(old, window.seconds), capacity.people_of(new, window.seconds)
@@ -180,6 +181,10 @@ def test_the_read_per_person_equals_the_read_per_session(watch: Watch) -> None:
                 assert new == old, (range_id, user.id, moment)
                 body = answer(watch, user, range_id)
                 assert {"people": body["people"], "total": body["total"]} == old
+                # the pass 10 minutes back, as production runs: nothing pending in any range, also in `30d` and
+                # `90d`, whose window ends hours after the clock (Review 2 of #1437)
+                if moment > bucket_start(watch.now()) - timedelta(hours=1):
+                    assert body["pending"] is None, range_id
         old_90, _ = both(watch, watch.admin.id, "90d")
         assert {person["user_id"] for person in old_90["people"]} == {watch.admin.id, watch.member.id}
         assert old_90["total"]["workvms"] >= 2
@@ -298,6 +303,62 @@ def test_the_back_fill_is_bounded_restartable_and_read_per_session_until_it_reac
         "SELECT wg_id, day, owner_id, entity_kind, entities FROM hub.runner_usage_last WHERE entities <> 0"
         " ORDER BY 1, 2, 3, 4"
     )
+
+
+@pytest.mark.parametrize("rolled", [None, "inside"])
+def test_the_raw_part_counts_a_work_vm_by_the_cores_of_its_guest(watch: Watch, rolled: str | None) -> None:
+    """The raw part of both reads (`_RAW_CORE`, `_RAW_SECONDS`): a work VM without a host value counts the guest's busy
+    share times its vCPUs (`rollup.cores`), a host value wins over the guest's, and a sample with neither adds no
+    core-seconds and no seconds - per session and per person alike, also through the hub."""
+    (session,) = sessions(watch, watch.mine.default_wg, watch.admin.id, [(3, None)])
+    guest = {"session_id": session, "cpus": 4, "cpu_probe": "ok"}
+    for minute in range(0, 50, 5):
+        raw(watch, "session", session, minute + 1, 1.0)
+        raw(watch, "workvm", "wvm-1a1a1a1a", minute + 1, None, cpu_busy_ratio=0.5, **guest)
+        raw(watch, "workvm", "wvm-1b1b1b1b", minute + 1, 3.0, cpu_busy_ratio=0.5, **guest)
+        raw(watch, "workvm", "wvm-1c1c1c1c", minute + 1, None, cpu_busy_ratio=None, **guest)
+    rolled_to(watch, NEVER if rolled is None else watch.now() - timedelta(hours=2))
+    watch.desk.execute("UPDATE hub.metric_rollup_cursor SET usage_before = %s, coarse_before = %s", NEVER, NEVER)
+    old, new = both(watch, watch.admin.id, "1h")
+    assert new == old
+    (person,) = old["people"]
+    # 10 samples of 15 s each: the session at 1 core, the work VMs at 2 (guest) and 3 (host) cores
+    assert person["session_core_seconds"] == pytest.approx(10 * 15 * 1.0)
+    assert person["workvm_core_seconds"] == pytest.approx(10 * 15 * (2.0 + 3.0))
+    assert person["measured_seconds"] == 3 * 10 * 15
+    assert answer(watch, watch.admin, "1h")["people"] == old["people"]
+
+
+@pytest.mark.parametrize("rolled", [None, "lagging"])
+def test_a_raw_part_longer_than_an_hour_is_pending(watch: Watch, rolled: str | None) -> None:
+    """The rollup pass never ran, or it stalled 3 hours back, over a `5h` window (hub-call-inventory M32): the raw
+    samples are read for the window's newest hour only (`RAW_SPAN`); the span between the bucket the pass reached and
+    that hour counts nothing and is named as `pending` - per session and per person alike, through the hub too - and a
+    work VM with samples only in that span is neither counted nor found."""
+    (session,) = sessions(watch, watch.mine.default_wg, watch.admin.id, [(6, None)])
+    guest = {"session_id": session, "cpus": 4, "cpu_probe": "ok"}
+    for minute in range(0, 280, 5):
+        raw(watch, "session", session, minute + 1, 1.0)
+        raw(watch, "workvm", "wvm-2b2b2b2b", minute + 1, None, cpu_busy_ratio=0.5, **guest)
+    raw(watch, "workvm", "wvm-2c2c2c2c", 150, 3.0, **guest)  # only in the pending span
+    reached = None if rolled is None else bucket_start(watch.now() - timedelta(hours=3))
+    rolled_to(watch, NEVER if reached is None else reached)
+    watch.desk.execute("UPDATE hub.metric_rollup_cursor SET usage_before = %s, coarse_before = %s", NEVER, NEVER)
+    window = capacity.parse_window("5h", watch.now())
+    raw_from = window.end - timedelta(seconds=capacity.RAW_SPAN)
+    # the samples of the newest hour, each of 15 s
+    newest = sum(1 for minute in range(0, 280, 5) if watch.now() - timedelta(minutes=minute + 1) >= raw_from)
+    old, new = both(watch, watch.admin.id, "5h")
+    assert new == old
+    (person,) = old["people"]
+    assert person["session_core_seconds"] == pytest.approx(newest * 15 * 1.0)
+    assert person["workvm_core_seconds"] == pytest.approx(newest * 15 * 2.0)
+    assert (person["sessions"], person["workvms"], person["measured_seconds"]) == (1, 1, 2 * newest * 15)
+    body = answer(watch, watch.admin, "5h")
+    assert body["people"] == old["people"]
+    assert body["pending"] == {"from": format_time(reached or window.start), "to": format_time(raw_from)}
+    # a raw part within the newest hour is read whole: nothing pending
+    assert answer(watch, watch.admin, "1h")["pending"] is None
 
 
 @pytest.mark.parametrize("rolled", [None, "inside"])

@@ -282,6 +282,10 @@ Size limits from `04-crypto.md` E8.
     its request (`requested_model`, ADR-818 §5) nor its owner's setting for subagents (`subagent_setting_model`, ADR-1032) named a model while the child has no binding of its own, ADR-631 §7;
     the child's device still drops a listed binding for a child whose request named a model, as its safeguard)
   - Partial index `session_live` (`id`) WHERE `state` NOT IN (`stopped`,`failed`) (rule E-87, hub migration `20261215134311_session_live`): the reads of the live sessions' access orders by their access key (`agent_hub.models.limits._SESSIONS`, `_UNDECIDED`, `_UNSERVED`) start from the live sessions, not from every order ever made.
+    `_SESSIONS` reads only the live sessions of the owners and devices its keys name and the orders whose own key it names (`session_access_key`).
+  - Partial index `session_device_occupying` (`device_id`) WHERE `state` IN (`requested`,`vm_assigning`,`vm_ready`,`sandbox_ready`,`agent_starting`,`prompt_delivering`,`working`,`idle`,`resuming`,`stopping`): the sessions that take a place on a device, children included.
+    It serves the occupancy count of every placement (`agent_hub.scheduler.occupancy.COUNTS`, ADR-1452); built concurrently, hub migration `20261216220500_central_build_device`.
+  - The sequence `placement_turn` (writer USAGE, hub migration `20261217120940_placement_turn`): the round of every placement decision, the tie key of equal devices (`agent_hub.scheduler.occupancy.next_turn`); it only grows.
   - Notes: `context_*`: how a main session continued the conversation (ADR-072 §7, KOR-33): `fallback` always with a fallback reason (`context_missing`, `context_invalid`, `context_unavailable`, `version_incompatible`, `restore_failed`, `model_family_changed` - the checkpoint's session was served across provider families, ADR-791, hub migration `0101_session_model_binding`;
     `context_overflow` - the checkpoint's session failed `context_overflow`, ADR-064 section 1a, hub migration `20261210234751_context_overflow_fallback`);
     `restored` with no reason or `workspace_partial`/`workspace_omitted`/`golden_switch` (the session's VM was switched to a newer golden while it was paused, ADR-093 §4)/`workspace_from_git`/`workspace_unsaved` (a checkpoint without workspace: the code comes back from git, and with `workspace_unsaved` changes git did not hold are lost or were not counted;
@@ -459,6 +463,8 @@ person's access to its workgroup (`wg_access`, `wg`, `org_member`); it adds no t
 The
 fields of the time of WM-16b (ADR-906 §9) read the two estimate columns of `task` and, for `time_spent`, the live rows
 of `work_log` (§2.4.8), summed once per task.
+The fields `start` and `due` of WM-09 (ADR-906 §5) read the two date columns of `task` (§2.4.10) and are of the kind
+`day`, a calendar day without a time zone.
 
 Tasks the system books as completed (HOT-53, migration `0058_task_completion`): `task.completed_by` text NULL (`user`,
 `system`, `agent`) names who closed a task as completed - a person, the system after the pull requests the task opened
@@ -467,6 +473,8 @@ all ended, or its own agent; NULL while it is open and for a task closed before 
 `pr_link.outcome` text NULL
 (`merged`, `closed`), `pr_link.outcome_at` (GitHub's time of it) and `pr_link.outcome_seen_at` (the hub's time of the
 device's report) record what became of a pull request a task opened (check `pr_link_outcome`: all three or none).
+An outcome the hub booked from the conflict watch before the device reported it has the hub's time of the watch's read
+as `outcome_at` and the hub's time of the booking as `outcome_seen_at`, until the device's report brings GitHub's time.
 The hub serves `outcome` and `outcome_at` on every link row and counts a task's links on its row (`pr_links`, and
 `pr_open` = those whose `outcome` is NULL; contracts/changes/PR-LINKS.md); nothing of it is stored twice.
 
@@ -876,12 +884,42 @@ The history triggers `board_history`, `board_column_history`,
 the column, so the migration writes no history row) keep every overwritten value (§2.10); no route answers a row of
 `row_history`, so the kept ranks stay the hub's as well.
 
+#### 2.4.10 Start and due dates and the due days (WM-09, ADR-906 §5 and §9)
+
+Migration `20261216091853_work_dates` (`-- requires: 20261214072516_work_logs`).
+Days, IDs and a time only.
+An organization, workgroup or task ID of the new table has no foreign key (as in §2.4.6).
+Nothing is deleted: the writer role has `SELECT` and `INSERT` on `task_due_day`, and every overwritten date of a task
+is kept (§2.10).
+
+- Table: `task_due_day`
+  - Columns: `task_id` uuid NOT NULL, `day` date NOT NULL, `org_id` uuid NOT NULL, `wg_id` uuid NOT NULL, `at` timestamptz NOT NULL; PRIMARY KEY (`task_id`, `day`); index `task_due_day_order` (`at`, `task_id`)
+  - Notes: one row per task and UTC day on which the due-day job `dates.due` found the task's due day reached (`agent_hub.dates.due`, ADR-906 §12 invariant 15: the hub's day without a reader is the UTC day).
+    It is the record of "once" - the job inserts with ON CONFLICT DO NOTHING and notifies only for the rows it inserted - and the event the trigger "a due day reached" of a rule (ADR-906 §8, WM-14) reads in the order of `task_due_day_order`.
+    Append-only by grant.
+
+`task` gains two columns: `start_date` date NULL CHECK `task_start_date` and `due_date` date NULL CHECK
+`task_due_date`, each a day from 1900-01-01 to 2999-12-31 (`agent_hub.tasks.days.DAY_MIN` and `DAY_MAX`, the one bound
+of the fields route, the contract `work_day`, the query language and the agent tool; a test compares them), and
+CHECK `task_dates_order` (`start_date` ≤ `due_date` where both are set).
+NULL is no date, which every existing task takes without a rewrite of its row.
+Indexes: `task_due` (`wg_id`, `due_date`) WHERE `due_date` IS NOT NULL and `task_start` (`wg_id`, `start_date`) WHERE
+`start_date` IS NOT NULL serve a query over a date within the workgroup of the task list; `task_due_open` (`due_date`,
+`id`) WHERE `due_date` IS NOT NULL AND `status` <> 'completed' serves the scan of the due-day job; `task_topic_epic`
+(`topic_id`, `rank`) WHERE `issue_type` IN ('epic', 'custom') serves the timeline, which reads a topic's epics by rank.
+The history trigger `task_history_dates` (watching `start_date`, `due_date`) keeps every overwritten date (§2.10), a
+cleared one included.
+The previous hub code names neither column nor the table (ADR-906 §12 invariant 6).
+
 ### 2.5 Operations
 
 - Table: `operation`
   - Columns: `id` PK, `org_id`, `wg_id`, `task_id`, `session_id`, `device_id`, `actor_id` (task owner), `github_identity` NULL, `triggered_by` NULL (KOR-47), `type`, `state` CHECK in (`received`,`rejected`,`accepted`,`duplicate`,`denied`,`executing`,`succeeded`,`failed`,`expired`), `error_code` NULL, `retryable` bool, `dedupe_epoch` NULL, `dedupe_tag` NULL, `duplicate_of` NULL, `attempt` int,
-    `params_event_id` NULL, `result_event_id` NULL, `created_at` (session request time), `decided_at`, `started_at`, `finished_at`, `executor_id` NULL (hub migration `20261210111730_central_executor`; partial indexes `operation_executor_open` (`executor_id`,`decided_at`) WHERE open and `operation_routed` (`device_id`,`decided_at`) WHERE `executor_id` IS NOT NULL)
-  - Notes: `executor_id`: the central executor the hub routed an accepted credential operation to (ADR-538 step P1, 03-api.md §8.3); NULL: the session's device executes it
+    `params_event_id` NULL, `result_event_id` NULL, `created_at` (session request time), `decided_at`, `started_at`, `finished_at`, `executor_id` NULL (hub migration `20261210111730_central_executor`; partial indexes `operation_executor_open` (`executor_id`,`decided_at`) WHERE open and `operation_routed` (`device_id`,`decided_at`) WHERE `executor_id` IS NOT NULL;
+    for the field `routed` of the desired state `operation_routed_open` (`device_id`,`decided_at`,`id`) WHERE routed and open and `operation_routed_finished` (`device_id`,`finished_at`) WHERE routed, built concurrently, hub migration `20261216141431_operation_routed_window_indexes`)
+    `boot_key` bytea(32) NULL and `boot_sig` bytea(64) NULL, both or neither (check `operation_handover_boot`, hub migration `20261216063512_operation_handover`)
+  - Notes: `executor_id`: the central executor the hub routed an accepted credential operation to (ADR-538 step P1, 03-api.md §8.3); NULL: the session's device executes it.
+    `boot_key`, `boot_sig`: the session's boot key and the device's signature over it that a registration names with its hand-over (ADR-538 §4b point 1, 03-api.md §8.3), set with the row and never changed; the hub only stores, compares and hands them on; NULL without a hand-over
 - Table: `operation_transition` [AO]
   - Columns: (`operation_id`,`seq`) PK, `state`, `error_code`, `at`, `by_id`
 - Table: `child_prompt` (migration `0104_child_prompts`)
@@ -1316,6 +1354,7 @@ the column, so the migration writes no history row) keep every overwritten value
 - Table: `subscription_quota`
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `windows` jsonb NULL, `unreadable` bool (= `windows IS NULL`), `fetched_at`, `device_id`
   - Notes: the newest reading of each further Claude subscription (KOR-69, hub migration 0033, ADR-090 §4; the primary record keeps `quota_snapshot`)
+  - Notes: also the newest reading of an owner's own subscription login of the second agent program (`quota.family`, 05-runner.md §10.6)
 - Table: `subscription_need`
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `cause` CHECK in (`token_expiring`,`token_expired`,`token_refused`,`renewal_failed`), `blocker` NULL CHECK in (`mailbox_missing`,`human_check`,`login_failed`,`manual`), `since`, `fetched_at` (`since <= fetched_at`), `device_id`
   - Notes: what a subscription (a further one or the primary record) needs before it can be measured again, as the measuring device reports it (`quota.need`, SUB-NEED, hub migration 0052, 05-runner.md §10.6a): `since` stays while the row exists, a newer reading without need removes it, it never expires; a new `blocker` notifies the owner (`subscription.attention`)
@@ -1332,6 +1371,7 @@ the column, so the migration writes no history row) keep every overwritten value
   - Columns: (`credential_id` → `credential` ON DELETE CASCADE, `bucket`) PK, `owner_id`, `at` (`bucket <= at`), `reading` jsonb, `state` jsonb, `fable_state` jsonb; indexes (`owner_id`, `bucket`), (`bucket`)
   - Notes: the course of the readings of every Claude subscription record, primary and further (SUB-HISTORY, hub migration 0062_subscription_history, ADR-091 §3c): per 5-minute bucket of the measurement time the newest measurement – the reading and the states as `GET /v1/me/subscriptions` gives them at its time;
     read for 90 days (job `subscriptions.prune_history`, which since E-66 keeps the older samples in `row_history`, §2.10; the newest sample of each record stays whatever its age); the hub computes the chart "net free" of `GET /v1/me/subscriptions/summary` from it (ADR-091 §3e)
+  - Notes: also the samples of an owner's own `openai_subscription` login, under that record, written after each `quota.family` (`history.record_family_reading`, 05-runner.md §10.6) with the states of a further subscription and the limit of `own:<family>:<owner>`
 - Table: `operator_sample`
   - Columns: (`device_id`, `label`, `bucket`) PK, `at` (`bucket <= at`), `entry` jsonb; index (`bucket`)
   - Notes: the same per token file of a platform device: its snapshot entry with its windows at its read, from which the course of `GET /v1/me/subscriptions/summary` computes its entry of `GET /v1/orgs/{org}/quotas` then and after each later reset (an entry stored before as that computed entry is read back by `fable_floor`) (SUB-HISTORY, hub migration 0062_subscription_history);
@@ -1340,21 +1380,38 @@ the column, so the migration writes no history row) keep every overwritten value
   - Columns: `device_id` PK, `announced_at`
   - Notes: platform devices that announced a management key (`dfx_key_state`, ADR-081 §7); target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62), P3): only central executors announce it, never a runner device
 - Table: `central_secret`
-  - Columns: PK (`id`, `version`, `device_id`), `kind` (`platform_model_key`, `platform_management_key`, `operator_subscription`), `name`, `created_at`, `sealed` bytea, `sig` bytea (64 bytes), `stored_at`; writer grants SELECT, INSERT (hub migration `20261212130514_central_secrets`)
+  - Columns: PK (`id`, `version`, `device_id`), `kind` (`platform_model_key`, `platform_management_key`, `operator_subscription`, `registry_token`, `github_app`), `name`, `created_at`, `sealed` bytea, `sig` bytea (64 bytes), `stored_at`; writer grants SELECT, INSERT (hub migration `20261212130514_central_secrets`)
+  - Kinds of the image builds: `registry_token` and `github_app` (ADR-538 §4c, hub migration `20261216102453_central_build_records`)
   - Notes: the operator's secrets sealed to the central executors (ADR-538 §5; 04-crypto.md §4.15e): one row per version and recipient, ciphertext only, signed by the root; appended, never changed or deleted (E-66); the newest version of a secret counts (`agent_hub.central.secrets`)
+- Table: `build_rule`
+  - Columns: PK (`id`, `version`), `label`, `removed` boolean (true: the version that ends the rule), `rule` jsonb (null exactly when `removed`), `created_at`, `sig` bytea (64 bytes), `stored_at`; index `build_rule_label` (`label`, `version` DESC); writer grants SELECT, INSERT (hub migration `20261216102453_central_build_records`)
+  - Notes: the operator's build rules of the image builds (ADR-538 §4c; 04-crypto.md §4.15i), in clear because the hub schedules the builds (E-88), each version signed by the root; appended, never changed or deleted (E-66); the newest version of a rule counts (`agent_hub.central.build_rules`)
+  - Label: a label belongs to one ID for good - the hub refuses a version whose label a version of another ID ever carried (`label_taken`, read through `build_rule_label`) and a version that renames its ID's rule (`label_changed`), so a removed rule comes back under its own ID
+- Table: `central_build`
+  - Columns: PK (`id`, `seq`), `rule_id`, `version`, `label`, `image`, `head` (40 hex), `state` (`waiting`, `judge`, `fetch`, `placing`, `building`, `upload`, `publish`, `superseded`, `published`, `retagged`, `unchanged`, `failed`, `error`), `reason` NULL, `executor_id` NULL, `device_id` NULL, `placements` (0-4), `retries` (0-5), `size` NULL, `sha256` NULL, `at`, `n` bigserial UNIQUE;
+    index `central_build_rule` (`rule_id`, `n` DESC); writer grants SELECT, INSERT (hub migration `20261216134418_central_builds`)
+  - Index `central_build_device` (`device_id`, `id`, `seq`) WHERE `state` IN ('building', 'upload'): the rows of the builds that run on a device, for the occupancy count of every placement (`agent_hub.scheduler.occupancy.COUNTS`, ADR-1452); built concurrently, hub migration `20261216220500_central_build_device`
+  - Notes: the central image builds of the build rules (ADR-538 §4c points 2 and 3): one row per state of a build (one head of one rule), appended, never changed or deleted (E-66); the newest row of a rule is the state of its newest build (`agent_hub.centralbuilds.store.NEWEST`); every row writes the audit row `central_build.state`
+- Table: `central_build_read`
+  - Columns: PK `id` bigserial, `rule_id`, `head` NULL, `failure` NULL (GitHub's code), `failure_text` NULL (GitHub's message, at most 200 characters), `status` NULL (GitHub's HTTP status, 100-599), `quota_remaining` NULL, `quota_limit` NULL, `quota_reset` NULL (the App account's quota as the read left it), `at`;
+    exactly one of `head` and `failure`; index `central_build_read_rule` (`rule_id`, `id` DESC); writer grants SELECT, INSERT (hub migration `20261216134418_central_builds`)
+  - Notes: what the hub's read of a rule's branch gave when it differs from the newest row of the rule - the head, or GitHub's code, message and HTTP status with the App account's quota (`not_found` for a branch that does not exist, `not_configured` without the hub's read App, `rate_limited` while the quota is spent) -
+    so a rule is shown with GitHub's error once until it changes (ADR-538 §4c point 2, ADR-1316 §4); a change of the quota alone writes no row, and the audit row `central_build.read` carries the code, the status and the quota but not the message
 - Table: `relay_key`
   - Columns: PK `id` bigserial, `session_id` → `session`, `device_id`, `boot_key` bytea (32 bytes), `reported_at`; writer grants SELECT, INSERT (hub migration `20261212130513_relay_grants`)
   - Notes: the public boot keys runners reported for their sessions (outbox item `relay_key`, ADR-538 §3a): appended, never changed or deleted (E-66); the newest row of a session counts (`agent_hub.central.relay`)
-- Table: `central_channel` **(Target of ADR-538 §4b, step P4, not built)**
-  - Columns: PK `id` bigserial, `executor_id` → `device`, `url`, `reported_at`; writer grants SELECT, INSERT
+- Table: `central_channel`
+  - Columns: PK `id` bigserial, `executor_id` (no foreign key, like `central_certificate`), `url` (`https`, printable ASCII, at most 2048 characters), `reported_at`; index (`executor_id`, `id` DESC); writer grants SELECT, INSERT (hub migration `20261216122457_central_channel`)
   - Notes: the URLs of the central executors' archive channels (outbox item `central_channel`, accepted only from a valid central executor; 03-api.md §4.16a and §6.1): routing metadata, appended, never changed or deleted (E-66); the newest row per executor counts and is named as `channel` in the answer of `central-checks/route` and in `central.transfers`
+    Hub-wide like the certificates: every org export carries it completely (its rule in `src/agent_hub/backup/tables.py`).
 - Table: `central_route`
   - Columns: PK `id` bigserial, `operation_id`, `session_id`, `device_id` (the session's device that asked), `type`, `executor_id`, `executor_seq` bigint ≥ 0 (the executor's certification the guest seals to), `routed_at`; index (`operation_id`, `id` DESC); writer grants SELECT, INSERT (hub migration `20261216020141_central_transfer`)
   - Notes: the central executor the hub named for an operation's pre-check (`POST /v1/device/central-checks/route`, ADR-538 §4b, `agent_hub.central.transfers`): appended, never changed or deleted (E-66); a new route of the same operation is a new row, and the newest row counts.
 - Table: `central_transfer`
   - Columns: PK `id` bigserial, `operation_id`, `session_id`, `step` (`came`, `taken`, `redeliver`), `kind` NULL (`params`, `check`, `gitstate`, `result`, `result_gone`; NULL exactly for `redeliver`),
     `device_id` (the session's device: the sender of `params`, the receiver of every other kind, the requester of a re-delivery), `executor_id`, `boot_key` bytea(32) NULL and `boot_sig` bytea(64) NULL (exactly for `redeliver`), `at`;
-    index (`operation_id`, `id`); writer grants SELECT, INSERT (hub migration `20261216020141_central_transfer`)
+    index (`operation_id`, `id`); writer grants SELECT, INSERT (hub migration `20261216020141_central_transfer`);
+    partial indexes (`executor_id`, `at`, `id`) for `came` of `params` and for `redeliver`, and (`device_id`, `at`, `id`) for `came` of every other kind, for the lists of `central` `api` 3 (hub migration `20261216122457_central_channel`)
   - Notes: the hub's record of the transfer relay of a handed-over operation (03-api.md §4.16a): every value that came into the relay, every value a receiver took and every request for re-delivery, metadata only - no item, no seal, no size.
     `peek` answers `pending`, `lost` and `gone` from it, also after a restart of the hub, which loses what the relay held in memory; appended, never changed or deleted (E-66).
 - Table: `relay_grant`
@@ -1649,7 +1706,8 @@ turns a delete of the previous hub code into nothing.
     the longer hold and the lower remaining win) and `github_budget_window` (sessions are only added; both `20261212160512_github_budgets`)
 - Class: `kept`
   - Meaning: the hub never deletes or overwrites the row
-  - Tables: `operation` (`executor_id` set once with the decision, `20261210111730_central_executor`), `session_ping`, `device_request`, `device_response`, `device_enrollment`, `context_start_failure`, `community_epoch`, `community_wrap`, `community_reject`, `platform_key`, `platform_key_wrap`, `renewal_handover` (the confirmation is set once, `20261211140635_renewal_handover`),
+  - Tables: `operation` (`executor_id` set once with the decision, `20261210111730_central_executor`;
+    `boot_key` and `boot_sig` set with the row, `20261216063512_operation_handover`), `session_ping`, `device_request`, `device_response`, `device_enrollment`, `context_start_failure`, `community_epoch`, `community_wrap`, `community_reject`, `platform_key`, `platform_key_wrap`, `renewal_handover` (the confirmation is set once, `20261211140635_renewal_handover`),
     `minted_handover` (the confirmation is set once, `20261215193222_minted_handover`), `support_access`,
     `task_pin` (an unpin sets `unpinned_at`, pinning again adds a row; not append-only, `0096_task_pins`), `task_watcher` (ending a watch sets `ended_at` and `ended_by` once, watching again adds a row; every opened and ended watch is audited as `task.watch` / `task.unwatch`; `20261211180947_work_watchers`), `task_mention` (the writer may only insert; a repeated mention changes nothing;
     `20261211180947_work_watchers`), `work_log` (a void sets `voided_at` and `voided_by` once, an edit adds the log that replaces it, the trigger `work_log_kept` refuses every other change and every delete; every log and void is audited as `task.worklog` / `task.worklog_void`; `20261214072516_work_logs`), `telegram_bot_use` (a removed or replaced bot keeps its row with `removed_at`;
@@ -1756,6 +1814,10 @@ wipe never changes the identity (legacy rule).
   - Notes: `pushed_origin_seq`, `hub_ws_last_connect`, `outbox_numbering` (counted up by every renumbering that moved or took away a numbered item of the outbox, `sync.outbox.position`)
 - Table: `inbox_cursor`
   - Columns: `scope_id` PK, `scope_seq`
+- Table: `inbox_start`
+  - Columns: `scope_id` PK, `start_seq`, `begun_at` (runner migration `20261216093000_inbox_start`)
+  - Notes: the present position at which the device began a workgroup scope it got for the first time (ADR-538 §6a, `05-runner.md` §2.3); events at or below it are fetched only as named.
+    No row: the scope was pulled from its start.
 - Table: `golden`
   - Columns: `version` PK, `lima_name`, `claude_version`, `guest_version`, `image_digest`, `built_at`, `state` CHECK in (`building`,`ready`,`retired`), `guest_changes` text[] default empty (runner migration `0058_golden_guest_changes`)
   - Notes: `guest_changes`: the names of the guest contract changes of the golden's guest (`src/agent_guest/contract_changes/`), which the gates after guest 0.32.0 ask for (ADR-491); empty for a golden of the former rule
@@ -1781,7 +1843,7 @@ wipe never changes the identity (legacy rule).
   - Columns: (`owner_id`,`kind`) PK, `version`, `record` jsonb (encrypted record as stored at the hub)
   - Notes: decrypted only in memory; for `github` the owner's primary record.
     Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §6 (rule [E-62](../KONZEPT.md#e-62), step P6): this table and the other credential tables of the runner store (`github_identity_cache`, `github_minted`, `subscription_cache`, `subscription_renewal`, `operator_binding`, `operator_origin`, `operator_github_user`, `mailbox_seen`, `access_limit`, `dfx_key`, `dfx_key_issued`,
-    `orchestrator_state`) and the `scope_key` rows of the scopes `cred` and `platform` are emptied on a runner device of the platform; their functions run in the central executor.
+    `orchestrator_state`, `central_kept_copy`, `central_kept_params`) and the `scope_key` rows of the scopes `cred` and `platform` are emptied on a runner device of the platform; their functions run in the central executor.
     The rows below describe the state built today
 - Table: `auto_merge_attempt` (ADR-695 §10, runner migrations `20261211125621_auto_merge_attempt`, `20261212064007_auto_merge_attempt_settled`, `20261215135430_auto_merge_attempt_unclear`, `20261215223519_auto_merge_attempt_head_sha`)
   - Columns: `id` uuid PK (the attempt ID the hub ordered), `task_id`, `wg_id`, `epoch`, `tag`, `outcome` NULL (`merged`, `refused`, `outdated`), `code` NULL, `created_at`, `done_at` NULL, `reported_at` NULL, `head_key` NULL (43 b64u), `head_sha` NULL (40 or 64 lower-case hex: the head the hub ordered, in the clear, ADR-1316 P5; null for a row written before)
@@ -1790,6 +1852,13 @@ wipe never changes the identity (legacy rule).
 - Table: `subscription_cache` (KOR-69, runner migration 0032)
   - Columns: Claude subscription records by ID (encrypted as at the hub, with owner, primary mark and version)
   - Notes: the further subscriptions this device logs in, measures and re-seals (ADR-090)
+- Table: `central_kept_copy` (ADR-538 §4b point 3, runner migration `20261216230556_central_kept`)
+  - Columns: `operation_id` uuid PK, `session_id`, `type`, `result` bytea and `gitstate` bytea NULL (sealed to the executor's own device key), `device_id` and `boot_key` (where the copy goes), `due` boolean, `kept_at`, `ended_at` NULL
+  - Notes: only in use on a central executor (`agent_runner.central.operations.Kept`): its own copies of the result and git metadata answer of a handed-over operation, never in the clear.
+    `due` is true while the post to the hub is still owed; `ended_at` is the first round that found the operation no longer listed in `central.operations`, and the row goes 30 minutes later.
+- Table: `central_kept_params` (same migration)
+  - Columns: `operation_id` uuid PK, `session_id`, `type`, `items` jsonb (the sealed items of a pre-check as they came), `kept_at`
+  - Notes: only in use on a central executor; the row goes 30 minutes after it came.
 - Table: `relay_grant` (ADR-538 §3a, runner migration `20261212130515_relay_grant`)
   - Columns: the session grants a central executor issued for the central model relay: grant ID, session, boot key, the SHA-256 of the token (never the token), issued and ended time
   - Notes: only in use on a central executor (`agent_runner.relay.grants`); a grant ends with its session, its boot key or a newer grant the hub lists

@@ -139,6 +139,7 @@ class Rules:
     light: bool = True
     migrations: Any = "success"
     wording: bool = True
+    bodies: tuple[str | None, str | None] = (None, None)
 
     def modules(self) -> dict[str, Any]:
         rules = self
@@ -171,7 +172,7 @@ class Rules:
             return rules.light
 
         async def guarded(*_: Any) -> Any:
-            return SimpleNamespace(draft_hold="none", review1="clean", review2="clean")
+            return SimpleNamespace(draft_hold="none", review1="clean", review2="clean", bodies=rules.bodies)
 
         async def keeps(*_: Any) -> bool:
             return rules.wording
@@ -218,6 +219,7 @@ EXPECTED = {
     "protected": False,
     "head_at": "2026-12-15T09:00:00.000Z",
     "change_class": "none",
+    "class_check": None,
     "head_release": False,
     "review1": "clean",
     "guard_source": "approval",
@@ -416,6 +418,72 @@ def test_a_protected_path_and_a_class(rules: Rules) -> None:
         assert build(read).facts["change_class"] == "none"
 
 
+TESTS_CLASS = json.dumps({"schema": "auto-merge/v1", "classes": {"tests": {"paths": ["tests/**"]}}})
+SWITCHES = {"new_view": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}}}
+
+
+def declared_world(body: str, files: list[dict[str, Any]], switches: dict[str, Any] | None = None) -> Answers:
+    """A finished head whose text declares a class (ADR-1276, correction of 2026-12-16)."""
+    read = world()
+    read.answers[f"/repos/{REPO}/pulls/{NUMBER}/files"] = files
+    read.pulls = [pull(changed_files=len(files), body=body)]
+    read.files[".github/auto-merge.json"] = TESTS_CLASS
+    read.files["src/agent_hub/features.json"] = json.dumps(
+        {"schema": "features/v1", "features": SWITCHES if switches is None else switches}
+    )
+    return read
+
+
+BUGFIX_FILES = [{"filename": "src/agent_hub/a.py"}, {"filename": "tests/hub/test_a.py"}]
+FEATURE_FILES = [{"filename": "src/agent_hub/view.py"}, {"filename": "tests/t.py"}]
+FEATURE_TEXT = "<details>\nAuto-merge class: feature_off\nFeature flag: new_view\n</details>"
+
+
+def confirmed(name: str) -> tuple[str, str]:
+    """The texts of a counted Review 1 and Review 2 comment that both confirm `name`."""
+    return (f"First review\n<details>\nAuto-merge class confirmed: {name}\n</details>",
+            f"Second review\n<details>\nAuto-merge class confirmed: {name}\n</details>")  # fmt: skip
+
+
+def test_a_declared_bug_fix_and_a_switched_feature_are_classes_of_the_head(rules: Rules) -> None:
+    """The owner's correction of 2026-12-16: the class the text declares and both reviews of the head confirm, with
+    the hub's mechanical checks."""
+    rules.bodies = confirmed("bugfix")
+    built = build(declared_world("Auto-merge class: bugfix", BUGFIX_FILES))
+    assert (built.facts["change_class"], built.facts["class_check"]) == ("bugfix", None)
+    rules.bodies = confirmed("feature_off")
+    built = build(declared_world(FEATURE_TEXT, FEATURE_FILES))
+    assert (built.facts["change_class"], built.facts["class_check"]) == ("feature_off", None)
+    # the same heads without the reviews' confirmation are in no class: the hub judges no kind of change
+    rules.bodies = (confirmed("bugfix")[0], None)
+    built = build(declared_world("Auto-merge class: bugfix", BUGFIX_FILES))
+    assert (built.facts["change_class"], built.facts["class_check"]) == ("none", "class_unconfirmed")
+    # the paths decide first: a tests-only head stays `tests`, whatever the text declares
+    built = build(declared_world("Auto-merge class: bugfix", [{"filename": "tests/hub/test_a.py"}]))
+    assert (built.facts["change_class"], built.facts["class_check"]) == ("tests", None)
+
+
+def test_a_declared_class_that_does_not_hold_names_why(rules: Rules) -> None:
+    rules.bodies = confirmed("bugfix")
+    on = {"new_view": {"environments": {"dev": True, "stg": False, "prd": True, "local": True}}}
+    for read, reason in (
+        (declared_world(FEATURE_TEXT, FEATURE_FILES, on), "switch_on"),  # the switch is on in production
+        (declared_world("Auto-merge class: bugfix", BUGFIX_FILES[:1]), "bugfix_without_test"),
+        (declared_world("Auto-merge class: bugfix", [*BUGFIX_FILES, {"filename": "pyproject.toml"}]), "class_paths"),
+    ):
+        built = build(read)
+        assert (built.facts["change_class"], built.facts["class_check"]) == ("none", reason)
+    # a protected path is a condition of its own: the class holds, `protected` holds the merge
+    read = declared_world("Auto-merge class: bugfix", [*BUGFIX_FILES, {"filename": "secret/key.py", "patch": "+"}])
+    built = build(read)
+    assert (built.facts["change_class"], built.facts["protected"]) == ("bugfix", True)
+    # a file list that does not read is never a declared class
+    read = declared_world("Auto-merge class: bugfix", BUGFIX_FILES)
+    read.answers[f"/repos/{REPO}/pulls/{NUMBER}/files"] = GitHubAppError("unavailable", 502)
+    built = build(read)
+    assert (built.facts["change_class"], built.facts["class_check"]) == ("none", "class_paths")
+
+
 def test_the_time_of_the_head(rules: Rules) -> None:
     read = world()
     read.answers[f"/repos/{REPO}/commits/{HEAD}"] = {"commit": {"committer": {"date": "2026-12-15T09:30:00Z"}}}
@@ -436,6 +504,40 @@ def test_merge_methods_out_of_form_are_none(rules: Rules) -> None:
     assert build(read).facts["merge_methods"] == []
     read.answers[f"/repos/{REPO}/rules/branches/develop"] = GitHubAppError("unavailable", 502)
     assert build(read).facts["merge_methods"] == []
+
+
+STALE_NOTE = {
+    "title": "ci after review 1",
+    "message": f"the branch moved after the gate's check ({'d' * 40} -> {HEAD}); post Review 1 for the new head",
+}
+
+
+def test_the_triage_of_a_coordinated_head(rules: Rules) -> None:
+    """ADR-1467: the build of a coordinated head adds `triage` - the gate's failure of an older head on this head left
+    out of `red` and `checks`, which the gate rules hold like `checks` -; auto-merge's own facts stay as they are, and
+    a build without `triage` reads no annotation."""
+    read = world()
+    base = f"/repos/{REPO}"
+    read.answers[f"{base}/commits/{HEAD}/check-runs"] = {
+        "check_runs": [run_("check", "failure", ident=21), run_("check", ident=22)]
+    }
+    read.answers[f"{base}/check-runs/21/annotations"] = [STALE_NOTE]
+    built = asyncio.run(hubfacts.build(read, REPO, NUMBER, protected=(), now=NOW, triage=True))
+    assert (built.facts["red_checks"], built.facts["checks"]) == (True, "failure")
+    assert built.facts["triage"] == {"stale": 1, "red": False, "checks": "success", "rerun": [], "going": False}
+    rules.light = False
+    built = asyncio.run(hubfacts.build(read, REPO, NUMBER, protected=(), now=NOW, triage=True))
+    assert built.facts["triage"]["checks"] == "failure"
+    rules.light, rules.gate = True, False
+    built = asyncio.run(hubfacts.build(read, REPO, NUMBER, protected=(), now=NOW, triage=True))
+    assert built.facts["triage"]["checks"] == "failure"
+    rules.gate = True
+    read.answers[f"{base}/actions/runs"] = GitHubAppError("unavailable", 502)  # the required workflows do not read
+    built = asyncio.run(hubfacts.build(read, REPO, NUMBER, protected=(), now=NOW, triage=True))
+    assert built.facts["triage"]["checks"] == "failure"
+    read.answers[f"{base}/commits/{HEAD}/check-runs"] = GitHubAppError("unavailable", 502)
+    assert "triage" not in asyncio.run(hubfacts.build(read, REPO, NUMBER, protected=(), now=NOW, triage=True)).facts
+    assert build(world()).facts == EXPECTED  # without the mode: no triage, no annotation read
 
 
 def test_the_rule_modules_are_the_interfaces_names() -> None:

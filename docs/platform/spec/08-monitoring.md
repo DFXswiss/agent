@@ -430,6 +430,16 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
 - **Log** on the logger `agent_hub.timing`: one INFO line per request and one WARNING line per statement over 100 ms.
   - `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms=`
   - `hub.statement owner="<owner>" ms= statement=<hash> sql="<start of the statement's shape>"`
+- **Slow requests** on the same logger: one WARNING line per request over `AGENT_HUB_SLOW_REQUEST_MS` (default 1000 ms; a long poll writes none), with where its time went.
+  - `hub.slow method= route= kind= status= ms= db_ms= statements= pool_wait_ms= thread_wait_ms= outbound_ms= outbound= in_flight=`
+  - `pool_wait_ms` is the wait for a connection of the pool, the pool's check of the lent connection included; `thread_wait_ms` the wait of its work for a worker thread of the event loop; `outbound_ms` and `outbound` the time and number of its calls to the log store and to GitHub.
+- **The watch of the served hub** (`agent_hub.http.loadwatch`), a thread of its own that writes on the same logger what no request line can show.
+  - `hub.stall waited_ms= in_flight= oldest_ms= oldest="<method> <route>" stack="<module.function:line < ...>"` (WARNING): the event loop has not answered for longer than `AGENT_HUB_SLOW_REQUEST_MS`, repeated every 10 s while it lasts; `stack` names where the loop's thread is, code locations only.
+  - `hub.stall_end ms=` (WARNING): the loop answered again after a stall.
+  - `hub.load reason=<reasons> in_flight= oldest_ms= oldest= threads_busy= threads_queued= threads= pool_size= pool_available= pool_waiting= pool_max= http_connections= loop_lag_ms= db_active= db_idle_in_transaction= db_lock_waits= db_oldest_transaction_ms=` (WARNING): every 10 s while the load is high.
+  - The reasons are `pool_waiting`, `threads_queued`, `slow_request` (a request has waited longer than the bound) and `loop_lag` (the loop answered later than 100 ms).
+  - The `db_*` fields count the hub database's sessions from `pg_stat_activity`, never a query text; `db=pool_exhausted` says that no connection was free to read them.
+  - `hub.load reason=heartbeat ...` (INFO) without the `db_*` fields: at the start and every 5 minutes while the load is not high, so a gap in the log means the process wrote nothing.
 - **Statements in pipeline mode.**
   psycopg gives no duration per statement in a pipeline: a statement queued there counts its send under its own shape, and the server's time counts under the fixed shape `PIPELINE WAIT` (each wait of the connection while a pipeline is on: its sync, the fetch of its results, its exit).
 
@@ -863,6 +873,7 @@ The charts
 of a VM and a work VM add the CPU pressure (`cpu_psi_some_avg10`) and the load (`load1`), and a work VM's also the busy
 share with that of its job limit (`cpu_busy_ratio`, `cpu_job_busy_ratio`): a workgroup VM's `cpu` chart is already the
 guest's busy time (`cpu_ratio`), a work VM's is the host's cost.
+Where the runner cannot read a work VM's host process (slot accounts), its `cpu` chart shows the guest's busy share times its vCPUs instead (`agent_hub.monitoring.rollup.cores`, §6.3a).
 `cpu_psi_some_total_usec` is stored and readable as a
 series but has no chart of its own (one chart per CPU pressure).
 
@@ -953,6 +964,8 @@ The free capacity of `24h`, `7d`, `30d` and `90d` is read from the device steps 
 Before that bound, and for `30d`, it is read from the two-hour rollups `metric_rollup_2h` (§4) where the steps are whole two-hour buckets and their back-fill reached, else from the 5-minute rollups.
 A step read from the device steps, from the two-hour rollups or from the 5-minute rollups is the same figure, bit for bit: a device step is computed by the expression a step summed from the 5-minute rollups uses.
 The runner usage reads the raw samples after the bucket the rollup pass reached, before it the two-hour rollups for the whole two-hour buckets from that back-fill bound on and the 5-minute rollups for the rest (`usage_plan`).
+It reads the raw samples for at most the newest hour up to the end of the 5-minute bucket holding the hub's clock (`agent_hub.monitoring.capacity.RAW_SPAN`), not up to the window's end, which for `7d`, `30d` and `90d` lies up to one step after the clock.
+While the rollup pass lags further (it has never run, or it stalled), the span between the bucket it reached and that hour is not read: it counts in no figure, and the answer names it as still being computed (`pending`).
 It reads them per person and bucket, never per session (`agent_hub.monitoring.capacity.measured`, migration `20261215032233_runner_usage`).
 The whole two-hour buckets come from `runner_usage_day` for the whole UTC days among them and from `runner_usage_2h` for the rest, the per-workgroup, per-person and per-kind sums of the two-hour rollups; the 5-minute edges from `metric_rollup` with each entity's person and workgroup from `runner_usage_entity`; the raw part from the raw samples of that part only.
 How many sessions and work VMs of a person measured CPU in the window follows from the first and the last measured 5-minute bucket of each entity in `runner_usage_entity`, counted per day of the last bucket in `runner_usage_last` for the days after the window's start.
@@ -976,14 +989,21 @@ So a step already past never changes when a device leaves later, and the organiz
 Per device and step the hub reads the device's own samples (entity `device`): the CPU in use, `cpu_ratio` (1.0 = one core), and the memory in use, `mem_used_bytes` against `mem_limit_bytes` (the RAM of the whole device), each averaged over the step as `GET /v1/monitoring/series` averages a gauge (the rollups weighted by their sample count).
 The CPU utilisation is the averaged `cpu_ratio` over the device's CPUs (`cpus` of its reported capacity, the CPU share of the platform overview, §6.2); the RAM utilisation is the averaged used memory over the averaged present memory.
 Both are shares 0..1 by the one rule `agent_hub.monitoring.read.share` (null without both values, without a positive whole or when the used value exceeds it).
-The owner's formula (2026-12-14), in one pure function each (`agent_hub.monitoring.capacity.device_free` and `total_free`), so it changes in one place:
+The owner's formula (2026-12-14, the total changed by the order of 2026-12-16 below), in one pure function each (`agent_hub.monitoring.capacity.device_free` and `total_free`), so it changes in one place:
 - free CPU share = 1 - CPU utilisation, free RAM share = 1 - RAM utilisation;
 - device free = free CPU share x free RAM share, so a device whose CPU or RAM is at 100 % is 0;
-- total free = the product of the device-free values of every device available in the step, shown in percent 0..100.
+- total free = the average of the device-free values of every device available in the step, each weighted by its CPU cores (`cpus` of its reported capacity): sum(cpus x device free) / sum(cpus), shown in percent 0..100.
+The order of 2026-12-16 replaced the product over the devices by this average: the product fell towards 0 % with every device added, also while every device had much headroom (eight devices of the owner's snapshot, each 38.9 % to 82.3 % free, gave 2.56 % as a product and give 62.93 % as the average).
+So identical devices keep their own share however many there are, a saturated device lowers the total by its share of the cores only, all devices busy is 0 and all free is 100.
+The sum runs in `math.fsum`, so the figure does not depend on the order of the devices.
+The figure is measured headroom - the CPU and memory the devices did not use in the step -, not schedulable capacity: how many more VMs the scheduler can place also depends on their sizes and on what is already reserved, which this chart does not read; the web says so beside the chart.
 A device is available in a step when it sent a device sample in that step: its runner was up and measuring then.
 The hub keeps no history of the presence itself (`hub.device_presence` holds only the newest heartbeat), and a runner samples its device every 15 s while it runs, so the samples are the stored record of when a device was there.
-A device without a sample in a step is not available in it and is left out of that step's product.
-Gaps: a step in which no device is available is null; a step in which an available device has no figure (its sample measured no CPU or no memory, its capacity names no `cpus`, or a share is null by the rule above) is null as a whole, never 0 and never 100, because the product without that device would claim it free.
+A device without a sample in a step is not available in it and is left out of that step's average, with its cores.
+Gaps: a step in which no device is available is null; a step in which an available device has no figure (its sample measured no CPU or no memory, its capacity names no `cpus`, or a share is null by the rule above) is null as a whole, never 0 and never 100, because the average without that device would claim the others for the whole.
+A device without a positive number of cores has no figure (the share of its CPU is null), so no weight is ever missing or 0: the total never leaves a device out silently.
+The weights are the cores of each device's reported capacity at the time of the read, as for its CPU share; the stored samples and rollups are not rewritten, so the whole history of every range reads by the new rule from the release on.
+The path of at most 3 devices (`device_steps`, the loop in Python) and the path of more (`device_frees`, the device-free values computed in the database and handed over per step with the cores of each device, in the order of the devices) give the same pairs, and `total_free` takes the average of both in Python, so both give the same figure, bit for bit.
 The answer also names, per device, its own device-free value per step (null where it was not available or had no figure), and per step how many devices were available.
 The chart draws a line per device only for at most 3 devices (`DEVICE_LINES` of the web and of `agent_hub.monitoring.capacity`); with more devices listed the hub leaves every device's points out and says so (`device_points` false, each `points` empty), so the answer holds at most 3 devices times the window's steps of device points beside the total.
 
@@ -1011,11 +1031,16 @@ The figures are those of the runner capacity per person (§6.3): the core-second
 The rollup pass keeps them per workgroup, UTC hour, person and kind in `runner_usage_hour`, per workgroup, hour and kind in `runner_usage_hour_kind` and per workgroup, UTC day and person in `runner_usage_person_day` (migration `20261215132200_runner_usage_hour`, `agent_hub.monitoring.rollup.HOURS_FILL`).
 It recomputes every hour a received sample or a newly recorded CI VM touches (`TOUCHED_HOURS`) and back-fills the history the same way in bounded, restartable steps behind `runner_usage_entity` (`hours_before`).
 The hours of a two-hour bucket add up exactly to its row of `runner_usage_2h`, in `numeric`.
+The cores of a raw sample are one expression for every reader (`agent_hub.monitoring.rollup.cores`): the runner's host value `cpu_ratio`, else the busy share measured inside the guest (`cpu_busy_ratio`) times the configured vCPUs (`cpus`).
+A runner with slot accounts cannot read the host process of a work VM or CI VM (`agent_runner.metrics.workvm`), so such samples carry only the guest's busy share.
+The 5-minute rollup keeps these cores as `cpu_ratio_avg` and `cpu_ratio_max`, so the runner usage per person (§6.3), these hours and a task's measured CPU count a work VM as they count a session; a sample with neither value has none, never 0.
+Each chart names its unit on every label of the value axis, in core hours (`monitoring.runners.core-hours`), below the intro that says what a core hour is.
 A key an hour no longer holds keeps its row with 0, in the pass and in the back-fill alike; no row is deleted (E-66), and nothing is counted twice.
 An hour before the back-fill's bound has no figures (null, never 0), nor has an hour the hub clock has not reached (the window of `30d` and `90d` ends with a step of 2 or 6 hours that holds the clock); the hour holding the clock counts what the pass has written of it, up to one pass (5 minutes) behind.
 
 **The kind CI.**
 A CI VM is a work VM of the scope `ci` (16-ci-runners.md §17): the runner samples it as a work VM (entity `workvm`, with the session that created the pull request), so its CPU was measured all along, but counted as a work VM.
+Its cores are those of a work VM, by the rule of **Measurement** above.
 What names it a CI VM are its `runtime` items (`vm_kind` `ci`, every 5 s of the meter), which the hub counts in `reservation_counter` (ADR-477 §7).
 Each rollup pass takes the CI VMs of that counter it does not know yet into `hub.ci_vm`, with the session that bore them and the time of the pass (`agent_hub.monitoring.rollup.CI_VMS_FILL`, by the partial index `reservation_counter_ci`), and counts a work VM `hub.ci_vm` names as `ci`; the handler of the `runtime` item is unchanged.
 The items and the samples drain through separate queues of the runner, so the first item may arrive after the samples, by any delay: the pass that takes the VM in recomputes every hour of its rollups, which moves its core-seconds to CI.

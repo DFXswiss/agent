@@ -1,0 +1,27 @@
+{
+  "description": "Endpoints added by ADR-538 step P4, question Q3 (section 4c point 1): the operator's root-signed build rules of the image builds, written and read by the operator (03-api.md section 4.16a).",
+  "rights": [
+    "root"
+  ],
+  "auth": [
+    "root"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/platform/build-rules",
+      "rights": [
+        "root"
+      ],
+      "section": "4.16a"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/build-rules",
+      "rights": [
+        "root"
+      ],
+      "section": "4.16a"
+    }
+  ]
+}

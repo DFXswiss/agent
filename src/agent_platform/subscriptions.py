@@ -1231,20 +1231,19 @@ class OwnNames:
         return shown if own else foreign_label(shown)
 
 
-EMAIL_UNKNOWN_TEXT = "e-mail unknown"
-"""What the page says for an own record that names no address of its account (`subscriptions.email.unknown` of
-`web/src/core/i18n/lazy/subscriptions.en.json`; held equal by `tests/platform/tool/test_session_decision_text.py`)."""
 NAME_EMAIL_TEXT = "{name} ({email})"
 """A name with the address of its account, as the page writes it in running text (`subscriptions.name.email`)."""
 
 
 def email_text(found: dict[str, Any]) -> str | None:
-    """The address of an own record as the page shows it (`emailText` of `texts.ts`): its address, `EMAIL_UNKNOWN_TEXT`
-    for one that opened without one, None for one that does not verify or the tool does not know."""
+    """The address of an own record as the page shows it (`emailText`/`shownEmail` of the web): the address its own
+    record names, None for one that names none (a setup token, whose account the provider never names), one that does
+    not verify and one the tool does not know. No placeholder: "e-mail unknown" beside an expired login read as a lost
+    account (owner's instruction of 2026-12-16), and an address is never taken from another record."""
     if not found or found.get("status") == "unverifiable":
         return None
     email = found.get("email")
-    return email if isinstance(email, str) else EMAIL_UNKNOWN_TEXT
+    return email if isinstance(email, str) else None
 
 
 def with_email(name: str, email: str | None) -> str:
@@ -1382,11 +1381,17 @@ def _number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+CANDIDATE_SOURCES = ("own", "shared", "file")
+"""The sources of a candidate (`session_access_candidate.source`): `own` is the session owner's own subscription,
+which the hub lists without a name - excluded as refused or needing a login, or eligible when it competed with the
+organization's subscriptions and lost (ADR-818 amendments 2026-12-16)."""
+
+
 def _candidate_valid(item: object) -> bool:
     """One subscription of a decision as `contracts/api/objects.json` `session_access_candidate` describes it."""
     return (
         isinstance(item, dict)
-        and item.get("source") in ("shared", "file")
+        and item.get("source") in CANDIDATE_SOURCES
         and all(item.get(name) is None or isinstance(item.get(name), str) for name in CANDIDATE_TEXTS)
         and isinstance(item.get("eligible"), bool)
         and all(item.get(name) is None or _number(item.get(name)) for name in ("free_percent", "rank"))
@@ -1422,7 +1427,7 @@ def _candidate(item: dict[str, Any], names: OwnNames) -> dict[str, Any]:
         **{key: value for key, value in item.items() if key != "free_percent"},
         "own": bool(own),
         "name": own.get("name"),
-        # an own record's address (null: none) and what the page shows for it (`email_text`): it or "e-mail unknown"
+        # an own record's address (null: none) and what the page shows for it (`email_text`): it or nothing
         "email": own.get("email") if email_text(own) is not None else None,
         "email_text": email_text(own),
         "label": None if own else label,

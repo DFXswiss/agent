@@ -405,7 +405,13 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("remaining_seconds", INT),
         # the rank in the one order of the organization (ADR-906 section 3, migration 20261214072649_boards)
         ("rank", T),
+        # the start and the due date (ADR-906 section 5, migration 20261216091853_work_dates)
+        ("start_date", "date"),
+        ("due_date", "date"),
     ],
+    # the due days the job reached, the record of "once" and the event of the rules (ADR-906 section 9, migration
+    # 20261216091853_work_dates); append-only by grant
+    "task_due_day": [("task_id", U), ("day", "date"), ("org_id", U), ("wg_id", U), ("at", TS)],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     # ... and the last head of its tasks with how far its heads run ahead of the clock, the source of the rank of a new
     # task (ADR-906 section 3, migration 20261214072649_boards)
@@ -957,6 +963,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("handed_object", U),
         ("handed_mib", INT),
         ("executor_id", U),  # ADR-538 step P1, migration 20261210111730_central_executor
+        ("boot_key", B),  # ADR-538 section 4b point 1, migration 20261216063512_operation_handover
+        ("boot_sig", B),
     ],
     # ADR-631 section 8, migration 0105_handed_runs: CI checks handed to a device with room
     "ci_handover": [
@@ -2556,6 +2564,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("boot_sig", B),
         ("at", TS),
     ],
+    # the addresses of the central executors' archive channels, routing metadata (ADR-538 section 4b point 3,
+    # migration 20261216122457_central_channel)
+    "central_channel": [("id", BI), ("executor_id", U), ("url", T), ("reported_at", TS)],
     # the central model relay: the boot keys runners reported and the grants of the central executors (ADR-538
     # section 3a, migration 20261212130513_relay_grants), and the operator's secrets sealed to the executors (section
     # 5, migration 20261212130514_central_secrets)
@@ -2568,6 +2579,18 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("sealed", B),
         ("created_at", TS),
     ],
+    # the root-signed build rules of the image builds (ADR-538 section 4c,
+    # migration 20261216102453_central_build_records)
+    "build_rule": [
+        ("id", U),
+        ("version", INT),
+        ("label", T),
+        ("removed", BOOL),
+        ("rule", J),
+        ("created_at", TS),
+        ("sig", B),
+        ("stored_at", TS),
+    ],
     "central_secret": [
         ("id", U),
         ("version", INT),
@@ -2578,6 +2601,39 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("sealed", B),
         ("sig", B),
         ("stored_at", TS),
+    ],
+    # the states of the central image builds and the reads of the rules' branches (ADR-538 section 4c, migration
+    # 20261216134418_central_builds)
+    "central_build": [
+        ("id", U),
+        ("seq", INT),
+        ("rule_id", U),
+        ("version", INT),
+        ("label", T),
+        ("image", T),
+        ("head", T),
+        ("state", T),
+        ("reason", T),
+        ("executor_id", U),
+        ("device_id", U),
+        ("placements", INT),
+        ("retries", INT),
+        ("size", BI),
+        ("sha256", T),
+        ("at", TS),
+        ("n", BI),
+    ],
+    "central_build_read": [
+        ("id", BI),
+        ("rule_id", U),
+        ("head", T),
+        ("failure", T),
+        ("failure_text", T),
+        ("status", INT),
+        ("quota_remaining", INT),
+        ("quota_limit", INT),
+        ("quota_reset", TS),
+        ("at", TS),
     ],
     "platform_key_wrap": [
         ("epoch", INT),
@@ -2798,6 +2854,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "urgency_figure": ("org_id", "variant"),
     # every key a task was given in a topic: a number is the topic's, never reused (ADR-906 section 2)
     "task_key": ("topic_id", "number"),
+    # one row per task and due day the job reached (ADR-906 section 9, migration 20261216091853_work_dates)
+    "task_due_day": ("task_id", "day"),
     # a held send per operation and subject (vault item or mailbox): each subject's user confirms an own hold (ADR-904
     # stages S2b and S2a, migration 20261212090949_hold_subjects)
     "vault_send": ("operation_id", "subject_id"),
@@ -2905,8 +2963,13 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "minted_handover": ("id",),  # ADR-538 section 6, step P4 (20261215193222_minted_handover)
     "central_route": ("id",),  # ADR-538 section 4b, step P4 (20261216020141_central_transfer)
     "central_transfer": ("id",),  # ADR-538 section 4b, step P4 (20261216020141_central_transfer)
+    "central_channel": ("id",),  # ADR-538 section 4b, step P4 (20261216122457_central_channel)
     # every version of a secret per recipient, all kept (ADR-538 section 5; 20261212130514_central_secrets)
     "central_secret": ("id", "version", "device_id"),
+    # every version of a build rule, all kept (ADR-538 section 4c; 20261216102453_central_build_records)
+    "build_rule": ("id", "version"),
+    # every state of a build, all kept (ADR-538 section 4c; 20261216134418_central_builds)
+    "central_build": ("id", "seq"),
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
     "browser_watch": ("session_id", "instance"),
 }
@@ -2971,6 +3034,10 @@ PLAINTEXT_ALLOWED = {
     # the core repository row of a merge obligation (ADR-1153, migration 20261214132141_merge_obligation), an ID of
     # `core_repo` and never a name
     ("merge_obligation", "repo_id"),
+    # the address of a central executor's archive channel, routing metadata the executor reports from its setting
+    # `ARCHIVE_URL` - an operator's host, never a user's content (ADR-538 section 4b point 3, migration
+    # 20261216122457_central_channel)
+    ("central_channel", "url"),
 }
 
 
@@ -3365,6 +3432,12 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # with their seconds for the sums
         ("work_log", "(task_id, created_at DESC, id DESC)"),
         ("work_log", "(task_id) INCLUDE (seconds) WHERE (voided_at IS NULL)"),
+        # ADR-906 sections 5 and 9, migration 20261216091853_work_dates: a date within the workgroup of the task list,
+        # the open tasks of a due day for the job, the due days in the order a rule reads them
+        ("task", "(wg_id, due_date) WHERE (due_date IS NOT NULL)"),
+        ("task", "(wg_id, start_date) WHERE (start_date IS NOT NULL)"),
+        ("task", "(due_date, id) WHERE ((due_date IS NOT NULL) AND (status <> 'completed'::text))"),
+        ("task_due_day", "(at, task_id)"),
         # ADR-818, migration 20261210100509_access_decisions: the placements on a subscription, and the decisions of an
         # organization by time
         ("session_access", "(key) WHERE ((key IS NOT NULL) AND applied)"),
@@ -3824,10 +3897,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "job_memory":
             # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)
             assert granted == {"SELECT", "INSERT"}, table
-        elif table in ("github_delivery", "task_mention"):
+        elif table in ("github_delivery", "task_mention", "task_due_day"):
             # a verified GitHub delivery, append-only by its grant (E-66, ADR-798 A1.1, 0100_github_webhooks); a
             # mention is stored once and kept, append-only by its grant (E-66; ADR-906 section 9, migration
-            # 20261211180947_work_watchers)
+            # 20261211180947_work_watchers); a due day the job reached likewise (20261216091853_work_dates)
             assert granted == {"SELECT", "INSERT"}, table
         elif table in ("github_hook", "github_delivery_count"):
             # a hook is retired, never deleted; the daily counters only grow (E-66, ADR-798 A1.2)
@@ -3912,12 +3985,18 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "central_secret",
             "central_route",
             "central_transfer",
+            "central_channel",
+            "build_rule",
+            "central_build",
+            "central_build_read",
         ):
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,
             # migration 20261210111730_central_executor); the same for the boot keys and grants of the central model
             # relay (section 3a, migration 20261212130513_relay_grants), every version of a central secret (section
-            # 5, migration 20261212130514_central_secrets) and the routes and the record of the transfer relay
-            # (section 4b, migration 20261216020141_central_transfer)
+            # 5, migration 20261212130514_central_secrets), the routes and the record of the transfer relay
+            # (section 4b, migration 20261216020141_central_transfer), the archive channel addresses (section 4b,
+            # migration 20261216122457_central_channel) and the states of the central image builds and the reads of
+            # their branches (section 4c, migration 20261216134418_central_builds)
             assert granted == {"SELECT", "INSERT"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)

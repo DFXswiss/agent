@@ -293,7 +293,10 @@ def same(found: World) -> None:
         # instead (`hubfacts._approvals`) - the one difference by design
         compared.remove("approvals")
     assert {name: device.get(name) for name in compared} == {name: hub.get(name) for name in compared}
-    assert set(hub) <= set(device), sorted(set(hub) - set(device))
+    # `class_check` is the hub's own (the declared classes of the owner's correction of 2026-12-16, which no device
+    # ever read): the hub names no reason for a text that declares nothing, as in these worlds
+    assert hub.get("class_check") is None
+    assert set(hub) - {"class_check"} <= set(device), sorted(set(hub) - set(device))
 
 
 @pytest.fixture(autouse=True)

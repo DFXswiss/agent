@@ -14,6 +14,9 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   the merge lock right before the merge call (`merge_checks`: the workgroup's protected branches, merge criteria and
   separate duties are sealed for the hub; ADR-1316 decision A), and the facts of a link (`named_checks`, the head and
   facts keys), which the decision takes from the kept row and `hub.core_check` (`facts_of`).
+- **Triage** (ADR-1467): the build of the pull request of a task in the working mode `coordinator` (`Due.coordinated`)
+  adds the fact `triage`, the coordinator's view of the red checks (`agent_hub.coordinator.checks`); auto-merge's
+  decision does not read it (`facts_of` takes only the fields of `Facts`).
 - **Kept** (`hub.core_pull_facts`, one row per pull request, `keep`): the head, the base, the facts, whether the
   check runs and statuses of the head and of GitHub's merge commit read (`checks_read`), the merge commit's SHA, the
   time of the build and the reader's newest time of the pull request it was built after (`source_read_at`), or the
@@ -21,13 +24,16 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   `hub.core_check` rows, the merge commit's are written there as rows of its SHA by the build (`_merge_checks`); a
   link's named checks are computed from those rows when it is decided (`named_checks`).
 - **Due** (`due`): an open pull request of a listed core repository that a link of an open task names (an involvement
-  row with a task link of `hub.core_pull_task`, ADR-1137 section 6) and that is not set `off`, when it has no row yet,
+  row with a task link of `hub.core_pull_task`, ADR-1137 section 6) and that is not set `off`, or the pull request of
+  a task with the working mode `coordinator` (ADR-1417, `_COORDINATED`), when it has no row yet,
   its head moved, the reader recorded a change since the build (`hub.core_pull.changed_at` - a change of the pull
   request's row, of a check run or status of its head or of an A38 review comment, by the reconciliation, a read or a
   webhook delivery - after `source_read_at`; a reconciliation that changes nothing is none), or the build is older than
   `REBUILD_S` (GitHub's merge commit and the workflow runs, which the reader does not follow; mostly `304`s) - never on
   every pass. The reader builds at most `PER_PASS` of them in each pass, after its own reads
-  (`agent_hub.pulls.reader`), on its loop and budget.
+  (`agent_hub.pulls.reader`), on its loop and budget. The build of a coordinator's pull request whose head GitHub
+  reports as conflicting also lists the files both sides changed, while the switch `coordinator_base_merge` is on
+  (`_CONFLICTED`, `agent_hub.coordinator.basemerge`, ADR-1469); auto-merge decides nothing on that list.
 - **Decided on** (`kept_many`, `facts_of`): the `conditions.Facts` of a link of a core repository for the decision,
   from the row of its pull request only while it is `fresh`: built for exactly the current head
   (`hub.core_pull.head_sha`) without a failure since, at most `MAX_AGE_S` ago, after the reader's newest change of the
@@ -57,9 +63,12 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.automerge import declared
 from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules import checks, methods, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
+from agent_hub.coordinator import basemerge
+from agent_hub.coordinator import checks as coordinator_checks
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
@@ -186,9 +195,9 @@ def _rules() -> Any:
     return {name: importlib.import_module(f"agent_hub.automerge.rules.{name}") for name in RULE_MODULES}
 
 
-async def changed_paths(read: Any, repo: str, number: int, changed: object) -> list[str] | None:
-    """Every path the pull request changes and the old path of a rename; None when GitHub's list may be cut or does
-    not read (`automerge.changed_paths`, `_paths`)."""
+async def changed_files(read: Any, repo: str, number: int, changed: object) -> list[dict[str, Any]] | None:
+    """GitHub's list of the files the pull request changes, each entry as an object; None when the list may be cut or
+    does not read (`automerge.changed_paths`, `_paths`)."""
     try:
         files = await read.items(f"/repos/{repo}/pulls/{number}/files", max_pages=FILE_PAGES)
     except GitHubAppError as error:
@@ -196,9 +205,15 @@ async def changed_paths(read: Any, repo: str, number: int, changed: object) -> l
         return None
     if len(files) >= MAX_FILES or not isinstance(changed, int) or len(files) < changed:
         return None
+    return [_obj(raw) for raw in files]
+
+
+def paths_of(files: list[dict[str, Any]] | None) -> list[str] | None:
+    """Every path of `changed_files` and the old path of a rename; None for a list that may be cut or does not read."""
+    if files is None:
+        return None
     found: list[str] = []
-    for raw in files:
-        item = _obj(raw)
+    for item in files:
         found += [name for name in (item.get("filename"), item.get("previous_filename")) if isinstance(name, str)]
     return found
 
@@ -301,10 +316,12 @@ def _labels(pull: Mapping[str, Any]) -> frozenset[str]:
 
 async def _check_facts(
     read: Any, rules: Mapping[str, Any], repo: str, number: int, *, pull: Mapping[str, Any],
-    config: Mapping[str, Any], head: str, base_ref: str, verdicts: frozenset[str],
+    config: Mapping[str, Any], head: str, base_ref: str, verdicts: frozenset[str], triage: bool = False,
 ) -> tuple[dict[str, Any], Checked]:  # fmt: skip
     """`checks`, `light_missing`, `red_checks`, `migrations` and what the link's named checks need (`Checked`:
-    `automerge._check_facts`, `lifecycle_of`, `ignored_suites`)."""
+    `automerge._check_facts`, `lifecycle_of`, `ignored_suites`); with `triage` (the pull request of a task in the
+    working mode `coordinator`, ADR-1467) also `triage`, the coordinator's view of the red checks
+    (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
     merge_sha = pull.get("merge_commit_sha")
     other = merge_sha if isinstance(merge_sha, str) and SHA_RE.fullmatch(merge_sha) else head
     head_lists = await check_lists(read, repo, head)
@@ -320,6 +337,9 @@ async def _check_facts(
         _swallow(error)
         migrations = "failure"
     checks_fact, light_missing = "failure", False
+    ignored: frozenset[int] | None = frozenset()
+    required_workflows: str | None = None  # the state of the required workflows; None: the lifecycle requires none
+    names: tuple[str, ...] = ()
     if both is not None:
         shas = (head,) if other == head else (head, other)
         workflows, names = checks.required_lifecycle(config, base_ref, _labels(pull))
@@ -334,11 +354,11 @@ async def _check_facts(
         required = "success"
         if workflows:
             if runs is None:
-                required = "failure"
+                required = required_workflows = "failure"
             else:
                 light_missing = any(all(run["path"] != path for run in runs) for path in workflows)
-                required = checks.worst((checks.workflows_state(workflows, runs), checks.required_state(names, *both)))
-        ignored: frozenset[int] | None = frozenset()
+                required_workflows = checks.workflows_state(workflows, runs)
+                required = checks.worst((required_workflows, checks.required_state(names, *both)))
         if ignored_names:
             ignored = (
                 None
@@ -349,12 +369,18 @@ async def _check_facts(
             )
         if ignored is not None:
             checks_fact = checks.checks_with(checks.ran_state(*both, verdicts | {MIGRATIONS}, ignored), required)
-    facts = {
+    facts: dict[str, Any] = {
         "checks": checks_fact,
         "light_missing": light_missing,
         "red_checks": True if both is None else checks.red_checks(*both, verdicts),
         "migrations": migrations,
     }
+    if triage and head_lists is not None and merge_lists is not None:
+        facts["triage"] = await coordinator_checks.triage(
+            read, repo, head, head_runs=head_lists[0], merge_runs=merge_lists[0],
+            statuses=[*head_lists[1], *merge_lists[1]], verdicts=verdicts, ran=verdicts | {MIGRATIONS},
+            ignored=ignored, lifecycle=required_workflows, names=names,
+        )  # fmt: skip
     merged = None if other == head or merge_lists is None else (other.lower(), merge_lists[0], merge_lists[1])
     return facts, Checked(both is not None, merged)
 
@@ -436,17 +462,36 @@ async def merge_methods(read: Any, repo: str, base_ref: str) -> list[str]:
         return []
 
 
-async def change_class(read: Any, repo: str, default: str, changed: list[str] | None) -> str:
-    """The class of the head (`automerge.classes_of`, `change_class`): none for a missing file or one out of form."""
+async def classes_of(read: Any, repo: str, default: str) -> dict[str, paths.ChangeClass]:
+    """The classes of the trusted `.github/auto-merge.json` of the default branch (`automerge.classes_of`): none for a
+    missing file or one out of form."""
     try:
         text = await read.file(repo, CLASSES_PATH, default)
-        found = {} if text is None else paths.parse_classes(text)
+        return {} if text is None else paths.parse_classes(text)
     except GitHubAppError as error:
         _swallow(error)
-        found = {}
+        return {}
     except ValueError:
-        found = {}
-    return paths.change_class(changed, found)
+        return {}
+
+
+async def head_class(
+    read: Any, repo: str, pull: Mapping[str, Any], head: str, default: str, *,
+    files: list[dict[str, Any]] | None, migration_files: object, bodies: tuple[str | None, str | None],
+) -> tuple[str, str | None]:  # fmt: skip
+    """The class of the head and why a declared class does not hold (ADR-1276, correction of 2026-12-16): the class
+    the paths alone decide (`tests`, `markdown`; `automerge.change_class`), else the class the pull request's text
+    declares and the counted Review 1 and Review 2 comments of the head (`bodies`) confirm, with the hub's mechanical
+    checks (`declared.check`: `bugfix`, `feature_off`), else `none`. The hub judges no kind of change."""
+    classes = await classes_of(read, repo, default)
+    found = paths.change_class(paths_of(files), classes)
+    if found != paths.NO_CLASS:
+        return found, None
+    changed = None if files is None else declared.changed_of(files)
+    confirmed = (declared.confirmation(bodies[0]), declared.confirmation(bodies[1]))
+    return await declared.check(
+        read, repo, pull, head, changed=changed, classes=classes, migration_files=migration_files, confirmed=confirmed
+    )
 
 
 def _listed(section: object, key: str, absent: tuple[str, ...]) -> tuple[str, ...]:
@@ -472,10 +517,31 @@ def _head_release(pull: Mapping[str, Any], repo: str) -> bool:
     return named and same is not False
 
 
-async def build(read: Any, repo: str, number: int, *, protected: Sequence[str], now: datetime) -> Built:
+async def _gate_holds(
+    rules: Mapping[str, Any], read: Any, repo: str, number: int, head: str, *, facts: dict[str, Any]
+) -> None:
+    """`checks` - and `checks` of the fact `triage` where the build wrote it - are `failure` where auto-merge's gate
+    rules hold the head (`build`)."""
+    held = False
+    if not await rules["gate"].gate_passes(read, repo, number, head):
+        # the hub does not know which repositories the CI controller gates and asks without `gated`, so the gate passes
+        # here; the device's attempt finds a head the gate holds under the merge lock: `outdated`, not counted
+        held = True
+    if not await rules["gate"].light_passes(read, repo, number, head):
+        held = True  # the light-check rule holds the merge as `github.merge` would
+    if held:
+        facts["checks"] = "failure"
+        if "triage" in facts:
+            facts["triage"]["checks"] = "failure"
+
+
+async def build(
+    read: Any, repo: str, number: int, *, protected: Sequence[str], now: datetime, triage: bool = False
+) -> Built:
     """The facts of the pull request's current head (module docstring, "Build"); `Moved` when the head moved during the
     read, `Unbuilt` when they cannot be built, `GitHubAppError` when the pull request does not read or the budget holds
-    the reader (`rules.read.HOLDING`)."""
+    the reader (`rules.read.HOLDING`). `triage`: the pull request of a task in the working mode `coordinator` also gets
+    the fact `triage` (`_check_facts`, ADR-1467), whose `checks` the gate rules hold like `checks`."""
     rules = _rules()
     pull = _obj(await read.get(f"/repos/{repo}/pulls/{number}"))
     head = _obj(pull.get("head")).get("sha")
@@ -487,7 +553,8 @@ async def build(read: Any, repo: str, number: int, *, protected: Sequence[str], 
         raise Unbuilt("pull_invalid")
     if not isinstance(default, str) or not default:
         raise Unbuilt("pull_invalid")
-    changed = await changed_paths(read, repo, number, pull.get("changed_files"))
+    files = await changed_files(read, repo, number, pull.get("changed_files"))
+    changed = paths_of(files)
     try:
         config = await rules["guard_config"].trusted(read, repo, default)
     except ValueError:
@@ -514,29 +581,28 @@ async def build(read: Any, repo: str, number: int, *, protected: Sequence[str], 
     facts["guard"], guard_source = await rules["policy"].guard_of(read, repo, head, base_ref)
     verdicts = rules["policy"].own_verdicts(base_ref)
     found, checked = await _check_facts(
-        read, rules, repo, number, pull=pull, config=config, head=head, base_ref=base_ref, verdicts=verdicts
-    )
+        read, rules, repo, number, pull=pull, config=config, head=head, base_ref=base_ref, verdicts=verdicts,
+        triage=triage,
+    )  # fmt: skip
     light_missing, red = found.pop("light_missing"), found.pop("red_checks")
     facts.update(found)
-    if not await rules["gate"].gate_passes(read, repo, number, head):
-        # the hub does not know which repositories the CI controller gates and asks without `gated`, so the gate passes
-        # here; the device's attempt finds a head the gate holds under the merge lock: `outdated`, not counted
-        facts["checks"] = "failure"
-    if not await rules["gate"].light_passes(read, repo, number, head):
-        facts["checks"] = "failure"  # the light-check rule holds the merge as `github.merge` would
+    await _gate_holds(rules, read, repo, number, head, facts=facts)
     guarded = await rules["guard"].guarded(read, repo, number, pull, head)
     facts["draft_hold"], facts["review2"] = guarded.draft_hold, guarded.review2
     facts["changes_requested"], facts["approvals"] = await _approvals(read, repo, number, head)
     wording = await rules["text"].keeps(read, repo, number, pull)
     facts["protected"] = changed is None or paths.matches(changed, (*protected, *_listed(section, PROTECTED_KEY, ())))
     facts["head_at"] = await head_time(read, repo, head, _obj(pull.get("head")).get("ref"), now)
-    facts["change_class"] = await change_class(read, repo, default, changed)
+    migration_files = await rules["migrations"].files(read, repo, base_ref, changed)
+    facts["change_class"], facts["class_check"] = await head_class(
+        read, repo, pull, head, default, files=files, migration_files=migration_files, bodies=guarded.bodies
+    )
     facts.update(
         {
             "head_release": _head_release(pull, repo),
             "review1": guarded.review1,
             "guard_source": guard_source,
-            "migration_files": await rules["migrations"].files(read, repo, base_ref, changed),
+            "migration_files": migration_files,
             "wording": wording,
             "merge_methods": await merge_methods(read, repo, base_ref),
             "light_missing": light_missing,
@@ -579,32 +645,66 @@ _CANDIDATE = (
     " AND s.tag = l.tag AND s.setting = 'off'))"
 )
 """A link of an open task names the pull request and is not set `off` (module docstring, "Due")."""
+_COORDINATED = (
+    "EXISTS (SELECT 1 FROM hub.core_pull_task ct JOIN hub.task_mode tm ON tm.task_id = ct.task_id"
+    " JOIN hub.task t ON t.id = ct.task_id WHERE ct.repo_id = p.repo_id AND ct.number = p.number"
+    " AND (ct.role = 'created' OR ct.source = 'title') AND tm.mode = 'coordinator' AND tm.state = 'on'"
+    " AND t.state <> 'closed')"
+)
+"""An open task with the working mode `coordinator` opened the pull request or names it in its title (ADR-1417, the
+pull request of `agent_hub.coordinator.store.facts`): the coordinator decides on these facts too, whatever auto-merge's
+setting of a link says; the facts merge nothing by themselves (module docstring, "Due")."""
+_CONFLICTED = (
+    f"(p.mergeable = 'conflict' AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha AND {_COORDINATED})"
+)
+"""GitHub reports a conflict for exactly the current head of a pull request the coordinator serves: its build also lists
+the files both sides changed (`agent_hub.coordinator.basemerge`, ADR-1469)."""
 _DUE = (
-    "SELECT p.repo_id, p.number, r.full_name, GREATEST(p.read_at, p.changed_at) FROM hub.core_pull p"
+    f"SELECT p.repo_id, p.number, r.full_name, GREATEST(p.read_at, p.changed_at), {_COORDINATED} FROM hub.core_pull p"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.full_name IS NOT NULL AND r.read_error IS NULL"
-    f" AND {_CANDIDATE} AND (f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha"
+    f" AND ({_CANDIDATE} OR {_COORDINATED}) AND (f.repo_id IS NULL OR f.head_sha IS DISTINCT FROM p.head_sha"
     " OR f.source_read_at < p.changed_at OR f.built_at < %(stale)s)"
     " ORDER BY f.built_at ASC NULLS FIRST, p.repo_id, p.number LIMIT %(limit)s"
 )
+_DUE_CONFLICTED = _DUE.replace(" FROM hub.core_pull p", f", coalesce({_CONFLICTED}, false) FROM hub.core_pull p", 1)
+"""`_DUE` with whether GitHub reports a conflict for a coordinator's head (`_CONFLICTED`), only while the switch
+`coordinator_base_merge` is on (ADR-1469); off, `_DUE` runs as before."""
 
 
 @dataclass(frozen=True)
 class Due:
     """A pull request whose facts are due (`due`); `source_read_at` the reader's newest time of its row: of the last
-    write of the row or of the last change of its checks or review comments (`hub.core_pull.changed_at`)."""
+    write of the row or of the last change of its checks or review comments (`hub.core_pull.changed_at`);
+    `coordinated` the pull request of a task in the working mode `coordinator` (`_COORDINATED`), whose build also reads
+    the triage of its red checks (`build`, ADR-1467); `conflicted` whether its build also lists the files both sides
+    changed (`_CONFLICTED`, ADR-1469)."""
 
     repo_id: UUID
     number: int
     full_name: str
     source_read_at: datetime
+    coordinated: bool = False
+    conflicted: bool = False
 
 
-def due(connection: Connection, now: datetime, limit: int = PER_PASS) -> list[Due]:
-    """The pull requests whose facts are due, the least recently built first (module docstring, "Due")."""
-    rows = connection.execute(_DUE, {"stale": now - timedelta(seconds=REBUILD_S), "limit": limit}).fetchall()
-    return [Due(cast(UUID, row[0]), int(row[1]), str(row[2]), cast(datetime, row[3])) for row in rows]
+def due(connection: Connection, now: datetime, limit: int = PER_PASS, *, prepared: bool = False) -> list[Due]:
+    """The pull requests whose facts are due, the least recently built first (module docstring, "Due"); `prepared`
+    (the switch `coordinator_base_merge` on) also asks whether each is `conflicted`, else none is."""
+    statement = _DUE_CONFLICTED if prepared else _DUE
+    rows = connection.execute(statement, {"stale": now - timedelta(seconds=REBUILD_S), "limit": limit}).fetchall()
+    return [
+        Due(
+            cast(UUID, row[0]),
+            int(row[1]),
+            str(row[2]),
+            cast(datetime, row[3]),
+            row[4] is True,
+            prepared and bool(row[5]),
+        )
+        for row in rows
+    ]
 
 
 def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, now: datetime) -> None:
@@ -669,7 +769,7 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) -
 
     now = context.clock()
     with transaction(context.pool) as connection:
-        found = due(connection, now)
+        found = due(connection, now, prepared=basemerge.enabled(context.config.features))
     from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the store imports the decision's modules
 
     read = AppRead(app)
@@ -678,7 +778,11 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) -
         built: Built | None = None
         failure: str | None = None
         try:
-            built = await build(read, pull.full_name, pull.number, protected=PROTECTED_PATHS, now=now)
+            built = await build(
+                read, pull.full_name, pull.number, protected=PROTECTED_PATHS, now=now, triage=pull.coordinated
+            )
+            if pull.conflicted:  # ADR-1469: the files of both sides, only while the switch is on (`due`)
+                built = await basemerge.with_overlap(read, pull.full_name, built)
         except GitHubAppError as error:
             if is_holding(error):
                 raise

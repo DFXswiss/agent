@@ -11,7 +11,7 @@
 | `src/agent_hub/contexts/vectors.py`| `src/agent_runner/crypto/contexts/vectors.py` |
 | `src/agent_hub/methods/vectors.py` | `src/agent_runner/crypto/methods/vectors.py`  |
 | `src/agent_hub/vault/vectors.py` | `src/agent_runner/crypto/vaultitems/vectors.py` |
-| `src/agent_hub/central/{vectors,secretformat}.py` | `src/agent_runner/crypto/centralsecrets/...` |
+| `src/agent_hub/central/{vectors,secretformat,buildrule}.py` | `src/agent_runner/crypto/centralsecrets/...` |
 | `src/agent_hub/directmessages/vectors.py` | `src/agent_runner/crypto/directmessages/vectors.py` |
 | `tests/platform/hub/crypto/...`  | `tests/platform/runner/crypto/...`            |
 | `tests/platform/hub/log/...`     | `tests/platform/runner/crypto/log/...`        |
@@ -67,6 +67,8 @@ SOURCE_FILES = (
     # ADR-538 section 5: the vector section of the central secret (`central-secret.json`) with the operator's format it
     # seals with, in `centralsecrets` beside the module `central`
     ("src/agent_hub/central/secretformat.py", "src/agent_runner/crypto/centralsecrets/secretformat.py"),
+    # ADR-538 section 4c: the format of the root-signed build rules, which the executor verifies before it builds
+    ("src/agent_hub/central/buildrule.py", "src/agent_runner/crypto/centralsecrets/buildrule.py"),
     ("src/agent_hub/central/vectors.py", "src/agent_runner/crypto/centralsecrets/vectors.py"),
     # ADR-1050: the vector section of the direct message (`direct-message.json`).
     ("src/agent_hub/directmessages/vectors.py", "src/agent_runner/crypto/directmessages/vectors.py"),
@@ -78,6 +80,7 @@ TEST_DIRS = (
 # Longest prefix first; the copy side is matched the same way when a copy is normalised.
 MODULE_NAMES = (
     ("agent_hub.central.secretformat", "agent_runner.crypto.centralsecrets.secretformat"),
+    ("agent_hub.central.buildrule", "agent_runner.crypto.centralsecrets.buildrule"),
     ("agent_hub.central.vectors", "agent_runner.crypto.centralsecrets.vectors"),
     ("agent_hub.vault.vectors", "agent_runner.crypto.vaultitems.vectors"),
     ("agent_hub.methods.vectors", "agent_runner.crypto.methods.vectors"),

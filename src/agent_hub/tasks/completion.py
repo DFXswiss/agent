@@ -25,6 +25,24 @@ device here - a device reports only the links of its own `github.create_pull_req
 hub's time of the read, `open` again for a later `clean` or `conflict` read of a link it booked `closed`), audited
 `pr.outcome {epoch, outcome}` with the hub as actor, and applies the rule below to its task. An outcome recorded at or
 after the watch's read wins over that read.
+The job books the watch's `merged` of every other link of a session as well, while no device reported it yet (the
+owner on 2026-12-16: "es sollte nicht notwendig sein dass du die tasks manuell schliessen musst"): the watch follows
+the task's newest main session to whatever device runs it and reads every few minutes, while the device that opened
+the pull request reads it only every `agent_runner.contexts.outcomes.RECHECK`, never while the task's agent works, and
+not at all once it is gone. A merged link of that kind keeps its task open until its device reported the review facts
+at the merged head (`reviews`, ADR-1153; the hub keeps the first, unread row of its facts), and it is no fix of an
+obligation before (`obligations._FIX`): its `outcome_at` is the hub's time of the read until the device brings
+GitHub's. The watch's `closed` of such a link is not booked: a booked link leaves the watch and its device reports only
+pull requests that ended, so a pull request reopened after the read would stay `closed`.
+
+**Reconciliation** (`pulls_ended`, the job `contexts.pulls_done`): the rule is applied when an outcome arrives; a task
+on which an agent still worked then (an agent the merge notice woke) was left `agent` until the device's next report,
+which never came when that device was gone. Every minute the job applies the rule again to each open task whose pull
+requests all ended, on which no session runs or starts, whose attention record is the overview's "No agent", which
+nobody reopened since its last outcome arrived, that has no open obligation of a merge and no merge that waits for its
+review facts - each in its own transaction, at most `RECONCILE_MAX` per pass. It complements `attention.recheck`
+(`pending_reports`), which re-checks only the tasks whose agent reported them done (`agent_done`).
+A device that reports the outcome the hub booked from the watch brings GitHub's time of it (`_record`).
 
 **The rule** (`complete_if_done`, and `complete_all` for every task of the request after its items, under the task
 locks, with the work every task needs done once for all of them - ADR-1191): the system books a task as completed when
@@ -259,8 +277,9 @@ def _store(connection: Connection, link: tuple[UUID, int, str], outcome: str, at
 
 
 _OUTCOMES = (
-    "SELECT l.wg_id, l.epoch, l.tag, l.outcome FROM hub.pr_link l JOIN unnest(%s::uuid[], %s::int[], %s::text[])"
-    " AS k(wg_id, epoch, tag) ON l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
+    "SELECT l.wg_id, l.epoch, l.tag, l.outcome, l.outcome_at, l.outcome_seen_at FROM hub.pr_link l"
+    " JOIN unnest(%s::uuid[], %s::int[], %s::text[]) AS k(wg_id, epoch, tag)"
+    " ON l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
 )
 _STORE_ALL = (
     "UPDATE hub.pr_link l SET outcome = k.outcome, outcome_at = k.at, outcome_seen_at = k.seen"
@@ -275,19 +294,26 @@ def _record(
     """Store the outcome of each item on its link, in the order given, as `_store` stores one after the other (their
     tasks are locked): the audit row of each change (module docstring). Two statements for the whole page (ADR-1191):
     the kept outcomes are read once, each item changes its link when its outcome differs from the one before it, and
-    the last change of each link is written."""
+    the last change of each link is written. The same final outcome at another time - the hub booked it from the watch
+    at its own time of the read (`settle_watched`) - takes GitHub's time of the item, unaudited (the outcome did not
+    change) and keeping the time the hub first saw it (`outcome_seen_at`)."""
     keys = [(scope[1], item.epoch, item.tag) for item, scope in found]
     arrays = ([key[0] for key in keys], [key[1] for key in keys], [key[2] for key in keys])
-    current = {(row[0], int(row[1]), str(row[2])): row[3] for row in connection.execute(_OUTCOMES, arrays).fetchall()}
+    current: dict[tuple[UUID, int, str], tuple[str | None, datetime | None, datetime | None]] = {
+        (row[0], int(row[1]), str(row[2])): (row[3], row[4], row[5])
+        for row in connection.execute(_OUTCOMES, arrays).fetchall()
+    }
     written: dict[tuple[UUID, int, str], tuple[str | None, datetime | None, datetime | None]] = {}
     audited = []
     for (item, scope), key in zip(found, keys, strict=True):
         final = item.outcome in FINAL_OUTCOMES
         outcome = item.outcome if final else None
-        if current[key] == outcome:  # every found item's link exists (`_links`)
+        kept, at, seen = current[key]  # every found item's link exists (`_links`)
+        if kept == outcome:
+            if final and at != item.at:  # GitHub's time replaces the hub's time of the watch's read
+                current[key] = written[key] = (outcome, item.at, seen)
             continue
-        current[key] = outcome
-        written[key] = (outcome, item.at if final else None, now if final else None)
+        current[key] = written[key] = (outcome, item.at if final else None, now if final else None)
         audited.append(_audited(device, item, scope, now))
     if written:
         rows = [(*key, *values) for key, values in written.items()]
@@ -317,11 +343,14 @@ def _audited(device: UUID, item: Item, scope: tuple[UUID, UUID, UUID], now: date
 
 def _reopened_all(connection: Connection, task_ids: Sequence[UUID]) -> dict[UUID, datetime]:
     """The newest time each task left `closed` (a prompt or its status reopened it), in one query for all of them; a
-    task that never did is left out."""
+    task that never did is left out. A transition left `closed` when the one before it (`seq - 1`) was `closed`; both
+    are read from the transitions of these tasks alone, in the order of the key (ADR-1191: a join of the table with
+    itself let the planner scan every task's `closed` transitions)."""
     found = connection.execute(
-        "SELECT t.task_id, max(t.at) FROM hub.task_transition t JOIN hub.task_transition p"
-        " ON p.task_id = t.task_id AND p.seq = t.seq - 1 WHERE t.task_id = ANY(%s::uuid[]) AND p.state = 'closed'"
-        " AND t.state <> 'closed' GROUP BY t.task_id",
+        "SELECT task_id, max(at) FROM (SELECT task_id, seq, state, at, lag(seq) OVER w AS before_seq,"
+        " lag(state) OVER w AS before_state FROM hub.task_transition WHERE task_id = ANY(%s::uuid[])"
+        " WINDOW w AS (PARTITION BY task_id ORDER BY seq)) AS t"
+        " WHERE before_state = 'closed' AND before_seq = seq - 1 AND state <> 'closed' GROUP BY task_id",
         (list(task_ids),),
     ).fetchall()
     return {cast(UUID, row[0]): cast(datetime, row[1]) for row in found}
@@ -455,7 +484,8 @@ def _close_all(
     closed = close_tasks(connection, [task for task, _pulls in closing], now, HUB, effects, refresh=False)
     stopped: list[AuditRow] = []
     stop_sessions_all(connection, closed, now, HUB, effects, audits=stopped, derive=False)
-    attention_store.refresh_all(connection, [task.id for task in closed], now, effects)
+    # closed by this request: their records need only the state and the counters (`attention_store.read_closed_all`)
+    attention_store.refresh_all(connection, [task.id for task in closed], now, effects, closed=True)
     audits: list[AuditRow] = []
     for task, (_task, pulls) in zip(closed, closing, strict=True):
         last = max(pulls, key=lambda row: (row[3], row[4]))
@@ -613,6 +643,7 @@ def _report(
     for item, scope in ordered:
         if _oblige(connection, item, scope, now, kept=kept, repos=repos):
             moved.add(scope[2])
+    obligations.save_reviews(connection, kept)  # the facts of every item in one statement, before `holds_all` reads
     append_audits(connection, changed)  # in the order of the changes, with one lock and one read of the chain's head
     # a fix pull request that merged closes what it fixed
     settled = obligations.settle_all(connection, tasks, now)
@@ -707,20 +738,26 @@ def _oblige(
 
 
 _WATCHED = (
-    "SELECT l.wg_id, l.epoch, l.tag, l.task_id, l.session_id, t.org_id, w.state, w.checked_at FROM hub.pr_link l"
-    " JOIN hub.task t ON t.id = l.task_id"
+    f"SELECT l.wg_id, l.epoch, l.tag, l.task_id, l.session_id, t.org_id, w.state, w.checked_at, {HUB_OUTCOME}"
+    " FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
     " JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
-    f" WHERE {{scope}} AND t.state <> 'closed' AND {HUB_OUTCOME}"
-    " AND ((l.outcome IS NULL AND w.state IN ('merged', 'closed'))"
-    " OR (l.outcome = 'closed' AND w.state IN ('clean', 'conflict')))"
+    " WHERE {scope} AND t.state <> 'closed' AND l.session_id IS NOT NULL"
+    " AND ((l.outcome IS NULL AND w.state = 'merged')"
+    f" OR (l.outcome IS NULL AND w.state = 'closed' AND {HUB_OUTCOME})"
+    f" OR (l.outcome = 'closed' AND w.state IN ('clean', 'conflict') AND {HUB_OUTCOME}))"
     " AND NOT EXISTS (SELECT 1 FROM hub.audit a WHERE a.task_id = l.task_id AND a.action = 'pr.outcome'"
     " AND a.target_id = l.tag AND (a.detail ->> 'epoch')::int = l.epoch AND a.at >= w.checked_at)"
 )
-"""The links of open tasks whose outcome the hub settles from the watch (`agent_hub.contexts.watch.HUB_OUTCOME`,
-module docstring "Outcomes the watch settles") and whose kept state says otherwise: reported `merged` or `closed`
-without an outcome, or read `clean` or `conflict` after it was booked `closed` (reopened). An outcome recorded at or
-after the watch's read wins over it (a device's report, or this job's own booking that the next read has not
-confirmed): the read is older than what the link knows."""
+"""The pull requests of open tasks whose outcome the hub settles from the watch (module docstring "Outcomes the watch
+settles") and whose kept state says otherwise: reported `merged` without an outcome - every link a session made, also
+one whose device reports it to `POST /v1/device/pr-outcomes` but has not yet (a merge is final) -, or, only for a link
+no device reports (`agent_hub.contexts.watch.HUB_OUTCOME`, which stays watched while it is `closed`), reported `closed`
+without an outcome, or read `clean` or `conflict` after it was booked `closed` (reopened). A device's link is never
+booked `closed` from the watch: a booked link leaves the watch, and its device reports only pull requests that ended,
+so a pull request reopened after that read would stay `closed` for ever. An outcome recorded at or after the watch's
+read wins over it (a device's report, or this job's own booking that the next read has not confirmed): the read is
+older than what the link knows.
+The last column says whether no device reports the link."""
 
 
 def watched_outcomes(connection: Connection) -> list[tuple[UUID, int, str, UUID]]:
@@ -736,16 +773,23 @@ def settle_watched(
     settles") in the lock order of `report` - the task row, then the link, then the audit - and apply the rule to its
     task: the verdict, None when the link no longer needs it (its task closed, or a report changed it meanwhile).
     `merged` or `closed` is booked at the hub's time of the read that saw it (GitHub's time stays on the device),
-    `clean` or `conflict` makes it open again; audited `pr.outcome {epoch, outcome}` with the hub as actor."""
+    `clean` or `conflict` makes it open again; audited `pr.outcome {epoch, outcome}` with the hub as actor. A merged
+    link a device reports waits for that device's review facts (`obligations.waits_for_facts`, ADR-1153): the hub
+    keeps the first, unread row of its facts."""
     wg_id, epoch, tag, task_id = link
     lock_task(connection, task_id)
     scope = "l.wg_id = %s AND l.epoch = %s AND l.tag = %s"
     row = connection.execute(_WATCHED.format(scope=scope), (wg_id, epoch, tag)).fetchone()
     if row is None:
         return None
-    session_id, org_id, state, checked_at = row[4], row[5], row[6], row[7]
+    session_id, org_id, state, checked_at, unreported = row[4], row[5], row[6], row[7], row[8]
     outcome = state if state in FINAL_OUTCOMES else "open"
     _store(connection, (wg_id, epoch, tag), outcome, checked_at, now)
+    if outcome == "merged" and not unreported:
+        # ADR-1153: the device that reports the link reads the review facts at the merged head; until they arrive the
+        # merge keeps its task open (`reviews`) - the absence of facts is never taken as clean reviews
+        merged = obligations.Link(org_id, wg_id, task_id, epoch, tag)
+        obligations.observe(connection, merged, obligations.UNKNOWN, now)
     append_audit(
         connection,
         AuditRow(
@@ -766,6 +810,39 @@ def settle_watched(
     if verdict.state != COMPLETED:
         mark_frame(connection, effects, task_id)  # new link counts (PR-LINKS); a completed task was framed
     return verdict
+
+
+RECONCILE_MAX = 200
+"""The tasks one pass of `pulls_ended` names at most (the rest in the next pass, `contexts.pulls_done`)."""
+_ENDED = (
+    "SELECT t.id FROM hub.task t WHERE t.state <> 'closed'"
+    " AND EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL"
+    " AND (l.outcome IS NULL OR l.outcome <> ALL(%(final)s)))"
+    " AND NOT EXISTS (SELECT 1 FROM hub.session s WHERE s.task_id = t.id AND s.state = ANY(%(running)s))"
+    " AND EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id AND a.category = ANY(%(calm)s))"
+    " AND NOT EXISTS (SELECT 1 FROM hub.task_transition r JOIN hub.task_transition p ON p.task_id = r.task_id"
+    " AND p.seq = r.seq - 1 WHERE r.task_id = t.id AND p.state = 'closed' AND r.state <> 'closed'"
+    " AND r.at >= (SELECT max(m.outcome_seen_at) FROM hub.pr_link m WHERE m.task_id = t.id"
+    " AND m.session_id IS NOT NULL))"
+    f" AND NOT EXISTS (SELECT 1 FROM hub.merge_obligation o WHERE o.task_id = t.id AND {obligations.UNMET})"
+    f" AND NOT {obligations.facts_pending('t.id')}"
+    " ORDER BY t.id LIMIT %(limit)s"
+)
+"""The open tasks the rule may book now (module docstring, "Reconciliation"): every pull request they opened ended, no
+session runs or starts, their attention record is the overview's "No agent", nobody reopened them since their last
+outcome arrived, no obligation of a merge is open and no merge waits for its review facts (the device's report that
+brings them applies the rule itself) - the steps `complete_all` decides again under the task's lock. So a task the rule
+cannot book now is no candidate, and no such task holds a place of the pass."""
+
+
+def pulls_ended(connection: Connection, limit: int = RECONCILE_MAX) -> list[UUID]:
+    """The tasks the job `contexts.pulls_done` applies the rule to, each in its own transaction (`complete_if_done`;
+    `_ENDED`), by task ID."""
+    found = connection.execute(
+        _ENDED, {"final": list(FINAL_OUTCOMES), "running": list(RUNNING), "calm": list(NO_AGENT), "limit": limit}
+    ).fetchall()
+    return [cast(UUID, row[0]) for row in found]
 
 
 def pending_reports(connection: Connection) -> list[UUID]:

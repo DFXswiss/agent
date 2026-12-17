@@ -1,0 +1,589 @@
+"""U-HUB-coordinator: the job `coordinator.sweep` on the hub's pull request state and its jobs as notices of the kind
+`coordinator` (ADR-1417 sections 2 and 5; `agent_hub.coordinator.store`, `agent_hub.coordinator.jobs`,
+`agent_hub.notices.coordinator`), against a real PostgreSQL."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
+
+import pytest
+from psycopg.types.json import Jsonb
+
+from agent_hub import features
+from agent_hub.autofix.delivery import prompt_id
+from agent_hub.automerge import hubfacts
+from agent_hub.coordinator import jobs, machine, store, texts
+from agent_hub.crypto.ids import uuid7
+from agent_hub.notices.routes import NOTICE_HINT
+from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.tasks.support import audit_rows
+
+HEAD = "c" * 40
+NUMBER = 41
+REPO = "invented-org/invented-core"
+
+
+def _now(ops: Ops) -> datetime:
+    now: datetime = ops.hub.app.state.hub.clock()
+    return now
+
+
+def _sweep(ops: Ops, now: datetime) -> int:
+    return jobs.sweep(SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=ops.hub.app.state.hub.config))
+
+
+def _on(ops: Ops, mode: str = "coordinator") -> tuple[str, str]:
+    """A task with a main session on the test's device and the mode on."""
+    task, session = ops.session()
+    assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/{mode}", json={}).status_code == 200
+    return task, session
+
+
+def _off(ops: Ops, task: str) -> None:
+    assert ops.scene.writer.browser.delete(f"/v1/tasks/{task}/modes/coordinator").status_code == 200
+
+
+def _session(ops: Ops, session: str, state: str) -> None:
+    ops.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
+
+
+def _pull(ops: Ops, task: str, **columns: Any) -> str:
+    """The task's pull request in a listed repository of the hub's state, linked by its title (ADR-1137)."""
+    repo = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
+        " VALUES (%s, %s, %s, now(), 'ok', 60, false)",
+        repo,
+        ops.desk.org,
+        REPO,
+    )
+    pull = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
+        " 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
+        " false, now(), 'reconcile')",
+        pull,
+        ops.desk.org,
+        repo,
+        NUMBER,
+        HEAD,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at) VALUES (%s, %s, %s, %s, %s,"
+        " 'title', now())",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        task,
+    )
+    _set(ops, repo, **columns)
+    return repo
+
+
+def _set(ops: Ops, repo: str, **columns: Any) -> None:
+    for name, value in columns.items():
+        ops.desk.execute(f"UPDATE hub.core_pull SET {name} = %s WHERE repo_id = %s", value, repo)
+
+
+def _checks(
+    ops: Ops,
+    repo: str,
+    checks: str,
+    *,
+    built: datetime,
+    light_missing: bool = False,
+    red: bool = False,
+    head: str = HEAD,
+    failure: str | None = None,
+    more: dict[str, Any] | None = None,
+    triage: dict[str, Any] | None = None,
+) -> None:
+    """Auto-merge's facts of the head as the hub built them at `built` (`hub.core_pull_facts`, ADR-1316 P5), with a
+    later build's `failure` beside them when one is given, `more` facts (the list of ADR-1469) and the fact `triage` of
+    ADR-1467 when given; `source_read_at` is the row's newest read or change, as the build records it
+    (`hubfacts._DUE`)."""
+    kept: dict[str, Any] = {"checks": checks, "light_missing": light_missing, "red_checks": red, **(more or {})}
+    facts = Jsonb(kept if triage is None else {**kept, "triage": triage})
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, failure,"
+        " built_at, source_read_at) SELECT %s, %s, %s, %s, 'develop', %s, true, %s, %s,"
+        " GREATEST(p.read_at, p.changed_at) FROM hub.core_pull p WHERE p.repo_id = %s AND p.number = %s"
+        " ON CONFLICT (repo_id, number) DO UPDATE SET head_sha = EXCLUDED.head_sha, facts = EXCLUDED.facts,"
+        " failure = EXCLUDED.failure, built_at = EXCLUDED.built_at, source_read_at = EXCLUDED.source_read_at",
+        repo,
+        NUMBER,
+        ops.desk.org,
+        head,
+        facts,
+        failure,
+        built,
+        repo,
+        NUMBER,
+    )
+
+
+def _review(ops: Ops, repo: str, run: int, result: str, *, comment: int, at: datetime, head: str = HEAD) -> None:
+    defects = {"no_defect": 0, "defects": 2, "invalid": None}[result]
+    ops.desk.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
+        " at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'dev-two', %s, %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        comment,
+        run,
+        head,
+        result,
+        defects,
+        at,
+        at,
+    )
+
+
+def _state(ops: Ops, task: str) -> machine.State:
+    [(value,)] = ops.desk.rows(
+        "SELECT driver_state FROM hub.task_mode WHERE task_id = %s AND mode = 'coordinator'", task
+    )
+    return machine.State.of(value)
+
+
+def _jobs(ops: Ops, device: Any = None) -> list[dict[str, Any]]:
+    answer = ops.fleet.client(device or ops.device).get("/v1/device/notices")
+    assert answer.status_code == 200, answer.text
+    return [item for item in answer.json()["notices"] if item["kind"] == "coordinator"]
+
+
+def _post(ops: Ops, key: str, session: str, *, outcome: str = "delivered", covers: list[str] | None = None) -> Any:
+    body = {"kind": "coordinator", "outcome": outcome, "session_id": session, "covers": covers or [key]}
+    return ops.fleet.client(ops.device).post(f"/v1/device/notices/{key}", json=body)
+
+
+def _hinted(published: MemoryPublisher) -> list[str]:
+    return [str(item.audience.id) for item in published.items() if item.frame == NOTICE_HINT]
+
+
+def test_the_mode_is_offered_opt_in_and_does_nothing_without_a_pull_request(ops: Ops) -> None:
+    listed = ops.scene.writer.browser.get("/v1/modes").json()
+    [entry] = [mode for mode in listed["modes"] if mode["name"] == "coordinator"]
+    assert (entry["version"], entry["drivers"], entry["test"], entry["needs_all"]) == (1, [], False, [])
+    task, _session = _on(ops)
+    assert _sweep(ops, _now(ops)) == 0
+    assert _state(ops, task) == machine.State()  # no pull request the hub keeps: start, nothing written
+
+
+def test_a_head_gets_its_reviews_closing_comment_and_done(ops: Ops, published: MemoryPublisher) -> None:
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "working")
+    assert _sweep(ops, now) == 0  # the turn runs: the head is observed, nothing ordered
+    assert (_state(ops, task).step, _state(ops, task).head) == ("observe", HEAD)
+    assert _jobs(ops) == []
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 1
+    assert _hinted(published) == [str(ops.device.id)]
+    state = _state(ops, task)
+    assert state.order is not None
+    order = state.order
+    assert (state.step, order.kind, order.head) == ("review_1", "review_1", HEAD)
+    [job] = _jobs(ops)
+    assert job == {
+        "id": str(order.id),
+        "kind": "coordinator",
+        "session_id": session,
+        "prompt_id": str(prompt_id(order.id, UUID(session))),
+        "text": texts.text(order, REPO, NUMBER),
+        "line": "the coordinator of the task's pull request has a job for this session.",
+        "covers": [str(order.id)],
+    }
+    assert _jobs(ops, ops.scene.other_device) == []  # not the session's device
+    assert _sweep(ops, now) == 0  # not delivered yet: nothing new
+    for wrong in (_post(ops, str(uuid7()), session), _post(ops, job["id"], str(uuid7()))):
+        assert wrong.status_code == 404
+    assert _post(ops, job["id"], session, covers=[str(uuid7())]).status_code == 400
+    held = _post(ops, job["id"], session, outcome="held")
+    assert (held.status_code, held.json()) == (200, {"state": "open"})
+    assert len(_jobs(ops)) == 1
+    taken = _post(ops, job["id"], session)
+    assert (taken.status_code, taken.json()) == (200, {"state": "delivered"}), taken.text
+    assert _post(ops, job["id"], session).json() == {"state": "delivered"}  # a repeat changes nothing
+    assert _jobs(ops) == []
+    assert _state(ops, task).order.delivered_at is not None  # type: ignore[union-attr]
+    _reviewed_and_closed(ops, task, session, repo, now)
+
+
+def _reviewed_and_closed(ops: Ops, task: str, session: str, repo: str, now: datetime) -> None:
+    """Review 1, Review 2, the checks as auto-merge judges them, the closing comment and `done`."""
+    _review(ops, repo, 1, "no_defect", comment=501, at=now)
+    assert _sweep(ops, now + timedelta(minutes=5)) == 1
+    review2 = _state(ops, task).order
+    assert review2 is not None
+    assert (review2.kind, review2.comments, review2.labels, review2.report) == ("review_2", (501,), ("ci",), False)
+    _post(ops, str(review2.id), session)
+    _review(ops, repo, 2, "no_defect", comment=502, at=now)
+    # the raw rollup counts the cancellers' skipped runs as success: never a reason to close
+    _set(ops, repo, ci="success", labels=["ci"])
+    assert _sweep(ops, now + timedelta(minutes=10)) == 0
+    assert _state(ops, task).step == "checks"
+    later = now + timedelta(minutes=12)
+    unusable: list[dict[str, Any]] = [
+        {"light_missing": True},  # the light checks have no run on the head yet
+        {"head": "d" * 40},  # facts of another head
+        {"failure": "rate_limited"},  # a later build failed: the old facts stay beside it and count for nothing
+        {"built": later - timedelta(minutes=11)},  # older than auto-merge decides on (`hubfacts.MAX_AGE_S`)
+    ]
+    for case in unusable:
+        _checks(ops, repo, "success", **{"built": later, **case})
+        assert _sweep(ops, later) == 0, case
+        assert _state(ops, task).step == "checks"
+    _checks(ops, repo, "failure", built=later)  # an unread or verdict-only failure is no red check of the head
+    assert _sweep(ops, later) == 0
+    assert _state(ops, task).step == "checks"
+    _checks(ops, repo, "success", built=now + timedelta(minutes=15))
+    assert _sweep(ops, now + timedelta(minutes=15)) == 1
+    closing = _state(ops, task).order
+    assert closing is not None
+    assert (closing.kind, closing.comments) == ("closing", (501, 502))
+    _post(ops, str(closing.id), session)
+    assert _sweep(ops, now + timedelta(minutes=20)) == 0
+    assert _state(ops, task).step == "done"
+    steps = [(row[0], row[3]["step"]) for row in audit_rows(ops.desk, "task.mode_driver")]
+    hub = [step for actor, step in steps if actor == "hub"]
+    assert hub == ["observe", "review_1", "review_2", "checks", "closing", "done"]
+    assert [step for actor, step in steps if actor == "device"] == ["review_1", "review_2", "closing"]  # delivered
+
+
+def test_a_conflict_waits_for_auto_fix_or_is_given_to_the_session(ops: Ops) -> None:
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task, mergeable="conflict", mergeable_head_sha=HEAD, mergeable_current=True)
+    _session(ops, session, "suspended")
+    assert _sweep(ops, now) == 0
+    assert (_state(ops, task).step, _state(ops, task).order) == ("conflict", None)  # auto-fix orders it
+    [(pull,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s", repo)
+    ops.desk.execute(
+        "INSERT INTO hub.pr_fix_setting (pull_id, org_id, setting, set_by, set_at) VALUES (%s, %s, 'off', %s, now())",
+        pull,
+        ops.desk.org,
+        ops.scene.writer.id,
+    )
+    listed = {"conflict_paths": {"paths": ["src/a.py"], "total": 1}}
+    _checks(ops, repo, "pending", built=now, more=listed)  # ADR-1469: the build of the head listed both sides' files
+    assert _sweep(ops, now) == 1
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.paths, order.overlap) == ("conflict", ("src/a.py",), 1)
+    assert "Both sides changed 1 file(s) since the merge base (the hub's read): src/a.py." in texts.text(
+        order, REPO, NUMBER
+    )
+    _set(ops, repo, mergeable_current=False)  # GitHub's answer is no longer current for the head
+    with ops.hub.pool.connection() as connection:
+        found = store.facts(connection, UUID(task), None, now)
+    assert found is not None
+    assert (found[0].mergeable, found[0].fixer, str(found[1])) == ("unknown", False, str(ops.device.id))
+
+
+def test_a_conflict_job_waits_a_while_for_the_list_and_a_hub_without_the_switch_lists_nothing(ops: Ops) -> None:
+    """ADR-1469: without fresh facts of the conflicting head the job waits in `conflict` (`PREPARE_WAIT`), then goes
+    without the list; facts of the head without a list (cut or unread) give the job without it at once; with the switch
+    off the facts name no list and nothing waits."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task, mergeable="conflict", mergeable_head_sha=HEAD, mergeable_current=True)
+    [(pull,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s", repo)
+    with ops.hub.pool.connection() as connection:
+        found = store.facts(connection, UUID(task), ops.hub.app.state.hub.config.features, now)
+        switched_off = store.facts(connection, UUID(task), None, now)
+    assert found is not None
+    assert switched_off is not None
+    assert (found[0].overlap, found[0].overlap_pending) == (None, True)
+    assert (switched_off[0].overlap, switched_off[0].overlap_pending) == (None, False)
+    ops.desk.execute(
+        "INSERT INTO hub.pr_fix_setting (pull_id, org_id, setting, set_by, set_at) VALUES (%s, %s, 'off', %s, now())",
+        pull,
+        ops.desk.org,
+        ops.scene.writer.id,
+    )
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 0
+    assert (_state(ops, task).step, _state(ops, task).order) == ("conflict", None)
+    assert _sweep(ops, now + machine.PREPARE_WAIT) == 0
+    assert _sweep(ops, now + machine.PREPARE_WAIT + timedelta(seconds=1)) == 1
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.paths) == ("conflict", None)
+    _checks(ops, repo, "pending", built=now, more={"conflict_paths": None})  # the list did not read
+    with ops.hub.pool.connection() as connection:
+        unread = store.facts(connection, UUID(task), ops.hub.app.state.hub.config.features, now)
+    assert unread is not None
+    assert (unread[0].overlap, unread[0].overlap_pending) == (None, False)
+
+
+def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting_head(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1469: the due pull request of a task in the mode whose current head GitHub reports as conflicting is built
+    with the list of the files both sides changed, kept with its facts; with the switch off, or for a head without a
+    current conflict, the build is auto-merge's alone (GitHub mocked)."""
+    now = _now(ops)
+    task, _session = _on(ops)
+    repo = _pull(ops, task, mergeable="conflict", mergeable_head_sha=HEAD, mergeable_current=True)
+
+    def due(prepared: bool = True) -> dict[tuple[str, int], bool]:
+        with ops.hub.pool.connection() as connection:
+            found = hubfacts.due(connection, now, 100, prepared=prepared)
+        assert all(item.coordinated for item in found if str(item.repo_id) == repo)  # ADR-1467's column stays read
+        return {(str(item.repo_id), item.number): item.conflicted for item in found}
+
+    assert due()[(repo, NUMBER)] is True
+    assert due(prepared=False)[(repo, NUMBER)] is False  # the switch off: the statement of before, nothing asked
+    assert hubfacts._DUE_CONFLICTED.replace(f", coalesce({hubfacts._CONFLICTED}, false)", "") == hubfacts._DUE
+    _set(ops, repo, mergeable_head_sha="d" * 40)  # GitHub's answer is for another head
+    assert due()[(repo, NUMBER)] is False
+    _set(ops, repo, mergeable_head_sha=HEAD)
+
+    answers = {
+        f"/repos/{REPO}/compare/develop...{HEAD}": {"files": [{"filename": "src/a.py"}, {"filename": "b.md"}]},
+        f"/repos/{REPO}/compare/{HEAD}...develop": {"files": [{"filename": "src/a.py"}, {"filename": "c.py"}]},
+    }
+    asked: list[str] = []
+
+    class App:
+        async def rest(self, path: str, params: Any = None) -> Any:
+            asked.append(path)
+            return SimpleNamespace(data=answers[path], has_next=False)
+
+    raised: list[Exception] = []
+
+    async def build(_read: Any, name: str, number: int, *, protected: Any, now: Any, triage: bool) -> hubfacts.Built:
+        assert (name, number, triage) == (REPO, NUMBER, True)  # the coordinator's pull request: the triage of 1467 too
+        if raised:
+            raise raised.pop()
+        return hubfacts.Built(HEAD, "develop", {"checks": "pending"}, hubfacts.Checked(True))
+
+    monkeypatch.setattr(hubfacts, "build", build)
+
+    def run(switches: Any) -> dict[str, Any]:
+        older = "UPDATE hub.core_pull_facts SET built_at = built_at - interval '1 hour' WHERE repo_id = %s"
+        ops.desk.execute(older, repo)  # due again
+        context = SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=SimpleNamespace(features=switches))
+        app: Any = App()
+        assert asyncio.run(hubfacts.build_due(context, app, {UUID(repo): UUID(str(ops.desk.org))})) == 1
+        [(facts, failure)] = ops.desk.rows("SELECT facts, failure FROM hub.core_pull_facts WHERE repo_id = %s", repo)
+        return {"facts": facts, "failure": failure}
+
+    assert run(None) == {"facts": {"checks": "pending"}, "failure": None}
+    assert asked == []
+    switches = ops.hub.app.state.hub.config.features
+    kept = run(switches)
+    assert kept["facts"] == {"checks": "pending", "conflict_paths": {"paths": ["src/a.py"], "total": 1}}
+    assert asked == list(answers)
+    with ops.hub.pool.connection() as connection:
+        found = store.facts(connection, UUID(task), switches, now)
+    assert found is not None
+    assert (found[0].overlap, found[0].overlap_pending) == ((("src/a.py",), 1), False)
+    # a build that cannot be built or whose head moved keeps its failure, and nothing of both sides is read
+    for error, code in ((hubfacts.Unbuilt("pull_invalid"), "pull_invalid"), (hubfacts.Moved(), "moved")):
+        raised.append(error)
+        assert run(switches)["failure"] == code
+    assert asked == list(answers)
+
+
+def test_a_mode_switched_off_rests_and_on_again_starts_over(ops: Ops) -> None:
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 1
+    _off(ops, task)
+    assert _state(ops, task).step == "review_1"  # off keeps the state
+    assert _sweep(ops, now + timedelta(hours=5)) == 0
+    order = _state(ops, task).order
+    assert order is not None
+    assert _jobs(ops) == []
+    with ops.hub.pool.connection() as connection:
+        assert not store.delivered(
+            connection, UUID(task), order.id, UUID(session), now, device=UUID(str(ops.device.id))
+        )
+    assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/coordinator", json={}).status_code == 200
+    assert _state(ops, task) == machine.State()  # on again: the state is cleared
+    assert _sweep(ops, now) == 1
+
+
+def test_a_held_row_is_skipped_and_a_held_outcome_is_answered_busy(ops: Ops) -> None:
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.task_mode WHERE task_id = %s AND mode = 'coordinator' FOR UPDATE", (task,))
+        with ops.hub.pool.connection() as connection, connection.transaction():
+            assert store.step(connection, UUID(task), now, None) is None  # skipped, decided by the next pass
+    assert _sweep(ops, now) == 1
+    [job] = _jobs(ops)
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.task_mode WHERE task_id = %s AND mode = 'coordinator' FOR UPDATE", (task,))
+        busy = _post(ops, job["id"], session)
+        assert (busy.status_code, busy.headers.get("retry-after")) == (503, "1")
+    assert _post(ops, job["id"], session).status_code == 200
+
+
+def test_a_job_that_is_no_longer_current_is_not_delivered(ops: Ops) -> None:
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert not store.delivered(
+            connection, UUID(task), UUID(str(uuid7())), UUID(session), now, device=UUID(str(ops.device.id))
+        )
+    _sweep(ops, now)
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert not store.delivered(
+            connection, UUID(task), UUID(str(uuid7())), UUID(session), now, device=UUID(str(ops.device.id))
+        )
+
+
+def test_the_checks_are_read_as_auto_merge_judges_them() -> None:
+    """`fix_checks` only for a red check of the head (`red_checks`, the A38 verdicts left out), `closing` only when
+    every check ran and passed and the light checks have a run; an unread or merely failed `checks` is pending."""
+    assert store.checks_of(None) == "pending"
+    assert store.checks_of({"checks": "failure", "red_checks": True, "light_missing": False}) == "failure"
+    assert store.checks_of({"checks": "failure", "red_checks": False, "light_missing": False}) == "pending"
+    assert store.checks_of({"checks": "success", "red_checks": False, "light_missing": False}) == "success"
+    assert store.checks_of({"checks": "success", "red_checks": False, "light_missing": True}) == "pending"
+    assert store.checks_of({"checks": "pending", "red_checks": False, "light_missing": False}) == "pending"
+
+
+def test_the_triage_is_read_only_with_its_switch() -> None:
+    """ADR-1467 section 4: with the switch, `red` and `checks` of the fact `triage` decide where the build wrote it;
+    the runs to re-run and the left-out failures reach the machine only then."""
+    stale = {"stale": 2, "red": False, "checks": "success", "rerun": []}
+    found = {"checks": "failure", "red_checks": True, "light_missing": False, "triage": stale}
+    assert store.checks_of(found) == "failure"  # off: as ADR-1417
+    assert store.checks_of(found, True) == "success"
+    assert store.checks_of({**found, "triage": {**stale, "checks": "pending"}}, True) == "pending"
+    assert store.checks_of({**found, "triage": {**stale, "red": True}}, True) == "failure"
+    assert store.checks_of({**found, "triage": None}, True) == "failure"  # a build without the mode's triage
+    going = {**stale, "red": True, "checks": "failure", "going": True}  # Review 2 of #1467: waits for the run's end
+    assert store.checks_of({**found, "triage": going}, True) == "pending"
+    assert store.checks_of(None, True) == "pending"
+    assert store.triage_of(found, True) == ((), 2)
+    assert store.triage_of({**found, "triage": {"red": True, "rerun": [[5, 1], [6, 2]]}}, True) == (((5, 1), (6, 2)), 0)
+    assert store.triage_of(found, False) == ((), 0)
+    assert store.triage_of(None, True) == ((), 0)
+    assert store.triage_of({"checks": "success"}, True) == ((), 0)
+
+
+def test_a_stale_failure_wakes_nobody_and_a_red_run_is_re_run_once(ops: Ops) -> None:
+    """ADR-1467 on the real path: the failure of an older head on the head is left out (the head waits for its checks,
+    the count kept), a red run the hub may re-run gets the job `rerun` once, the same attempt still red waits, and
+    after a re-run that failed again comes `fix_checks`; the switch off reads the checks as before."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _review(ops, repo, 1, "no_defect", comment=601, at=now)
+    _review(ops, repo, 2, "no_defect", comment=602, at=now)
+    stale = {"stale": 1, "red": False, "checks": "pending", "rerun": []}
+    _checks(ops, repo, "failure", built=now, red=True, triage=stale)
+    assert _sweep(ops, now) == 0
+    state = _state(ops, task)
+    assert (state.step, state.order, state.stale) == ("checks", None, 1)
+    red = {"stale": 1, "red": True, "checks": "failure", "rerun": [[77, 1]]}
+    _checks(ops, repo, "failure", built=now, red=True, triage=red)
+    assert _sweep(ops, now) == 1
+    rerun = _state(ops, task)
+    assert rerun.order is not None
+    assert (rerun.step, rerun.order.kind, rerun.order.runs, rerun.reran, rerun.rounds) == (
+        "rerun",
+        "rerun",
+        ((77, 1),),
+        ((77, 1),),
+        0,
+    )
+    [job] = _jobs(ops)
+    assert f'{{"repo": "{REPO}", "run_id": 77}} (attempt 1)' in job["text"]
+    _post(ops, job["id"], session)
+    assert _sweep(ops, now + timedelta(minutes=5)) == 0  # the re-run has not shown yet
+    with ops.hub.pool.connection() as connection:
+        off = store.facts(connection, UUID(task), features.Switches("prd"), now)
+    assert off is not None
+    assert (off[0].ci, off[0].rerun, off[0].stale) == ("failure", (), 0)
+    _checks(ops, repo, "failure", built=now + timedelta(minutes=6), red=True, triage={**red, "rerun": [[77, 2]]})
+    assert _sweep(ops, now + timedelta(minutes=6)) == 1  # the re-run failed again
+    fixing = _state(ops, task)
+    assert fixing.order is not None
+    assert (fixing.step, fixing.order.kind, fixing.rounds) == ("fixing", "fix_checks", 1)
+
+
+def test_auto_merge_builds_the_facts_of_the_coordinator_s_pull_request(ops: Ops) -> None:
+    """A pull request the coordinator serves gets its facts built like an auto-merge candidate, also when only its
+    title links it to the task (no involvement row); without the mode it is not due."""
+    task, _session = _on(ops)
+    repo = _pull(ops, task)
+    with ops.hub.pool.connection() as connection:
+        found = {(str(pull.repo_id), pull.number): pull for pull in hubfacts.due(connection, _now(ops), limit=100)}
+    assert found[(repo, NUMBER)].coordinated is True  # its build reads the triage of ADR-1467
+    _off(ops, task)
+    with ops.hub.pool.connection() as connection:
+        due = [(str(pull.repo_id), pull.number) for pull in hubfacts.due(connection, _now(ops), limit=100)]
+    assert (repo, NUMBER) not in due
+
+
+def test_the_hub_s_state_stays_at_the_hub(ops: Ops) -> None:
+    """A mode the hub runs itself keeps its state at the hub (ADR-1417, rule E-76): the device state names the mode
+    without its state (and stays valid against its contract), and a device's driver report for it is refused."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 1
+    before = _state(ops, task)
+    device = ops.fleet.client(ops.device)
+    answer = device.get("/v1/device/state")
+    assert answer.status_code == 200, answer.text
+    [mode] = answer.json()["task_modes"]["tasks"][task]
+    assert (mode["mode"], mode["driver"]) == ("coordinator", None)
+    report = {"step": "woken", "counters": {"runs": 1}, "next_at": None, "at": "2099-01-01T00:00:00.000Z"}
+    refused = device.put(f"/v1/device/tasks/{task}/modes/coordinator/driver", json={"driver": report})
+    assert refused.status_code == 404
+    assert _state(ops, task) == before
+
+
+def test_one_task_s_failure_never_stops_the_sweep(ops: Ops) -> None:
+    """A task whose stored state cannot be read is logged and left; the pass decides the other tasks."""
+    now = _now(ops)
+    broken, _one = _on(ops)
+    good, session = _on(ops)
+    _pull(ops, good)
+    _session(ops, session, "idle")
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = '{\"step\": \"woken\"}' WHERE task_id = %s AND mode = 'coordinator'",
+        broken,
+    )
+    jobs._after[0] = store.FIRST
+    assert _sweep(ops, now) == 1  # the good task got its job
+    assert _state(ops, good).step == "review_1"
+
+
+def test_the_sweep_takes_every_task_in_turn(ops: Ops) -> None:
+    """More tasks than one pass takes: each pass goes on after the last task of the pass before and round to the first
+    ones, whether a task's state changed or not, so none starves."""
+    tasks = sorted(UUID(_on(ops)[0]) for _ in range(3))
+    with ops.hub.pool.connection() as connection:
+        assert store.candidates(connection, 2) == tasks[:2]
+        assert store.candidates(connection, 2, tasks[1]) == [tasks[2], tasks[0]]
+        assert store.candidates(connection, 5, tasks[1]) == [tasks[2], tasks[0], tasks[1]]  # each task once
+        assert store.candidates(connection, 2, tasks[2]) == tasks[:2]
+    jobs._after[0] = tasks[1]
+    _sweep(ops, _now(ops))
+    assert jobs._after[0] == tasks[1]  # taken as tasks[2], tasks[0], tasks[1]: the next pass starts after the last one

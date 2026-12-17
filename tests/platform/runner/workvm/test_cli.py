@@ -470,7 +470,9 @@ def test_install_with_fewer_slots_ends_the_retired_accounts_first(
     first_load = fake.calls.index((firewall.PFCTL, "-a", firewall.ANCHOR, "-f", firewall.ANCHOR_PATH))
     assert all(fake.calls.index(kill) < first_load for kill in kills)
     anchor = fake.files[firewall.ANCHOR_PATH][0]
-    assert anchor.endswith("block return out quick user 604\n# retired slot account\nblock return out quick user 609\n")
+    retired = "block return out quick user 604\n# retired slot account\nblock return out quick user 609\n"
+    assert retired in anchor
+    assert anchor.index(retired) < anchor.index("user unknown")  # the unattributed guard comes last
     assert "wvm02" not in fake.files[accounts.SUDOERS_PATH][0]
     assert "wvm02" not in fake.files[accounts.WRAPPER_PATH][0]
 

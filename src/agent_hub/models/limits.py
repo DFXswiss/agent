@@ -19,14 +19,25 @@ of it as `effect`):
 
 - an order that was never carried out, or an access without a key: nothing (`none`);
 - within `GRACE` after the order was made: nothing (`grace`) - the request may still have carried the access before;
+  except a `401`/`403` of a session that ran on no other access before (`Observed.before`: every earlier order of it
+  named this access and was carried out - a first placement above all). Such a refusal is judged at once: a token
+  that dies before a measuring device reports it and before a session older than `GRACE` is refused is hit only by
+  new sessions, each fails within seconds, and every refusal fell within `GRACE` of the session's first order, so
+  none blocked the record and the next session was placed on it again (ADR-818 amendment of 2026-12-17);
 - `402` of a DFX key: `exhausted` until `at + DFX_KEY`, again at each further one;
 - `model_not_in_plan` of a subscription: `refused_model` for that model until `at + REFUSED_MODEL`, and for a record
   only while its version is the refused one;
 - `429` of an own subscription counts towards its streak; a `401`/`403` of it blocks it (`blocked`, ADR-081 section
-  4 point 7) until its record changes (`renewed`: a new version or the removal of the record ends the block) -
+  4 point 7) until its record changes (`renewed`: a new version or the removal of the record ends the block) or -
+  while the block is not confirmed (`_OWN_WORKS`) - a readable reading of the current version taken after the block
+  shows its token works (`read`) -
   unless the record was written within `GRACE` before the refusal or after it: that request may still have carried
-  the token the renewal revoked. Only the owner's own sessions run on it, so the limit of the untrusted guest does
-  not apply;
+  the token the renewal revoked. A refusal that names the record version its gateway held (`record_version`) is
+  judged by it, as for a record of the organization below (`_own_replaced`): one that names another version than the
+  owner's primary record holds now is nothing, one that names the current version is nothing while the record was
+  written within `REACH` before it or after it. Only the owner's own sessions run on it, so the limit of the untrusted
+  guest does not apply. The block counts for every session of the owner (`agent_hub.models.access.own_refusal`,
+  ADR-818 amendment of 2026-12-16);
 - a subscription of the organization (a further subscription or a token file) follows the limit of the untrusted
   guest: one session acts against at most one of them within `ONE_ACT` (a forged observation cannot take the whole pool
   away). A `429` defers it for new placements until `at + DEFER` (`deferred`) and counts towards its streak; further
@@ -122,7 +133,8 @@ before this rule.
 
 A success is the untrusted guest's word: the `usage` item is made from what the gateway of the session journaled.
 A guest can forge an answered request only for a record its session's order named at that time, and it cannot end a
-confirmed block, nor a block of an own subscription, a token file or a DFX key. Forged answers therefore cost at most
+confirmed block, nor a block of an own subscription, a token file or a DFX key (only a reading of its measuring
+device ends the block of an own subscription or a token file). Forged answers therefore cost at most
 what the bound above names: a forged end of the first block puts the record on probation (one session, refused, then
 confirmed), and a forged end of the probation lets the sessions placed at once after it be refused, once per version
 and 24 hours - the first of them confirms the block.
@@ -180,6 +192,9 @@ LONGEST_WAIT = timedelta(days=8)
 RETRY_AFTER = "retry_after"
 """The reason of an `exhausted` mark made from a provider's `retry_after` (a free reading ends it, `read`)."""
 GRACE = timedelta(seconds=60)
+REFUSALS = frozenset({"401", "403"})
+"""The provider's refusals of an access's credential: within `GRACE` they count for a session that ran on no other
+access before (`Observed.before`)."""
 REACH = timedelta(seconds=180)
 """How long after the hub's write of a renewed record a refusal that names its new version is still taken for a
 request that carried the former token: a runner names the version its gateway held when the guest journaled the
@@ -388,21 +403,42 @@ class Observed:
     record_version: int | None = None
     """The version of the subscription record the session's gateway was provisioned from (a refusal of a further
     subscription, reported by a runner that knows it), else None."""
+    before: bool = True
+    """The session may have run on another access before the order (`ordered`): an earlier order of it named another
+    access, or no runner carried an earlier one out. False for a session whose orders all named this access - its
+    first placement above all: no request of it can have carried an access before, so a `401`/`403` within `GRACE`
+    is a fact about this access (`_judge`)."""
 
 
 _ORDERED = (
     "SELECT CASE WHEN o.applied THEN "
     + ACCESS_KEY.format(key="o.chosen", order="o")
-    + " END, o.decided_at FROM hub.access_decision o JOIN hub.session s ON s.id = o.session_id"
+    + " END, o.decided_at, EXISTS (SELECT 1 FROM hub.access_decision p WHERE p.session_id = o.session_id"
+    " AND p.seq < o.seq AND (NOT p.applied OR (p.kind IS NOT NULL AND "
+    + ACCESS_KEY.format(key="p.chosen", order="p")
+    + " IS DISTINCT FROM "
+    + ACCESS_KEY.format(key="o.chosen", order="o")
+    + ")))"
+    " FROM hub.access_decision o JOIN hub.session s ON s.id = o.session_id"
     " JOIN hub.device d ON d.id = s.device_id" + PROGRAM_JOIN + " WHERE o.session_id = %s AND o.seq = %s"
 )
+"""The order `seq` of a session: its access key, the time it was made and whether an earlier order of the session
+may have provisioned another access (`Observed.before`) - one that named another access with a kind (an order without
+a kind provisions nothing), or one no runner carried out (that runner chose its access itself)."""
 
 
 def ordered(connection: Connection, session: UUID, seq: int) -> tuple[str | None, datetime] | None:
     """The access key of the session's order `seq` (None for an order no runner carried out, or an access without a
     key) and the time it was made; None for an order the hub never made."""
+    found = ordered_before(connection, session, seq)
+    return None if found is None else found[:2]
+
+
+def ordered_before(connection: Connection, session: UUID, seq: int) -> tuple[str | None, datetime, bool] | None:
+    """`ordered` with `Observed.before`: whether an earlier order of the session may have provisioned another
+    access."""
     row = connection.execute(_ORDERED, (session, seq)).fetchone()
-    return None if row is None else (row[0], row[1])
+    return None if row is None else (row[0], row[1], bool(row[2]))
 
 
 _ACTED = (
@@ -448,7 +484,7 @@ def _judge(seen: Observed, connection: Connection) -> tuple[str, datetime | None
     key = seen.key
     if key is None:
         return NONE, None
-    if seen.at - seen.provisioned < GRACE:
+    if seen.at - seen.provisioned < GRACE and (seen.before or seen.status not in REFUSALS):
         return GRACED, None
     if key.startswith(DFX_KEY):
         return (EXHAUSTED, seen.at + DFX_KEY_TIME) if seen.status == "402" else (NONE, None)
@@ -464,8 +500,27 @@ def _subscription(connection: Connection, seen: Observed, key: str) -> tuple[str
     if key.startswith(OWN):
         if seen.status == "429":
             return COUNTED, None
-        return (NONE if _renewed_since(connection, key, seen.at - GRACE) else BLOCKED), None
+        # judged by the version it names like a record of the organization (`_pool`): a late refusal of a token a
+        # rotation replaced is no fact about the record of now
+        replaced = _own_replaced(connection, seen, key)
+        guard = GRACE if replaced is None else REACH
+        return (NONE if replaced or _renewed_since(connection, key, seen.at - guard) else BLOCKED), None
     return _pool(connection, seen, key)
+
+
+_OWN_VERSION = "SELECT version FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary"
+
+
+def _own_replaced(connection: Connection, seen: Observed, key: str) -> bool | None:
+    """`_replaced` for the owner's own subscription (`own_key`): True when the observation names another version than
+    the owner's primary record of the key's program holds now, False when it names that one; None when it names none
+    or the owner has no such record."""
+    if seen.record_version is None:
+        return None
+    family, owner = owned(key)
+    kind = FIRST_SUBSCRIPTION if family is None else f"{family}_subscription"
+    row = connection.execute(_OWN_VERSION, (owner, kind)).fetchone()
+    return None if row is None else int(row[0]) != seen.record_version
 
 
 _RENEWED = "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary AND updated_at > %s"
@@ -675,8 +730,10 @@ def _works(connection: Connection, key: str, at: datetime, cause: str) -> int:
 def read(connection: Connection, key: str, fetched: datetime, *, full: bool) -> int:
     """A readable reading of the access `key` taken at `fetched` (module docstring): it ends the block of a token
     file made before it, the block of a record that is not confirmed and was made before it of the record's version
-    written before it, when it shows the access used up (`full`) a streak mark made before it, and when it shows the
-    access free a mark from a provider's `retry_after` made before it. The number of limits it ended."""
+    written before it, the block of the owner's own subscription that is not confirmed and was made before it while
+    the primary record's current version was written before it (`_OWN_WORKS`), when it shows the access used up
+    (`full`) a streak mark made before it, and when it shows the access free a mark from a provider's `retry_after`
+    made before it. The number of limits it ended."""
     kinds = [*([BLOCKED] if key.startswith(OPERATOR) else []), *([EXHAUSTED] if full else [])]
     ended = 0
     if kinds:
@@ -693,7 +750,46 @@ def read(connection: Connection, key: str, fetched: datetime, *, full: bool) -> 
         ).rowcount
     if RECORD_RE.fullmatch(key):
         ended += _works(connection, key, fetched, ENDED_BY_READING)
+    elif key.startswith(OWN):
+        family, owner = owned(key)
+        kind = FIRST_SUBSCRIPTION if family is None else f"{family}_subscription"
+        values = {
+            "at": fetched,
+            "cause": ENDED_BY_READING,
+            "key": key,
+            "owner": owner,
+            "kind": kind,
+            "within": CONFIRMED_WITHIN,
+        }
+        ended += connection.execute(_OWN_WORKS, values).rowcount
     return ended
+
+
+_OWN_WORKS = (
+    "UPDATE hub.access_limit l SET ended_at = %(at)s, ended_by = %(cause)s FROM hub.credential c"
+    " WHERE l.access_key = %(key)s AND l.kind = 'blocked' AND l.ended_at IS NULL AND l.at < %(at)s"
+    " AND c.owner_id = %(owner)s AND c.kind = %(kind)s AND c.is_primary AND c.updated_at < %(at)s"
+    " AND NOT EXISTS (SELECT 1 FROM hub.access_limit p WHERE p.access_key = l.access_key AND p.kind = 'blocked'"
+    " AND p.ended_by IS NOT NULL AND p.ended_at <= l.at AND p.ended_at > l.at - %(within)s"
+    " AND p.ended_at >= c.updated_at AND (SELECT o.decided_at FROM hub.access_decision o"
+    " WHERE o.session_id = l.session_id AND o.decided_at <= l.at ORDER BY o.decided_at DESC, o.seq DESC LIMIT 1)"
+    " >= p.ended_at)"
+)
+"""End the blocks of the owner's own subscription whose primary record's current version worked at `at` (a readable
+reading of it, `read`): made before `at`, while that version was written before `at`. The usage endpoint accepted the
+token of the current version, so a block made of one wrong `401`/`403` keeps no session of the owner away beyond the
+next reading - since the amendment of 2026-12-16 of ADR-818 section 2 the block counts for every session.
+
+Only a block that is not confirmed, by the rule of a record of the organization (`_UNCONFIRMED`, "Bounded flapping"
+of the module docstring): a block made within `CONFIRMED_WITHIN` after a reading ended an earlier block of the same
+version - ended since the record's current version was written, which stands for the version an own block does not
+carry; no answered request ends an own block (`worked` reads records only) - is confirmed when the refused session
+ran on an order the hub made since that end, and only the next version (a renewal or a login, `renewed`) ends it. A
+session on an older order may still hold a token a renewal revoked, so its refusal makes an ordinary block that the
+next reading ends. The own key has no probation (`probation` reads records only), so an own subscription whose usage
+endpoint answers while its requests are refused costs, per version and 24 hours, one round: every session placed on
+it between the end by a reading and the first refusal of such a session, which confirms the block - not one round
+after every reading (Review 2 of #1426)."""
 
 
 _IN_EFFECT = (
@@ -774,13 +870,23 @@ def worked(connection: Connection, session: UUID, at: datetime, record: str | No
 
 _SESSIONS = (
     "SELECT a.session_id FROM hub.session_access a JOIN hub.session s ON s.id = a.session_id"
-    " JOIN hub.device d ON d.id = s.device_id"
-    + PROGRAM_JOIN
-    + " WHERE a.applied AND s.state NOT IN ('stopped', 'failed')"
+    " JOIN hub.device d ON d.id = s.device_id" + PROGRAM_JOIN + " WHERE a.session_id = ANY(ARRAY("
+    "SELECT x.session_id FROM hub.session_access x WHERE x.key = ANY(%(keys)s) AND x.key IS NOT NULL AND x.applied"
+    " UNION SELECT l.id FROM hub.session l WHERE l.state NOT IN ('stopped', 'failed')"
+    " AND (l.owner_id::text = ANY(%(owners)s) OR l.device_id::text = ANY(%(devices)s))))"
+    " AND a.applied AND s.state NOT IN ('stopped', 'failed')"
     " AND (NOT %(waiting)s OR a.wait IS NOT NULL) AND "
     + ACCESS_KEY.format(key="a.key", order="a")
     + " = ANY(%(keys)s) ORDER BY a.session_id"
 )
+"""The live sessions on some accesses (`sessions_on`). The keys name the only sessions whose order can match
+(`ACCESS_KEY`): an order whose own key is one of them (`session_access_key`), and a live session of an owner an own
+key names (`own:<owner>`, `own:<family>:<owner>`) or on a device a key of DFX access names (`dfxkey:<device>`)
+(`session_live`); only their orders are read, by their primary key, and the full condition decides as before, so
+the rows are the same. With the join alone the planner hashed every order ever kept (one row per session, ended ones
+included: 300,000 at the volume of `tests/platform/hub/models/test_program_limits_timing.py`, 10 to 20 ms, about
+100 ms with a cold cache) against the live sessions - the most of the cost of an observation that makes a limit
+(`agent_hub.models.outbox.access_observation`)."""
 
 
 LIMIT_KEY = (
@@ -868,8 +974,20 @@ def sessions_on(connection: Connection, keys: Iterable[str], *, waiting: bool = 
     wanted = sorted(set(keys))
     if not wanted:
         return []
-    rows = connection.execute(_SESSIONS, {"keys": wanted, "waiting": waiting}).fetchall()
+    rows = connection.execute(_SESSIONS, sessions_values(wanted, waiting=waiting)).fetchall()
     return [UUID(str(row[0])) for row in rows]
+
+
+def sessions_values(keys: Iterable[str], *, waiting: bool = False) -> dict[str, Any]:
+    """The parameters of `_SESSIONS` for the accesses `keys`: the keys, `waiting`, and the owners and devices the keys
+    of `ACCESS_KEY` without a key of the order name (`own:[<family>:]<owner>`, `dfxkey:<device>`)."""
+    wanted = sorted(set(keys))
+    return {
+        "keys": wanted,
+        "waiting": waiting,
+        "owners": [key.rsplit(":", 1)[1] for key in wanted if key.startswith(OWN)],
+        "devices": [key.removeprefix(DFX_KEY) for key in wanted if key.startswith(DFX_KEY)],
+    }
 
 
 _UNDECIDED = (

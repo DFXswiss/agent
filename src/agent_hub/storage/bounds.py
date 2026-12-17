@@ -407,6 +407,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per work log of a task, a voided or replaced log kept (E-66); at most 2000 live per task (ADR-906)",
         ),
+        "task_due_day": ("entity", "one per task and UTC day its due day was reached (ADR-906 section 9)"),
         # milestones (ADR-1049 section 1): a person creates them; links and items are ended, never deleted (E-66)
         "milestone": (
             "entity",
@@ -535,6 +536,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per version and recipient of a secret the operator sealed to central executors, all kept (ADR-538)",
         ),
+        "build_rule": ("entity", "one per version of a build rule the root signed, all kept (ADR-538 section 4c)"),
         "relay_key": ("record", "one per boot key a runner reported for a session, never deleted (ADR-538 section 3a)"),
         "relay_grant": (
             "record",
@@ -558,6 +560,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per value that came into the transfer relay, value taken and re-delivery asked of a handed-over"
             " operation, metadata only, never deleted (ADR-538 section 4b)",
+        ),
+        "central_channel": (
+            "record",
+            "one per archive channel address a central executor reported (once per change of its setting and daemon"
+            " start), never deleted (ADR-538 section 4b)",
         ),
         "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
         "token_usage": ("record", "tokens per session, person, access kind and five-minute slot (ADR-896 section 8)"),

@@ -198,6 +198,66 @@ def test_server_sent_events_stream_through_as_they_arrive(rig: Rig, provider: tu
     assert body == b"".join(events)
 
 
+RESPONSES = "/relay/v1/openai-responses/v1/responses"
+RESPONSES_BODY = json.dumps({"model": "gpt-6-codex", "input": []}).encode()
+ACCOUNT = "acct-ACCOUNTMARKER"
+
+
+def second_program(upstream: str, kind: str) -> books.Served:
+    """The relay form of a session of the second program on its own record of `kind` (the owner's record under `CK`,
+    opened as the resolver opens it: the value and, for the login, its account)."""
+    family = families.FAMILIES["openai"]
+    fields = {"owner_id": OWNER} if kind == "api_key" else {"owner_id": OWNER, "account_id": ACCOUNT}
+    return served(
+        upstream, family=family, kind=kind, injection=family.kinds[kind], secret=families.Secret(SECRET, fields)
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "path", "account"),
+    [("api_key", "/upstream/v1/responses", None), ("subscription", "/upstream/responses", ACCOUNT)],
+)
+def test_the_second_programs_own_record_is_injected_like_the_first_programs(
+    rig: Rig, provider: tuple[Provider, str], kind: str, path: str, account: str | None
+) -> None:
+    """The relay form of the second program's own records: the relay alone injects the opened key or login (with the
+    login's account, on the backend path of the direct form); the session's own credential and account headers never
+    reach the provider, and neither the secret nor the account is in a line of the relay's log."""
+    double, upstream = provider
+    rig.book.replace({grants.digest(TOKEN): (GRANT, SESSION)}, {SESSION: second_program(upstream, kind)})
+    answer = {"id": "resp_1", "usage": {"input_tokens": 3, "output_tokens": 5}}
+    double.answer = json_answer(200, answer)
+    status, _headers, body = rig.post(
+        RESPONSES, RESPONSES_BODY, headers={"chatgpt-account-id": "session-chosen", "x-api-key": "session-token"}
+    )
+    assert (status, json.loads(body)) == (200, answer)
+    [(received_path, received, sent)] = double.received
+    assert received_path == path
+    assert sent == RESPONSES_BODY
+    assert received["authorization"] == f"Bearer {SECRET}"
+    assert received.get("chatgpt-account-id") == account
+    assert "x-api-key" not in received
+    assert BEARER.split()[1] not in json.dumps(received)
+    assert all(SECRET not in line and ACCOUNT not in line for line in rig.lines)
+
+
+def test_a_refused_login_of_the_second_program_is_reported(rig: Rig, provider: tuple[Provider, str]) -> None:
+    """A login its provider refuses is an observation of the session's order, as for the first program: the hub keeps
+    the limit under the family's own key (`own:<family>:<owner>`)."""
+    double, upstream = provider
+    rig.book.replace({grants.digest(TOKEN): (GRANT, SESSION)}, {SESSION: second_program(upstream, "subscription")})
+    double.answer = json_answer(401, {"error": {"message": "expired", "type": "x", "code": "x"}})
+    assert rig.post(RESPONSES, RESPONSES_BODY)[0] == 401
+    [report] = reports_of(rig)
+    assert (report.record, report.session_id, report.seq, report.kind, report.owner_id) == (
+        {"status": 401},
+        SESSION,
+        4,
+        "subscription",
+        OWNER,
+    )
+
+
 def test_a_used_up_subscription_is_reported_with_its_wait_and_windows(rig: Rig, provider: tuple[Provider, str]) -> None:
     double, upstream = provider
     rig.book.replace({grants.digest(TOKEN): (GRANT, SESSION)}, {SESSION: served(upstream, subscription_id="sub-1")})

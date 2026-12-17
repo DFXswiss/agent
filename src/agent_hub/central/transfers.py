@@ -15,8 +15,9 @@ so a receiver tells "not there yet" from "lost" by the hub's answer and applies 
   certification, else a new route (a new row: for the device the session moved to, which then alone sends the
   pre-check and reads its answer, and for the same executor certified again, whose new `seq` the guest seals to).
   `executor_id` null: none serves the session now (or the type needs no credential), and the device registers the
-  operation as before. `channel`, the executor's archive channel, is null until an executor reports one (outbox item
-  `central_channel`, not built yet). An operation ID already routed for another session or type is `409 id_conflict`.
+  operation as before. `channel` is the address of the executor's archive channel as it reported it last (outbox item
+  `central_channel`, `agent_hub.central.channel.newest`), null while it reported none. An operation ID already routed
+  for another session or type is `409 id_conflict`.
 - **Pre-check request** (`check_request`, `POST /v1/device/central-checks`, the device the newest route of the
   operation named while the session runs on it, else `404 not_found`): `{operation_id, items}` - exactly one item of
   kind `params` and at most one of kind `gitstate` (04-crypto.md section 4.15g), each naming the operation and its
@@ -72,7 +73,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.central import store
+from agent_hub.central import channel, store
 from agent_hub.central.transfer import RELAY
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
@@ -226,6 +227,43 @@ def _decoded(value: str, pointer: str, limit: int = VALUE_CHARS, *, chunked: boo
 # -- the route ----------------------------------------------------------------------------------------------------
 
 
+def _keeps(connection: Connection, newest: Route, device: UUID, found: Sequence[UUID], root_key: bytes) -> bool:
+    """The route still holds for `device`: it names that device, its executor is among the executors that may take the
+    operation now (`found`, `store.candidates`) and still has the certification the guest sealed to."""
+    return (
+        newest.device_id == device
+        and newest.executor_id in found
+        and newest.executor_seq == certified_seq(connection, newest.executor_id, root_key)
+    )
+
+
+def named(
+    connection: Connection,
+    device: UUID,
+    *,
+    operation: UUID,
+    session: UUID,
+    operation_type: str,
+    wg_id: UUID,
+    presence: Presence,
+) -> UUID | None:
+    """The executor of a registration's hand-over (`store.route_operation`): the one the operation's newest route names,
+    when that route is of `session` and `operation_type` and still holds for `device` (`_keeps`, as `route` keeps it);
+    None otherwise, and the registration is then `rejected` with `params_lost`."""
+    newest = _newest_route(connection, operation)
+    if newest is None or (newest.session_id, newest.type) != (session, operation_type):
+        return None
+    found = store.candidates(
+        connection,
+        device=device,
+        wg_id=wg_id,
+        root_key=presence.root_key,
+        now=presence.now,
+        online_seconds=presence.online_seconds,
+    )
+    return newest.executor_id if _keeps(connection, newest, device, found, presence.root_key) else None
+
+
 def route(
     connection: Connection, device: UUID, *, operation: UUID, session: UUID, operation_type: str, presence: Presence
 ) -> dict[str, Any]:
@@ -251,13 +289,12 @@ def route(
         now=presence.now,
         online_seconds=presence.online_seconds,
     )
-    if (
-        newest is not None
-        and newest.device_id == device
-        and newest.executor_id in found
-        and newest.executor_seq == certified_seq(connection, newest.executor_id, presence.root_key)
-    ):
-        return {"executor_id": str(newest.executor_id), "seq": newest.executor_seq, "channel": None}
+    if newest is not None and _keeps(connection, newest, device, found, presence.root_key):
+        return {
+            "executor_id": str(newest.executor_id),
+            "seq": newest.executor_seq,
+            "channel": channel.newest(connection, newest.executor_id),
+        }
     if not found:
         return none
     # the first candidate, also for the device the session moved to and for an executor certified again: a new route
@@ -270,7 +307,7 @@ def route(
         " routed_at) VALUES (%s, %s, %s, %s, %s, %s, %s)",
         (operation, session, device, operation_type, executor, seq, presence.now),
     )
-    return {"executor_id": str(executor), "seq": seq, "channel": None}
+    return {"executor_id": str(executor), "seq": seq, "channel": channel.newest(connection, executor)}
 
 
 # -- the pre-check request ----------------------------------------------------------------------------------------

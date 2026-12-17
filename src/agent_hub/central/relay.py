@@ -130,7 +130,7 @@ class Online:
 
 def serves(connection: Connection, device: UUID, root_key: bytes, online: Online) -> bool:
     """`device` is a valid central executor that announced `central.relay` and is online (`store.online`, the check of
-    `store.route_operation`): a crashed or disconnected executor keeps its certificate and its features, but serves
+    `store.candidates`): a crashed or disconnected executor keeps its certificate and its features, but serves
     nothing, so its sessions go to another executor (ADR-538 section 1)."""
     return (
         store.is_executor(connection, device, root_key)

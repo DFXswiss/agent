@@ -380,6 +380,7 @@ def test_item_kinds_match_the_table_check() -> None:
         "job_memory",
         "orchestrator_claim",
         "relay_key",
+        "central_channel",
     }
     for kind in ITEM_KINDS:
         assert f"'{kind}'" in widened

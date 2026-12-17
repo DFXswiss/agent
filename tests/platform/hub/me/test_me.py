@@ -30,7 +30,14 @@ DEFAULT_FALLBACK = {"own_to_dfx": False, "operator_to_platform": True}
 DEFAULT_THEME = {"theme": "system"}
 """The theme of a person who chose nothing, as a hub with work management switched on answers it (WM-04)."""
 WORK = {
-    "work_notifications": {"assigned": True, "changed": True, "conflict_fixes": True, "mentioned": True, "status": True}
+    "work_notifications": {
+        "assigned": True,
+        "changed": True,
+        "conflict_fixes": True,
+        "due": True,
+        "mentioned": True,
+        "status": True,
+    }
 }
 """The notification preferences of work management in every settings answer of the test hub, where the feature is on
 (ADR-906 section 9; their own tests: tests/platform/hub/watchers/test_kinds.py)."""

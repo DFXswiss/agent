@@ -1215,7 +1215,7 @@ bearing on keys).
 - Concept: [E-62](KONZEPT.md#e-62)
   - Bearing on the key model: A runner device is only hardware ([ADR-538](adr/538-a-runner-is-only-hardware.md)): the central executor becomes the only holder of the platform keys (a second family, the central platform key, from P5) and, among platform devices, of `CK`, `cred`, organization and workgroup keys (P6, P7, each with a one-time rotation);
     the guest gets a boot key (P3) and session keys (P7); runner devices of the platform hold none; devices of an organization are the recorded exception until D-538-1; the open deviation is in [part D](KONZEPT.md#d-offen), the owner's decisions D-538-1, D-538-3, D-538-4 and D-538-5 are open;
-    D-538-2 (the host of the central executor: a host of its own, neither the hub host nor a runner device) was decided on 2026-12-12, and no machine is named yet.
+    D-538-2 (the host of the central executor) was decided on 2026-12-12 and changed by the owner on 2026-12-16: the hub host, never a runner device, so whoever controls the hub host reaches the central executor's keys.
   - Status: decision needed
   - Section: KM-35, KM-37, KM-42
 - Concept: [E-63](KONZEPT.md#e-63)
@@ -1262,7 +1262,8 @@ bearing on keys).
   - Status: none
   - Section: –
 - Concept: [E-71](KONZEPT.md#e-71)
-  - Bearing on the key model: One load score per device ([ADR-819](adr/819-one-load-score-per-device.md)): the device reports its CPU use and RAM use in whole percent in clear with its heartbeat, and the hub stores every measurement (`hub.device_load`) and places a new session on the eligible device with the lowest stored score.
+  - Bearing on the key model: One load score per device ([ADR-819](adr/819-one-load-score-per-device.md)): the device reports its CPU use and RAM use in whole percent in clear with its heartbeat, and the hub stores every measurement (`hub.device_load`).
+    The hub places new work on the eligible device with the fewest active and reserved work units, then the lowest stored score ([ADR-1452](adr/1452-all-work-symmetric-across-eligible-runners.md)): the units are counts of rows the hub keeps already, no content and no key.
     Two figures of the hardware, metadata the hub reads like the capacity; no content, no key, no secret and no new key holder.
   - Status: none
   - Section: –

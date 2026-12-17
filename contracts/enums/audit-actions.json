@@ -626,6 +626,14 @@
       "group": "platform"
     },
     {
+      "action": "central_build.state",
+      "group": "platform"
+    },
+    {
+      "action": "central_build.read",
+      "group": "platform"
+    },
+    {
       "action": "read.platform.central",
       "group": "read"
     },
@@ -647,6 +655,14 @@
     },
     {
       "action": "read.platform.central_secrets",
+      "group": "read"
+    },
+    {
+      "action": "build_rule.put",
+      "group": "platform"
+    },
+    {
+      "action": "read.platform.build_rules",
       "group": "read"
     },
     {
@@ -695,6 +711,10 @@
     },
     {
       "action": "read.device.task",
+      "group": "read"
+    },
+    {
+      "action": "read.device.task.ci",
       "group": "read"
     },
     {
@@ -1339,6 +1359,14 @@
     },
     {
       "action": "read.task.worklogs",
+      "group": "read"
+    },
+    {
+      "action": "task.due",
+      "group": "task"
+    },
+    {
+      "action": "read.org.topic.timeline",
       "group": "read"
     },
     {

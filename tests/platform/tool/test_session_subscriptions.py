@@ -6,6 +6,8 @@ session with the title of each task the user reads, and narrows to one session o
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
 from typing import Any
 
 from agent_platform import subscriptions
@@ -20,6 +22,7 @@ from .hubfake import HubFake, Json, User
 from .seeding import default_wg, new_task
 from .test_subscriptions import body, reading, sealed
 
+CONTRACTS = Path(__file__).resolve().parents[3] / "contracts"
 SPAN = {"first_at": "2026-12-04T10:00:00.000Z", "last_at": "2026-12-04T10:05:00.000Z"}
 FIGURES = {"requests": 2, "input_tokens": 10, "output_tokens": 5, "cache_read_tokens": 80, "cache_write_tokens": 5}
 
@@ -84,10 +87,12 @@ def test_session_show_names_the_subscriptions_that_served_it(tool: Tool, hub: Hu
         assert tool.run("session", "show", "--session", session)[1]["reason"] == "response_invalid", broken
 
 
-def test_an_own_record_is_named_with_its_address_or_that_it_is_unknown(tool: Tool, hub: HubFake, account: User) -> None:
+def test_an_own_record_is_named_with_its_address_or_without_one(tool: Tool, hub: HubFake, account: User) -> None:
     """The owner's order of 2026-12-15: an own record names the address of its account, in the served subscriptions
-    and in the line of the decision, word for word as the page (`fullName`, `emailText`); one that names none says
-    "e-mail unknown"; one without a name is named by its address once; one that does not verify says nothing of it."""
+    and in the line of the decision, word for word as the page (`fullName`, `emailText`). One that names none shows no
+    placeholder (owner's instruction of 2026-12-16: "e-mail unknown" beside an expired login read as a lost account),
+    and never the address of another of the user's records; one without a name is named by its address once; one that
+    does not verify says nothing of it."""
     named = add(hub, account.id, sealed(hub, account, body(name="Team", email=None)), reading(40.0))
     unnamed = add(hub, account.id, sealed(hub, account, body()), reading(30.0))
     stranger = add(hub, account.id, sealed(hub, account, body(), author=uuid7()))
@@ -101,9 +106,12 @@ def test_an_own_record_is_named_with_its_address_or_that_it_is_unknown(tool: Too
         return found["subscriptions"]
 
     found = show(named, _served(named, account.id, 0.5), _served(stranger, account.id, 0.5))
-    assert found["decision"]["text"].startswith("Runs on Team (e-mail unknown) \N{EN DASH} 40% free")
+    # no placeholder, and not the address `team@example.com` of the user's other record `unnamed`
+    assert found["decision"]["text"].startswith("Runs on Team \N{EN DASH} 40% free")
+    assert "unknown" not in found["decision"]["text"]
+    assert "team@example.com" not in found["decision"]["text"]
     first, second = found["served"]
-    assert (first["name"], first["email"], first["email_text"]) == ("Team", None, "e-mail unknown")
+    assert (first["name"], first["email"], first["email_text"]) == ("Team", None, None)
     # one that does not verify says nothing of its address
     assert "email" not in second
     assert "email_text" not in second
@@ -117,8 +125,14 @@ def test_an_own_record_is_named_with_its_address_or_that_it_is_unknown(tool: Too
 def test_email_text_and_with_email() -> None:
     assert subscriptions.email_text({}) is None
     assert subscriptions.email_text({"status": "unverifiable", "email": "a@example.com"}) is None
-    assert subscriptions.email_text({"status": "logged_in", "email": None}) == subscriptions.EMAIL_UNKNOWN_TEXT
+    # no address: nothing, no placeholder - also for a login that expired or needs a new login
+    for status in ("logged_in", "not_logged_in", "login_needed"):
+        assert subscriptions.email_text({"status": status, "email": None}) is None, status
+    assert not hasattr(subscriptions, "EMAIL_UNKNOWN_TEXT")
     assert subscriptions.email_text({"status": "logged_in", "email": "a@example.com"}) == "a@example.com"
+    # an expired login keeps the address of its own record
+    for status in ("not_logged_in", "login_needed"):
+        assert subscriptions.email_text({"status": status, "email": "a@example.com"}) == "a@example.com", status
     assert subscriptions.with_email("Team", None) == "Team"
     assert subscriptions.with_email("a@example.com", "a@example.com") == "a@example.com"
     assert subscriptions.with_email("Team", "a@example.com") == "Team (a@example.com)"
@@ -283,6 +297,41 @@ def test_session_show_says_why_the_session_runs_on_its_subscription(tool: Tool, 
         assert tool.run("session", "show", "--session", session)[1]["reason"] == "response_invalid", broken
 
 
+def test_session_show_lists_the_owners_own_subscription_as_a_candidate_without_a_name(
+    tool: Tool, hub: HubFake, account: User
+) -> None:
+    """ADR-818 amendments 2026-12-16: a decision lists the session owner's own subscription as a candidate of source
+    `own`, without a name - excluded as refused or needing a login, or eligible when it competed with the
+    organization's subscriptions and lost. The tool shows it like a candidate the reader may not see by name, and the
+    hub's answer of the contract fixture `subscriptions-decision-own-refused.json` is no malformed one."""
+    task = new_task(tool, default_wg(hub, account))
+    session = add_session(hub, task)
+    fixture = CONTRACTS / "fixtures/api/session-get.response/valid/subscriptions-decision-own-refused.json"
+    decision = json.loads(fixture.read_text(encoding="utf-8"))["subscriptions"]["decision"]
+    sessions_of(hub).served[session] = {**_block("subscription", None), "decision": decision}
+    code, found = tool.run("session", "show", "--session", session)
+    assert code == 0, found
+    refused = found["subscriptions"]["decision"]["candidates"][0]
+    assert (refused["source"], refused["eligible"], refused["reason"]) == ("own", False, "token")
+    assert (refused["own"], refused["name"], refused["label"], refused["net_free"]) == (False, None, None, None)
+    # eligible, with its figure, when it competed and lost
+    competed = _candidate(32.5, source="own")
+    sessions_of(hub).served[session] = {
+        **_block("subscription", None),
+        "decision": _decision(_candidate(36.0, source="file", label="max-01"), competed),
+    }
+    code, found = tool.run("session", "show", "--session", session)
+    assert code == 0, found
+    [shown] = found["subscriptions"]["decision"]["candidates"]
+    assert (shown["source"], shown["eligible"], shown["name"], shown["label"], shown["net_free"]) == (
+        "own",
+        True,
+        None,
+        None,
+        "32.5%",
+    )
+
+
 def test_session_show_says_why_a_session_waits_and_when_starts_in_flight_decided(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
@@ -324,7 +373,7 @@ def test_session_show_says_why_a_session_waits_and_when_starts_in_flight_decided
 
 
 MALFORMED_CANDIDATE: tuple[tuple[str, object], ...] = (
-    ("source", "own"),
+    ("source", "pool"),
     ("subscription_id", 7),
     ("label", 7),
     ("reason", 7),

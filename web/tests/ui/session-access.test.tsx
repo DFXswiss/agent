@@ -257,7 +257,8 @@ type NameCase = [string, Record<string, unknown>, string, boolean];
 
 const NAME_CASES: NameCase[] = [
   ['with the address of its account', { email: SUBSCRIPTION.email, name: 'Team' }, 'Team (claude@example.com)', false],
-  ['saying that its address is unknown', { email: null, name: 'Team' }, 'Team (e-mail unknown)', false],
+  // no address: the name alone, no placeholder
+  ['by its name alone when it names no address', { email: null, name: 'Team' }, 'Team', false],
   // named by its address: the address once, without brackets
   ['by its address when it has no name', { email: SUBSCRIPTION.email }, 'claude@example.com', false],
   // one that does not verify is never named by what it claims: no address to show
@@ -314,6 +315,19 @@ describe('the decision of the hub as the client reads it', () => {
     expect(found?.chosen?.measuredAt).toBe(Date.parse('2026-12-04T09:55:00.000Z'));
   });
 
+  it("reads the owner's own subscription as a candidate without a name (ADR-818 amendment 2026-12-16)", () => {
+    const refused = candidate(null, { source: 'own', eligible: false, reason: 'blocked' });
+    const competed = candidate(32.5, { source: 'own' });
+    const found = accessDecision(decision(candidate(36), { candidates: [competed, refused] }))!;
+    expect(
+      found.candidates.map((item) => [item.source, item.subscriptionId, item.label, item.eligible, item.reason]),
+    ).toEqual([
+      ['own', null, null, true, null],
+      ['own', null, null, false, 'blocked'],
+    ]);
+    expect(found.candidates[0]!.freePercent).toBe(32.5);
+  });
+
   it('answers null without a decision', () => {
     expect(accessDecision(undefined)).toBeNull();
     expect(accessDecision(null)).toBeNull();
@@ -336,7 +350,7 @@ describe('the decision of the hub as the client reads it', () => {
     ['most_free that is no flag', decision(null, { most_free: null })],
     ['in_flight that is no flag', decision(null, { in_flight: 'yes' })],
     ['a candidate that is no object', decision(null, { candidates: ['x'] })],
-    ['a candidate of another source', decision(candidate(1, { source: 'own' }))],
+    ['a candidate of another source', decision(candidate(1, { source: 'pool' }))],
     ['a record ID that is no text', decision(candidate(1, { subscription_id: 7 }))],
     ['a label that is no text', decision(candidate(1, { label: 7 }))],
     ['a candidate reason that is no text', decision(candidate(1, { reason: 7 }))],

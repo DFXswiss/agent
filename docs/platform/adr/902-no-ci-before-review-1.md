@@ -10,9 +10,11 @@ where they conflict with it; everything else of them stays.
 Amended by [ADR-957](957-fewer-ci-runs-per-head.md) (section
 1 points 1, 3 and 4: the release pull requests take the light results of their head's push run, the guard follows only
 the runs it reads, one canceller run per push).
+Amended by [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md): `platform-pr-check` alone names the event `merge_group` of the merge queue of develop, which checks a pull request on its merge result after both reviews, and the canceller leaves the queue's branches alone.
 Extended by [ADR-1065](1065-a38-test-and-review-protocol.md), which changes none of its rules: the light checks after
 Review 1 cover the light tests a change touches, and every heavy suite, still started by hand, is a condition of the
-merge of the release pull request `staging` -> `main`
+merge of the release pull request `staging` -> `main`.
+Amended by [ADR-1065](1065-a38-test-and-review-protocol.md) section 8 for the newest staging head: the release gate starts the heavy suites there (see the addendum at the end).
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -85,16 +87,18 @@ and the pull request through the API, check out no code of it and build or test 
    `pull_request` trigger at all and no `labeled` trigger.
    Their triggers: `workflow_dispatch` with the inputs `pr` and
    `head` (required) and `push` to exactly develop, staging and main.
+   `platform-pr-check.yml` alone also runs on `merge_group` (`types: [checks_requested]`, `branches: [develop]`), the merge queue of develop, which a pull request enters only at its merge, after both reviews ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md)).
    A release pull request takes the result of the
    push run of its head's commit, the tip of `develop` or `staging` ([ADR-957](957-fewer-ci-runs-per-head.md)).
    The job
-   condition is exactly
+   condition is exactly (the same in both light workflows; the `merge_group` part never fires in `platform-static.yml`, which does not name the event)
 
    ```yaml
    if: >-
      (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' ||
      github.ref == 'refs/heads/main')) ||
-     github.event_name == 'workflow_dispatch'
+     github.event_name == 'workflow_dispatch' ||
+     (github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))
    ```
 
    and a first step, before the checkout, that fails a dispatch whose `inputs.head != github.sha`.
@@ -109,7 +113,8 @@ and the pull request through the API, check out no code of it and build or test 
    The first step is compared whole, its `run` text included, so no line may be added, removed or changed (an early `exit 0` on GitHub or a replaced `exit 1` would make it green), and each light job runs on exactly `runs-on: ubuntu-latest` (no self-hosted runner, label list, group or expression).
 
    GitHub compares expressions and concurrency group names without case.
-   So the light jobs' first step runs for every event they run for and compares in bash, with case, before the checkout: a `push` run passes only for `develop`, `staging` or `main`, a dispatch only for the head the gate checked; no other event is a trigger (an added one would skip the job, so the tests pin the triggers).
+   So the light jobs' first step runs for every event they run for and compares in bash, with case, before the checkout: a `push` run passes only for `develop`, `staging` or `main`, a dispatch only for the head the gate checked,
+   a `merge_group` run only for a branch `gh-readonly-queue/develop/...` (ADR-1458); no other event is a trigger (an added one would skip the job, so the tests pin the triggers).
    The guard's `head_branch` check compares without case as well (its job only reads the pull request).
    Branch names must therefore not be a case variant of `develop`, `staging` or `main` (such as `Develop`), and no two branches may differ only in case (such as `fix/A` and `fix/a`): their runs would share concurrency groups and cancel each other.
    A pull request from a case variant of a release branch of this repository (such as `Develop` into `staging`) passes the job condition of `a38 pr event`, which GitHub compares without case, but its first step compares in bash, with case, and fails before anything else, and `release source branch` fails it in its first step as well;
@@ -161,15 +166,14 @@ and the pull request through the API, check out no code of it and build or test 
    head dispatch twice, and the light group keeps the newer run.
 3. **Cancel on a new commit without a runner.**
    `ci-cancel.yml` ([ADR-957](957-fewer-ci-runs-per-head.md): one run
-   per push instead of one per target) runs on a push to every branch and on the close of a pull request.
+   per push instead of one per target) runs on a push to every branch but exactly `develop`, `staging`, `main` and the merge queue's `gh-readonly-queue/**` ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md)), on no tag, and on the close of a pull request.
    It has one
    job per light workflow and per heavy suite (`test.yml`, `platform-runner.yml`, `platform-web.yml`,
    `platform-web-e2e.yml`, which a person may start on a branch), each with exactly the target's group on that branch
    as its job-level group and `cancel-in-progress: true`, keyed by the pushed ref or, for a close, by the head branch of
    a pull request from a branch of this repository other than develop, staging and main (the close of a release, fork
    or other pull request whose head is develop, staging or main is keyed by its own `refs/pull/<n>/merge`, built from its
-   number, since `github.ref` of a pull request closed by its merge is its base branch); a light workflow's job gives a
-   push to develop, staging or main a group of its own (`<name>-none-<run id>`).
+   number, since `github.ref` of a pull request closed by its merge is its base branch).
    Each job is named `cancel older runs
    (<target>)`, never a required check name, and only calls `ci-cancel-nothing.yml`, whose one job is skipped by
    `if: false`.
@@ -193,9 +197,10 @@ and the pull request through the API, check out no code of it and build or test 
    `pull_request` runs, the canceller of its close included, so closing such a pull request cancels nothing.
    Such
    markers must not be used on a branch of this repository.
-   On a push to develop, staging or main no canceller job cancels anything: every canceller job, light or heavy, gives
-   it a group of its own (`<name>-none-<run id>`), because the push runs of these branches are the light checks
-   themselves and a heavy suite a person started there runs to its end and reports on the commit it started on.
+   A push to develop, staging or main starts no canceller run (its trigger leaves out exactly these three branches
+   and `gh-readonly-queue/**`), so it shows no cancel check and cancels nothing
+   through a canceller, because the push runs of these branches are the light checks themselves and a heavy suite a
+   person started there runs to its end and reports on the commit it started on.
    The newer light push run of such a branch still replaces the older one in its own group
    (`<name>-refs/heads/<branch>`, `cancel-in-progress: true`), as a newer manual run of a heavy suite replaces the
    older one on the same branch.
@@ -247,7 +252,7 @@ and the pull request through the API, check out no code of it and build or test 
   - Reason: point 1
 - Workflow: `platform-pr-check.yml`
   - Before: as `platform-static`, every base
-  - Now: as `platform-static`
+  - Now: as `platform-static`, and a run on the merge queue of develop (`merge_group`, ADR-1458)
   - Reason: point 1; still the required workflow of `.github/pr-guard.json`
 - Workflow: `ci-after-review-1.yml`
   - Before: -
@@ -255,7 +260,7 @@ and the pull request through the API, check out no code of it and build or test 
   - Reason: point 2
 - Workflow: `ci-cancel.yml`, `ci-cancel-nothing.yml`
   - Before: -
-  - Now: one run on every push and close of a pull request, one job per target in its group, the called job skipped (ADR-957; six workflows before)
+  - Now: one run on every push but to the merge queue's `gh-readonly-queue/**` (ADR-1458) and on every close of a pull request, one job per target in its group, the called job skipped (ADR-957; six workflows before)
   - Reason: point 3
 - Workflow: `a38-pr-event.yml`
   - Before: every pull request event
@@ -428,6 +433,14 @@ A dispatch on develop, staging or main always runs them: on develop the comparis
 (the ref is compared with case, as in the job's first step, so a branch `Develop` is compared like any feature branch).
 Every push run of develop, staging and main runs them, because two pull requests that each fit the budget can exceed it
 together.
+Every run of the merge queue of develop runs them as well, on the merge result ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md)).
 The gate, its path lists, the canceller, `.github/pr-guard.json` and `.agent/ci.json` stay as they are; the job's
 limit grows from 2 to 5 minutes, and `tests/platform/test_ci_start_rule.py` pins the step, its paths, its fail-closed
 branch and its push run.
+
+## Addendum: the release gate starts the heavy suites of the newest staging head
+
+By the owner's words quoted in [ADR-1065](1065-a38-test-and-review-protocol.md) section 8, the release gate dispatches each heavy suite that has no run at the newest staging head, once per head, on GitHub Actions.
+This overrides the rule "heavy suites only by hand" of the summary and the Decision for that head only; no pull request into `develop` gets a heavy suite without a person's start.
+It also overrides section 1 point 3 and the summary ("a heavy suite a person started by hand on develop, staging or main runs to its end") for staging: the gate's run of a suite on a newer staging head replaces a run of an older staging head in the suite's group, also one a person started there, while develop and main keep the rule that a newer commit cancels no heavy suite.
+The release gate has no concurrency group any more: a run that finds a newer judging run ends green as superseded, so no cancelled check run stays on the newest commit.

@@ -378,6 +378,7 @@ This section describes the state built today.
   - Residual risk: **No software-only scheme stops offline guessing here.**
     Strong passwords and passphrases hold; weak ones fall (the requirement asks to consider this separately; §8 is the control).
     Passkey (PRF) and access-key slots are not guessable.
+    Once the central executor runs on the hub host (D-538-2 as changed on 2026-12-16), full root on the hub device also reaches the central executor's keys and every credential and organization key they open ([ADR-538](538-a-runner-is-only-hardware.md) §8 "Compromised hub host").
 - Attacker: Active hub during the attack
   - Protection: SRI and the reproducible build (ADR-019)
   - Residual risk: It serves the JavaScript (ADR-019): every client that loads the page while the hub is controlled is compromised – inside "active clients may be compromised" of the requirement

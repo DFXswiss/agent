@@ -50,14 +50,14 @@ CATALOG: tuple[Mapping[str, Any], ...] = (
             "title": {"de": "Auto-Merge", "en": "Auto-merge"},
             "summary": {
                 "de": (
-                    "Seit ADR-1276 merged die Plattform nur einen Head in einer Klasse ohne Wirkung in Produktion"
-                    " (heute Tests) und liest die Klasse nur bei ausgeschaltetem Modus; mit dem Modus merged ein"
-                    " Mensch. Release-Branches und geschützte Pfade merged ein Mensch."
+                    "Seit ADR-1276 merged die Plattform nur Heads ohne Wirkung in Produktion: nur Tests, Bugfixes mit"
+                    " Test, Funktionen hinter einem auf Staging und Produktion ausgeschalteten Schalter."
+                    " Release-Branches, Schalteränderungen dafür und geschützte Pfade merged ein Mensch."
                 ),
                 "en": (
-                    "Since ADR-1276 the platform merges only a head in a class that changes nothing in production"
-                    " (today tests), and reads the class only while this mode is off; with the mode on, a person"
-                    " merges. A person merges release branches and protected paths."
+                    "Since ADR-1276 the platform merges only heads that change nothing in production: tests only, bug"
+                    " fixes with a test, features behind a switch that stays off on staging and production. A person"
+                    " merges release branches, switch changes there and protected paths."
                 ),
             },
             "brief": "Working mode: auto_merge",
@@ -88,6 +88,45 @@ CATALOG: tuple[Mapping[str, Any], ...] = (
             "brief": "Working mode: monitor",
             # ADR-940 P2: the session's operations; the runs are the hub's (ADR-820), so no driver
             "operations": ["monitor.set_check", "monitor.result", "monitor.mute", "monitor.configure"],
+            "drivers": [],
+            "settings": {"type": "object", "properties": {}, "additionalProperties": False},
+            "needs": {"modes": [], "prerequisites": []},
+            "accesses": [],
+            "passes_on": False,
+            "test": False,
+        }
+    ),
+    MappingProxyType(
+        {
+            # ADR-1417: the hub runs the pull-request process (`agent_hub.coordinator`, rule E-88), so no driver
+            "name": "coordinator",
+            "version": 1,
+            "title": {"de": "Koordinator", "en": "Coordinator"},
+            "summary": {
+                "de": (
+                    "Der Hub führt den Pull-Request-Ablauf der Aufgabe als feste Zustandsmaschine: Reviews, CI,"
+                    " Konflikte, Abschlusskommentar und Ready. Die Sitzung bekommt pro Schritt einen begrenzten"
+                    " Auftrag."
+                ),
+                "en": (
+                    "The hub runs the pull-request process of the task as a fixed state machine: reviews, CI,"
+                    " conflicts, closing comment and Ready. The session gets one bounded job per step."
+                ),
+            },
+            "brief": "Working mode: coordinator",
+            "operations": [
+                "subagent.request",
+                "github.update_pull_request",
+                "github.get_pull_request",
+                "github.get_job_logs",
+                "github.rerun",
+                "github.merge_base",
+                "github.rebase",
+                "github.commit",
+                "github.push",
+                "github.comment",
+                "human.question",
+            ],
             "drivers": [],
             "settings": {"type": "object", "properties": {}, "additionalProperties": False},
             "needs": {"modes": [], "prerequisites": []},
@@ -144,6 +183,13 @@ def needs_all(name: str) -> list[str]:
 
     visit(name)
     return found
+
+
+def driven(name: str) -> bool:
+    """Whether the catalogue lists a device driver for the mode: only then does a device report its driver state and
+    get it back (`modes.store.store_driver`, `modes.device_state`); a mode the hub runs itself (`drivers: []`, for
+    example `coordinator`, ADR-1417) keeps its state at the hub only."""
+    return any(entry["name"] == name and entry["drivers"] for entry in CATALOG)
 
 
 def find(name: str, test: bool) -> Mode | None:

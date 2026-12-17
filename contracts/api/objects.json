@@ -174,6 +174,10 @@
             "conflict_fixes": {
               "type": "boolean",
               "description": "pr.conflict_unfixable (ADR-1088 section 8, contracts/changes/PR-AUTO-FIX.md): only while the feature auto_fix_conflicts is on as well"
+            },
+            "due": {
+              "type": "boolean",
+              "description": "task.due (contracts/changes/WM-09.md)"
             }
           },
           "required": [
@@ -600,6 +604,28 @@
         "time": {
           "$ref": "objects.json#/$defs/task_time",
           "description": "the two time estimates and the time spent (ADR-906 section 9); only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "start_date": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/work_day"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the start date of the task (ADR-906 section 5), null without one; only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "due_date": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/work_day"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the due date of the task (ADR-906 section 5), null without one; only while the hub serves work management, absent otherwise and from an older hub"
         }
       },
       "required": [
@@ -802,7 +828,7 @@
     },
     "task_reader": {
       "type": "object",
-      "description": "what a task answer holds for the caller alone (ADR-906 section 11; contracts/changes/WM-01.md): answered beside the task row, never inside it and never in a frame, because the row is the same for every reader. The packages of the data add its fields: watching (WM-16a), children (WM-03), time_children and time_total (WM-16b), time_children and time_total (WM-16b), time_children and time_total (WM-16b)",
+      "description": "what a task answer holds for the caller alone (ADR-906 section 11; contracts/changes/WM-01.md): answered beside the task row, never inside it and never in a frame, because the row is the same for every reader. The packages of the data add its fields: watching (WM-16a), children (WM-03), time_children and time_total (WM-16b), overdue (WM-09)",
       "properties": {
         "task_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -822,6 +848,10 @@
         "time_total": {
           "$ref": "objects.json#/$defs/task_time_sums",
           "description": "the task's own time plus that of its children (ADR-906 section 9); every task of an answer has it while the hub serves work management"
+        },
+        "overdue": {
+          "type": "boolean",
+          "description": "whether the task is overdue on the reader's day (ADR-906 section 5; contracts/changes/WM-09.md): in no completed status and its due date before the day of the time zone the request names in tz (UTC without it); every task of an answer has it while the hub serves work management"
         }
       },
       "required": [
@@ -1850,7 +1880,7 @@
     },
     "session_access_decision": {
       "type": "object",
-      "description": "why a session runs on its model access: the newest decision of the hub for it (KONZEPT E-73, ADR-818 section 8; agent_hub.models.explain, from hub.access_decision). seq is the seq of the access order, trigger why the decision was made and decided_at when; applied false: the session's runner does not obey access orders, so the order is recorded and no placement (ADR-818 section 7). kind and source name the ordered access (kind null: none; source own: the owner's own record, shared: a further subscription, file: a token file, null for platform and for an order without an access), wait the wait of the order and reason why the session got no access or waits. chosen is the subscription of the organization the session was placed on (source shared or file), else null; most_free whether the session runs on the chosen one (it was eligible and the order has no wait), it had a figure and no eligible candidate ranked before it (false for a session that keeps its subscription while another one became freer, for a session that waits on a used-up subscription, for a chosen one without a figure and without a chosen one): the hub says it, no client compares figures; in_flight whether the starts in flight decided (ADR-818 section 4): most_free holds by the rank and another eligible candidate had a higher free figure, which the sessions placed on it since its reading put behind the chosen one; candidates every other subscription the decision looked at, the eligible ones first in the order of the choice (the rank descending, ties by key, then those without a figure by the fewest placements), then the excluded ones. Every figure is the one the decision was made with: no client computes one",
+      "description": "why a session runs on its model access: the newest decision of the hub for it (KONZEPT E-73, ADR-818 section 8; agent_hub.models.explain, from hub.access_decision). seq is the seq of the access order, trigger why the decision was made and decided_at when; applied false: the session's runner does not obey access orders, so the order is recorded and no placement (ADR-818 section 7). kind and source name the ordered access (kind null: none; source own: the owner's own record, shared: a further subscription, file: a token file, null for platform and for an order without an access), wait the wait of the order and reason why the session got no access or waits. chosen is the subscription of the organization the session was placed on (source shared or file), else null; most_free whether the session runs on the chosen one (it was eligible and the order has no wait), it had a figure and no eligible candidate ranked before it (false for a session that keeps its subscription while another one became freer, for a session that waits on a used-up subscription, for a chosen one without a figure and without a chosen one): the hub says it, no client compares figures; in_flight whether the starts in flight decided (ADR-818 section 4): most_free holds by the rank and another eligible candidate had a higher free figure, which the sessions placed on it since its reading put behind the chosen one - false for every decision since the amendment of 2026-12-16, when no placement outweighs a higher figure any more; candidates every other subscription the decision looked at, the eligible ones first in the order of the choice (the rank descending, at an equal rank the fewest placements, then the key, then those without a figure by the fewest placements), then the excluded ones. Every figure is the one the decision was made with: no client computes one",
       "properties": {
         "seq": {
           "type": "integer",
@@ -1950,10 +1980,11 @@
     },
     "session_access_candidate": {
       "type": "object",
-      "description": "one subscription of the organization a decision of the model access looked at (ADR-818 sections 3, 4 and 8; agent_hub.models.explain): source shared (a further subscription) or file (a token file of the session's device). It carries its name only where the pages show it to the reader - subscription_id of a further subscription that is the reader's own or that the list of GET /v1/me/subscriptions shows the reader, label of a token file for an active member of the session's organization while the verified platform log grants it the operator's subscriptions - and neither otherwise (source and figures only). eligible false names the reason it was excluded; free_percent is the figure \"net free\" of GET /v1/me/subscriptions/summary at the decision (figure.free_percent; the Fable variant for a Fable session; null without a figure), measured_at the time of the reading behind it, placements the sessions the hub had placed on it since that reading, rank the figure less 10 points per placement and until the release of a used-up one. Never an owner, a sealed name or a token",
+      "description": "one subscription of the organization a decision of the model access looked at (ADR-818 sections 3, 4 and 8; agent_hub.models.explain): source shared (a further subscription) or file (a token file of the session's device), or source own - the session owner's own subscription, never with a name, listed while the decision compared it (eligible, with its figure) or excluded it because its provider refused its current version (reason blocked) or that version needs a login (reason token) (ADR-818 amendments 2026-12-16). It carries its name only where the pages show it to the reader - subscription_id of a further subscription that is the reader's own or that the list of GET /v1/me/subscriptions shows the reader, label of a token file for an active member of the session's organization while the verified platform log grants it the operator's subscriptions - and neither otherwise (source and figures only). eligible false names the reason it was excluded; free_percent of an eligible one is its selection figure at the decision - the share left of its 5-hour window times the share left of its week, in percent and unrounded (ADR-818 section 3; the tighter week of Fable for a Fable session; null without a figure) -, of an excluded one the figure \"net free\" of GET /v1/me/subscriptions/summary (figure.free_percent), measured_at the time of the reading behind it, placements the sessions the hub had placed on it since that reading (a tie breaker only), rank the figure the choice compares (equal to free_percent of an eligible one; before 2026-12-16 the figure less 10 points per placement) and until the release of a used-up one. Never an owner, a sealed name or a token",
       "properties": {
         "source": {
           "enum": [
+            "own",
             "shared",
             "file"
           ]
@@ -2572,7 +2603,8 @@
         "task.changed",
         "task.mentioned",
         "message.direct",
-        "pr.conflict_unfixable"
+        "pr.conflict_unfixable",
+        "task.due"
       ]
     },
     "notification_ref": {
@@ -2643,6 +2675,10 @@
         },
         {
           "type": "null"
+        },
+        {
+          "$ref": "../common.json#/$defs/work_day",
+          "description": "task.due (ADR-906 section 9, contracts/changes/WM-09.md): the due day that was reached, the UTC day of the job dates.due"
         }
       ],
       "description": "kept for clients of before E-58; clients read detail instead"
@@ -3159,6 +3195,19 @@
             "order_id",
             "pull_id",
             "reason"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "task.due (ADR-906 section 9): the due day that was reached",
+          "properties": {
+            "day": {
+              "$ref": "../common.json#/$defs/work_day"
+            }
+          },
+          "required": [
+            "day"
           ],
           "additionalProperties": false
         }
@@ -4922,7 +4971,7 @@
       "pattern": "^[A-Za-z0-9_-]{378}[AEIMQUYcgkosw048]$"
     },
     "pr_link_row": {
-      "description": "one pull-request link of a workgroup (ADR-084 section 1): the opaque tag under a workgroup epoch, the sealed body (null for a link an older runner registered), the task, and exactly one of the session whose device registered it after github.create_pull_request and the user who linked it by its address; nothing about the pull request is in clear; contracts/changes/PR-LINKS.md: a device's link carries the outcome its device reported (merged or closed, with GitHub's time), both null while the pull request is open or nothing was reported; a person's link has none",
+      "description": "one pull-request link of a workgroup (ADR-084 section 1): the opaque tag under a workgroup epoch, the sealed body (null for a link an older runner registered), the task, and exactly one of the session whose device registered it after github.create_pull_request and the user who linked it by its address; nothing about the pull request is in clear; contracts/changes/PR-LINKS.md: a device's link carries the outcome its device reported (merged or closed, with GitHub's time) or a merge the hub booked from the conflict watch before (with the hub's time of the read until the device reports), both null while the pull request is open or nothing was reported; a person's link has none",
       "oneOf": [
         {
           "type": "object",
@@ -5049,7 +5098,7 @@
             },
             "outcome_at": {
               "$ref": "../common.json#/$defs/time",
-              "description": "contracts/changes/PR-LINKS.md: GitHub's time of the outcome"
+              "description": "contracts/changes/PR-LINKS.md: GitHub's time of the outcome, or the hub's time of the conflict watch's read for a merge the hub booked before the device reported it"
             },
             "watch": {
               "$ref": "#/$defs/pr_watch"
@@ -7488,12 +7537,18 @@
       "additionalProperties": false
     },
     "auto_merge_class_reason": {
-      "description": "contracts/changes/ADR-1276.md: why the head of a candidate is in no class of its repository (the closed list of agent_hub.automerge.conditions.CLASS_REASONS): no_class (the hub's facts put the head in no class), unread (facts the hub kept without a class, for a link left inherit) or not_asked (facts the hub kept without a class, for a link set on or of a task with the mode); since ADR-1316 P5 the hub builds the class of every link itself; the clients translate it",
+      "description": "contracts/changes/ADR-1276.md: why the head of a candidate is in no class of its repository (the closed list of agent_hub.automerge.conditions.CLASS_REASONS): no_class (the hub's facts put the head in no class), unread (facts the hub kept without a class, for a link left inherit) or not_asked (facts the hub kept without a class, for a link set on or of a task with the mode); since ADR-1316 P5 the hub builds the class of every link itself; since the correction of 2026-12-16 also why the class the pull request declares does not hold: class_declaration (the declaration is out of form), class_unconfirmed (Review 1 and Review 2 of the head do not both confirm the declared class), class_paths (a path the class may not change), bugfix_without_test (a bug fix without a test or without a change beside tests), switch_on (a switch value of staging or production changes, or a declared switch is on there) or switch_unread (the switch file does not read, or a declared switch is missing); the clients translate it",
       "type": "string",
       "enum": [
         "unread",
         "no_class",
-        "not_asked"
+        "not_asked",
+        "class_declaration",
+        "class_unconfirmed",
+        "class_paths",
+        "bugfix_without_test",
+        "switch_on",
+        "switch_unread"
       ]
     },
     "auto_merge_order": {
@@ -8228,7 +8283,7 @@
                 },
                 "outcome_at": {
                   "$ref": "../common.json#/$defs/time",
-                  "description": "contracts/changes/PR-LINKS.md: GitHub's time of the outcome"
+                  "description": "contracts/changes/PR-LINKS.md: GitHub's time of the outcome, or the hub's time of the conflict watch's read for a merge the hub booked before the device reported it"
                 },
                 "watch": {
                   "$ref": "objects.json#/$defs/pr_watch"
@@ -10452,6 +10507,76 @@
         "chat",
         "rehand_after_s",
         "hold_s"
+      ],
+      "additionalProperties": false
+    },
+    "timeline_span": {
+      "type": "object",
+      "description": "the bar of a row of the timeline (ADR-906 section 5; contracts/changes/WM-09.md): its own dates where it has one - a single date a bar of one day -, else from the earliest start to the latest due day of its direct children (from_children true)",
+      "properties": {
+        "start": {
+          "$ref": "../common.json#/$defs/work_day"
+        },
+        "due": {
+          "$ref": "../common.json#/$defs/work_day"
+        },
+        "from_children": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "start",
+        "due",
+        "from_children"
+      ],
+      "additionalProperties": false
+    },
+    "timeline_row": {
+      "type": "object",
+      "description": "one row of the timeline: the task row and its span (null: neither the task nor its children have a date)",
+      "properties": {
+        "task": {
+          "$ref": "objects.json#/$defs/task_row"
+        },
+        "span": {
+          "anyOf": [
+            {
+              "$ref": "objects.json#/$defs/timeline_span"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "task",
+        "span"
+      ],
+      "additionalProperties": false
+    },
+    "timeline_link": {
+      "type": "object",
+      "description": "a blocks link (ADR-455 section 4) between two rows of the page: from_task_id blocks to_task_id; late where the blocking span ends after the blocked one starts",
+      "properties": {
+        "link_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "from_task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "to_task_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "late": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "link_id",
+        "from_task_id",
+        "to_task_id",
+        "late"
       ],
       "additionalProperties": false
     }

@@ -8,16 +8,17 @@ session, the decision after a stored record of the second program (`occasions.cr
 the owners' own subscriptions under the family's key (`occasions.unserved`). The reads of the live sessions' orders
 start from the partial index `session_live` and never scan `hub.session`.
 
-The volume (`volume`, shared with `tests/platform/hub/credentials/test_program_login_timing.py`) is an estimate of
-production's: no production row was read.
+The volume (`volume`, shared with the route timing tests of the second program's login,
+`tests/platform/hub/credentials/login_timing.py`) is an estimate of production's: no production row was read.
 
 The "before" figures of ADR-1191 section 6 are taken by these same tests on the base branch's source: a worktree of
-the base with this file, `test_program_limits.py`, `credentials/test_device.py` and
-`credentials/test_program_login_timing.py` copied in, run with `AGENT_HUB_E87_BEFORE=1` (`BEFORE`). Before and after
-are so measured the same way - the same volume, `TRIES`, client and bound (CONTRIBUTING.md, "Every page within
-100 ms": "measured the same way"). Only what the base cannot do changes: its own keys name no family (`_own`), the
-plans of the live sessions' reads are printed instead of asserted (the base has no `session_live`), and the cases of
-this change's own calls are left out (`AFTER_ONLY`, `if not BEFORE`). CI never sets the variable."""
+the base with this file, `test_program_limits.py`, `credentials/test_device.py`, `credentials/conftest.py`,
+`credentials/login_timing.py` and the three `credentials/test_program_login*_timing.py` copied in, run with
+`AGENT_HUB_E87_BEFORE=1` (`BEFORE`). Before and after are so measured the same way - the same volume, `TRIES`, client
+and bound (CONTRIBUTING.md, "Every page within 100 ms": "measured the same way"). Only what the base cannot do
+changes: its own keys name no family (`_own`), the plans of the live sessions' reads are printed instead of asserted
+(the base has no `session_live`), and the cases of this change's own calls are left out (`AFTER_ONLY`,
+`if not BEFORE`). CI never sets the variable."""
 
 from __future__ import annotations
 
@@ -25,16 +26,19 @@ import json
 import os
 import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg import sql
 
 from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.models import access, limits, occasions
 from agent_hub.scheduler import settings
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide
 from tests.platform.hub.models.test_program_limits import (
@@ -47,6 +51,7 @@ from tests.platform.hub.models.test_program_limits import (
     _refuse,
     _wait,
 )
+from tests.platform.hub.quiet import quiet
 
 BEFORE = os.environ.get("AGENT_HUB_E87_BEFORE") == "1"
 """The run on the base branch's source (module docstring); never set in CI."""
@@ -74,6 +79,8 @@ VOLUME_TABLES = (
     "hub.task, hub.task_combination, hub.session, hub.session_access, hub.access_decision, hub.access_limit,"
     " hub.access_observation, hub.device"
 )
+SEEDED = (*VOLUME_TABLES.replace(" ", "").split(","), "hub.credential")
+"""The tables `_estate` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 
 _COLUMNS = (
     "SELECT column_name FROM information_schema.columns WHERE table_schema = 'hub' AND table_name = %s"
@@ -91,6 +98,41 @@ def clone(connection: Any, table: str, template: object, count: int, values: dic
         f" FROM hub.{table} t, generate_series(1, %(count)s) i WHERE t.id = %(template)s",
         {**params, "template": template, "count": count},
     )
+
+
+_SECONDARY = """
+SELECT c.relname, i.indexdef FROM pg_indexes i
+JOIN pg_class c ON c.relname = i.indexname AND c.relnamespace = 'hub'::regnamespace
+JOIN pg_index x ON x.indexrelid = c.oid
+WHERE i.schemaname = 'hub' AND i.tablename = ANY(%s) AND NOT x.indisunique
+  AND NOT EXISTS (SELECT 1 FROM pg_constraint k WHERE k.conindid = c.oid)
+ORDER BY i.tablename, c.relname
+"""
+"""The secondary indexes of some tables of `hub`: neither unique nor the index of a constraint, so the rows a load
+writes without them are the same, and building them afterwards gives the same indexes."""
+DEFERRED = ("access_decision", "access_limit", "access_observation")
+"""The tables of the volume whose secondary indexes `volume` builds after its load (`deferred_indexes`)."""
+
+
+@contextmanager
+def deferred_indexes(owner: psycopg.Connection[Any], tables: tuple[str, ...]) -> Iterator[None]:
+    """The secondary indexes of `hub.<table>` for `tables` (`_SECONDARY`) dropped for a bulk load of test volume and
+    built again afterwards from their own definitions, captured before (the owner of the tables, autocommit): a btree
+    built once over millions of rows costs a fraction of maintaining it row by row (2,000,000 observations: 35.6 s
+    with the indexes, 11.0 s and 3.7 s for building them afterwards). Rows, constraints and indexes after the block are
+    the ones a load with the indexes in place leaves."""
+    found = [(str(name), str(definition)) for name, definition in owner.execute(_SECONDARY, (list(tables),)).fetchall()]
+    for name, _definition in found:
+        owner.execute(sql.SQL("DROP INDEX hub.{}").format(sql.Identifier(name)))
+    try:
+        yield
+    finally:
+        for _name, definition in found:
+            owner.execute(definition)
+    rebuilt = [
+        (str(name), str(definition)) for name, definition in owner.execute(_SECONDARY, (list(tables),)).fetchall()
+    ]
+    assert rebuilt == found, rebuilt
 
 
 _COMBINATIONS = """
@@ -244,8 +286,9 @@ def volume(hub: Any, owner: psycopg.Connection[Any], session: str, keys: list[st
     """The volume around the live session `session` of the scene's writer, whose task is pinned (the template of the
     other tasks): sessions of many owners, most of them ended, with their orders, a long log of decisions, limits and
     observations, and the history under the writer's `keys`; then what autovacuum does after a load (`ANALYZE`, which
-    needs the owner of the tables). Shared with the route timing tests."""
-    with hub.pool.connection() as connection, connection.transaction():
+    needs the owner of the tables). The secondary indexes of the largest tables are built after the load
+    (`deferred_indexes`). Shared with the route timing tests."""
+    with deferred_indexes(owner, DEFERRED), hub.pool.connection() as connection, connection.transaction():
         [(task, org, device)] = connection.execute(
             "SELECT task_id, org_id, device_id FROM hub.session WHERE id = %s", (session,)
         ).fetchall()
@@ -284,14 +327,10 @@ def _estate(keys: Keys, owner: psycopg.Connection[Any], session: str) -> None:
     owner.execute("ANALYZE hub.credential")
 
 
-def _slowest(call: Callable[[], object]) -> float:
-    """The slowest of `TRIES` calls, each measured on its own (ADR-1191 section 2: every single call, no percentile)."""
-    slowest = 0.0
-    for _ in range(TRIES):
-        started = time.perf_counter()
-        call()
-        slowest = max(slowest, time.perf_counter() - started)
-    return slowest
+def _slowest(call: Callable[[], object]) -> list[float]:
+    """The durations of `TRIES` calls in seconds, each measured on its own (ADR-1191 section 2: every single call, no
+    percentile); the slowest is the figure held to the bound."""
+    return _slowest_prepared(lambda: None, call)
 
 
 def _ok(result: Any) -> None:
@@ -318,15 +357,15 @@ def _on_session(node: dict[str, Any]) -> bool:
     return node.get("Relation Name") == "session" and node.get("Schema") == "hub"
 
 
-def _slowest_prepared(prepare: Callable[[], object], call: Callable[[], object]) -> float:
+def _slowest_prepared(prepare: Callable[[], object], call: Callable[[], object]) -> list[float]:
     """`_slowest` of calls that each find what `prepare` made for them outside the measure."""
-    slowest = 0.0
+    found = []
     for _ in range(TRIES):
         prepare()
         started = time.perf_counter()
         call()
-        slowest = max(slowest, time.perf_counter() - started)
-    return slowest
+        found.append(time.perf_counter() - started)
+    return found
 
 
 def _blocks(keys: Keys, key: str) -> int:
@@ -358,12 +397,12 @@ def _orders(keys: Keys, session: str) -> int:
     return int(count)
 
 
-def _outbox(keys: Keys, session: str, label: str) -> tuple[dict[str, float], dict[str, int]]:
+def _outbox(keys: Keys, session: str, label: str) -> tuple[dict[str, list[float]], dict[str, int]]:
     """`POST /v1/device/outbox` with an observation (`429`), a success and a runner's refusal of `session`, each kind
     `TRIES` times through the hub's application; the figures, and how many orders of the session each kind changed
     (also printed). A changed order is the decision reacting to the fact (written, announced and audited after the
     push); on the base the pinned session's own step did not read its limits, so its order never changed there."""
-    figures: dict[str, float] = {}
+    figures: dict[str, list[float]] = {}
     changed: dict[str, int] = {}
     pushes: tuple[tuple[str, Callable[[], object]], ...] = (
         ("access_observation", lambda: _ok(_observe(keys, session, "429"))),
@@ -378,11 +417,63 @@ def _outbox(keys: Keys, session: str, label: str) -> tuple[dict[str, float], dic
     return figures, changed
 
 
-def _after_only(keys: Keys, codex: str, own: str, now: datetime) -> dict[str, float]:
+STAYED = 200
+"""The orders of the session whose newest order `_first_placement` measures, all on one access: far more than a
+session gets in its life (an order changes only with its access or its wait)."""
+
+
+def _first_placement(keys: Keys) -> dict[str, list[float]]:
+    """The figures of the ADR-818 amendment of 2026-12-17: the order a refusal names at the newest of `STAYED` orders
+    of a session that all named the same access (`limits.ordered_before`: its `EXISTS` finds no other access, so it
+    reads every earlier order of the session - the worst case), and a `401` of a first placement within the grace
+    pushed through the outbox - it now blocks the own subscription, and the hub decides again for the sessions on it.
+    Before each push the session of the push before stops, the limits of the own subscription end and a new session
+    is placed on it, so every push finds the same sessions on the record."""
+    own = limits.own_key(keys.bill.scene.writer.id)
+    figures: dict[str, list[float]] = {}
+    keys.execute(
+        "UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s AND ended_at IS NULL", _now(keys), own
+    )
+    stayed = _claude(keys)
+    # its later orders name the same access, as decisions made again that kept it would
+    keys.execute(
+        "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait,"
+        " reason, candidates, applied, decided_at) SELECT gen_random_uuid(), d.session_id, n, d.org_id, d.device_id,"
+        " d.trigger, d.kind, d.source, d.chosen, d.wait, d.reason, d.candidates, d.applied, d.decided_at"
+        " FROM hub.access_decision d, generate_series(2, %s) n WHERE d.session_id = %s AND d.seq = 1",
+        STAYED,
+        stayed,
+    )
+    with keys.hub.pool.connection() as connection:
+        found = limits.ordered_before(connection, UUID(stayed), STAYED)
+        assert found is not None
+        assert found[2] is False
+        figures[f"_ORDERED at the newest of {STAYED} orders on one access (limits.ordered_before)"] = _slowest(
+            lambda: limits.ordered_before(connection, UUID(stayed), STAYED)
+        )
+    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", stayed)
+    placed: list[str] = []
+
+    def place() -> None:
+        if placed:
+            keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", placed[-1])
+        keys.execute(
+            "UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s AND ended_at IS NULL", _now(keys), own
+        )
+        placed.append(_claude(keys))
+
+    figures["POST /v1/device/outbox (access_observation 401 of a first placement)"] = _slowest_prepared(
+        place, lambda: _ok(_observe(keys, placed[-1], "401"))
+    )
+    assert _blocks(keys, own) == 1
+    return figures
+
+
+def _after_only(keys: Keys, codex: str, own: str, now: datetime) -> dict[str, list[float]]:
     """The figures of this change's own calls: the decision after a stored record of the second program and a reading
     under the family's keys."""
     writer = keys.bill.scene.writer.id
-    figures: dict[str, float] = {}
+    figures: dict[str, list[float]] = {}
     # the routes that store the second program's own subscription (`PUT /v1/me/credentials/{kind}`,
     # `PUT /v1/device/credentials/{owner}/{kind}`) decide again after their commit (`occasions.credential_stored`),
     # which ends the blocks of the family's key (`limits.renewed`): each call finds one to end
@@ -410,11 +501,12 @@ def _after_only(keys: Keys, codex: str, own: str, now: datetime) -> dict[str, fl
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_second_programs_limit_statements_answer_within_100_ms_at_production_volume(
-    keys: Keys, owner: psycopg.Connection[Any]
+    keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     _record(keys, "subscription")
     codex = _pinned(keys, "subscription")
     _estate(keys, owner, codex)
+    quiet(migrated_db, *SEEDED)
     writer = keys.bill.scene.writer.id
     own, api = _own(writer)
     session = UUID(codex)
@@ -430,7 +522,7 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
         # the reads of the live sessions' orders start from the live sessions: their plans read hub.session through
         # the index session_live (migration 20261215134311_session_live) and never scan the table
         for statement, params in (
-            (limits._SESSIONS, {"keys": [own], "waiting": False}),
+            (limits._SESSIONS, limits.sessions_values([own])),
             (limits._UNDECIDED, {"now": now}),
         ):
             nodes = _plan(connection, statement, params)
@@ -470,10 +562,17 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
     timed, _pinned_changed = _outbox(keys, codex, "pinned session")
     figures.update(timed)
     if not BEFORE:  # the cases of this change's own calls (module docstring)
+        figures.update(_first_placement(keys))
         figures.update(_after_only(keys, codex, own, now))
-    # one line per timed call, each at the start of a line (pytest's progress may stand before the first print)
-    print("".join(f"\nE-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
-    assert all(seconds < BOUND for seconds in figures.values()), figures
+    # one line per figure, each at the start of a line (pytest's progress may stand before the first print): the slowest
+    # call (the figure held to the bound), then every call in milliseconds
+    print(
+        "".join(
+            f"\nE-87 {name}: {max(found) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in found]}"
+            for name, found in figures.items()
+        )
+    )
+    assert all(max(found) < BOUND for found in figures.values()), figures
     # the first program reacts as on the base: its streak's third `429` changes its order once, a success none, and
     # each runner's refusal of its order one
     assert first_changed == {"access_observation": 1, "usage success": 0, "access_refused": TRIES}, first_changed

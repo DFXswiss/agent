@@ -16,18 +16,21 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   task is open; the pull request has no outcome; and the hub has not ended auto-merge of the link (`merged`,
   `stopped`). Only a candidate's assignment item, and that of a link whose outcome is pending, carries `auto_merge`
   (`assignments`). The workgroup switch is an emergency stop; the setting `off` of one link is the explicit opt-out.
-- **Classes** (ADR-695 addendum of 2026-12-14, ADR-1276, rule of the owner of 2026-12-15): only a head in a class of
-  its repository merges automatically (`conditions.CLASSES`: tests only, and the Markdown records of tests), whatever
-  wants the link. The class is the one the hub's own facts carry (ADR-1316 P5: `hubfacts.change_class`, from the
-  trusted `.github/auto-merge.json` and the changed paths, as the device read it before), for every link; no device
-  reads a class or a fact any more (rule E-88). A head in no class waits `not_eligible` (`conditions.first_missing`)
-  with its `class_reason` (`conditions.class_reason`: `no_class`; for kept facts without a class `unread` for a link
-  left `inherit` and `not_asked` for a link set `on` or of a task with the mode), stored with the state
-  (`State.class_reason`), shown on the link only while it waits so (`view`) and audited, so everybody sees why it does
-  not merge; a person merges it. The classes `feature_off` and `bugfix` of ADR-1276 section 3 are not built yet: such a
-  head is in no class. The order of a link left `inherit` names the class (`change_class`). `classed` records that
-  the row was decided for a link whose setting is `inherit` while its task's mode is off. Since ADR-1316 P5 a link
-  set `on` or of a task with the mode is decided by its class as well (ADR-1276 addendum of 2026-12-16).
+- **Classes** (ADR-695 addendum of 2026-12-14, ADR-1276, rule of the owner of 2026-12-15 and its correction of
+  2026-12-16): only a head in a class of its repository merges automatically (`conditions.CLASSES`: tests only and the
+  Markdown records of tests, a bug fix, and a feature behind a switch that stays off on staging and production),
+  whatever wants the link. The class is the one the hub's own facts carry (ADR-1316 P5: `hubfacts.head_class`, from
+  the trusted `.github/auto-merge.json` and the changed paths, or the class the pull request declares, which the hub
+  checks itself, `declared`), for every link; no device reads a class or a fact any more (rule E-88). A head in no
+  class waits `not_eligible` (`conditions.first_missing`) with its `class_reason` (`conditions.class_reason`:
+  `no_class`, or why a declared class does not hold; for kept facts without a class `unread` for a link left `inherit`
+  and `not_asked` for a link set `on` or of a task with the mode), stored with the state (`State.class_reason`), shown
+  on the link only while it waits so (`view`) and audited, so everybody sees why it does not merge; a person merges
+  it. The order of a link left `inherit` names the class `markdown` or `tests` (`change_class`), the classes a device
+  words in its merge comment; `bugfix` and `feature_off` are audited only (`change_class` of the rows decided on the
+  head), since a new word in the order would need a new runner version (ADR-1299). `classed` records that the row was
+  decided for a link whose setting is `inherit` while its task's mode is off. Since ADR-1316 P5 a link set `on` or of
+  a task with the mode is decided by its class as well (ADR-1276 addendum of 2026-12-16).
 - **Finished** (owner decision of 2026-12-14): every assignment carries `finished` true, and the hub's own facts
   (`hubfacts.build`, ADR-1316 P5) carry the facts of the owner's rule besides those of ADR-695 section 10:
   `head_release`, `review1`, `guard_source`, `migration_files`, `wording`, `merge_methods`, `light_missing` and
@@ -1008,7 +1011,7 @@ def decide(
             # the hub's own facts of the link's core pull request while they are fresh (ADR-1316 P5,
             # `hubfacts.fresh`); a device's facts are never taken any more, whatever an older runner reports
             found = hubfacts.kept(connection, key, now) if prefetched is None else prefetched.kept.get(key)
-            # the class of the head is the hub's own as well (`hubfacts.change_class`), for every link (ADR-1276)
+            # the class of the head is the hub's own as well (`hubfacts.head_class`), for every link (ADR-1276)
             facts = None if found is None else hubfacts.facts_of(found, link.conditions)
             unread = None
             if facts is None:

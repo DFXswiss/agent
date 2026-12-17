@@ -1,9 +1,12 @@
 """Stage 3 (docs/a38.md "Test and review protocol", ADR-1065): the release gate `platform-release-gate.yml`.
 
 The gate's script runs as GitHub runs it (`python3 -I <file>`) with a fake `gh` that serves the open release pull
-requests, the workflow runs of a head, their jobs, the statuses of a head, the comments and the collaborator
-permissions, logs every call, records every commit status the script posts and, on the cancel of the script's own run,
-terminates the script as GitHub cancels a job. The statuses: one per heavy suite (`release gate / <suite>`), one per
+requests, the workflow runs of a head, their jobs, the head of staging, the runs of the gate itself, the statuses of a
+head, the comments and the collaborator permissions, logs every call, records every commit status and every suite
+dispatch the script posts, and shows a dispatched suite as a queued run at the staging head. Every run ends green
+unless it breaks (owner's choice "c" of 2026-12-16): a superseded run stops green, the required run is never cancelled
+and never red on a pending or failed verdict, which only the status `release gate` carries. The statuses: one per
+heavy suite (`release gate / <suite>`), one per
 record kind (`release gate / release review`, `release gate / Cloudflare security review`) and the overall
 `release gate`, which main's ruleset requires (owner decision of 2026-12-14, observed on DFXswiss/agent#1079: a suite
 that is not started or still running is `pending`, never `failure`, and no name contains the standard's name). The
@@ -15,7 +18,6 @@ from __future__ import annotations
 import ast
 import json
 import os
-import re
 import signal
 import subprocess
 import sys
@@ -76,6 +78,14 @@ def fail(path):
 def posted():
     log = os.environ["FAKE_LOG"]
     return [json.loads(line) for line in open(log).read().splitlines()] if os.path.exists(log) else []
+SELF_RUNS = "repos/DFXswiss/agent/actions/workflows/platform-release-gate.yml/runs?"
+def listings():
+    return sum(1 for line in open(os.environ["FAKE_CALLS"]).read().splitlines() if SELF_RUNS in line)
+def seen(fragment):
+    return sum(1 for line in open(os.environ["FAKE_CALLS"]).read().splitlines() if fragment in line)
+def dispatched():
+    log = os.environ["FAKE_DISPATCHES"]
+    return open(log).read().splitlines() if os.path.exists(log) else []
 if "-X" in args:
     assert args[args.index("-X") + 1] == "POST", args
     path = args[args.index("-X") + 2]
@@ -83,10 +93,14 @@ if "-X" in args:
     if path.endswith("/cancel"):
         with open(os.environ["FAKE_CANCELS"], "a") as cancels:
             cancels.write(path + "\n")
-        if state.get("kill_on_cancel", True):
-            os.kill(os.getppid(), signal.SIGTERM)
+        os.kill(os.getppid(), signal.SIGTERM)
         sys.exit(0)
     fields = dict(args[i + 1].split("=", 1) for i, arg in enumerate(args) if arg == "-f")
+    if path.endswith("/dispatches"):
+        assert fields == {"ref": "staging"}, args
+        with open(os.environ["FAKE_DISPATCHES"], "a") as log:
+            log.write(path.split("/actions/workflows/", 1)[1].split("/", 1)[0] + "\n")
+        sys.exit(0)
     with open(os.environ["FAKE_LOG"], "a") as log:
         log.write(json.dumps({"path": path, **fields}) + "\n")
     sys.exit(0)
@@ -119,18 +133,44 @@ elif path.startswith("repos/DFXswiss/agent/commits/") and path.endswith("/status
         {"context": c, "state": e["state"], "description": e["description"], "target_url": e["target_url"]}
         for c, e in newest.items()
     ]}))
+elif path == "repos/DFXswiss/agent/branches/staging":
+    head = state["staging_after_dispatch"] if dispatched() and state.get("staging_after_dispatch") else state["staging"]
+    print(json.dumps({"name": "staging", "commit": {"sha": head}}))
+elif path.startswith(SELF_RUNS):
+    params = dict(item.split("=", 1) for item in path.partition("?")[2].split("&"))
+    assert params.get("per_page") == "100" and set(params) <= {"per_page", "status"}, path
+    count = listings()
+    runs = []
+    for run in state["gate_runs"]:
+        if count <= run.get("after", 0):
+            continue
+        run = dict(run)
+        if count > run.get("done_after", 10**9):
+            run.update({"status": "completed", "conclusion": "success"})
+        if params.get("status") in (None, run["status"]):
+            runs.append(run)
+    print(json.dumps({"total_count": len(runs), "workflow_runs": runs}))
 elif "/actions/workflows/" in path:
     name, _, query = path.split("/actions/workflows/", 1)[1].partition("/runs?")
     params = dict(item.split("=", 1) for item in query.split("&"))
-    runs = state["runs"].get(name, [])
+    runs = list(state["runs"].get(name, []))
+    if state.get("dispatch_appears", True) and seen(f"/actions/workflows/{name}/runs?") > state.get("appear_after", 0):
+        for number, started in enumerate(dispatched()):
+            if started == name:
+                runs.append({
+                    "id": 9000 + number, "html_url": f"https://github.com/DFXswiss/agent/actions/runs/{9000 + number}",
+                    "head_sha": state["staging"], "status": "queued", "conclusion": None,
+                    "event": "workflow_dispatch", "run_attempt": 1, "head_repository": {"full_name": "DFXswiss/agent"},
+                })
     if not state.get("unfiltered"):
         runs = [run for run in runs if run["head_sha"] == params["head_sha"]]
     print(json.dumps({"total_count": len(runs), "workflow_runs": runs}))
 elif "/actions/runs/" in path and "/jobs?" in path:
     assert paginate and "filter=latest" in path, args
     run_id = path.split("/actions/runs/", 1)[1].split("/", 1)[0]
+    done = [run for run in state["gate_runs"] if str(run["id"]) == run_id and listings() > run.get("done_after", 10**9)]
     for job in state["jobs"].get(run_id, []):
-        print(json.dumps(job))
+        print(json.dumps({**job, "status": "completed", "conclusion": "success"} if done else job))
 elif path.startswith("repos/DFXswiss/agent/issues/") and path.endswith("/comments?per_page=100"):
     assert paginate
     number = path.split("/issues/", 1)[1].split("/", 1)[0]
@@ -262,13 +302,21 @@ class Run:
     """One run of the gate's script: what it posted, printed, called and how it ended."""
 
     def __init__(
-        self, statuses: list[dict[str, str]], output: str, calls: list[list[str]], cancels: list[str], returncode: int
+        self,
+        statuses: list[dict[str, str]],
+        output: str,
+        calls: list[list[str]],
+        cancels: list[str],
+        returncode: int,
+        *,
+        dispatches: list[str],
     ) -> None:
         self.statuses = statuses
         self.output = output
         self.calls = calls
         self.cancels = cancels
         self.returncode = returncode
+        self.dispatches = dispatches
 
     def final(self, context: str = CONTEXT, head: str = HEAD) -> str:
         """The state GitHub keeps for `context` on `head` (none: `missing`)."""
@@ -297,20 +345,24 @@ def run_release_gate(
     fail: list[str] | None = None,
     unfiltered: bool = False,
     unfiltered_pulls: bool = False,
-    kill_on_cancel: bool = True,
     event: str = "issue_comment",
     ref: str = "refs/heads/develop",
-    event_pr: str = "7",
-    event_head: str = HEAD,
     run_id: str = "4242",
     run_url: str = RUN_URL,
-    expect: str | None = None,
+    staging: str = HEAD,
+    gate_runs: list[dict[str, Any]] | None = None,
+    dispatch_appears: bool = True,
+    appear_after: int = 0,
+    staging_after_dispatch: str | None = None,
+    order_wait: str = "0",
+    appear_wait: str = "0",
+    expect: str = "green",
     script: str | None = None,
 ) -> Run:
-    """Run the gate's script once. `expect` is how the run must end: `green`, `red` or `cancelled` (terminated by the
-    cancel of its own run). None derives it: a run of the shared group ends green; the required run (`pull_request`)
-    ends green on an overall `success`, red on an overall `failure` or when it judged nothing, and `cancelled` on an
-    overall `pending`."""
+    """Run the gate's script once. `expect` is how the run must end: `green`, `red` or `cancelled` (terminated by a
+    cancel of its own run, which no run of the gate may do any more). `staging` is the head of staging, `gate_runs` the
+    runs of the gate itself (a run with `after: k` shows only from the (k+1)-th listing on), and their jobs come from
+    `jobs` by run ID."""
     default_runs, default_jobs = green_runs()
     tmp_path.mkdir(parents=True, exist_ok=True)  # a second run of one test gets a directory below its `tmp_path`
     (tmp_path / "gate.py").write_text(committed_script() if script is None else script, encoding="utf-8")
@@ -330,26 +382,31 @@ def run_release_gate(
         "fail": fail or [],
         "unfiltered": unfiltered,
         "unfiltered_pulls": unfiltered_pulls,
-        "kill_on_cancel": kill_on_cancel,
+        "staging": staging,
+        "gate_runs": gate_runs or [],
+        "dispatch_appears": dispatch_appears,
+        "appear_after": appear_after,
+        "staging_after_dispatch": staging_after_dispatch,
     }
     (tmp_path / "state.json").write_text(json.dumps(state), encoding="utf-8")
     log, call_log, cancel_log = tmp_path / "log", tmp_path / "calls", tmp_path / "cancels"
+    dispatch_log = tmp_path / "dispatches"
     env = {
         "PATH": f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}",
         "FAKE_STATE": str(tmp_path / "state.json"),
         "FAKE_LOG": str(log),
         "FAKE_CALLS": str(call_log),
         "FAKE_CANCELS": str(cancel_log),
+        "FAKE_DISPATCHES": str(dispatch_log),
         "REPO": REPO,
         "SERVER": "https://github.com",
         "EVENT": event,
         "REF": ref,
-        "EVENT_PR": event_pr if event == "pull_request" else "",
-        "EVENT_HEAD": event_head if event == "pull_request" else "",
         "RUN_ID": run_id,
         "RUN_URL": run_url,
-        "START_HINT": step_env()["START_HINT"],
-        "CANCEL_WAIT_SECONDS": "0",
+        "ORDER_WAIT_SECONDS": order_wait,
+        "APPEAR_SECONDS": appear_wait,
+        "POLL_SECONDS": "0",
     }
     if recorders is not None:
         env["RECORDERS"] = recorders
@@ -359,17 +416,10 @@ def run_release_gate(
     statuses = [json.loads(line) for line in log.read_text().splitlines()] if log.exists() else []
     calls = [json.loads(line) for line in call_log.read_text().splitlines()] if call_log.exists() else []
     cancels = cancel_log.read_text().splitlines() if cancel_log.exists() else []
-    if expect is None:
-        verdict = re.search(r"release gate: [0-9a-f]{40} overall (success|failure|pending)", done.stdout)
-        if event != "pull_request":
-            expect = "green"
-        elif verdict is None or verdict.group(1) == "failure":
-            expect = "red"
-        else:
-            expect = {"success": "green", "pending": "cancelled"}[verdict.group(1)]
+    dispatches = dispatch_log.read_text().splitlines() if dispatch_log.exists() else []
     ended = {0: "green", -signal.SIGTERM: "cancelled"}.get(done.returncode, "red")
     assert ended == expect, f"ended {ended}, expected {expect}\n{done.stdout}{done.stderr}"
-    return Run(statuses, done.stdout + done.stderr, calls, cancels, done.returncode)
+    return Run(statuses, done.stdout + done.stderr, calls, cancels, done.returncode, dispatches=dispatches)
 
 
 # --- the names --------------------------------------------------------------------------------------------------------
@@ -440,16 +490,32 @@ def test_no_open_release_pull_request_posts_nothing_and_ends_green(tmp_path: Pat
         release_pull(base={"ref": "develop"}),
         release_pull(base={"ref": "Main"}),
         release_pull(state="closed"),
+        release_pull(state="closed", merged=False),
+        release_pull(state="closed", merged=True, base={"ref": "develop"}),
+        release_pull(state="closed", merged="true"),
         release_pull(base={}),
     ],
 )
 def test_a_pull_request_that_is_not_open_into_main_gets_no_status(tmp_path: Path, pull: dict[str, Any]) -> None:
-    """The lookup keeps only open pull requests into main (also when the API ignored the filter); the required run of
-    such a pull request judges nothing and ends red."""
+    """The lookup keeps only open pull requests into main (also when the API ignored the filter), for the required run
+    as for every other run - also one closed without merge or merged into another base."""
     assert run_release_gate(tmp_path, pulls=[pull], unfiltered_pulls=True).statuses == []
-    run = run_release_gate(tmp_path / "pr", pulls=[pull], event="pull_request", expect="red")
+    run = run_release_gate(tmp_path / "pr", pulls=[pull], event="pull_request", unfiltered_pulls=True)
     assert run.statuses == []
-    assert "pull request 7 is not open into main; nothing judged" in run.output
+    assert "no open release pull request staging -> main; nothing posted" in run.output
+
+
+def test_the_required_run_of_a_release_pull_request_already_merged_into_main_ends_green(tmp_path: Path) -> None:
+    """A `pull_request` run that raced the merge (observed on DFXswiss/agent#1335, run 49761436491) finds no open
+    release pull request: the merge cannot be undone, so it posts nothing and ends green, even when failing suites or
+    no records would have made an open release pull request red."""
+    runs, jobs = green_runs()
+    runs["test.yml"][-1]["conclusion"] = "failure"
+    pull = release_pull(state="closed", merged=True)
+    run = run_release_gate(tmp_path, pulls=[pull], runs=runs, jobs=jobs, comments=[], event="pull_request")
+    assert run.statuses == []
+    assert run.cancels == []
+    assert not [call for call in run.calls if any("/issues/" in arg for arg in call)]
 
 
 @pytest.mark.parametrize(
@@ -467,7 +533,8 @@ def test_a_pull_request_into_main_that_is_no_release_pull_request_fails(tmp_path
     run = run_release_gate(tmp_path, pulls=pulls, unfiltered_pulls=True)
     assert run.final() == "failure"
     assert run.description() == "the head is not staging of this repository"
-    run_release_gate(tmp_path / "pr", pulls=pulls, event="pull_request", expect="red")
+    run = run_release_gate(tmp_path / "pr", pulls=pulls, event="pull_request", unfiltered_pulls=True)
+    assert run.final() == "failure"
 
 
 def _two_release_pulls() -> dict[str, Any]:
@@ -484,90 +551,263 @@ def test_every_open_release_pull_request_is_judged_on_its_own(tmp_path: Path) ->
     assert run.final(head=OTHER) == "success"
 
 
-def test_a_pull_request_run_judges_exactly_its_own_pull_request(tmp_path: Path) -> None:
-    run = run_release_gate(tmp_path, event="pull_request", event_pr="8", event_head=OTHER, **_two_release_pulls())
-    assert run.statuses == []
-    assert f"release gate: {OTHER} overall success" in run.output
-    assert f"release gate: {HEAD} overall" not in run.output
+def test_a_pull_request_run_judges_every_open_release_pull_request(tmp_path: Path) -> None:
+    """The required run judges and posts like every other run (owner's choice "c" of 2026-12-16)."""
+    run = run_release_gate(tmp_path, event="pull_request", **_two_release_pulls())
+    assert run.final(head=OTHER) == "success"
+    assert run.final(head=HEAD) == "pending"
 
 
-def test_a_pull_request_run_whose_head_moved_ends_red_without_judging(tmp_path: Path) -> None:
-    run = run_release_gate(tmp_path, event="pull_request", event_head=OLDER, expect="red")
-    assert run.statuses == []
-    assert f"pull request 7 moved from {OLDER} to {HEAD}; the newer run judges" in run.output
+# --- the required run: always green, the status holds the merge ------------------------------------------------------
 
 
-@pytest.mark.parametrize(("event_pr", "event_head"), [("", HEAD), ("x", HEAD), ("7", ""), ("7", HEAD[:12])])
-def test_a_pull_request_run_without_its_pull_request_and_head_ends_red(
-    tmp_path: Path, event_pr: str, event_head: str
-) -> None:
-    run = run_release_gate(tmp_path, event="pull_request", event_pr=event_pr, event_head=event_head, expect="red")
-    assert run.statuses == []
-
-
-# --- the required run -----------------------------------------------------------------------------------------------
-
-
-def test_the_required_run_is_green_only_on_success_and_posts_nothing(tmp_path: Path) -> None:
-    run = run_release_gate(tmp_path, event="pull_request", expect="green")
-    assert run.statuses == []
+def test_the_required_run_is_green_on_success_and_posts_the_statuses(tmp_path: Path) -> None:
+    run = run_release_gate(tmp_path, event="pull_request")
+    assert run.final() == "success"
     assert run.cancels == []
-    assert "release gate: the required run passed" in run.output
+    assert "release gate: judged; the status release gate holds the merge" in run.output
 
 
-def test_the_required_run_is_red_only_on_a_real_failure(tmp_path: Path) -> None:
+def test_the_required_run_is_green_on_a_failure_and_the_status_holds_the_merge(tmp_path: Path) -> None:
     runs, jobs = green_runs()
     runs["platform-web-e2e.yml"][0]["conclusion"] = "failure"
-    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, event="pull_request", expect="red")
-    assert run.statuses == []
+    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, event="pull_request")
     assert run.cancels == []
-    assert "the release gate failed: platform-web-e2e: failed: failure; start a new run by hand" in run.output
+    assert run.final() == "failure"
+    assert run.description() == "platform-web-e2e: failed: failure; start a new run by hand"
 
 
-@pytest.mark.parametrize("case", ["not-started", "running", "no-record"])
-def test_the_required_run_cancels_itself_while_the_gate_is_pending(tmp_path: Path, case: str) -> None:
-    """Pending is neither green nor red: the required run cancels its own run (the check shows `cancelled`, the required
-    workflow stays unsatisfied) and posts nothing; a person re-runs it once everything is in."""
+@pytest.mark.parametrize("case", ["running", "no-record"])
+def test_the_required_run_never_cancels_itself_while_the_gate_is_pending(tmp_path: Path, case: str) -> None:
+    """The case of the staging head 6a6c2fdc (DFXswiss/agent#1434): the required run cancelled itself while the gate was
+    pending, which left a cancelled, red check run on the newest staging commit. Now it ends green, and the status
+    `release gate` stays `pending`, which blocks the merge."""
     runs, jobs = green_runs()
     comments = passing_records()
-    if case == "not-started":
-        runs["platform-web-e2e.yml"] = []
-    elif case == "running":
+    if case == "running":
         runs["test.yml"][0].update({"status": "in_progress", "conclusion": None})
     else:
         comments = comments[1:]
-    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, comments=comments, event="pull_request", expect="cancelled")
-    assert run.statuses == []
-    assert run.cancels == ["repos/DFXswiss/agent/actions/runs/4242/cancel"]
-
-
-def test_a_cancel_that_does_not_take_effect_ends_red_never_green(tmp_path: Path) -> None:
-    runs, jobs = green_runs()
-    runs["platform-web-e2e.yml"] = []
-    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, event="pull_request", kill_on_cancel=False, expect="red")
-    assert run.cancels == ["repos/DFXswiss/agent/actions/runs/4242/cancel"]
-    assert "did not take effect; the required run ends red instead of green" in run.output
+    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, comments=comments, event="pull_request")
+    assert run.cancels == []
+    assert run.final() == "pending"
+    assert not [call for call in run.calls if any(arg.endswith("/cancel") for arg in call)]
 
 
 @pytest.mark.parametrize("run_id", ["", "x"])
-def test_a_pending_required_run_without_its_run_id_ends_red(tmp_path: Path, run_id: str) -> None:
-    runs, jobs = green_runs()
-    runs["test.yml"] = []
-    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, event="pull_request", run_id=run_id, expect="red")
-    assert run.cancels == []
+def test_a_run_without_its_run_id_ends_red_and_judges_nothing(tmp_path: Path, run_id: str) -> None:
+    run = run_release_gate(tmp_path, event="pull_request", run_id=run_id, expect="red")
+    assert run.statuses == []
+    assert "no run ID; the order of the runs cannot be kept" in run.output
+
+
+# --- the order of the runs: no cancelled check run on the newest commit ---------------------------------------------
+
+
+def gate_run(ident: int, status: str = "in_progress", **extra: Any) -> dict[str, Any]:
+    return {"id": ident, "status": status, "conclusion": None, "event": "workflow_run", **extra}
+
+
+def gate_jobs(ident: int, status: str, conclusion: str | None = None) -> dict[str, list[dict[str, Any]]]:
+    return {str(ident): [{"name": "release gate run", "status": status, "conclusion": conclusion}]}
+
+
+def _with_gate_jobs(extra: dict[str, list[dict[str, Any]]]) -> dict[str, list[dict[str, Any]]]:
+    _runs, jobs = green_runs()
+    return {**jobs, **extra}
+
+
+@pytest.mark.parametrize(
+    ("status", "conclusion"),
+    [("queued", None), ("in_progress", None), ("completed", "success"), ("completed", "failure")],
+)
+@pytest.mark.parametrize("event", ["pull_request", "issue_comment", "workflow_run"])
+def test_a_superseded_run_ends_green_and_posts_nothing(
+    tmp_path: Path, event: str, status: str, conclusion: str | None
+) -> None:
+    """The case of the develop head 52986222: three superseded runs that GitHub's concurrency cancelled stood as
+    cancelled check runs on it. A run that finds a newer judging run stops green instead."""
+    run = run_release_gate(
+        tmp_path,
+        event=event,
+        gate_runs=[gate_run(5000)],
+        jobs=_with_gate_jobs(gate_jobs(5000, status, conclusion)),
+    )
+    assert run.statuses == []
+    assert run.dispatches == []
+    assert "release gate: superseded; run 5000 judges" in run.output
+
+
+@pytest.mark.parametrize(("status", "conclusion"), [("completed", "skipped"), ("completed", "cancelled"), (None, None)])
+def test_a_newer_run_that_judges_nothing_supersedes_nothing(
+    tmp_path: Path, status: str | None, conclusion: str | None
+) -> None:
+    """A newer run whose job GitHub skipped, a person cancelled, or that has no job yet judges nothing."""
+    jobs = _with_gate_jobs(gate_jobs(5000, status, conclusion) if status else {})
+    run = run_release_gate(tmp_path, gate_runs=[gate_run(5000)], jobs=jobs)
+    assert run.final() == "success"
+    assert "superseded" not in run.output
+
+
+def test_a_run_superseded_while_it_judges_stops_before_its_first_post(tmp_path: Path) -> None:
+    """A newer run that starts after this run checked at its start (the third listing of the gate's runs is the one
+    before the first post) stops it before any status."""
+    run = run_release_gate(
+        tmp_path, gate_runs=[gate_run(5000, after=3)], jobs=_with_gate_jobs(gate_jobs(5000, "in_progress"))
+    )
+    assert run.statuses == []
+    assert "release gate: superseded; run 5000 judges" in run.output
+
+
+@pytest.mark.parametrize("status", ["queued", "in_progress"])
+def test_an_older_judging_run_is_waited_for_and_a_wait_too_long_fails_closed(tmp_path: Path, status: str) -> None:
+    """Review 1 finding 1: a run that breaks in the order wait sets the overall status pending, so the older run it
+    may have superseded never leaves an older `success` standing."""
+    existing = [{"sha": HEAD, "context": CONTEXT, "state": "success", "description": "old", "target_url": "x"}]
+    run = run_release_gate(
+        tmp_path,
+        gate_runs=[gate_run(4000, status=status)],
+        jobs=_with_gate_jobs(gate_jobs(4000, status)),
+        existing=existing,
+        expect="red",
+    )
+    assert run.final() == "pending"
+    assert run.description() == "could not judge this head; it is judged again on the next event"
+    assert "older runs [4000] still judge" in run.output
+
+
+def test_a_run_that_breaks_before_the_lookup_still_sets_pending(tmp_path: Path) -> None:
+    run = run_release_gate(tmp_path, fail=["platform-release-gate.yml/runs?"], expect="red")
+    assert run.final() == "pending"
+
+
+def test_an_older_run_that_ends_during_the_wait_lets_the_newer_judge(tmp_path: Path) -> None:
+    run = run_release_gate(
+        tmp_path,
+        gate_runs=[gate_run(4000, done_after=4)],
+        jobs=_with_gate_jobs(gate_jobs(4000, "in_progress")),
+        order_wait="30",
+    )
+    assert "waiting for the older runs [4000]" in run.output
+    assert run.final() == "success"
+
+
+def test_a_run_superseded_while_it_waits_stops_green(tmp_path: Path) -> None:
+    jobs = _with_gate_jobs({**gate_jobs(4000, "in_progress"), **gate_jobs(5000, "in_progress")})
+    run = run_release_gate(tmp_path, gate_runs=[gate_run(4000), gate_run(5000, after=3)], jobs=jobs, order_wait="30")
+    assert "waiting for the older runs [4000]" in run.output
+    assert "release gate: superseded; run 5000 judges" in run.output
+    assert run.statuses == []
+
+
+def test_a_run_skipped_or_cancelled_by_github_is_passed_over_without_reading_its_jobs(tmp_path: Path) -> None:
+    """Review 1 finding 2: the request budget of the workflow token."""
+    runs = [
+        gate_run(5000, status="completed", conclusion="skipped"),
+        gate_run(5001, status="completed", conclusion="cancelled"),
+    ]
+    run = run_release_gate(tmp_path, gate_runs=runs)
+    assert run.final() == "success"
+    assert not [call for call in run.calls if any("/actions/runs/500" in arg for arg in call)]
+
+
+@pytest.mark.parametrize(
+    ("run_status", "job"),
+    [("completed", ("completed", "success")), ("in_progress", ("completed", "skipped")), ("queued", None)],
+)
+def test_an_older_run_that_does_not_judge_is_not_waited_for(
+    tmp_path: Path, run_status: str, job: tuple[str, str] | None
+) -> None:
+    jobs = _with_gate_jobs(gate_jobs(4000, *job) if job else {})
+    run = run_release_gate(tmp_path, gate_runs=[gate_run(4000, status=run_status)], jobs=jobs)
+    assert run.final() == "success"
+
+
+def test_no_run_of_the_gate_shares_a_concurrency_group() -> None:
+    """GitHub cancels a superseded run of a shared group, and a cancelled check run on the newest commit makes it red:
+    the gate has no concurrency group; the script keeps the order."""
+    data = yaml.safe_load(GATE.read_text(encoding="utf-8"))
+    assert "concurrency" not in data
+    assert "concurrency" not in data["jobs"]["gate"]
 
 
 # --- the suites -----------------------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize("workflow", sorted(HEAVY))
-def test_a_suite_that_is_not_started_is_pending_never_failure(tmp_path: Path, workflow: str) -> None:
+def test_a_missing_suite_of_the_staging_head_is_started_and_then_shows_running(tmp_path: Path, workflow: str) -> None:
+    """Owner's words of 2026-12-16 ("das scheint mir ein fehler zu sein" on suites that wait for a person): the gate
+    starts a heavy suite that has no counted run at the newest staging head, once, and then shows it running."""
     runs, jobs = green_runs()
     runs[workflow] = []
     run = run_release_gate(tmp_path, runs=runs, jobs=jobs)
+    assert run.dispatches == [workflow]
+    assert run.final(SUITE_CONTEXTS[workflow]) == "pending"
+    assert run.description(SUITE_CONTEXTS[workflow]) == "running (attempt 1)"
+
+
+def test_the_gate_waits_until_the_started_run_shows(tmp_path: Path) -> None:
+    runs, jobs = green_runs()
+    runs["test.yml"] = []
+    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, appear_after=3, appear_wait="30")
+    assert run.dispatches == ["test.yml"]
+    assert run.description(SUITE_CONTEXTS["test.yml"]) == "running (attempt 1)"
+    assert sum(1 for call in run.calls if any("/actions/workflows/test.yml/runs?" in arg for arg in call)) >= 4
+
+
+def test_a_staging_head_that_moved_after_the_start_is_left_to_the_next_run(tmp_path: Path) -> None:
+    runs, jobs = green_runs()
+    runs["test.yml"] = []
+    run = run_release_gate(
+        tmp_path, runs=runs, jobs=jobs, dispatch_appears=False, staging_after_dispatch=OTHER, appear_wait="30"
+    )
+    assert run.dispatches == ["test.yml"]
+    assert "staging moved after the start of test.yml; the next run judges" in run.output
+
+
+@pytest.mark.parametrize("staging", ["", "main", HEAD.upper()])
+def test_a_staging_head_that_is_no_commit_fails_closed(tmp_path: Path, staging: str) -> None:
+    run = run_release_gate(tmp_path, staging=staging, expect="red")
+    assert run.dispatches == []
+    assert run.final() == "pending"
+
+
+@pytest.mark.parametrize("event", ["pull_request", "issue_comment", "workflow_run"])
+def test_a_suite_with_a_counted_run_is_never_started_again(tmp_path: Path, event: str) -> None:
+    runs, jobs = green_runs()
+    runs["test.yml"][0].update({"conclusion": "failure"})
+    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, event=event)
+    assert run.dispatches == []
+
+
+def test_the_suites_start_without_an_open_release_pull_request(tmp_path: Path) -> None:
+    runs, _jobs = green_runs()
+    for workflow in HEAVY:
+        runs[workflow] = []
+    run = run_release_gate(tmp_path, pulls=[], runs=runs, event="workflow_run")
+    assert run.dispatches == list(HEAVY)
+    assert run.statuses == []
+
+
+def test_a_started_suite_that_does_not_show_fails_closed(tmp_path: Path) -> None:
+    runs, jobs = green_runs()
+    runs["test.yml"] = []
+    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, dispatch_appears=False, expect="red")
+    assert run.dispatches == ["test.yml"]
+    assert run.final() == "pending"
+    assert run.description() == "could not judge this head; it is judged again on the next event"
+
+
+@pytest.mark.parametrize("workflow", sorted(HEAVY))
+def test_a_suite_that_is_not_started_is_pending_never_failure(tmp_path: Path, workflow: str) -> None:
+    """The release head is not the staging head (staging moved on): the suite is started on the newer head and stays
+    not started on the release head."""
+    runs, jobs = green_runs()
+    runs[workflow] = []
+    run = run_release_gate(tmp_path, runs=runs, jobs=jobs, staging=OTHER)
     context = SUITE_CONTEXTS[workflow]
     assert run.final(context) == "pending"
-    assert run.description(context) == f"not started - start by hand: gh workflow run {workflow} --ref staging"
+    assert run.description(context) == "not started - the release gate starts it on the next event"
     assert run.link(context) == f"https://github.com/DFXswiss/agent/actions/workflows/{workflow}"
     assert run.final() == "pending"
     assert run.description() == f"waiting for: {HEAVY[workflow]}"
@@ -801,10 +1041,9 @@ def test_a_read_error_sets_the_overall_status_pending_and_ends_red(tmp_path: Pat
 
 def test_a_read_error_of_the_lookup_or_the_required_run_posts_nothing(tmp_path: Path) -> None:
     assert run_release_gate(tmp_path, fail=["pulls?state=open"], expect="red").statuses == []
-    assert (
-        run_release_gate(tmp_path / "pr", fail=["/issues/7/comments"], event="pull_request", expect="red").statuses
-        == []
-    )
+    run = run_release_gate(tmp_path / "pr", fail=["/issues/7/comments"], event="pull_request", expect="red")
+    assert run.final() == "pending"
+    assert run.description() == "could not judge this head; it is judged again on the next event"
 
 
 # --- the records ----------------------------------------------------------------------------------------------------
@@ -1065,15 +1304,15 @@ def test_the_gate_covers_every_light_workflow() -> None:
     assert set(script_constant("LIGHT")) == light
 
 
-def test_the_gate_starts_no_suite_and_checks_out_nothing() -> None:
+def test_the_gate_starts_only_the_heavy_suites_on_staging_and_checks_out_nothing() -> None:
     data = workflows()["platform-release-gate.yml"]
     [job] = data["jobs"].values()
     assert [set(step) for step in job["steps"]] == [{"name", "shell", "env", "run"}]
     assert "uses" not in job
     script = committed_script()
-    for forbidden in ("workflow run", "/dispatches", "rerun", "checkout", "${{"):
+    for forbidden in ("workflow run", "rerun", "checkout", "${{", "/cancel"):
         assert forbidden not in script, forbidden
-    # the only Actions write is the cancel of its own run (`actions: write` exists for it)
+    # the only Actions write is the dispatch of a heavy suite on staging (`actions: write` exists for it)
     assert data["permissions"] == {
         "actions": "write",
         "contents": "read",
@@ -1081,9 +1320,12 @@ def test_the_gate_starts_no_suite_and_checks_out_nothing() -> None:
         "pull-requests": "read",
         "statuses": "write",
     }
-    assert script.count('/cancel")') == 1
+    assert script.count("/dispatches") == 1
+    assert 'f"repos/{repo}/actions/workflows/{workflow}/dispatches", "-f", f"ref={BRANCH}"' in script
+    assert script_constant("BRANCH") == "staging"
     assert step_env()["RUN_ID"] == "${{ github.run_id }}"
-    assert step_env()["START_HINT"] == "gh workflow run {file} --ref staging"
+    assert "START_HINT" not in step_env()
+    assert "EVENT_PR" not in step_env()
 
 
 def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
@@ -1139,20 +1381,12 @@ def test_the_gate_runs_on_every_event_that_can_change_an_item() -> None:
     names = [workflows()[name]["name"] for name in (*LIGHT, *HEAVY)]
     assert on["workflow_run"] == {"workflows": names, "types": ["requested", "in_progress", "completed"]}
     assert on["workflow_dispatch"] is None
+    # Review 1 finding 3: GitHub promises no `workflow_run` for a run the workflow token dispatched, so the schedule
+    # normally judges a started suite within about 15 minutes; off the full hour, when GitHub delays schedules most
+    assert on["schedule"] == [{"cron": "7,22,37,52 * * * *"}]
     condition = normal(data["jobs"]["gate"]["if"])
+    assert condition.startswith("github.event_name == 'schedule' || ")
     assert "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')" in condition
-
-
-def test_the_required_run_has_its_own_group_and_the_others_share_one() -> None:
-    data = workflows()["platform-release-gate.yml"]
-    group = normal(data["concurrency"]["group"])
-    condition = normal(data["jobs"]["gate"]["if"])
-    want = (
-        "${{ github.workflow }}-${{ (" + condition + ") && (github.event_name == 'pull_request' && "
-        "format('pr-{0}', github.event.pull_request.number) || 'release') || format('none-{0}', github.run_id) }}"
-    )
-    assert group == want
-    assert data["concurrency"]["cancel-in-progress"] is True
 
 
 def test_the_release_source_check_blocks_what_the_gate_skips() -> None:
@@ -1173,7 +1407,7 @@ MUTATIONS = (
     ("drop-e2e", '    "platform-web-e2e.yml": "platform-web-e2e",\n', ""),
     ("drop-light", '"platform-pr-check.yml": "platform-pr-check"}', "}"),
     ("drop-cloudflare", ', "cloudflare-security-review": "Cloudflare security review"}', "}"),
-    ("not-started-fails", '"pending", f"not started', '"failure", f"not started'),
+    ("not-started-fails", '"pending", NOT_STARTED', '"failure", NOT_STARTED'),
     ("running-fails", '"pending", f"running (attempt', '"failure", f"running (attempt'),
     ("running-passes", '"pending", f"running (attempt', '"success", f"running (attempt'),
     (
@@ -1184,24 +1418,41 @@ MUTATIONS = (
     ("missing-record-fails", '"pending", "not recorded yet"', '"failure", "not recorded yet"'),
     ("overall-ignores-failure", "if failed:", "if False:"),
     ("overall-success-early", "if waiting:", "if False:"),
-    ("required-pending-green", 'if verdict["state"] != "success":', "if False:"),
     (
-        "required-pending-red",
-        'if verdict["state"] != "success":\n            cancel_own_run(repo)',
-        'if verdict["state"] != "success":\n            stop("pending")',
+        "no-superseded-check-at-start",
+        "        check_superseded(repo)\n        wait_for_older(repo)",
+        "        wait_for_older(repo)",
     ),
-    ("required-failure-not-red", 'if verdict["state"] == "failure":', "if False:"),
+    ("no-superseded-check-before-post", "if ordered:\n        check_superseded(repo)", "if False:\n        pass"),
     (
-        "required-run-posts",
-        "_items, verdict = judge(repo, pull, recorders())",
-        "publish(repo, pull, recorders())\n        _items, verdict = judge(repo, pull, recorders())",
+        "no-order-wait",
+        "    wait_for_older(repo)\n        pulls = release_pulls(repo)",
+        "    pulls = release_pulls(repo)",
     ),
-    ("cancel-not-requested", 'gh("api", "-X", "POST", f"repos/{repo}/actions/runs/{run_id}/cancel")', "pass"),
+    (
+        "broken-run-no-pending",
+        "for pull in pulls:\n            wanted = item(",
+        "for pull in []:\n            wanted = item(",
+    ),
+    (
+        "passed-over-runs-read",
+        'and run.get("conclusion") not in PASSED_OVER',
+        "",
+    ),
+    (
+        "skipped-newer-supersedes",
+        'if job.get("status") != "completed" or job.get("conclusion") in ("success", "failure"):',
+        "if True:",
+    ),
+    ("superseded-red", 'print(f"release gate: superseded; run {newer.args[0]} judges")\n        return', "raise"),
+    ("no-start", "    start_suites(repo)\n    except Superseded:", "    pass\n    except Superseded:"),
+    ("start-twice", "if counted_runs(repo, workflow, head):\n            continue", "if False:\n            continue"),
+    ("no-appear-wait", "while not counted_runs(repo, workflow, head):", "while False:"),
     ("post-always", "if have is not None and", "if False and"),
     ("link-not-compared", '(own or have[2] == wanted["url"])', "True"),
     ("own-run-link-compared", '(own or have[2] == wanted["url"])', '(have[2] == wanted["url"])'),
     ("no-truncation", '"description": description[:LIMIT]', '"description": description'),
-    ("error-no-pending", "post(repo, head, wanted, {})", "pass"),
+    ("error-no-pending", "post(repo, head, wanted, {}, ordered=False)", "pass"),
     ("oldest-run", 'run = max(runs, key=lambda entry: entry["id"])', 'run = min(runs, key=lambda entry: entry["id"])'),
     ("no-head-filter", 'run.get("head_sha") == head and ', ""),
     ("any-event", 'and run.get("event") in EVENTS', ""),
@@ -1264,8 +1515,6 @@ MUTATIONS = (
     ("any-head", "if found is None or found[1] != head:", "if found is None:"),
     ("loose-keys", 'set(data) != {"kind", "head", "result"}', 'not {"kind", "head", "result"} <= set(data)'),
     ("dispatch-any-ref", 'if event == "workflow_dispatch" and', "if False and"),
-    ("event-pr-ignored", 'if event == "pull_request":', "if False:"),
-    ("no-moved-head-check", 'if pull["head"]["sha"] != event_head:', "if False:"),
     ("any-base", 'and (pull.get("base") or {}).get("ref") == "main"', ""),
     ("any-head-branch", 'if pull["head"].get("ref") != "staging" or', "if False and"),
 )
@@ -1318,7 +1567,7 @@ def cloudflare_missing(tmp_path: Path, script: str) -> bool:
 def not_started_is_pending(tmp_path: Path, script: str) -> bool:
     runs, jobs = green_runs()
     runs["test.yml"] = []
-    run = _gate(tmp_path, script, runs=runs, jobs=jobs)
+    run = _gate(tmp_path, script, runs=runs, jobs=jobs, staging=OTHER)
     return run.final(SUITE_CONTEXTS["test.yml"]) == "pending" and run.final() == "pending"
 
 
@@ -1351,23 +1600,73 @@ def failure_beats_pending(tmp_path: Path, script: str) -> bool:
 
 
 @scenario
-def required_pending_cancels(tmp_path: Path, script: str) -> bool:
+def superseded_at_start_judges_nothing(tmp_path: Path, script: str) -> bool:
+    run = _gate(tmp_path, script, gate_runs=[gate_run(5000)], jobs=_with_gate_jobs(gate_jobs(5000, "in_progress")))
+    return run.statuses == [] and not [call for call in run.calls if any("pulls?state=open" in arg for arg in call)]
+
+
+@scenario
+def superseded_before_post(tmp_path: Path, script: str) -> bool:
+    jobs = _with_gate_jobs(gate_jobs(5000, "in_progress"))
+    return _gate(tmp_path, script, gate_runs=[gate_run(5000, after=3)], jobs=jobs).statuses == []
+
+
+@scenario
+def superseded_ends_green(tmp_path: Path, script: str) -> bool:
+    jobs = _with_gate_jobs(gate_jobs(5000, "in_progress"))
+    run = _gate(tmp_path, script, event="pull_request", gate_runs=[gate_run(5000)], jobs=jobs)
+    return "superseded; run 5000 judges" in run.output
+
+
+@scenario
+def skipped_newer_supersedes_nothing(tmp_path: Path, script: str) -> bool:
+    jobs = _with_gate_jobs(gate_jobs(5000, "completed", "skipped"))
+    return _gate(tmp_path, script, gate_runs=[gate_run(5000)], jobs=jobs).final() == "success"
+
+
+@scenario
+def older_judging_run_is_waited_for(tmp_path: Path, script: str) -> bool:
+    jobs = _with_gate_jobs(gate_jobs(4000, "in_progress"))
+    return "still judge" in _gate(tmp_path, script, gate_runs=[gate_run(4000)], jobs=jobs, expect="red").output
+
+
+@scenario
+def broken_order_wait_sets_pending(tmp_path: Path, script: str) -> bool:
+    jobs = _with_gate_jobs(gate_jobs(4000, "in_progress"))
+    return _gate(tmp_path, script, gate_runs=[gate_run(4000)], jobs=jobs, expect="red").final() == "pending"
+
+
+@scenario
+def passed_over_runs_are_not_read(tmp_path: Path, script: str) -> bool:
+    run = _gate(tmp_path, script, gate_runs=[gate_run(5000, status="completed", conclusion="skipped")])
+    return not [call for call in run.calls if any("/actions/runs/5000" in arg for arg in call)]
+
+
+@scenario
+def missing_suite_is_started(tmp_path: Path, script: str) -> bool:
     runs, jobs = green_runs()
     runs["test.yml"] = []
-    run = _gate(tmp_path, script, runs=runs, jobs=jobs, event="pull_request", expect="cancelled")
-    return run.cancels == ["repos/DFXswiss/agent/actions/runs/4242/cancel"]
+    return _gate(tmp_path, script, runs=runs, jobs=jobs).dispatches == ["test.yml"]
 
 
 @scenario
-def required_failure_is_red(tmp_path: Path, script: str) -> bool:
+def counted_suite_is_not_started(tmp_path: Path, script: str) -> bool:
+    return _gate(tmp_path, script).dispatches == []
+
+
+@scenario
+def started_suite_must_show(tmp_path: Path, script: str) -> bool:
     runs, jobs = green_runs()
-    runs["test.yml"][0]["conclusion"] = "failure"
-    return _gate(tmp_path, script, runs=runs, jobs=jobs, event="pull_request", expect="red").cancels == []
+    runs["test.yml"] = []
+    return _gate(tmp_path, script, runs=runs, jobs=jobs, dispatch_appears=False, expect="red").final() == "pending"
 
 
 @scenario
-def required_run_posts_nothing(tmp_path: Path, script: str) -> bool:
-    return _gate(tmp_path, script, event="pull_request", expect="green").statuses == []
+def required_pending_is_green_without_cancel(tmp_path: Path, script: str) -> bool:
+    runs, jobs = green_runs()
+    runs["test.yml"][0].update({"status": "in_progress", "conclusion": None})
+    run = _gate(tmp_path, script, runs=runs, jobs=jobs, event="pull_request")
+    return run.cancels == [] and run.final() == "pending"
 
 
 @scenario
@@ -1568,17 +1867,6 @@ def dispatch_from_a_feature_branch(tmp_path: Path, script: str) -> bool:
 
 
 @scenario
-def only_the_event_pull_request(tmp_path: Path, script: str) -> bool:
-    run = _gate(tmp_path, script, event="pull_request", event_pr="8", event_head=OTHER, **_two_release_pulls())
-    return run.statuses == [] and f"release gate: {HEAD} overall" not in run.output
-
-
-@scenario
-def moved_head(tmp_path: Path, script: str) -> bool:
-    return _gate(tmp_path, script, event="pull_request", event_head=OLDER, expect="red").statuses == []
-
-
-@scenario
 def base_develop_unfiltered(tmp_path: Path, script: str) -> bool:
     pulls = [release_pull(base={"ref": "develop"})]
     return _gate(tmp_path, script, pulls=pulls, unfiltered_pulls=True).statuses == []
@@ -1601,11 +1889,16 @@ MUTATION_SCENARIO = {
     "missing-record-fails": "missing_record_is_pending",
     "overall-ignores-failure": "failure_beats_pending",
     "overall-success-early": "not_started_is_pending",
-    "required-pending-green": "required_pending_cancels",
-    "required-pending-red": "required_pending_cancels",
-    "required-failure-not-red": "required_failure_is_red",
-    "required-run-posts": "required_run_posts_nothing",
-    "cancel-not-requested": "required_pending_cancels",
+    "no-superseded-check-at-start": "superseded_at_start_judges_nothing",
+    "no-superseded-check-before-post": "superseded_before_post",
+    "no-order-wait": "older_judging_run_is_waited_for",
+    "broken-run-no-pending": "broken_order_wait_sets_pending",
+    "passed-over-runs-read": "passed_over_runs_are_not_read",
+    "skipped-newer-supersedes": "skipped_newer_supersedes_nothing",
+    "superseded-red": "superseded_ends_green",
+    "no-start": "missing_suite_is_started",
+    "start-twice": "counted_suite_is_not_started",
+    "no-appear-wait": "started_suite_must_show",
     "post-always": "unchanged_is_not_posted",
     "link-not-compared": "running_link_follows_the_newer_run",
     "own-run-link-compared": "another_evaluation_posts_nothing_unchanged",
@@ -1637,8 +1930,6 @@ MUTATION_SCENARIO = {
     "any-head": "record_of_older_head",
     "loose-keys": "extra_key_record",
     "dispatch-any-ref": "dispatch_from_a_feature_branch",
-    "event-pr-ignored": "only_the_event_pull_request",
-    "no-moved-head-check": "moved_head",
     "any-base": "base_develop_unfiltered",
     "any-head-branch": "head_from_fork",
 }

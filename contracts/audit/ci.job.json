@@ -33,6 +33,7 @@
       ]
     },
     "reason": {
+      "description": "the reason of the row; a central image build (event central_build, ADR-538 section 4c point 3) ends with exit, timeout, oversized or error as its report names them, or withdrawn when the hub no longer ordered it on the device and the device cancelled it (agent_runner.ci.central_build)",
       "anyOf": [
         {
           "type": "string",
@@ -105,8 +106,13 @@
       ]
     },
     "cpus": {
-      "description": "the VM packages of the check (1 core and 2 GiB each, 13-work-vm.md section 2), a size of the table of the class of the device that ran it (ADR-1085 D10, D15), sent by every runner of the packages, which leaves size out (or sends it null); absent from older runners, whose size names the old size (history, optional since the VM packages)",
+      "description": "the VM packages of the check (1 core and 2 GiB each, 13-work-vm.md section 2), a size of the table of the class of the device that ran it (ADR-1085 D10, D15), sent by every runner of the packages, which leaves size out (or sends it null); absent from older runners, whose size names the old size (history, optional since the VM packages), and absent from a row without a VM (accepted, refused)",
       "$ref": "../common.json#/$defs/vm_cpus"
+    },
+    "check_id": {
+      "description": "the log reference of the row (stage ended): the check whose ci.check event of the task holds its state, exit code and, for a red check, the masked failure tail (ADR-080 clarification of 2026-12-16; agent-platform task ci --job, get_task with ci); absent from controllers before it and from a check that never started",
+      "type": "string",
+      "pattern": "^ck-[0-9a-f]{12}$"
     }
   },
   "required": [

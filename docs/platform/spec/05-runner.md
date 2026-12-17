@@ -307,6 +307,9 @@ CPU and disk.
 - Name: `RELAY_URL` / `RELAY_LISTEN`
   - Default: empty / empty
   - Notes: ADR-538 §3a, a central executor only (refused on org devices; both or neither): the base URL at which the guests reach its central model relay (`https://…/relay/v1`, named in every grant it issues) and the `host:port` the relay listens on behind the host's TLS front (§10.2a)
+- Name: `ARCHIVE_URL`
+  - Default: empty
+  - Notes: ADR-538 §4b point 3, a central executor only (refused on org devices): the `https` URL of its archive channel (printable ASCII, at most 2048 characters, also in test mode), which it reports to the hub in the outbox item `central_channel` (§10.6b); the channel itself is a later step
 - Name: `MAC_MDM_COMMAND` / `MAC_OPERATORS`
   - Default: empty / empty
   - Notes: ADR-325 §6a/§6b: the operator's MDM connector (absolute path of a file; verbs and answers in 17-dedicated-mac.md §6), without one every MDM erase fails and a box cabled for DFU is restored instead; the user IDs (comma-separated UUIDs) that may ask this device for a DFU restore (`mac.restore`)
@@ -629,6 +632,10 @@ Steps (each idempotent):
   always returned.
   A newly assigned device therefore starts at the events of its own epochs, and its cursor moves past
   the older ones with the first page.
+  A workgroup scope the device gets for the first time (no cursor) begins at its present position (ADR-538 §6a): the device loads the state kinds (`settings.workgroup`, `task.meta`, `task.agent_name`, the whiteboard kinds) up to the position the hub names with them (`heads=true`), sets its cursor there and keeps it in `inbox_start`; it loads no history.
+  What lies below the position is fetched only as something names it (`Inbox.fetch`, the same checks and consumers): a routed prompt by its `scope_seq`, a child's `operation.params` and an operation's `operation.result` by `ref`, a task's chat by `task` (`queries.refetch`).
+  A fetch that fails never stands for "nothing there".
+  The org scope holds only state and is pulled from its start; a scope with a cursor is never begun again.
   One kind comes of every epoch: `settings.skills` of the org scope (ADR-433
   §1), which the consumer `skills.settings` keeps also unopened (`Consumer.unopened`), so a skill source this device
   cannot read fails the organization's starts loudly instead of being missing.
@@ -1257,8 +1264,8 @@ The measurement starts no thread and no process and waits for nothing, so it run
 heartbeat.
 The runner only measures and reports (E-62): it computes no score and compares the figures with nothing.
 **What the hub places by** (`03-api.md` §4.6.2): the hub computes the device's load score, the larger of the two
-figures, stores every measurement and places a new session on the eligible device with the lowest stored score, the
-smallest device ID among equal scores.
+figures, stores every measurement and places a new session on the eligible device with the smallest occupancy once it
+takes the work, then the lowest stored score, then in turn (ADR-1452); the runner reports and decides none of it.
 A device whose heartbeat carries no measurement keeps its older score, which
 stops being fresh after 30 seconds; such a device takes no new session until it measures again.
 
@@ -1512,6 +1519,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   and is kept instead of the volume's; 13 §6.1); a
   call whose stopped VM still waits when the queue time ends answers `unavailable` ("The stopped work VM could not
   start yet: …") and the VM stays stopped.
+  A stopped VM whose slot another VM holds is deleted without the mark `deleting`, which holds the slot (`runner.workvm deleted ... slot_held=true`); when Lima fails it stays stopped, and its release answers `upstream_error`.
   A stopped VM is deleted after `WORKVM_KEEP_STOPPED_SECONDS` (`idle`), with
   its session or task (above), when the disk quota needs its space for a waiting request (the oldest first, `idle`),
   and at a restart.
@@ -3451,7 +3459,8 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
   Each direct request holds one of the VM's model-request slots of the first program's gateway until its answer
   ended (`529 overloaded` when none is free), a request that can make the agent act is forwarded only in a confirmed
   turn (`403 turn_unconfirmed`, journaled), and the provisioning's budget applies (`429 budget_exceeded`).
-  The relay form keeps its checks at the relay (§10.2a), and a start in it on an access of the second program's family
+  The relay form of the second program passes the same checks in the gateway: the slot, the turn gate and the budget (`relay_gateway._gated`), as the first program's gateway keeps every check in both of its forms (ADR-538 §3a step 5).
+  The relay checks the grant and the order on top (§10.2a), and a start in the relay form on an access of the second program's family
   makes the check of production logs as on the direct path (`model.ordered._relay`).
 - **Usage.**
   As the first program's gateway journals one `usage` record per forwarded request (§10.4,
@@ -3463,7 +3472,10 @@ relay form (§10.2a) nothing changes; otherwise the runner provisions the direct
   (`relay_gateway._own_refusal`), as the first program's gateway marks every answer it gives itself
   (`gateway.Gateway._refuse`): the runner sends no `access_observation` for it and starts no quota read
   (`model.orders.observation`, `model.usage.handle`).
-  The relay form journals none: the relay reports.
+  The relay form of the second program journals the same `usage` record per request, its own answers with `gateway_refusal` (ADR-538 §3a step 7: the usage of a request for billing stays the guest's usage record).
+  The relay reports only what the provider answered about the access (`access_observation`, `quota`) and never tokens, and the runner sends no `access_observation` of a relayed session (`model.usage.handle`, `model.relay.relayed`), so nothing counts twice.
+  Known gap, issue #1398: the relay form of the relay-only program journals no usage, and the relay reports none either, so its requests are not counted; it also skips the slot, the turn gate and the budget.
+  This breaks ADR-538 §3a steps 5 and 7 and is no rule: the fix needs a usage meter for that wire in the guest, then the same `relay_gateway._gated` path.
 - **Renewal and withdrawal.**
   As for the first program (§2.6): a new record version is provisioned, a deleted record is
   withdrawn (the withdrawn body names the family's wire).
@@ -3587,6 +3599,13 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   the exchange (HOT-26, ADR-092 §5): right after the row is stored and before the write, the new token becomes the
   pool's entry `sub-<id>` (identity of the coming version) and the sessions of this device bound to it are provisioned
   at once (`model.gateways.hand_over`; a failure only logs `runner.renewal hand_over_failed`).
+- The second program's subscription login (`openai_subscription`, owner decision of 2026-12-14; `quota/program_quota.py`): the same polling device reads the quota of the owner's login like the first program's subscription, after the login's renewal in the same tick, only towards a hub with `subscriptions.api >= 8`.
+  It reads `GET config.PROGRAM_USAGE_URL` (`https://chatgpt.com/backend-api/wham/usage`, fixed in the code), the request the pinned program reads its windows with (tag `rust-v0.166.0`, `codex-rs/backend-client/src/client/rate_limit_resets.rs` lines 69-80 and 124-129).
+  It sends the header set of that client (`client.rs` lines 257 and 294-313): its `User-Agent` for the pinned version `config.PROGRAM_VERSION` (`program_quota.user_agent`), `Authorization: Bearer <access token>` and `ChatGPT-Account-Id: <account>`, and no `Accept` of its own.
+  The system part of that `User-Agent` is the host's as the client's `os_info` names it (`program_quota.os_part`): on Linux the distribution by `ID` and `VERSION_ID` of `/etc/os-release` (`Ubuntu 24.4.0`, `Debian 12.0.0`), `Linux Unknown` for another distribution or without the file (the fallback of `os_info` 3.14.0, the version the client pins), on macOS `Mac OS <version>`.
+  The windows come from `rate_limit.primary_window` and `.secondary_window`, named by their length (5 hours `five_hour`, a week `seven_day`, `parsers.program_windows`); the rules of the schedule are the first program's (900 s, `429`, 24 h after a refusal of the login unless a new login).
+  A refusal is a `401` or a `403` whose body is the endpoint's JSON error; a `403` with any other body (a challenge page of an edge in front of the endpoint) is a failed read, read again after 900 s and never reported `unavailable`.
+  The items are `quota {owner_id, family: "openai", windows | unavailable, fetched_at}` without `subscription_id`, `account_ref`, `limited` and `need`; the hub keeps them with the record and decides from them under the family's own key `own:openai:<owner>` (03-api.md §6.1); while its feature `multi_agent` is off it drops them like an item it ignores.
 - Platform key: `GET <openrouter>/api/v1/key` every 900 s → `spend_snapshot` → device metrics
   (`agent_runner_device_model_spend_*`), operators only.
 - Tokens are never logged, never written to disk outside the encrypted credential record (and its sealed pending
@@ -3595,7 +3614,7 @@ platform budget counts the pending cost (§10.2), every pending item besides the
 
 ### 10.6b The central executor (ADR-538 §1, §2 and §6, step P2)
 
-A central executor is this program on a host of its own (`agent_runner.central`) while a valid central certificate
+A central executor is this program on the hub host, never on a runner device (D-538-2 as changed on 2026-12-16; `agent_runner.central`), while a valid central certificate
 names it (`central.role.acting`: the certificate of the desired state verifies under the root key, and the verified
 platform log certifies this device with its own keys at or before the certificate's `seq`); it is then no runner
 device.
@@ -3669,6 +3688,10 @@ While a read failed or a listed record is missing, outdated or does not open, th
 A disconnect of the owner then revokes the token there exactly as `github.revoke` does on the minting device.
 An entry that does not open, names another hash or fields it cannot bind is confirmed `refused`; the platform log decides a wait (`sender_unknown`, `log_behind`) as for a renewal.
 Log: `runner.central minted_taken`, `minted_confirmed`, `minted_take_refused`, `minted_take_waiting`, `minted_confirm_failed`.
+
+**A central executor reports its archive channel** (step P4, ADR-538 §4b point 3, `central.channel.report`, reconcile step `central_channel`, order 73): with the setting `ARCHIVE_URL`, while a valid certificate names the installation and the hub's `central.api` is 3 or more, it writes the outbox item `central_channel {url, at}` once per URL and daemon start (03-api.md §6.1).
+The hub names the address as routing metadata in the route of a pre-check and in `central.transfers`; the channel itself is a later step.
+Log: `runner.central channel_reported`.
 
 Not moved by step P2: the quotas of the operator's token files (§10.8), the platform key's spend and the DFX key
 issuer (§10.9) stay on the devices that hold those files until step P3; devices of an organization hand nothing over
@@ -4228,6 +4251,7 @@ Hermetic tests only (login-CLI double
 > Built with step P2 (§10.6b): the hub
 > prefers a central executor for the logins and their screen (`subscription_screen`, 03-api.md §4.1), and its
 > installation keeps the login VMs.
+> On the hub host each login runs in a container of its own (a target of ADR-538 P4, not built yet, proposed by pull request #1448 and open for the owner's confirmation, ADR-538 §2), never in a nested VM.
 > `session` and `mac` stay on the runner device.
 > Target of ADR-538 §4a (last steps of P7): the tunnel key of kind
 > `session` is sealed to the browser VM guest's boot key and the runner splices ciphertext; kind `mac` stays readable
@@ -5564,6 +5588,9 @@ The device decides nothing (rule E-76); the hub decides every use.
 The runner's part of the operation protocol of ADR-538 §4b; the formats are 04-crypto.md §4.15f and §4.15g, the endpoints 03-api.md §4.16a and §8.3.
 It applies to a platform device only (devices of an organization: ADR-538 §6, D-538-1).
 It is a target of step P4 and not built yet; until it is, §12 and §12.1 hold for every session.
+The central executor's side is built in `agent_runner.central.operations` (part 3 of P4) and not wired yet, since no reconcile step calls it: it answers the pre-checks of `central.checks`, delivers a result and its git metadata answer sealed and signed with its own copies, posts a result whose post failed again from its copy, and serves `central.redeliveries` from them.
+Until the execution of a handed-over operation follows, it answers every pre-check without a central pre-check of its type `rejected` with `upstream_error` and refuses what needs the archive channel; the execution part adds its reconcile step.
+It keeps its copies and the items of its pre-checks sealed in its store (`runner.central_kept_copy`, `runner.central_kept_params`, 02-data-model.md §4), so a restart loses none of them; a copy goes 30 minutes after the hub no longer lists its operation, the items 30 minutes after they came.
 
 - **Which session.**
   The runner hands a session's credential operations over only while its guest reported a boot key (`runner.session.boot_key`) and runs the guest change `ADR-538-P4-transfer`, and only towards a hub with `limits.api` 6, which it then announces `central.handover` to.
@@ -5605,6 +5632,11 @@ It is a target of step P4 and not built yet; until it is, §12 and §12.1 hold f
 - **Outcome reads and the branch keeper.**
   They are coordination and run on the hub by rule E-88 ([ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) P8 and P9; ADR-538 §4b points 6 and 7); this section gives the runner no part in them.
   Until those packages are built, the runner reports outcomes and runs the keeper of §12.1 as today; who writes the keeper's merge commit is ADR-1316 D-4, and only if it is the central executor does the runner carry the keeper's sealed export and import over the archive channel.
+
+The session device's side of the points above is built in `agent_runner.central.session` (part 4 of P4) and not wired yet, since nothing calls it.
+It covers the route with the device's own check of the named executor at its `seq`, the hand-over of its key, the guest's `params` item with the runner's `gitstate` item and the pre-check answer.
+It also gives the fields of a registration with `handover`, and delivers the git metadata answer and the result through the guest, with `redeliver` and `gone` as above.
+Until the wiring follows (the registration at the hub, `central.transfers`, the guest's export with the checks of step 3 on its metadata, the writing of the held git metadata into the store), §12 holds for every session; a value in the chunked form waits for the archive channel.
 
 ## 13. Subagents (ADR-088, ADR-038)
 

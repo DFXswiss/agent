@@ -499,6 +499,7 @@ channel (`device.features`).
 > orders the devices.
 > What stays of this section is the yes-or-no side, the eligibility: the candidates, the
 > room of a VM, the pending sessions and the booking of a round.
+> **Amended by [ADR-1452](1452-all-work-symmetric-across-eligible-runners.md) (2026-12-16, rule E-71 as changed):** the order of ADR-819 named above is now the smallest occupancy once the device takes the work, then the lowest stored load score, then the devices in turn - never the smallest device ID.
 > The level only gives the countdown estimate.
 > Candidates are the active devices assigned to the workgroup (directly or through the organization, §5) that are
 > active members of the org (amended by [ADR-538](538-a-runner-is-only-hardware.md) §1, step P1: never a device a
