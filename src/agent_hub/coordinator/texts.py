@@ -37,6 +37,27 @@ REVIEW_PROMPT = (
 )
 """The fixed prompt of a review run: Review 1 runs until it finds no defect and only then posts its comment, as today
 (images/harness/RULES.md before ADR-1417); the same holds for Review 2."""
+SCOPE_LINE = "Scope: interdiff {reviewed}..{head}, {files} touched files of the pull request (ADR-1476)"
+"""The line a scoped Review 1 writes into the record of its A38 comment, after the `Runs` line (docs/a38.md, "Scoped
+Review 1 of a later round"); a reader of the pull request and the measurement count scoped Review 1 comments by it."""
+SCOPE_PROMPT = (
+    "Scope of this Review 1, a later round, given by the hub (ADR-1476): the last reviewed head is {reviewed} (its"
+    " Review 1 comment {comment}). Review the interdiff {reviewed}...{head} in the touched files of the pull request"
+    " listed below, together with the context they need (their callers, their tests and the rules the changed lines"
+    " touch), and the pull request text as always; the parts of the diff outside the interdiff were reviewed at"
+    " {reviewed}, and Review 2 reviews the whole diff."
+)
+"""The scope paragraph of the fixed prompt of a scoped Review 1 (`review_prompt`); it keeps the sentences every pass
+lane's prompt carries (`REMINDER`, `QUALITY`)."""
+BASE_MOVED = (
+    " The merge base moved from {base_from} to {base_to}: what came in with the base branch is no change of this pull"
+    " request; review only how the merge touched the files of the pull request."
+)
+FINDINGS = " Check that the findings of the earlier review comments {comments} are fixed."
+SCOPE_RECORD = (
+    " Your A38 comment names the full head {head} and counts as Review 1 of this head, as always; its record carries"
+    " the line `{line}` right after the `Runs` line."
+)
 REASON_TEXT = {
     machine.ROUNDS_REASON: f"it took {machine.ROUNDS} rounds of fixes (review findings, red checks, conflicts)"
     " without finishing",
@@ -109,11 +130,35 @@ def _steps(order: Order, repo: str, number: int) -> list[str]:
     return _ask(order, repo, number)
 
 
-def _review(order: Order, repo: str, number: int) -> list[str]:
+def review_prompt(order: Order, repo: str, number: int) -> str:
+    """The fixed prompt of the review run of `order`; for a scoped Review 1 the fixed prompt with the hub's scope
+    (`SCOPE_PROMPT`, the moved merge base, the earlier findings, the record line and the touched files, one a line)."""
     run = cast(int, order.run)
     prompt = REVIEW_PROMPT.format(title=RUN_TITLE[run], run=run, repo=repo, number=number, head=order.head)
+    scope = order.scope
+    if scope is None:
+        return prompt
+    text = SCOPE_PROMPT.format(reviewed=scope.reviewed, comment=scope.comment_id, head=order.head)
+    if scope.base_from is not None and scope.base_to is not None and scope.base_from != scope.base_to:
+        text += BASE_MOVED.format(base_from=scope.base_from, base_to=scope.base_to)
+    if scope.findings:
+        text += FINDINGS.format(comments=", ".join(str(comment) for comment in scope.findings))
+    line = SCOPE_LINE.format(reviewed=_short(scope.reviewed), head=_short(order.head), files=len(scope.files))
+    text += SCOPE_RECORD.format(head=order.head, line=line)
+    touched = [f"- {path}" for path in scope.files] or ["- (none: no file of the pull request changed since then)"]
+    return "\n".join((prompt, text, "Touched files:", *touched))
+
+
+def _review(order: Order, repo: str, number: int) -> list[str]:
+    run = cast(int, order.run)
+    prompt = review_prompt(order, repo, number)
     steps = []
-    if run == 1:
+    if run == 1 and order.scope is not None:
+        steps.append(
+            f"0. A later round: the hub scoped this Review 1 to the interdiff since head {_short(order.scope.reviewed)}"
+            " (ADR-1476); give the subagent the prompt below and run no agent a38 review-scope."
+        )
+    elif run == 1:
         steps.append(
             "0. If the pull request has a Review 2 without defects of an earlier head, first run agent a38"
             " review-scope as your rules say; for the class merge or markdown give the subagent the reduced review"

@@ -310,6 +310,89 @@ def test_the_judgements_survive_the_json_and_an_older_state_reads() -> None:
     assert machine.EVIDENCE == ("tree", "patch_id")
 
 
+def scoped(**values: object) -> machine.Scope:
+    """The hub's scope of Review 1 of the head: the interdiff since `OTHER`, whose Review 1 is comment 401."""
+    found = {"files": ("src/a.py", "src/b.py"), "interdiff_lines": 12, "own_lines": 300, **values}
+    return machine.Scope(machine.SCOPED, OTHER, 401, NOW, **found)  # type: ignore[arg-type]
+
+
+def test_a_later_review_1_waits_for_its_scope_and_names_it() -> None:
+    """ADR-1476: a later head waits for the hub's scope as for a carry-over judgement; the job `review_1` carries a
+    `scoped` scope while the switch is on, none for a `full` scope or with the switch off; Review 2's job never."""
+    found = facts(scopable=True, scope_on=True)
+    start = observed()
+    assert step(found, start, machine.CARRY_WAIT) == start
+    late = step(found, start, machine.CARRY_WAIT + timedelta(seconds=1))
+    assert late.order is not None
+    assert (late.order.kind, late.order.scope) == ("review_1", None)  # the scope did not come: the whole diff
+    ordered = step(found, replace(start, scope=scoped()))
+    assert ordered.order is not None
+    assert (ordered.order.kind, ordered.order.scope) == ("review_1", scoped())
+    full = machine.Scope(machine.FULL, OTHER, 401, NOW, reason="wide")
+    unscoped = step(found, replace(start, scope=full))
+    assert unscoped.order is not None
+    assert unscoped.order.scope is None
+    off = step(facts(scopable=False, scope_on=False), replace(start, scope=scoped()))
+    assert off.order is not None
+    assert off.order.scope is None  # the switch off: no scope goes into the job
+    second = step(replace(found, review1=clean(1)), replace(start, scope=scoped()))
+    assert second.order is not None
+    assert (second.order.kind, second.order.scope) == ("review_2", None)  # Review 2 stays a full review
+
+
+def test_a_carried_head_that_needs_its_own_review_1_gets_the_scope() -> None:
+    """A carried Review 1 whose light checks did not start falls back to the head's own Review 1 (ADR-1468): that job
+    names the hub's scope (ADR-1476); while the carried Review 1 counts, the scope is not used."""
+    both = replace(observed(judged(1), judged(2)), scope=scoped())
+    found = facts(carriable=frozenset({1, 2}), scopable=True, scope_on=True, ci="pending")
+    waiting = step(found, both)
+    assert (waiting.step, waiting.order) == ("checks", None)  # the carried reviews count: no review job
+    own = step(found, waiting, machine.LIGHT_WAIT + timedelta(seconds=1))
+    assert own.order is not None
+    assert (own.own_review1, own.order.kind, own.order.scope) == (True, "review_1", scoped())
+
+
+def test_a_scope_survives_the_json_and_an_older_state_reads() -> None:
+    state = replace(observed(), scope=scoped(base_from="1" * 40, base_to="2" * 40, findings=(52, 41)))
+    assert State.of(state.json(NOW)) == state
+    older = state.json(NOW)
+    del older["scope"]
+    assert State.of(older).scope is None
+    ordered = step(facts(scopable=True, scope_on=True), state)
+    stored = ordered.json(NOW)
+    assert State.of(stored) == ordered
+    del stored["order"]["scope"]
+    assert State.of(stored).order.scope is None  # type: ignore[union-attr]
+    assert machine.SCOPES == ("scoped", "full")
+
+
+def test_the_job_of_a_scoped_review_1_names_its_scope() -> None:
+    """The fixed prompt keeps every sentence of a pass lane's prompt and adds the scope: the interdiff range, the
+    touched files, a moved merge base, the earlier findings and the record line of the A38 comment."""
+    scope = scoped(base_from="1" * 40, base_to="2" * 40, findings=(52, 41))
+    order = _order("review_1", run=1, scope=scope)
+    text = texts.text(order, REPO, 7)
+    prompt = texts.review_prompt(order, REPO, 7)
+    assert prompt in text
+    assert texts.REMINDER in prompt
+    assert texts.QUALITY in prompt
+    assert f"Review the interdiff {OTHER}...{HEAD} in the touched files" in prompt
+    assert f"The merge base moved from {'1' * 40} to {'2' * 40}" in prompt
+    assert "Check that the findings of the earlier review comments 52, 41 are fixed." in prompt
+    line = texts.SCOPE_LINE.format(reviewed=OTHER[:12], head=HEAD[:12], files=2)
+    assert f"its record carries the line `{line}` right after the `Runs` line" in prompt
+    assert prompt.endswith("Touched files:\n- src/a.py\n- src/b.py")
+    assert "first run agent a38 review-scope" not in text  # the hub's scope replaces the reduced review's start text
+    assert f"0. A later round: the hub scoped this Review 1 to the interdiff since head {OTHER[:12]}" in text
+    same_base = scoped(files=(), base_from="1" * 40, base_to="1" * 40)
+    plain = texts.review_prompt(_order("review_1", run=1, scope=same_base), REPO, 7)
+    assert "merge base moved" not in plain
+    assert "earlier review comments" not in plain
+    assert plain.endswith("- (none: no file of the pull request changed since then)")
+    unscoped = texts.review_prompt(_order("review_1", run=1), REPO, 7)
+    assert unscoped == texts.REVIEW_PROMPT.format(title="Review 1", run=1, repo=REPO, number=7, head=HEAD)
+
+
 def _order(kind: str, **params: object) -> Order:
     return Order(id=UUID(int=1), kind=kind, head=HEAD, at=NOW, **params)  # type: ignore[arg-type]
 

@@ -238,6 +238,10 @@
         "coordinator_review_carry": {
           "type": "boolean",
           "description": "ADR-1468: in the working mode coordinator the hub carries Review 1 and Review 2 over a new head whose own diff it proved unchanged; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "coordinator_review1_scope": {
+          "type": "boolean",
+          "description": "ADR-1476: in the working mode coordinator Review 1 of a later round reviews the interdiff since the last reviewed head that the hub names; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

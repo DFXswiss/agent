@@ -41,7 +41,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any, cast
 from urllib.parse import quote
@@ -72,22 +72,29 @@ TRANSIENT = frozenset({"unavailable", "timeout", "unreachable"})
 SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
 _CANDIDATES = (
-    "SELECT DISTINCT ON (run) run, comment_id, head_sha, result FROM hub.core_review WHERE repo_id = %s"
+    "SELECT DISTINCT ON (run) run, comment_id, head_sha, result, at FROM hub.core_review WHERE repo_id = %s"
     " AND number = %s AND author = %s AND head_sha IS NOT NULL AND head_sha <> %s"
     " ORDER BY run, at DESC, comment_id DESC"
 )
-_OWN = "SELECT DISTINCT run FROM hub.core_review WHERE repo_id = %s AND number = %s AND head_sha = %s"
-_DUE = (
+OWN = "SELECT DISTINCT run FROM hub.core_review WHERE repo_id = %s AND number = %s AND head_sha = %s"
+"""The review runs that have a comment of the head itself."""
+TASK_PULL = (
     "SELECT tm.task_id, tm.driver_state, x.full_name, x.repo_id, x.number, x.head_sha, x.base, x.author"
     " FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id JOIN LATERAL (SELECT r.full_name, p.repo_id,"
     " p.number, p.head_sha, p.base, p.author, p.state, coalesce(r.private, true) AS private FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE ct.task_id = tm.task_id AND (ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL"
     " AND r.unlisted_at IS NULL ORDER BY p.number DESC, p.read_at DESC LIMIT 1) x ON true"
-    " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND x.state = 'open' AND NOT x.private"
-    " AND tm.driver_state->>'head' = x.head_sha AND tm.driver_state->>'step' NOT IN ('done', 'closed')"
+    " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND x.state = 'open'"
+    " AND tm.driver_state->>'head' = x.head_sha AND tm.task_id > %s"
+)
+"""The tasks with the mode on whose driver state is at the open pull request's current head (the pull request of
+`store.facts`), after the task `%s`; the caller adds its own conditions and the order by the task's ID
+(`agent_hub.coordinator.scope` too)."""
+_DUE = (
+    TASK_PULL + " AND NOT x.private AND tm.driver_state->>'step' NOT IN ('done', 'closed')"
     " AND jsonb_array_length(coalesce(tm.driver_state->'carry', '[]'::jsonb)) < 2"
-    " AND tm.task_id > %s ORDER BY tm.task_id LIMIT %s"
+    " ORDER BY tm.task_id LIMIT %s"
 )
 """The tasks of `due` (the pull request of `store.facts`), in turn by their IDs after the last one looked at."""
 _CARRIED = (
@@ -105,13 +112,17 @@ class Candidate:
     run: int
     comment_id: int
     head: str
+    at: datetime | None = field(default=None, compare=False)
+    """When the comment was posted (the scope of a later Review 1 names the findings after it, ADR-1476)."""
 
 
 def candidates(connection: Connection, repo_id: UUID, number: int, head: str, author: str) -> dict[int, Candidate]:
     """The runs whose newest review comment of the pull request's author on another head reports no defect, with it."""
     rows = connection.execute(_CANDIDATES, (repo_id, number, author, head)).fetchall()
     return {
-        int(row[0]): Candidate(int(row[0]), int(row[1]), str(row[2])) for row in rows if row[3] == machine.NO_DEFECT
+        int(row[0]): Candidate(int(row[0]), int(row[1]), str(row[2]), row[4])
+        for row in rows
+        if row[3] == machine.NO_DEFECT
     }
 
 
@@ -160,7 +171,7 @@ def due(connection: Connection, limit: int = PER_PASS, after: UUID = store.FIRST
     for row in rows:
         task_id, state, repo, repo_id, number, head, base, author = row
         judged = State.of(state)
-        own = {int(run[0]) for run in connection.execute(_OWN, (repo_id, number, head)).fetchall()}
+        own = {int(run[0]) for run in connection.execute(OWN, (repo_id, number, head)).fetchall()}
         runs = tuple(
             candidate
             for run, candidate in sorted(candidates(connection, repo_id, number, head, author).items())
