@@ -7,14 +7,12 @@ import '../../../core/i18n/lazy/vm-memory';
 import type { MetricSample } from '../../../core/monitoring/overview';
 import { formatPsi, type MemoryState, vmMemory } from '../../../core/monitoring/memory';
 import { useI18n } from '../../i18n';
+import { type RingKind, RingMark } from '../../work/StatusRing';
 import { Metric, orNone } from './parts';
 import { useUnits } from './units';
 
-const BADGE: Readonly<Record<MemoryState, string>> = {
-  ok: 'bg-green-100 text-green-900',
-  tight: 'bg-amber-100 text-amber-900',
-  full: 'bg-red-100 text-red-900',
-};
+/** The ring of a light (the design's ring and word: enough reserve passed, tight waiting, at the limit failed). */
+const RINGS: Readonly<Record<MemoryState, RingKind>> = { ok: 'ok', tight: 'wait', full: 'bad' };
 
 /** The light of a VM's memory with its reasons (nothing while the memory inside the VM was not measured). */
 export function MemoryBadge(props: { readonly sample: MetricSample | null; readonly prefix: string }) {
@@ -24,14 +22,17 @@ export function MemoryBadge(props: { readonly sample: MetricSample | null; reado
   const reasons = memory.alarms.map((alarm) => t(`vm-memory.alarm.${alarm}`)).join(', ');
   return (
     <span
-      className={`rounded px-2 text-sm ${BADGE[memory.state]}`}
+      className="inline-flex items-center gap-2 text-sm font-medium text-gray-900"
       data-testid={`${props.prefix}.memory-state`}
       data-state={memory.state}
       data-alarms={memory.alarms.join(',')}
       role={memory.alarms.length > 0 ? 'status' : undefined}
     >
-      {t(`vm-memory.state.${memory.state}`)}
-      {reasons !== '' && `: ${reasons}`}
+      <RingMark kind={RINGS[memory.state]} />
+      <span>
+        {t(`vm-memory.state.${memory.state}`)}
+        {reasons !== '' && `: ${reasons}`}
+      </span>
     </span>
   );
 }

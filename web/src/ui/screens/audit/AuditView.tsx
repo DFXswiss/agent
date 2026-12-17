@@ -50,6 +50,7 @@ import { useI18n } from '../../i18n';
 import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { useWorkTasksOf } from '../../work/hooks';
+import { WordRing } from '../../work/StatusRing';
 import { BUTTON, PRIMARY } from '../members/ActionDialog';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { knownPersonName, NoName, personName } from '../../names/names';
@@ -449,20 +450,20 @@ function Row({ item }: RowProps<AuditItem>) {
           {actor}
         </span>
         {agent !== undefined && (
-          <span className="rounded bg-amber-100 px-2 text-sm text-amber-900" data-testid="audit.row.agent">
+          <span className="text-sm text-gray-700" data-testid="audit.row.agent">
             {agent === null ? t('audit.row.by-unknown-agent') : t('audit.row.by-agent', { name: agent })}
           </span>
         )}
-        <code className="rounded bg-gray-100 px-1 text-sm" data-testid="audit.row.action">
+        <code className="font-mono text-xs text-gray-600" data-testid="audit.row.action">
           {row.action}
         </code>
-        <span
-          className={`rounded px-2 text-sm ${row.result === 'ok' ? 'bg-green-100 text-green-900' : 'bg-red-100 text-red-900'}`}
-          data-testid="audit.row.result"
-          data-result={row.result}
+        <WordRing
+          kind={row.result === 'ok' ? 'ok' : 'bad'}
+          testId="audit.row.result"
+          data={{ 'data-result': row.result }}
         >
           {t(`audit.result.${row.result}`)}
-        </span>
+        </WordRing>
       </div>
       <div className="flex flex-wrap gap-3 text-sm text-gray-700">
         {target !== null && <span data-testid="audit.row.target">{t('audit.row.target', { name: target })}</span>}

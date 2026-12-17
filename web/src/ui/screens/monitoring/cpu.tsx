@@ -6,16 +6,14 @@
 // that failed reads "not measured", the word the memory inside the VM uses on the same row (`vm-memory.pressure.none`).
 import { cpuHealth, type CpuState, type Sampled } from '../../../core/monitoring/overview';
 import { useI18n } from '../../i18n';
+import { type RingKind, WordRing } from '../../work/StatusRing';
 import { Metric, orNone } from './parts';
 import { useUnits } from './units';
 import '../../../core/i18n/lazy/cpu-health';
 import '../../../core/i18n/lazy/vm-memory';
 
-const COLORS: Readonly<Record<CpuState, string>> = {
-  ok: 'bg-green-100 text-green-900',
-  tight: 'bg-amber-100 text-amber-900',
-  full: 'bg-red-100 text-red-900',
-};
+/** The ring of a level (the design's ring and word: ok passed, tight waiting, full failed). */
+const RINGS: Readonly<Record<CpuState, RingKind>> = { ok: 'ok', tight: 'wait', full: 'bad' };
 
 /** The level's words: `ok` in #385's words of its light, `tight` and `full` in the CPU's own (#385's say "Memory"). */
 const LEVEL: Readonly<Record<CpuState, string>> = {
@@ -29,13 +27,13 @@ export function CpuStateBadge(props: { readonly state: CpuState | null; readonly
   const { t } = useI18n();
   if (props.state === null) return null;
   return (
-    <span
-      className={`rounded px-2 text-sm ${COLORS[props.state]}`}
-      data-testid={`${props.prefix}.cpu-state`}
-      data-level={props.state}
+    <WordRing
+      kind={RINGS[props.state]}
+      testId={`${props.prefix}.cpu-state`}
+      data={{ 'data-level': props.state }}
     >
       {t('cpu-health.state', { level: t(LEVEL[props.state]) })}
-    </span>
+    </WordRing>
   );
 }
 
