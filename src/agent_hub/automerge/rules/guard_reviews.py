@@ -9,6 +9,9 @@ selection (`guard_copy`), kept by `tests/platform/hub/automerge/rules/test_guard
   guard's functions of the same name with its `api.request("GET", ...)` replaced by the hub's `get` (`Get`). A review
   of an older head is kept over commits that only change Markdown (CONTRIBUTING.md "Ready for review" point 2), never
   over another change (`stale`), and a head whose history does not read fails closed (`review ancestry unavailable`).
+  The one other carry is the visual baseline carry of ADR-1525 (`visual_copy.cover`, run by `drive`): only approved
+  screenshot baseline PNGs changed and a visual review of exactly the head approved each; its heads count for both
+  runs of the merge (`judged`, `review2_of` with `carried`), a Markdown carry still for neither.
 - **Markdown only** (`markdown_only`): `readme_only.pull_markdown_and_guard_docs`'s first answer on the pull request's
   file list; an `n_a` second run of a Markdown-only change counts only then.
 - **The facts** (`guard_reviews`): `guard_sync`'s part after the pull request was read, with the guard's selection
@@ -21,11 +24,12 @@ selection (`guard_copy`), kept by `tests/platform/hub/automerge/rules/test_guard
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Generator, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
 from agent_hub.automerge.rules import review as merge_review
+from agent_hub.automerge.rules import visual_copy
 from agent_hub.automerge.rules.guard_copy import (
     _SHA,
     MAX_FILES,
@@ -143,6 +147,23 @@ async def history_relation(get: Get, repo: str, earlier: str, later: str) -> tup
     return "unavailable", None
 
 
+async def drive(get: Get, steps: Generator[str, tuple[int, Any], str]) -> str:
+    """Run a read plan of `visual_copy` with `get` (`a38_review.drive_sync`): a read that raises answers `(0, None)`,
+    `RateLimited` is passed on."""
+    try:
+        path = next(steps)
+        while True:
+            try:
+                answer: tuple[int, Any] = await get(path)
+            except RateLimited:
+                raise
+            except Exception:
+                answer = (0, None)
+            path = steps.send(answer)
+    except StopIteration as done:
+        return str(done.value)
+
+
 async def covering_review_heads(  # noqa: PLR0912 - the guard's code
     get: Get,
     repo: str,
@@ -152,9 +173,11 @@ async def covering_review_heads(  # noqa: PLR0912 - the guard's code
     base_sha: str,
     author_id: int,
     guard_user_id: int,
+    visual: set[str] | None = None,
 ) -> tuple[dict[str, str], frozenset[str], frozenset[str]]:
     """Commit times of declared heads that still cover this pull request (`a38_review._covering_review_heads`):
-    `(covered, unavailable, stale)`, `head` itself not included."""
+    `(covered, unavailable, stale)`, `head` itself not included; a head the visual baseline carry keeps (ADR-1525) is
+    also added to `visual` when given."""
     declared_shas: list[str] = []
     for comment in comments:
         user = comment.get("user") if isinstance(comment, Mapping) else None
@@ -196,8 +219,20 @@ async def covering_review_heads(  # noqa: PLR0912 - the guard's code
                 unavailable.add(declared)
                 continue
             if not markdown_after:
-                stale.add(declared)
-                continue
+                carried = await drive(
+                    get,
+                    visual_copy.cover(
+                        repo, declared, head, files, comments, author_id=author_id, guard_user_id=guard_user_id
+                    ),
+                )
+                if carried == visual_copy.UNAVAILABLE:
+                    unavailable.add(declared)
+                    continue
+                if carried != visual_copy.COVERED:
+                    stale.add(declared)
+                    continue
+                if visual is not None:
+                    visual.add(declared)
         covered[declared] = named_at
     return covered, frozenset(unavailable), frozenset(stale)
 
@@ -230,9 +265,10 @@ class GuardReviews:
     bodies: tuple[str | None, str | None] = (None, None)
 
 
-def judged(comment: Mapping[str, Any] | None, head: str) -> str:
+def judged(comment: Mapping[str, Any] | None, head: str, carried: frozenset[str] = frozenset()) -> str:
     """A counted review comment judged for an automatic merge of `head` (`automerge.judged`): `clean`, `defects` or
-    `missing`."""
+    `missing`; it names `head` itself or a head of `carried`, whose reviews the visual baseline carry keeps
+    (ADR-1525)."""
     if comment is None:
         return "missing"
     try:
@@ -240,15 +276,23 @@ def judged(comment: Mapping[str, Any] | None, head: str) -> str:
     except ReviewError:
         return "missing"
     named, defects = payload.get("head"), payload.get("defects")
-    if not isinstance(named, str) or named.lower() != head.lower() or type(defects) is not int:
+    if not isinstance(named, str) or type(defects) is not int:
+        return "missing"
+    if named.lower() != head.lower() and named.lower() not in carried:
         return "missing"
     return "clean" if defects == 0 else "defects"
 
 
-def review2_of(status: str, comment: Mapping[str, Any] | None, head: str, model: str | None = None) -> str:
+def review2_of(
+    status: str,
+    comment: Mapping[str, Any] | None,
+    head: str,
+    model: str | None = None,
+    carried: frozenset[str] = frozenset(),
+) -> str:
     """`review2` of the guard's choice of the newest second run (`automerge.review2_of`): the review rule of every
     merge, in the words of the facts - every word but `clean` and `defects` is `missing`."""
-    found = merge_review.review2_of(status, comment, model, head=head)
+    found = merge_review.review2_of(status, comment, model, head=head, carried=carried)
     return found if found in ("clean", "defects") else "missing"
 
 
@@ -300,9 +344,18 @@ async def guard_reviews(
         committed_at = await head_committed_at(get, repo, head)
         if rules_bound is None or committed_at is None or snap.head_sha != head:
             return GuardReviews()
+        visual: set[str] = set()
         covered, unread, stale = await covering_review_heads(
-            get, repo, head, comments, base_sha=snap.base_sha, author_id=snap.author_id, guard_user_id=guard_user_id
+            get,
+            repo,
+            head,
+            comments,
+            base_sha=snap.base_sha,
+            author_id=snap.author_id,
+            guard_user_id=guard_user_id,
+            visual=visual,
         )
+        carried = frozenset(found.lower() for found in visual)
         covered[head] = committed_at
         args: dict[str, Any] = {
             "author_id": snap.author_id,
@@ -321,8 +374,8 @@ async def guard_reviews(
         if first is not None:
             _record_review_comment(record, "first", first)
         return GuardReviews(
-            judged(first, head),
-            review2_of(status, second, head, model),
+            judged(first, head, carried),
+            review2_of(status, second, head, model, carried),
             people_of(snap.author_id, (first, second)),
             record.get("first_head", ""),
             record.get("first_created_at", ""),
