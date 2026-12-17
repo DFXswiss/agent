@@ -24,12 +24,12 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 ## Coverage
 
-- Routes: 524 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 39 rows - 14 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 25 held (section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 holds, its figures of a wrong scene set aside).
+- Routes: 527 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
+- Measured per request: 42 rows - 14 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 28 held (section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 holds, its figures of a wrong scene set aside).
 - Partly measured: 6 rows.
 - Not measured: 358 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
-- The newest entries: #1417 and #1419 [M10](#m10) to [M12](#m12), #1415 the violation [V15](#v15) and [M16](#m16) to [M21](#m21), #1397 [M22](#m22) to [M24](#m24), #1384 [M30](#m30) and [M31](#m31).
+- The newest entries: #1417 and #1419 [M10](#m10) to [M12](#m12), #1415 the violation [V15](#v15) and [M16](#m16) to [M21](#m21), #1397 [M22](#m22) to [M24](#m24), #1384 [M30](#m30) and [M31](#m31), #1433 [M32](#m32) to [M34](#m34).
 
 ## Violations
 
