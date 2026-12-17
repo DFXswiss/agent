@@ -42,7 +42,7 @@ from agent_hub.features import WORK_MANAGEMENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.sessions.effects import Effects
-from agent_hub.tasks import days
+from agent_hub.tasks import days, reader
 from agent_hub.workgroups.routes import path_id
 from agent_hub.workitems.store import concurrent
 from agent_hub.workplan import store, view
@@ -103,6 +103,15 @@ def _archived(text: str | None) -> bool:
     return text is not None
 
 
+def _count(text: str | None, default: int, minimum: int, maximum: int) -> int:
+    """A count of a query (`agent_hub.events.routes.parse_count`), with its length bounded first: a text longer than the
+    largest number it may name is `400 request_invalid` like any other number out of bounds, before the conversion,
+    which does not convert a text of thousands of digits."""
+    if text is not None and len(text) > len(str(maximum)):
+        raise HubError("request_invalid")
+    return parse_count(text, default, minimum, maximum)
+
+
 @router.get(
     "/v1/orgs/{org}/boards/{board}/sprints",
     auth="browser",
@@ -121,8 +130,8 @@ async def list_sprints(
     before: str | None = None,
     limit: str | None = None,
 ) -> dict[str, Any]:
-    count = parse_count(limit, store.LIST_DEFAULT, 1, store.LIST_MAX)
-    number = None if before is None else parse_count(before, 1, 1, NUMBER_MAX)
+    count = _count(limit, store.LIST_DEFAULT, 1, store.LIST_MAX)
+    number = None if before is None else _count(before, 1, 1, NUMBER_MAX)
     return await asyncio.to_thread(
         _read,
         context,
@@ -258,9 +267,17 @@ async def backlog(
     tz: str | None = None,
 ) -> dict[str, Any]:
     user = _user(principal)
-    where = board_routes._filter(query, tz, user, context.clock())
+    now = context.clock()
+    where = board_routes._filter(query, tz, user, now)
     return await asyncio.to_thread(
-        _read, context, view.backlog, user, path_id(org), boards.parse_board(board), where=where
+        _read,
+        context,
+        view.backlog,
+        user,
+        path_id(org),
+        boards.parse_board(board),
+        where=where,
+        options=reader.reading(tz, now),
     )
 
 
@@ -284,8 +301,9 @@ async def backlog_tasks(
     limit: str | None = None,
 ) -> dict[str, Any]:
     user = _user(principal)
-    where = board_routes._filter(query, tz, user, context.clock())
-    count = parse_count(limit, view.PAGE_DEFAULT, 1, view.PAGE_MAX)
+    now = context.clock()
+    where = board_routes._filter(query, tz, user, now)
+    count = _count(limit, view.PAGE_DEFAULT, 1, view.PAGE_MAX)
     return await asyncio.to_thread(
         _read,
         context,
@@ -297,4 +315,5 @@ async def backlog_tasks(
         where=where,
         cursor=cursor,
         limit=count,
+        options=reader.reading(tz, now),
     )

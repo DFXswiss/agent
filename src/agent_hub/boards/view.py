@@ -356,8 +356,8 @@ def _rows(
 ) -> tuple[list[dict[str, Any]], list[Any]]:
     """The task rows of `ids` in that order, with their attention, and the per-reader parts beside them for the
     reader's options of the request (`agent_hub.tasks.reader.Reading`). Without options the reader's day is the UTC day
-    of the system clock, as for a request that names no `tz`; the board's routes always pass the request's options,
-    other readers of a page of cards (the sprint views of WM-07) keep their call of three arguments."""
+    of the system clock, as for a request that names no `tz`; the board's routes and the backlog's
+    (`agent_hub.workplan.view`) always pass the request's options."""
     if options is None:
         options = reader.reading(None, system_clock())
     if not ids:

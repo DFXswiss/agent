@@ -237,6 +237,25 @@ def test_the_sprints_of_a_board_are_listed_page_by_page(desk: Desk) -> None:
     assert get(desk, f"/boards/{new_id()}/sprints").status_code == 404
 
 
+def test_a_count_of_thousands_of_digits_is_a_request_invalid(desk: Desk) -> None:
+    """Every count of the sprints' routes answers its normal `400 request_invalid` for a number of 5000 digits, which
+    the conversion to a number does not take (it raised and answered `503` through the shared helper before)."""
+    board, _topic = scrum(desk)
+    nines = "9" * 5000
+    paths = (
+        (f"/v1/orgs/{desk.org}/boards/{board}/sprints", "limit"),
+        (f"/v1/orgs/{desk.org}/boards/{board}/sprints", "before"),
+        (f"/v1/orgs/{desk.org}/boards/{board}/backlog/tasks", "limit"),
+    )
+    for path, name in paths:
+        for text in (nines, "1" + "0" * 4299, "0" * 4400):
+            response = desk.scene.reader.browser.get(path, params={name: text}, extensions={"contract": False})
+            assert (response.status_code, response.json()["error"]) == (400, "request_invalid"), (path, name)
+    # the largest numbers the routes take still pass the guard
+    assert ok(get(desk, f"/boards/{board}/sprints", limit="200", before="2000"))["sprints"] == []
+    assert ok(get(desk, f"/boards/{board}/backlog/tasks", limit="200"))["tasks"] == []
+
+
 def test_the_bounds_of_a_board_s_sprints(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     board, _topic = scrum(desk)
     monkeypatch.setattr(store, "LIVE_SPRINTS", 2)

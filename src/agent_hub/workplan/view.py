@@ -37,6 +37,7 @@ from agent_hub.boards import store as boards
 from agent_hub.boards import view as boards_view
 from agent_hub.orgs import rights
 from agent_hub.tasks import query as task_query
+from agent_hub.tasks import reader
 from agent_hub.workplan import store
 from agent_hub.workplan.health import health_of
 
@@ -126,9 +127,11 @@ def _board(connection: Connection, user: UUID, org: UUID, ref: boards.BoardRef) 
     return boards.resolve(connection, org, ref), readable_workgroups(connection, org, user)
 
 
-def backlog(connection: Connection, user: UUID, org: UUID, ref: boards.BoardRef, *, where: Any) -> dict[str, Any]:
+def backlog(
+    connection: Connection, user: UUID, org: UUID, ref: boards.BoardRef, *, where: Any, options: reader.Reading
+) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/boards/{board}/backlog` (module docstring). `where` answers the query's condition for the
-    workgroups the caller reads (called once)."""
+    workgroups the caller reads (called once); `options` are the reader's of the request (`tz`) for `readers`."""
     board, readable = _board(connection, user, org, ref)
     asked = where(readable)
     unit = board["estimate_unit"]
@@ -152,7 +155,7 @@ def backlog(connection: Connection, user: UUID, org: UUID, ref: boards.BoardRef,
         count, estimate = _figures(connection, unit, part)
         first = _first(connection, part, BACKLOG_ROWS)
         shown += first
-    tasks, readers = boards_view._rows(connection, user, shown)
+    tasks, readers = boards_view._rows(connection, user, shown, options)
     by_id = {task["task_id"]: task for task in tasks}
     return {
         "board": board,
@@ -181,8 +184,10 @@ def backlog_tasks(
     where: Any,
     cursor: str | None,
     limit: int,
+    options: reader.Reading,
 ) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/boards/{board}/backlog/tasks`: one part page by page (module docstring)."""
+    """`GET /v1/orgs/{org}/boards/{board}/backlog/tasks`: one part page by page (module docstring), `readers` for the
+    reader's options of the request."""
     board, readable = _board(connection, user, org, ref)
     named = boards_view.named_sprint(connection, org, board, sprint)
     asked = where(readable)
@@ -192,7 +197,7 @@ def backlog_tasks(
         total, estimate = _figures(connection, board["estimate_unit"], part)
         found = _first(connection, part, limit + 1, after)
     shown = found[:limit]
-    tasks, readers = boards_view._rows(connection, user, shown)
+    tasks, readers = boards_view._rows(connection, user, shown, options)
     return {
         "tasks": tasks,
         "readers": readers,
