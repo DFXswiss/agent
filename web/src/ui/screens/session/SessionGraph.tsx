@@ -6,13 +6,14 @@
 // one of the task's tab "Sessions" (`core/sessions/tree.ts`); nothing is derived here.
 import { useId, useMemo, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { flatten, type SessionNode, sessionMeta, sessionTree } from '../../../core/sessions/tree';
+import { flatten, indentLevel, type SessionNode, sessionMeta, sessionTree } from '../../../core/sessions/tree';
 import type { SessionEntry } from '../../../core/store/slices/tasks';
 import { formatNumber } from '../../../core/i18n';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
-import { SessionState } from '../../task-tabs/sessions/SessionsTab';
+import { MAX_ROWS, PAGE, SessionState, WINDOW } from '../../task-tabs/sessions/SessionsTab';
 
 const ACT =
   'inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-blue-800 hover:underline md:min-h-8';
@@ -23,35 +24,43 @@ function useLabel(): (node: Pick<SessionNode, 'depth' | 'path'>) => string {
     node.depth === 0 ? t('session.graph.main') : t('task.chat.subagent', { path: node.path.join('.') });
 }
 
-function GraphItem({
-  node,
-  current,
-  href,
-}: {
+/** One session of the tree: the node, whether it is the page's session, and its address. */
+interface Item {
   readonly node: SessionNode;
-  readonly current: string;
-  readonly href: (session: string) => string;
-}) {
+  readonly current: boolean;
+  readonly href: string;
+}
+
+const itemKey = (item: Item): string => item.node.entry.row.session_id;
+const sameItem = (a: Item, b: Item): boolean => a.node === b.node && a.current === b.current && a.href === b.href;
+
+/** Indentation of a subagent by its depth (static classes, `indentLevel`: deeper rows keep the last one). */
+const INDENT: readonly string[] = [
+  '',
+  'ml-4 border-l border-gray-200 pl-2',
+  'ml-8 border-l border-gray-200 pl-2',
+  'ml-12 border-l border-gray-200 pl-2',
+  'ml-16 border-l border-gray-200 pl-2',
+];
+
+const attributes = (item: Item): RowAttributes => ({
+  className: `min-w-0 ${INDENT[indentLevel(item.node.depth)]!}`,
+  'data-testid': 'session.graph.item',
+  'data-session': itemKey(item),
+  'data-depth': item.node.depth,
+});
+
+function GraphItem({ item }: RowProps<Item>) {
   const label = useLabel();
-  const id = node.entry.row.session_id;
   return (
-    <li className="flex min-w-0 flex-col" data-testid="session.graph.item" data-session={id}>
-      <Link
-        className="flex min-h-11 min-w-0 items-center justify-between gap-4 rounded px-2 hover:bg-gray-50 aria-[current=page]:bg-blue-50 aria-[current=page]:font-semibold md:min-h-9"
-        to={href(id)}
-        aria-current={id === current ? 'page' : undefined}
-      >
-        <span className="min-w-0 truncate">{label(node)}</span>
-        <SessionState state={node.entry.row.state} />
-      </Link>
-      {node.children.length > 0 && (
-        <ul className="ml-2 flex min-w-0 flex-col border-l border-gray-200 pl-2">
-          {node.children.map((child) => (
-            <GraphItem key={child.entry.row.session_id} node={child} current={current} href={href} />
-          ))}
-        </ul>
-      )}
-    </li>
+    <Link
+      className="flex min-h-11 min-w-0 items-center justify-between gap-4 rounded px-2 hover:bg-gray-50 aria-[current=page]:bg-blue-50 aria-[current=page]:font-semibold md:min-h-9"
+      to={item.href}
+      aria-current={item.current ? 'page' : undefined}
+    >
+      <span className="min-w-0 truncate">{label(item.node)}</span>
+      <SessionState state={item.node.entry.row.state} />
+    </Link>
   );
 }
 
@@ -64,8 +73,7 @@ export function SessionGraph({ entry }: { readonly entry: SessionEntry }) {
   const graphId = useId();
   const { org_id: org, task_id: task, session_id: current } = entry.row;
   const sessions = useStore((state) => state.tasks.sessions, app.store);
-  const roots = useMemo(() => sessionTree(sessions, task), [sessions, task]);
-  const nodes = useMemo(() => flatten(roots), [roots]);
+  const nodes = useMemo(() => flatten(sessionTree(sessions, task)), [sessions, task]);
   const byId = useMemo(() => new Map(nodes.map((node) => [node.entry.row.session_id, node])), [nodes]);
   const path: SessionNode[] = [];
   for (let node = byId.get(current); node !== undefined && path.length <= nodes.length;) {
@@ -141,11 +149,27 @@ export function SessionGraph({ entry }: { readonly entry: SessionEntry }) {
         data-testid="session.graph.tree"
       >
         {open && (
-          <ul className="flex min-w-0 flex-col">
-            {roots.map((node) => (
-              <GraphItem key={node.entry.row.session_id} node={node} current={current} href={href} />
-            ))}
-          </ul>
+          // depth first, the depth indents a row; many sessions are a windowed list (ADR-086 section 1)
+          <WindowedList
+            listId="session.graph"
+            items={nodes.map((node): Item => ({
+              node,
+              current: node.entry.row.session_id === current,
+              href: href(node.entry.row.session_id),
+            }))}
+            getKey={itemKey}
+            Row={GraphItem}
+            same={sameItem}
+            newest="start"
+            size={WINDOW}
+            page={PAGE}
+            maxRows={MAX_ROWS}
+            as="ul"
+            className="flex min-w-0 flex-col"
+            rowHeight="sm"
+            rowAttributes={attributes}
+            testId="session.graph.list"
+          />
         )}
       </nav>
     </section>

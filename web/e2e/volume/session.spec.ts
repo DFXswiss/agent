@@ -4,7 +4,13 @@ import { orgPath, test } from './fixtures.ts';
 import { measureHere, openView } from './views.ts';
 import { knownGap } from './gaps.ts';
 
-export const COVERS = ['route:/o/:org/s/:session', 'session:chat', 'list:session.chat', 'session:children'];
+export const COVERS = [
+  'route:/o/:org/s/:session',
+  'session:chat',
+  'list:session.chat',
+  'session:children',
+  'list:session.graph',
+];
 
 test('route:/o/:org/s/:session', async ({ volume }, info) => {
   await openView(volume, info, {
@@ -14,6 +20,18 @@ test('route:/o/:org/s/:session', async ({ volume }, info) => {
     ready: (page) => page.getByTestId('chat.item').first(),
     primary: (page) => page.getByTestId('session.tabs.children'),
     also: ['session:chat', 'list:session.chat'],
+  });
+});
+
+// the card "Sessions" opened with "Show all": the whole tree of the volume task's sessions, windowed
+test('list:session.graph', async ({ volume }, info) => {
+  await volume.open(orgPath(volume.data, `/s/${volume.data.big_session}`));
+  const page = volume.page;
+  await page.getByTestId('session.graph.toggle').click({ timeout: 60_000 });
+  await measureHere(volume, info, Date.now(), {
+    id: 'list:session.graph',
+    ready: () => page.getByTestId('session.graph.item').first(),
+    primary: () => page.getByTestId('session.graph.item').first().getByRole('link'),
   });
 });
 

@@ -3,6 +3,8 @@
 export const LIST_IDS = [
   'task.chat',
   'session.chat',
+  // the tree of the card "Sessions" on the session page (the DFX Work design)
+  'session.graph',
   'chat.files',
   'task.operations',
   'task.sessions',

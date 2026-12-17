@@ -77,6 +77,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'attachments of one prompt (at most 10, ADR-109)',
   },
   'src/ui/screens/security/SecurityScreen.tsx': { count: 1, reason: 'static points of the security page' },
+  'src/ui/screens/session/SessionGraph.tsx': {
+    count: 1,
+    reason: 'the path from the main session to the page session (its depth: at most five steps); the tree is windowed',
+  },
   // the public landing page (06-web.md section 2.4a): fixed texts of the catalog, nothing of a user
   'src/ui/screens/landing/LandingScreen.tsx': {
     count: 5,
