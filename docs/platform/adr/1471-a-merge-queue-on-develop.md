@@ -76,7 +76,7 @@ The order:
 2. The owner creates the ruleset below (an action on GitHub that needs the owner's explicit yes).
 3. The next finished pull request goes into the queue with "Merge when ready"; its run of `check` on `gh-readonly-queue/develop/...` shows that the queue works.
 
-The owner creates the ruleset of step 2 only after the open decision D-1 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (the hub's own GitHub write credential) is decided, because while the queue is on, the pull requests the hub would merge by itself wait for a person's "Merge when ready" (section 3).
+The owner creates the ruleset of step 2 only after the open decision D-1 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (the hub's own GitHub write credential) is decided, because while the queue is on, the pull requests the hub would merge by itself wait for a person's "Merge when ready" (section 3) until P6 of ADR-1316, which needs D-1, lets the hub enqueue them.
 
 The command, with an admin's `gh` login:
 
