@@ -62,12 +62,17 @@ BOUNDED = frozenset(
         "failover.outdated.monitor_work",
         "GET /v1/me/devices",
         "POST /v1/tasks/{task}/prompts",
+        "load.candidates (_rows)",
+        "GET /v1/orgs/{org}/devices",
+        "GET /v1/platform/fleet",
     }
 )
-"""The calls held to the bound here: those the rule adds or whose figure its change decides. The scheduler's
-candidates, `GET /v1/orgs/{org}/devices`, `GET /v1/platform/fleet` and the device state are over the bound at this
-volume on a hub from before the rule as well, by the same amount (their per-device and per-session reads, not the column
-the rule adds): measured for the record, their repair is a pull request of its own (ADR-1191 section 6)."""
+"""The calls held to the bound here: those the rule adds or whose figure its change decides, and the scheduler's
+candidates, `GET /v1/orgs/{org}/devices` and `GET /v1/platform/fleet`, which the rule reads as well. The last two were
+over the bound only at the client (102 and 150 ms on a work VM with 4 cores, the harness's check included); at the hub
+they took 17 and 35 ms, the candidates 14 ms. The device state of the old device is the known violation V1 of
+`docs/platform/hub-call-inventory.md` (53 ms at the hub here): measured for the record, held to the bound by the
+repair of that entry (ADR-1191 section 6)."""
 DEVICES = 300
 TASKS = 100_000
 SESSIONS = 500_000
