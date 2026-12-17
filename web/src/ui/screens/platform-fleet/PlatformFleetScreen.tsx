@@ -3,11 +3,13 @@
 //
 // - `/platform/fleet` (`PlatformFleetScreen`), the landing page: the figures – devices, online (with the paused ones),
 //   active sessions (with the active VMs), every VM (the inventory, with reserve, stopped and set aside), devices with
-//   low capacity – and at most ten devices as one row each (name; the hardware in columns of their own – type, model,
-//   chip and variant of the hardware name, the logical CPUs, the installed RAM and the size of the VM volume,
-//   `fleet-view.ts` "the hardware of a device" –; online and paused state in words, active work, every VM with its
-//   groups in neutral words, the notice of the host, CPU and memory use of the host as bars), ordered by a click on a
-//   column; the table scrolls sideways inside its frame from `md` on;
+//   low capacity – and at most ten devices as one row each, the live values first (the short name, online and paused
+//   state in words, active work, CPU, memory and disk use of the host as bars), then every VM with its groups in
+//   neutral words and the notice of the host, then the hardware in columns of their own (type, model, chip and variant
+//   of the hardware name, the logical CPUs, the installed RAM and the size of the VM volume, `fleet-view.ts` "the
+//   hardware of a device"), ordered by a click on a column; the table scrolls sideways inside its frame from `md` on,
+//   so only the hardware lies beyond its right edge; a last row "Total" holds the hub's sums of the logical CPUs and
+//   the installed RAM of the listed devices (`hardware_total`) whatever the order;
 // - `/platform/fleet/all` (`PlatformFleetAllScreen`), every device with search, order and filters, its hardware in a
 //   line of its row;
 // - `/platform/fleet/:device` (`PlatformFleetDeviceScreen`), one device: its values (kind, state, reachability,
@@ -58,6 +60,7 @@ import {
   type FleetVm,
   GROUPS,
   groupsOf,
+  type HardwareTotal,
   type KnownNames,
   orgName,
   readFleet,
@@ -98,7 +101,7 @@ import { FilterBar, type FilterDef } from '../../calm/FilterBar';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { NameWithId } from '../../calm/NameWithId';
 import { type Figure, Overview } from '../../calm/Overview';
-import { type Column, ResponsiveTable, type TableSort } from '../../calm/ResponsiveTable';
+import { type Column, ResponsiveTable, type TableFooter, type TableSort } from '../../calm/ResponsiveTable';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
 import type { Tone } from '../../calm/tone';
@@ -489,8 +492,10 @@ function useDeviceItems(fleet: Fleet | null, names: KnownNames): readonly Device
   }, [fleet, names, t, units]);
 }
 
-/** The name of a device as the way to its page, with the copy control of its ID. */
+/** The name of a device as the way to its page, with the copy control of its ID. A label shown without the hardware it
+ *  also writes (`shortLabel`) keeps its whole text as the link's title. */
 function DeviceName({ item }: { readonly item: DeviceItem }) {
+  const { full } = item.shown;
   return (
     <NameWithId name={item.name} id={item.device.device_id} testId="platform-fleet.device.name">
       <Link
@@ -499,6 +504,7 @@ function DeviceName({ item }: { readonly item: DeviceItem }) {
         data-testid="platform-fleet.device.link"
         data-source={item.shown.source}
         {...(item.shown.number !== null && { 'data-number': item.shown.number })}
+        {...(full !== undefined && { title: full })}
       >
         {item.name}
       </Link>
@@ -634,12 +640,115 @@ function HardwareLine({ item }: { readonly item: DeviceItem }) {
   );
 }
 
+/** A live share of the device table in a cell of fixed width, so the bars of CPU, memory and disk stay side by side in
+ *  sight however wide the hardware columns after them are. */
+function LiveBar(props: {
+  readonly device: FleetDevice;
+  readonly share: number | null;
+  readonly label: string;
+  readonly testId: string;
+}) {
+  return (
+    <span className="flex w-32 min-w-0">
+      <ShareBar {...props} />
+    </span>
+  );
+}
+
+/** Installed RAM in MiB as GiB, the unit the devices are bought in ("1,376 GiB"), rounded to one decimal. */
+const gibOf = (mib: number, number: (value: number) => string): string =>
+  `${number(Math.round((mib / 1024) * 10) / 10)} GiB`;
+
+/** A sum of the hub's `hardware_total`; while not every listed device reported its figure, the hub's two counts
+ *  beside it as they came ("reported by 8 of 9 devices", rule E-58: no difference of the page's own). */
+function TotalFigure(props: {
+  readonly value: string | null;
+  readonly reported: number;
+  readonly devices: number;
+  readonly testId: string;
+}) {
+  const { t } = useI18n();
+  const units = useUnits();
+  const { value, reported, devices, testId } = props;
+  return (
+    <span className="inline-flex min-w-0 flex-col items-end" data-testid={testId} data-reported={reported}>
+      <span className="whitespace-nowrap font-semibold tabular-nums">{value ?? '–'}</span>
+      {value !== null && reported < devices && (
+        <span className="text-xs font-normal text-gray-600" data-testid={`${testId}.reported`}>
+          {t('platform-fleet.total.reported', { reported: units.number(reported), devices: units.number(devices) })}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** The last row of the device table (`ResponsiveTable` footer): the hub's sums of the logical CPUs and the installed
+ *  RAM of the listed devices (`hardware_total`, rule E-58: no sum of the page's own), never a share. It stays last
+ *  whatever the order of the rows, is read again with every refresh of the overview, and is a card of its own on a
+ *  phone. Nothing from an older hub that sends no sums. */
+function useHardwareFooter(total: HardwareTotal | null): TableFooter | undefined {
+  const { t } = useI18n();
+  const units = useUnits();
+  if (total === null) return undefined;
+  const cores = total.cpus === null ? null : units.number(total.cpus);
+  const ram = total.memory_total_mib === null ? null : gibOf(total.memory_total_mib, units.number);
+  // the sums once more beside the word "Total" from `md` on, in sight without scrolling to their columns; a phone's card
+  // has a line of each already
+  const glance = [
+    cores === null ? null : t('platform-fleet.total.cores', { count: cores }),
+    ram === null ? null : t('platform-fleet.total.ram', { value: ram }),
+  ].filter((part) => part !== null);
+  return {
+    label: t('platform-fleet.total'),
+    cells: {
+      name: (
+        <span className="flex min-w-0 flex-col" data-testid="platform-fleet.total.name">
+          <span className="font-semibold">{t('platform-fleet.total')}</span>
+          <span className="text-xs font-normal text-gray-600">
+            {total.devices === 1
+              ? t('platform-fleet.total.devices.one')
+              : t('platform-fleet.total.devices.many', { count: units.number(total.devices) })}
+          </span>
+          {glance.length > 0 && (
+            // one sum per line, so the name column keeps the width of the names
+            <span className="hidden text-sm font-medium md:flex md:flex-col" data-testid="platform-fleet.total.glance">
+              {glance.map((part) => (
+                <span key={part} className="whitespace-nowrap">
+                  {part}
+                </span>
+              ))}
+            </span>
+          )}
+        </span>
+      ),
+      cores: (
+        <TotalFigure
+          value={cores}
+          reported={total.cpus_devices}
+          devices={total.devices}
+          testId="platform-fleet.total.cores"
+        />
+      ),
+      ram: (
+        <TotalFigure
+          value={ram}
+          reported={total.memory_devices}
+          devices={total.devices}
+          testId="platform-fleet.total.ram"
+        />
+      ),
+    },
+    attributes: { 'data-testid': 'platform-fleet.total' },
+  };
+}
+
 // --- the landing page ---
 
 function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: KnownNames }) {
   const { t, locale } = useI18n();
   const units = useUnits();
   const items = useDeviceItems(fleet, names);
+  const footer = useHardwareFooter(fleet.hardware_total);
   // the hub's order until a column is chosen; a second click on the column turns it round
   const [sort, setSort] = useState<TableSort | null>(null);
   const rows = useMemo(() => {
@@ -709,12 +818,11 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
     priority: 2,
     sortable: true,
   });
+  // the live values first, so they stand in sight without scrolling at every width from `md` on (06-web.md §7.6): the
+  // short name, the state, the active work and the host's CPU, memory and disk use; then the inventory and the notice;
+  // the hardware in its own columns after them, reached by scrolling the table's frame
   const columns: Column<DeviceItem>[] = [
     { id: 'name', header: t('platform-fleet.col.device'), cell: (item) => <DeviceName item={item} />, sortable: true },
-    ...parts,
-    figuresOf('cores', (totals) => totals.cores, units.number),
-    figuresOf('ram', (totals) => totals.memoryBytes, units.bytes),
-    figuresOf('disk', (totals) => totals.diskBytes, units.bytes),
     {
       id: 'state',
       header: t('platform-fleet.col.state'),
@@ -729,18 +837,10 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       sortable: true,
     },
     {
-      id: 'vms',
-      header: t('platform-fleet.col.vms'),
-      cell: (item) => <VmTotal device={item.device} />,
-      align: 'end',
-      sortable: true,
-    },
-    { id: 'warning', header: t('platform-fleet.col.warning'), cell: (item) => <DeviceWarnings device={item.device} /> },
-    {
       id: 'cpu',
       header: t('monitoring.cpu'),
       cell: (item) => (
-        <ShareBar
+        <LiveBar
           device={item.device}
           share={item.device.cpu_share}
           label={t('platform-fleet.bar.cpu', { name: item.name })}
@@ -754,7 +854,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       id: 'memory',
       header: t('monitoring.memory'),
       cell: (item) => (
-        <ShareBar
+        <LiveBar
           device={item.device}
           share={item.device.latest?.mem_share ?? null}
           label={t('platform-fleet.bar.memory', { name: item.name })}
@@ -764,6 +864,32 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       priority: 2,
       sortable: true,
     },
+    {
+      id: 'disk_use',
+      header: t('monitoring.disk'),
+      cell: (item) => (
+        <LiveBar
+          device={item.device}
+          share={item.device.latest?.disk_share ?? null}
+          label={t('platform-fleet.bar.disk', { name: item.name })}
+          testId="platform-fleet.device.disk-use"
+        />
+      ),
+      priority: 2,
+      sortable: true,
+    },
+    {
+      id: 'vms',
+      header: t('platform-fleet.col.vms'),
+      cell: (item) => <VmTotal device={item.device} />,
+      align: 'end',
+      sortable: true,
+    },
+    { id: 'warning', header: t('platform-fleet.col.warning'), cell: (item) => <DeviceWarnings device={item.device} /> },
+    ...parts,
+    figuresOf('cores', (totals) => totals.cores, units.number),
+    figuresOf('ram', (totals) => totals.memoryBytes, units.bytes),
+    figuresOf('disk', (totals) => totals.diskBytes, units.bytes),
   ];
   return (
     <>
@@ -794,6 +920,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               getKey={deviceKey}
               rowAttributes={deviceAttributes}
               scroll
+              {...(footer !== undefined && { footer })}
               {...(sort !== null && { sort })}
               onSort={(column) => {
                 // a number is asked for with the most first, a name or a state from its start; a second click turns it
@@ -960,7 +1087,7 @@ function DeviceLine({ item }: RowProps<DeviceItem>) {
   const { t } = useI18n();
   const { device } = item;
   return (
-    <div className="grid min-w-0 grid-cols-1 items-center gap-x-4 gap-y-1 md:grid-cols-[minmax(0,4fr)_minmax(0,3fr)_minmax(0,2fr)_minmax(0,3fr)_minmax(8rem,3fr)_minmax(8rem,3fr)]">
+    <div className="grid min-w-0 grid-cols-1 items-center gap-x-4 gap-y-1 md:grid-cols-[minmax(0,4fr)_minmax(0,3fr)_minmax(0,2fr)_minmax(0,3fr)_minmax(7rem,3fr)_minmax(7rem,3fr)_minmax(7rem,3fr)]">
       <DeviceName item={item} />
       <DeviceState device={device} />
       <span className="flex min-w-0 items-start gap-1 text-sm text-gray-700">
@@ -987,19 +1114,29 @@ function DeviceLine({ item }: RowProps<DeviceItem>) {
           testId="platform-fleet.device.memory"
         />
       </span>
-      <span className="md:col-span-6">
+      <span className="flex min-w-0 items-center gap-2 text-sm text-gray-700">
+        {t('monitoring.disk')}
+        <ShareBar
+          device={device}
+          share={device.latest?.disk_share ?? null}
+          label={t('platform-fleet.bar.disk', { name: item.name })}
+          testId="platform-fleet.device.disk-use"
+        />
+      </span>
+      <span className="md:col-span-7">
         <HardwareLine item={item} />
       </span>
-      <span className="md:col-span-6">
+      <span className="md:col-span-7">
         <DeviceWarnings device={device} />
       </span>
     </div>
   );
 }
 
-/** What the search of the full list matches: the shown name, the hardware name and the whole ID of the device. */
+/** What the search of the full list matches: the shown name, the whole label, the hardware name and the whole ID of
+ *  the device. */
 const deviceText = (item: DeviceItem): string =>
-  [item.name, item.device.name_hint ?? '', item.device.device_id].join(' ');
+  [item.name, item.shown.full ?? '', item.device.name_hint ?? '', item.device.device_id].join(' ');
 const matchesDevice = (item: DeviceItem, values: Readonly<Record<string, string>>): boolean =>
   (values.online === '' ||
     (values.online === 'paused' ? item.device.pause !== null : (values.online === 'online') === item.device.online)) &&
@@ -1475,6 +1612,12 @@ function DeviceDetail({
             {shown.source === 'label' && device.name_hint !== undefined && (
               <Metric label={t('platform-fleet.hardware')} testId="platform-fleet.device.hardware">
                 {device.name_hint}
+              </Metric>
+            )}
+            {/* the whole label where the title shows it without the hardware it also writes (`shortLabel`) */}
+            {shown.full !== undefined && (
+              <Metric label={t('platform-fleet.label')} testId="platform-fleet.device.label">
+                <span className="[overflow-wrap:anywhere]">{shown.full}</span>
               </Metric>
             )}
             {device.pause !== null && (

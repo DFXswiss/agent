@@ -262,7 +262,15 @@ describe('platform overview: the landing page', () => {
         .getAllByRole('columnheader')
         .map((header) => header.textContent),
     ).toEqual([
+      // the live values first (#1529 had put the hardware before them), the hardware after them
       'Name',
+      'State',
+      'Active work',
+      'CPU',
+      'Memory',
+      'Disk',
+      'All VMs',
+      'Notice',
       'Type',
       'Model',
       'Chip',
@@ -270,12 +278,6 @@ describe('platform overview: the landing page', () => {
       'CPU cores (logical)',
       'Total memory',
       'Total disk',
-      'State',
-      'Active work',
-      'All VMs',
-      'Notice',
-      'CPU',
-      'Memory',
     ]);
     const [studio, other] = devices() as [HTMLElement, HTMLElement];
     const link = within(studio).getByTestId('platform-fleet.device.link');
@@ -1579,6 +1581,13 @@ describe('platform overview: devices of one model and their work', () => {
         .map((header) => header.textContent),
     ).toEqual([
       'Name',
+      'Zustand',
+      'Aktive Arbeit',
+      'CPU',
+      'Arbeitsspeicher',
+      'Speicherplatz',
+      'Alle VMs',
+      'Hinweis',
       'Typ',
       'Modell',
       'Chip',
@@ -1586,12 +1595,6 @@ describe('platform overview: devices of one model and their work', () => {
       'CPU-Kerne (logisch)',
       'Arbeitsspeicher gesamt',
       'Platte gesamt',
-      'Zustand',
-      'Aktive Arbeit',
-      'Alle VMs',
-      'Hinweis',
-      'CPU',
-      'Arbeitsspeicher',
     ]);
     // the parts and the figures in the German number format
     expect(within(row).getByTestId('platform-fleet.device.model')).toHaveTextContent(/^mini$/);
@@ -1833,6 +1836,267 @@ describe('platform overview: the hardware of every device', () => {
     expect(
       within(screen.getByTestId('platform-fleet.all.sort')).getByRole('option', { name: 'grösste Platte' }),
     ).toBeInTheDocument();
+  });
+});
+
+describe('platform overview: live values first, short names and the total (after #1529)', () => {
+  const BASE = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 4, vm_slots_free: 4, pool_ready: 1 };
+  const id = (index: number) => `01930014-0000-7000-8000-0000000003${String(index).padStart(2, '0')}`;
+  /** The owner's nine devices (cores / GiB as in the report): 212 logical cores and 1376 GiB together. */
+  const PAIRS = [
+    [28, 96, 'Mac Studio M3 Ultra', 'dfx02 Mac Studio M3 Ultra'],
+    [28, 96, 'Mac Studio M3 Ultra', 'dfx03 · Mac Studio M3 Ultra · 96 GB'],
+    [18, 64, 'Mac mini M4 Pro', 'Mac mini M4 Pro (dfx256)'],
+    [18, 64, 'Mac mini M4 Pro', 'dfx04 - Mac mini M4 Pro - 18 cores - 64 GB RAM'],
+    [18, 128, 'Mac Studio M4 Max', 'DFX05 | mac studio m4 max'],
+    [18, 128, 'Mac Studio M4 Max', 'dfx06'],
+    [12, 32, 'Mac mini M4', 'dfx07 Mac mini M4'],
+    // a label that is only the hardware name, and a device without a label: the hardware name with its number
+    [36, 256, 'Mac Studio M3 Ultra', 'Mac Studio M3 Ultra'],
+    [36, 512, 'Mac Studio M3 Ultra', null],
+  ] as const;
+  const TOTAL = { devices: 9, cpus: 212, cpus_devices: 9, memory_total_mib: 1376 * 1024, memory_devices: 9 };
+
+  function label(w: OrgWorld, device: string, text: string, seq: number) {
+    putEvents(w.store, w.org, [
+      {
+        org: w.org,
+        scopeId: w.org,
+        scopeSeq: seq,
+        receivedAt: null,
+        event: {},
+        status: 'verified' as const,
+        code: null,
+        header: { kind: 'device.profile', ref: device, author: w.me.id, wg: '', id: `short-label-${seq}` },
+        body: { label: text },
+      },
+    ]);
+  }
+
+  /** The overview of the nine devices with the hub's `hardware_total` (null: an older hub that sends none). */
+  function nine(w: OrgWorld, total: Record<string, unknown> | null = TOTAL) {
+    return fleetBody(w, {
+      devices: PAIRS.map(([cpus, gib, hint], index) =>
+        deviceJson({
+          device_id: id(index),
+          name_hint: hint,
+          capacity: { ...BASE, cpus, memory_total_mib: gib * 1024 },
+          cpu_share: (index + 1) / 10,
+          latest: sample(new Date().toISOString(), { mem_share: 0.5, disk_share: 0.25 }),
+        }),
+      ),
+      vms: [],
+      summary: { devices: 9, online: 9, paused: 0, vms: 0, memory_alarms: 0, active_vms: 0, active_sessions: 0 },
+      ...(total !== null && { hardware_total: total }),
+    });
+  }
+
+  async function landing(answer: (w: OrgWorld) => unknown = (w) => nine(w), locale: 'en' | 'de' = 'en') {
+    const w = await adminWorld();
+    w.client.on(GET, () => answer(w));
+    PAIRS.forEach(([, , , text], index) => {
+      if (text !== null) label(w, id(index), text, 500 + index);
+    });
+    mount(w, at, '/platform/fleet', {}, locale);
+    const toggle = await screen.findByTestId('platform-fleet.devices.section.toggle');
+    if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
+    await waitFor(() => expect(devices()).toHaveLength(9));
+    await waitFor(() => expect(link(0)).toHaveTextContent(/^dfx02$/));
+    return w;
+  }
+
+  const row = (index: number) => devices().find((item) => item.dataset.device === id(index))!;
+  const link = (index: number) => within(row(index)).getByTestId('platform-fleet.device.link');
+  const headers = () => screen.getAllByRole('columnheader').map((cell) => cell.dataset.column);
+  const total = () => screen.getByTestId('platform-fleet.total');
+  const sortBy = (column: string) =>
+    fireEvent.click(
+      screen.getAllByTestId('platform-fleet.devices.sort').find((button) => button.dataset.column === column)!,
+    );
+
+  it('names each device by its own name only, also from a label that writes the hardware too', async () => {
+    await landing();
+    expect([0, 1, 2, 3, 4, 5, 6].map((index) => link(index).textContent)).toEqual([
+      'dfx02',
+      'dfx03',
+      'dfx256',
+      'dfx04',
+      'DFX05',
+      'dfx06',
+      'dfx07',
+    ]);
+    // the whole label stays the title of the link; a label without hardware has none
+    expect(link(1)).toHaveAttribute('title', 'dfx03 · Mac Studio M3 Ultra · 96 GB');
+    expect(link(5)).not.toHaveAttribute('title');
+    // a label that is only hardware and a device without a label: the hardware name, told apart by the number
+    expect(link(7)).toHaveTextContent(/^Mac Studio M3 Ultra · no\. 2$/);
+    expect(link(8)).toHaveTextContent(/^Mac Studio M3 Ultra · no\. 1$/);
+    expect([link(7).dataset.source, link(8).dataset.source]).toEqual(['label', 'hint']);
+    // the copy control, the way to the device and the bars are named by the short name; still no ID on the page
+    expect(within(row(0)).getByRole('button', { name: 'Copy the ID of dfx02' })).toBeInTheDocument();
+    expect(link(0)).toHaveAttribute('href', `/platform/fleet/${id(0)}`);
+    expect(within(row(0)).getByRole('meter', { name: 'CPU use of dfx02' })).toHaveAttribute('aria-valuetext', '10%');
+    expect(within(row(0)).getByRole('meter', { name: 'Disk use of dfx02' })).toHaveAttribute('aria-valuetext', '25%');
+    // the hardware keeps its own columns
+    expect(row(0).querySelector('[data-column="chip"]')).toHaveTextContent(/^M3$/);
+    expect(screen.getByTestId('platform-fleet.screen').textContent).not.toMatch(UUID);
+  });
+
+  it('shows the live values first and the hardware after them', async () => {
+    await landing();
+    expect(headers()).toEqual([
+      'name',
+      'state',
+      'active',
+      'cpu',
+      'memory',
+      'disk_use',
+      'vms',
+      'warning',
+      'type',
+      'model',
+      'chip',
+      'variant',
+      'cores',
+      'ram',
+      'disk',
+    ]);
+    // the bars keep a fixed width, so the hardware after them never pushes them out of sight
+    expect(row(0).querySelector('[data-column="cpu"] > span')!.className).toContain('w-32');
+    sortBy('disk_use');
+    expect(screen.getAllByRole('columnheader').find((cell) => cell.dataset.column === 'disk_use')).toHaveAttribute(
+      'aria-sort',
+      'descending',
+    );
+  });
+
+  it("ends the table with the hub's total of the logical cores and the RAM, last in every order", async () => {
+    await landing();
+    expect(within(total()).getByTestId('platform-fleet.total.name')).toHaveTextContent(
+      /^Total9 listed devices212 logical CPU cores1,376 GiB RAM$/,
+    );
+    expect(within(total()).getByTestId('platform-fleet.total.cores')).toHaveTextContent(/^212$/);
+    expect(within(total()).getByTestId('platform-fleet.total.ram')).toHaveTextContent(/^1,376 GiB$/);
+    // the sums beside the word from md on, in sight without scrolling to their columns; a phone's card has their lines
+    expect(within(total()).getByTestId('platform-fleet.total.glance').className).toContain('hidden');
+    expect(within(total()).getByTestId('platform-fleet.total.glance').className).toContain('md:flex');
+    // sums only: no share, no bar, no percentage in the row
+    expect(within(total()).queryByRole('meter')).toBeNull();
+    expect(total().textContent).not.toMatch(/%/);
+    // the row stands after the rows, in its own row group, whatever the order
+    const last = () => {
+      const all = screen.getAllByRole('row');
+      return all[all.length - 1];
+    };
+    expect(last()).toBe(total());
+    expect(total().closest('tfoot')).not.toBeNull();
+    for (const column of ['cores', 'cores', 'name', 'name', 'ram', 'cpu']) {
+      sortBy(column);
+      expect(last()).toBe(total());
+      expect(devices()).toHaveLength(9);
+    }
+    // its cells stand in their columns from md on; on a phone its card holds the name and both sums
+    const cells = within(total()).getAllByTestId('platform-fleet.devices.footer.cell');
+    expect(cells.map((cell) => cell.dataset.column)).toEqual(headers());
+    const filled = cells.filter((cell) => !cell.classList.contains('hidden')).map((cell) => cell.dataset.column);
+    expect(filled).toEqual(['name', 'cores', 'ram']);
+    expect(cells.find((cell) => cell.dataset.column === 'cores')).toHaveAttribute('data-label', 'CPU cores (logical)');
+    expect(total()).toHaveAttribute('aria-label', 'Total');
+  });
+
+  it('names how many devices reported a figure, and shows no total from an older hub', async () => {
+    await landing((w) =>
+      nine(w, { devices: 9, cpus: 184, cpus_devices: 8, memory_total_mib: null, memory_devices: 0 }),
+    );
+    expect(within(total()).getByTestId('platform-fleet.total.cores')).toHaveTextContent(
+      /^184reported by 8 of 9 devices$/,
+    );
+    expect(within(total()).getByTestId('platform-fleet.total.ram')).toHaveTextContent(/^–$/);
+    expect(within(total()).getByTestId('platform-fleet.total.glance')).toHaveTextContent(/^184 logical CPU cores$/);
+    cleanup();
+    // neither sum known: no line of sums beside the word
+    await landing((w) =>
+      nine(w, { devices: 9, cpus: null, cpus_devices: 0, memory_total_mib: null, memory_devices: 0 }),
+    );
+    expect(within(total()).queryByTestId('platform-fleet.total.glance')).toBeNull();
+    cleanup();
+    await landing((w) => nine(w, null));
+    expect(screen.queryByTestId('platform-fleet.total')).toBeNull();
+    cleanup();
+    await landing((w) =>
+      nine(w, { devices: 9, cpus: 176, cpus_devices: 7, memory_total_mib: 1536, memory_devices: 9 }),
+    );
+    expect(within(total()).getByTestId('platform-fleet.total.cores')).toHaveTextContent(
+      /^176reported by 7 of 9 devices$/,
+    );
+    expect(within(total()).getByTestId('platform-fleet.total.cores')).toHaveAttribute('data-reported', '7');
+    expect(within(total()).getByTestId('platform-fleet.total.ram')).toHaveTextContent(/^1\.5 GiB$/);
+    cleanup();
+    // no device reported its CPUs: a dash, never a zero
+    await landing((w) =>
+      nine(w, { devices: 9, cpus: null, cpus_devices: 0, memory_total_mib: 1376 * 1024, memory_devices: 9 }),
+    );
+    expect(within(total()).getByTestId('platform-fleet.total.cores')).toHaveTextContent(/^–$/);
+    expect(within(total()).getByTestId('platform-fleet.total.ram')).toHaveTextContent(/^1,376 GiB$/);
+    expect(within(total()).getByTestId('platform-fleet.total.glance')).toHaveTextContent(/^1,376 GiB RAM$/);
+  });
+
+  it('names a single listed device in the total', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, () => ({
+      ...nine(w),
+      devices: [deviceJson({ capacity: { ...BASE, cpus: 28, memory_total_mib: 96 * 1024 } })],
+      hardware_total: { devices: 1, cpus: 28, cpus_devices: 1, memory_total_mib: 96 * 1024, memory_devices: 1 },
+    }));
+    mount(w, at, '/platform/fleet');
+    const toggle = await screen.findByTestId('platform-fleet.devices.section.toggle');
+    if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
+    await waitFor(() => expect(total()).toBeInTheDocument());
+    expect(within(total()).getByTestId('platform-fleet.total.name')).toHaveTextContent(
+      /^Total1 listed device28 logical CPU cores96 GiB RAM$/,
+    );
+    expect(within(total()).getByTestId('platform-fleet.total.ram')).toHaveTextContent(/^96 GiB$/);
+  });
+
+  it('reads the total again with every refresh of the overview', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let reads = 0;
+    await landing((w) => {
+      reads += 1;
+      return reads === 1 ? nine(w) : nine(w, { ...TOTAL, cpus: 224, memory_total_mib: 1408 * 1024 });
+    });
+    expect(within(total()).getByTestId('platform-fleet.total.cores')).toHaveTextContent(/^212$/);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    await waitFor(() => expect(within(total()).getByTestId('platform-fleet.total.cores')).toHaveTextContent(/^224$/));
+    expect(within(total()).getByTestId('platform-fleet.total.ram')).toHaveTextContent(/^1,408 GiB$/);
+  });
+
+  it('speaks German in the total and keeps the whole label on the device page and in the search', async () => {
+    await landing((w) => nine(w), 'de');
+    expect(within(total()).getByTestId('platform-fleet.total.name')).toHaveTextContent(
+      /^Total9 aufgeführte Geräte212 logische CPU-Kerne1.376 GiB RAM$/,
+    );
+    expect(within(total()).getByTestId('platform-fleet.total.cores')).toHaveTextContent(/^212$/);
+    expect(within(total()).getByTestId('platform-fleet.total.ram')).toHaveTextContent(/GiB$/);
+    cleanup();
+    const w = await adminWorld();
+    w.client.on(GET, () => nine(w));
+    label(w, id(1), 'dfx03 · Mac Studio M3 Ultra · 96 GB', 600);
+    mount(w, at, `/platform/fleet/${id(1)}`);
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^dfx03$/));
+    fireEvent.click(valuesToggle());
+    expect(screen.getByTestId('platform-fleet.device.label')).toHaveTextContent('dfx03 · Mac Studio M3 Ultra · 96 GB');
+    cleanup();
+    const all = await adminWorld();
+    all.client.on(GET, () => nine(all));
+    label(all, id(1), 'dfx03 · Mac Studio M3 Ultra · 96 GB', 600);
+    mount(all, at, '/platform/fleet/all');
+    await waitFor(() => expect(devices()).toHaveLength(9));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search devices' }), { target: { value: '96 GB' } });
+    await waitFor(() => expect(devices().map((item) => item.dataset.device)).toEqual([id(1)]));
+    expect(within(devices()[0]!).getByTestId('platform-fleet.device.link')).toHaveTextContent(/^dfx03$/);
   });
 });
 
