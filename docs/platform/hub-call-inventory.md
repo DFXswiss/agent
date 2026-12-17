@@ -24,18 +24,30 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 ## Coverage
 
+- Routes: 531 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
+- Measured per request: 65 rows - 26 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 39 held (two of them, `GET /v1/device/pull` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Routes: 528 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 62 rows - 26 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 36 held (one of them, `GET /v1/device/pull`, also an open call; section [Held](#held)).
+- Measured per request: 55 rows - 20 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 35 held (one of them also an open call; section [Held](#held)).
+- How these counts came about: since #1382 P3 became M8 and M6 became the violation V12 on run 9 of its volume test, since #1437 the violation V15 of #1415 became M32, since #1433 three merge-order routes hold, since #1447 M7 became the violation [V16](#v16), since #1499 six routes are the violation [V17](#v17).
+- Partly measured: 12 rows.
+- Not measured: 342 rows besides the 119 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Since #1395: `GET /v1/me/github-identities` holds as [M25](#m25).
+- Since #1433: the three merge-order routes `/v1/workgroups/{wg}/merge-orders` hold as [M34](#m34) to [M36](#m36).
+- Measured per request: 60 rows - 26 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 34 held (one of them, `GET /v1/device/pull`, also an open call; section [Held](#held)).
 - Partly measured: 12 rows (since #1505: the six rows of [P5](#p5)).
-- Not measured: 335 rows besides the 119 open calls without a figure here, among them the 16 pages of [C4](#c4).
-- These counts are taken from the route table (#1507 recounted them after the merge of #1508; before it this section held older sets of counts).
+- Not measured: 336 rows besides the 118 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- These counts are taken from the route table (#1507 recounted them after the merge of #1508; before it this section held older sets of counts; #1527 recounted them with its rows, and the table then held one unmeasured row more than the 337 counted before; #1496 then measured two of them).
 - How these counts came about: since #1382 P3 became M8 and M6 became the violation V12 on run 9 of its volume test, since #1437 the violation V15 of #1415 became M32, since #1433 three merge-order routes hold, since #1447 M7 became the violation [V16](#v16), since #1499 six routes are the violation [V17](#v17), since #1508 two routes hold.
 - Since #1507 six central routes are the violations V18 to V20 and one holds as M37 (details in the line of #1507 below).
+- Since #1527: the two pages of the deep link of a pull request and the catch-all `GET /{rest:path}` hold as [M40](#m40).
 - Since #1395: `GET /v1/me/github-identities` holds as [M25](#m25).
 - Since #1433: the three merge-order routes `/v1/workgroups/{wg}/merge-orders` hold as [M34](#m34) to [M36](#m36).
 - Since #1508: `GET /v1/me/devices` holds as [M38](#m38) and `GET /v1/orgs/{org}/devices` as [M39](#m39), measured at the hub by the runner version timing test.
-- Since #1496: `PUT /v1/me/credentials/{kind}` holds as [M40](#m40) and `PUT /v1/device/credentials/{owner}/{kind}` as [M41](#m41).
+- Since #1496: `PUT /v1/me/credentials/{kind}` holds as [M42](#m42) and `PUT /v1/device/credentials/{owner}/{kind}` as [M43](#m43).
 - Since #1447: `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16), until then the held entry M7, because its read of a task's children had requests over 100 ms.
+- Since #1508: `GET /v1/me/devices` holds as [M38](#m38) and `GET /v1/orgs/{org}/devices` as [M39](#m39), measured at the hub by the runner version timing test.
+- Since #1505: six routes of the approval passkeys and the passkey registration are partly measured as [P5](#p5).
+- Since #1524: the counts above are counted from the route table, and the stale copies of earlier merges are gone.
 - Since #1499: six routes of auto-fix and pr-watch are the violation [V17](#v17), measured on GitHub's runners (one of them, `POST /v1/device/pr-watch`, also an open call).
 - Since #1507: M11 became the violation [V18](#v18) and M30 the violation [V19](#v19) (requests over 100 ms on GitHub's runners), four routes of [C2](#c2) the violation [V20](#v20), and `POST /v1/device/central-transfers/take` holds as [M37](#m37).
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
@@ -708,6 +720,13 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M40
 
+- Calls: the pages of the deep link of a pull request (PR-DEEP-LINK), `GET /github/{owner}/{repo}/pull/{number}` and `GET /github/{owner}/{repo}/pull/{number}/all`, and the catch-all `GET /{rest:path}` for a spelling it answers with 200 (`/GitHub/…/PULL/1526/`, `DEEP_LINK`) and for another path below `/github/` it answers with 404.
+- 200 warm requests per path after 20 not counted, two runs: the route 1.1 and 1.0 ms slowest, the sub-page 1.3 and 1.3 ms, the catch-all's 200 0.9 and 1.0 ms, its 404 0.8 and 0.9 ms; medians 0.5 to 0.6 ms; 0 of 1,600 over 100 ms.
+- Each request reads `index.html` of the build and, on the catch-all, matches one regular expression; no statement.
+- Measured: 2026-12-17 by #1527 at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `test_the_pages_of_the_deep_link_answer_within_100_ms` of `tests/platform/hub/core/test_static_headers.py` on a work VM with 4 cores.
+
+### M42
+
 - Call: `PUT /v1/me/credentials/{kind}`: the next version of the owner's own subscription with an `account_ref`, through the hub's application from the request to the last byte, 20 calls per case, the slowest named.
 - Since #1496 the route reads whether the upload is a login of the same account and, for another account, ends the used-up marks of the own key before the write's audit rows; the decision after the commit decides again for the owner's two live sessions.
 - Volume: the sessions, decisions, limits and observations of `tests/platform/hub/models/test_program_limits_timing.py`, the requests, records and notices of `tests/platform/hub/credentials/login_timing.py` and a naming of the account of every record (`hub.subscription_account`).
@@ -717,11 +736,11 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The second program's own subscription by the owner (`openai_subscription`, a block ended, `tests/platform/hub/credentials/test_program_login_store_timing.py`): base 23.8 ms, head 25.4 ms.
 - Measured: 2026-12-17 by #1496 on a 4-core work VM with PostgreSQL 16, `tests/platform/hub/credentials/test_own_login_store_timing.py`.
 
-### M41
+### M43
 
 - Call: `PUT /v1/device/credentials/{owner}/{kind}`: the next version of the owner's second program's subscription by the device answering the owner's `program.login`, a block of the family's key ended, through the hub's application, 20 calls, the slowest named.
 - Since #1496 the route ends the used-up marks of the own key before the write's audit rows, unless the write is a renewal of the stored login.
-- Volume: as [M40](#m40) without the namings.
+- Volume: as [M42](#m42) without the namings.
 - Base 250e7d1: 17.5 ms; head of #1496: 17.0 ms.
 - Measured: 2026-12-17 by #1496 on a 4-core work VM with PostgreSQL 16, `tests/platform/hub/credentials/test_program_login_store_timing.py`.
 
@@ -874,7 +893,8 @@ A search of the routes the app is built from found no other route with a body li
 
 ### C4
 
-- Calls: the pages `index.html` of the 16 routes of `SPA_ROUTES` that entered `develop` after the snapshot fc514f6 of ADR-1191 section 6 (81 routes then, 95 now, two of the snapshot's gone).
+- Calls: the pages `index.html` of the 16 routes of `SPA_ROUTES` that entered `develop` after the snapshot fc514f6 of ADR-1191 section 6 and are not measured (81 routes then, 97 now, two of the snapshot's gone).
+- The two pages of the deep link of a pull request entered after them as well and hold as [M40](#m40).
 - Under `/o/{org}`: `GET /costs/value` with `/assumptions`, `/models`, `/people`, `/subscriptions` and `/tasks`, `GET /monitoring/runner-usage`, `GET /pulls/obligations` and `/pulls/people`, `GET /repos/{former}` and `/repos/{owner}/{name}`.
 - Also under `/o/{org}`: `GET /t/{task}/pulls`, `GET /w/{wg}/pulls/obligations` and `/w/{wg}/pulls/people`; and `GET /offers` and `GET /subscriptions/limits/{subscription}`.
 - Why: each answers the whole page file in one answer like the pages section 5 names, but section 5 names the pages of the snapshot only; by section 6 these have the full duty until the owner decides, so they are `not measured` here.
@@ -896,6 +916,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/community` | anon | plain | open, section 5 |
 | GET | `/connect` | anon | plain | open, section 5 |
 | GET | `/downloads/runner/{name}` | anon | plain | open, section 5 |
+| GET | `/github/{owner}/{repo}/pull/{number}` | anon | plain | holds [M40](#m40) |
+| GET | `/github/{owner}/{repo}/pull/{number}/all` | anon | plain | holds [M40](#m40) |
 | GET | `/icons/{name}` | anon | plain | open, section 5 |
 | GET | `/invite` | anon | plain | open, section 5 |
 | GET | `/login` | anon | plain | open, section 5 |
@@ -1035,7 +1057,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/device/contexts/{object}/commit` | device | plain | not measured |
 | GET | `/v1/device/core-repos` | device | plain | not measured |
 | GET | `/v1/device/credentials/{owner}/{kind}` | device | plain | not measured |
-| PUT | `/v1/device/credentials/{owner}/{kind}` | device | plain | holds [M41](#m41) |
+| PUT | `/v1/device/credentials/{owner}/{kind}` | device | plain | holds [M43](#m43) |
 | POST | `/v1/device/enroll` | device_enroll | plain | not measured |
 | GET | `/v1/device/fix-orders` | device | plain | violation [V17](#v17) |
 | POST | `/v1/device/fix-orders/{id}` | device | plain | violation [V17](#v17) |
@@ -1147,7 +1169,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/me/credentials/rotate` | browser | plain | open, section 5 |
 | DELETE | `/v1/me/credentials/{kind}` | browser | plain | not measured |
 | GET | `/v1/me/credentials/{kind}` | browser | plain | not measured |
-| PUT | `/v1/me/credentials/{kind}` | browser | plain | holds [M40](#m40) |
+| PUT | `/v1/me/credentials/{kind}` | browser | plain | holds [M42](#m42) |
 | GET | `/v1/me/devices` | browser | plain | holds [M38](#m38) |
 | GET | `/v1/me/github-identities` | browser | plain | holds [M25](#m25) |
 | GET | `/v1/me/host` | browser | plain | holds [M8](#m8) |
@@ -1416,4 +1438,4 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/workgroups/{wg}/vms/{vm}/switch` | browser | plain | not measured |
 | GET | `/v1/wraps` | browser | plain | not measured |
 | POST | `/v1/wraps` | browser | plain | open, section 5 |
-| GET | `/{rest:path}` | anon | plain | open, section 5 |
+| GET | `/{rest:path}` | anon | plain | open, section 5; holds [M40](#m40) |

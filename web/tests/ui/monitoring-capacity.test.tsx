@@ -7,6 +7,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Prefs } from '../../src/core/account/prefs';
+import { type CollapseLocks, orgSection, prefsCollapseLocks } from '../../src/core/calm/collapse';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -15,6 +17,7 @@ import { setConfig } from '../../src/core/store/slices/config';
 import { putEvents } from '../../src/core/store/slices/events';
 import { DEVICE_CAPACITY_CHARTS } from '../../src/core/work/features';
 import { I18nProvider } from '../../src/ui/i18n';
+import { CollapseLocksProvider } from '../../src/ui/calm/collapse';
 import { MonitoringScreen } from '../../src/ui/screens/monitoring/MonitoringScreen';
 import { RunnerUsageScreen } from '../../src/ui/screens/monitoring/RunnerUsageScreen';
 import { POLL_MS } from '../../src/ui/screens/monitoring/view';
@@ -51,7 +54,11 @@ const hub =
     return { events: [], next_after: null, head: 0 };
   };
 
-function open(path: string, answer: Answer = hub(), options: { on?: boolean; locale?: 'en' | 'de' } = {}) {
+function open(
+  path: string,
+  answer: Answer = hub(),
+  options: { on?: boolean; locale?: 'en' | 'de'; locks?: CollapseLocks } = {},
+) {
   const store = createStore();
   setConfig(store, {
     ...CONFIG,
@@ -90,7 +97,9 @@ function open(path: string, answer: Answer = hub(), options: { on?: boolean; loc
   const view = render(
     <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(options.locale ?? 'en')}>
-        <RouterProvider router={router} />
+        <CollapseLocksProvider value={options.locks ?? null}>
+          <RouterProvider router={router} />
+        </CollapseLocksProvider>
       </I18nProvider>
     </AppEnvProvider>,
   );
@@ -125,6 +134,45 @@ function deferred() {
   });
   return { promise, resolve, reject };
 }
+
+describe('the charts as collapsible monitoring sections (06-web.md section 12.3c)', () => {
+  it('open the net free chart by itself while the hub reports low capacity, each with its own lock', async () => {
+    const storage = new Map<string, string>();
+    const locks = prefsCollapseLocks(
+      new Prefs({
+        getItem: (key) => storage.get(key) ?? null,
+        setItem: (key, value) => void storage.set(key, value),
+        removeItem: (key) => void storage.delete(key),
+      }),
+      USER_A,
+    );
+    let low = 1;
+    const answer: Answer = (target) =>
+      target.startsWith('/v1/monitoring/overview')
+        ? { ...OVERVIEW, summary: { ...OVERVIEW.summary, capacity_low: low } }
+        : hub()(target);
+    const t = open(MONITORING, answer, { locks });
+    await screen.findByTestId('monitoring.capacity-warning');
+    const capacity = screen.getByTestId('monitoring.capacity.disclosure');
+    const runners = screen.getByTestId('monitoring.runners.disclosure');
+    await waitFor(() => expect(capacity).toHaveAttribute('data-open', 'true'));
+    expect(capacity).toHaveAttribute('data-attention', 'true');
+    expect(runners).toHaveAttribute('data-open', 'false');
+    // the warning stays in sight above, each section has a lock of its own
+    // the toggles carry no heading of their own: the charts inside name themselves
+    expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
+    await waitFor(() => expect(t.reads('capacity').length).toBeGreaterThan(0));
+    expect(t.reads('runner-usage')).toEqual([]);
+    // locked closed: the chart stays closed, its address key does not reopen it
+    fireEvent.click(screen.getByTestId('monitoring.capacity.disclosure.toggle'));
+    fireEvent.click(screen.getByTestId('monitoring.capacity.disclosure.lock'));
+    expect(locks.pin(orgSection(ORG, 'monitoring.capacity'))).toBe('closed');
+    expect(locks.pin(orgSection(ORG, 'monitoring.runners'))).toBeNull();
+    fireEvent.click(screen.getByTestId('monitoring.capacity.disclosure.toggle'));
+    expect(capacity).toHaveAttribute('data-open', 'false');
+    low = 0;
+  });
+});
 
 describe('the switch', () => {
   it('shows neither chart and reads nothing while the hub has the feature off', async () => {
