@@ -1,9 +1,10 @@
-"""ADR-706 section 3: the device request `telegram.link` - sent by the owner's browser or the owner's own agent to the
+"""ADR-706 section 3: the device request `telegram.link` - sent by the owner's browser, the owner's own agent or, since
+ADR-1528, the owner's hosted orchestrator for the owner, to the
 device of the newest main session of the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator`
 `orchestrator`, also when closed), stored with the owner as its slot (a new link replaces the open one), expiring after
 10 minutes, and the only request that lets a device write the owner's `telegram_bot` record. Refused: another device
 (also an eligible one, or that of an older main session of the hosted orchestrator), an owner
-without a hosted orchestrator or whose session has no device yet, and the hosted orchestrator's agent."""
+without a hosted orchestrator or whose session has no device yet."""
 
 from __future__ import annotations
 
@@ -150,13 +151,15 @@ def test_an_owner_without_a_hosted_orchestrator_cannot_link(bot: Bot) -> None:
     assert bot.send(bot.link(kind="credential.check"), extensions=NO_CONTRACT).status_code == 200
 
 
-def test_the_owners_own_agent_links_and_the_hosted_orchestrators_agent_cannot(bot: Bot) -> None:
-    """`agent-platform telegram link` of the owner's own agent (ADR-706 section 7) is stored as the owner's link; the
-    hosted orchestrator's agent is refused at the gate (`POST /v1/device-requests` is no orchestration write), so the
-    orchestrator never links an account (ADR-706 section 8)."""
+def test_the_owners_own_agent_and_its_hosted_orchestrator_link_for_the_owner(bot: Bot) -> None:
+    """`agent-platform telegram link` of the owner's own agent (ADR-706 section 7) is stored as the owner's link; since
+    ADR-1528 the hosted orchestrator's agent links for its user as well, signing the envelope as itself: stored in the
+    owner's slot, the new link replacing the open one, and audited with the orchestrator's agent; an envelope it sends
+    signed with the owner's key does not verify (`401 signature_invalid`)."""
     # the confirmations below carry no wrap of the owner's `CK`: the scene's bare epoch row is not needed for a link
     execute(bot.hub, "DELETE FROM hub.scope_epoch WHERE scope = 'cred' AND scope_id = %s", bot.user.id)
-    orchestrator = agent_actor(bot.hub, orchestrator_of(bot.scene))
+    hosted_agent = orchestrator_of(bot.scene)
+    orchestrator = agent_actor(bot.hub, hosted_agent)
     own = own_agent(bot.hub, bot.user, [bot.scene.draft], gen=2)
     envelope = bot.link(sender=own.actor)
     response = bot.send(envelope, own.actor.client)
@@ -165,15 +168,24 @@ def test_the_owners_own_agent_links_and_the_hosted_orchestrators_agent_cannot(bo
     assert bot.rows("SELECT user_id::text, kind, slot::text FROM hub.device_request WHERE id = %s", request_id) == [
         (bot.user.id, LINK, bot.user.id)
     ]
-    # the hosted orchestrator's agent: refused whether it signs as itself or names the owner, nothing stored
-    for envelope in (bot.link(sender=orchestrator), bot.link()):
-        refused(bot.send(envelope, orchestrator.client), 403, "forbidden")
-    assert bot.rows("SELECT count(*) FROM hub.device_request WHERE user_id = %s", bot.user.id) == [(1,)]
+    # the hosted orchestrator's agent, signing as itself: the owner's link, in the owner's slot, replacing the open one
+    envelope = bot.link(sender=orchestrator)
+    response = bot.send(envelope, orchestrator.client)
+    assert response.status_code == 200, response.text
+    previous = envelope["header"]["id"]
+    stored = "SELECT user_id::text, kind, slot::text, state FROM hub.device_request WHERE id = %s"
+    assert bot.rows(stored, previous) == [(bot.user.id, LINK, bot.user.id, "pending")]
+    assert bot.rows("SELECT state FROM hub.device_request WHERE id = %s", request_id) == [("failed",)]
+    audited = bot.rows("SELECT count(*) FROM hub.audit WHERE agent_id = %s", hosted_agent.agent_id)
+    assert audited[0][0] >= 1
+    # an envelope it sends signed with the owner's key instead of its own does not verify, and nothing is stored
+    refused(bot.send(bot.link(), orchestrator.client), 401, "signature_invalid")
+    assert bot.rows("SELECT count(*) FROM hub.device_request WHERE user_id = %s", bot.user.id) == [(2,)]
     # an agent of the owner in the older form (it holds the owner's identity and signs as the owner) links as well; the
     # new link replaces the open one (one slot per owner)
     older = stored_agent(bot.hub, uuid.UUID(bot.user.id))
     assert bot.send(bot.link(), older.client(bot.hub)).status_code == 200
-    assert bot.rows("SELECT state FROM hub.device_request WHERE id = %s", request_id) == [("failed",)]
+    assert bot.rows("SELECT state FROM hub.device_request WHERE id = %s", previous) == [("failed",)]
 
 
 def test_other_users_and_devices_cannot_send_or_read_the_link(world: World, fleet: Fleet, bot: Bot) -> None:

@@ -53,7 +53,8 @@ The decision text for this ADR, one sentence per line:
 
 ### 3. What stays with the person
 
-The hub refuses these routes to every agent paired to a platform session - the hosted orchestrator and a main orchestrator made from a session (`ORCHESTRATOR_EXCEPTIONS`, `agents.scope.session_paired`) -, so the tool's generic `api` in a session reaches none of them either, and the tool refuses their commands:
+The hub refuses the routes of these steps to every agent paired to a platform session - the hosted orchestrator and a main orchestrator made from a session (`ORCHESTRATOR_EXCEPTIONS`, `agents.scope.session_paired`, or a handler's own check where one exists) -, so the tool's generic `api` in a session reaches none of them either, and the tool refuses their commands.
+A step that has no hub route of its own (an option of a command) is refused by the tool only, as each item says:
 
 - Adding a passkey or an approval key of the release to production (`passkey add`, the approval passkeys): a WebAuthn ceremony of the person's authenticator.
 - Removing a passkey or an approval key: the account's security and the two-key approval of a release to production stay with the person.
@@ -66,6 +67,8 @@ The hub refuses these routes to every agent paired to a platform session - the h
   The hub cannot tell it apart by its route (an ordinary `POST /v1/orgs/{org}/log`), so the log route refuses a batch with a `trust` entry to every agent paired to a session (`agent_hub.orgs.append.trust_entry`), and the tool refuses the option (`relay.LOCAL_OPTIONS`); `org catch-up` without `--trust` runs.
 - The person's steps of a subscription login (`relay.LOCAL_OPTIONS`): taking over the screen of a check for humans (`subscriptions add --vnc`, `subscriptions login --vnc`; ADR-106 section 1), a person's click into that check (`subscriptions check --click`; E-39) and replacing the mailbox passwords at the provider (`subscriptions mailbox --from-kas`); the commands run without these options.
 - The bridge of the person's own laptop (`host on`, `off`, `release`, `confirm`, `allow`, `revoke`): only the agent tool on that laptop (ADR-904 section 4).
+  Its routes are no entry of `ORCHESTRATOR_EXCEPTIONS`: their handler already refuses every agent paired to a session (`hostbridge.service.require_personal`, `403 forbidden` `personal_agent_only`), and that one check stays; `host confirm`, `allow` and `revoke` have no hub route and are refused by the tool only.
+- The automatic rotation of the credential key that the agent tool's upkeep starts before a writing command, when one is owed, is refused in a session as well (`POST /v1/me/credentials/rotate`): the rotation waits for the person's own client.
 
 The tool also refuses the commands that act on the computer the tool runs on, which in a session is the guest's account that holds the agent's keys.
 They are pairing, registering and recovering an agent, the login program's login and service, a program login, a Telegram sign-in, a mailbox sign-in and terminal windows.
