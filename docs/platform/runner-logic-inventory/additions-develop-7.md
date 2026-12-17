@@ -16,7 +16,7 @@ builds and publishes the image of a branch head (`ci/build.py`, `ci/publish.py`,
 transport, the time limit of a build is a decision (ED-02). #886 wakes a waiting main session when its subagent's turn
 ends or its operation finishes (`pings/wake.py`, `prompts/wake.py`, `pings/note.py`): when and for how long the device
 wakes a session is a decision (ED-01).
-Line numbers refer to bfd6583, except those of `src/agent_runner/prompts/wake.py` in ED-01 (`instruction_waits`, `wake_vm`), which refer to the Review 2 head of #1495 (ADR-1495 section 7 moved them by five lines); the other lines of ED-01 are the same there.
+Line numbers refer to bfd6583, except those of `src/agent_runner/prompts/wake.py` in ED-01 (`instruction_waits`, `wake_vm`), which refer to 4dbe432 of #1495 (ADR-1495 section 7 moved them by five lines); the other lines of ED-01 are the same there.
 
 ## Modules
 
