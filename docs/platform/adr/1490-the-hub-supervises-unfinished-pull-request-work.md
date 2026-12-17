@@ -54,7 +54,8 @@ The hub reads only its own tables (`agent_hub.supervision.facts`):
 The job `supervision.sweep` decides every candidate task once a minute, each in a transaction of its own (`agent_hub.supervision.store.step`, the rule `agent_hub.supervision.rules.decide`):
 
 - Nothing to supervise (`resolved`): the task is closed, the mode `coordinator` is on, a person stopped the session or interrupted its last turn, or no pull request of section 1 lacks a review.
-- Not now (`wait`): the session did not end its turn normally after the newest input of a person (it works, starts, failed, a person's prompt waits), the turn ended less than two minutes ago, an operation of the task runs, the hub has not read a pull request since the turn ended (section 1) and the turn ended less than 17 minutes ago, or the attention record is anything but `merge`, `done/idle` or `blocked/pulls_unfinished`.
+- Not now (`wait`): the session did not end its turn normally after the newest input of a person (it works, starts, failed, a person's prompt waits), the turn ended less than two minutes ago, an operation of the task runs, or the attention record is anything but `merge`, `done/idle` or `blocked/pulls_unfinished`.
+  It also waits while the hub has not read a pull request since the turn ended (section 1) and the turn ended less than 17 minutes ago.
   The 17 minutes are the grace and three of the reader's longest reconciliation intervals (300 seconds); after them the stored state decides, so a reader that is not configured or keeps failing never holds a task silently for good.
   So a question, an approval, a refused operation, a credit or quota wait, an urgency hold, a GitHub or model wait and an untold conflict keep their own record and their own way on.
 - A case: the hub wakes the session once for the set of unfinished pull requests and their heads (`woken`).
