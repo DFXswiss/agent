@@ -1884,6 +1884,7 @@ def test_a_call_without_cores_runs_on_the_vm_the_scope_has(world: World) -> None
 def test_without_an_event_writer_nothing_is_written() -> None:
     nothing: Any = None
     deps = manager_module.Deps(
+        start_request=None,
         db=nothing,
         settings=nothing,
         now=nothing,
@@ -2992,3 +2993,75 @@ def test_no_login_vm_without_a_ready_image(world: World) -> None:
     with pytest.raises(OperationFailed) as caught:
         world.run(lambda vms: vms.obtain_login("0193000a-0000-7000-8000-0000000000a1"))
     assert caught.value.code == "workvm_unavailable"
+
+
+def test_a_central_wait_has_no_local_slot_or_memory_ticket(world: World) -> None:
+    actions = []
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        async def send(data: Any) -> str:
+            actions.append(data["action"])
+            assert vms.deps.admission.queued() == 0
+            if data["action"] == "close":
+                return "closed"
+            assert not vms.queue
+            return "waiting" if len(actions) == 1 else "grant"
+
+        vms.deps.start_request = send
+        answer = await request(vms)
+        assert not vms.hub_calls
+        assert not vms.queue
+        return answer
+
+    assert world.run(body)["created"]
+    assert actions == ["poll", "poll", "close"]
+
+
+def test_central_wait_cancelled_during_poll_closes_ticket(world: World) -> None:
+    actions = []
+
+    async def body(vms: WorkVms) -> None:
+        entered = asyncio.Event()
+
+        async def send(data: Any) -> str:
+            actions.append(data["action"])
+            if data["action"] == "close":
+                return "closed"
+            entered.set()
+            await asyncio.Event().wait()
+            raise AssertionError
+
+        vms.deps.start_request = send
+        pending = asyncio.create_task(request(vms))
+        await entered.wait()
+        assert not vms.queue
+        assert vms.deps.admission.queued() == 0
+        pending.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await pending
+        assert not vms.hub_calls
+        assert not vms.queue
+
+    world.run(body)
+    assert actions == ["poll", "close"]
+
+
+def test_central_wait_returns_physical_refusal_without_a_local_hold(world: World) -> None:
+    actions = []
+    world.free_mib = 1
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        async def send(data: Any) -> str:
+            actions.append(data["action"])
+            assert not vms.queue
+            assert vms.deps.admission.queued() == 0
+            if data["action"] == "refuse":
+                world.free_mib = 100_000
+                return "waiting"
+            return "closed" if data["action"] == "close" else "grant"
+
+        vms.deps.start_request = send
+        return await request(vms)
+
+    assert world.run(body)["created"]
+    assert actions == ["poll", "refuse", "poll", "close"]

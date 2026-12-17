@@ -1,0 +1,8 @@
+{
+  "session_id": "01a23640-0acc-7a10-bd28-7c9c4c0abcfb",
+  "ticket": "0123456789abcdef",
+  "cpus": 2,
+  "memory_mib": 4096,
+  "kind": "work",
+  "action": "poll"
+}

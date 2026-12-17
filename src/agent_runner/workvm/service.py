@@ -49,11 +49,12 @@ from agent_runner import admission, bulkio, spawner, vm_size
 from agent_runner.billing import state as billing_state
 from agent_runner.errors import RunnerError
 from agent_runner.metrics.device import lima_home
+from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions.events import session_event
 from agent_runner.sessions.moving import moves_of
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync import lease
-from agent_runner.sync.http import HubClient, HubTransportError
+from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.capacity import SLOT_STATES as VM_SLOT_STATES
 from agent_runner.vm.capacity import (
@@ -175,6 +176,14 @@ class HubLink:
     async def post(self, target: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
         answer: Mapping[str, Any] = await self._env().hub.request("POST", target, dict(body))
         return answer
+
+    async def start_request(self, body: Mapping[str, Any]) -> str:
+        """Only a verified answer from the hub can grant a work VM start."""
+        try:
+            result = await self.post("/v1/device/work-start", body)
+        except (HubTransportError, HubRefusal) as exc:
+            raise OperationFailed("workvm_unavailable", message="Central VM admission unavailable.") from exc
+        return str(result.get("state"))
 
     async def key(self, wg_id: str) -> tuple[int, bytes] | None:
         from agent_runner.contexts.checkpoint import current_key  # noqa: PLC0415
@@ -855,6 +864,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         vm_class=config.vm_class,
     )
     deps = Deps(
+        start_request=HubLink(context).start_request,
         db=db,
         settings=settings,
         now=lambda: datetime.fromtimestamp(wall(), UTC),

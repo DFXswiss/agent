@@ -91,6 +91,8 @@ COUNTS = (
     " UNION ALL SELECT s.release_target FROM hub.session s WHERE %(incoming)s"
     " AND s.release_target = ANY(%(devices)s::uuid[]) AND s.release_requested_at IS NOT NULL"
     " AND s.release_closed_at IS NULL AND s.state NOT IN ('stopped', 'failed')"
+    " UNION ALL SELECT w.target FROM hub.work_start w WHERE w.target = ANY(%(devices)s::uuid[])"
+    " AND w.closed_at IS NULL AND w.expires_at > transaction_timestamp()"
     " UNION ALL SELECT b.device_id FROM hub.central_build b WHERE b.device_id = ANY(%(devices)s::uuid[])"
     f" AND b.state IN ({_literals(BUILD_STATES)})"
     " AND NOT EXISTS (SELECT 1 FROM hub.central_build n WHERE n.id = b.id AND n.seq > b.seq)"

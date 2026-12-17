@@ -4438,6 +4438,10 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     the device opens them, the hub keeps none in the clear) (absent: none, `next` the current end), oldest first, at most 500 (`more`: ask again after `next`), the epoch new deliveries are sealed for (top-level `epoch`, absent while none is certified: a device counts the hooks live only while it holds its key), and the owners of the active hooks with their last delivery (`delivered_at`;
     a runner of before the sealing reads `last_delivery_at` and so is never live against this hub, which is updated first) (§4.17); a malformed `after` `400 request_invalid` (read resource `device.github_events`).
     The hint `github_events` (§6.2) says that there is more
+- Endpoint: `POST /v1/device/work-start` **(WORK-START)**
+  A signed device polls a session-owned ticket, refuses its grant or closes it.
+  Only the current session device can collect a grant. See 13-work-vm.md.
+
 - Endpoint: `POST /v1/device/github-budgets` **(ADR-1051)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)
   - Request → Response: body `{budgets:[{identity, resource, limit, remaining, reset, seen, counted, held, longest, sessions}], apps?:[{slug, events}], owners?:[{owner, open}]}` (at most 64 budgets, 20 Apps, 100 owners;

@@ -494,6 +494,7 @@ class Waiter:
     """Since when its place waits (the admission's clock): the queue is ordered by it."""
     reason: str | None = None
     """What held it back at its last look (`_held_back`, or `turn`); None while nothing did."""
+    grant: dict[str, Any] | None = None
     withdrawn: bool = False
     """Taken out for the cut of its task's turn (`withdraw`, ADR-631 section 6 step 3.3): it ends `device_short`."""
     left: asyncio.Event = field(default_factory=asyncio.Event)
@@ -621,6 +622,8 @@ class Deps:
     boundary_ok: Callable[[], Awaitable[bool]]
     free_memory_mib: Callable[[], Awaitable[int]]
     log: Callable[[str], None]
+    start_request: Callable[[Mapping[str, Any]], Awaitable[str]] | None
+    """Mandatory wiring. Only standalone harnesses without a hub pass None."""
     emit: Callable[[Any, str, Mapping[str, Any]], Awaitable[None]] = field(default_factory=lambda: _no_emit)
     """Writes an event of the session (`Identity`, kind, body); default: none."""
     real_free_memory_mib: Callable[[], Awaitable[int]] | None = None
@@ -967,6 +970,8 @@ class WorkVms:
         (`_disk_fits`, `Deps.disk_room_gib`, `slot_state`, `capacity.usage`)."""
         self.locks: dict[str, asyncio.Lock] = {}
         self.queue: list[Waiter] = []
+        # Cancellation handles only. No ordering or memory is reserved while the hub holds a ticket.
+        self.hub_calls: dict[str, Waiter] = {}
         self.released = asyncio.Event()
         """Set (and replaced) when a slot, RAM or a place in the queue became free: the waiting requests look now."""
         self.last_call: dict[str, datetime] = {}
@@ -1567,7 +1572,11 @@ class WorkVms:
             )
 
         # a request of a moving task goes through the queue, where a cut decision holds it (`_queued`)
-        if not self.queue and not self.deps.moves.closed(session.task_id, session.id):
+        if (
+            self.deps.start_request is None
+            and not self.queue
+            and not self.deps.moves.closed(session.task_id, session.id)
+        ):
             pooled = await from_pool()
             if pooled is not None:
                 self._measured(pooled, {"queue": 0.0})
@@ -1707,7 +1716,77 @@ class WorkVms:
                 return True
         return False
 
+    async def _central_start(
+        self, waiter: Waiter, attempt: Callable[[], Awaitable[WorkVm | None]], memory_mib: int
+    ) -> WorkVm:
+        """Collect the hub grant. A physical refusal gives it back without joining a local queue."""
+        send = self.deps.start_request
+        assert send is not None
+        request = {
+            "session_id": waiter.session_id,
+            "ticket": waiter.ticket,
+            "cpus": waiter.cpus,
+            "memory_mib": memory_mib,
+            "kind": waiter.kind,
+        }
+        self.hub_calls[waiter.ticket] = waiter
+        _mark_queued(waiter.ticket)
+        action = "poll"
+        deadline = self.deps.now() + timedelta(seconds=self.deps.settings.queue_seconds)
+        try:
+            while self.deps.now() < deadline:
+                self._withdrawn_meanwhile(waiter)
+                state = await send({**request, "action": action})
+                self._withdrawn_meanwhile(waiter)
+                if state not in ("waiting", "moving", "grant"):
+                    raise OperationFailed("workvm_unavailable", message="The central VM request ended.")
+                action = "poll"
+                if state == "grant" and not self._held(waiter):
+                    waiter.admit = self.deps.admission.ticket(
+                        waiter.kind, memory_mib, task_id=waiter.task_id, cpus=waiter.cpus
+                    )
+                    found = await attempt()
+                    if found is not None:
+                        await self._decided(waiter, found)
+                        waiter.granted = True
+                        self.queue.append(waiter)  # only booting, removed by _leave after boot
+                        return found
+                    action = "refuse"
+                    continue
+                await self.deps.sleep(QUEUE_POLL)
+            raise OperationFailed(
+                "timeout", retryable=True, retry_after=ASK_AGAIN_S, message="Central VM admission timed out."
+            )
+        finally:
+            self.hub_calls.pop(waiter.ticket, None)
+            if not waiter.granted:
+                waiter.left.set()
+                with contextlib.suppress(Exception):
+                    await send({**request, "action": "close"})
+            else:
+                waiter.grant = request
+
     async def _queued(self, waiter: Waiter, attempt: Callable[[], Awaitable[WorkVm | None]], memory_mib: int) -> WorkVm:
+        """Hub admission for connected runners. A transport failure never selects standalone mode."""
+        if self.deps.start_request is not None:
+            if waiter.task_id and waiter.session_id and waiter.slot is None:
+                return await self._central_start(waiter, attempt, memory_mib)
+            # A login without a session and a restart of an existing local disk
+            # cannot leave the host. They get one physical check and never queue.
+            self._withdrawn_meanwhile(waiter)
+            if not self._held(waiter):
+                found = await attempt()
+                if found is not None:
+                    await self._decided(waiter, found)
+                    waiter.granted = True
+                    self.queue.append(waiter)
+                    return found
+            raise OperationFailed("workvm_unavailable", message="No capacity for the device-bound VM.")
+        return await self._standalone_start(waiter, attempt, memory_mib)
+
+    async def _standalone_start(
+        self, waiter: Waiter, attempt: Callable[[], Awaitable[WorkVm | None]], memory_mib: int
+    ) -> WorkVm:
         """Wait in the queue until it is the waiter's turn (`_turn`) and `attempt` finds capacity, at most
         `WORKVM_QUEUE_SECONDS` (then `timeout`, retryable). The waiter stays in the queue, `granted`, until the caller
         leaves it (`_leave`) once its VM runs; a time-out, a cancelled operation or a failing step leave it at once.
@@ -1985,6 +2064,10 @@ class WorkVms:
         self.queue.remove(waiter)  # once: `_queued` leaves on a failure, else its caller after the start
         waiter.left.set()
         self._wake()
+        if waiter.grant is not None and self.deps.start_request is not None:
+            with contextlib.suppress(Exception):
+                await self.deps.start_request({**waiter.grant, "action": "close"})
+            return
         with contextlib.suppress(Exception):  # the mirror is for display; the queue itself is `queue`
             await records.wait_remove(self.deps.db, waiter.ticket)
 
@@ -3602,7 +3685,7 @@ class WorkVms:
     def in_flight(self, task_id: str, session_ids: Collection[str]) -> bool:
         """A start of the task in flight: a request of the task in the queue (waiting, or granted and booting), or an
         implicit start of its task scope or of the own scope of one of `session_ids`."""
-        return any(waiter.task_id == task_id for waiter in self.queue) or any(
+        return any(waiter.task_id == task_id for waiter in (*self.queue, *self.hub_calls.values())) or any(
             key == ("task", task_id) or (key[0] == "session" and key[1] in session_ids) for key in self.starting
         )
 
@@ -3612,7 +3695,7 @@ class WorkVms:
         stopped VM (a cut takes only the main session's own start, ADR-631 section 6)."""
         return [
             waiter
-            for waiter in self.queue
+            for waiter in (*self.queue, *self.hub_calls.values())
             if waiter.task_id == task_id and not waiter.granted and session_id in (None, waiter.session_id)
         ]
 
@@ -3644,7 +3727,7 @@ class WorkVms:
         time-out of the task or of one of `session_ids` kept (`Place`, `forget_places`): the turn moves to another
         device, and a request there or a later one here starts at the back. Returns those other requests; each sets
         `left` once it is out."""
-        found = [waiter for waiter in self.queue if waiter.task_id == task_id]
+        found = [waiter for waiter in (*self.queue, *self.hub_calls.values()) if waiter.task_id == task_id]
         keys = [
             key for key in self.starting if key == ("task", task_id) or (key[0] == "session" and key[1] in session_ids)
         ]
@@ -4345,7 +4428,9 @@ class WorkVms:
         output_workvm_starting`); a start that waits names its place and the device (`_device`)."""
         position, message = self._queue_position(start), STARTING
         waiting = self._waiting_place(start)
-        if waiting is not None:
+        if start.ticket is not None and start.ticket in self.hub_calls:
+            message += " Waiting for central VM assignment."
+        elif waiting is not None:
             where = await self._device(session.org_id)
             estimate, count, window = self.deps.admission.estimate_s(WORK, waiting)
             message += f" It waits at place {waiting} in the queue of {where}; " + (

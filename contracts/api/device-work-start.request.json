@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-work-start.request.json",
+  "title": "POST /v1/device/work-start request",
+  "description": "Hub admission for work VM starts (03-api.md section 6.1).",
+  "type": "object",
+  "properties": {
+    "session_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "ticket": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$"
+    },
+    "cpus": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 64
+    },
+    "memory_mib": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1048576
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "work",
+        "ci"
+      ]
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "poll",
+        "refuse",
+        "close"
+      ]
+    }
+  },
+  "required": [
+    "session_id",
+    "ticket",
+    "cpus",
+    "memory_mib",
+    "kind",
+    "action"
+  ],
+  "additionalProperties": false
+}

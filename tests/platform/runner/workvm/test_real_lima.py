@@ -116,7 +116,7 @@ def clone_sets(slot: int) -> list[str]:
         test_mode=True,
     )
     unused: Any = None
-    deps = Deps(unused, settings, unused, unused, unused, unused, unused, unused, unused)
+    deps = Deps(unused, settings, unused, unused, unused, unused, unused, unused, unused, start_request=None)
     vms = WorkVms(deps)
     entry = Pooled("wvm-probe", slot, "image", SIZES[POOL_CPUS][1], "starting", datetime.now(UTC))
     probe = vms._probe(entry, SIZES[POOL_CPUS][2])

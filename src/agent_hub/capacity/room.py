@@ -256,7 +256,13 @@ def booked_mib(connection: Connection, device_id: str, now: datetime, *, without
         (device_id, device_id),
     ).fetchall()
     moves = sum(need_mib(connection, row[0], now) for row in tasks if without is None or str(row[0]) != str(without))
-    return moves + unstarted_mib(connection, device_id, now)
+    granted = connection.execute(
+        "SELECT COALESCE(sum(memory_mib), 0) FROM hub.work_start WHERE target=%s"
+        " AND closed_at IS NULL AND expires_at>%s",
+        (device_id, now),
+    ).fetchone()
+    assert granted is not None
+    return moves + granted[0] + unstarted_mib(connection, device_id, now)
 
 
 def unstarted_mib(connection: Connection, device_id: str, now: datetime) -> int:

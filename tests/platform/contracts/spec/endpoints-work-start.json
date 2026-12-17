@@ -1,0 +1,19 @@
+{
+  "description": "Hub admission for work VM starts (03-api.md section 6.1).",
+  "rights": [
+    "device"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/device/work-start",
+      "rights": [
+        "device"
+      ],
+      "section": "6.1"
+    }
+  ]
+}
