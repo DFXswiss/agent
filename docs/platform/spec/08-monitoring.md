@@ -20,7 +20,7 @@ Sampling interval 15 s (same as the existing scrape interval).
 All values historised (§4, §5).
 
 - Metric (logical): CPU
-  - Device (physical Mac): `top -l 2 -n 0 -s 1`, the idle share of the second sample (the first counts since boot) times `hw.ncpu` → used cores ratio (`agent_runner.metrics.device`, `parsers.parse_top_idle`)
+  - Device (physical Mac): `top -l 2 -n 0 -s 1`, the busy share of the second sample (the first counts since boot), `(100 - idle %) / 100`, times `hw.ncpu` → used cores (`agent_runner.metrics.device`, idle from `parsers.parse_top_idle`)
   - VM (Lima): VZ process `%cpu` (`ps -o %cpu,rss,etime -p <pid>`) and guest `cpu_usage_usec` delta
   - Session (sandbox unit): cgroup `cpu.stat usage_usec` delta
 - Metric (logical): RAM
@@ -172,7 +172,7 @@ It also covers the device's capacity warning and load score (`03-api.md` §4.6.2
 **What belongs to the device.**
 Only values of the physical host belong to device monitoring, each with its source and whether the runner reports it today:
 
-- Host CPU: `cpu_ratio` of the device sample against the device's `cpus` (the idle share of the second sample of `top -l 2 -n 0 -s 1` times `hw.ncpu`, §1); reported.
+- Host CPU: `cpu_ratio` of the device sample against the device's `cpus` (the busy share of the second sample of `top -l 2 -n 0 -s 1`, `(100 - idle %) / 100`, times `hw.ncpu`, §1); reported.
 - Physical RAM in use: `mem_used_bytes` against `mem_limit_bytes` of the device sample (`vm_stat` and `hw.memsize`, counted as macOS counts it, ADR-953); reported.
 - macOS memory pressure (the system's own pressure level of the host): not reported by the runner today (ADR-953 reads the page counts, not `memory_pressure`).
 - Host swap in use: not reported by the runner today.
