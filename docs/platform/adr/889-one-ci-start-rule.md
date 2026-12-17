@@ -397,4 +397,5 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
 ## Addendum: the release gate starts the heavy suites of the newest staging head
 
 Decision point 4 no longer holds for the newest head of `staging` in `DFXswiss/agent`: by the owner's words quoted in [ADR-1065](1065-a38-test-and-review-protocol.md) section 8, the release gate dispatches each heavy suite that has no run at that head, once per head, in every judging run (`workflow_run`, comment, pull request, dispatch on main and schedule events).
+Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 9 the push to `staging` runs the heavy suites as the called workflows of one run of `release suites` (`.github/workflows/platform-release-suites.yml`), whose jobs show in the Checks of the release pull request, and the gate's own start is the fallback when no such run shows.
 Every other branch keeps point 4.
