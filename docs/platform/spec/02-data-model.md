@@ -929,10 +929,11 @@ Nothing is deleted: the writer role has `SELECT`, `INSERT`, `UPDATE` on `sprint`
 
 `task` gains `sprint_id` uuid NULL FK `sprint` (the sprint the task is in, NULL: the backlog) and `points` integer
 NULL with CHECK `task_points` 0 to 999 (the story points), and the indexes `task_sprint` (`sprint_id`, `rank`) WHERE
-`sprint_id` IS NOT NULL - the tasks of a sprint by rank and the capacity's count - and `task_backlog` (`topic_id`,
-`rank`) WHERE `sprint_id` IS NULL AND `status` <> `completed` - the backlog proper of a topic by rank; the two indexes
-are built concurrently after the migrations' transaction, by migration `20261216170512_sprint_task_indexes`
-(`-- transaction: none`), so they block no write of a task.
+`sprint_id` IS NOT NULL - the tasks of a sprint by rank and the capacity's count -, `task_backlog` (`topic_id`,
+`rank`) WHERE `sprint_id` IS NULL AND `status` <> `completed` - the backlog proper of a topic by rank - and `task_todo`
+(`topic_id`, `rank`) WHERE `status` = `todo` - the backlog of a board of another mode by rank, which then passes no
+completed task of the topic; the three indexes are built concurrently after the migrations' transaction, by migration
+`20261216170512_sprint_task_indexes` (`-- transaction: none`), so they block no write of a task.
 The two columns take the ACCESS EXCLUSIVE lock of `task` until the migrations' transaction commits: the CHECK reads
 every row once (24.6 to 31.5 ms at 200,000 tasks), the foreign key checks nothing on a column of NULLs.
 `board` gains `estimate_unit` text NOT NULL DEFAULT `tasks` with CHECK `board_estimate_unit` in (`points`, `time`,

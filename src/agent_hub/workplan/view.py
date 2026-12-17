@@ -113,16 +113,17 @@ def _sprint_parts(
 
 
 def _figures(connection: Connection, unit: str, part: tuple[str, list[Any]]) -> tuple[int, int, bool]:
-    """`(count, estimate, more)` of a part: over its first `COUNT_MAX` tasks by rank, and whether it holds more. Each
-    of the two reads walks the part along the rank (the index `task_backlog` of the backlog proper, `task_sprint` of a
-    sprint, `task_topic_rank` of a board of another mode) and stops at its limit, so the statement's time does not grow
-    with the topic (rule E-87: a figure over every task of the topic took 135 ms at 100,000 tasks)."""
+    """`(count, estimate, more)` of a part: over its first `COUNT_MAX` tasks by rank, and whether it holds more. One
+    walk of the part along the rank (the index `task_backlog` of the backlog proper, `task_sprint` of a sprint,
+    `task_todo` of the backlog of a board of another mode) that stops after `COUNT_MAX + 1` tasks, so the statement's
+    time does not grow with the topic (rule E-87: a figure over every task of the topic took 135 ms at 100,000
+    tasks)."""
     sql, params = part
     found = connection.execute(
-        f"SELECT count(*), {store.UNIT_SQL[unit]},"
-        f" (SELECT count(*) FROM (SELECT 1 FROM ({sql}) c ORDER BY c.rank LIMIT %s) m) > %s"
-        f" FROM (SELECT * FROM ({sql}) c ORDER BY c.rank LIMIT %s) t",
-        (*params, COUNT_MAX + 1, COUNT_MAX, *params, COUNT_MAX),
+        f"WITH w AS MATERIALIZED (SELECT * FROM ({sql}) c ORDER BY c.rank LIMIT %s)"
+        f" SELECT count(*), {store.UNIT_SQL[unit]}, (SELECT count(*) FROM w) > %s"
+        " FROM (SELECT * FROM w ORDER BY w.rank LIMIT %s) t",
+        (*params, COUNT_MAX + 1, COUNT_MAX, COUNT_MAX),
     ).fetchone()
     count, estimate, more = cast(tuple[int, int, bool], found)
     return int(count), int(estimate), bool(more)
