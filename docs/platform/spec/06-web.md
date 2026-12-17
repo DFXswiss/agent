@@ -3874,9 +3874,9 @@ all still shown, in these places:
   Each row also shows its active work, the hub's `active` as "n sessions" and "n active VMs", and a dash where the hub sent none.
   Below the number of its VMs a row names the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped".
   A pool, stopped, set-aside or stale VM counts in the inventory only, never as active work: what is active the hub decides (`03-api.md` §4.11).
-  After the name a row shows the hardware in columns of its own: type, model, chip and variant of the hardware name, the CPU cores, the total RAM and the total disk.
+  After the name a row shows the hardware in columns of its own: type, model, chip and variant of the hardware name, the CPU cores, the total memory and the total disk.
   Only a hardware name in the form a Mac reports it (`<type> [<model>] [<chip> [<variant>]]`, for example "Mac Studio M3 Ultra") is split; any other name stands whole in the column of the model where the shown name does not already say it, and is never guessed apart.
-  The CPU cores are the logical CPUs the runner reports (`capacity.cpus`), the total RAM is `capacity.memory_total_mib`, and the total disk is `disk_limit_bytes` of the newest device sample, the size of the volume that holds the VMs.
+  The CPU cores are the logical CPUs the runner reports (`capacity.cpus`), the total memory is `capacity.memory_total_mib`, and the total disk is `disk_limit_bytes` of the newest device sample, the size of the volume that holds the VMs.
   These totals stand apart from the bars of the use, and a value the device did not report is a dash.
   From `md` on the table takes the width of its cells and scrolls sideways inside its frame (`data-scroll-ok`, §12.3c C12); a phone's card shows the hardware columns nowhere, the full list shows them in a line of each row.
   A click on a column orders the rows (a number with the most first, a second click turns it).
@@ -3948,8 +3948,8 @@ The data behind these three pages, as the hub delivers it (where each value stan
   Each group is a
   disclosure on the device page, closed unless it needs attention (above).
   Per VM: its kind in words with the copy
-  control of its ID, state, size (vCPU / RAM / disk), actual CPU and memory (the host footprint against the
-  configured RAM), uptime, org, workgroup, occupying sessions or, for a work VM, "one session" with the copy control
+  control of its ID, state, size (vCPU / memory / disk), actual CPU and memory (the host footprint against the
+  configured memory), uptime, org, workgroup, occupying sessions or, for a work VM, "one session" with the copy control
   of its session ID.
 - Memory inside each workgroup VM and work VM (`08-monitoring.md` §1.1): the light "Enough reserve" / "Memory tight" /
   "Memory at the limit" with its reasons, MemAvailable as number and share of the RAM the VM's kernel sees (`MemTotal`, a little below the allocated RAM),

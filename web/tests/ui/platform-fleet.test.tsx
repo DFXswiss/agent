@@ -263,7 +263,7 @@ describe('platform overview: the landing page', () => {
       'Chip',
       'Variant',
       'CPU cores (logical)',
-      'Total RAM',
+      'Total memory',
       'Total disk',
       'State',
       'Active work',
@@ -608,7 +608,7 @@ describe('platform overview: one device', () => {
     // its values are a detail of the row
     expect(within(vm).queryByTestId('platform-fleet.vm.size')).toBeNull();
     openValues(vm);
-    expect(within(vm).getByTestId('platform-fleet.vm.size')).toHaveTextContent('4 vCPU · 8.0 GiB RAM · 50 GiB disk');
+    expect(within(vm).getByTestId('platform-fleet.vm.size')).toHaveTextContent('4 vCPU · 8.0 GiB memory · 50 GiB disk');
     // the footprint lies a little above the configured RAM: no share of values that do not fit together
     expect(within(vm).getByTestId('platform-fleet.vm.memory')).toHaveTextContent(
       /^Host \(VM process\)8\.2 GiB of 8\.0 GiB$/,
@@ -625,7 +625,7 @@ describe('platform overview: one device', () => {
     expect(within(vm).getByTestId('platform-fleet.vm.uptime')).toHaveTextContent('1 h');
     const small = within(group('agent')).getAllByTestId('platform-fleet.vm')[1]!;
     openValues(small);
-    expect(within(small).getByTestId('platform-fleet.vm.size')).toHaveTextContent('– vCPU · 4.0 GiB RAM · – disk');
+    expect(within(small).getByTestId('platform-fleet.vm.size')).toHaveTextContent('– vCPU · 4.0 GiB memory · – disk');
     expect(within(small).getByTestId('platform-fleet.vm.memory')).toHaveTextContent('1.0 GiB of 4.0 GiB (25%)');
     // without values from inside the VM: no light, and it says so
     expect(within(small).queryByTestId('platform-fleet.vm.memory-state')).toBeNull();
@@ -1571,7 +1571,7 @@ describe('platform overview: devices of one model and their work', () => {
       'Chip',
       'Variante',
       'CPU-Kerne (logisch)',
-      'RAM gesamt',
+      'Arbeitsspeicher gesamt',
       'Platte gesamt',
       'Zustand',
       'Aktive Arbeit',
@@ -1784,7 +1784,7 @@ describe('platform overview: the hardware of every device', () => {
     const line = (device: string) => within(row(device)).queryByTestId('platform-fleet.device.hardware-line');
     await waitFor(() =>
       expect(line(DEVICE)).toHaveTextContent(
-        /^Type: Mac · Model: Studio · Chip: M3 · Variant: Ultra · CPU cores \(logical\): 28 · Total RAM: 96 GiB · Total disk: 2\.0 TiB$/,
+        /^Type: Mac · Model: Studio · Chip: M3 · Variant: Ultra · CPU cores \(logical\): 28 · Total memory: 96 GiB · Total disk: 2\.0 TiB$/,
       ),
     );
     expect(line(THIRD)).toHaveTextContent(
@@ -1815,7 +1815,7 @@ describe('platform overview: the hardware of every device', () => {
     mount(w, at, '/platform/fleet/all', {}, 'de');
     await waitFor(() => expect(devices()).toHaveLength(5));
     expect(within(row(OTHER_DEVICE)).getByTestId('platform-fleet.device.hardware-line')).toHaveTextContent(
-      /^Typ: MacBook · Modell: Pro · Chip: M4 · Variante: Max · CPU-Kerne \(logisch\): 14 · RAM gesamt: 36 GiB · Platte gesamt: 100 GiB$/,
+      /^Typ: MacBook · Modell: Pro · Chip: M4 · Variante: Max · CPU-Kerne \(logisch\): 14 · Arbeitsspeicher gesamt: 36 GiB · Platte gesamt: 100 GiB$/,
     );
     expect(
       within(screen.getByTestId('platform-fleet.all.sort')).getByRole('option', { name: 'grösste Platte' }),
