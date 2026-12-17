@@ -6,14 +6,17 @@ reads the newest supervision row of the task in `_INPUTS` (`agent_hub.attention.
 The volume is that of the monitor notices' timing test (`tests/platform/hub/monitorops/test_notices_timing.py`: 100
 listed monitor notices, 220,000 delivered ones, 202,000 ended main sessions and 2,000 hosted orchestrators of other
 users), and beside it `WAKES` wakes of the measured device (99 of them listed: the list's maximum beside the monitor's
-one prompt), `OTHER_WAKES` wakes of the last `LIST_WINDOW` of idle main sessions on another device (`OTHERS_PER_TASK`
-per task of `OTHER_TASKS` tasks) and `OLD_ROWS` rows older than that window. The measured task of the fields route
-carries `TASK_ROWS` rows of its own. Each call is measured by the same timer around the hub app's whole ASGI stack
-(`_measure`). `delivered` is measured from a new undelivered wake each time: the reset appends one through the owner's
-connection, outside the timer (the table is append-only, E-66)."""
+one prompt), `OTHER_WAKES` rows of the last `LIST_WINDOW` of idle main sessions on another device (`OTHERS_PER_TASK`
+per task of `OTHER_TASKS` tasks: wakes, escalations and deliveries reported after the escalation, `EVENTS`) and
+`OLD_ROWS` rows older than that window. The measured task of the fields route carries `TASK_ROWS` rows of its own. Each
+call is measured by the same timer around the hub app's whole ASGI stack (`_measure`). `delivered` is measured from a
+new undelivered wake each time: the reset appends one through the owner's connection, outside the timer (the table is
+append-only, E-66). The sweep's statements, which no route runs, are timed around each call on one connection."""
 
 from __future__ import annotations
 
+import gc
+import time
 from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
@@ -24,7 +27,9 @@ import pytest
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notices.supervision import LIST_WINDOW
-from tests.platform.hub.autofix.test_autofix_timing import ok
+from agent_hub.supervision import facts, store
+from agent_hub.supervision.jobs import SWEEP_LIMIT
+from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, CALLS, WARM, figures, ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.monitorops.test_notices_timing import SEEDED, _measure, _seed
 from tests.platform.hub.operations.support import Ops
@@ -44,10 +49,15 @@ OTHER_SESSIONS_SQL = (
     " WHERE s.id = %s AND t.number > 100000"
 )
 """An idle main session on the other device for each hosted orchestrator task of other users (`_seed`)."""
+EVENTS = " LATERAL (SELECT (ARRAY['woken', 'delivered', 'escalated'])[1 + g %% 3] AS event) e"
+"""By the row's number `g` (1 the newest): `delivered`, `escalated`, `woken`, again and again: each task's newest row
+is a delivery reported after the escalation of its wake, and its newest row that is not `delivered` an escalation."""
 OTHER_WAKES_SQL = (
-    "INSERT INTO hub.task_supervision (id, org_id, task_id, session_id, event, key, person_at, heads, at)"
-    " SELECT gen_random_uuid(), s.org_id, s.task_id, s.id, 'woken', %s, %s, '[]', %s - make_interval(secs => g)"
-    " FROM hub.session s, generate_series(1, %s) g WHERE s.device_id = %s::uuid AND s.state = 'idle'"
+    "INSERT INTO hub.task_supervision (id, org_id, task_id, session_id, event, key, person_at, heads, wake_id, reason,"
+    " at) SELECT gen_random_uuid(), s.org_id, s.task_id, s.id, e.event, %s, %s, '[]',"
+    " CASE WHEN e.event = 'delivered' THEN gen_random_uuid() END, CASE WHEN e.event = 'escalated' THEN 'limit' END,"
+    " %s - make_interval(secs => g) FROM hub.session s, generate_series(1, %s) g," + EVENTS + " WHERE s.device_id ="
+    " %s::uuid AND s.state = 'idle'"
 )
 OLD_SQL = (
     "INSERT INTO hub.task_supervision (id, org_id, task_id, session_id, event, key, person_at, heads, wake_id,"
@@ -57,11 +67,15 @@ OLD_SQL = (
     " LATERAL (SELECT (ARRAY['woken', 'delivered', 'escalated', 'cleared'])[1 + g %% 4] AS event) e"
 )
 TASK_SQL = (
-    "INSERT INTO hub.task_supervision (id, org_id, task_id, session_id, event, key, person_at, heads, at)"
-    " SELECT gen_random_uuid(), org_id, task_id, session_id, 'woken', %s, person_at - interval '1 day', '[]',"
-    " at - make_interval(days => 2, secs => g) FROM hub.task_supervision, generate_series(1, %s) g WHERE id = %s"
+    "INSERT INTO hub.task_supervision (id, org_id, task_id, session_id, event, key, person_at, heads, wake_id, reason,"
+    " at) SELECT gen_random_uuid(), org_id, task_id, session_id, e.event, %s, person_at - interval '1 day', '[]',"
+    " CASE WHEN e.event = 'delivered' THEN gen_random_uuid() END, CASE WHEN e.event = 'escalated' THEN 'limit' END,"
+    " at - make_interval(days => 2, secs => g) FROM hub.task_supervision, generate_series(1, %s) g,"
+    + EVENTS
+    + " WHERE id = %s"
 )
-"""Older rows of the measured task under an older input of a person: its newest row stays its wake."""
+"""Older rows of the measured task under an older input of a person (wakes, escalations and deliveries reported after
+them, `EVENTS`): its newest row stays its wake."""
 WAKE_SQL = (
     "INSERT INTO hub.task_supervision (id, org_id, task_id, session_id, event, key, person_at, heads, at)"
     " SELECT %s, org_id, task_id, session_id, 'woken', key, person_at, heads, at FROM hub.task_supervision"
@@ -89,6 +103,12 @@ def _volume(ops: Ops, owner: psycopg.Connection[Any], session: str) -> None:
     owner.execute(OLD_SQL, (ops.desk.org, KEY, now - timedelta(days=3), now, OLD_ROWS))
     [(count,)] = ops.desk.rows("SELECT count(*) FROM hub.task_supervision WHERE at > %s", now - LIST_WINDOW)
     assert count >= OTHER_WAKES + WAKES
+    [(late,)] = ops.desk.rows(
+        "SELECT count(*) FROM hub.task_supervision d WHERE d.event = 'delivered' AND d.at > %s AND EXISTS (SELECT 1"
+        " FROM hub.task_supervision x WHERE x.task_id = d.task_id AND x.event = 'escalated' AND x.at < d.at)",
+        now - LIST_WINDOW,
+    )
+    assert late >= OTHER_TASKS  # deliveries reported after an escalation, in the listed window
 
 
 @pytest.mark.timing
@@ -167,3 +187,42 @@ def test_the_attention_refresh_of_a_supervised_task_stays_below_100_ms(
         ok(browser.put(f"/v1/tasks/{task}/fields", json={"status": statuses[0]}))
 
     _measure(ops, monkeypatch, {"PUT /v1/tasks/{task}/fields (status, supervised task)": (put, lambda: None)})
+
+
+@pytest.mark.timing
+def test_the_statements_of_the_sweep_stay_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sweep is a job, no request, but its statements hold rows a request may wait for: the candidates
+    (`store.candidates`, `_CANDIDATES`, a whole pass of `SWEEP_LIMIT`) and the facts of one woken task (`facts.read`:
+    its task, session, attention inputs and pull requests), each within 100 ms on the same volume."""
+    _wakes(ops)
+    session, _listed = _seed(ops, owner, monkeypatch)
+    _volume(ops, owner, session)
+    quiet(migrated_db, *(f"hub.{table}" for table in (*SEEDED, "task_supervision")))
+    [(task,)] = ops.desk.rows(
+        "SELECT task_id FROM hub.task_supervision WHERE event = 'woken' AND key <> %s ORDER BY at, id LIMIT 1", KEY
+    )
+    now = _now(ops)
+    statements: dict[str, Callable[[Any], Any]] = {
+        "sweep _CANDIDATES (store.candidates)": lambda connection: store.candidates(connection, SWEEP_LIMIT, now),
+        "sweep facts (facts.read, woken task)": lambda connection: facts.read(connection, task, now),
+    }
+    measured: dict[str, list[float]] = {}
+    with ops.hub.pool.connection() as connection:
+        assert len(store.candidates(connection, SWEEP_LIMIT, now)) >= WAKES
+        assert facts.read(connection, task, now) is not None
+        for name, statement in statements.items():
+            for _ in range(WARM):
+                statement(connection)
+            gc.collect()
+            found = []
+            for _ in range(CALLS):
+                start = time.perf_counter()
+                statement(connection)
+                found.append(time.perf_counter() - start)
+            measured[name] = found
+    for name, durations in measured.items():
+        print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
+    over = {name: [round(v * 1000, 1) for v in durations if v >= BOUND_SECONDS] for name, durations in measured.items()}
+    assert not any(over.values()), {name: found for name, found in over.items() if found}

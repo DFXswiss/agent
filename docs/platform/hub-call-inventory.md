@@ -721,16 +721,17 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - #1503 lets the audit guard of a write request (`agent_hub.http.writelog`) probe only the newest row the request appended instead of reading back all of them (100 for a delivered report).
 - Before and after #1503, 200 requests each (`tests/platform/hub/monitorops/test_notices_timing.py`), on one 4-core work VM with PostgreSQL 16, base 250e7d1: `delivered` slowest, p99 and median 16.9, 16.7, 14.3 → 14.1, 13.9, 12.3 ms; the other paths unchanged within 1 ms.
 - ADR-1490 adds the kind `supervision` to both routes and one correlated subquery (the task's newest row of `hub.task_supervision`, by the index `task_supervision_task`) to the attention statement `_INPUTS`.
-- Measured 2026-12-17 for #1490 on one 4-core work VM, interleaved base, head, base, head over two rounds, 200 warm requests per route and run after 20 unmeasured ones, with the repository's `_measure` (slowest, p99 and median in ms), base c3ce65b (develop) and head of #1490 after its repair.
-- Kind `monitor` (`tests/platform/hub/monitorops/test_notices_timing.py`), GET: base 3.4, 3.3, 2.8 and 3.2, 3.2, 2.8; head 4.4, 4.3, 3.3 and 4.1, 3.9, 3.2.
-- Kind `monitor`, POST delivered: base 19.5, 18.5, 14.7 and 17.1, 17.0, 14.5; head 18.4, 17.2, 14.4 and 18.5, 18.4, 14.3; held, refused and a repeated delivered stay at or below 4.9 on both sides.
-- Kind `supervision` (head only, `tests/platform/hub/supervision/test_supervision_timing.py`): 100 wakes of the measured device (99 listed), 20,000 wakes of the last day of 2,000 idle main sessions on another device and 200,000 older rows, beside the monitor test's volume.
-- Its GET: 6.5, 6.3, 4.9 in both rounds; held 3.4, 3.3, 2.4 and 2.8, 2.8, 2.4; refused 5.1, 3.7, 2.5 and 4.6, 3.1, 2.5; delivered 4.0, 3.8, 3.3 and 5.7, 5.7, 3.5; delivered again 4.2, 4.2, 2.9 and 3.8, 3.8, 2.9.
-- Before its repair the list of wakes read every wake of the last day of every device (16.8 ms in the database, GET 99.5, 88.7, 18.6 at this volume); it now starts from the live sessions of the calling device (`session_device_live`) and the newest row of each of their tasks (0.5 ms in the database).
-- `_INPUTS`, through `PUT /v1/tasks/{task}/fields` with a change of the status (it refreshes the attention record): base 8.3, 8.1, 6.2 and 9.4, 8.5, 6.1; head 8.6, 8.4, 6.3 and 8.6, 8.3, 6.2, and for a task with its wake and 2,000 older rows of its own 8.5, 8.4, 7.0 and 8.3, 8.0, 6.6.
-- The coordinator's kind in the same head runs: GET 6.8, 6.6, 6.0 and 6.8, 6.7, 5.7; every POST at or below 4.5.
-- No request of #1490's measurement went over 100 ms.
-- These #1490 figures were measured on a base and head without #1503; #1503 changes only the audit guard behind `delivered`.
+- Measured again 2026-12-17 at the final head of #1490 (code of eaed37c) on one 2-core work VM with PostgreSQL 16, interleaved base, head, base, head over two rounds, 200 requests per route and run after 20 warm ones, with the repository's `_measure` (slowest, p99 and median in ms), base 65dd025 (the merge base with develop, with #1503).
+- Kind `monitor` (`tests/platform/hub/monitorops/test_notices_timing.py`), GET: base 4.1, 4.1, 2.9 and 3.2, 2.9, 2.3; head 3.6, 3.6, 2.7 and 3.1, 3.1, 2.7.
+- Kind `monitor`, POST delivered: base 16.7, 16.5, 12.5 and 11.7, 11.6, 10.5; head 11.9, 11.8, 10.5 and 14.4, 13.1, 10.5; held, refused and a repeated delivered stay at or below 7.4 on both sides.
+- Kind `supervision` (head only, `tests/platform/hub/supervision/test_supervision_timing.py`): 100 wakes of the measured device (99 listed), 20,000 rows of the last day of 2,000 idle main sessions on another device and 200,000 older rows, beside the monitor test's volume.
+- The rows of the other device's tasks are wakes, escalations and deliveries reported after the escalation, so the newest row of each of those tasks is such a late `delivered` row; the older rows hold all four events.
+- Its GET: 5.4, 5.4, 4.3 and 5.4, 5.4, 4.4; held 2.3, 2.3, 1.8 and 3.9, 3.5, 1.8; refused 2.6, 2.4, 1.8 and 5.2, 3.2, 1.8; delivered 3.1, 3.1, 2.5 and 3.8, 3.6, 2.6; delivered again 2.7, 2.6, 2.0 and 2.6, 2.6, 2.0.
+- Before an earlier repair the list of wakes read every wake of the last day of every device (16.8 ms in the database, GET 99.5, 88.7, 18.6 at this volume); it starts from the live sessions of the calling device (`session_device_live`) and the newest row of each of their tasks (0.5 ms in the database).
+- `_INPUTS`, through `PUT /v1/tasks/{task}/fields` with a change of the status (it refreshes the attention record), for a task with a person's prompt on the monitor volume: base 8.8, 8.5, 5.7 and 7.3, 7.3, 5.2; head 7.8, 7.6, 5.3 and 8.1, 8.1, 5.3.
+- The same for a task with its wake and 2,000 older rows of its own (wakes, escalations and deliveries after them): 8.8, 8.3, 5.8 and 7.0, 6.8, 5.7.
+- The sweep's statements on the same volume, timed around each call on one connection (no route runs them): `_CANDIDATES` (`store.candidates`, a pass of 500) 0.7, 0.6, 0.6 and 0.7, 0.7, 0.6; the facts of a woken task (`facts.read`) 2.1, 1.9, 1.6 and 2.1, 2.0, 1.6.
+- No request or statement of #1490's measurement went over 100 ms.
 
 ### P5
 
