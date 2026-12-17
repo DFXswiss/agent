@@ -246,6 +246,7 @@ The review follows item 4:
    A new head invalidates the local CI report.
    A review declaration stays valid when its head is the current head, or a commit after the pull request base that the current head still contains, every file changed between that commit and the current head ends with `.md`, and the comment was created after that named commit.
    The base commit itself, an older commit, an unrelated head, a diverged head, and an ancestor with a non-markdown change after it do not stay valid.
+   The one other change a declaration stays valid over is screenshot baselines of a pinned adopter, approved by a visual review of exactly the current head ([Visual review of screenshot baselines](#visual-review-of-screenshot-baselines)).
    If the guard cannot read that ancestry or the change list, the declaration does not count.
    A compare file list that is missing, malformed, or 300 entries long (GitHub's cap without a truncation flag) fails closed; an empty readable list counts as no changed files.
    A stale first-run declaration fails with `review head <a> is not the current head <b>`, naming both short heads; the return-to-draft comment keeps that sentence.
@@ -269,6 +270,18 @@ The review follows item 4:
 
 `agent allow --action pr-ready` only checks task state when spine is attached; it is not itself the leave-draft verdict.
 Leaving draft is **Ready for review**, not pull-request completion.
+
+### Visual review of screenshot baselines
+
+The workflow for a head that only refreshes screenshot baselines after both reviews passed ([ADR-1525](platform/adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md), [a38.md](a38.md#visual-review-of-screenshot-baselines)):
+
+1. The new baselines come from the repository's own baseline workflow on the pull request's branch (`github.workflow_dispatch`), in a commit that changes nothing else.
+2. A review session that did not author the change compares each changed image at the reviewed head and at the new head, without a build or a test suite.
+3. It posts one visual review comment for exactly the new head and the reviewed head, listing every added, modified, removed and renamed baseline with its blob SHA (`agent_cli.a38_visual.record_body`), `approved` with `defects` 0 or `rejected` with its findings.
+4. The gates then count the Review 1 and Review 2 of the reviewed head for the new head: the approval gate and the guard for Ready, `github.merge`, the Ready rule of the platform and auto-merge for the merge.
+5. The light checks of the new head must pass, and a required local CI report must be one of the new head, as for every head.
+
+The carry ends with the next push: a head with new baselines needs a new visual review, and a head with any other change needs both code reviews.
 
 ## Merge / completion
 
