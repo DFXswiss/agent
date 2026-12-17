@@ -242,7 +242,7 @@ export function CommunityScreen() {
       data-read={visit.read === 'read'}
     >
       <header className="flex flex-col gap-2">
-        <h1 className="text-xl font-bold tracking-tight">{t('community.title')}</h1>
+        <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('community.title')}</h1>
         <p className="text-sm text-gray-700">{t('community.intro')}</p>
       </header>
       {(phase === 'idle' || phase === 'loading') && (

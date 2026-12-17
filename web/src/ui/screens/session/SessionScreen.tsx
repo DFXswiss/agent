@@ -84,7 +84,10 @@ function SessionView({ entry }: { readonly entry: SessionEntry }) {
   return (
     <main className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 md:gap-6 md:p-8" data-testid="session.screen">
       <header className="flex flex-col gap-2">
-        <h1 className="flex flex-wrap items-center gap-4 text-xl font-bold tracking-tight" data-testid="session.title">
+        <h1
+          className="flex flex-wrap items-center gap-4 text-[26px] leading-8 font-bold tracking-tight"
+          data-testid="session.title"
+        >
           {node !== undefined && node.depth > 0
             ? t('task.chat.subagent', { path: node.path.join('.') })
             : t('session.title')}

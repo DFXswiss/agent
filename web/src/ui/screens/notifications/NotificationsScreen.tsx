@@ -111,7 +111,7 @@ export function NotificationsScreen() {
       data-testid="notifications.screen"
     >
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-bold tracking-tight">{t('notifications.title')}</h1>
+        <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('notifications.title')}</h1>
         {unread && (
           <button
             type="button"

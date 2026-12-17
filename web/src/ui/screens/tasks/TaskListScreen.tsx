@@ -149,7 +149,7 @@ export function TaskListScreen() {
       data-testid="tasks.screen"
     >
       <div className="flex flex-wrap items-center justify-between gap-x-4">
-        <h1 className="text-xl font-bold tracking-tight" data-testid="tasks.title">
+        <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="tasks.title">
           {t('tasks.wg.title', { name })}
         </h1>
         <nav className="flex flex-wrap items-center gap-x-4" aria-label={t('tasks.wg.links')}>

@@ -334,7 +334,9 @@ function Conversation() {
           <span aria-hidden="true">←</span>
           {t('direct.conversation.back')}
         </Link>
-        <h1 className="break-words text-xl font-bold tracking-tight">{t('direct.conversation.title', { name })}</h1>
+        <h1 className="break-words text-[26px] leading-8 font-bold tracking-tight">
+          {t('direct.conversation.title', { name })}
+        </h1>
       </header>
       {known && !writable && (
         <p className="text-sm text-gray-700" data-testid="direct.not-member">

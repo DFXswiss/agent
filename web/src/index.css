@@ -49,10 +49,22 @@
 
   /* Section 12.3a: the colours are the tokens of the theme (`theme/tokens.ts`); their two sets are base styles of
      the Tailwind configuration, the light one being the look of the base. */
+  /* The DFX Work design sets text at 14 px (`text-sm`); headings, figures and fields name their own size. */
   body {
     background-color: rgb(var(--theme-surface-page));
     color: rgb(var(--theme-text));
+    font-size: 0.875rem;
+    line-height: 1.25rem;
     -webkit-font-smoothing: antialiased;
+  }
+
+  /* On a touch screen a field keeps 16 px: Safari zooms into any smaller one. */
+  @media (pointer: coarse) {
+    input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color']),
+    select,
+    textarea {
+      font-size: 1rem;
+    }
   }
 
   /* In the dark theme a text field, a select and a text area stand on the theme's surface instead of the browser's

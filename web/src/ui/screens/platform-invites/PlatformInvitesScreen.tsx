@@ -278,7 +278,7 @@ export function PlatformInvitesScreen() {
       className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
       data-testid="platform-invites.screen"
     >
-      <h1 className="text-xl font-bold tracking-tight">{t('platform-invites.title')}</h1>
+      <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('platform-invites.title')}</h1>
       {created !== null && <Result created={created} onDone={() => setCreated(null)} />}
       {created === null && mode === 'closed' && (
         <button

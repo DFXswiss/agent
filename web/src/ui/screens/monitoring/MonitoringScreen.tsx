@@ -48,7 +48,7 @@ export function MonitoringScreen() {
   return (
     <section className="flex flex-col gap-4 p-4" data-testid="monitoring.screen">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-xl font-bold tracking-tight" data-testid="monitoring.title">
+        <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="monitoring.title">
           {t('monitoring.title')}
         </h1>
         {unassigned > 0 && (

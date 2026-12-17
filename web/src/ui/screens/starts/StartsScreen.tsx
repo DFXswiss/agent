@@ -358,7 +358,7 @@ export function StartsScreen() {
       className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
       data-testid="starts.screen"
     >
-      <h1 className="text-xl font-bold tracking-tight">{t('starts.title')}</h1>
+      <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('starts.title')}</h1>
       <p className="text-sm text-gray-700">{t('starts.intro')}</p>
       <div className="flex flex-wrap items-center gap-4">
         <button

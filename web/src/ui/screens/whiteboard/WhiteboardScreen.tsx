@@ -45,7 +45,7 @@ export function WhiteboardScreen() {
       className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
       data-testid="whiteboard.screen"
     >
-      <h1 className="text-xl font-bold tracking-tight" data-testid="whiteboard.title">
+      <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="whiteboard.title">
         {title}
       </h1>
       <nav aria-label={t('whiteboard.levels')} className="flex gap-1 overflow-x-auto" data-testid="whiteboard.levels">

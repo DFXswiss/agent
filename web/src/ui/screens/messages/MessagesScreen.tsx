@@ -193,7 +193,7 @@ export function MessagesScreen() {
       data-testid="direct.screen"
     >
       <header className="flex flex-col gap-1">
-        <h1 className="text-xl font-bold tracking-tight">{t('direct.title')}</h1>
+        <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('direct.title')}</h1>
         <p className="text-sm text-gray-700">{t('direct.intro')}</p>
       </header>
       <LoadState load={load} retry={retry} />

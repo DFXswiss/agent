@@ -138,7 +138,7 @@ export function TasksLandingScreen() {
     >
       <div className="flex flex-col justify-between gap-x-4 gap-y-2 md:flex-row md:items-start">
         <div className="flex min-w-0 flex-col gap-1">
-          <h1 className="text-xl font-bold tracking-tight" data-testid="tasks.landing.title">
+          <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="tasks.landing.title">
             {t('tasks.overview.title')}
           </h1>
           <p className="text-sm text-gray-700">{t('tasks.overview.intro')}</p>

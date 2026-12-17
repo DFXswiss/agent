@@ -268,7 +268,7 @@ export function OrchestratorScreen() {
       className="mx-auto flex w-full max-w-xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
       data-testid="hosted.screen"
     >
-      <h1 className="text-xl font-bold tracking-tight" data-testid="hosted.title">
+      <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="hosted.title">
         {t('hosted.title')}
       </h1>
       <p className="text-sm text-gray-700" data-testid="hosted.about">

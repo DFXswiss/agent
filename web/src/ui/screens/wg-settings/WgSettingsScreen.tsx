@@ -313,7 +313,7 @@ export function WgSettingsScreen() {
       >
         {t('wg-settings.back')}
       </Link>
-      <h1 className="text-xl font-bold tracking-tight" data-testid="wg-settings.title">
+      <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="wg-settings.title">
         {t('wg-settings.title')}
         {directory.workgroups.has(wg) && (
           <span className="block text-base font-normal">{directory.workgroups.get(wg)}</span>
