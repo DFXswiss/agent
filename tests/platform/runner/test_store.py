@@ -649,6 +649,20 @@ TABLES = {
     "subscription_renewal": ["id", "owner_id", "base_version", "base_record", "record", "created_at"],
     # 20261214101500_credential_renewal: renewals of an owner's own subscription login not yet confirmed by the hub
     "credential_renewal": ["owner_id", "kind", "base_version", "base_record", "record", "created_at"],
+    # 20261216230556_central_kept (ADR-538 section 4b point 3): a central executor's sealed copies and pre-check items
+    "central_kept_copy": [
+        "operation_id",
+        "session_id",
+        "type",
+        "result",
+        "gitstate",
+        "device_id",
+        "boot_key",
+        "due",
+        "kept_at",
+        "ended_at",
+    ],
+    "central_kept_params": ["operation_id", "session_id", "type", "items", "kept_at"],
     # 0035 (KOR-51, ADR-094 section 3): the rights profiles of the device's sessions
     "profile_state": ["id", "section", "received_at"],
     "session_profile": ["session_id", "profile", "created_at"],
