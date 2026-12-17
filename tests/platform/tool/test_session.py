@@ -411,6 +411,14 @@ def test_pair_session_options_and_session_mode(orch: Tool, hub: HubFake, tool: T
         ["github", "connect", "--private-key", "/var/lib/agent-orch/key.pem"],
         ["github", "connect", "--private-key=/x"],
         ["github", "connect", "--priv", "/x"],
+        # the person's steps of a subscription login (screen, click, provider passwords), also abbreviated
+        ["subscriptions", "add", "--vnc"],
+        ["subscriptions", "add", "--vn"],
+        ["subscriptions", "login", "--vnc"],
+        ["subscriptions", "check", "--click", "10,20"],
+        ["subscriptions", "check", "--cli=10,20"],
+        ["subscriptions", "mailbox", "--from-kas"],
+        ["subscriptions", "mailbox", "--from-k"],
         ["host", "on"],
         ["host", "release", "--wg", "w"],
         ["vnc"],
@@ -519,6 +527,10 @@ def test_refusal_rules() -> None:
     # a local option of one command refuses nothing elsewhere: `--pr` of another command stays open
     assert relay.refused_in_session(["milestone", "link-pr", "--pr", "1"]) is False
     assert relay.refused_in_session(["github", "connect", "--token", "-"]) is False
+    # a subscription login runs without the person's screen, click or provider passwords
+    assert relay.refused_in_session(["subscriptions", "add", "--org", "o"]) is False
+    assert relay.refused_in_session(["subscriptions", "check", "--relay"]) is False
+    assert relay.refused_in_session(["subscriptions", "list"]) is False
 
 
 def test_only_optimize_is_a_group_with_value_options() -> None:
@@ -530,12 +542,12 @@ def test_only_optimize_is_a_group_with_value_options() -> None:
     def walk(current: Any, path: list[str]) -> None:
         children = [
             action.choices
-            for action in current._actions  # noqa: SLF001 - argparse keeps its subparsers there
+            for action in current._actions
             if getattr(action, "choices", None) and isinstance(action.choices, dict)
         ]
         if not children:
             return
-        valued = [a for a in current._actions if a.option_strings and a.nargs != 0]  # noqa: SLF001
+        valued = [a for a in current._actions if a.option_strings and a.nargs != 0]
         if valued:
             found.append(" ".join(path))
         for name, child in children[0].items():

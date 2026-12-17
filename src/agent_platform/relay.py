@@ -104,9 +104,16 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
 LOCAL_OPTIONS: dict[tuple[str, ...], tuple[str, ...]] = {
     # `--from-gh` runs this computer's `gh auth token`; `--private-key` reads a key file of this computer
     ("github", "connect"): ("--from-gh", "--private-key"),
+    # the person's steps of a subscription login: taking over the screen of a check for humans (ADR-106 section 1),
+    # a person's click into that check (E-39) and replacing the mailbox passwords at the provider (`owner_only`)
+    ("subscriptions", "add"): ("--vnc",),
+    ("subscriptions", "login"): ("--vnc",),
+    ("subscriptions", "check"): ("--click",),
+    ("subscriptions", "mailbox"): ("--from-kas",),
 }
-"""Options of one command that act on the computer the tool runs on (ADR-1528 section 3): refused in session mode, also
-abbreviated (`path_option`'s rule, within that command only); the command itself runs (a token on stdin)."""
+"""Options of one command that act on the computer the tool runs on or are a step of the person (ADR-1528 section 3):
+refused in session mode, also abbreviated (`path_option`'s rule, within that command only); the command itself runs
+without them (`github connect` with a token on stdin, a subscription login without the screen or the click)."""
 PATH_OPTIONS = ("--output", "--config", "--file")
 """Options that make the tool write or read a path of its own account: refused in session mode. `--output` and
 `--config` write (its key store among them); `--file` reads (ADR-908, ADR-835 §2 F1): the tool runs as `agent-orch`,

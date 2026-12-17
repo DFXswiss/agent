@@ -1867,6 +1867,9 @@ Every request is audited with its agent for its user.
 - Actions: passkey-add, passkey-remove, the approval keys of a release to production, agents-pair (confirm), agents-revoke, recovery-new, credentials-rotate, the confirmation of a held message, session-orchestrator, the laptop bridge
   - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`)
   - Reason: ADR-1528 §3: the person's passkey, the account's security and the person's approvals stay with the person
+- Actions: the person's steps of a subscription login (`subscriptions add --vnc`, `subscriptions login --vnc`, `subscriptions check --click`, `subscriptions mailbox --from-kas`)
+  - Hosted orchestrator: refused (`not_in_session`); the commands run without these options
+  - Reason: ADR-1528 §3: a check for humans is the person's (ADR-106 §1, E-39), and the provider's mailbox passwords are the owner's
 - Actions: the commands that act on the computer the tool runs on (pairing, registering, recovering, the Claude Code login and service, a program login, windows, the MCP server and its installation, the community key server, `device add` and `device remove` of this computer, VNC)
   - Hosted orchestrator: refused (`not_in_session`)
   - Reason: ADR-1528 §3: in a session that computer is the guest's account that holds the agent's keys

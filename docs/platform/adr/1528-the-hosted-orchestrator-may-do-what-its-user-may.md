@@ -62,6 +62,7 @@ The hub refuses these routes to every agent paired to a platform session - the h
 - The owner's confirmation or decision of a held message or mail (`vault confirm`, `vault decide`), and of a session that uses a vault item: an approval of the person.
 - Setting whether the owner confirms each message, mail or session (`vault send`, `vault vm`, `mailbox write`): switching the person's approval off is the person's.
 - Making a session a main orchestrator and its handover: the person's passkey approval (ADR-082 section 6.4).
+- The person's steps of a subscription login (`relay.LOCAL_OPTIONS`): taking over the screen of a check for humans (`subscriptions add --vnc`, `subscriptions login --vnc`; ADR-106 section 1), a person's click into that check (`subscriptions check --click`; E-39) and replacing the mailbox passwords at the provider (`subscriptions mailbox --from-kas`); the commands run without these options.
 - The bridge of the person's own laptop (`host on`, `off`, `release`, `confirm`, `allow`, `revoke`): only the agent tool on that laptop (ADR-904 section 4).
 
 The tool also refuses the commands that act on the computer the tool runs on, which in a session is the guest's account that holds the agent's keys.
