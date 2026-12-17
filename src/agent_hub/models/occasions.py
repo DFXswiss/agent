@@ -21,14 +21,18 @@ after the lock of the audit chain):
   For a further subscription the record's write is also the change of its release
   (ADR-788 section 4: the use is sealed in the record and mirrored with it, trigger `release`): a session on a
   subscription that is no longer released for its organization is moved at once. A stored own subscription ends the
-  block a `401`/`403` put on it (`agent_hub.models.limits.renewed`), and its `exhausted` marks unless the route can
-  tell the new version is a login of the same account (`same_account`: a device's renewal of the stored login, or an
-  upload naming the account the current version was named with, `agent_hub.subscriptions.accounts.same`) - so its
-  waiting sessions are decided again at once and run on a new login; a session that kept its order through that
+  block a `401`/`403` put on it (`agent_hub.models.limits.renewed`), and a session that kept its order through that
   block gets the audit row `session.model_switched` with the cause `renewed` (HOT-26: the task's quiet line; its
-  runner continues it on the renewed record). A stored own subscription of the second program ends the blocks (and
-  marks, by the same rule) of its family's key alone (`limits.own_key` with the family), never the first program's,
-  and a session pinned to that family that kept its order through the block gets the same row `renewed`;
+  runner continues it on the renewed record). Its `exhausted` marks ended already in the transaction of the record's
+  write (`new_version`), so its waiting sessions are decided again here and run on the new login. A stored own
+  subscription of the second program ends the blocks of its family's key alone (`limits.own_key` with the family),
+  never the first program's, and a session pinned to that family that kept its order through the block gets the same
+  row `renewed`;
+- `new_version(...)` - in the transaction of the write of an owner's own subscription (both credential routes): the
+  `exhausted` marks of its key end (`limits.renewed_marks`) unless the route can tell the new version is a login of
+  the same account (`same_account`: a device's renewal of the stored login, or an upload naming the account the
+  current version was named with, `agent_hub.subscriptions.accounts.same`). In the write, not in `credential`: a
+  failure of the decision after the commit is only logged, and nothing else would end such a mark before its time;
 - `read(context, keys, now)` - new readings of some accesses reached the hub: the live sessions without an access
   that such an access may serve (`unserved`). An order without an access is no placement and names no access key,
   so neither a limit nor a reading of an access leads to its session by that key;
@@ -85,8 +89,8 @@ PROGRAM_KINDS = frozenset({"openai_api_key", "openai_subscription"})
 """The second agent program's own records under `CK` (the owner decision of 2026-12-14, ADR-1027): a model access of
 the sessions pinned to its family exactly like the first program's (`agent_hub.models.access.program_step`)."""
 PROGRAM_SUBSCRIPTIONS = {"openai_subscription": "openai"}
-"""The second program's own subscription by its family: a stored one ends the blocks and marks of its key
-(`limits.renewed`)."""
+"""The second program's own subscription by its family: a stored one ends the blocks (`limits.renewed`) and the marks
+(`limits.renewed_marks`) of its key."""
 KINDS = frozenset({SUBSCRIPTION, API_KEY}) | PROGRAM_KINDS
 """The credential kinds that are a model access."""
 REVIEW_SECONDS = 60.0
@@ -165,16 +169,23 @@ def task(
     return access.decide_again(connection, found, now, trigger=trigger, effects=effects, notices=notices)
 
 
-def _renewed(
-    connection: Connection, owner: UUID, now: datetime, family: str | None = None, *, same_account: bool = False
-) -> None:
+def new_version(connection: Connection, owner: UUID, kind: str, now: datetime, *, same_account: bool) -> None:
+    """A new version of the owner's own record of `kind` is written in this transaction (module docstring): for an own
+    subscription of either program that is not a login of the same account, the `exhausted` marks of its key end
+    (`limits.renewed_marks`); nothing for any other kind."""
+    if same_account or (kind != SUBSCRIPTION and kind not in PROGRAM_SUBSCRIPTIONS):
+        return
+    limits.renewed_marks(connection, owner, now, PROGRAM_SUBSCRIPTIONS.get(kind))
+
+
+def _renewed(connection: Connection, owner: UUID, now: datetime, family: str | None = None) -> None:
     """The owner's own subscription was stored again - the first program's, or with `family` that further program's
-    record: the blocks of its key end, and its `exhausted` marks unless the new version is a login of the same account
-    (`same_account`, `limits.renewed`), and each live session that kept its order through the block gets the row
-    `renewed` (module docstring; `access._holds` keeps such a session of either program). The caller holds the task
-    rows of all the owner's live sessions already (`credential`): the first row written here takes the lock of the
-    audit chain, and no task row may be locked after it - `lock_task` only reads a row this transaction holds."""
-    blocked = limits.renewed(connection, owner, now, family, same_account=same_account)
+    record: the blocks of its key end (`limits.renewed`), and each live session that kept its order through the
+    block gets the row `renewed` (module docstring; `access._holds` keeps such a session of either program). The
+    caller holds the task rows of all the owner's live sessions already (`credential`): the first row written here
+    takes the lock of the audit chain, and no task row may be locked after it - `lock_task` only reads a row this
+    transaction holds."""
+    blocked = limits.renewed(connection, owner, now, family)
     for session, task_id, device, model in connection.execute(_RENEWED, (blocked, owner)).fetchall():
         row = lock_task(connection, task_id)
         assert row is not None  # a session names its task
@@ -193,11 +204,9 @@ def credential(
     notices: list[Notification],
     record: UUID | None = None,
     removed: bool = False,
-    same_account: bool = False,
 ) -> list[UUID]:
     """A record of the owner's model access was stored, or `removed` (module docstring): `record` names a further
-    subscription, None the owner's own (primary) record of `kind`; `same_account`: the stored own subscription is a
-    login of the account its former version held (`limits.renewed`). The sessions asked; none for any other kind."""
+    subscription, None the owner's own (primary) record of `kind`. The sessions asked; none for any other kind."""
     if kind not in KINDS:
         return []
     bound.bind(config)
@@ -211,12 +220,12 @@ def credential(
     # chain, and every other writer of a session takes its task row before that lock
     access.lock_tasks(connection, asked)
     if record is None and kind == SUBSCRIPTION and not removed:
-        _renewed(connection, owner, now, same_account=same_account)
+        _renewed(connection, owner, now)
     elif record is None and kind in PROGRAM_SUBSCRIPTIONS and not removed:
-        # the second program's own record ends the blocks and marks of its family's key alone (`limits.own_key`), and
-        # a pinned session that kept its order through such a block (`access._holds`) gets the row `renewed`, as the
-        # first program's
-        _renewed(connection, owner, now, PROGRAM_SUBSCRIPTIONS[kind], same_account=same_account)
+        # the second program's own record ends the blocks of its family's key alone (`limits.own_key`), and a pinned
+        # session that kept its order through such a block (`access._holds`) gets the row `renewed`, as the first
+        # program's
+        _renewed(connection, owner, now, PROGRAM_SUBSCRIPTIONS[kind])
     trigger = access.STORED if record is None else access.RELEASE
     return access.decide_again(connection, asked, now, trigger=trigger, effects=effects, notices=notices)
 
@@ -242,7 +251,6 @@ def credential_stored(
     *,
     record: UUID | None = None,
     removed: bool = False,
-    same_account: bool = False,
 ) -> list[UUID]:
     """`credential` in a transaction of its own, for the routes that store or remove a record: called **after** the
     transaction of the record's write committed. That write appends audit rows, so it holds the lock of the audit
@@ -265,7 +273,6 @@ def credential_stored(
                 notices=notices,
                 record=record,
                 removed=removed,
-                same_account=same_account,
             )
     except Exception as error:
         LOG.warning("access.occasion_failed owner=%s kind=%s error=%s", owner, kind, type(error).__name__)

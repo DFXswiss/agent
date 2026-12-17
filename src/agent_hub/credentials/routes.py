@@ -50,9 +50,10 @@ section 8; any other kind with it is `400 params_invalid`): when that account is
 owner's organizations nothing is stored (`409 subscription_duplicate_account`,
 `agent_hub.subscriptions.accounts.refuse_duplicate`); otherwise the naming is kept with the record, and a write without
 it forgets the previous naming until the next measurement names the account again. A write that names the account the
-current version was named with is a login of the same account (`accounts.same`, read before the write): its occasion
-keeps the used-up marks of the own subscription, as a device's renewal of a stored login does; every other new version
-ends them (`agent_hub.models.limits.renewed`, ADR-818 section 6 amendment 2026-12-17).
+current version was named with is a login of the same account (`accounts.same`, read before the write): it keeps the
+used-up marks of the own subscription, as a device's renewal of a stored login does; every other new version of an own
+subscription ends them in the transaction of its write (`agent_hub.models.occasions.new_version`, ADR-818 section 6
+amendment 2026-12-17).
 
 A `telegram_bot` write names the bot's plaintext ID (`bot_id`; required for this kind, `400 request_invalid` with
 pointer `/bot_id` for every other kind or when missing), mirrored in `hub.telegram_bot_use` in the record's
@@ -224,13 +225,13 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
 
     effects = Effects()
 
-    def work(connection: Any) -> tuple[records.Change, list[Notification], bool]:
+    def work(connection: Any) -> tuple[records.Change, list[Notification]]:
         same = False
         if subscription:
             # HOT-39: an account that is an organization's subscription is never stored again as an own one
             accounts.refuse_duplicate(connection, user, body.account_ref)
             # a login of the account the current version holds (the sync of the owner's tool) keeps the marks of the
-            # own subscription (`limits.renewed`); read before this upload names its account
+            # own subscription (`occasions.new_version`); read before this upload names its account
             same = accounts.same(connection, user, body.account_ref)
         change = records.put_record(
             connection,
@@ -245,18 +246,20 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
         )
         if subscription:
             accounts.uploaded(connection, user, body.account_ref, now)
+        # a new login ends the used-up marks of the own subscription with the write itself (ADR-818 section 6)
+        occasions.new_version(connection, user, found_kind, now, same_account=same)
         # E-05 (ADR-079): tasks that failed for want of model access continue by themselves
         model_retry.after_credential(connection, user, found_kind, now, effects)
         account = account_change(connection, user, "credential_changed", now, target=found_kind)
-        return change, account, same
+        return change, account
 
-    change, account, same = await _in_transaction(context, work)
+    change, account = await _in_transaction(context, work)
     notices.hint_devices(change.devices, user)
     await publish_rows_async(context, account)
     effects.flush()
     # ADR-818 section 6: the hub decides the access of the owner's live sessions again - after the commit of the
     # record, in a transaction that locks the task rows before any audit row (`occasions.credential_stored`)
-    await asyncio.to_thread(occasions.credential_stored, context, user, found_kind, now, same_account=same)
+    await asyncio.to_thread(occasions.credential_stored, context, user, found_kind, now)
     return {"version": change.version}
 
 
@@ -385,6 +388,9 @@ async def put_device_credential(
             root_key=context.config.platform_root_key,
             bot_id=body.bot_id,
         )
+        # a renewal of the stored login is the same account and keeps the used-up marks of the own subscription; a
+        # login on the device may be another one and ends them with the write (`occasions.new_version`)
+        occasions.new_version(connection, owner_id, kind, now, same_account=body.renewal is not None)
         # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079)
         model_retry.after_credential(connection, owner_id, kind, now, effects)
         return change
@@ -393,10 +399,8 @@ async def put_device_credential(
     notices.hint_devices(change.devices, owner_id)
     effects.flush()
     # and the same occasion to decide the access of the owner's live sessions again (ADR-818 section 6), after the
-    # commit of the record (`occasions.credential_stored`); a renewal of the stored login is the same account, a
-    # login on the device may be another one (`limits.renewed`)
-    same = body.renewal is not None
-    await asyncio.to_thread(occasions.credential_stored, context, owner_id, kind, now, same_account=same)
+    # commit of the record (`occasions.credential_stored`)
+    await asyncio.to_thread(occasions.credential_stored, context, owner_id, kind, now)
     return {"version": change.version}
 
 

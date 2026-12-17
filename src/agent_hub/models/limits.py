@@ -84,10 +84,11 @@ that shows the access free). A newer fact sets `ended_at` and names itself in `e
 `version`; NULL for an end made before the column existed and for the end of an own subscription's block by its stored
 record). Nothing is deleted (E-66).
 
-**A new version of an own subscription** (`renewed`) ends its blocks, and its `exhausted` marks - of a streak and of a
-provider's `retry_after` alike, with `ended_by` `version` - unless the hub can tell that the new version is a login
-of the same account (`same_account`: a renewal of the stored login by its device, or an upload that names the account
-the current version was named with, `agent_hub.subscriptions.accounts.same`): a new login of another account (a
+**A new version of an own subscription** ends its blocks (`renewed`), and its `exhausted` marks - of a streak and of a
+provider's `retry_after` alike, with `ended_by` `version`, in the transaction of the record's write (`renewed_marks`) -
+unless the hub can tell that the new version is a login of the same account (a renewal of the stored login by its
+device, or an upload that names the account the current version was named with,
+`agent_hub.subscriptions.accounts.same`): a new login of another account (a
 setup token above all, whose quota no reading shows) is tried at once instead of waiting until the former login's
 release. If it is used up too, its provider's next `429` marks it again by the rules above. The automatic re-store of
 the same login (a device's renewal, the owner tool's sync every few hours) keeps the marks: ending them would place
@@ -230,7 +231,7 @@ PROBATION_SPACING = ONE_ACT
 (module docstring, "Bounded flapping")."""
 ENDED_BY_READING, ENDED_BY_SUCCESS, ENDED_BY_VERSION = "reading", "success", "version"
 """The newer facts that end a limit (`ended_by`); `version`: a new version of an own subscription ended its `exhausted`
-mark (`renewed`)."""
+mark (`renewed_marks`)."""
 RECORD_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 """An access key that is the ID of a subscription record."""
 
@@ -387,30 +388,27 @@ _RENEWED_MARKS = (
     "UPDATE hub.access_limit SET ended_at = %s, ended_by = %s WHERE access_key = %s AND kind = 'exhausted'"
     " AND ended_at IS NULL AND (until IS NULL OR until > %s)"
 )
-"""End the `exhausted` marks of an own subscription that still hold at a new version of it (`renewed`)."""
+"""End the `exhausted` marks of an own subscription that still hold at a new version of it (`renewed_marks`)."""
 
 
-def renewed(
-    connection: Connection,
-    owner: UUID | str,
-    at: datetime,
-    family: str | None = None,
-    *,
-    same_account: bool = False,
-) -> list[UUID]:
+def renewed_marks(connection: Connection, owner: UUID | str, at: datetime, family: str | None = None) -> int:
+    """A new version of the owner's own subscription that is not a login of the same account (module docstring: "A
+    new version of an own subscription"): its `exhausted` marks that still hold end, with `ended_by` `version`
+    (nothing is deleted, E-66) - of the first program's record, or with `family` of that further program's record only
+    (`own_key`). Called in the transaction of the record's write (`agent_hub.models.occasions.new_version`), so the
+    end never depends on the decision after its commit. The number of marks ended."""
+    return int(connection.execute(_RENEWED_MARKS, (at, ENDED_BY_VERSION, own_key(owner, family), at)).rowcount)
+
+
+def renewed(connection: Connection, owner: UUID | str, at: datetime, family: str | None = None) -> list[UUID]:
     """The owner's own subscription record changed (a new version, a new record or its removal): the blocks of it
-    end, and - unless the new version is a login of the same account (`same_account`, module docstring: "A new
-    version of an own subscription") - its `exhausted` marks that still hold, with `ended_by` `version` (nothing is
-    deleted, E-66); of the first program's record, or with `family` of that further program's record only
-    (`own_key`). The sessions whose refusals made the blocks, by ID - an ended mark adds none."""
-    key = own_key(owner, family)
+    end (module docstring; nothing is deleted, E-66) - of the first program's record, or with `family` of that
+    further program's record only (`own_key`). The sessions whose refusals made them, by ID."""
     rows = connection.execute(
         "UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s AND kind = 'blocked' AND ended_at IS NULL"
         " RETURNING session_id",
-        (at, key),
+        (at, own_key(owner, family)),
     ).fetchall()
-    if not same_account:
-        connection.execute(_RENEWED_MARKS, (at, ENDED_BY_VERSION, key, at))
     return sorted({UUID(str(row[0])) for row in rows})
 
 

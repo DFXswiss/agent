@@ -3,7 +3,7 @@ mark. The limits of an own subscription are kept per owner, not per record versi
 block, so an `exhausted` mark - from a provider's `retry_after` of up to 8 days, or from a streak - kept every session
 of the owner waiting until the former login's release, also after the owner stored a login of another account with
 free quota; a setup token's quota is never read, so no reading ended it either. Now a new version ends the marks
-(`limits.renewed`, `ended_by` `version`) unless the hub can tell it is a login of the same account, the waiting
+(`limits.renewed_marks` in the record's write, `ended_by` `version`) unless the hub can tell it is a login of the same account, the waiting
 sessions are decided again at once and run on the new login, and a late `429` of the former login marks nothing."""
 
 from __future__ import annotations
@@ -97,9 +97,15 @@ def _new_version(keys: Keys, owner: str, kind: str = SUBSCRIPTION) -> datetime:
     return now
 
 
-def _stored(keys: Keys, owner: str, kind: str = SUBSCRIPTION, **options: Any) -> list[str]:
-    """The occasion of the stored record, as the credential routes call it after its commit; the sessions asked."""
+def _stored(
+    keys: Keys, owner: str, kind: str = SUBSCRIPTION, *, same_account: bool = False, **options: Any
+) -> list[str]:
+    """What the credential routes do with a stored record: `occasions.new_version` in the transaction of the write
+    (unless it is a removal), then the occasion after its commit; the sessions asked."""
     settings.unbind()  # the occasion binds the configuration itself
+    if not options.get("removed", False):
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            occasions.new_version(connection, UUID(owner), kind, _now(keys), same_account=same_account)
     effects, notices = Effects(), list[Notification]()
     with keys.hub.pool.connection() as connection, connection.transaction():
         asked = occasions.credential(
@@ -187,6 +193,7 @@ def test_a_new_version_ends_a_streak_mark_and_keeps_what_is_not_its_own(keys: Ke
     record = str(UUID(int=7))
     _limit(keys, record, "exhausted", other, at=now - timedelta(seconds=10), until=soon)
     with keys.hub.pool.connection() as connection, connection.transaction():
+        assert limits.renewed_marks(connection, writer, now) == 1
         assert limits.renewed(connection, writer, now) == [UUID(blocker)]
     assert _marks(keys, OWN(writer)) == [
         ("exhausted", None, None, None),  # it ended by its time: nothing to end
@@ -198,6 +205,7 @@ def test_a_new_version_ends_a_streak_mark_and_keeps_what_is_not_its_own(keys: Ke
     # the further program's own login ends its own key's mark only
     later = _wait(keys, 1)
     with keys.hub.pool.connection() as connection, connection.transaction():
+        assert limits.renewed_marks(connection, writer, later, "openai") == 1
         assert limits.renewed(connection, writer, later, "openai") == []
     assert _marks(keys, OWN(writer, "openai")) == [("exhausted", None, later, limits.ENDED_BY_VERSION)]
     assert [row[2] for row in _marks(keys, OWN(writer))] == [None, now, now]
@@ -228,7 +236,7 @@ def test_a_login_of_the_same_account_keeps_the_marks(keys: Keys) -> None:
 
 
 def test_a_new_login_of_the_further_program_ends_its_own_mark_alone(keys: Keys) -> None:
-    """The second program's own login shares the occasion (`occasions._renewed` with its family): its new version ends
+    """The second program's own login shares the rule (`occasions.new_version` with its family): its new version ends
     the marks of its family's key and never the first program's."""
     writer = keys.bill.scene.writer.id
     session = _session(keys)

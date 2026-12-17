@@ -7,21 +7,20 @@ session, the device's outbox (`POST /v1/device/outbox`) with an observation, a s
 session, the decision after a stored record of the second program (`occasions.credential_stored`) and a reading of
 the owners' own subscriptions under the family's key (`occasions.unserved`). The reads of the live sessions' orders
 start from the partial index `session_live` and never scan `hub.session`. A new login of the first program's own
-subscription (ADR-818 amendment of 2026-12-17, `_new_login`): the route's read of the account naming and the decision
-after the stored record that ends the own key's used-up mark; the outbox's `429` of that key now reads the time of the
-record's write as well (`_renewed_since`, in the figure of the first program's session).
+subscription (ADR-818 amendment of 2026-12-17, `_new_login`): the statements its routes run in the write - the read of
+the account naming and the end of the own key's used-up mark; the outbox's `429` of that key now reads the time of the
+record's write as well (`_renewed_since`, in the figure of the first program's session), and its `quota` item that
+the usage endpoint refused decides again for a session waiting on it (`_unavailable`).
 
-The volume (`volume`, shared with the route timing tests of the second program's login,
-`tests/platform/hub/credentials/login_timing.py`) is an estimate of production's: no production row was read.
+The volume (`volume`, shared with the route timing tests of the logins, `tests/platform/hub/credentials/login_timing.py`)
+is an estimate of production's: no production row was read.
 
-The "before" figures of ADR-1191 section 6 are taken by these same tests on the base branch's source: a worktree of
-the base with this file, `test_program_limits.py`, `credentials/test_device.py`, `credentials/conftest.py`,
-`credentials/login_timing.py` and the three `credentials/test_program_login*_timing.py` copied in, run with
-`AGENT_HUB_E87_BEFORE=1` (`BEFORE`). Before and after are so measured the same way - the same volume, `TRIES`, client
-and bound (CONTRIBUTING.md, "Every page within 100 ms": "measured the same way"). Only what the base cannot do
-changes: its own keys name no family (`_own`), the plans of the live sessions' reads are printed instead of asserted
-(the base has no `session_live`), and the cases of this change's own calls are left out (`AFTER_ONLY`,
-`if not BEFORE`). CI never sets the variable."""
+The "before" figures of ADR-1191 section 6 are taken by these same tests on the source of the base branch of the
+change that measures: a worktree of that base with this file and the timing files the change adds or changes copied
+in, run with `AGENT_HUB_E87_BEFORE=1` (`BEFORE`). Before and after are so measured the same way - the same volume,
+`TRIES`, client and bound (CONTRIBUTING.md, "Every page within 100 ms": "measured the same way"). Only the cases of the
+change's own calls, which the base does not have, are left out (`AFTER_ONLY`, `if not BEFORE`). CI never sets the
+variable."""
 
 from __future__ import annotations
 
@@ -252,10 +251,7 @@ def bound(keys: Keys) -> Iterator[None]:
 
 
 def _own(writer: str) -> tuple[str, str]:
-    """The keys the writer's pinned session runs under: the family's own keys, or on the base branch (`BEFORE`), whose
-    own keys name no family, the first program's."""
-    if BEFORE:
-        return limits.own_key(writer), limits.own_api_key(writer)
+    """The keys the writer's pinned session runs under: the family's own keys."""
     return limits.own_key(writer, FAMILY), limits.own_api_key(writer, FAMILY)
 
 
@@ -530,11 +526,11 @@ def _current_wait(keys: Keys, session: str) -> bool:
 
 
 def _new_login(keys: Keys, session: str, now: datetime) -> dict[str, list[float]]:
-    """The figures of the ADR-818 amendment of 2026-12-17 (a new login of an own subscription ends its used-up mark):
-    the read of the route that stores the first program's own subscription whether the upload is a login of the
-    same account (`accounts.same`, `PUT /v1/me/credentials/{kind}`), and the decision after the stored record
-    (`occasions.credential_stored`), which now also ends the `exhausted` marks of the own key (`limits.renewed`,
-    `_RENEWED_MARKS`) among the 250 ended ones of its history (`_HISTORY`) - each call finds one mark to end."""
+    """The statements of the ADR-818 amendment of 2026-12-17 (a new login of an own subscription ends its used-up
+    mark), which the routes that store an own subscription run in the transaction of the write: the read whether the
+    upload is a login of the same account (`accounts.same`) and the end of the `exhausted` marks of the own key
+    (`occasions.new_version`, `_RENEWED_MARKS`) among the 250 ended ones of its history (`_HISTORY`) - each call finds
+    one mark to end. The whole routes are measured in `tests/platform/hub/credentials/test_own_login_store_timing.py`."""
     writer = keys.bill.scene.writer.id
     own = limits.own_key(writer)
     figures: dict[str, list[float]] = {}
@@ -554,9 +550,11 @@ def _new_login(keys: Keys, session: str, now: datetime) -> dict[str, list[float]
             now,
         )
 
-    figures["occasions.credential_stored (claude_subscription stored, a new login)"] = _slowest_prepared(
-        mark, lambda: occasions.credential_stored(keys.hub, UUID(writer), "claude_subscription", now)
-    )
+    def end() -> None:
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            occasions.new_version(connection, UUID(writer), "claude_subscription", now, same_account=False)
+
+    figures["occasions.new_version (claude_subscription, a mark to end)"] = _slowest_prepared(mark, end)
     [(open_marks,)] = keys.rows(
         "SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND kind = 'exhausted' AND ended_at IS NULL", own
     )
@@ -593,9 +591,6 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
         ):
             nodes = _plan(connection, statement, params)
             scans = [node for node in nodes if node["Node Type"] == "Seq Scan" and _on_session(node)]
-            if BEFORE:  # the base has no session_live: its plan is shown, not judged
-                print(f"\nPLAN on the base, {len(scans)} Seq Scan node(s) on hub.session:\n{json.dumps(nodes)}")
-                continue
             assert scans == [], nodes
             assert any(node.get("Index Name") == "session_live" for node in nodes), nodes
         figures = {
@@ -629,9 +624,9 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
     figures.update(_unavailable(keys, first))
     timed, _pinned_changed = _outbox(keys, codex, "pinned session")
     figures.update(timed)
-    if not BEFORE:  # the cases of this change's own calls (module docstring)
-        figures.update(_first_placement(keys))
-        figures.update(_after_only(keys, codex, own, now))
+    figures.update(_first_placement(keys))
+    figures.update(_after_only(keys, codex, own, now))
+    if not BEFORE:  # the case of this change's own call (module docstring)
         figures.update(_new_login(keys, first, now))
     # one line per figure, each at the start of a line (pytest's progress may stand before the first print): the slowest
     # call (the figure held to the bound), then every call in milliseconds

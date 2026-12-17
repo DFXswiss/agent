@@ -67,7 +67,7 @@ _LIMITS = (
 )
 """The limits of one access key, newest first, after the cursor `(at, id)` (none: from the newest). `ended_by` is the
 column of `20261214163844_access_limit_ended_by`, which the hub's own writers (`limits.read`, `limits.worked`, and
-`limits.renewed` for an `exhausted` mark of the primary record a new version ended) set."""
+`limits.renewed_marks` for an `exhausted` mark of the primary record a new version ended) set."""
 
 
 @dataclass(frozen=True)

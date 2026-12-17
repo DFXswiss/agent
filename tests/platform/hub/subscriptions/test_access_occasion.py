@@ -9,13 +9,14 @@ the occasion decides is tested with real sessions in `tests/platform/hub/models/
 from __future__ import annotations
 
 import logging
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.models import occasions
+from agent_hub.models import limits, occasions
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.central.test_renewals import online, polls
 from tests.platform.hub.credentials.support import Desk
@@ -114,66 +115,98 @@ def test_the_owners_own_record_is_an_occasion(desk: Desk, calls: list[Call], pub
 def test_only_a_login_of_the_account_the_record_holds_is_the_same_account(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """ADR-818 section 6, amendment 2026-12-17: the occasion of a stored own subscription keeps its used-up marks
-    only for an upload that names the account its current version was named with (the owner tool's sync of the same
+    """ADR-818 section 6, amendment 2026-12-17: the write of an own subscription keeps its used-up marks only for an
+    upload that names the account its current version was named with (the owner tool's sync of the same
     login, `accounts.same`); a first upload, another account, an upload that names none (a setup token) and a login
     on a device end them."""
-    seen: list[bool] = []
-
-    def credential(connection: Any, owner: UUID, kind: str, now: Any, **options: Any) -> list[UUID]:
-        seen.append(options["same_account"])
-        return []
-
-    monkeypatch.setattr(occasions, "credential", credential)
+    monkeypatch.setattr(occasions, "credential", lambda *_args, **_options: [])
     writer, device = desk.scene.writer, desk.scene.device
+    key = limits.own_key(writer.id)
     first = desk.record(writer, KIND)
     record_id = first["header"]["id"]
 
-    def upload(version: int, ref: str | None) -> None:
+    def upload(version: int, ref: str | None) -> bool:
+        _mark(desk, key)
         record = first if version == 1 else desk.record(writer, KIND, version=version, record_id=record_id)
         body = {"record": record, "expected_version": version - 1, **({} if ref is None else {"account_ref": ref})}
         assert writer.browser.put(f"/v1/me/credentials/{KIND}", json=body).status_code == 200
+        return _open(desk, key) == 1
 
     one, other = "a" * 64, "b" * 64
-    upload(1, one)  # nothing was named before
-    upload(2, one)  # the sync stores the same login again
-    upload(3, other)  # a login of another account
-    upload(4, None)  # a setup token names no account
-    upload(5, other)  # the version before named none: the account is unknown
-    upload(6, other)
-    assert seen == [False, True, False, False, False, True]
+    kept = [
+        upload(1, one),  # nothing was named before
+        upload(2, one),  # the sync stores the same login again
+        upload(3, other),  # a login of another account
+        upload(4, None),  # a setup token names no account
+        upload(5, other),  # the version before named none: the account is unknown
+        upload(6, other),
+    ]
+    assert kept == [False, True, False, False, False, True]
     # a login on a device may be any account
+    _mark(desk, key)
     request = _request(desk, writer, device)
     newer = desk.record(writer, KIND, version=7, author=device, record_id=record_id)
     assert _own_device_put(desk.client(device), writer, newer, 6, request).status_code == 200
-    assert seen[6:] == [False]
+    assert _open(desk, key) == 0
 
 
 def test_a_renewal_of_the_stored_login_by_its_device_is_the_same_account(
     desk: Desk, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A device's renewal of the stored login (`renewal: true`, the second program's subscription) is a login of the
-    same account: its occasion keeps the used-up marks (`limits.renewed`); the login that stored it may be any."""
-    seen: list[bool] = []
-
-    def credential(connection: Any, owner: UUID, kind: str, now: Any, **options: Any) -> list[UUID]:
-        seen.append(options["same_account"])
-        return []
-
-    monkeypatch.setattr(occasions, "credential", credential)
+    same account: it keeps the used-up marks of the family's key; the login that stored it may be any and ends them."""
+    monkeypatch.setattr(occasions, "credential", lambda *_args, **_options: [])
     writer, device = desk.scene.writer, desk.scene.device
+    key, first_program = limits.own_key(writer.id, "openai"), limits.own_key(writer.id)
     online(desk, device)
     program_device(desk, device)
+    _mark(desk, key)
+    _mark(desk, first_program)
     first = desk.record(writer, "openai_subscription", author=device, body=PROGRAM_LOGIN)
     request_id = _own_request(desk, writer, device, "program.login", body=LOGIN_BODY)
     assert _own_device_put(desk.client(device), writer, first, 0, request_id).json() == {"version": 1}
+    assert (_open(desk, key), _open(desk, first_program)) == (0, 1)
     assert polls(desk, device) == [writer.id]
+    _mark(desk, key)
     body = {**PROGRAM_LOGIN, "token": "t2", "refresh_token": "r2"}
     renewed = desk.record(
         writer, "openai_subscription", author=device, version=2, record_id=first["header"]["id"], body=body
     )
     assert _renew(desk.client(device), writer, renewed, 1).json() == {"version": 2}
-    assert seen == [False, True]
+    assert (_open(desk, key), _open(desk, first_program)) == (1, 1)
+
+
+def test_the_marks_end_with_the_write_also_when_the_occasion_fails(desk: Desk, calls: list[Call]) -> None:
+    """The marks end in the transaction of the record's write (`occasions.new_version`), not in the decision after
+    its commit: an occasion that fails is only logged, and the new login is not left unused until the mark's time."""
+    writer = desk.scene.writer
+    key = limits.own_key(writer.id)
+    _mark(desk, key)
+    fails.append("database")
+    assert desk.put(writer, desk.record(writer, KIND), 0).status_code == 200
+    assert calls == []
+    assert _open(desk, key) == 0
+
+
+_MARK = (
+    "INSERT INTO hub.access_limit (id, access_key, kind, reason, at, until, org_id, session_id, device_id, created_at)"
+    " VALUES (gen_random_uuid(), %s, 'exhausted', 'retry_after', %s, %s, gen_random_uuid(), gen_random_uuid(), %s, %s)"
+)
+_OPEN = "SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND kind = 'exhausted' AND ended_at IS NULL"
+
+
+def _mark(desk: Desk, key: str) -> None:
+    """A provider's wait of three days marks `key` used up; every earlier mark of it ended before."""
+    now = desk.hub.clock()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s", (now, key))
+        connection.execute(_MARK, (key, now, now + timedelta(days=3), desk.scene.device.id, now))
+
+
+def _open(desk: Desk, key: str) -> int:
+    """The `exhausted` marks of `key` that have not ended."""
+    [(count,)] = desk.world.rows(_OPEN, key)
+    return int(count)
 
 
 def test_a_further_subscription_is_an_occasion(desk: Desk, calls: list[Call], published: MemoryPublisher) -> None:

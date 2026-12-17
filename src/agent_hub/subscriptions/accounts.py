@@ -25,7 +25,7 @@ selection (ADR-081 section 3) and spend the same quota twice.
 - `same(connection, owner, ref)`: an upload of the owner's primary record is a login of the account its current
   version was named with - the naming made since that version was written (by its upload or its measurement) names
   `ref`; never for an upload that names no account. A new version of such a login keeps the `exhausted` marks of the
-  own subscription (`agent_hub.models.limits.renewed`).
+  own subscription (`agent_hub.models.occasions.new_version`).
 """
 
 from __future__ import annotations
