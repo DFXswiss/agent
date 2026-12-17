@@ -1,5 +1,5 @@
-// The task page in two columns (ADR-906 sections 1, 2 and 10; work package WM-08) against the real hub, which has work
-// management switched on (a hub on `localhost` is the environment `local`), on the desktop and both phones, with the
+// The task page in two columns (ADR-906 sections 1, 2 and 10; work package WM-08) against the suite's test hub, which
+// runs with every feature on (`scripts/hub_test_server.py`), on the desktop and both phones, with the
 // data of the hub's own routes (`helpers/work.ts`, `seedTaskPage`): a topic with keys, a custom workflow with own
 // statuses whose moves need a person, every child completed or a resolution, a resolution, an own issue type, an epic
 // with a story and sub-tasks.

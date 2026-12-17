@@ -175,6 +175,18 @@ describe('the children', () => {
     t.client.on('POST /v1/tasks/rank', () => null);
     await expect(rankTask(t.context, 'c2', { before: 'c1' })).rejects.toBeInstanceOf(HubError);
   });
+
+  it('writes nothing into the store when the move answers after a sign-out', async () => {
+    const t = await taskWorld();
+    const late = taskRow(t, { task_id: 'late' });
+    t.client.on('POST /v1/tasks/rank', () => {
+      // a sign-out while the move runs
+      t.store.reset();
+      return { tasks: [late] };
+    });
+    await rankTask(t.context, 'late', { before: 'c1' });
+    expect(t.store.getState().tasks.tasks.late).toBeUndefined();
+  });
 });
 
 describe('the parents a task may take', () => {

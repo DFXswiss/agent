@@ -91,10 +91,12 @@ export type Anchor = { readonly before: string } | { readonly after: string };
 
 /** Moves `task` before or after its anchor (module comment); the store holds the hub's row once it answers. */
 export async function rankTask(context: TasksContext, task: string, anchor: Anchor): Promise<void> {
+  const generation = context.store.generation;
   const place = 'before' in anchor ? { before_task_id: anchor.before } : { after_task_id: anchor.after };
   const body = await context.client.request('POST', '/v1/tasks/rank', { body: { task_ids: [task], ...place } });
   if (!isRecord(body) || !Array.isArray(body.tasks) || !body.tasks.every(isTaskRow)) {
     throw new HubError('unavailable', 200);
   }
-  putTasks(context.store, body.tasks as TaskRow[]);
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation === generation) putTasks(context.store, body.tasks as TaskRow[]);
 }

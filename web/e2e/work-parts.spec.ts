@@ -1,5 +1,5 @@
-// The shared parts of work management (ADR-906 section 10; work package WM-06) against the real hub, which has work
-// management switched on (a hub on `localhost` is the environment `local`), on the desktop and both phones, with the
+// The shared parts of work management (ADR-906 section 10; work package WM-06) against the suite's test hub, which runs
+// with every feature on (`scripts/hub_test_server.py`), on the desktop and both phones, with the
 // data of the hub's own routes (`helpers/work.ts`): a topic with keys, a workflow with an own status and a condition,
 // an own issue type, an epic with a story and sub-tasks, a bug and a task without a topic.
 // - The task list names every task by its key before its title (the handle where its topic has no keys) and shows the
