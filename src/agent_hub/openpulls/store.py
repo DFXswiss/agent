@@ -1,10 +1,10 @@
 """The guard's decision for one open pull request (ADR-1517 section 2).
 
 **Which pull requests.** Every pull request the hub keeps open in a listed core repository (`hub.core_pull`,
-ADR-1137) with a responsible task: the newest link of `hub.core_pull_task` by the task's own working operation
-(`WORKING_ROLES`: it created, adopted, pushed, rebased, resolved or was asked to work on it) or by the task's ID in the
-title (`source` `title`). A link by a read, a comment or a review names no responsible task: a reviewer is not the
-author.
+ADR-1137) with a responsible task, by the rule of ADR-1137 section 6 that the read routes answer
+(`agent_hub.pulls.tasks.responsible`): the task of the newest `created` link while it is open, else the newest open
+task in a working role, else the closed task of the newest `created` link, else the task its title names. A link by a
+read, a comment or a review names no responsible task: a reviewer is not the author.
 
 **The rule** (`step`, one pull request in the caller's transaction): the pull request is left alone when
 
@@ -14,10 +14,13 @@ author.
 2. the task is in the working mode `coordinator` (its hub drives the pull request, ADR-1417);
 3. an agent of the task works: a session of any depth in a running state (`completion.RUNNING`), or an operation the
    task's session waits for (`accepted`, `executing`);
-4. the newest main session ended its turn or ended less than `GUARD_AFTER` ago (a turn may end for a moment; HOT-51
-   and the conflict watch start their own attempts first).
+4. the newest main session is `stopping`, or ended its turn or ended less than `GUARD_AFTER` ago (a turn may end for
+   a moment; HOT-51 and the conflict watch start their own attempts first; a person who just closed the task may
+   still label the pull request).
 
-Otherwise the hub orders once per pull request, head and session (`hub.open_pull_order`, unique):
+Rules 1 to 4 hold for an open and a closed task alike.
+
+Otherwise the hub orders once per pull request, head and session (`hub.core_pull_order`, unique):
 
 - **notice** - the newest main session of the open task has ended its turn (`idle`, `suspended`): the device hands
   the notice to it (`agent_hub.notices.pull`), which starts its next turn;
@@ -29,7 +32,8 @@ Otherwise the hub orders once per pull request, head and session (`hub.open_pull
   records it once (audit `pr.unattended` `gave_up`), and the task's attention shows it to its owner as every failed
   session does. A new head starts the rule anew.
 
-Each order is audited `pr.unattended {repo_id, number, step}` on the task, with the hub as actor.
+Each order is audited `pr.unattended {pull_id, number, step}` on the task, with the hub as actor (`pull_id` the hub's
+row of the pull request).
 
 **Locks.** The task's prompt lock is tried first (`tasks.service.PROMPT_LOCK`, the first lock of every writer of a
 task's prompts), then the task row without waiting (`watch._task_free`): a pull request whose task another writer holds
@@ -47,6 +51,7 @@ import psycopg
 
 from agent_hub.contexts import watch
 from agent_hub.crypto.ids import uuid7
+from agent_hub.pulls import tasks
 from agent_hub.scheduler import load
 from agent_hub.sessions.derive import CLOSED, STOPPING
 from agent_hub.sessions.effects import Effects
@@ -61,8 +66,6 @@ GUARD_AFTER = timedelta(minutes=10)
 """How long a main session's turn or the session itself may have ended before the hub acts (rule 4)."""
 LABEL_PREFIX = "waits-for:"
 """The label that records a person-wait on the pull request: `waits-for:<GitHub login of the person>` (rule 1)."""
-WORKING_ROLES = watch.WORKING_ROLES
-"""The roles of a link by which a task works on a pull request (ADR-650; `contexts.watch.WORKING_ROLES`)."""
 TURN_ENDED = ("idle", "suspended")
 ENDED = ("stopped", "failed")
 PENDING_OPERATIONS = ("accepted", "executing")
@@ -77,10 +80,8 @@ _CANDIDATES = (
     " ORDER BY p.repo_id, p.number LIMIT %s"
 )
 _PULL = (
-    "SELECT p.org_id, r.full_name, p.head_sha, p.labels, ct.task_id FROM hub.core_pull p"
+    "SELECT p.org_id, r.full_name, p.head_sha, p.labels, p.id FROM hub.core_pull p"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
-    " LEFT JOIN LATERAL (SELECT c.task_id FROM hub.core_pull_task c WHERE c.repo_id = p.repo_id AND c.number = p.number"
-    " AND (c.source = 'title' OR c.role = ANY(%s)) ORDER BY c.at DESC, c.id DESC LIMIT 1) ct ON true"
     " WHERE p.repo_id = %s AND p.number = %s AND p.state = 'open' AND r.unlisted_at IS NULL"
 )
 _NEWEST = (
@@ -105,6 +106,8 @@ class Pull:
     head_sha: str
     labels: tuple[str, ...]
     task_id: UUID | None
+    pull_id: UUID
+    """The hub's row of the pull request (`hub.core_pull.id`), which the audit names."""
 
 
 @dataclass(frozen=True)
@@ -136,10 +139,12 @@ def candidates(connection: Connection, limit: int, after: tuple[UUID, int] = FIR
 def read_pull(connection: Connection, repo_id: UUID, number: int) -> Pull | None:
     """The open pull request with its responsible task (module docstring), None when it is no longer open or its
     repository is no longer listed."""
-    row = connection.execute(_PULL, (list(WORKING_ROLES), repo_id, number)).fetchone()
+    row = connection.execute(_PULL, (repo_id, number)).fetchone()
     if row is None:
         return None
-    return Pull(repo_id, number, row[0], str(row[1]), str(row[2]), tuple(row[3] or ()), row[4])
+    found = tasks.responsible(connection, row[0], [(repo_id, number)]).get((repo_id, number))
+    task_id = None if found is None else UUID(found["task_id"])
+    return Pull(repo_id, number, row[0], str(row[1]), str(row[2]), tuple(row[3] or ()), task_id, row[4])
 
 
 def _prompt_lock(connection: Connection, task_id: UUID) -> bool:
@@ -153,21 +158,23 @@ def _prompt_lock(connection: Connection, task_id: UUID) -> bool:
 def _ordered(connection: Connection, pull: Pull, kind: str, session: UUID | None = None) -> bool:
     """Whether an order of `kind` exists for the pull request's head (and `session`, when given)."""
     found = connection.execute(
-        "SELECT 1 FROM hub.open_pull_order WHERE repo_id = %s AND number = %s AND head_sha = %s AND kind = %s"
+        "SELECT 1 FROM hub.core_pull_order WHERE repo_id = %s AND number = %s AND head_sha = %s AND kind = %s"
         " AND (%s::uuid IS NULL OR session_id = %s::uuid) LIMIT 1",
         (pull.repo_id, pull.number, pull.head_sha, kind, session, session),
     ).fetchone()
     return found is not None
 
 
-def _order(connection: Connection, pull: Pull, task: TaskRow, kind: str, session: UUID | None, now: datetime) -> None:
+def _order(
+    connection: Connection, pull: Pull, task: TaskRow, *, kind: str, session: UUID | None, now: datetime
+) -> None:
     """Store the order and audit it on the task (module docstring)."""
     connection.execute(
-        "INSERT INTO hub.open_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at)"
+        "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (uuid7(), pull.org_id, pull.repo_id, pull.number, pull.head_sha, task.id, kind, session, now),
     )
-    detail = {"repo_id": str(pull.repo_id), "number": pull.number, "step": kind}
+    detail = {"pull_id": str(pull.pull_id), "number": pull.number, "step": kind}
     audit(connection, HUB, AUDIT, task, now, detail=detail, session_id=session)
 
 
@@ -198,45 +205,71 @@ def _start(connection: Connection, task: TaskRow, now: datetime, online_seconds:
     return created
 
 
-def step(
-    connection: Connection, repo_id: UUID, number: int, now: datetime, *, online_seconds: int, effects: Effects
-) -> Step:
-    """The rule for one pull request in the caller's transaction (module docstring)."""
-    pull = read_pull(connection, repo_id, number)
+def _unlocked(connection: Connection, pull: Pull | None) -> Step | UUID:
+    """The task to decide on, or why the pull request is left alone before any lock (rule 1, or no known task); a
+    title may name a task the hub does not know."""
     if pull is None or pull.task_id is None:
         return Step("left", why="no_task")
     if person_wait(pull.labels) is not None:
         return Step("left", why="person")
     if connection.execute("SELECT 1 FROM hub.task WHERE id = %s", (pull.task_id,)).fetchone() is None:
-        return Step("left", why="no_task")  # a title may name a task the hub does not know
-    if not _prompt_lock(connection, pull.task_id) or not watch._task_free(connection, pull.task_id, "UPDATE"):
-        return Step("busy")
-    task = lock_task(connection, pull.task_id)
-    if task is None:
         return Step("left", why="no_task")
-    closed = task.state == CLOSED
-    if not closed:
-        busy = connection.execute(
-            _BUSY,
-            {"task": task.id, "running": list(RUNNING), "pending": list(PENDING_OPERATIONS), "mode": COORDINATOR},
-        ).fetchone()
-        if busy is not None and busy[0]:
-            return Step("left", why="working")
+    return pull.task_id
+
+
+def _held(connection: Connection, task: TaskRow, now: datetime) -> tuple[Step | None, tuple[Any, ...] | None]:
+    """Why the task is left alone (rules 2 to 4, for an open and a closed task alike), else None; and its newest main
+    session `(id, state, device, time of its newest transition)` (None without one)."""
+    busy = connection.execute(
+        _BUSY, {"task": task.id, "running": list(RUNNING), "pending": list(PENDING_OPERATIONS), "mode": COORDINATOR}
+    ).fetchone()
+    if busy is not None and busy[0]:
+        return Step("left", why="working"), None
     newest = connection.execute(_NEWEST, (task.id,)).fetchone()
-    if not closed and newest is not None:
-        if newest[1] == STOPPING or (newest[3] is not None and newest[3] > now - GUARD_AFTER):
-            return Step("left", why="recent")
-        if newest[1] in TURN_ENDED:
-            # the session the hub started for this head carries its notice already (its `start` order)
-            if _ordered(connection, pull, NOTICE, newest[0]) or _ordered(connection, pull, START, newest[0]):
-                return Step("told")
-            _order(connection, pull, task, NOTICE, newest[0], now)
-            return Step(NOTICE, device=newest[2])
+    if newest is not None and (newest[1] == STOPPING or (newest[3] is not None and newest[3] > now - GUARD_AFTER)):
+        return Step("left", why="recent"), newest
+    return None, newest
+
+
+def _notice(connection: Connection, pull: Pull, task: TaskRow, newest: tuple[Any, ...], now: datetime) -> Step:
+    """The notice to a newest main session whose turn has ended; the session the hub started for this head carries
+    its notice already (its `start` order)."""
+    if _ordered(connection, pull, NOTICE, newest[0]) or _ordered(connection, pull, START, newest[0]):
+        return Step("told")
+    _order(connection, pull, task, kind=NOTICE, session=newest[0], now=now)
+    return Step(NOTICE, device=newest[2])
+
+
+def step(
+    connection: Connection, repo_id: UUID, number: int, now: datetime, *, online_seconds: int, effects: Effects
+) -> Step:
+    """The rule for one pull request in the caller's transaction (module docstring)."""
+    pull = read_pull(connection, repo_id, number)
+    found = _unlocked(connection, pull)
+    if isinstance(found, Step):
+        return found
+    if not _prompt_lock(connection, found) or not watch._task_free(connection, found, "UPDATE"):
+        return Step("busy")
+    # the row exists (`_unlocked`) and the hub never deletes a task (E-66); `_unlocked` returned a task, so a pull
+    task, pull = cast(TaskRow, lock_task(connection, found)), cast(Pull, pull)
+    held, newest = _held(connection, task, now)
+    if held is not None:
+        return held
+    if task.state != CLOSED and newest is not None and newest[1] in TURN_ENDED:
+        return _notice(connection, pull, task, newest, now)
+    return _takeover(connection, pull, task, now, online_seconds=online_seconds, effects=effects)
+
+
+def _takeover(
+    connection: Connection, pull: Pull, task: TaskRow, now: datetime, *, online_seconds: int, effects: Effects
+) -> Step:
+    """A new main session of a closed task or of one whose session ended, once per head; after that, once, the record
+    that the hub gives up on this head (module docstring)."""
     if _ordered(connection, pull, START):
         if _ordered(connection, pull, GAVE_UP):
             return Step("told")
-        _order(connection, pull, task, GAVE_UP, None, now)
+        _order(connection, pull, task, kind=GAVE_UP, session=None, now=now)
         return Step(GAVE_UP)
     session = _start(connection, task, now, online_seconds, effects)
-    _order(connection, pull, task, START, session, now)
+    _order(connection, pull, task, kind=START, session=session, now=now)
     return Step(START)

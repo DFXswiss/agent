@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import pytest
@@ -17,11 +17,14 @@ import pytest
 from agent_hub import features
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
 from agent_hub.notices import pull
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls import jobs, store
+from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.prompts import OPEN_PULL_REASON, RETRY_REASONS
 from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.tasks.service import PROMPT_LOCK
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -50,22 +53,24 @@ def _sweep(ops: Ops, now: datetime, switches: features.Switches | None = None) -
     return jobs.sweep(SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=config))
 
 
-def _pull(ops: Ops, task: str, *, role: str | None = "created", labels: list[str] | None = None) -> str:
-    """An open pull request of a listed core repository linked to the task (ADR-1137): by the task's operation in
-    `role`, or by its title (`role` None)."""
+def _pull(
+    ops: Ops, task: str, *, role: str | None = "created", labels: list[str] | None = None, name: str = REPO
+) -> str:
+    """An open pull request of a listed core repository `name` linked to the task (ADR-1137): by the task's operation
+    in `role`, or by its title (`role` None)."""
     repo = str(uuid7())
     ops.desk.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
         " VALUES (%s, %s, %s, now(), 'ok', 60, false)",
         repo,
         ops.desk.org,
-        REPO,
+        name,
     )
     ops.desk.execute(
         "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
-        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by, labels) VALUES (%s, %s, %s,"
-        " %s, 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
-        " false, now(), 'reconcile', %s)",
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by, labels)"
+        " VALUES (%s, %s, %s, %s, 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(),"
+        " 'draft', true, false, false, now(), 'reconcile', %s)",
         str(uuid7()),
         ops.desk.org,
         repo,
@@ -93,16 +98,27 @@ def _link(ops: Ops, repo: str, task: str, role: str | None) -> None:
     )
 
 
-def _session(ops: Ops, session: str, state: str) -> None:
+def _session(ops: Ops, session: str, state: str, at: datetime) -> None:
+    """The session moves to `state` at `at`: its row and a transition of that time, the newest one the rule reads."""
     ops.desk.execute("UPDATE hub.session SET state = %s WHERE id = %s", state, session)
+    ops.desk.execute(
+        "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at) SELECT %s,"
+        " COALESCE(max(seq), 0) + 1, %s, %s, %s FROM hub.session_transition WHERE session_id = %s",
+        session,
+        state,
+        at,
+        at,
+        session,
+    )
 
 
 def _orders(ops: Ops, repo: str) -> list[tuple[Any, ...]]:
-    return ops.desk.rows(
-        "SELECT kind, session_id::text, head_sha, delivered_at IS NOT NULL FROM hub.open_pull_order WHERE repo_id = %s"
+    found = ops.desk.rows(
+        "SELECT kind, session_id::text, head_sha, delivered_at IS NOT NULL FROM hub.core_pull_order WHERE repo_id = %s"
         " ORDER BY ordered_at, id",
         repo,
     )
+    return cast(list[tuple[Any, ...]], found)
 
 
 def _notices(ops: Ops, device: Any = None) -> list[dict[str, Any]]:
@@ -117,11 +133,12 @@ def _post(ops: Ops, key: str, session: str, *, outcome: str = "delivered", cover
 
 
 def _main_sessions(ops: Ops, task: str) -> list[tuple[Any, ...]]:
-    return ops.desk.rows(
+    found = ops.desk.rows(
         "SELECT s.id::text, s.state, (SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id"
         " AND t.seq = 1) FROM hub.session s WHERE s.task_id = %s AND s.depth = 0 ORDER BY s.created_at, s.id",
         task,
     )
+    return cast(list[tuple[Any, ...]], found)
 
 
 def _task_state(ops: Ops, task: str) -> str:
@@ -130,7 +147,8 @@ def _task_state(ops: Ops, task: str) -> str:
 
 
 def _steps(ops: Ops, task: str) -> list[Any]:
-    return [row["detail"]["step"] for row in audit_rows(ops.desk, task) if row["action"] == store.AUDIT]
+    """The steps audited `pr.unattended` on the task, each detail checked against its contract (`audit_rows`)."""
+    return [row[3]["step"] for row in audit_rows(ops.desk, store.AUDIT) if str(row[2]) == task]
 
 
 def test_an_idle_task_with_an_open_pull_request_is_woken(ops: Ops, published: MemoryPublisher) -> None:
@@ -139,7 +157,7 @@ def test_an_idle_task_with_an_open_pull_request_is_woken(ops: Ops, published: Me
     now = _now(ops)
     task, session = ops.session()
     repo = _pull(ops, task)
-    _session(ops, session, "idle")
+    _session(ops, session, "idle", now)
     assert _sweep(ops, now) == {"left": 1}  # its turn just ended: no notice yet
     assert _orders(ops, repo) == []
     assert _sweep(ops, now + LATER) == {"notice": 1}
@@ -157,7 +175,9 @@ def test_an_idle_task_with_an_open_pull_request_is_woken(ops: Ops, published: Me
         "line": pull.LINE,
         "covers": [str(order)],
     }
-    assert "waits-for:" in notice["text"] and notice["text"].endswith(pull.RULE)
+    assert pull.LABEL in notice["text"]
+    assert "current labels plus that one" in notice["text"]  # the list replaces every label: `ci` stays
+    assert notice["text"].endswith(pull.RULE)
     assert _notices(ops, ops.scene.other_device) == []  # not the session's device
     assert _sweep(ops, now + LATER) == {"told": 1}  # ordered once per head and session
     held = _post(ops, notice["id"], session, outcome="held")
@@ -187,28 +207,33 @@ def test_an_orphaned_pull_request_gets_a_takeover(ops: Ops) -> None:
     closed = ops.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
     assert closed.status_code == 200, closed.text
     assert _task_state(ops, task) == "closed"
-    assert _sweep(ops, now) == {"start": 1}  # a closed task waits for nothing
+    _session(ops, session, "stopping", now)
+    assert _sweep(ops, now + LATER) == {"left": 1}  # its session still stops
+    _session(ops, session, "stopped", now)
+    assert _sweep(ops, now) == {"left": 1}  # closed a moment ago: a person may still label it
+    started_at = now + LATER
+    assert _sweep(ops, started_at) == {"start": 1}
     assert OPEN_PULL_REASON in RETRY_REASONS
     first, started = _main_sessions(ops, task)
     assert (first[0], started[2]) == (session, OPEN_PULL_REASON)
     assert _task_state(ops, task) != "closed"
     assert _orders(ops, repo) == [("start", started[0], HEAD, False)]
     assert _steps(ops, task) == ["start"]
-    assert _sweep(ops, now) == {"left": 1}  # the new session starts: an agent works
+    assert _sweep(ops, started_at) == {"left": 1}  # the new session starts: an agent works
     # its start ended its turn on the test's device: the notice of the takeover goes to it
     ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, started[0])
-    _session(ops, started[0], "idle")
+    _session(ops, started[0], "idle", started_at)
     [notice] = _notices(ops)
     assert (notice["session_id"], notice["text"]) == (started[0], pull.text("start", REPO, NUMBER, HEAD))
     assert "started this session" in notice["text"]
-    assert _sweep(ops, now + LATER) == {"told": 1}  # its `start` order carries the notice: no second one
+    assert _sweep(ops, started_at + LATER) == {"told": 1}  # its `start` order carries the notice: no second one
     assert _post(ops, notice["id"], started[0]).json() == {"state": "delivered"}
     # the session the hub started ended again without a new head: recorded once, no second start
-    _session(ops, started[0], "failed")
-    assert _sweep(ops, now + LATER) == {"gave_up": 1}
-    assert _sweep(ops, now + LATER) == {"told": 1}
+    _session(ops, started[0], "failed", started_at)
+    assert _sweep(ops, started_at + LATER) == {"gave_up": 1}
+    assert _sweep(ops, started_at + LATER) == {"told": 1}
     assert len(_main_sessions(ops, task)) == 2
-    assert _steps(ops, task) == ["start", "gave_up"]
+    assert _steps(ops, task) == ["start", "delivered", "gave_up"]
     assert [row[0] for row in _orders(ops, repo)] == ["start", "gave_up"]
 
 
@@ -219,7 +244,7 @@ def test_a_task_whose_session_ended_is_started_again(ops: Ops) -> None:
     now = _now(ops)
     task, session = ops.session()
     repo = _pull(ops, task)
-    _session(ops, session, "stopped")
+    _session(ops, session, "stopped", now)
     assert _sweep(ops, now) == {"left": 1}
     assert _sweep(ops, now + LATER) == {"start": 1}
     assert [row[2] for row in _main_sessions(ops, task)] == [None, OPEN_PULL_REASON]
@@ -232,10 +257,11 @@ def test_a_pull_request_that_waits_for_a_person_is_left_alone(ops: Ops) -> None:
     now = _now(ops)
     task, session = ops.session()
     repo = _pull(ops, task, labels=["ci", "Waits-For:owner-login"])
-    _session(ops, session, "idle")
+    _session(ops, session, "idle", now)
     assert _sweep(ops, now + LATER) == {"left": 1}
     closed = ops.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
     assert closed.status_code == 200
+    _session(ops, session, "stopped", now)
     assert _sweep(ops, now + LATER) == {"left": 1}  # also a closed task is not taken over
     assert _orders(ops, repo) == []
     assert _steps(ops, task) == []
@@ -252,16 +278,17 @@ def test_a_working_agent_and_the_coordinator_hold_the_guard_back(ops: Ops) -> No
     task, session = ops.session()
     repo = _pull(ops, task)
     assert _sweep(ops, now + LATER) == {"left": 1}  # the main session works
-    _session(ops, session, "idle")
+    _session(ops, session, "idle", now)
     child = str(uuid7())
     ops.desk.execute(
-        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at) SELECT %s, id, org_id,"
-        " wg_id, owner_id, 1, 'working', now() FROM hub.task WHERE id = %s",
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state, created_at)"
+        " SELECT %s, id, org_id, wg_id, owner_id, %s, 1, 'working', now() FROM hub.task WHERE id = %s",
         child,
+        session,
         task,
     )
     assert _sweep(ops, now + LATER) == {"left": 1}  # a subagent works
-    _session(ops, child, "idle")
+    _session(ops, child, "idle", now)
     operation, _answer = ops.decide(session, "github.get_checks")
     assert _sweep(ops, now + LATER) == {"left": 1}  # the session waits for its operation
     ops.desk.execute("UPDATE hub.operation SET state = 'succeeded' WHERE id = %s", operation)
@@ -280,20 +307,21 @@ def test_the_switch_off_orders_and_lists_nothing(ops: Ops) -> None:
     now = _now(ops)
     task, session = ops.session()
     repo = _pull(ops, task)
-    _session(ops, session, "idle")
+    _session(ops, session, "idle", now)
     assert _sweep(ops, now + LATER, features.Switches("prd")) == {}
     assert _orders(ops, repo) == []
     assert _sweep(ops, now + LATER) == {"notice": 1}
     assert len(_notices(ops)) == 1
-    assert pull.listed(None, ops.device.id, 10, features.Switches("prd")) == []
-    assert pull.listed(None, ops.device.id, 0, features.Switches("dev")) == []
+    device = UUID(str(ops.device.id))
+    assert pull.listed(None, device, 10, features.Switches("prd")) == []  # off: nothing is read
+    assert pull.listed(None, device, 0, features.Switches("dev")) == []  # no room left in the answer
 
 
 def test_a_closed_or_unlisted_pull_request_is_no_candidate(ops: Ops) -> None:
     now = _now(ops)
     task, session = ops.session()
     repo = _pull(ops, task)
-    _session(ops, session, "idle")
+    _session(ops, session, "idle", now)
     ops.desk.execute("UPDATE hub.core_pull SET state = 'merged' WHERE repo_id = %s", repo)
     assert _sweep(ops, now + LATER) == {}
     ops.desk.execute("UPDATE hub.core_pull SET state = 'open' WHERE repo_id = %s", repo)
@@ -303,3 +331,40 @@ def test_a_closed_or_unlisted_pull_request_is_no_candidate(ops: Ops) -> None:
     untied = _pull(ops, str(uuid7()))  # a link to a task the hub does not know
     assert _sweep(ops, now + LATER) == {"left": 1}  # nothing to wake
     assert _orders(ops, untied) == []
+    # a pull request that ended between the candidates and its decision is left alone
+    ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE repo_id = %s", untied)
+    with transaction(ops.hub.pool) as connection:
+        found = store.step(connection, UUID(untied), NUMBER, now, online_seconds=60, effects=Effects())
+    assert found == store.Step("left", why="no_task")
+
+
+def test_a_task_another_writer_holds_is_decided_by_the_next_pass(ops: Ops) -> None:
+    """The task's prompt lock (a person's follow-up being written) is only tried: the pull request is `busy` and the
+    next pass decides it; nothing waits."""
+    now = _now(ops)
+    task, session = ops.session()
+    _pull(ops, task)
+    _session(ops, session, "idle", now)
+    with transaction(ops.hub.pool) as other:
+        other.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, task))
+        assert _sweep(ops, now + LATER) == {"busy": 1}
+    assert _sweep(ops, now + LATER) == {"notice": 1}
+
+
+def test_a_failing_decision_ends_only_its_own_pull_request(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    now = _now(ops)
+    task, session = ops.session()
+    first = _pull(ops, task)
+    second = _pull(ops, task, name="invented-org/second-core")
+    _session(ops, session, "idle", now)
+    decide = store.step
+
+    def failing(connection: Any, repo_id: UUID, *args: Any, **kwargs: Any) -> store.Step:
+        if str(repo_id) == first:
+            raise RuntimeError("invented failure")
+        return decide(connection, repo_id, *args, **kwargs)
+
+    monkeypatch.setattr(store, "step", failing)
+    assert _sweep(ops, now + LATER) == {"notice": 1}
+    assert _orders(ops, first) == []
+    assert [row[0] for row in _orders(ops, second)] == ["notice"]

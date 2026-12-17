@@ -36,7 +36,8 @@ def sweep(context: Any) -> dict[str, int]:
     now = context.clock()
     with transaction(context.pool) as connection:
         pulls = store.candidates(connection, SWEEP_LIMIT, _after[0])
-    _after[0] = pulls[-1] if pulls else store.FIRST
+    # a full pass goes on after its last pull request; a shorter one reached the end, so the next starts at the first
+    _after[0] = pulls[-1] if len(pulls) == SWEEP_LIMIT else store.FIRST
     counted: dict[str, int] = {}
     for repo_id, number in pulls:
         effects = Effects()

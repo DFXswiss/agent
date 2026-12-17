@@ -223,8 +223,8 @@ def test_switches_of_an_environment() -> None:
             "features misses keys: ai_value, auto_fix_conflicts, coordinator_base_merge, coordinator_check_triage,"
             " coordinator_light_on_push, coordinator_review1_scope, coordinator_review_carry, cost_monitoring,"
             " device_capacity_charts, device_retirement, direct_messages, mac_booking, milestones, multi_agent,"
-            " open_pull_guard, pulls_stale_by_person, referral, repo_overview, start_device_capacity, start_net_free, task_glance,"
-            " task_handling, urgency_quota_pause, vm_classes, work_management, workspace_usage",
+            " open_pull_guard, pulls_stale_by_person, referral, repo_overview, start_device_capacity, start_net_free,"
+            " task_glance, task_handling, urgency_quota_pause, vm_classes, work_management, workspace_usage",
         ),
         (changed(("features", "ai_value"), drop=True), "features misses keys: ai_value"),
         (changed(("features", "start_device_capacity"), drop=True), "features misses keys: start_device_capacity"),
