@@ -1499,9 +1499,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ([spec/11-agent-access.md](spec/11-agent-access.md) §6); die Passkey-Zustimmung des Menschen zu einem neuen
   Hauptorchestrator seines Kontos ([Idee 34](#k-idee-34), [A3](#a-3), [E-27](#e-27)); das Lösen einer Prüfung für
   Menschen, das nie ein Agent übernimmt ([E-39](#e-39)).
-- **Umsetzung:** teils – die Funktionsgleichheit ist gebaut ([ADR-056](adr/056-delegated-agent-access.md),
-  `agent_hub/agents/scope.py`, [agent-parity.md](agent-parity.md)); zwei ungeschriebene Ungleichbehandlungen stehen
-  unter [Offene Abweichungen](#d-offen).
+- **Umsetzung:** die Funktionsgleichheit ist gebaut ([ADR-056](adr/056-delegated-agent-access.md),
+  `agent_hub/agents/scope.py`, [agent-parity.md](agent-parity.md)).
+  Seit dem Entscheid des Owners vom 2026-12-17 ([ADR-1528](adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md)) darf auch der gehostete Orchestrator alles, was sein Nutzer darf.
+  Seine geschriebenen Ausnahmen sind dort abschließend genannt: Passkey, Sicherheit des Kontos, Zustimmungen der Person und Befehle, die auf dem eigenen Rechner des Werkzeugs wirken.
   **Die geschriebenen Ausnahmen sind durch [E-55](#e-55) neu gefasst**
   (2026-12-04, [ADR-563](adr/563-one-account-model.md) §10.5): (a) eine WebAuthn-Zeremonie braucht einen
   Authenticator – eine Eigenschaft der Methode Passkey, nicht einer Art von Konto; (b) einen neuen Hauptorchestrator
@@ -4492,17 +4493,6 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 - Regel / Stelle: [E-32](#e-32) Arbeitsweisen
   - Gebauter Stand heute: Werkzeug `agent`, alter Hub und die Werkzeuge, mit denen die Plattform gebaut wird, laufen lokal; es gibt keine wählbare Arbeitsweise; A38 kann die Slots nicht auf Programme verschiedener Anbieter legen (nur Claude Code, [§4 Punkt 6](#k-4-b6))
   - Schließt: Pakete nach [ADR-098](adr/098-working-modes.md) §9
-- Regel / Stelle: [E-49](#e-49) Arbeitsweise einschalten im gehosteten Orchestrator
-  - Gebauter Stand heute: Eine Person schaltet eine Arbeitsweise im Web ein.
-    Eine Plattform-Session und ihr Agent tun das nur über die Operation `task.mode` mit dem Zitat der Anweisung ([ADR-098](adr/098-working-modes.md) §3).
-    Der gehostete Orchestrator darf aber nur seine lesenden Nachschlage-Operationen ausführen, nicht `task.mode` ([ADR-320](adr/320-hosted-orchestrator.md) §3, [ADR-912](adr/912-orchestrator-reads-code-and-web-pages.md)) und kann deshalb eine Arbeitsweise auch auf ausdrückliche Anweisung seiner Person nicht einschalten (ausser den Arbeitsweisen, die seine eigene Aufgabe weitergibt).
-    Auflistung, Ausschalten und Weitergeben sind freigegeben.
-    Vorläufig gilt die geschriebene Ausnahme in [ADR-320](adr/320-hosted-orchestrator.md) §3: Der Orchestrator verweist die Person zum Einschalten auf das Web.
-    Varianten: (A) Das Profil `orchestrator` bekommt genau die Operation `task.mode`, nur für andere Aufgaben als die eigene.
-    Die Zitatprüfung des Runners lässt nur die Anweisung der Person einschalten.
-    (B) Die Ausnahme bleibt dauerhaft.
-    Empfehlung: A. Das Einschalten auf ausdrückliche Anweisung gehört zum Verwalten anderer Sessions, die Zitatprüfung schliesst eigenmächtiges Einschalten aus, und nur so ist der Agent der Person gleichgestellt (E-49)
-  - Schließt: Entscheid des Owners offen
 - Regel / Stelle: [E-50](#e-50) Zugangsdaten eines Benutzers auf einem neuen Gerät
   - Gebauter Stand heute: teils – Plattform-Geräte: jeder `CK`, den irgendein Plattform-Gerät hält, wird für den Plattform-Schlüssel eingepackt, und jedes zertifizierte Plattform-Gerät öffnet ihn sofort ([ADR-470](adr/470-platform-key.md), [spec/04-crypto.md](spec/04-crypto.md) §4.15).
     Offen: `CK` einer Person, den noch kein Plattform-Gerät hält, packt erst der Browser bzw. das Agent-Werkzeug der Person ein (ADR-470 §6 b); Geräte einer Organisation bekommen `CK` weiter nur über einen Halter (W2)

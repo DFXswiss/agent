@@ -315,6 +315,7 @@ The review does not change files.
   A new test that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration is added to the `except` list of the tests class in `.github/auto-merge.json` in the same pull request, so that such a change is never tests-only.
   A person still merges the release pull requests, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
   A person may set a pull request's auto-merge `off` (the opt-out) or stop the workgroup's auto-merge (the emergency stop); an agent never merges and never switches auto-merge on, and it may switch it off.
+  The one exception is the user's hosted orchestrator, which switches auto-merge on for its user on its user's word, as the user may ([ADR-1528](docs/platform/adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md)); it never merges either.
 - **A test or a review you started yourself runs to the end.**
   This is a rule of an agent's own local work, not of the GitHub CI above: a test run, a suite, a review lane or a review subagent that an agent starts in its session, its work VM or with `test.run` is not cancelled because new commits arrived or because it takes long; its result is recorded and used, also for an older head.
   Only the agent that started it, or a person, may decide to stop it.

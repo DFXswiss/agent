@@ -7,7 +7,7 @@ account `agent-orch` with the input on stdin. It is the guest's own command (`re
 agent cannot run it: not on a command line of the session, because the session users can neither read nor start the
 tool in `/opt/agent-orch` nor enter its state directory (the OS account `agent-orch`, 05-runner.md section 17.4; only
 the guest control process runs it as that account), and not through the MCP server's `run`, which refuses it
-(`connector.REFUSED`). It is not in `relay.SESSION_ALLOWED`.
+(`connector.REFUSED`). It is in `relay.SESSION_REFUSED`.
 
 1. stdin `{session_id, task_id, text, prompt_id}`: the session the guest runs the orchestrator in, that session's task
    as the guest recorded it, the text (`tasks.PROMPT_MAX` characters, not blank) and the ID the prompt event takes (a
@@ -22,8 +22,8 @@ the guest control process runs it as that account), and not through the MCP serv
    again), else `not_orchestrator`. An answer of another shape is `hub_refused` (`response_invalid`, as
    `telegrambot.hub_state`), never `not_orchestrator`.
 3. The text goes as an ordinary prompt of that task, sealed and signed by this agent (`tasks.send_prompt`) with
-   `"channel": "telegram"` in its body and `prompt_id` as its event ID, through `POST /v1/tasks/{task}/prompts` (a
-   write of `agent_hub.agents.scope.ORCHESTRATION_WRITES`) with `running_only`: a Telegram text never starts a main
+   `"channel": "telegram"` in its body and `prompt_id` as its event ID, through `POST /v1/tasks/{task}/prompts` with
+   `running_only`: a Telegram text never starts a main
    session and never reopens the task - the hub decides that under the task's locks, in the transaction of the write,
    so a main session that ended or a task closed after step 2 is `409 orchestrator_unavailable` (`not_running`) with
    nothing stored, which this command answers `not_orchestrator`. The answer is `{event_id, scope_seq, session_id}`;

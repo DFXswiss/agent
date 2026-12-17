@@ -684,7 +684,7 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `telegram status|connect --confirm-notice [--username]|link [--request <id> [--wait N]]|unlink <telegram user id>|disconnect`
   - Effect: ADR-706: the user's own Telegram bot of the hosted orchestrator, the settings section "Telegram" of 06-web.md §8.4 (a new `link` answers the code at once, `--wait` only with `--request`, else `invalid_argument` `wait_needs_request`;
     `telegram_bot` record, token from stdin only, never as an argument, never printed or logged - the user's agent runs all five, `connect` too, on a command line or through the connector's `run` with the token as its `stdin`, however the user gave it (owner rule of 2026-12-10), and passes `--confirm-notice` only after the user agreed -, `GET /v1/me/telegram`,
-    the device request `telegram.link` - `hub_error` `peer_outdated` with the `devices` whose runner has no Telegram bridge yet; another user's bot `bot_in_use`) – commands of the user's agent, not of the hosted orchestrator, whose `relay.SESSION_ALLOWED` is unchanged
+    the device request `telegram.link` - `hub_error` `peer_outdated` with the `devices` whose runner has no Telegram bridge yet; another user's bot `bot_in_use`) – commands of the user's agent, which the hosted orchestrator runs for its user as well (ADR-1528)
 - Command: `api <METHOD> <path> [--body …]`
   - Effect: the generic signed call
 - Command: `org list|create|show|leave|rotate|catch-up`, `org rename --org --name`, `org invite --org [--role admin|member] [--wg …] [--expires-hours] [--message <text>|-] [--name]`, `org invite-revoke --org --invite`, `org join`, `org admit --org --user <id|account code> --name [--role admin|member] [--wg …]`, `org member-name --org --user <id|account code|invite id> --name`,
@@ -1267,7 +1267,7 @@ in with another one; `claude service install` syncs once first and installs noth
   - Protection: every one is a full delegation of its person (as one was); each has its own keys, certificate and approval: a pairing still needs the person (the passkey gesture, or for the hosted orchestrator the person's browser session, §11a); the list shows all of them; revocation is per agent and leaves the others untouched
   - Residual risk: there is no upper limit on the number of orchestrators (owner's order); the surface grows with the number of agents a person keeps, and the person decides how many
 - Attacker: An orchestrator of the person closes the task of the hosted orchestrator (ADR-320, ADR-432, ADR-763)
-  - Protection: closing a task is one of the orchestration writes (`agents/scope.ORCHESTRATION_WRITES`) of the person's agents; the end of the session revokes that hosted orchestrator's agent (`session_ended`, §11.5), and the audit names the agent that acted
+  - Protection: closing a task is a write every agent of the person may make (ADR-056 §4, ADR-1528); the end of the session revokes that hosted orchestrator's agent (`session_ended`, §11.5), and the audit names the agent that acted
   - Residual risk: one orchestrator of a person can end the session of the hosted one this way; the person sees it in the task list and the agent list, and the next opening of `/orchestrator` reopens the same task (ADR-763 §5)
 - Attacker: Compromised computer of the agent
   - Protection: private key `0600`; revocation in the settings

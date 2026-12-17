@@ -3,8 +3,8 @@ twin of `web/src/core/credentials/telegram.ts`, settings section "Telegram").
 
 The bot is the credential record `telegram_bot` (`contracts/credentials/telegram_bot.json`), sealed under the user's
 `CK` like every record (`credentials.put_record`/`read_record`, the body check `credentials.valid_telegram_bot`); the
-hub never sees the token. A command of the user's agent, never of the hosted orchestrator: none is in
-`relay.SESSION_ALLOWED`, and the hub admits none of their writes for that agent (`ORCHESTRATION_WRITES`).
+hub never sees the token. A command of the user's agent; since ADR-1528 the hosted orchestrator runs them for its
+user as well (none is in `relay.SESSION_REFUSED`).
 
 - `telegram status`: the stored bot as far as it may be shown - bot ID, username, the linked accounts (Telegram user
   ID and link time), the time of the notice's confirmation and the record's version, never the token or a chat ID

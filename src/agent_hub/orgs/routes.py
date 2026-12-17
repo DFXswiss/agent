@@ -24,6 +24,7 @@ from agent_hub import signals
 from agent_hub.agents import orchestrator
 from agent_hub.agents.identity import actor
 from agent_hub.agents.keys import key_id_of as agent_key_id
+from agent_hub.agents.scope import session_paired
 from agent_hub.errors import HubError
 from agent_hub.events.notify import announce
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
@@ -31,7 +32,14 @@ from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.log.state import DEVICE
 from agent_hub.notifications.rules import publish_rows, publish_rows_async
 from agent_hub.orgs import logs, rights
-from agent_hub.orgs.append import Appender, AppendResult, append_batch, browser_refuses, require_alongside
+from agent_hub.orgs.append import (
+    Appender,
+    AppendResult,
+    append_batch,
+    browser_refuses,
+    require_alongside,
+    trust_entry,
+)
 from agent_hub.orgs.genesis import Created, create_org
 from agent_hub.stream.publish import Audience, AudienceKind, close_keys, publish
 from agent_hub.workgroups import session_vm
@@ -285,6 +293,9 @@ async def post_log(context: Context, principal: CurrentPrincipal, org: str, body
     for index, entry in enumerate(body.entries):
         if browser_refuses(entry.get("body")):
             raise HubError("request_invalid", detail={"pointers": [f"/entries/{index}"]})
+    if session_paired(principal) and any(trust_entry(entry.get("body")) for entry in body.entries):
+        # the person's confirmation of an organization (ADR-082 section 9.1) stays with the person (ADR-1528 section 3)
+        raise HubError("forbidden")
     result = await asyncio.to_thread(_append, context, org_id, user_of(principal), body)
     await publish_append_async(context, result)
     return {"head": result.head.to_json()}

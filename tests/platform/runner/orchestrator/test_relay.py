@@ -5,7 +5,8 @@ The handler runs through the real journal consumer (`VmJournal`) on the migrated
 are checked against the contract fixtures of `guest/journal/hub.relay.json`.
 
 Attack cases (KOR-57): a record of a session without an orchestrator pairing, of another VM's session, of an ended
-session, or without a daemon is answered `refused` and never reaches the hub.
+session, or without a daemon is answered `refused` and never reaches the hub. Which routes the orchestrator's agent may
+call the hub alone decides (ADR-1528): the runner relays every request of the hosted orchestrator unchanged.
 """
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ from agent_runner.guestlink.client import JournalRecord
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.orchestrator import journal, store
 from agent_runner.orchestrator.env import install
+from agent_runner.profiles import state as profiles_state
+from agent_runner.profiles.model import Profile
 from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.journal import JournalRecordInvalid
 
@@ -212,6 +215,37 @@ def test_a_relay_of_the_orchestrator_session_reaches_the_hub_unchanged(store_dsn
         )
         await asyncio.sleep(0.05)
         assert len(long.seen) == 1
+
+    run(store_dsn, body)
+
+
+def test_every_request_of_the_hosted_orchestrator_reaches_the_hub(store_dsn: str) -> None:
+    """ADR-1528: the runner keeps no copy of the hub's rule for the hosted orchestrator (profile `orchestrator`); a
+    write its former allow-list refused - the fields of a task, a workgroup's log, a mode, a member - goes to the hub
+    unchanged, and the hub alone decides (E-76, MI-21)."""
+
+    async def body(k: Kit) -> None:
+        sid = await orchestrator_session(k)
+        async with k.env.sessions.transaction() as conn:
+            hosted = Profile("orchestrator", frozenset(), "workgroup").as_json()
+            await profiles_state.store(
+                conn, {profiles_state.SECTION: {"api": 1, "sessions": {sid: hosted}, "workgroups": {}}}
+            )
+            assert (await profiles_state.effective(conn, sid, None)) is not None
+        task = session_id(40)
+        for index, (method, target) in enumerate(
+            (
+                ("PUT", f"/v1/tasks/{task}/fields"),
+                ("POST", f"/v1/orgs/{task}/log"),
+                ("PUT", f"/v1/tasks/{task}/modes/auto_merge"),
+                ("DELETE", "/v1/me/agents"),
+            )
+        ):
+            hub = HubDouble()
+            answer = await relay(k, sid, hub, method=method, target=target, pending_id=session_id(50 + index))
+            [request] = hub.seen
+            assert (request.method, str(request.url)) == (method, HUB_URL + target)
+            assert answer["status"] == 200
 
     run(store_dsn, body)
 

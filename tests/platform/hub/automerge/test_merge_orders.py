@@ -7,6 +7,7 @@ and no feature, whatever a person wanted."""
 
 from __future__ import annotations
 
+import secrets
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -17,11 +18,13 @@ from agent_hub.automerge import orders, store
 from agent_hub.automerge.conditions import Conditions, Facts, first_missing
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
+from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.automerge.test_decision import (
     OTHER_FACTS,
     company,
     decided,
     facts,
+    hosted_agent,
     merge_item,
     session_agent,
     setting,
@@ -53,6 +56,40 @@ def order(checkpoints: Checkpoints, actor: Any = None, **body: Any) -> tuple[int
 def end(checkpoints: Checkpoints, ident: str, actor: Any = None) -> tuple[int, Any]:
     who = actor or checkpoints.scene.admin
     return error(who.browser.post(f"{orders_path(checkpoints)}/{ident}/end", json={}))
+
+
+def admin_session_agent(checkpoints: Checkpoints, session: str) -> Any:
+    """A client of an agent of the admin whose pairing belongs to `session` (as `test_decision.session_agent`)."""
+    hub = checkpoints.outbox.hub
+    agent = stored_agent(hub, UUID(checkpoints.scene.admin.id))
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
+        session,
+        checkpoints.outbox.device.id,
+        secrets.token_bytes(64),
+        agent.agent_id,
+    )
+    return agent.client(hub)
+
+
+def test_the_admins_hosted_orchestrator_sets_and_ends_an_order(checkpoints: Checkpoints) -> None:
+    """ADR-1528: the hosted orchestrator of an admin sets and ends a merge order for its admin, through the routes and
+    audited as the admin's; an ordinary session's agent of the same admin is refused `mode_needs_instruction`."""
+    scene_, desk = checkpoints.scene, checkpoints.outbox.desk
+    _task, session = scene(checkpoints)
+    person = scene_.writer.id
+    agent = admin_session_agent(checkpoints, session)
+    refused = error(agent.post(orders_path(checkpoints), json={"person_id": person, "repo": REPO}))
+    assert refused == (403, {"error": "mode_needs_instruction"})
+    hosted = hosted_agent(checkpoints, session, agent)
+    status, made = error(hosted.post(orders_path(checkpoints), json={"person_id": person, "repo": REPO}))
+    assert (status, made["set_by"]) == (200, scene_.admin.id)
+    status, ended = error(hosted.post(f"{orders_path(checkpoints)}/{made['id']}/end", json={}))
+    assert (status, ended["ended_by"]) == (200, scene_.admin.id)
+    assert [
+        row[0] for row in desk.rows("SELECT actor_id::text FROM hub.audit WHERE action = %s", orders.AUDIT_SET)
+    ] == [scene_.admin.id]
+    assert len(audit_rows(desk, orders.AUDIT_END)) == 1
 
 
 def owner(checkpoints: Checkpoints, task: str) -> str:

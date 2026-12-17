@@ -22,10 +22,12 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.agents import hosted, store
-from agent_hub.agents.scope import ORCHESTRATION_WRITES, agent_allowed
+from agent_hub.agents.scope import ORCHESTRATOR_EXCEPTIONS, agent_allowed
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
+from agent_hub.orgs import routes as org_routes
+from agent_hub.orgs.append import trust_entry
 from agent_hub.profiles import store as profiles_store
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, ORCHESTRATOR_OPERATIONS, Profile
 from agent_hub.sessions.transitions import apply
@@ -438,59 +440,179 @@ def test_a_suspend_keeps_the_hosted_orchestrator_and_stopped_ends_it(world: Worl
     assert (found["agent_id"], found["state"]) == (str(agent.agent_id), "closed")
 
 
-FORBIDDEN_WRITES = [
+FORMERLY_REFUSED_WRITES = [
     ("POST", "/v1/orgs/{org}/log"),  # members, workgroups, devices
-    ("POST", "/v1/events"),  # whiteboards, profiles
+    ("POST", "/v1/events"),  # whiteboards, profiles, the sealed fields of a task
+    ("PUT", "/v1/tasks/{task}/fields"),  # urgency, status, assignee, topic of a task
     ("PUT", "/v1/me/credentials/{kind}"),  # credentials
     ("POST", "/v1/device-requests"),  # GitHub through the device, mail checks
     ("PUT", "/v1/tasks/{task}/agent-profile"),
-    ("DELETE", "/v1/me/agents"),
     ("POST", "/v1/community/messages"),
+    ("PUT", "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge"),
+    ("POST", "/v1/workgroups/{wg}/merge-orders"),
 ]
+"""Writes ADR-320 section 3 refused to the hosted orchestrator's agent; ADR-1528 admits them for its user."""
 
 
-def test_the_hosted_agent_passes_only_the_orchestration_routes() -> None:
-    """ADR-320 section 3: writes only to capture tasks and manage sessions; reads and the agent's own routes stay."""
-    for method, path in sorted(ORCHESTRATION_WRITES):
-        assert agent_allowed(method, path, "browser", "active", orchestrator=True)
-    assert agent_allowed("GET", "/v1/tasks/{task}", "browser", "active", orchestrator=True)
-    assert agent_allowed("HEAD", "/v1/tasks/{task}", "browser", "active", orchestrator=True)
-    assert agent_allowed("POST", "/v1/agent/identity", "agent", "active", orchestrator=True)
-    for method, path in FORBIDDEN_WRITES:
-        assert not agent_allowed(method, path, "browser", "active", orchestrator=True)
+def test_the_hosted_agent_passes_every_route_of_its_user_but_the_exceptions() -> None:
+    """ADR-1528: the hosted orchestrator's agent passes every route its user's other agents pass, apart from the
+    person's steps (`ORCHESTRATOR_EXCEPTIONS`); reads and the agent's own routes stay."""
+    assert agent_allowed("GET", "/v1/tasks/{task}", "browser", "active", in_session=True)
+    assert agent_allowed("HEAD", "/v1/tasks/{task}", "browser", "active", in_session=True)
+    assert agent_allowed("POST", "/v1/agent/identity", "agent", "active", in_session=True)
+    for method, path in FORMERLY_REFUSED_WRITES:
+        assert agent_allowed(method, path, "browser", "active", in_session=True), (method, path)
         assert agent_allowed(method, path, "browser", "active")  # every other agent as before
+    for method, path in ORCHESTRATOR_EXCEPTIONS:
+        assert not agent_allowed(method, path, "browser", "active", in_session=True), (method, path)
+    # an agent of a person keeps the routes of its user
+    assert agent_allowed("DELETE", "/v1/me/agents", "browser", "active")
+    assert not agent_allowed("PUT", "/v1/tasks/{task}/fields", "browser", "confirmed", in_session=True)
 
 
-def test_the_hosted_agent_is_refused_every_other_write_at_the_hub(world: World, fleet: Fleet) -> None:
+def _ordinary_task(scene: Scene, user: Actor | None = None, draft: OrgDraft | None = None) -> str:
+    """An ordinary task of the scene's user (or of `user` in `draft`), created through the route."""
+    owner, where = user or scene.user, draft or scene.draft
+    plain = {key: value for key, value in body(where, owner).items() if key != "orchestrator"}
+    response = create(owner, plain)
+    assert response.status_code == 200, response.text
+    return str(plain["task_id"])
+
+
+def test_the_hosted_agent_edits_a_task_of_its_user_audited_as_its_agent(world: World, fleet: Fleet) -> None:
+    """ADR-1528 (the owner's words: "bitte diese beiden pr und deren task als hoch dringend klassifizieren"): the
+    orchestrator sets a task's urgency, status and other fields for its user, through the real gate and handler, and
+    the audit names its agent; a task of a workgroup its user may not write is refused (`403`), as for the user."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    client = agent.client(scene.hub)
+    task = _ordinary_task(scene)
+    answer = client.put(f"/v1/tasks/{task}/fields", json={"urgency": "high", "status": "todo"})
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["task"]["urgency"] == "high"
+    audited = rows(
+        scene.hub,
+        "SELECT actor_id::text, agent_id::text FROM hub.audit WHERE action = 'task.fields' AND task_id = %s",
+        task,
+    )
+    assert audited == [(scene.user.id, str(agent.agent_id))]
+    # another person's task: the user reads none of it, so neither does the user's orchestrator
+    stranger = world.user()
+    elsewhere = world.private_org(stranger)
+    foreign = _ordinary_task(scene, stranger, elsewhere)
+    refused(client.put(f"/v1/tasks/{foreign}/fields", json={"urgency": "high"}), 403, "forbidden")
+    refused(scene.user.browser.put(f"/v1/tasks/{foreign}/fields", json={"urgency": "high"}), 403, "forbidden")
+    assert rows(scene.hub, "SELECT urgency FROM hub.task WHERE id = %s", foreign) == [("normal",)]
+
+
+def test_a_session_paired_agent_never_confirms_an_organization(
+    world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1528 section 3 (ADR-082 section 9.1): a batch of the org log with a `trust` entry from the hosted
+    orchestrator or a main orchestrator made from a session is `403 forbidden` before anything is appended; any other
+    batch of theirs goes on to the append, as does a person's `trust`."""
+    appended: list[object] = []
+
+    def recorded(context: Any, org_id: Any, appender: Any, body: Any) -> Any:
+        appended.append(body)
+        raise HubError("conflict")
+
+    monkeypatch.setattr(org_routes, "_append", recorded)
+    scene = hosted_scene(world, fleet)
+    plain = build(world, fleet)
+    trust = {"expected_seq": 0, "entries": [{"body": {"type": "trust"}}], "wraps": [], "events": []}
+    other = {"expected_seq": 0, "entries": [{"body": {"type": "wg_rename"}}], "wraps": [], "events": []}
+    for client, draft in (
+        (orchestrator_of(scene).client(scene.hub), scene.draft),
+        (orchestrator_of(plain).client(plain.hub), plain.draft),
+    ):
+        path = f"/v1/orgs/{draft.id}/log"
+        refused(client.post(path, json=trust, extensions=NOT_CONTRACT), 403, "forbidden")
+        assert appended == []
+        client.post(path, json=other, extensions=NOT_CONTRACT)
+        assert len(appended) == 1
+        appended.clear()
+    scene.user.browser.post(f"/v1/orgs/{scene.draft.id}/log", json=trust, extensions=NOT_CONTRACT)
+    assert len(appended) == 1
+    assert trust_entry({"type": "trust"})
+    assert not trust_entry({"type": "join"})
+    assert not trust_entry(None)
+
+
+def test_the_hosted_agent_is_refused_only_the_steps_of_the_person(world: World, fleet: Fleet) -> None:
     scene = hosted_scene(world, fleet)
     agent = orchestrator_of(scene)
     client = agent.client(scene.hub)
     assert client.get("/v1/me/orchestrator").status_code == 200
+    # the account's security and the passkey approval of a session's orchestrator stay with the person
     refused(client.delete("/v1/me/agents"), 403, "forbidden")
-    refused(client.post(f"/v1/orgs/{scene.draft.id}/log", json={}, extensions=NOT_CONTRACT), 403, "forbidden")
-    # an orchestration route passes the gate (its handler then judges the body)
-    answer = client.post(f"/v1/sessions/{scene.session}/control", json={"action": "x"}, extensions=NOT_CONTRACT)
-    assert answer.status_code != 403, answer.text
-    # the working modes of a task pass the gate as well (E-49); the mode routes then judge as for every session agent
-    # (ADR-098 section 3), never with the gate's `forbidden`
-    switches: tuple[tuple[str, dict[str, Any]], ...] = (("PUT", {"json": {}}), ("DELETE", {}))
-    for method, payload in switches:
-        switched = client.request(method, f"/v1/tasks/{scene.task}/modes/test", extensions=NOT_CONTRACT, **payload)
-        assert switched.json().get("error") != "forbidden", (method, switched.text)
-    # pausing a monitor passes the gate too (ADR-940 section 7); the route then judges (here: the mode is off)
-    paused = client.put(f"/v1/tasks/{scene.task}/monitor", json={"paused": True}, extensions=NOT_CONTRACT)
-    assert paused.json().get("error") != "forbidden", paused.text
+    refused(client.delete(f"/v1/me/agents/{agent.agent_id}"), 403, "forbidden")
+    refused(client.post(f"/v1/sessions/{scene.session}/orchestrator", json={}), 403, "forbidden")
+    refused(client.post("/v1/me/credentials/rotate", json={}, extensions=NOT_CONTRACT), 403, "forbidden")
+    refused(client.put("/v1/me/host", json={"enabled": True}, extensions=NOT_CONTRACT), 403, "forbidden")
+    # the person's approvals of a vault item and a mailbox: neither confirmed nor switched off by the orchestrator
+    item = new_id()
+    for path in (
+        f"/v1/vault/items/{item}/vm/sessions/{scene.session}",
+        f"/v1/vault/items/{item}/vm",
+        f"/v1/vault/items/{item}/send",
+        f"/v1/mailboxes/{item}/write",
+    ):
+        refused(client.put(path, json={}, extensions=NOT_CONTRACT), 403, "forbidden")
+    # everything else of its user passes the gate; the handler judges the body and the rights
+    for method, path, sent in (
+        ("POST", f"/v1/orgs/{scene.draft.id}/log", {}),
+        ("POST", f"/v1/sessions/{scene.session}/control", {"action": "x"}),
+        ("PUT", f"/v1/tasks/{scene.task}/fields", {"urgency": 7}),
+    ):
+        answer = client.request(method, path, json=sent, extensions=NOT_CONTRACT)
+        assert answer.json().get("detail") != {"reason": "orchestrator"}, answer.text
+        assert answer.status_code != 403 or answer.json().get("error") != "forbidden", (method, path, answer.text)
     assert agent_row(scene.hub, agent.agent_id)["state"] == "active"  # type: ignore[index]
-    # a main orchestrator of an ordinary session keeps every route of its user
+    # a main orchestrator made from an ordinary session is refused the same steps of the person (ADR-1528 section 2:
+    # the agent tool's `api` in a session reaches no other route), and keeps every other route of its user
+    plain = build(world, fleet)
+    other = orchestrator_of(plain).client(plain.hub)
+    refused(other.delete("/v1/me/agents"), 403, "forbidden")
+    refused(other.post("/v1/me/credentials/rotate", json={}, extensions=NOT_CONTRACT), 403, "forbidden")
+    refused(
+        other.put(f"/v1/vault/items/{new_id()}/confirmations/{new_id()}", json={}, extensions=NOT_CONTRACT),
+        403,
+        "forbidden",
+    )
+    answer = other.post(f"/v1/orgs/{plain.draft.id}/log", json={}, extensions=NOT_CONTRACT)
+    assert answer.status_code != 403 or answer.json().get("error") != "forbidden", answer.text
+    # an agent of the person outside any session keeps the person's steps (ADR-056 section 4)
+    assert agent_allowed("DELETE", "/v1/me/agents", "browser", "active")
+
+
+def test_the_hosted_agent_switches_a_mode_on_for_its_user(world: World, fleet: Fleet) -> None:
+    """ADR-1528: the orchestrator switches a working mode on for its user (the owner's example `auto_merge`), recorded
+    as the user's choice through the user's agent (`tool`), and off with the reason `person`; another session's agent
+    still needs the instruction (`mode_needs_instruction`, ADR-098 section 3)."""
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    client = agent.client(scene.hub)
+    state = scene.hub.app.state
+    state.hub = replace(state.hub, config=replace(state.hub.config, modes_test=True))
+    task = _ordinary_task(scene)
+    switched = client.put(f"/v1/tasks/{task}/modes/test", json={})
+    assert switched.status_code == 200, switched.text
+    stored = "SELECT state, way, chosen_by::text FROM hub.task_mode WHERE task_id = %s AND mode = 'test'"
+    assert rows(scene.hub, stored, task) == [("on", "tool", scene.user.id)]
+    off = client.delete(f"/v1/tasks/{task}/modes/test")
+    assert off.status_code == 200, off.text
+    ended = "SELECT state, reason, changed_by::text FROM hub.task_mode WHERE task_id = %s AND mode = 'test'"
+    assert rows(scene.hub, ended, task) == [("off", "person", scene.user.id)]
+    # the agent of an ordinary session (a main orchestrator made by hand) is a session
     plain = build(world, fleet)
     other = orchestrator_of(plain)
-    assert other.client(plain.hub).delete("/v1/me/agents").status_code == 200
+    refused(other.client(plain.hub).put(f"/v1/tasks/{plain.task}/modes/test", json={}), 403, "mode_needs_instruction")
 
 
-def test_the_hosted_agent_only_pauses_and_resumes_a_monitor(world: World, fleet: Fleet) -> None:
-    """ADR-940 sections 6 and 7: the orchestrator's one monitor write is pause and resume; the interval and the bounds
-    are a setting of persons, refused with `403 forbidden` `paused_only` alone and mixed with `paused`, and change
-    nothing."""
+def test_the_hosted_agent_sets_a_monitor_as_its_user(world: World, fleet: Fleet) -> None:
+    """ADR-1528 (replacing ADR-940 section 7's pause and resume only): the orchestrator pauses, resumes and sets the
+    interval and the bounds of a monitor for its user, as the user does."""
     scene = hosted_scene(world, fleet)
     agent = orchestrator_of(scene)
     client = agent.client(scene.hub)
@@ -499,33 +621,14 @@ def test_the_hosted_agent_only_pauses_and_resumes_a_monitor(world: World, fleet:
     state = scene.hub.app.state
     state.hub = replace(state.hub, config=replace(state.hub.config, modes_test=True))
     assert scene.user.browser.put(f"/v1/tasks/{scene.task}/modes/monitor", json={}).status_code == 200
-
-    def stored() -> list[tuple[Any, ...]]:
-        query = "SELECT state, reason, interval_s, wakes_per_hour, daily_cost_cap_micro_usd FROM hub.monitor"
-        return rows(scene.hub, f"{query} WHERE task_id = %s", scene.task)
-
     paused = client.put(path, json={"paused": True})
     assert paused.status_code == 200, paused.text
     assert (paused.json()["monitor"]["state"], paused.json()["monitor"]["reason"]) == ("paused", "person")
-    resumed = client.put(path, json={"paused": False})
+    resumed = client.put(path, json={"paused": False, "interval_s": 300, "wakes_per_hour": 2})
     assert resumed.status_code == 200, resumed.text
     assert resumed.json()["monitor"]["state"] == "running"
-    before = stored()
-    updates = len(rows(scene.hub, "SELECT 1 FROM hub.audit WHERE action = 'monitor.update'"))
-    for change in (
-        {"interval_s": 300},
-        {"wakes_per_hour": 2},
-        {"daily_cost_cap_micro_usd": 5},
-        {"paused": True, "interval_s": 300},
-        {"paused": False, "wakes_per_hour": 2},
-        {"paused": True, "daily_cost_cap_micro_usd": 5},
-    ):
-        refused(client.put(path, json=change), 403, "forbidden", "paused_only")
-        assert stored() == before, change
-    assert len(rows(scene.hub, "SELECT 1 FROM hub.audit WHERE action = 'monitor.update'")) == updates
-    # the person sets the interval and the bounds as before
-    changed = scene.user.browser.put(path, json={"interval_s": 300, "wakes_per_hour": 2})
-    assert changed.status_code == 200, changed.text
+    stored = rows(scene.hub, "SELECT interval_s, wakes_per_hour FROM hub.monitor WHERE task_id = %s", scene.task)
+    assert stored == [(300, 2)]
 
 
 def test_the_hosted_agent_keeps_its_limit_after_a_newer_hosted_task(world: World, fleet: Fleet) -> None:
@@ -544,19 +647,17 @@ def test_the_hosted_agent_keeps_its_limit_after_a_newer_hosted_task(world: World
     assert rows(world.hub, "SELECT state FROM hub.session WHERE id = %s", scene.session) == [("stopping",)]
     assert agent_row(scene.hub, agent.agent_id)["state"] == "active"  # type: ignore[index]
     refused(client.delete("/v1/me/agents"), 403, "forbidden")
-    refused(client.post(f"/v1/orgs/{scene.draft.id}/log", json={}, extensions=NOT_CONTRACT), 403, "forbidden")
-    # the old task's profile stays as it is: the person gets the lock, the agent already the limit of its routes
+    # the old task's profile stays as it is: the person and the agent both get the lock
     for profile in ("development", None):
         answer = scene.user.browser.put(f"/v1/tasks/{scene.task}/agent-profile", json={"profile": profile})
         refused(answer, 403, "forbidden", "orchestrator")
-        refused(client.put(f"/v1/tasks/{scene.task}/agent-profile", json={"profile": profile}), 403, "forbidden")
-    # an ordinary task never gets the built-in profile by a change, so its agent keeps every route of its user
+        changed = client.put(f"/v1/tasks/{scene.task}/agent-profile", json={"profile": profile})
+        refused(changed, 403, "forbidden", "orchestrator")
+    # an ordinary task never gets the built-in profile by a change
     plain = build(world, fleet)
-    other = orchestrator_of(plain)
     given = plain.user.browser.put(f"/v1/tasks/{plain.task}/agent-profile", json={"profile": ORCHESTRATOR})
     refused(given, 403, "forbidden", "orchestrator")
     assert rows(world.hub, "SELECT agent_profile FROM hub.task WHERE id = %s", plain.task) == [(None,)]
-    assert other.client(plain.hub).delete("/v1/me/agents").status_code == 200
 
 
 def test_closing_one_of_two_leaves_the_other(world: World, fleet: Fleet) -> None:
