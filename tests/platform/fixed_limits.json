@@ -2323,6 +2323,9 @@
   },
   "src/agent_runner/queries/tools/get_task.py": {
    "MAX_SEQ": "integer"
+  },
+  "src/agent_hub/automerge/orders.py": {
+   "MAX_OPEN": "open"
   }
  },
  "slices": {
@@ -4548,7 +4551,6 @@
   "contracts/api/device-task-ci.response.json": {
    "/properties/events/maxItems": "page"
   },
-
   "contracts/api/topic-timeline.response.json": {
    "/properties/links/maxItems": "answer",
    "/properties/readers/maxItems": "page",
@@ -4559,6 +4561,9 @@
   },
   "contracts/audit/monitor.restart.json": {
    "/properties/attempt/maximum": "retry"
+  },
+  "contracts/api/workgroup-merge-orders.response.json": {
+   "/properties/orders/maxItems": "page"
   }
  }
 }

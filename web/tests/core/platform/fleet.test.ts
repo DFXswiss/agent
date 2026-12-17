@@ -21,7 +21,7 @@ import { selectKnownNames } from '../../../src/core/platform/fleet-names';
 import { putEvents } from '../../../src/core/store/slices/events';
 import { orgWorld } from '../org/world';
 import { names as putNames } from '../../ui/org-world';
-import { DEVICE, deviceJson, FLEET_SUMMARY, NO_GROUPS, ORG, vmJson } from './fleet-fixtures';
+import { DEVICE, deviceJson, FLEET_SUMMARY, NO_GROUPS, OLDER_SUMMARY, ORG, vmJson } from './fleet-fixtures';
 
 const OTHER_DEVICE = '01930014-0000-7000-8000-000000000015';
 const PRIVATE = '01930001-0000-7000-8000-000000000002';
@@ -140,6 +140,45 @@ describe('parseFleet', () => {
     expect(parseFleet({ ...body(), vms: [vmJson('vm-1', { latest: null })] }).vms[0]!.stale).toBe(true);
   });
 
+  it('reads the active work and the pause of a device, and "not known" where an older hub sends none', () => {
+    const pause = { at: '2026-12-16T08:00:00.000Z', by: OWNER, reason: 'firmware update' };
+    const fleet = parseFleet({
+      ...body(),
+      devices: [
+        deviceJson({ active: { sessions: 3, vms: 2 }, pause }),
+        deviceJson({ device_id: OTHER_DEVICE, active: { sessions: 0, vms: 0 }, pause: null }),
+      ],
+    });
+    // the operator's ID is left out: the page names no person
+    expect(fleet.devices.map((item) => [item.active, item.pause])).toEqual([
+      [
+        { sessions: 3, vms: 2 },
+        { at: pause.at, reason: 'firmware update' },
+      ],
+      [{ sessions: 0, vms: 0 }, null],
+    ]);
+    // an older hub: no active work, no pause and none of the new figures - never a zero the hub did not count
+    const older = parseFleet({ ...body(), summary: OLDER_SUMMARY });
+    expect(older.devices.map((item) => [item.active, item.pause])).toEqual([
+      [null, null],
+      [null, null],
+    ]);
+    expect(older.summary).toEqual({ ...OLDER_SUMMARY, paused: null, active_vms: null, active_sessions: null });
+    // malformed values read as not known, the device stays
+    for (const active of [null, {}, { sessions: -1, vms: 0 }, { sessions: 1, vms: 1.5 }, 'x']) {
+      expect(parseFleet({ ...body(), devices: [deviceJson({ active })] }).devices[0]!.active).toBeNull();
+    }
+    for (const bad of [{ at: 1, reason: 'x' }, { at: pause.at }, 'x']) {
+      expect(parseFleet({ ...body(), devices: [deviceJson({ pause: bad })] }).devices[0]!.pause).toBeNull();
+    }
+    const odd = { ...FLEET_SUMMARY, paused: -1, active_vms: '3', active_sessions: 1.5 };
+    expect(parseFleet({ ...body(), summary: odd }).summary).toMatchObject({
+      paused: null,
+      active_vms: null,
+      active_sessions: null,
+    });
+  });
+
   it('refuses a malformed body, also one without the hub’s summary', () => {
     const lists = { devices: [], vms: [], orgs: [] };
     for (const bad of [
@@ -161,7 +200,19 @@ describe('parseFleet', () => {
     // contracts/fixtures/api/platform-fleet.response/valid/figures.json: the hub tests produce it, the agent tool
     // prints it
     const fleet = parseFleet(figures);
-    expect(fleet.summary).toEqual({ devices: 3, online: 2, vms: 7, memory_alarms: 1 });
+    expect(fleet.summary).toEqual({
+      devices: 3,
+      online: 2,
+      paused: 0,
+      vms: 7,
+      memory_alarms: 1,
+      active_vms: 1,
+      active_sessions: 2,
+    });
+    // the agent VM with its two sessions is the device's active work; the pool, stopped, set aside and stale work VM
+    // are inventory only
+    expect(fleet.devices[0]!.active).toEqual({ sessions: 2, vms: 1 });
+    expect(fleet.devices[0]!.pause).toBeNull();
     expect(fleet.vms.map((item) => item.group)).toEqual(['agent', 'pool', 'stopped', 'broken', 'work']);
     const device = fleet.devices[0]!;
     // its CPU fully in use is its load score and no reason of the capacity warning (ADR-819)

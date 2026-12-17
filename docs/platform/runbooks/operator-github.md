@@ -140,6 +140,9 @@ This section holds for every GitHub identity, not only the operator's account ([
 A session starts a GitHub Actions workflow with `github.workflow_dispatch` only when the pair of repository and workflow is an entry of the allowlist in the operation's contract.
 The allowlist is `$defs/allowed` of `contracts/workflow-dispatch.json`: one `anyOf` entry per pair, the repository as a pattern of `owner/name` in any case (`^[Dd][Ff][Xx][Ss][Ww][Ii][Ss][Ss]/[Aa][Pp][Pp]$`) and the workflow's file name below `.github/workflows/` as a `const`, written exactly as in the repository.
 It holds `DFXswiss/app` with `visual-update.yml` and `RealUnitCH/app` with `golden-regenerate.yaml`.
+It also holds the light checks of the CI gate of ADR-902 (`$defs/light`, [ADR-1478](../adr/1478-coordinator-light-checks-on-push.md)): `DFXswiss/agent` with `platform-pr-check.yml` and `platform-static.yml`, `DFXswiss/app` with `pr.yml`.
+The hub admits a light check only for a task in the working mode `coordinator` while its switch `coordinator_light_on_push` is on (check H4c, the fact `dispatch_pull.light`); every other session gets the refusal "The light checks start only after Review 1 (ADR-902)", and the gate starts them after Review 1.
+A light workflow is added to `$defs/light` (which the allowlist takes as a whole), to `agent_hub.coordinator.light.LIGHT` and to the gate of its repository together.
 No setting, no device file, no constant of the runner and no web page changes it: the guest refuses a request against the contracts its golden bundles, and the runner against its byte copy of the file (`src/agent_runner/operations/contracts/workflow-dispatch.json`).
 
 To add an entry:

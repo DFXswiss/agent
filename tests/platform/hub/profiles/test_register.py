@@ -43,9 +43,12 @@ def test_without_a_profile_every_type_is_accepted(ops: Ops) -> None:
     # github.workflow_dispatch its `dispatch_pull`, without which the hub refuses it `params_invalid`
     # (tests/platform/hub/operations/test_dispatch.py, ADR-1259 section 3)
     asking = {SUBAGENT, "human.question", "human.approval", "person.request", "github.workflow_dispatch"}
-    for op_type in sorted(OPERATION_TYPES - asking - MILESTONE_TYPES):
+    # a session never merges, whatever its profile (ADR-1433, tests/platform/hub/operations/test_releases.py)
+    merge = {"github.merge"}
+    for op_type in sorted(OPERATION_TYPES - asking - MILESTONE_TYPES - merge):
         _operation, answer = ops.decide(session, op_type)
         assert answer == {"state": "accepted"}, op_type
+    assert ops.decide(session, "github.merge")[1] == {"state": "denied", "error_code": "rights_denied"}
     for op_type in sorted(MILESTONE_TYPES):
         body = ops.request(session, op_type)
         if op_type in ("milestone.list", "milestone.show"):

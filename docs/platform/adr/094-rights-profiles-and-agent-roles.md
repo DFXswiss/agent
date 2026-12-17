@@ -292,6 +292,7 @@ person's review at GitHub) or uses `human.approval`.
   contracts/changes/TASK-SESSION-FACTS.md: no client walks the parents itself),
   shown in the session tree of the
   situation view and the sessions tab, and the task's profile in the task facts.
+  Changed by [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (2026-12-16): no session merges, also not one with the profile `merge`; the hub refuses every session's `github.merge` and merges itself, else a person.
 - **Agents (E-04):** `agent-platform profile list|set|delete`, `task profile --task --profile|--clear`, `wg settings
   --merge-verdicts --merge-verdict-profile --merge-checks-green --separate-duties`, `review verdicts --task`;
   rows in `agent-parity.md`.
@@ -312,6 +313,7 @@ and `agent-parity.md`.
 ## Consequences
 - A workgroup can run development, review and release in separate sessions with a formal merge rule; nobody else
   notices anything.
+  Since [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) the release is the hub's merge (by class or under a person's merge order) or a person's, never a session's.
 - The model cannot widen its profile: no operation changes it, children are intersected, and three components check
   every request.
 - Verdicts across devices are not combined (stated in the refusal); a task's sessions run on one device in v1.

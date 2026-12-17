@@ -18,6 +18,7 @@ import { DetailsTab } from '../../src/ui/task-tabs/details/DetailsTab';
 import { access, model, MODELS, summary, UNTIL } from '../core/tasks/models-fixtures';
 import { sessionRow, taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount, TASK } from './chat-world';
+import { appStandIn } from './app-stand-in';
 
 const EN = createI18n('en');
 const clock = (iso: string, locale: 'en' | 'de' = 'en') =>
@@ -262,7 +263,7 @@ describe('the list of an organization', () => {
       () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
     );
     t.client.on('GET /v1/orgs/other/models', () => MODELS);
-    const app = { store: t.store, tasks: t.context } as never;
+    const app = appStandIn({ store: t.store, tasks: t.context });
     const view = (org: string) => (
       <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={EN}>

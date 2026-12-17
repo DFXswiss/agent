@@ -3537,6 +3537,64 @@
     },
     {
       "method": "GET",
+      "path": "/v1/workgroups/{wg}/merge-orders",
+      "name": "workgroup-merge-orders",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-merge-orders.request.json",
+      "response": "api/workgroup-merge-orders.response.json",
+      "read_resource": "workgroup.merge_orders",
+      "streaming": false,
+      "owner": "ADR-1433"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/merge-orders",
+      "name": "workgroup-merge-orders-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-merge-orders-post.request.json",
+      "response": "api/workgroup-merge-orders-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1433"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/merge-orders/{order}/end",
+      "name": "workgroup-merge-order-end-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "wg": "uuid",
+        "order": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-merge-order-end-post.request.json",
+      "response": "api/workgroup-merge-order-end-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1433"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/mac-booking",
       "name": "workgroup-mac-booking",
       "section": "4.5",

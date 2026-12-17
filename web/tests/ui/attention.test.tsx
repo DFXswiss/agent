@@ -62,6 +62,7 @@ import { at, record } from '../core/attention/rows';
 import { sealedRow } from '../core/pulls/rows';
 import { WEB_DIR } from '../helpers';
 import { sessionRow, taskRow, type TaskWorld, taskWorld, type WorldOptions } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 const OP = '0190f000-0000-7000-8000-0000000000b1';
 const DEVICE = '0190f000-0000-7000-8000-0000000000d1';
@@ -121,7 +122,7 @@ afterEach(() => {
 });
 
 function wrap(t: TaskWorld, children: ReactNode) {
-  const app = { store: t.store, tasks: t.context } as never;
+  const app = appStandIn({ store: t.store, tasks: t.context });
   return (
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>{children}</I18nProvider>

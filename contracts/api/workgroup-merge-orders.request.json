@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-merge-orders.request.json",
+  "title": "GET /v1/workgroups/{wg}/merge-orders request",
+  "description": "GET /v1/workgroups/{wg}/merge-orders carries no body (03-api.md section 4.5, ADR-1433).",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

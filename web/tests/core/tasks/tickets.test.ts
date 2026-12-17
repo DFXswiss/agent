@@ -297,6 +297,19 @@ describe('edit', () => {
     }
   });
 
+  it('writes nothing into the store when the hub answers after a sign-out', async () => {
+    const t = await taskWorld();
+    const task = row(t, { status: 'todo' });
+    const changed = row(t, { status: 'completed', state: 'closed', state_at: '2026-11-21T12:00:01.000Z' });
+    t.client.on(`PUT /v1/tasks/${TASK}/fields`, () => {
+      // a sign-out while the write runs
+      t.store.reset();
+      return { task: changed };
+    });
+    expect(await putFields(t.context, task, { status: 'completed' })).toEqual(changed);
+    expect(t.store.getState().tasks.tasks[TASK]).toBeUndefined();
+  });
+
   it('writes the full set of the sealed fields as a new task.meta and reloads the row', async () => {
     const t = await taskWorld();
     const task = row(t);

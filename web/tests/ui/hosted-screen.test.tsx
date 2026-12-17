@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { act, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AppSession } from '../../src/core/account/session';
 import type { Held, Hosted, HostedStatus, Progress } from '../../src/core/agents/hosted';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -22,10 +23,16 @@ import { setActiveOrg } from '../../src/core/store/slices/session';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { taskWorld } from '../core/tasks/world';
 import { WEB_DIR } from '../helpers';
+import { appStandIn } from './app-stand-in';
 
 configure({ asyncUtilTimeout: 10_000 });
 
-const mocks = vi.hoisted(() => ({ startHosted: vi.fn(), loadHosted: vi.fn(), show: vi.fn(), ended: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  startHosted: vi.fn(),
+  loadHosted: vi.fn(),
+  show: vi.fn<AppSession['show']>(),
+  ended: vi.fn(),
+}));
 vi.mock('../../src/core/agents/hosted', async (original) => ({
   ...(await original<typeof import('../../src/core/agents/hosted')>()),
   startHosted: mocks.startHosted,
@@ -133,7 +140,7 @@ async function show(
     { initialEntries: [entry] },
   );
   const view = render(
-    <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+    <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>
         <RouterProvider router={router} />
       </I18nProvider>

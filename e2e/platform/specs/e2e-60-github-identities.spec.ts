@@ -412,98 +412,97 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, the GitHub App 
 
   // -- The member and the company account: the organization's GitHub App -------------------------------------------
   const bob = await joinAsNewUser(browser, e2e, await inviteMember(page, org), BOB);
-  const company =
-    await test.step('the admin registers the GitHub App with the agent tool and enables it', async () => {
-      // the web connects no company account (ADR-681): it shows the registration through the agent tool
-      await navigate(page, `/o/${org}/github`);
-      await expect(page.getByTestId('company-github.empty')).toBeVisible({ timeout: 30_000 });
-      await expect(page.getByTestId('company-github.register.command')).toHaveText(
-        `agent-platform github connect --org ${org} --app-id <app_id> --private-key <file>`,
-      );
-      await expect(page.getByTestId('company-github.add')).toHaveCount(0);
-      // the admin's agent tool on the admin's computer, which holds the App's key file
-      await pairAgent(orchestrator, page, e2e.hubOrigin, TOOL);
-      const keyFile = await agentToolFile(orchestrator, TOOL, 'kz53-company-app.pem', APP_KEYS.privateKey);
-      // a person's token is no company account: refused, nothing stored
-      const tokenCompany = await agentToolRun(
-        orchestrator,
-        TOOL,
-        ['github', 'connect', '--org', org, '--token', '-', '--wait', '120'],
-        180_000,
-        tokenOf('adaSecond'),
-      );
-      expect([tokenCompany.rc, tokenCompany.result?.error, tokenCompany.result?.reason]).toEqual([
-        1,
-        'github_app_refused',
-        'token_company',
-      ]);
-      expect((await identities(ada.user)).identities.filter((item) => item.owner_kind === 'org')).toEqual([]);
-      const before = (await githubJournal(orchestrator)).length;
-      const registered = await agentTool(orchestrator, TOOL, [
-        'github',
-        'connect',
-        '--org',
-        org,
-        '--app-id',
-        String(APP.id),
-        '--private-key',
-        keyFile,
-      ]);
-      expect(registered).toMatchObject({
-        ok: true,
-        status: 'connected',
-        owner: 'org',
-        org_id: org,
-        version: 1,
-        login: BOT,
-        source: 'app',
-        app_id: APP.id,
-        slug: APP.slug,
-        installations: [{ id: APP.installation, account: 'kz53-org' }],
-      });
-      expect(JSON.stringify(registered)).not.toContain(KEY_CANARY);
-      const id = registered.identity_id as string;
-      // GitHub was asked with the App's JWT for the App and its installations, without a credential for the bot
-      expect(await githubRoutes(orchestrator, before)).toEqual([
-        'GET /app',
-        'GET /users/{login}',
-        'GET /app/installations',
-      ]);
-      const [row] = await orchestrator.hubQuery<{ owner_id: string; owner_kind: string; is_primary: boolean }>(
-        `SELECT owner_id::text, owner_kind, is_primary FROM hub.credential WHERE id = '${uuid(id)}'`,
-      );
-      expect(row).toEqual({ owner_id: org, owner_kind: 'org', is_primary: false });
-      // the hub keeps only the App's public part
-      expect(
-        await orchestrator.hubQuery<{ app_id: string; slug: string }>(
-          `SELECT app_id::text, slug FROM hub.github_app WHERE identity_id = '${uuid(id)}'`,
-        ),
-      ).toEqual([{ app_id: String(APP.id), slug: APP.slug }]);
-      // the screen loads the identities anew and names the App by its bot
-      await visit(page, `/o/${org}/github`);
-      const item = page.getByTestId('company-github.item');
-      await expect(item).toHaveCount(1, { timeout: 60_000 });
-      await expect(item).toHaveAttribute('data-identity', id);
-      await expect(item.getByTestId('company-github.label')).toContainText(`GitHub App ${BOT}`);
-      // enabled for the workgroup (ADR-113 section 2): only there may tasks use it
-      await expect(item.getByTestId('company-github.workgroups')).toContainText('Not enabled');
-      await item.getByTestId('company-github.workgroups.edit').click();
-      await item.locator(`[data-testid="company-github.workgroups.option"][data-wg="${wg}"]`).check();
-      await item.getByTestId('company-github.workgroups.save').click();
-      await expect(item.getByTestId('company-github.workgroups.form')).toHaveCount(0, { timeout: 30_000 });
-      expect(
-        await orchestrator.hubQuery<{ wg_id: string }>(
-          `SELECT wg_id::text FROM hub.github_enablement WHERE identity_id = '${uuid(id)}'`,
-        ),
-      ).toEqual([{ wg_id: wg }]);
-      // the member sees the App by metadata, without controls (the screen loads the identities anew)
-      await navigate(bob.page, `/o/${org}/github`);
-      await expect(bob.page.getByTestId('company-github.item')).toHaveCount(1, { timeout: 30_000 });
-      await expect(bob.page.getByTestId('company-github.label')).toContainText(`GitHub App ${BOT}`);
-      await expect(bob.page.getByTestId('company-github.register')).toHaveCount(0);
-      await expect(bob.page.getByTestId('company-github.workgroups.edit')).toHaveCount(0);
-      return id;
+  const company = await test.step('the admin registers the GitHub App with the agent tool and enables it', async () => {
+    // the web connects no company account (ADR-681): it shows the registration through the agent tool
+    await navigate(page, `/o/${org}/github`);
+    await expect(page.getByTestId('company-github.empty')).toBeVisible({ timeout: 30_000 });
+    await expect(page.getByTestId('company-github.register.command')).toHaveText(
+      `agent-platform github connect --org ${org} --app-id <app_id> --private-key <file>`,
+    );
+    await expect(page.getByTestId('company-github.add')).toHaveCount(0);
+    // the admin's agent tool on the admin's computer, which holds the App's key file
+    await pairAgent(orchestrator, page, e2e.hubOrigin, TOOL);
+    const keyFile = await agentToolFile(orchestrator, TOOL, 'kz53-company-app.pem', APP_KEYS.privateKey);
+    // a person's token is no company account: refused, nothing stored
+    const tokenCompany = await agentToolRun(
+      orchestrator,
+      TOOL,
+      ['github', 'connect', '--org', org, '--token', '-', '--wait', '120'],
+      180_000,
+      tokenOf('adaSecond'),
+    );
+    expect([tokenCompany.rc, tokenCompany.result?.error, tokenCompany.result?.reason]).toEqual([
+      1,
+      'github_app_refused',
+      'token_company',
+    ]);
+    expect((await identities(ada.user)).identities.filter((item) => item.owner_kind === 'org')).toEqual([]);
+    const before = (await githubJournal(orchestrator)).length;
+    const registered = await agentTool(orchestrator, TOOL, [
+      'github',
+      'connect',
+      '--org',
+      org,
+      '--app-id',
+      String(APP.id),
+      '--private-key',
+      keyFile,
+    ]);
+    expect(registered).toMatchObject({
+      ok: true,
+      status: 'connected',
+      owner: 'org',
+      org_id: org,
+      version: 1,
+      login: BOT,
+      source: 'app',
+      app_id: APP.id,
+      slug: APP.slug,
+      installations: [{ id: APP.installation, account: 'kz53-org' }],
     });
+    expect(JSON.stringify(registered)).not.toContain(KEY_CANARY);
+    const id = registered.identity_id as string;
+    // GitHub was asked with the App's JWT for the App and its installations, without a credential for the bot
+    expect(await githubRoutes(orchestrator, before)).toEqual([
+      'GET /app',
+      'GET /users/{login}',
+      'GET /app/installations',
+    ]);
+    const [row] = await orchestrator.hubQuery<{ owner_id: string; owner_kind: string; is_primary: boolean }>(
+      `SELECT owner_id::text, owner_kind, is_primary FROM hub.credential WHERE id = '${uuid(id)}'`,
+    );
+    expect(row).toEqual({ owner_id: org, owner_kind: 'org', is_primary: false });
+    // the hub keeps only the App's public part
+    expect(
+      await orchestrator.hubQuery<{ app_id: string; slug: string }>(
+        `SELECT app_id::text, slug FROM hub.github_app WHERE identity_id = '${uuid(id)}'`,
+      ),
+    ).toEqual([{ app_id: String(APP.id), slug: APP.slug }]);
+    // the screen loads the identities anew and names the App by its bot
+    await visit(page, `/o/${org}/github`);
+    const item = page.getByTestId('company-github.item');
+    await expect(item).toHaveCount(1, { timeout: 60_000 });
+    await expect(item).toHaveAttribute('data-identity', id);
+    await expect(item.getByTestId('company-github.label')).toContainText(`GitHub App ${BOT}`);
+    // enabled for the workgroup (ADR-113 section 2): only there may tasks use it
+    await expect(item.getByTestId('company-github.workgroups')).toContainText('Not enabled');
+    await item.getByTestId('company-github.workgroups.edit').click();
+    await item.locator(`[data-testid="company-github.workgroups.option"][data-wg="${wg}"]`).check();
+    await item.getByTestId('company-github.workgroups.save').click();
+    await expect(item.getByTestId('company-github.workgroups.form')).toHaveCount(0, { timeout: 30_000 });
+    expect(
+      await orchestrator.hubQuery<{ wg_id: string }>(
+        `SELECT wg_id::text FROM hub.github_enablement WHERE identity_id = '${uuid(id)}'`,
+      ),
+    ).toEqual([{ wg_id: wg }]);
+    // the member sees the App by metadata, without controls (the screen loads the identities anew)
+    await navigate(bob.page, `/o/${org}/github`);
+    await expect(bob.page.getByTestId('company-github.item')).toHaveCount(1, { timeout: 30_000 });
+    await expect(bob.page.getByTestId('company-github.label')).toContainText(`GitHub App ${BOT}`);
+    await expect(bob.page.getByTestId('company-github.register')).toHaveCount(0);
+    await expect(bob.page.getByTestId('company-github.workgroups.edit')).toHaveCount(0);
+    return id;
+  });
 
   await orchestrator.loadScenario('model', {
     ...scenario,
@@ -632,9 +631,7 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, the GitHub App 
 
   await test.step('the App opens the pull request; the list says so; comments as default and subagent', async () => {
     const repo = await githubRepo(orchestrator, REPO);
-    expect(repo.pulls.map((pull) => [pull.number, pull.draft, pull.head, pull.user])).toEqual([
-      [2, true, BRANCH, BOT],
-    ]);
+    expect(repo.pulls.map((pull) => [pull.number, pull.draft, pull.head, pull.user])).toEqual([[2, true, BRANCH, BOT]]);
     await navigate(page, taskPath);
     await page.getByTestId('task.tabs.pulls').click();
     await expect(page.getByTestId('task.identity')).toHaveAttribute('data-company', 'true', { timeout: 60_000 });
@@ -696,7 +693,12 @@ test('@E2E-60 @R-9.1 @R-9.4 @needs-vm several GitHub identities, the GitHub App 
       expect((await identities(ada.user)).defaults).toEqual([]);
       await operatorAccount(orchestrator, device, org);
       // the one device answer `github connect --org` without `--app-id` stores: the operator's account (ADR-681)
-      const connected = await agentTool(orchestrator, TOOL, ['github', 'connect', '--org', org, '--wait', '120'], 180_000);
+      const connected = await agentTool(
+        orchestrator,
+        TOOL,
+        ['github', 'connect', '--org', org, '--wait', '120'],
+        180_000,
+      );
       expect(connected).toMatchObject({ ok: true, status: 'connected', owner: 'org', org_id: org, source: 'operator' });
       const operatorId = connected.identity_id as string;
       const companies = (await identities(ada.user)).identities.filter((item) => item.owner_kind === 'org');
