@@ -880,6 +880,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/pulls, screens/task ("Who worked on it" of a row and "Who worked on a pull request?" of the workgroup view: every task and session that took part in a pull request with its roles and times, ADR-650; the responsible task and person first, PR-LIST-OPEN)
   - Command: `pr show --wg --no-status` (its field involved), `pr who` (who made it, in every readable workgroup at once, ADR-930), `pr responsible` (the responsible task and person, then the other tasks, PR-LIST-OPEN)
   - State: done
+- Action: pr-deep-link
+  - Screen: screens/github-pull (the overview of one pull request opened by its GitHub-shaped address `/github/:owner/:repo/pull/:number` and its sub-page of every link `.../all`: its links in every organization and workgroup the user reads with their rows, the responsible task and person, PR-DEEP-LINK)
+  - Command: `pr show` (the pull request by its address; without a workgroup every workgroup the person reads, with the links and their state), `pr responsible` (the responsible task and person, then the other tasks)
+  - State: done
 - Action: pr-link-address
   - Screen: screens/pulls, screens/task (paste a pull-request address: link it to a task; an existing link is shown with its task, never moved)
   - Command: `pr link --task`
