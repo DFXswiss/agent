@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import cast
 
-from . import machine
+from . import light, machine
 from .machine import Order
 
 SHA_SHOWN = 12
@@ -138,14 +138,15 @@ def _red(order: Order, repo: str) -> list[str]:
 
 
 def _dispatches(order: Order, repo: str, number: int) -> str:
-    """The parameters of each dispatch of the light checks (ADR-1478): the head branch, and the inputs the light
-    workflows declare - the pull request's number and the head, which their first step checks against the branch's
-    tip."""
-    inputs = f'{{"pr": "{number}", "head": "{order.head}"}}'
-    return ", ".join(
-        f'{{"repo": "{repo}", "workflow": "{workflow}", "ref": "{order.branch}", "inputs": {inputs}}}'
-        for workflow in order.light
-    )
+    """The parameters of each dispatch of the light checks (ADR-1478): the head branch, and the inputs the gate of the
+    repository passes - the pull request's number and the head, which the first step checks against the branch's tip,
+    and the base branch where the workflow takes it (`light.takes_base`)."""
+    calls = []
+    for workflow in order.light:
+        base = f', "base": "{order.base}"' if light.takes_base(repo, workflow) else ""
+        inputs = f'{{"pr": "{number}", "head": "{order.head}"{base}}}'
+        calls.append(f'{{"repo": "{repo}", "workflow": "{workflow}", "ref": "{order.branch}", "inputs": {inputs}}}')
+    return ", ".join(calls)
 
 
 def _review(order: Order, repo: str, number: int) -> list[str]:

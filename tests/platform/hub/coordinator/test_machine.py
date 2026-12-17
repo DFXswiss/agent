@@ -238,9 +238,14 @@ LIGHT = ("platform-pr-check.yml", "platform-static.yml")
 def test_the_first_review_1_job_of_a_head_starts_its_light_checks() -> None:
     """ADR-1478: with light checks the first `review_1` job of a head names them and the branch; a repeated job and a
     head without light checks name none."""
-    first = step(facts(light=LIGHT, branch="feature"), State())
+    first = step(facts(light=LIGHT, branch="feature", base="develop"), State())
     assert first.order is not None
-    assert (first.order.kind, first.order.light, first.order.branch) == ("review_1", LIGHT, "feature")
+    assert (first.order.kind, first.order.light, first.order.branch, first.order.base) == (
+        "review_1",
+        LIGHT,
+        "feature",
+        "develop",
+    )
     again = step(facts(light=LIGHT, branch="feature"), delivered(first), machine.REVIEW_WAIT + timedelta(seconds=1))
     assert again.order is not None
     assert (again.order.kind, again.order.light, again.order.branch) == ("review_1", (), None)
@@ -363,6 +368,12 @@ def test_every_job_has_the_hub_s_text() -> None:
     )
     assert "0a. Start the light checks of this head now, in parallel with the review (ADR-1478)" in lit
     assert call in lit
+    assert '"base"' not in lit  # DFXswiss/agent's light workflows take no base
+    app = texts.text(_order("review_1", run=1, light=("pr.yml",), branch="feature", base="develop"), "DFXswiss/app", 7)
+    assert (
+        f'{{"repo": "DFXswiss/app", "workflow": "pr.yml", "ref": "feature", "inputs": {{"pr": "7", "head": "{HEAD}",'
+        ' "base": "develop"}}'
+    ) in app
     assert "0a." not in review1
     stop = texts.text(_order("fix_checks", run=1), REPO, 7)
     assert texts.STOP_REVIEW in stop

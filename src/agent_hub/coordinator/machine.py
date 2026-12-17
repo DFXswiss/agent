@@ -110,6 +110,8 @@ class Facts:
     while the switch is off, for a repository without light checks and for a pull request from a fork."""
     branch: str = ""
     """The head branch of the pull request, which a dispatch of the light checks names."""
+    base: str = ""
+    """The base branch of the pull request, the input `base` of a light workflow that takes it (`light.takes_base`)."""
 
     @property
     def labelled(self) -> bool:
@@ -136,6 +138,7 @@ class Order:
     runs: Runs = ()
     light: tuple[str, ...] = ()
     branch: str | None = None
+    base: str | None = None
 
     def json(self) -> dict[str, Any]:
         return {
@@ -154,6 +157,7 @@ class Order:
             "runs": [list(item) for item in self.runs],
             "light": list(self.light),
             "branch": self.branch,
+            "base": self.base,
         }
 
     @staticmethod
@@ -163,6 +167,7 @@ class Order:
             runs=runs_of(value.get("runs")),  # a job stored before ADR-1467 has none
             light=tuple(value.get("light") or ()),  # nor before ADR-1478
             branch=value.get("branch"),
+            base=value.get("base"),
             id=UUID(value["id"]),
             kind=value["kind"],
             head=value["head"],
@@ -300,7 +305,7 @@ def _review(facts: Facts, state: State, run: int, now: datetime, make_id: MakeId
         if run == 1 and facts.light:
             # ADR-1478: the first Review 1 job of the head names the dispatch of its light checks, so they run in
             # parallel with the review; a repeated job names none (the operation's dedupe window is 10 minutes)
-            first = {**first, "light": facts.light, "branch": facts.branch}
+            first = {**first, "light": facts.light, "branch": facts.branch, "base": facts.base}
         return _order(state, now, make_id, kind, tries=1, **first)
     began = _began(state)
     fresh_invalid = review is not None and review.at >= began  # an invalid record from before the job is no result

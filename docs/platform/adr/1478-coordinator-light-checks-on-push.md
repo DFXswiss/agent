@@ -39,7 +39,8 @@ The decision text for this ADR, one sentence per line:
 - Fork safety stays as ADR-1259 built it: the hub admits only the head branch of an open pull request of the task in the repository itself, a fork's branch is never one, and a workflow file the branch changed is refused.
 - The run is held to the checked head, and the light workflow's own first step checks the head against the branch's tip.
 - The coordinator does not cost a turn for it: the first job `review_1` of a head names the dispatches (`agent_hub.coordinator.texts`, step 0a), so the session starts them right before it starts the review subagent.
-- The hub names them from its copy of `$defs/light` (`agent_hub.coordinator.light`, kept equal by a test), the head branch and the inputs `pr` and `head`.
+- The hub names them from its copy of `$defs/light` (`agent_hub.coordinator.light`, kept equal by a test), the head branch and the inputs the gate of the repository passes.
+- In `DFXswiss/agent` these are `pr` and `head` for `platform-pr-check.yml` and `platform-static.yml`; in `DFXswiss/app` `pr`, `head` and `base` (the pull request's base branch) for `pr.yml`, which without `base` would run the whole Jest suite instead of the tests the change touches (`light.WITH_BASE`).
 - It names them only while the switch is on and the hub's last build of the pull request's facts says the head is no fork's.
 - The first head of a pull request without such a build gets no dispatch and keeps ADR-902.
 - A repeated `review_1` job of the same head names none.

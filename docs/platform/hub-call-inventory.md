@@ -29,7 +29,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Partly measured: 6 rows.
 - Not measured: 358 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
-- The newest entries: #1417 and #1419 [M10](#m10) to [M12](#m12), #1415 the violation [V15](#v15) and [M16](#m16) to [M21](#m21), #1397 [M22](#m22) to [M24](#m24), #1384 [M30](#m30) and [M31](#m31).
+- The newest entries: #1417 and #1419 [M10](#m10) to [M12](#m12), #1415 the violation [V15](#v15) and [M16](#m16) to [M21](#m21), #1397 [M22](#m22) to [M24](#m24), #1384 [M30](#m30) and [M31](#m31), #1478 the light check of [M31](#m31).
 
 ## Violations
 
@@ -463,6 +463,11 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - 100 requests of each kind per run, three runs: with the hand-over median 14.1 to 19.5 ms, p99 31.3 to 31.9 ms, slowest 35.3 ms; a hand-over without a route (`params_lost`) 11.6 to 16.5 ms, p99 20.3 to 27.4 ms, slowest 30.5 ms; without a hand-over 12.1 to 16.1 ms, p99 18.4 to 25.5 ms, slowest 31.0 ms; 0 over 100 ms.
 - With every operation in one task the registration took about 118 ms (the attention's read of its task's operations, `agent_hub.attention.store`, which no production task meets at that size).
 - Measured: 2026-12-16 by #1384 (with #1371's change) with the timing test named in [V1](#v1), on a work VM with 4 cores; the figures of the build host follow when it runs the test.
+- #1478 adds to check H4c one lookup of the task's mode row for a light check (ADR-1478, `agent_hub.operations.dispatch.COORDINATED`), measured with `tests/platform/hub/operations/test_dispatch_volume.py` at 1,000,000 links, 200 requests of each kind.
+- The light statement: median 0.16 ms, p99 0.34 ms, slowest 0.52 ms, on an index of `hub.task_mode`.
+- A light dispatch refused for a task without the mode: median 18.7 ms, p99 26.7 ms, slowest 95.1 ms; accepted with the mode: median 20.5 ms, p99 26.7 ms, slowest 31.0 ms; its repetition: median 9.5 ms, p99 14.7 ms, slowest 18.5 ms; 0 over 100 ms.
+- In the same run a `github.comment` without check H4c took median 62.1 ms, p99 77.9 ms, slowest 202.0 ms: the route's own defect without H4c that the test's docstring names, not a cost of the light check.
+- Measured: 2026-12-17 by #1478 on a work VM with 4 cores.
 
 ### M28
 

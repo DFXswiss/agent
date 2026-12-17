@@ -395,6 +395,10 @@ def test_the_hub_s_light_checks_are_those_of_the_operation_s_contract() -> None:
         pairs.setdefault(repo, []).append(entry["properties"]["workflow"]["const"])
     assert {repo: tuple(found) for repo, found in pairs.items()} == dict(light.LIGHT)
     assert light.workflows_of("DFXSWISS/Agent") == light.LIGHT["dfxswiss/agent"]
+    # every workflow that takes `base` is a light workflow of its repository
+    assert all(workflow in light.LIGHT[repo] for repo, workflow in light.WITH_BASE)
+    assert light.takes_base("DFXswiss/App", "pr.yml")
+    assert not light.takes_base("DFXswiss/agent", "platform-pr-check.yml")
 
 
 def test_a_coordinated_pull_request_names_its_branch(ops: Ops) -> None:
@@ -408,7 +412,8 @@ def test_a_coordinated_pull_request_names_its_branch(ops: Ops) -> None:
     with ops.hub.pool.connection() as connection:
         found = store.facts(connection, UUID(task), ops.hub.app.state.hub.config.features, now)
     assert found is not None
-    assert (found[0].branch, found[0].light) == ("feature", ())  # the invented repository has no light checks
+    # the invented repository has no light checks
+    assert (found[0].branch, found[0].base, found[0].light) == ("feature", "develop", ())
 
 
 def test_a_stale_failure_wakes_nobody_and_a_red_run_is_re_run_once(ops: Ops) -> None:

@@ -56,7 +56,7 @@ _PULL = (
     " p.repo_id, coalesce(f.checks_read, false),"
     # the inputs of auto-merge's own test whether its facts may be decided on (`hubfacts.fresh`)
     " f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
-    " r.read_failure, p.head FROM hub.core_pull_task ct"
+    " r.read_failure, p.head, p.base FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE ct.task_id = %s AND (ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL"
@@ -184,6 +184,7 @@ def facts(
         stale=stale,
         light=light_workflows,
         branch=str(pull[21]),
+        base=str(pull[22]),
     )
     return found, device
 
