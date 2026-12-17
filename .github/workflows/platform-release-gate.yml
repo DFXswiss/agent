@@ -92,8 +92,8 @@
 # compared with the newest status of the context on the head; the link of an item is its deciding run, its comment or
 # the workflow's page, so a newer run that now decides is posted even with the same text, while the overall status
 # links this evaluation's own run and compares no link), so no run re-posts an unchanged status; their texts are
-# built from fixed words, workflow names, conclusions, attempt numbers and comment IDs only, never from a comment, a
-# title or a branch name. A judging run that breaks sets the overall `release gate` to `pending` ("could
+# built from fixed words, workflow names, conclusions, attempt numbers, job counts and comment IDs only, never from a
+# comment, a title or a branch name. A judging run that breaks sets the overall `release gate` to `pending` ("could
 # not judge this head"), which blocks the merge (fail closed). The status belongs to the commit, so a newer head starts
 # without one: a missing required status blocks the merge as well.
 #
@@ -520,7 +520,7 @@ jobs:
               return cache[key]
 
 
-          def suite_item(repo, workflow, name, context, head, release=(), cache=None):
+          def suite_item(repo, workflow, name, context, head, release, cache):
               """The item of a light workflow or heavy suite at `head`: the newest counted run decides."""
               page = f"{os.environ.get('SERVER', 'https://github.com')}/{repo}/actions/workflows/{workflow}"
               runs = suite_runs(repo, workflow, head, release)
@@ -528,7 +528,7 @@ jobs:
                   return item(name, context, "pending", NOT_STARTED, page)
               run = max(runs, key=lambda entry: entry["id"])
               if run.get("called"):
-                  return called_item(repo, run, name, context, {} if cache is None else cache)
+                  return called_item(repo, run, name, context, cache)
               url = run.get("html_url") or page
               attempt = run.get("run_attempt") or 1
               if run.get("status") != "completed":
@@ -647,7 +647,7 @@ jobs:
               """Every item of the head and the overall verdict."""
               head = pull["head"]["sha"]
               release, cache = release_runs(repo, head), {}
-              items = [suite_item(repo, workflow, name, None, head) for workflow, name in LIGHT.items()]
+              items = [suite_item(repo, workflow, name, None, head, (), cache) for workflow, name in LIGHT.items()]
               items += [
                   suite_item(repo, workflow, name, f"{CONTEXT} / {name}", head, release, cache)
                   for workflow, name in HEAVY.items()

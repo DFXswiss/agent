@@ -12,6 +12,8 @@ import {
   groupNeedsAttention,
   hardwareOf,
   hardwareTotals,
+  hostValues,
+  NOT_MEASURED,
   NUMERIC_SORTS,
   shortLabel,
   VM_STATES,
@@ -92,8 +94,9 @@ describe('what needs attention', () => {
     expect(groupsOf(fleet, third).some(groupNeedsAttention)).toBe(false);
   });
 
-  it('a device that is offline, not active, unreachable, low on capacity or holds a VM set aside', () => {
-    expect(fleet.devices.map(deviceNeedsAttention)).toEqual([true, true, false]);
+  it('a device only for its host: offline, not active, unreachable or low on capacity', () => {
+    // the first device holds a VM set aside and a VM with a memory alarm: VM monitoring, not its device's attention
+    expect(fleet.devices.map(deviceNeedsAttention)).toEqual([false, true, false]);
     const device = (extra: Record<string, unknown>) =>
       parseFleet({ ...EMPTY, devices: [deviceJson(extra)] }).devices[0]!;
     expect(deviceNeedsAttention(device({}))).toBe(false);
@@ -105,6 +108,51 @@ describe('what needs attention', () => {
     );
     expect(deviceNeedsAttention(device({ latest: null }))).toBe(false);
   });
+
+  it('never for its VMs (08-monitoring.md section 1.2): a VM set aside or alarming leaves a healthy host calm', () => {
+    const healthyHost = parseFleet({
+      ...EMPTY,
+      devices: [deviceJson({ group_counts: { ...NO_GROUPS, agent: 1, broken: 3 } })],
+      vms: [vmJson('vm-1', { latest: pressed }), vmJson('vm-2', { state: 'stopped', broken: true, group: 'broken' })],
+      summary: { devices: 1, online: 1, vms: 4, memory_alarms: 1 },
+    });
+    const host = healthyHost.devices[0]!;
+    expect(deviceNeedsAttention(host)).toBe(false);
+    // the VM drill-down still names them: both groups open on the device's page
+    expect(groupsOf(healthyHost, host).map((entry) => [entry.group, groupNeedsAttention(entry)])).toEqual([
+      ['agent', true],
+      ['pool', false],
+      ['work', false],
+      ['ci', false],
+      ['stopped', false],
+      ['broken', true],
+    ]);
+    // a host under pressure with calm VMs: the host's own flag decides
+    const pressedHost = parseFleet({
+      ...EMPTY,
+      devices: [deviceJson({ capacity_low: true, capacity_reasons: ['memory'] })],
+      vms: [vmJson('vm-1')],
+    }).devices[0]!;
+    expect(deviceNeedsAttention(pressedHost)).toBe(true);
+  });
+});
+
+describe('the values of the host', () => {
+  const device = (capacity: Record<string, unknown>) =>
+    parseFleet({ ...EMPTY, devices: [deviceJson({ capacity: { ...CAPACITY, ...capacity } })] }).devices[0]!;
+
+  it('take the free storage the runner reports and name pressure and swap as not measured', () => {
+    expect(hostValues(device({ disk_free_mib: 2048 }))).toEqual({
+      diskFreeBytes: 2 * GIB,
+      pressure: NOT_MEASURED,
+      swap: NOT_MEASURED,
+    });
+  });
+
+  it('show nothing an older runner did not report, and never a guest value in its place', () => {
+    // a device whose VMs report pressure and swap inside them: the host still reads "not measured"
+    expect(hostValues(device({}))).toEqual({ diskFreeBytes: null, pressure: NOT_MEASURED, swap: NOT_MEASURED });
+  });
 });
 
 const EMPTY = { devices: [], vms: [], orgs: [], summary: { devices: 0, online: 0, vms: 0, memory_alarms: 0 } };
@@ -113,7 +161,8 @@ const CAPACITY = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_tota
 
 describe('the figures of the page', () => {
   it("are the hub's (rule E-58): its summary, and the listed devices it flags as low on capacity – no sum", () => {
-    // three VMs are set aside on the listed devices: they are not added to the hub's count of memory alarms
+    // the hub's count of VMs with a memory alarm (3) is VM monitoring: no figure of the device lists (08-monitoring.md
+    // section 1.2); the three VMs set aside count in the VMs only
     expect(fleetCounts(fleet)).toEqual({
       devices: 12,
       online: 11,
@@ -121,7 +170,6 @@ describe('the figures of the page', () => {
       vms: 40,
       activeVms: 9,
       activeSessions: 14,
-      alarms: 3,
       low: 1,
     });
     // an older hub counts no paused devices and no active work: not known, never zero
@@ -132,7 +180,6 @@ describe('the figures of the page', () => {
       vms: 0,
       activeVms: null,
       activeSessions: null,
-      alarms: 0,
       low: 0,
     });
     expect(fleet.devices.map(vmCount)).toEqual([4, 2, 0]);
@@ -163,8 +210,9 @@ describe('the orders of the devices', () => {
 
   it('are ascending: by name, by state with the ones that need attention first, by VMs and by the shares', () => {
     expect(order('name')).toEqual([OTHER, DEVICE, THIRD]);
-    // both need attention: the online one before the offline one, then the one that is fine
-    expect(order('state')).toEqual([DEVICE, OTHER, THIRD]);
+    // only the offline host needs attention; the device with a VM set aside and a VM's memory alarm is ordered like the
+    // device that is fine (08-monitoring.md section 1.2), both in the hub's order
+    expect(order('state')).toEqual([OTHER, DEVICE, THIRD]);
     expect(order('vms')).toEqual([THIRD, OTHER, DEVICE]);
     // a device without a share before every other
     expect(order('cpu')).toEqual([OTHER, DEVICE, THIRD]);

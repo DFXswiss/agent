@@ -3723,6 +3723,8 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
 ### 7.3 Devices (`/o/:org/devices`)
 
 The card judges the physical host only ([`08-monitoring.md` §1.2](08-monitoring.md#12-device-monitoring-judges-the-physical-host-only)): its bars, badge, warning and state come from host values, and the VM rows below it keep their guest values and lifecycle events as their own.
+Its measured values open with a sentence naming their source (measured on the host by its runner: load, memory, disk, network and uptime of the physical device; the VMs below have their own values) and end with one line that names the macOS memory pressure and the host's swap as not measured, since no runner reports them.
+The measured values open by themselves only for the warnings of the host beside its name; a VM's memory alarm or a VM set aside never opens them.
 
 - **The one place of a device** (ADR-760, ADR-642): each device of the organization is shown here once, as its card,
   and nowhere else in the organization's pages.
@@ -3905,6 +3907,7 @@ all still shown, in these places:
   A click on a column orders the rows (a number with the most first, a second click turns it).
   "Show all {n}" leads to the full list.
   What the hub cut stands above the rows.
+  Above the rows a sentence names their source: each row shows its physical host, CPU and memory measured on the host by its runner, its state and notice; a VM's own values and alarms are on the page of its device (`platform-fleet.devices.source`).
   No sentence about memory alarms stands on the page.
   The ten rows are the first ten of the hub's order, the newest enrolment first – the page picks none by a rule of
   its own.
@@ -3914,6 +3917,7 @@ all still shown, in these places:
   kind and "needs attention" (behind "More filters").
   A device needs attention only for its host: offline, a certification state other than active, unreachable, or the capacity-low badge; a VM set aside or a VM's memory alarm does not make its device need attention (`08-monitoring.md` §1.2).
   The rows of the full list follow the landing page: no guest memory alarm, no VM attention and no warning tone for set-aside VMs.
+  The sentence of the landing page that names the source of the rows stands above the list as well.
   The search also finds the hardware name and the ID of a device (pasted from its copy control); the order "most active sessions" follows the hub's `active`, and the filter state also offers "Paused".
   Each row also shows the hardware of the landing page in one line, each known value with the name of its column, and the list may also be ordered by each hardware column.
 - **One device** `/platform/fleet/:device`: every value of the device listed below (kind, states, reachability, the
@@ -3926,6 +3930,11 @@ all still shown, in these places:
   A group that opens for a VM's attention is the drill-down of VM monitoring: it changes neither the device's values nor its badge.
   This page is the place of the platform overview where a VM's memory alarm and a set-aside VM are shown as such: in the group, in the VM's line with its light, and in the note of a set-aside VM.
   Its values also show its active work, the number of all its VMs (without the groups, which its disclosures count), the runner's hardware name ("Hardware") for a device named by its label, and for a paused device since when and the reason the operator wrote (never the operator's ID).
+  The values are those of the host (`08-monitoring.md` §1.2), and a sentence above them says so: values of the physical host, measured by its runner, while the VMs below have their own.
+  Beside CPU, memory and disk they show the free disk of the VM volume (`capacity.disk_free_mib`, a dash where the runner reports none), and the macOS memory pressure and the host's swap as "Not measured", since no runner reports them; never a value of a VM in their place.
+  Below them the region "Room for VMs" keeps measurement and reservation apart: the memory really free for VMs (`memory_measured_free_mib`, "measured"), the memory promised to VMs of what may be promised and the VMs waiting with their memory ("reserved").
+  A runner before CAPACITY-STATE reports the room for new VMs already less its queue (`memory_free_mib`) instead of the measured free memory; it stands under its own name ("Room for new VMs (less its queue)"), never as measured.
+  Each figure shows only where the runner reports it, the region not at all without any; for an offline device it says that the figures are its last report.
   The VMs of a group are a windowed list (list
   `platform.fleet.vms`, three at first, the rest by its control).
   A VM is one line – what it is in words ("Agent

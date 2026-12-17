@@ -14,7 +14,8 @@ export const vmStateKey = (state: string): string =>
   (VM_STATES as readonly string[]).includes(state) ? `monitoring.vm-state.${state}` : 'platform-fleet.vm.state.other';
 
 /** A VM needs attention: it was set aside after a failed restart, or its fresh memory sample raised an alarm (below
- *  the reserve, memory pressure, a process ended for lack of memory: 08-monitoring.md section 1.1). */
+ *  the reserve, memory pressure, a process ended for lack of memory: 08-monitoring.md section 1.1). VM monitoring: it
+ *  opens the VM's group on the device's page and changes nothing of the device (08-monitoring.md section 1.2). */
 export const vmNeedsAttention = (vm: FleetVm): boolean => vm.broken || (vmMemory(vm.latest)?.alarms.length ?? 0) > 0;
 
 /** A group of a device's VMs needs attention: it holds a VM set aside (the hub's count) or a listed VM that does. */
@@ -25,20 +26,19 @@ export const groupNeedsAttention = (entry: VmGroupEntry): boolean =>
 export const vmCount = (device: FleetDevice): number =>
   GROUPS.reduce((sum, group) => sum + device.group_counts[group], 0);
 
-/** A device needs attention: it is offline or not certified, its hub cannot reach it, its capacity is low, or it
- *  holds a VM set aside. */
+/** A device needs attention for its physical host only (08-monitoring.md section 1.2): it is offline or not certified,
+ *  its hub cannot reach it, or the hub flags its capacity as low. A VM set aside after a failed restart and a VM's
+ *  memory alarm are events of that VM: they open its group on the device's page (`groupNeedsAttention`), never the
+ *  device's attention, its place in the order "needs attention first" or the filter "needs attention". */
 export const deviceNeedsAttention = (device: FleetDevice): boolean =>
-  !device.online ||
-  device.state !== 'active' ||
-  device.latest?.reachable === false ||
-  device.capacity_low ||
-  device.group_counts.broken > 0;
+  !device.online || device.state !== 'active' || device.latest?.reachable === false || device.capacity_low;
 
 /** The figures the page opens with (rule E-58: each a value of the hub or a number of its rows, no sum of the page's
  *  own): the hub's counts of the whole platform – the inventory of VMs (`vms`) apart from the work they carry now
- *  (`activeVms`, `activeSessions`) and the paused devices apart from the online ones –, its count of the VMs with a
- *  memory alarm (`summary.memory_alarms`, the figure "VMs that need attention" the page always showed), and the listed
- *  devices the hub flags as low on capacity. A figure an older hub does not send is null ("not known"). */
+ *  (`activeVms`, `activeSessions`) and the paused devices apart from the online ones – and the listed devices the hub
+ *  flags as low on capacity. A figure an older hub does not send is null ("not known"). The hub's count of the VMs
+ *  with a memory alarm (`summary.memory_alarms`) is a figure of VM monitoring: the device lists show it nowhere
+ *  (08-monitoring.md section 1.2, 06-web.md section 7.6); a VM's alarm stands in its line on the device's page. */
 export interface FleetCounts {
   readonly devices: number;
   readonly online: number;
@@ -46,13 +46,12 @@ export interface FleetCounts {
   readonly vms: number;
   readonly activeVms: number | null;
   readonly activeSessions: number | null;
-  readonly alarms: number;
   /** The listed devices whose capacity is low (the hub's flag `capacity_low`). */
   readonly low: number;
 }
 
 export function fleetCounts(fleet: Fleet): FleetCounts {
-  const { devices, online, paused, vms, memory_alarms: alarms } = fleet.summary;
+  const { devices, online, paused, vms } = fleet.summary;
   return {
     devices,
     online,
@@ -60,8 +59,47 @@ export function fleetCounts(fleet: Fleet): FleetCounts {
     vms,
     activeVms: fleet.summary.active_vms,
     activeSessions: fleet.summary.active_sessions,
-    alarms,
     low: fleet.devices.filter((device) => device.capacity_low).length,
+  };
+}
+
+// --- the values of the physical host ---
+//
+// What the page of one device says about its host (08-monitoring.md section 1.2), each from where the runner measures
+// it, never from a VM:
+//
+// - measured on the host: the CPU (`cpu_ratio` of the device sample against the device's `cpus`), the physical RAM in
+//   use (`mem_used_bytes` of `mem_limit_bytes`, as macOS counts it, ADR-953), the volume that holds the VMs
+//   (`disk_used_bytes` of `disk_limit_bytes`) and its free storage as the runner reports it in its capacity
+//   (`capacity.disk_free_mib`, `df` of `$LIMA_HOME`);
+// - not measured: the macOS memory pressure and the host's swap – no runner reports them today, so they read "not
+//   measured", never 0 and never a guest's pressure or swap in their place;
+// - the room for VMs, as the hub judges it (CAPACITY-STATE): the RAM really free for VMs (a measurement) apart from the
+//   RAM promised to the VMs and the VMs waiting in the device's queue (reservations, not use).
+//
+// A figure the runner did not report (an older runner) is null: a dash, never estimated.
+
+const MIB = 1024 * 1024;
+
+/** A host value the runner reports none of today (08-monitoring.md section 1.2): shown as "not measured". */
+export const NOT_MEASURED = 'not_measured' as const;
+
+export interface HostValues {
+  /** The free storage of the VM volume in bytes (`capacity.disk_free_mib`); null where the runner reports none. */
+  readonly diskFreeBytes: number | null;
+  /** The macOS memory pressure of the host: no runner measures it. */
+  readonly pressure: typeof NOT_MEASURED;
+  /** The swap of the host: no runner measures it. */
+  readonly swap: typeof NOT_MEASURED;
+}
+
+/** The host values of a device that its row and figures do not already carry (module comment above). */
+export function hostValues(device: FleetDevice): HostValues {
+  const free = device.capacity.disk_free_mib;
+  return {
+    diskFreeBytes: Number.isSafeInteger(free) && (free as number) >= 0 ? (free as number) * MIB : null,
+    pressure: NOT_MEASURED,
+    swap: NOT_MEASURED,
   };
 }
 
@@ -127,7 +165,6 @@ export interface HardwareTotals {
   readonly diskBytes: number | null;
 }
 
-const MIB = 1024 * 1024;
 /** A reported figure greater than zero; a missing, malformed or zero figure is not known. */
 const positive = (value: unknown): number | null =>
   Number.isSafeInteger(value) && (value as number) > 0 ? (value as number) : null;
