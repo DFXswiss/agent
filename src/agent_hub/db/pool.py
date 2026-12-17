@@ -6,12 +6,14 @@ resolves names in `pg_catalog`, then `hub`, with `pg_temp` last, and works in UT
 
 from __future__ import annotations
 
+import select
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, LiteralString
 
 import psycopg
+from psycopg import pq
 from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import ConnectionString
@@ -73,6 +75,33 @@ def reset(connection: psycopg.Connection[Any]) -> None:
     _session(connection, "RESET ALL; " + SESSION)
 
 
+def check(connection: psycopg.Connection[Any]) -> None:
+    """The pool's check of a connection before it is lent, without a round trip for a connection that shows no sign of
+    a break (ADR-1191 section 4). psycopg_pool's own check (`ConnectionPool.check_connection`) sends an empty query to
+    the server on every lending: one round trip more for each of the three or four connections a request borrows (the
+    signature gate's key, its nonce, the route's work and the audit of a write). An idle connection receives nothing
+    from the server unless something happened to it - its backend was terminated or the server shut down (an error
+    message and the end of the stream), or a notice arrived - so a connection that libpq reports as fine and whose
+    socket has nothing to read is lent as it is (`_quiet`), and every other one gets psycopg_pool's check, which fails
+    for a broken one: the pool then discards it and lends another. A connection that breaks without a sign (a network
+    that drops packets) is found by the first statement of its borrower, as it was by the check's empty query."""
+    if connection.closed or connection.pgconn.status != pq.ConnStatus.OK or not _quiet(connection):
+        ConnectionPool.check_connection(connection)
+
+
+def _quiet(connection: psycopg.Connection[Any]) -> bool:
+    """Whether the connection's socket has nothing to read now (`poll` with timeout 0, which takes any descriptor
+    number, where `select` refuses one of 1024 or more); False when the socket cannot be polled. An end of the stream
+    or an error of the socket shows as an event as well."""
+    try:
+        poller = select.poll()
+        poller.register(connection.pgconn.socket, select.POLLIN | select.POLLPRI)
+        events = poller.poll(0)
+    except (OSError, ValueError, psycopg.Error):
+        return False
+    return not events
+
+
 def open_pool(
     dsn: ConnectionString,
     *,
@@ -93,7 +122,7 @@ def open_pool(
         name=name,
         configure=configure,
         reset=reset,
-        check=ConnectionPool.check_connection,
+        check=check,
         open=False,
     )
     try:
