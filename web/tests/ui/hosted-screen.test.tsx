@@ -22,6 +22,7 @@ import { setActiveOrg } from '../../src/core/store/slices/session';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { taskWorld } from '../core/tasks/world';
 import { WEB_DIR } from '../helpers';
+import { appStandIn } from './app-stand-in';
 
 configure({ asyncUtilTimeout: 10_000 });
 
@@ -133,7 +134,7 @@ async function show(
     { initialEntries: [entry] },
   );
   const view = render(
-    <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+    <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>
         <RouterProvider router={router} />
       </I18nProvider>

@@ -12,11 +12,12 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { ActiveOrg } from '../../src/ui/settings/ActiveOrg';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 function mountPicker(t: TaskWorld, locale: 'en' | 'de' = 'en', path = '/') {
   const activate = vi.fn((org: string) => setActiveOrg(t.store, org));
   const rememberOrg = vi.fn();
-  const app = { store: t.store, tasks: t.context, activate, rememberOrg } as never;
+  const app = appStandIn({ store: t.store, tasks: t.context, activate, rememberOrg });
   const element = <ActiveOrg testId="x.org" />;
   const router = createMemoryRouter(
     [

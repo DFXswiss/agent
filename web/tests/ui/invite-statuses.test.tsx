@@ -13,6 +13,7 @@ import { MAX_ROWS, PAGE } from '../../src/ui/screens/members/lists';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { FakeClient } from '../core/tasks/world';
 import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
+import { appStandIn } from './app-stand-in';
 
 const ORG_ID = 'org-1';
 const NOW = Date.UTC(2026, 10, 24, 12);
@@ -69,9 +70,9 @@ function paged(client: FakeClient, rows: InviteRow[], size: number, extra: objec
 }
 
 function show(client: FakeClient, state: OrgState = logState()) {
-  const app = { store: {}, tasks: { client, now: () => NOW }, config: { hub_key: null } };
+  const app = { store: {}, tasks: { client, now: () => NOW }, config: {} };
   return render(
-    <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+    <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>
         <InviteSection
           org={ORG_ID}

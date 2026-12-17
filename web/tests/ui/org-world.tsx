@@ -9,6 +9,7 @@ import { putEvents } from '../../src/core/store/slices/events';
 import { I18nProvider } from '../../src/ui/i18n';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import type { OrgWorld } from '../core/org/world';
+import { appStandIn } from './app-stand-in';
 
 export interface Mounted {
   readonly router: ReturnType<typeof createMemoryRouter>;
@@ -31,7 +32,7 @@ export function mount(w: OrgWorld, routes: { path: string; element: ReactNode }[
     ...extra,
   };
   render(
-    <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+    <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>
         <RouterProvider router={router} />
       </I18nProvider>

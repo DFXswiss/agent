@@ -22,6 +22,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { missingFeatures, type SupportScope } from '../../src/ui/shell/support';
 import { ORIGIN } from '../core/account/hub';
 import { type makeApp, renderApp } from './harness';
+import { appStandIn } from './app-stand-in';
 
 type Made = Awaited<ReturnType<typeof makeApp>>;
 
@@ -134,7 +135,7 @@ describe('bottom navigation', () => {
     app.store.update('session', (session) => ({ ...session, phase: 'unlocked', activeOrg: 'o1' }));
     render(
       <I18nProvider value={createI18n('en')}>
-        <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: ORIGIN }}>
+        <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: ORIGIN }}>
           <MemoryRouter initialEntries={['/platform/fleet']}>
             <BottomNav
               entries={[
@@ -231,7 +232,7 @@ describe('bottom navigation', () => {
   it('is not shown without an active org', () => {
     const app = { store: createStore() };
     const { container } = render(
-      <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: ORIGIN }}>
+      <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: ORIGIN }}>
         <MemoryRouter>
           <BottomNav entries={[]} />
         </MemoryRouter>
@@ -344,7 +345,12 @@ describe('unsupported browser', () => {
 describe('error pages of a screen', () => {
   function show(code: string, extra: { userId?: string } = {}) {
     const retry = vi.fn();
-    const app = { anon: {}, userId: extra.userId ?? 'u1', begin: vi.fn(async () => undefined), signOut: vi.fn() };
+    const app = {
+      anon: vi.fn(async () => undefined),
+      userId: extra.userId ?? 'u1',
+      begin: vi.fn(async () => undefined),
+      signOut: vi.fn(),
+    };
     const router = createMemoryRouter(
       [
         { path: '/x', element: <LoadError code={code} testId="screen.error" retry={retry} /> },
@@ -353,7 +359,7 @@ describe('error pages of a screen', () => {
       { initialEntries: ['/x'] },
     );
     render(
-      <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: ORIGIN }}>
+      <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: ORIGIN }}>
         <I18nProvider value={createI18n('en')}>
           <RouterProvider router={router} />
         </I18nProvider>

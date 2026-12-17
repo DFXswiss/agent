@@ -37,6 +37,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
 import { MemoryStorage } from './harness';
 import reader from '../../../contracts/fixtures/api/community-messages-list.response/valid/reader.json';
+import { type AppParts, appStandIn } from './app-stand-in';
 
 /** The shared fixture: what the hub answers its moderator reader (produced by the hub test, printed by the tool). */
 const READER = reader as {
@@ -115,7 +116,7 @@ function mount(w: World, locale: 'en' | 'de' = 'en') {
     { initialEntries: ['/community'] },
   );
   render(
-    <AppEnvProvider value={{ app: w.app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+    <AppEnvProvider value={{ app: appStandIn(w.app), credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>
         <RouterProvider router={router} />
       </I18nProvider>
@@ -246,8 +247,8 @@ describe('community screen states', () => {
     const router = createMemoryRouter([{ path: '/community', element: <CommunityScreen /> }], {
       initialEntries: ['/community'],
     });
-    const tree = (app: unknown) => (
-      <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+    const tree = (app: AppParts) => (
+      <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={createI18n('en')}>
           <RouterProvider router={router} />
         </I18nProvider>
@@ -714,7 +715,7 @@ describe('muted users', () => {
 describe('community navigation', () => {
   function shell(w: World, entries: NavEntry[]) {
     return render(
-      <AppEnvProvider value={{ app: w.app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+      <AppEnvProvider value={{ app: appStandIn(w.app), credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={createI18n('en')}>
           <MemoryRouter>
             <Nav entries={entries} />
@@ -763,7 +764,7 @@ describe('community navigation', () => {
 describe('settings section "Account"', () => {
   function account(w: World) {
     return render(
-      <AppEnvProvider value={{ app: w.app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+      <AppEnvProvider value={{ app: appStandIn(w.app), credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={createI18n('en')}>
           <AccountSection />
         </I18nProvider>

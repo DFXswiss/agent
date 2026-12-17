@@ -28,6 +28,7 @@ import { AgentsSection } from '../../src/ui/settings/sections/agents';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN } from './chat-world';
+import { appStandIn } from './app-stand-in';
 
 configure({ asyncUtilTimeout: 10_000 });
 
@@ -116,7 +117,7 @@ async function scene(
 function mount(s: Scene, element: ReactNode, locale: 'en' | 'de' = 'en') {
   const router = createMemoryRouter([{ path: '/', element }], { initialEntries: ['/'] });
   render(
-    <AppEnvProvider value={{ app: s.app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+    <AppEnvProvider value={{ app: appStandIn(s.app), credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>
         <RouterProvider router={router} />
       </I18nProvider>
