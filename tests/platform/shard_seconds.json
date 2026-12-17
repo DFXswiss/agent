@@ -1354,7 +1354,6 @@
   "runner/operations/test_wiring.py": 4.1,
   "runner/orchestrator/test_moves.py": 2.6,
   "runner/orchestrator/test_relay.py": 11.0,
-  "runner/orchestrator/test_scope.py": 0.0,
   "runner/orchestrator/test_work.py": 31.4,
   "runner/orgs/test_audit.py": 0.6,
   "runner/orgs/test_book.py": 9.1,
