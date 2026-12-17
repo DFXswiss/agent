@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { type Community, codeOf } from '../../../core/community/engine';
 import type { CommunityMessage, MessageAction } from '../../../core/store/slices/community';
 import { useI18n } from '../../i18n';
-import { Sheet } from '../../responsive/Sheet';
+import { DialogActions, Sheet } from '../../responsive/Sheet';
 
 export function MessageActions({
   message,
@@ -77,33 +77,35 @@ export function MessageActions({
               ))}
             </div>
           ) : (
-            <div className="flex flex-col gap-3">
-              <p data-testid="community.actions.question">{t(`community.${chosen}.confirm`, { name })}</p>
-              <button
-                type="button"
-                className="min-h-11 rounded bg-red-700 px-4 text-white disabled:opacity-50"
-                disabled={busy}
-                onClick={() => void run(chosen)}
-                data-testid="community.actions.confirm"
-              >
-                {t(`community.${chosen}.yes`)}
-              </button>
-            </div>
+            <p data-testid="community.actions.question">{t(`community.${chosen}.confirm`, { name })}</p>
           )}
           {code !== null && (
             <p role="alert" className="text-sm text-red-800" data-testid="community.actions.error">
               {error(code).title}
             </p>
           )}
-          <button
-            type="button"
-            className="min-h-11 rounded border border-gray-300 px-4"
-            disabled={busy}
-            onClick={close}
-            data-testid="community.actions.cancel"
-          >
-            {t('community.cancel')}
-          </button>
+          <DialogActions>
+            <button
+              type="button"
+              className="min-h-11 rounded border border-gray-300 px-4 font-medium"
+              disabled={busy}
+              onClick={close}
+              data-testid="community.actions.cancel"
+            >
+              {t('community.cancel')}
+            </button>
+            {chosen !== null && (
+              <button
+                type="button"
+                className="min-h-11 rounded bg-red-700 px-4 font-semibold text-white disabled:opacity-50"
+                disabled={busy}
+                onClick={() => void run(chosen)}
+                data-testid="community.actions.confirm"
+              >
+                {t(`community.${chosen}.yes`)}
+              </button>
+            )}
+          </DialogActions>
         </Sheet>
       )}
     </>

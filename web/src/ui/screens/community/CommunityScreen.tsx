@@ -133,13 +133,16 @@ function Ready({ engine }: { readonly engine: Community }) {
           <p>{error(state.keyCode!).body}</p>
         </div>
       )}
-      {state.muted ? (
-        <p role="status" className="rounded border border-amber-300 bg-amber-50 p-3" data-testid="community.muted">
-          {t('community.muted')}
-        </p>
-      ) : (
-        state.key === 'ready' && <Composer engine={engine} firstPost={firstPost} />
-      )}
+      {/* the composer stands at the bottom edge of the card */}
+      <div className="mt-auto flex min-w-0 flex-col">
+        {state.muted ? (
+          <p role="status" className="rounded border border-amber-300 bg-amber-50 p-4" data-testid="community.muted">
+            {t('community.muted')}
+          </p>
+        ) : (
+          state.key === 'ready' && <Composer engine={engine} firstPost={firstPost} />
+        )}
+      </div>
     </>
   );
 }
@@ -229,14 +232,17 @@ export function CommunityScreen() {
   if (!unlocked) return <Navigate to={loginTarget(location.pathname, location.search, location.hash)} replace />;
   const failed = typeof visit.read === 'object' ? visit.read.code : null;
   return (
+    // the chat card fills the window down to its bottom edge (the DFX Work design): the page is at least the window
+    // below the 64 px header high, and the card takes what the head leaves; a longer conversation lets the page scroll,
+    // so the conversation keeps following its newest message
     <main
-      className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4"
+      className="mx-auto flex min-h-[calc(100dvh-4rem)] w-full max-w-3xl flex-col gap-4 p-4 md:gap-6 md:px-8 md:pt-6"
       data-testid="community.screen"
       data-phase={phase}
       data-read={visit.read === 'read'}
     >
-      <header className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold">{t('community.title')}</h1>
+      <header className="flex flex-col gap-2">
+        <h1 className="text-xl font-bold tracking-tight">{t('community.title')}</h1>
         <p className="text-sm text-gray-700">{t('community.intro')}</p>
       </header>
       {(phase === 'idle' || phase === 'loading') && (
@@ -252,7 +258,14 @@ export function CommunityScreen() {
       {phase === 'ready' && failed !== null && (
         <Failure code={failed} onRetry={visit.retry} testId="community.read-error" retryId="community.read-retry" />
       )}
-      {phase === 'ready' && <Ready engine={engine} />}
+      {phase === 'ready' && (
+        <section
+          className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 rounded-lg border border-gray-200 bg-white p-4 md:p-6"
+          data-testid="community.card"
+        >
+          <Ready engine={engine} />
+        </section>
+      )}
     </main>
   );
 }

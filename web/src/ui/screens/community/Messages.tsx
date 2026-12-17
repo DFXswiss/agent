@@ -75,10 +75,7 @@ function DayLabel({ at }: { readonly at: number }) {
   // the day labels ("Today") follow midnight
   const now = useNow(true, 60_000);
   return (
-    <h2
-      className="self-center rounded-full bg-white/90 px-3 py-0.5 text-xs font-medium text-gray-700 shadow-sm"
-      data-testid="community.day"
-    >
+    <h2 className="self-center py-2 font-mono text-xs text-gray-500" data-testid="community.day">
       {dayLabel(at, now, locale, t)}
     </h2>
   );
@@ -93,20 +90,17 @@ function Message({ item }: RowProps<Item>) {
     <>
       {item.firstOfDay && <DayLabel at={message.at} />}
       <article
-        className={`flex max-w-[85%] flex-col gap-1 rounded-lg px-3 py-2 md:max-w-[70%] ${own ? 'bg-blue-50' : 'bg-gray-100'}`}
+        className={`flex max-w-[85%] flex-col gap-2 rounded-lg border border-gray-200 px-4 py-2 md:max-w-[70%] ${own ? 'bg-gray-50' : 'bg-white'}`}
       >
-        <header className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+        <header className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-600">
           {message.name !== null && (
-            <span className="break-all font-semibold" data-testid="community.message.name">
+            <span className="break-all text-sm font-semibold text-gray-900" data-testid="community.message.name">
               {message.agent === true ? t('community.agent-of', { name: message.name }) : message.name}
             </span>
           )}
           <Mark user={message.author} testId="community.message.mark" />
           {message.moderator && (
-            <span
-              className="rounded bg-purple-100 px-1.5 text-xs font-medium text-purple-900"
-              data-testid="community.message.moderator"
-            >
+            <span className="text-xs font-medium text-gray-700" data-testid="community.message.moderator">
               {t('community.moderator')}
             </span>
           )}
