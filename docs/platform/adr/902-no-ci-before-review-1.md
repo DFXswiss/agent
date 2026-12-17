@@ -444,8 +444,10 @@ branch and its push run.
 eslint, prettier, tsc, ruff and mypy of `e2e/platform` ran in no workflow at all: only the local `make platform-e2e` and `make platform-ci` run them.
 So prettier findings of two web tests reached develop unnoticed and turned release #1434 red (fixed by #1482).
 The same gap had left two E2E specs unformatted and two with undefined names since #636; this change fixes them, so the new step starts green.
-These checks build nothing and need no service, database, browser or Docker, so they are light: about one and a half minutes on a work VM with two cores.
+These checks build nothing and need no service, database, browser or Docker, so they are light.
 The required job `check` of `platform-pr-check` runs them on every run, without a condition, as `make platform-static-web`, after `npm ci --prefix web` and the Python install it already does.
+One after the other they took 120 s on GitHub's runner and pushed the job to 326 s, over the five minutes of a light check.
+So the target has four independent parts (lint and types of `web/`, the JavaScript and the Python checks of `e2e/platform`), and the step runs them side by side on the runner's four cores (`make -j4`).
 The heavy suite `platform-web` keeps running the checks of `web/` as part of its whole run; for `e2e/platform` this step is the only CI run.
 The gate, its path lists, the canceller, `.github/pr-guard.json`, `.agent/ci.json` and the job's limit of 8 minutes stay as they are; `tests/platform/test_ci_start_rule.py` pins the step and the Makefile recipe.
 

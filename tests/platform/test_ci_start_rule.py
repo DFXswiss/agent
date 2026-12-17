@@ -5958,15 +5958,31 @@ def test_without_the_web_check_step_the_pin_fails() -> None:
 # reached develop and turned release #1434 red (#1482). The required light job `check` now runs them on every run.
 
 WEB_STATIC_STEP = "The static checks of the web client and the E2E harness"
-WEB_STATIC_RECIPE = (
-    "\tcd web && npm run lint && npm run typecheck",
-    "\tln -sfn ../../web/node_modules $(E2E)/node_modules",
-    "\tcd $(E2E) && $(WEB_BIN)/eslint --max-warnings 0 . && $(WEB_BIN)/prettier --check . "
-    "&& $(WEB_BIN)/tsc -p tsconfig.json --noEmit",
-    "\tcd $(E2E) && $(PYTHON) -m ruff check . && $(PYTHON) -m ruff format --check . \\",
-    "\t\t&& MYPYPATH=.:tests $(PYTHON) -m mypy --strict orchestrator perf checks live tests test_traceability.py",
-)
-"""The recipe of `make platform-static-web`: the static parts of `platform-web` and `platform-e2e`, nothing else."""
+WEB_STATIC_STEP_RUN = "make -j4 --output-sync=target PYTHON=python3 platform-static-web"
+"""Four independent parts side by side: one after the other they took 120 s on GitHub and pushed `check` to 326 s."""
+WEB_STATIC_RECIPES = {
+    "platform-static-web-lint": ("\tcd web && npm run lint",),
+    "platform-static-web-types": ("\tcd web && npm run typecheck",),
+    "platform-static-e2e-js": (
+        "\tln -sfn ../../web/node_modules $(E2E)/node_modules",
+        "\tcd $(E2E) && $(WEB_BIN)/eslint --max-warnings 0 . && $(WEB_BIN)/prettier --check . "
+        "&& $(WEB_BIN)/tsc -p tsconfig.json --noEmit",
+    ),
+    "platform-static-e2e-py": (
+        "\tcd $(E2E) && $(PYTHON) -m ruff check . && $(PYTHON) -m ruff format --check . \\",
+        "\t\t&& MYPYPATH=.:tests $(PYTHON) -m mypy --strict orchestrator perf checks live tests test_traceability.py",
+    ),
+}
+"""The four parts of `make platform-static-web` with their recipes: the static parts of `platform-web` and
+`platform-e2e`, nothing else; the target itself has only these four as prerequisites and no recipe."""
+
+
+def _make_rule(makefile: str, target: str) -> tuple[str, tuple[str, ...]]:
+    """The prerequisites and the recipe lines of `target`, up to the next blank line."""
+    rest = makefile.partition(f"\n{target}:")[2]
+    assert rest, target
+    lines = rest.split("\n\n")[0].split("\n")
+    return lines[0].strip(), tuple(lines[1:])
 
 
 def _web_static_step(workflows: dict[str, dict[Any, Any]] | None = None) -> dict[str, Any]:
@@ -5980,18 +5996,22 @@ def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> No
     install (ruff, mypy), with no condition and no `continue-on-error` that could skip or soften it."""
     steps = _pr_check_steps()
     step = _web_static_step()
-    assert step == {"name": WEB_STATIC_STEP, "run": "make PYTHON=python3 platform-static-web"}
+    assert step == {"name": WEB_STATIC_STEP, "run": WEB_STATIC_STEP_RUN}
     index = steps.index(step)
     assert {"run": "npm ci --prefix web"} in steps[:index]
     assert {"run": 'python3 -m pip install -q -e ".[platform,platform-test]"'} in steps[:index]
     makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
-    recipe = makefile.split("\nplatform-static-web:\n")[1].split("\n\n")[0].split("\n")
-    assert tuple(recipe) == WEB_STATIC_RECIPE
-    assert "npm run lint && npm run typecheck" in makefile.split("\nplatform-web:\n")[1].split("\n\n")[0]
+    assert _make_rule(makefile, "platform-static-web") == (" ".join(WEB_STATIC_RECIPES), ())
+    for target, recipe in WEB_STATIC_RECIPES.items():
+        assert _make_rule(makefile, target) == ("", recipe), target
+    assert "npm run lint && npm run typecheck" in _make_rule(makefile, "platform-web")[1][0]
     # the same commands as the local `make platform-e2e`, so the light job checks what that target checks
-    e2e = makefile.split("\nplatform-e2e:\n")[1].split("\n\n")[0]
-    assert WEB_STATIC_RECIPE[2] in e2e.split("\n")
-    assert "\tcd $(E2E) && ruff check . && ruff format --check . && MYPYPATH=.:tests mypy --strict " in e2e
+    e2e = _make_rule(makefile, "platform-e2e")[1]
+    assert WEB_STATIC_RECIPES["platform-static-e2e-js"][1] in e2e
+    assert any(
+        line.startswith("\tcd $(E2E) && ruff check . && ruff format --check . && MYPYPATH=.:tests mypy --strict ")
+        for line in e2e
+    )
     assert not HEAVY_COMMAND.search(step["run"])
     assert violations(committed()) == []
 
