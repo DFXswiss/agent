@@ -12,6 +12,7 @@ import { EXCLUDED_MAX, NO_COUNTS, WG_MAX } from '../../src/core/tasks/counts';
 import { useTaskCounts } from '../../src/ui/screens/tasks/TaskCounters';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 const ANSWER = {
   by_status: { todo: 2, inProgress: 1, completed: 0 },
@@ -22,7 +23,7 @@ const ANSWER = {
 };
 
 function wrapper(t: TaskWorld) {
-  const app = { store: t.store, tasks: t.context } as never;
+  const app = appStandIn({ store: t.store, tasks: t.context });
   return ({ children }: { readonly children: ReactNode }) => (
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>{children}</AppEnvProvider>
   );

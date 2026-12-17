@@ -11,6 +11,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { idOf } from '../core/log/world';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 export const TASK = '0190f000-0000-7000-8000-000000000001';
 export const OTHER = '0190f000-0000-7000-8000-000000000002';
@@ -101,7 +102,7 @@ export function mount(t: TaskWorld, element: ReactNode, locale: 'en' | 'de' = 'e
     ],
     { initialEntries: ['/x'] },
   );
-  const app = { store: t.store, tasks: t.context } as never;
+  const app = appStandIn({ store: t.store, tasks: t.context });
   const view = render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>

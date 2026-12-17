@@ -387,7 +387,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - With #1499: the same 12.5, 12.4 and 8.2 ms, 14.1, 13.7 and 9.9 ms, 48.5, 46.0 and 28.4 ms, 15.7, 14.6 and 10.6 ms, 16.4, 15.4 and 11.4 ms, 46.8, 41.5 and 26.5 ms, up to 51.0 ms: a read waits for no flush, a write for exactly one.
 - On the work VM's own disk (a flush well under 1 ms) the figures before and with #1499 are the same within the run's spread, slowest of each route 5.8 to 18.2 ms before and 6.6 to 19.7 ms with it.
 - With #1510 (on #1499, the same bench and tests): `GET .../pulls/auto-fix` of one pull request 10.8, 10.2 and 5.5 ms, of 50 13.2, 11.2 and 7.1 ms, `PUT .../auto-fix` 34.0, 33.6 and 21.2 ms, `GET .../fix-orders` 11.7, 10.5 and 5.8 ms, `GET .../pr-watch` 14.4, 13.4 and 8.5 ms, `POST .../pr-watch` 36.4, 33.1 and 19.8 ms, `POST .../fix-orders/{id}` up to 43.7 ms.
-- Repair: #1499 (open on 2026-12-17) for the flush of the nonce, #1510 (open on 2026-12-17) for its four round trips and the delete beside every request.
+- Repair: #1499 (merged on 2026-12-17) for the flush of the nonce, #1510 (open on 2026-12-17) for its four round trips and the delete beside every request.
 
 ## Held
 

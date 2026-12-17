@@ -22,6 +22,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { SessionsTab } from '../../src/ui/task-tabs/sessions/SessionsTab';
 import { T0 } from '../core/log/world';
 import { FakeClient, sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 const T1 = '0190f000-0000-7000-8000-000000000101';
 const T2 = '0190f000-0000-7000-8000-000000000102';
@@ -163,7 +164,7 @@ async function setup(): Promise<{ t: TaskWorld; hub: Hub }> {
 }
 
 function wrap(store: Store, context: TaskWorld['context'], children: ReactNode) {
-  const app = { store, tasks: context } as never;
+  const app = appStandIn({ store, tasks: context });
   return (
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>{children}</I18nProvider>

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PRESENCE_MAX_PAGES, readPresence, useDevicePresence } from '../../src/ui/screens/devices/presence';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { FakeClient, SMALL_FIGURES } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 afterEach(() => vi.useRealTimers());
 
@@ -60,7 +61,7 @@ describe('readPresence', () => {
 
 describe('useDevicePresence', () => {
   const wrapper = (client: FakeClient) => {
-    const env = { app: { tasks: { client } } as never, credentials: {} as never, origin: 'https://h' };
+    const env = { app: appStandIn({ tasks: { client } }), credentials: {} as never, origin: 'https://h' };
     return ({ children }: { children: ReactNode }) => <AppEnvProvider value={env}>{children}</AppEnvProvider>;
   };
 

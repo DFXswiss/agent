@@ -39,12 +39,16 @@ def _exhaust(bill: Bill) -> None:
 
 
 def test_an_exhausted_org_waits_and_starts_after_a_credit(bill: Bill) -> None:
+    """Both online devices of the scene are platform devices: while the credit is used up neither is chosen and the
+    task waits with `credit_exhausted`; after a credit both are eligible again and the signal places the session on one
+    of them. Which one is the order's choice (equal occupancy and score: the devices take turns, ADR-1452), not the
+    lower device ID of before (ADR-819 section 4)."""
     desk = bill.meter.desk
-    bill.platform(bill.scene.device)
-    bill.platform(bill.scene.other_device)
+    platform = {bill.platform(bill.scene.device).id, bill.platform(bill.scene.other_device).id}
     bill.add_prices()
     _exhaust(bill)
     desk.online(bill.scene.device)
+    desk.online(bill.scene.other_device)
     task, session = desk.started()
     detail = desk.task(task)
     assert (detail["state"], detail["state_reason"]) == ("scheduling", "credit_exhausted")
@@ -55,7 +59,9 @@ def test_an_exhausted_org_waits_and_starts_after_a_credit(bill: Bill) -> None:
     scheduler_signals.bind(bill.hub.app.state.hub)
     signals.emit("credit.changed", org_id=UUID(bill.org))
     scheduler_signals.wait()
-    assert desk.session(session)["device_id"] == bill.scene.device.id
+    assert desk.session(session)["device_id"] in platform
+    detail = desk.task(task)
+    assert (detail["state"], detail["state_reason"]) == ("starting", None)
 
 
 def test_own_devices_stay_usable_without_credit(bill: Bill) -> None:

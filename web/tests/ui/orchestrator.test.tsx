@@ -8,6 +8,8 @@ import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CeremonyCancelled } from '../../src/core/account/ceremony';
+import type { AppSession } from '../../src/core/account/session';
+import { Prefs } from '../../src/core/account/prefs';
 import { WAIT_MS } from '../../src/core/agents/orchestrator';
 import {
   fingerprint,
@@ -28,6 +30,7 @@ import { AgentsSection } from '../../src/ui/settings/sections/agents';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN } from './chat-world';
+import { type AppParts, appStandIn } from './app-stand-in';
 
 configure({ asyncUtilTimeout: 10_000 });
 
@@ -62,7 +65,7 @@ interface Scene {
   readonly pairing: string;
   readonly view: Record<string, unknown>;
   readonly entry: SessionEntry;
-  readonly app: Record<string, unknown>;
+  readonly app: AppParts;
   readonly begin: ReturnType<typeof vi.fn>;
   readonly unlock: ReturnType<typeof vi.fn>;
 }
@@ -103,10 +106,11 @@ async function scene(
     store: t.store,
     tasks: t.context,
     client: t.client,
-    anon: vi.fn(),
+    anon: vi.fn<AppSession['anon']>(),
     userId: t.me.id,
     rootKey: 'A'.repeat(43),
-    prefs: undefined,
+    // handed to the mocked `confirmPairing`
+    prefs: new Prefs(null),
     begin,
     unlock,
   };
@@ -116,7 +120,7 @@ async function scene(
 function mount(s: Scene, element: ReactNode, locale: 'en' | 'de' = 'en') {
   const router = createMemoryRouter([{ path: '/', element }], { initialEntries: ['/'] });
   render(
-    <AppEnvProvider value={{ app: s.app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+    <AppEnvProvider value={{ app: appStandIn(s.app), credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>
         <RouterProvider router={router} />
       </I18nProvider>
