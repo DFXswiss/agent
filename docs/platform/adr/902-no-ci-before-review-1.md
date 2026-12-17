@@ -442,6 +442,7 @@ branch and its push run.
 
 `npm run lint` (eslint and `prettier --check`) and `npm run typecheck` of `web/`, and eslint, prettier, tsc, ruff and mypy of `e2e/platform`, ran only in the heavy suites `platform-web` and `platform-e2e`.
 So prettier findings of two web tests reached develop unnoticed and turned release #1434 red (fixed by #1482).
+The same gap had left two E2E specs unformatted and two with undefined names since #636; this change fixes them, so the new step starts green.
 These checks build nothing and need no service, database, browser or Docker, so they are light.
 The required job `check` of `platform-pr-check` runs them on every run, without a condition, as `make platform-static-web`, after `npm ci --prefix web` and the Python install it already does.
 The heavy suites keep running them as part of their whole run.
