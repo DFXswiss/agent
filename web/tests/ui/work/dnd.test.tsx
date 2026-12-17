@@ -548,6 +548,40 @@ describe('the state of a place', () => {
     expect(current().state.phase).toBe('idle');
   });
 
+  it('asks the step of a place before a move: its answer moves with its detail, nothing while a move waits', async () => {
+    const t = await workWorld();
+    let accept: () => void = () => undefined;
+    const onMove = vi.fn(
+      (_item: string, _to: string, _detail?: string) => new Promise<void>((resolve) => (accept = resolve)),
+    );
+    const { result } = renderHook(
+      () => useDragDrop({ targets: TARGETS, targetName: (x) => x, itemName: (x) => x, onMove }),
+      { wrapper: wrapperOf(t) },
+    );
+    const current = () => result.current;
+    // no step is open: an answer and a withdrawal do nothing
+    act(() => current().answer('r1'));
+    act(() => current().withdraw());
+    expect(current().asking).toBeNull();
+    expect(onMove).not.toHaveBeenCalled();
+    act(() => current().ask('a', 'todo', 'completed'));
+    expect(current().asking).toEqual({ item: 'a', from: 'todo', to: 'completed' });
+    // withdrawn without a menu mounted: no move, and the focus stays where it is
+    act(() => current().withdraw());
+    expect(current().asking).toBeNull();
+    expect(current().state.phase).toBe('idle');
+    act(() => current().ask('a', 'todo', 'completed'));
+    act(() => current().answer('r1'));
+    expect(onMove).toHaveBeenCalledWith('a', 'completed', 'r1');
+    expect(current().asking).toBeNull();
+    expect(current().state).toMatchObject({ phase: 'pending', item: 'a', to: 'completed' });
+    // while a move waits no step opens
+    act(() => current().ask('b', 'todo', 'completed'));
+    expect(current().asking).toBeNull();
+    await act(async () => accept());
+    expect(current().state.phase).toBe('idle');
+  });
+
   it('gives each control one ref function across renders, so React calls it only as the control mounts or goes', async () => {
     const t = await workWorld();
     const { result, rerender } = renderHook(

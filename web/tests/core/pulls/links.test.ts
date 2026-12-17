@@ -21,7 +21,7 @@ import {
 } from '../../../src/core/pulls/links';
 import { UNTOLD_REASONS } from '../../../src/core/store/slices/pulls';
 import { addKeys } from '../../../src/core/store/slices/orgs';
-import { linkList, listKey, type PullLink } from '../../../src/core/pulls/state';
+import { linkList, listKey, listPage, type PullLink } from '../../../src/core/pulls/state';
 import { taskWorld, type TaskWorld } from '../tasks/world';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
@@ -420,6 +420,36 @@ describe('linkPull', () => {
     }));
     expect(await linkPull(t.context, t.org, t.wg, TASK, REF)).toMatchObject({ status: 'created' });
   });
+
+  it('returns the created link but adds no row and reads no figures when the answer comes after a sign-out', async () => {
+    const t = await taskWorld();
+    const counts = { open: 0, conflict: 0, untold: 0, waiting: 0, stale: 0 };
+    const lists = () => {
+      listPage(t.store, listKey(t.wg, null), [], null, true, { counts, stalePeople: null });
+      listPage(t.store, listKey(t.wg, TASK), [], null, true);
+    };
+    lists();
+    let reads = 0;
+    t.client.on(listRoute(t), () => {
+      reads += 1;
+      return { items: [], next_cursor: null, counts: { ...counts, open: 1 } };
+    });
+    t.client.on(`POST /v1/workgroups/${t.wg}/pr-links`, (body) => {
+      // a sign-out while the link is created; the next person's store holds the same lists
+      t.store.reset();
+      lists();
+      return {
+        created: true,
+        link: { ...(body as object), session_id: null, linked_by: t.me.id, created_at: AT, ...OPEN },
+      };
+    });
+    expect(await linkPull(t.context, t.org, t.wg, TASK, REF)).toMatchObject({ status: 'created' });
+    const state = t.store.getState().pulls;
+    expect(state.links).toEqual({});
+    expect(linkList(state, listKey(t.wg, null))).toMatchObject({ ids: [], counts });
+    expect(linkList(state, listKey(t.wg, TASK)).ids).toEqual([]);
+    expect(reads).toBe(0);
+  });
 });
 
 describe('unlinkPull', () => {
@@ -470,5 +500,19 @@ describe('unlinkPull', () => {
     const refused = await unlinkPull(t.context, link(t, null)).catch((error: unknown) => error);
     expect(linkErrorCode(refused)).toBe('id_conflict');
     expect(linkErrorCode(new HubError('forbidden', 403))).toBe('forbidden');
+  });
+
+  it('removes nothing from the store when the answer comes after a sign-out', async () => {
+    const t = await taskWorld();
+    const own = link(t, t.me.id);
+    t.client.on(`DELETE /v1/workgroups/${t.wg}/pr-links/1/tag_1`, () => {
+      // a sign-out while the link is removed; the next person's store holds the same link
+      t.store.reset();
+      listPage(t.store, listKey(t.wg, null), [own], null, true);
+      return { deleted: true };
+    });
+    await expect(unlinkPull(t.context, own)).resolves.toBeUndefined();
+    expect(t.store.getState().pulls.links[`${t.wg} 1 tag_1`]).toEqual(own);
+    expect(linkList(t.store.getState().pulls, listKey(t.wg, null)).ids).toEqual([`${t.wg} 1 tag_1`]);
   });
 });

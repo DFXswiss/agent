@@ -47,8 +47,8 @@ export async function loadSession(context: TasksContext, session: string): Promi
   const children = known?.children ?? [];
   const subscriptions = known?.subscriptions ?? null;
   setDetail(store, session, { status: 'loading', code: null, children, subscriptions });
+  const generation = store.generation;
   try {
-    const generation = store.generation;
     const body = await context.client.request('GET', `/v1/sessions/${encodeURIComponent(session)}`);
     if (!isRecord(body) || !isSessionRow(body.session)) throw new HubError('unavailable', 200);
     // an answer after a sign-out writes nothing into the next user's store (KOR-11)
@@ -60,9 +60,13 @@ export async function loadSession(context: TasksContext, session: string): Promi
     const served = await import('../../consumption/consumption').then(
       (consumption) => consumption.sessionSubscriptions(body.subscriptions) ?? null,
     );
+    // a sign-out during the task's load or the import: nothing more enters the next person's store
+    if (store.generation !== generation) return body.session;
     setDetail(store, session, { status: 'ready', code: null, children: ids, subscriptions: served });
     return body.session;
   } catch (error) {
+    // an answer after a sign-out writes nothing into the next person's store
+    if (store.generation !== generation) return null;
     setDetail(store, session, { status: 'error', code: sendErrorCode(error), children, subscriptions });
     return null;
   }

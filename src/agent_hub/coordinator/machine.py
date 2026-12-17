@@ -18,7 +18,9 @@ The order of the steps is today's process of the harness rules, moved unchanged 
    the run once more, then `asked`; a record with defects (Review 2, or one a person posted) - the job `fix_review`.
 6. Both clean: the checks of the head as auto-merge judges them (`store.checks_of`). `success` - the job `closing` once
    per head, then `done`; `failure` - the job `fix_checks`; still pending or none - `checks`, and `asked` after
-   `CHECKS_WAIT`.
+   `CHECKS_WAIT`. With the triage of ADR-1467 (`Facts.rerun`, the switch `coordinator_check_triage`): a failure whose
+   red runs the hub may re-run gets the job `rerun` first, once per head (`State.reran`); while the same attempts are
+   still red the machine waits up to `RERUN_WAIT`, then - or when the re-run failed again - `fix_checks`.
 
 Every wait counts from the delivery of the job that started its step (`_began`).
 
@@ -54,16 +56,17 @@ from uuid import UUID
 from agent_hub.crypto.encoding import format_time, parse_time
 
 START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT = "start", "observe", "review_1", "review_2", "fixing", "conflict"
-CHECKS, CLOSING, DONE, ASKED, CLOSED = "checks", "closing", "done", "asked", "closed"
-STEPS = (START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT, CHECKS, CLOSING, DONE, ASKED, CLOSED)
+CHECKS, CLOSING, DONE, ASKED, CLOSED, RERUN = "checks", "closing", "done", "asked", "closed", "rerun"
+STEPS = (START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT, CHECKS, RERUN, CLOSING, DONE, ASKED, CLOSED)
 FIX_REVIEW, FIX_CHECKS, ASK = "fix_review", "fix_checks", "ask"
-KINDS = (REVIEW_1, REVIEW_2, FIX_REVIEW, FIX_CHECKS, CONFLICT, CLOSING, ASK)
+KINDS = (REVIEW_1, REVIEW_2, FIX_REVIEW, FIX_CHECKS, RERUN, CONFLICT, CLOSING, ASK)
 """The kinds of job (`Order.kind`)."""
 STEP_OF = {
     REVIEW_1: REVIEW_1,
     REVIEW_2: REVIEW_2,
     FIX_REVIEW: FIXING,
     FIX_CHECKS: FIXING,
+    RERUN: RERUN,
     CONFLICT: CONFLICT,
     CLOSING: CLOSING,
     ASK: ASKED,
@@ -85,6 +88,11 @@ EVIDENCE = (TREE, PATCH_ID)
 """What proved a carried run's own diff the same: the identical tree, or the identical patch-id of the own diff."""
 CARRY_WAIT = timedelta(minutes=10)
 LIGHT_WAIT = timedelta(minutes=15)
+RERUN_WAIT = timedelta(minutes=15)
+"""How long the machine waits for a re-run to show after the job `rerun` (ADR-1467): the same attempts still red after
+it give the job `fix_checks`."""
+Runs = tuple[tuple[int, int], ...]
+"""GitHub Actions runs as `(run id, attempt)`."""
 
 
 @dataclass(frozen=True)
@@ -223,6 +231,10 @@ class Facts:
     clean Review 1: the hub can scope Review 1 of the head (ADR-1476)."""
     scope_on: bool = False
     """The switch `coordinator_review1_scope` is on: only then does a scope go into the job (ADR-1476)."""
+    rerun: Runs = ()
+    """The red runs of the head the hub may re-run once (ADR-1467, `store.triage_of`); empty without the triage."""
+    stale: int = 0
+    """The failures of an older head on this head the hub left out (ADR-1467), for the measurement."""
 
     @property
     def labelled(self) -> bool:
@@ -251,6 +263,7 @@ class Order:
     head itself (ADR-1468)."""
     scope: Scope | None = None
     """The hub's scope of the job `review_1` of a later head (ADR-1476), None for a review of the whole diff."""
+    runs: Runs = ()
 
     def json(self) -> dict[str, Any]:
         return {
@@ -268,6 +281,7 @@ class Order:
             "session_id": None if self.session_id is None else str(self.session_id),
             "carried": list(self.carried),
             "scope": None if self.scope is None else self.scope.json(),
+            "runs": [list(item) for item in self.runs],
         }
 
     @staticmethod
@@ -276,6 +290,7 @@ class Order:
         carried = value.get("carried") or (None, None)  # a job of a state written before ADR-1468 names none
         scope = value.get("scope")  # none in a job written before ADR-1476
         return Order(
+            runs=runs_of(value.get("runs")),  # a job stored before ADR-1467 has none
             id=UUID(value["id"]),
             kind=value["kind"],
             head=value["head"],
@@ -312,6 +327,10 @@ class State:
     """The head needs its own Review 1: its light checks did not start on the carried one (module docstring)."""
     scope: Scope | None = None
     """The hub's scope of Review 1 of the head, None while it has none (ADR-1476)."""
+    reran: Runs = ()
+    """The runs of the head the job `rerun` named (ADR-1467): a head gets that job once."""
+    stale: int = 0
+    """The most failures of an older head the hub left out on this head (ADR-1467, `Facts.stale`)."""
 
     @property
     def waiting(self) -> bool:
@@ -337,6 +356,8 @@ class State:
             "carry": [found.json() for found in self.carry],
             "own_review1": self.own_review1,
             "scope": None if self.scope is None else self.scope.json(),
+            "reran": [list(item) for item in self.reran],
+            "stale": self.stale,
         }
 
     @staticmethod
@@ -347,6 +368,8 @@ class State:
         carry = tuple(Carry.of(found) for found in value.get("carry") or ())  # none in a state before ADR-1468
         scope = value.get("scope")  # none in a state before ADR-1476
         return State(
+            reran=runs_of(value.get("reran")),  # a state stored before ADR-1467 has neither
+            stale=int(value.get("stale") or 0),
             step=value["step"],
             repo=value["repo"],
             number=value["number"],
@@ -360,6 +383,13 @@ class State:
             own_review1=value.get("own_review1") is True,
             scope=None if scope is None else Scope.of(scope),
         )
+
+
+def runs_of(value: object) -> Runs:
+    """Runs as the driver state keeps them (`[[run id, attempt], ...]`); none for a missing value."""
+    if not isinstance(value, list):
+        return ()
+    return tuple((int(item[0]), int(item[1])) for item in value)
 
 
 MakeId = Callable[[], UUID]
@@ -376,6 +406,8 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId) ->
     if facts.head != state.head or facts.repo != state.repo or facts.number != state.number:
         rounds = 0 if state.step == ASKED else state.rounds
         state = State(step=OBSERVE, repo=facts.repo, number=facts.number, head=facts.head, rounds=rounds, since=now)
+    if facts.stale > state.stale:
+        state = replace(state, stale=facts.stale)  # kept for the measurement of ADR-1467, whatever the step
     if not facts.turn_ended or state.waiting or state.step == ASKED:
         return state
     return _head(facts, state, now, make_id)
@@ -487,12 +519,23 @@ def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId, reviews:
         carried = (review1.carried_from, review2.carried_from)
         return replace(_order(state, now, make_id, CLOSING, comments=comments, carried=carried), closed_head=True)
     if facts.ci == "failure":
-        if _fixing(state, FIX_CHECKS):
-            return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
-        return _round(state, FIX_CHECKS, now, make_id)
+        return _red(facts, state, now, make_id)
     if state.step != CHECKS:
         return _step(state, CHECKS, now)
     return _waited(state, now, CHECKS_WAIT, CHECKS_REASON, make_id)
+
+
+def _red(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
+    """A check of the head is red (module docstring, point 6): the job `fix_checks` once per head, after the job
+    `rerun` where the hub may re-run the red runs (ADR-1467)."""
+    if _fixing(state, FIX_CHECKS):
+        return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
+    if facts.rerun and not state.reran:
+        # ADR-1467: the red runs are re-run once before the model looks at them; no round, nothing is fixed
+        return replace(_order(state, now, make_id, RERUN, runs=facts.rerun), reran=facts.rerun)
+    if set(facts.rerun) & set(state.reran) and now - _began(state) <= RERUN_WAIT:
+        return state  # the re-run has not shown yet: the attempts the job named are still the red ones
+    return _round(state, FIX_CHECKS, now, make_id)
 
 
 def _fixing(state: State, kind: str, comment_id: int | None = None) -> bool:

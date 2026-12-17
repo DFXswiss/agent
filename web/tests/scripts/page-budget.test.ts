@@ -28,7 +28,8 @@ describe('the page budget', () => {
       .filter((text) => text.includes('openView('));
     expect(specs.length).toBeGreaterThan(0);
     for (const id of HELD.keys()) {
-      expect(id.startsWith('route:'), id).toBe(true);
+      // a page is held by its route, or by a tab of a page, as its spec measures it (06-web.md section 12.2a)
+      expect(/^(route|tab):/.test(id), id).toBe(true);
       expect(
         specs.some((text) => text.includes(`'${id}'`)),
         id,

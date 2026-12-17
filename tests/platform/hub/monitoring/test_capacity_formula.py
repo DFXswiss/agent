@@ -4,6 +4,7 @@ and the parsing of `org` and `range` - pure functions of `agent_hub.monitoring.c
 
 from __future__ import annotations
 
+import math
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -65,21 +66,66 @@ def test_a_device_without_a_figure_has_no_free_value(
 # --- total_free ---
 
 
-def test_total_free_is_the_product_over_the_available_devices_in_percent() -> None:
-    assert total_free([0.5]) == 50.0
-    assert total_free([0.5, 0.75]) == 37.5
-    assert total_free([0.25, 0.75, 1.0]) == 18.75
-    assert total_free([1.0, 1.0]) == 100.0
-    # one device at full CPU or RAM makes the whole step 0
-    assert total_free([0.9, 0.0, 0.8]) == 0.0
+def test_total_free_of_one_device_is_its_own_free_share() -> None:
+    assert total_free([(8, 0.8)]) == pytest.approx(80.0, abs=1e-12)
+    assert total_free([(28, 0.799)]) == pytest.approx(79.9, abs=1e-12)
+
+
+def test_identical_devices_keep_their_free_share_however_many_there_are() -> None:
+    # the product made eight devices 80 % free 0.8 ** 8 = 16.8 % free together
+    for count in (1, 2, 8, 50):
+        assert total_free([(12, 0.8)] * count) == pytest.approx(80.0, abs=1e-12), count
+
+
+def test_total_free_weights_each_device_by_its_cores() -> None:
+    # 8 cores half free and 24 cores wholly free: (4 + 24) / 32
+    assert total_free([(8, 0.5), (24, 1.0)]) == 87.5
+    assert total_free([(24, 1.0), (8, 0.5)]) == 87.5
+    # the same shares at equal sizes are their plain mean
+    assert total_free([(8, 0.5), (8, 1.0)]) == 75.0
+    assert total_free([(4, 0.25), (4, 0.75), (8, 1.0)]) == 75.0
+
+
+def test_one_saturated_device_lowers_the_total_by_its_weight_only() -> None:
+    # the product made the whole step 0 for one device at full CPU or RAM
+    assert total_free([(8, 0.9), (8, 0.0), (16, 0.8)]) == pytest.approx(62.5)
+    assert total_free([(8, 0.0)]) == 0.0
+
+
+def test_all_busy_is_zero_and_all_free_is_a_hundred() -> None:
+    assert total_free([(8, 0.0), (24, 0.0), (2, 0.0)]) == 0.0
+    assert total_free([(8, 1.0), (24, 1.0), (2, 1.0)]) == 100.0
+
+
+def test_the_owners_snapshot_of_eight_devices() -> None:
+    """The snapshot of the owner's report (2026-12-16): cores and free percent per device. The product over the devices
+    said 2.56 %, the core-weighted average says 62.93 %."""
+    snapshot = [(28, 79.9), (28, 82.3), (18, 74.1), (18, 67.2), (18, 57.8), (12, 66.4), (36, 38.9), (36, 52.4)]
+    shares = [(cpus, percent / 100) for cpus, percent in snapshot]
+    assert 100 * math.prod(free for _, free in shares) == pytest.approx(2.56, abs=0.005)
+    # sum(cpus x percent) = 12 209 over 194 cores
+    assert total_free(shares) == pytest.approx(12_209 / 194, abs=1e-9)
+    assert round(total_free(shares) or 0, 2) == 62.93
+
+
+def test_total_free_does_not_depend_on_the_order_of_the_devices() -> None:
+    shares = [(28, 0.799), (36, 0.389), (12, 0.664), (18, 0.578), (28, 0.823)]
+    assert total_free(shares) == total_free(list(reversed(shares))) == total_free(sorted(shares))
 
 
 def test_total_free_has_gaps_never_zero_or_hundred() -> None:
     # no device available in the step
     assert total_free([]) is None
-    # an available device without a figure: the product without it would claim it free
-    assert total_free([0.5, None]) is None
-    assert total_free([None]) is None
+    # an available device without a figure: the average without it would claim the rest for the whole
+    assert total_free([(8, 0.5), (8, None)]) is None
+    assert total_free([(8, None)]) is None
+
+
+@pytest.mark.parametrize("cpus", [None, 0, -4])
+def test_a_device_without_a_positive_weight_makes_a_gap_never_a_silent_zero(cpus: int | None) -> None:
+    # `device_free` gives no figure without positive CPUs; a pair that has one anyway is refused all the same
+    assert total_free([(8, 0.5), (cpus, 0.9)]) is None
+    assert total_free([(cpus, 0.9)]) is None
 
 
 # --- people_of ---

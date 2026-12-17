@@ -51,6 +51,7 @@ class Scene:
         self.repo = support.core(checkpoints, task, session, tag=TAG)
         self.builds: list[Any] = []
         self.built: list[tuple[str, int]] = []
+        self.triaged: list[bool] = []
         guard = SimpleNamespace(paused_until=lambda _at: None, reconcile_seconds=lambda _at: 60)
         self.reader = pull_reader.Reader(SimpleNamespace(guard=guard))  # type: ignore[arg-type]
         config = SimpleNamespace(features=OFF)  # the carry-over of ADR-1468 off: this suite reads no coordinator
@@ -59,8 +60,11 @@ class Scene:
         async def nothing(*_args: Any) -> None:
             return None
 
-        async def build(_read: Any, repo: str, number: int, *, protected: Any, now: Any) -> hubfacts.Built:
+        async def build(
+            _read: Any, repo: str, number: int, *, protected: Any, now: Any, triage: bool = False
+        ) -> hubfacts.Built:
             self.built.append((repo, number))
+            self.triaged.append(triage)
             found = self.builds.pop(0)
             if isinstance(found, Exception):
                 raise found
@@ -114,6 +118,7 @@ def test_a_reader_pass_builds_keeps_and_the_decision_orders_on_the_kept_facts(sc
     merge: tuple[str, list[dict[str, Any]], list[dict[str, Any]]] = (MERGE, runs, [])
     scene.run(built(merge=merge))
     assert scene.built == [("invented-org/invented-core", support.NUMBER)]
+    assert scene.triaged == [False]  # no task of the pull request is in the working mode `coordinator` (ADR-1467)
     assert scene.row() == (HEAD, True, MERGE, None, True)
     assert scene.desk.rows(
         "SELECT kind, name, status, conclusion, github_id FROM hub.core_check WHERE head_sha = %s", MERGE
@@ -236,6 +241,16 @@ def test_a_failed_build_is_kept_and_named_and_any_other_failure_of_the_pass_is_r
     monkeypatch.setattr(hubfacts, "build_due", broken)
     with pytest.raises(GitHubAppError, match="unavailable"):
         scene.run()
+
+
+def test_a_build_that_cannot_be_built_or_whose_head_moved_keeps_its_code(scene: Scene) -> None:
+    """`hubfacts.build_due`: `Unbuilt` keeps its code, `Moved` the code `moved`; neither is decided on."""
+    scene.run(hubfacts.Unbuilt("config_invalid"))
+    assert scene.row() == (None, None, None, "config_invalid", False)
+    scene.desk.hub.clock.advance(hubfacts.REBUILD_S + 1)
+    scene.run(hubfacts.Moved())
+    assert scene.row() == (None, None, None, "moved", False)
+    assert scene.decided()["reason"] == "read_failed"
 
 
 def test_the_named_checks_come_from_the_reader_and_the_merge_commit(scene: Scene) -> None:

@@ -422,6 +422,15 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
                 suffix="history_time",
             ),
+            # the start and the due date (ADR-906 section 5): overwritten by the fields route, a cleared date included;
+            # every overwrite is kept (20261216091853_work_dates)
+            Kept(
+                (("task", "id"),),
+                ("id",),
+                watched=("start_date", "due_date"),
+                events="UPDATE",
+                suffix="history_dates",
+            ),
         ),
         # --- workflows, statuses, transitions and resolutions (ADR-906 section 1): archived, never deleted ---
         "workflow": (Kept(ORG, ("id",)),),
@@ -829,6 +838,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted or changed: a void sets voided_at and voided_by once, an edit adds the log that replaces it,"
             " the trigger work_log_kept refuses every other change, and every log and void is audited (task.worklog,"
             " task.worklog_void; 20261214072516_work_logs, worklogs/store.py)",
+        ),
+        "task_due_day": (
+            "kept",
+            "never deleted or changed: the writer may only insert, one row per task and UTC day its due day was"
+            " reached, a second insert changes nothing (ON CONFLICT DO NOTHING) and every row is audited (task.due;"
+            " 20261216091853_work_dates, dates/due.py)",
         ),
         "telegram_bot_use": (
             "kept",

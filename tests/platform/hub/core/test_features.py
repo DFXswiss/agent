@@ -55,6 +55,7 @@ ALL = frozenset(
         "urgency_quota_pause",
         "coordinator_review_carry",
         "coordinator_review1_scope",
+        "coordinator_check_triage",
     }
 )
 """The features `FILE` switches on in `dev` and for a hub outside the three environments: every known one."""
@@ -127,6 +128,7 @@ def test_the_features_the_hub_knows() -> None:
         "urgency_quota_pause",
         "coordinator_review_carry",
         "coordinator_review1_scope",
+        "coordinator_check_triage",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"
@@ -145,6 +147,8 @@ def test_the_features_the_hub_knows() -> None:
     assert features.COORDINATOR_REVIEW_CARRY not in features.KIND_FEATURES.values()
     assert features.COORDINATOR_REVIEW1_SCOPE == "coordinator_review1_scope"
     assert features.COORDINATOR_REVIEW1_SCOPE not in features.KIND_FEATURES.values()
+    assert features.COORDINATOR_CHECK_TRIAGE == "coordinator_check_triage"
+    assert features.COORDINATOR_CHECK_TRIAGE not in features.KIND_FEATURES.values()
 
 
 def test_auto_fix_conflicts_is_a_feature_with_its_sealed_event_kind() -> None:
@@ -204,9 +208,9 @@ def test_switches_of_an_environment() -> None:
         (changed(("features",), []), "features must be an object"),
         (
             changed(("features",), {}),
-            "features misses keys: ai_value, auto_fix_conflicts, coordinator_review1_scope, coordinator_review_carry,"
-            " cost_monitoring, device_capacity_charts, device_retirement, direct_messages, mac_booking, milestones,"
-            " multi_agent,"
+            "features misses keys: ai_value, auto_fix_conflicts, coordinator_check_triage,"
+            " coordinator_review1_scope, coordinator_review_carry, cost_monitoring, device_capacity_charts,"
+            " device_retirement, direct_messages, mac_booking, milestones, multi_agent,"
             " pulls_stale_by_person,"
             " referral, repo_overview, start_device_capacity, start_net_free, task_glance, task_handling,"
             " urgency_quota_pause, vm_classes, work_management, workspace_usage",
@@ -234,6 +238,10 @@ def test_switches_of_an_environment() -> None:
             "features misses keys: coordinator_review1_scope",
         ),
         (changed(("features", "auto_fix_conflicts"), drop=True), "features misses keys: auto_fix_conflicts"),
+        (
+            changed(("features", "coordinator_check_triage"), drop=True),
+            "features misses keys: coordinator_check_triage",
+        ),
         (changed(("features", "milestones"), drop=True), "features misses keys: milestones"),
         (changed(("features", "device_retirement"), drop=True), "features misses keys: device_retirement"),
         (changed(("features", "repo_overview"), drop=True), "features misses keys: repo_overview"),
@@ -349,6 +357,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
                 "urgency_quota_pause",
                 "coordinator_review_carry",
                 "coordinator_review1_scope",
+                "coordinator_check_triage",
             }
         ),
     )

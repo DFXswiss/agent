@@ -391,11 +391,14 @@ export async function sendSealed(
   sealed: Sealed,
   onSealed: (sealed: Sealed) => void = () => undefined,
 ): Promise<Sent> {
+  const generation = context.store.generation;
   const post = (message: Sealed) => context.client.request('POST', '/v1/direct-messages', { body: { message } });
   try {
     return parseSent(await post(sealed), sealed);
   } catch (error) {
     if (!readersChanged(error)) throw error;
+    // an answer after a sign-out writes nothing into the next person's store: no log job, no second attempt
+    if (context.store.generation !== generation) throw error;
   }
   await context.refreshLog(draft.org);
   const again = await sealDraft(context, draft);

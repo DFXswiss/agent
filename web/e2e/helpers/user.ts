@@ -201,7 +201,8 @@ export class PageUser {
       events: [profile],
       ts,
     });
-    await this.request('POST', `/v1/orgs/${org}/log`, built.body);
+    // a new workgroup names the size of its session VM (ADR-1085 D5; the hub refuses `wg_create` without it)
+    await this.request('POST', `/v1/orgs/${org}/log`, { ...(built.body as object), session_vm_cpus: 4 });
     return wg;
   }
 

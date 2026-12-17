@@ -5,7 +5,7 @@ Extends
 [ADR-758](758-three-environments-each-follows-its-branch.md) (section 3: what the release pull request `staging` ->
 `main` needs before its merge) and [ADR-902](902-no-ci-before-review-1.md) (what the light checks after Review 1
 cover); it replaces and weakens no rule of them or of [ADR-863](863-heavy-suites-only-by-manual-start.md) and
-[ADR-889](889-one-ci-start-rule.md).
+[ADR-889](889-one-ci-start-rule.md), except its amendment of 2026-12-16 (section 8), which overrides ADR-863, ADR-889 point 4 and ADR-902 for the newest staging head of `DFXswiss/agent`.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59) (its entry "Seit 2026-12-12 ADR-1065")
 - Deviates from DESIGN.md: no
@@ -13,7 +13,7 @@ cover); it replaces and weakens no rule of them or of [ADR-863](863-heavy-suites
   It is defined in `docs/a38.md` (section "Test and review protocol"), on top of the existing rules.
   A feature pull request goes into `develop`; after the defect-free Review 1 comment of its head the light checks run as before and cover every light test the change touches, selected fail-closed.
   The release pull request `develop` -> `staging` runs only the light checks.
-  Before every merge of the release pull request `staging` -> `main`, every heavy suite of the repository (full CI, end-to-end, visual and the others), each still started by hand, has passed on exactly its head, together with a release review and the Cloudflare security review of the released range.
+  Before every merge of the release pull request `staging` -> `main`, every heavy suite of the repository (full CI, end-to-end, visual and the others), each started by hand or, in `DFXswiss/agent`, by its release gate (section 8), has passed on exactly its head, together with a release review and the Cloudflare security review of the released range.
   A core repository without `staging` needs neither review for its release pull request `develop` -> `main` (owner decision of 2026-12-15).
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -63,7 +63,7 @@ dependency and lock files, test configuration, shared fixtures), a deleted or re
 errors or cannot read the change list select the whole light suite.
 A touched test that is heavy by the repository's
 definition (it needs a service, a database, a browser or a Docker build) stays a heavy suite: it starts only by hand,
-as before, and runs at the latest in stage 3.
+as before, and runs at the latest in stage 3, where in `DFXswiss/agent` the release gate starts it (section 8).
 
 ### 3. Stage 2: release pull request `develop` -> `staging`
 
@@ -76,7 +76,8 @@ No review comments and no heavy suite: unchanged.
 Before every merge of the release pull request `staging` -> `main`, on exactly its head:
 
 1. the light checks (unchanged);
-2. every heavy suite of the repository, each started by hand by a person on that head, green;
+2. every heavy suite of the repository, each started on that head by a person or, in `DFXswiss/agent`, by its release
+   gate (section 8), green;
 3. the release review: one review run of the diff between `main` and the head, posted on the release pull request
    without the A38 review marker, naming the head and reporting no defect (posting it without the marker is a proposal
    that waits for the owner's confirmation);
@@ -103,7 +104,7 @@ procedure and the record of every run are in the organization's internal reposit
 
 - Stage: the release pull request into `main` (stage 3), as a scoped run over the commits from the tip of `main` to
   the head, judged at the head, source only.
-- Who starts it: a person, together with the heavy suites of stage 3; on agent.dfx.swiss it is an audit task of its
+- Who starts it: a person, at stage 3; on agent.dfx.swiss it is an audit task of its
   own whose sub-agents run read-only.
 - Its output: the procedure's artifacts (`findings.json` and `coverage-ledger.json`, each checked by the tool's
   validator, and `REPORT.md`, `FINDINGS-DETAIL.md`, `NEEDS-VALIDATION.md`), recorded in the internal repository, and
@@ -124,7 +125,7 @@ Each conflict in one line, with the reading that keeps both rules:
 - Release review vs "release pull requests get no review comments" (`CONTRIBUTING.md:24`, `docs/platform/adr/902-no-ci-before-review-1.md:32`): the release review carries no A38 review marker, so it is no Review 1 or Review 2 comment, starts no gate and counts for no guard.
 - Stage 3 vs "a heavy suite that did not run is no missing check" (`CONTRIBUTING.md:25`): that sentence keeps holding for every pull request into `develop`; stage 3 is a condition of the merge into `main` only.
 - Stage 3 vs "a release pull request is outside the A38 scope" (`docs/platform/adr/758-three-environments-each-follows-its-branch.md:80`, `docs/a38.md:80`): that scope is the guard's (its report and review-record gates, `a38.exclude`) and stays; stage 3 is a merge condition the person who merges checks, and no guard judges it.
-- Stage 1 "every touched test runs" vs "a test that needs a database is heavy" (`CONTRIBUTING.md:90`): in this repository and the private API repository the unit tests need PostgreSQL, so they stay heavy, start only by hand and run at the latest in stage 3.
+- Stage 1 "every touched test runs" vs "a test that needs a database is heavy" (`CONTRIBUTING.md:90`): in this repository and the private API repository the unit tests need PostgreSQL, so they stay heavy, start only by hand and run at the latest in stage 3, where in this repository the release gate starts them (section 8).
 
 ### 7. The release gate shows each item (owner decision of 2026-12-14)
 
@@ -144,7 +145,7 @@ So, in every core repository with a release gate:
   else `pending`; it is the status `main` requires.
 - Every run of the gate posts only the statuses that changed (section 8 for the required run).
 
-The conditions of section 4 are unchanged; only what the gate shows, and when, changes.
+This section changes only what the gate shows, and when; section 8 changes who starts the heavy suites of item 2 of section 4 in `DFXswiss/agent`.
 
 ### 8. Amendment of 2026-12-16: green CI on the newest commit, the suites start by themselves
 

@@ -3,6 +3,7 @@
   "to": "2026-12-14T12:00:00.000Z",
   "step": 21600,
   "rollup": true,
+  "pending": null,
   "people": [],
   "total": {
     "people": 0,
