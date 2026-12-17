@@ -22,6 +22,7 @@ import pytest
 from agent_hub.automerge import hubfacts
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.crypto.ids import uuid7
+from agent_hub.features import OFF
 from agent_hub.pulls import reader as pull_reader
 from agent_hub.pulls.github_app import GitHubAppError
 from tests.platform.hub.automerge import support
@@ -53,7 +54,9 @@ class Scene:
         self.triaged: list[bool] = []
         guard = SimpleNamespace(paused_until=lambda _at: None, reconcile_seconds=lambda _at: 60)
         self.reader = pull_reader.Reader(SimpleNamespace(guard=guard))  # type: ignore[arg-type]
-        self.context = SimpleNamespace(pool=self.desk.hub.pool, clock=self.desk.hub.clock, config=self.desk.hub.config)
+        # the carry-over of ADR-1468 and the base merge of ADR-1469 off: this suite reads no coordinator
+        config = SimpleNamespace(features=OFF)
+        self.context = SimpleNamespace(pool=self.desk.hub.pool, clock=self.desk.hub.clock, config=config)
 
         async def nothing(*_args: Any) -> None:
             return None
