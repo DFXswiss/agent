@@ -2083,14 +2083,24 @@ describe('platform overview: device monitoring judges the physical host only (08
     for (const bar of bars) {
       expect(bar).toHaveAttribute('data-stale', 'true');
       expect(bar).toHaveTextContent('(last report)');
+      // greyed by colour, never by opacity: the words keep their contrast (06-web.md §12.3)
+      expect(bar).toHaveClass('text-gray-600');
+      expect(bar.className).not.toMatch(/opacity/);
     }
     cleanup();
     const view = mount(w, at, `/platform/fleet/${DEVICE}`);
     const device = await screen.findByTestId('platform-fleet.device');
     openDeviceValues();
     expect(within(device).getByTestId('platform-fleet.device.age')).toHaveAttribute('data-stale', 'true');
-    // CPU, memory and disk of the hour-old sample: greyed, "last report"
-    for (const id of ['platform-fleet.device.cpu', 'platform-fleet.device.memory', 'platform-fleet.device.disk']) {
+    // every host value of the hour-old sample: greyed, "last report"
+    for (const id of [
+      'platform-fleet.device.cpu',
+      'platform-fleet.device.memory',
+      'platform-fleet.device.disk',
+      'platform-fleet.device.uptime',
+      'platform-fleet.device.network',
+      'platform-fleet.device.reachable',
+    ]) {
       expect(within(device).getByTestId(id)).toHaveTextContent(/\(last report\)$/);
       expect(within(within(device).getByTestId(id)).getByTestId('platform-fleet.host-value')).toHaveAttribute(
         'data-stale',
@@ -2117,6 +2127,37 @@ describe('platform overview: device monitoring judges the physical host only (08
       'The device is offline: this is its last report.',
     );
     expect(screen.getByTestId('platform-fleet.device.age')).toHaveTextContent('No data');
+  });
+
+  it('adds no "last report" to a value the old sample does not carry, and greys the free disk of an offline device', async () => {
+    const w = await adminWorld();
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    w.client.on(GET, () => ({
+      devices: [
+        deviceJson({
+          online: false,
+          stale: true,
+          // the runner sent no disk with this sample (`device.py`: no `df` answer)
+          latest: sample(old, { disk_used_bytes: null, disk_limit_bytes: null, disk_share: null }),
+          capacity: ROOM,
+        }),
+      ],
+      vms: [],
+      orgs: [],
+      summary: { ...EMPTY_SUMMARY, devices: 1, online: 0 },
+    }));
+    mount(w, at, `/platform/fleet/${DEVICE}`);
+    const device = await screen.findByTestId('platform-fleet.device');
+    openDeviceValues();
+    const disk = within(device).getByTestId('platform-fleet.device.disk');
+    expect(disk).toHaveTextContent(/^Disk– of –$/);
+    expect(within(disk).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'false');
+    // the sample names no disk: the free disk of the last heartbeat stands, greyed as the device is offline
+    expect(within(device).getByTestId('platform-fleet.device.disk-free')).toHaveTextContent(
+      /^Free disk \(VM volume\)90 GiB\(last report\)$/,
+    );
+    // the values the old sample does carry are greyed
+    expect(within(device).getByTestId('platform-fleet.device.memory')).toHaveTextContent(/\(last report\)$/);
   });
 
   it('opens no device-only section for guest signals alone, only the VM groups', async () => {

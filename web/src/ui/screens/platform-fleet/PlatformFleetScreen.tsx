@@ -287,19 +287,33 @@ function usedOf(
   return part === null ? text : t('platform-fleet.share', { value: text, percent: units.percent(part) });
 }
 
-function Network({ item, testId }: { readonly item: FleetDevice | FleetVm; readonly testId: string }) {
+/** The network of a device or VM; of a device (`host`) a host value, greyed as the last report while it is no longer
+ *  current (`HostValue`). */
+function Network(props: {
+  readonly item: FleetDevice | FleetVm;
+  readonly testId: string;
+  readonly host?: FleetDevice;
+}) {
+  const { item, testId, host } = props;
   const { t } = useI18n();
   const units = useUnits();
   const rates = netRates(item);
   const latest = item.latest;
+  const rx = latest?.net_rx_bytes ?? null;
+  const tx = latest?.net_tx_bytes ?? null;
+  const text =
+    rates === null
+      ? t('monitoring.network.total', { rx: orNone(rx, units.bytes), tx: orNone(tx, units.bytes) })
+      : t('monitoring.network.rate', { rx: units.rate(rates.rx), tx: units.rate(rates.tx) });
   return (
     <Metric label={t('monitoring.network')} testId={testId}>
-      {rates === null
-        ? t('monitoring.network.total', {
-            rx: orNone(latest?.net_rx_bytes ?? null, units.bytes),
-            tx: orNone(latest?.net_tx_bytes ?? null, units.bytes),
-          })
-        : t('monitoring.network.rate', { rx: units.rate(rates.rx), tx: units.rate(rates.tx) })}
+      {host === undefined ? (
+        text
+      ) : (
+        <HostValue device={host} shown={rates !== null || rx !== null || tx !== null}>
+          {text}
+        </HostValue>
+      )}
     </Metric>
   );
 }
@@ -342,7 +356,9 @@ function HostValue(props: {
   const old = shown && (!device.online || (sampled && freshness(device, now).stale));
   return (
     <span
-      className={`flex min-w-0 grow flex-wrap items-center gap-x-2 ${old ? 'text-gray-600 opacity-70' : ''}`}
+      // greyed like the stale values of the monitoring pages: the text colour and a grey bar fill, no opacity, so the
+      // words keep their contrast (06-web.md section 12.3)
+      className={`flex min-w-0 grow flex-wrap items-center gap-x-2 ${old ? 'text-gray-600 [&_[role=meter]>span]:!bg-gray-400' : ''}`}
       data-testid="platform-fleet.host-value"
       data-stale={String(old)}
     >
@@ -1417,8 +1433,11 @@ function DeviceDetail({
           </span>
           <DeviceState device={device} />
           {reachable !== null && (
+            // the reachability of the newest sample: greyed as the last report like the other host values
             <span className="text-sm" data-testid="platform-fleet.device.reachable" data-reachable={String(reachable)}>
-              {t(reachable ? 'monitoring.reachable' : 'monitoring.unreachable')}
+              <HostValue device={device} shown>
+                {t(reachable ? 'monitoring.reachable' : 'monitoring.unreachable')}
+              </HostValue>
             </span>
           )}
           {device.capacity_low && (
@@ -1472,7 +1491,9 @@ function DeviceDetail({
               {device.agent_version}
             </Metric>
             <Metric label={t('monitoring.uptime')} testId="platform-fleet.device.uptime">
-              {orNone(latest?.uptime_seconds ?? null, units.duration)}
+              <HostValue device={device} shown={latest?.uptime_seconds != null}>
+                {orNone(latest?.uptime_seconds ?? null, units.duration)}
+              </HostValue>
             </Metric>
             <Metric label={t('platform-fleet.last-seen')} testId="platform-fleet.device.last-seen">
               {device.last_seen_at === null ? (
@@ -1482,12 +1503,12 @@ function DeviceDetail({
               )}
             </Metric>
             <Metric label={t('monitoring.cpu')} testId="platform-fleet.device.cpu">
-              <HostValue device={device} shown={latest !== null}>
+              <HostValue device={device} shown={latest?.cpu_ratio != null}>
                 {cpu === null ? cpuText : t('platform-fleet.share', { value: cpuText, percent: units.percent(cpu) })}
               </HostValue>
             </Metric>
             <Metric label={t('monitoring.memory')} testId="platform-fleet.device.memory">
-              <HostValue device={device} shown={latest !== null}>
+              <HostValue device={device} shown={latest?.mem_used_bytes != null || latest?.mem_limit_bytes != null}>
                 {usedOf(
                   units,
                   t,
@@ -1498,7 +1519,7 @@ function DeviceDetail({
               </HostValue>
             </Metric>
             <Metric label={t('monitoring.disk')} testId="platform-fleet.device.disk">
-              <HostValue device={device} shown={latest !== null}>
+              <HostValue device={device} shown={latest?.disk_used_bytes != null || latest?.disk_limit_bytes != null}>
                 {usedOf(
                   units,
                   t,
@@ -1509,7 +1530,7 @@ function DeviceDetail({
               </HostValue>
             </Metric>
             <HostOnly device={device} />
-            <Network item={device} testId="platform-fleet.device.network" />
+            <Network item={device} host={device} testId="platform-fleet.device.network" />
             <Metric
               label={t(device.owner_org === null ? 'platform-fleet.orgs' : 'platform-fleet.owner')}
               testId="platform-fleet.device.orgs"
