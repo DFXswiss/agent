@@ -1,0 +1,31 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/pr.unattended.json",
+  "title": "audit detail pr.unattended",
+  "description": "detail of audit rows with action pr.unattended (ADR-1517): an open pull request of a core repository whose responsible task had no working session and no person-wait got an order of the hub - a notice to the task's newest main session (notice), a new main session of the task (start), or, once per head, the record that the session the hub started ended again without a new head (gave_up); the hub's repository row and the number of the pull request; actor the hub, target the task. Metadata only (02-data-model.md section 2.9); every value is flat.",
+  "type": "object",
+  "properties": {
+    "repo_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "number": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "step": {
+      "type": "string",
+      "enum": [
+        "notice",
+        "start",
+        "gave_up"
+      ]
+    }
+  },
+  "required": [
+    "repo_id",
+    "number",
+    "step"
+  ],
+  "additionalProperties": false
+}

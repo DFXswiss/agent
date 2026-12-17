@@ -516,6 +516,35 @@ def test_no_other_organization_workgroup_or_member_command_in_a_session(orch: To
     assert connector.tool_run({"args": argv}, orch.env)["error"] == "not_in_session"
 
 
+PR_READS = [
+    ["pr", "show", "DFXswiss/agent#1"],
+    ["pr", "show", "https://github.com/DFXswiss/agent/pull/1", "--wg", "w", "--fresh"],
+    ["pr", "list", "--org", "o"],
+    ["pr", "list", "--task", "t", "--all"],
+    ["pr", "list", "--wg", "w", "--by-person"],
+]
+PR_WRITES = [
+    ["pr", "link", "DFXswiss/agent#1", "--task", "t"],
+    ["pr", "unlink", "DFXswiss/agent#1"],
+    ["pr", "fix-conflicts", "DFXswiss/agent#1"],
+    ["pr", "auto-fix", "DFXswiss/agent#1", "on"],
+]
+
+
+@pytest.mark.parametrize("argv", PR_READS, ids=" ".join)
+def test_the_orchestrator_reads_which_task_answers_for_a_pull_request(orch: Tool, argv: list[str]) -> None:
+    """ADR-1517 section 3: the hosted orchestrator maps a pull request to its task with `pr show` and `pr list`, two
+    reads the hub and the runner already admit for its agent (every `GET`)."""
+    assert relay.refused_in_session(argv) is False
+    assert connector.tool_run({"args": argv}, orch.env).get("error") != "not_in_session"
+
+
+@pytest.mark.parametrize("argv", PR_WRITES, ids=" ".join)
+def test_the_pull_request_writes_stay_refused_in_a_session(orch: Tool, argv: list[str]) -> None:
+    assert relay.refused_in_session(argv) is True
+    assert connector.tool_run({"args": argv}, orch.env)["error"] == "not_in_session"
+
+
 def test_the_refusal_names_every_command_allowed_in_a_session(monkeypatch: pytest.MonkeyPatch) -> None:
     """The `next` of `not_in_session` is read from `relay.SESSION_ALLOWED` and `relay.PATH_OPTIONS`: a command another
     change adds to the table is named at once, without a second list to keep in step."""

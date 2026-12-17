@@ -1,0 +1,66 @@
+"""The job of the guard of open pull requests (ADR-1517): `openpulls.sweep`, every `SWEEP_INTERVAL_SECONDS` while the
+switch `open_pull_guard` is on, decides at most `SWEEP_LIMIT` open pull requests per pass (`store.candidates`, going on
+after the last one of the pass before), each in a transaction of its own (`store.step`), so it holds no row a request
+needs longer than one decision (ADR-1191 section 3). A notice is told to the device of its session after the commit
+(the hint `notice_now`, ADR-1316 P4); a started session is placed by the scheduler, whose hint the start sends. A pull
+request whose decision fails is logged with its repository and number and its transaction rolled back; the pass goes
+on with the next one.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+from uuid import UUID
+
+from agent_hub.db.pool import transaction
+from agent_hub.features import OPEN_PULL_GUARD
+from agent_hub.jobs import Job
+from agent_hub.notices.routes import NOTICE_HINT
+from agent_hub.sessions.effects import Effects
+
+from . import store
+
+LOG = logging.getLogger("agent_hub.openpulls")
+SWEEP_INTERVAL_SECONDS = 60.0
+SWEEP_LIMIT = 500
+_after: list[tuple[UUID, int]] = [store.FIRST]
+"""The last pull request of the pass before: the next pass goes on after it. A position of this process only, never a
+fact: a new process starts at the first pull request."""
+
+
+def sweep(context: Any) -> dict[str, int]:
+    """One pass (module docstring); the number of decisions of each kind (empty while the switch is off)."""
+    if not context.config.features.enabled(OPEN_PULL_GUARD):
+        return {}
+    now = context.clock()
+    with transaction(context.pool) as connection:
+        pulls = store.candidates(connection, SWEEP_LIMIT, _after[0])
+    _after[0] = pulls[-1] if pulls else store.FIRST
+    counted: dict[str, int] = {}
+    for repo_id, number in pulls:
+        effects = Effects()
+        try:
+            with transaction(context.pool) as connection:
+                stepped = store.step(
+                    connection,
+                    repo_id,
+                    number,
+                    now,
+                    online_seconds=context.config.device_online_seconds,
+                    effects=effects,
+                )
+        except Exception:  # one pull request's failure is logged and never stops the others' decisions
+            LOG.exception("openpulls.sweep repo=%s number=%d failed", repo_id, number)
+            continue
+        if stepped.device is not None:
+            effects.hint(stepped.device, NOTICE_HINT, {})
+        effects.flush()
+        counted[stepped.kind] = counted.get(stepped.kind, 0) + 1
+    ordered = {kind: count for kind, count in counted.items() if kind in (store.NOTICE, store.START, store.GAVE_UP)}
+    if ordered:
+        LOG.info("openpulls.sweep %s", " ".join(f"{kind}={count}" for kind, count in sorted(ordered.items())))
+    return counted
+
+
+JOBS = (Job("openpulls.sweep", SWEEP_INTERVAL_SECONDS, sweep),)

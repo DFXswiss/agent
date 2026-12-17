@@ -2832,6 +2832,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["epoch", "outcome"],
     },
+    "pr.unattended": {
+        "properties": {
+            "repo_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "number": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "step": [{"type": "string", "enum": ["notice", "start", "gave_up"]}],
+        },
+        "required": ["repo_id", "number", "step"],
+    },
     "pr.unlinked": {
         "properties": {"epoch": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
         "required": ["epoch"],

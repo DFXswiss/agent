@@ -31,7 +31,8 @@
   filters here on the opened `task.fields`; every row carries its `number`, and a saved view's dashboard
   (`Dashboard.details`) also the sealed GitHub fields, custom field values and labels of each row. Each workgroup's
   list is read for at most `OVERVIEW_PAGES` pages: `complete` false says that one was cut (the hub named a further
-  page), `read` how many rows the hub listed before the filters applied here. Each row carries the
+  page), `read` how many rows the hub listed before the filters applied here. A list filtered here (`--search`, a
+  sealed field such as `--repo`, a custom field) is read to its end (`filtered_here`, ADR-1517). Each row carries the
   task's model (`model_id`, null: the person's default; ADR-641).
 """
 
@@ -333,6 +334,14 @@ def _places(account: Account, query: Dashboard) -> list[tuple[str, list[str]]]:
     return found
 
 
+def filtered_here(query: Dashboard, sealed: bool, custom: bool) -> bool:
+    """Whether the dashboard filters the rows here, after the hub listed them: a title search, a sealed field
+    (`sealed`: GitHub organisation, repository, label) or a custom field (`custom`). Only every page of such a list
+    finds every task it names (ADR-1517 section 3: `task list --org --repo` read at most `OVERVIEW_PAGES` pages per
+    workgroup and missed every older task of a long list)."""
+    return bool(search_text(query.search)) or sealed or custom
+
+
 def _org_rows(
     account: Account, org: str, wgs: list[str], query: Dashboard, reading: Reading | None = None
 ) -> list[dict[str, Any]]:
@@ -344,6 +353,9 @@ def _org_rows(
     # asked for (`--org`) it is refused (`label_unknown`, `field_unknown`), as `task list --wg`
     custom = tickets.row_filter(account, org, query.filters, strict=query.org is not None)
     shown = Shown(account)  # the task's handling while the hub has the switch on (ADR-1012)
+    # a filter applied here (the title search, a sealed field such as `--repo`, a custom field) finds a task only among
+    # the rows read: such a list reads every page (ADR-1517 section 3), any other stops after `OVERVIEW_PAGES`
+    pages = None if filtered_here(query, sealed, custom is not None) else OVERVIEW_PAGES
     rows: list[dict[str, Any]] = []
     for wg in wgs:
         metas_of = metas(account, org, wg)
@@ -354,9 +366,7 @@ def _org_rows(
             state = "idle"  # a stalled task is idle (`agent_platform.stalled`): the hub lists only those
         listed = [
             row
-            for row in wg_tasks(
-                account, wg, state, {**hub, "order": query.order}, pages=OVERVIEW_PAGES, reading=reading
-            )
+            for row in wg_tasks(account, wg, state, {**hub, "order": query.order}, pages=pages, reading=reading)
             if query.state != OPEN or row.get("state") != "closed"
         ]
         if custom is not None:

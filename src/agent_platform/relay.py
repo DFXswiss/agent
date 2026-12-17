@@ -92,6 +92,11 @@ SESSION_ALLOWED: tuple[tuple[str, ...], ...] = (
     # a question with fixed options for the user's Telegram chat (ADR-993): builds the text the orchestrator writes into
     # its own answer and calls nobody - the runner's mirror shows it as a poll or as buttons (ADR-706 section 8)
     ("telegram", "ask"),
+    # which task answers for a pull request (ADR-1517 section 3): the links of a task, a workgroup or an organization
+    # and one pull request with every task and session that worked on it - two reads (`GET` only, which the hub and the
+    # runner admit for the orchestrator's agent); `pr link`, `unlink`, `fix-conflicts` and `auto-fix` stay refused
+    ("pr", "show"),
+    ("pr", "list"),
 )
 PATH_OPTIONS = ("--output", "--config", "--file")
 """Options that make the tool write or read a path of its own account: refused in session mode. `--output` and
