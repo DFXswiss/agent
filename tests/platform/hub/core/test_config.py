@@ -93,6 +93,14 @@ def test_storage_settings() -> None:
     assert load_config(hub_environ(AGENT_HUB_CONTEXT_CLOSED_DAYS="1")).context_closed_days == 1
 
 
+def test_the_bound_of_a_slow_request() -> None:
+    """The line `hub.slow` and the stall of the event loop start at 1000 ms unless set (1 to 600000 ms)."""
+    assert load_config(hub_environ()).slow_request_ms == 1000
+    assert load_config(hub_environ(AGENT_HUB_SLOW_REQUEST_MS="250")).slow_request_ms == 250
+    assert load_config(hub_environ(AGENT_HUB_SLOW_REQUEST_MS="600000")).slow_request_ms == 600_000
+    assert load_config(hub_environ(AGENT_HUB_SLOW_REQUEST_MS="")).slow_request_ms == 1000
+
+
 def test_the_data_volume_directory(tmp_path: Path) -> None:
     """ADR-111 addendum 2026-12-07: an existing absolute directory on the database's file system, else refused."""
     assert load_config(hub_environ(AGENT_HUB_DATA_VOLUME_DIR=str(tmp_path))).data_volume_dir == tmp_path.resolve()
@@ -232,6 +240,9 @@ def test_owner_database_is_forbidden_in_the_hub_process(value: str) -> None:
         ("AGENT_HUB_CONTEXT_CLOSED_DAYS", "0", "from 1 to 3650"),
         ("AGENT_HUB_CONTEXT_CLOSED_DAYS", "3651", "from 1 to 3650"),
         ("AGENT_HUB_CONTEXT_CLOSED_DAYS", "30d", "from 1 to 3650"),
+        ("AGENT_HUB_SLOW_REQUEST_MS", "0", "from 1 to 600000"),
+        ("AGENT_HUB_SLOW_REQUEST_MS", "600001", "from 1 to 600000"),
+        ("AGENT_HUB_SLOW_REQUEST_MS", "1000ms", "from 1 to 600000"),
         ("AGENT_HUB_STATIC_DIR", "/nonexistent/static", "is not a directory"),
         ("AGENT_HUB_MODEL_CATALOG", "/nonexistent/catalog.json", "is not a file"),
     ],

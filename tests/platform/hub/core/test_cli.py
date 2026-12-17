@@ -20,6 +20,8 @@ import uvicorn
 
 from agent_hub import app as app_module
 from agent_hub import cli
+from agent_hub.config import load_config
+from agent_hub.http import timing
 from tests.platform.hub.conftest import TEST_HUB_SEED, HubDatabase, hub_environ
 
 HUB_VARIABLES = ("AGENT_HUB_",)
@@ -201,6 +203,11 @@ def test_serve_in_process(
     assert response.headers["content-security-policy"].startswith("default-src 'none'")
     assert "server" not in response.headers
     assert servers[0].config.timeout_keep_alive == cli.KEEP_ALIVE_S
+    # the served hub's pool and its open connections, as its watch reads them (`agent_hub.http.loadwatch`)
+    server = servers[0]
+    assert isinstance(server, cli.HubServer)
+    assert server.hub_pool() is not None
+    assert server.http_connections() >= 0
     # ADR-1300: the served hub froze what its start built (`agent_hub.app.freeze_start_heap`)
     assert gc.get_freeze_count() > 10_000
     # ADR-626 §2: the running hub writes the placement log (INFO) to a handler, not only under pytest's caplog
@@ -212,6 +219,19 @@ def test_serve_in_process(
     thread.join(15)
     gc.unfreeze()
     assert result == [0]
+
+
+def test_the_served_hub_takes_the_bound_of_a_slow_request(
+    clean_environ: pytest.MonkeyPatch, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`AGENT_HUB_SLOW_REQUEST_MS` sets the bound of `hub.slow` and `hub.stall`; before its lifespan the server has no
+    pool and no connection."""
+    monkeypatch.setattr(timing, "SLOW_SECONDS", timing.SLOW_SECONDS)
+    server = cli.build_server(load_config(hub_environ(AGENT_HUB_SLOW_REQUEST_MS="250")))
+    assert timing.SLOW_SECONDS == 0.25
+    assert isinstance(server, cli.HubServer)
+    assert server.hub_pool() is None
+    assert server.http_connections() == 0
 
 
 def test_serve_fails_without_a_database(
@@ -254,5 +274,8 @@ def test_python_m_agent_hub_starts_and_stops(migrated_db: HubDatabase) -> None:
     # An orderly shutdown exits with 0 (no re-raise of SIGTERM, ACC-M0 open point).
     assert process.returncode == 0
     assert "Application shutdown complete" in stderr
+    # the lines of the requests and of the watch reach the process's standard error (`docker logs`, the log egress)
+    assert "hub.request method=GET route=/v1/health kind=plain status=200 " in stderr
+    assert "hub.load reason=heartbeat in_flight=" in stderr
     assert TEST_HUB_SEED not in stderr
     assert migrated_db.writer_password not in stderr

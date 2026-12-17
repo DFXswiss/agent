@@ -11,19 +11,39 @@ The order of the steps is today's process of the harness rules, moved unchanged 
 3. Nothing is decided while the session's turn runs or its job is not delivered yet: a session that pushes in steps is
    never reviewed in the middle of its work.
 4. A conflict GitHub reports for the head: the job `conflict` - unless auto-fix (ADR-1088) orders it, then the machine
-   waits in `conflict`.
+   waits in `conflict`. With the switch `coordinator_base_merge` (ADR-1469) the job names the files both sides changed,
+   and it waits up to `PREPARE_WAIT` in `conflict` for the build that lists them.
 5. Review 1, then Review 2 of the head (the newest comment of each run that names the head): none yet - the job
    `review_1` / `review_2`, which the session starts as a subagent and whose findings it fixes in the same job (a run
    posts its comment only without a defect, as today); no result within `REVIEW_WAIT`, or an invalid record, starts
    the run once more, then `asked`; a record with defects (Review 2, or one a person posted) - the job `fix_review`.
 6. Both clean: the checks of the head as auto-merge judges them (`store.checks_of`). `success` - the job `closing` once
    per head, then `done`; `failure` - the job `fix_checks`; still pending or none - `checks`, and `asked` after
-   `CHECKS_WAIT`.
+   `CHECKS_WAIT`. With the triage of ADR-1467 (`Facts.rerun`, the switch `coordinator_check_triage`): a failure whose
+   red runs the hub may re-run gets the job `rerun` first, once per head (`State.reran`); while the same attempts are
+   still red the machine waits up to `RERUN_WAIT`, then - or when the re-run failed again - `fix_checks`.
 
 Every wait counts from the delivery of the job that started its step (`_began`).
 
 A job that fixes something counts one round; the round after `ROUNDS` asks the person instead. A fix job after which no
 new head comes within `FIX_WAIT` asks the person too. Every number is a constant of version 1 (ADR-1417 section 4).
+
+**Carry-over** (ADR-1468, switch `coordinator_review_carry`): while the switch is on (`Facts.carry_on`), a run without
+a review comment of the head counts the hub's judgement `carried` of that run (`State.carry`, written by
+`agent_hub.coordinator.carry`) as its review - the
+comment of the older head whose own diff the hub proved the same (`Review.carried_from`). While the switch is on and an
+older clean review of a run could carry (`Facts.carriable`), a newly observed head waits at most `CARRY_WAIT` for the
+judgement before the run's job is given. A carried Review 1 starts no light checks of the head (ADR-902 dispatches them
+on a Review 1 comment of the head): when they have no run `LIGHT_WAIT` after the judgement (`Facts.light_ran`), the head
+gets its own Review 1 (`State.own_review1`). A review comment of the head always wins over a carried one. A private
+repository carries nothing: its full suite and local CI report wait for a Review 1 comment of the head (ADR-655).
+
+**Scoped Review 1** (ADR-1476, switch `coordinator_review1_scope`): from the second round on - an earlier head has a
+clean Review 1 (`Facts.scopable`) - the hub writes the scope of Review 1 of the head (`State.scope`, written by
+`agent_hub.coordinator.scope`): the interdiff since the last reviewed head, the touched files and the earlier review
+comments with findings. A newly observed head waits for it as for a carry-over judgement (`CARRY_WAIT`), and the job
+`review_1` carries a `scoped` scope (`Order.scope`); a `full` scope, none, or the switch off gives today's job. Review 2
+always reviews the whole diff.
 """
 
 from __future__ import annotations
@@ -37,16 +57,17 @@ from uuid import UUID
 from agent_hub.crypto.encoding import format_time, parse_time
 
 START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT = "start", "observe", "review_1", "review_2", "fixing", "conflict"
-CHECKS, CLOSING, DONE, ASKED, CLOSED = "checks", "closing", "done", "asked", "closed"
-STEPS = (START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT, CHECKS, CLOSING, DONE, ASKED, CLOSED)
+CHECKS, CLOSING, DONE, ASKED, CLOSED, RERUN = "checks", "closing", "done", "asked", "closed", "rerun"
+STEPS = (START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT, CHECKS, RERUN, CLOSING, DONE, ASKED, CLOSED)
 FIX_REVIEW, FIX_CHECKS, ASK = "fix_review", "fix_checks", "ask"
-KINDS = (REVIEW_1, REVIEW_2, FIX_REVIEW, FIX_CHECKS, CONFLICT, CLOSING, ASK)
+KINDS = (REVIEW_1, REVIEW_2, FIX_REVIEW, FIX_CHECKS, RERUN, CONFLICT, CLOSING, ASK)
 """The kinds of job (`Order.kind`)."""
 STEP_OF = {
     REVIEW_1: REVIEW_1,
     REVIEW_2: REVIEW_2,
     FIX_REVIEW: FIXING,
     FIX_CHECKS: FIXING,
+    RERUN: RERUN,
     CONFLICT: CONFLICT,
     CLOSING: CLOSING,
     ASK: ASKED,
@@ -60,15 +81,128 @@ REVIEW_TRIES = 2
 REVIEW_WAIT = timedelta(hours=4)
 FIX_WAIT = timedelta(hours=2)
 CHECKS_WAIT = timedelta(hours=6)
+CARRIED, CHANGED, UNPROVEN = "carried", "changed", "unproven"
+OUTCOMES = (CARRIED, CHANGED, UNPROVEN)
+"""The hub's judgements of a run's carry-over (`Carry.outcome`, ADR-1468)."""
+TREE, PATCH_ID = "tree", "patch_id"
+EVIDENCE = (TREE, PATCH_ID)
+"""What proved a carried run's own diff the same: the identical tree, or the identical patch-id of the own diff."""
+CARRY_WAIT = timedelta(minutes=10)
+LIGHT_WAIT = timedelta(minutes=15)
+PREPARE_WAIT = timedelta(minutes=10)
+"""How long a conflict job waits for the hub's list of the files of both sides (ADR-1469); then it goes without."""
+RERUN_WAIT = timedelta(minutes=15)
+"""How long the machine waits for a re-run to show after the job `rerun` (ADR-1467): the same attempts still red after
+it give the job `fix_checks`."""
+Runs = tuple[tuple[int, int], ...]
+"""GitHub Actions runs as `(run id, attempt)`."""
 
 
 @dataclass(frozen=True)
 class Review:
-    """The newest A38 review comment of one run that names the head (`hub.core_review`)."""
+    """The newest A38 review comment of one run that names the head (`hub.core_review`), or the comment of an older
+    head the hub carried over to the head (`carried_from`: that older head; ADR-1468)."""
 
     result: str
     comment_id: int
     at: datetime
+    carried_from: str | None = None
+
+
+@dataclass(frozen=True)
+class Carry:
+    """The hub's judgement of one review run for the head (ADR-1468, `agent_hub.coordinator.carry`): whether the comment
+    `comment_id` of the older head `head` carries over, and its evidence - the tree SHA or the patch-id that both heads
+    share (`carried`); `changed` when the own diff differs, `unproven` when the hub could not prove it the same."""
+
+    run: int
+    outcome: str
+    head: str
+    comment_id: int
+    at: datetime
+    evidence: str | None = None
+    value: str | None = None
+
+    def json(self) -> dict[str, Any]:
+        return {
+            "run": self.run,
+            "outcome": self.outcome,
+            "head": self.head,
+            "comment_id": self.comment_id,
+            "at": format_time(self.at),
+            "evidence": self.evidence,
+            "value": self.value,
+        }
+
+    @staticmethod
+    def of(value: Mapping[str, Any]) -> Carry:
+        return Carry(
+            run=value["run"],
+            outcome=value["outcome"],
+            head=value["head"],
+            comment_id=value["comment_id"],
+            at=parse_time(value["at"]),
+            evidence=value["evidence"],
+            value=value["value"],
+        )
+
+
+SCOPED, FULL = "scoped", "full"
+SCOPES = (SCOPED, FULL)
+"""The hub's scope of a later Review 1 (`Scope.outcome`, ADR-1476): the interdiff, or the whole diff as before."""
+
+
+@dataclass(frozen=True)
+class Scope:
+    """The hub's scope of Review 1 of a later head (ADR-1476, `agent_hub.coordinator.scope`): `scoped` - the interdiff
+    since the last reviewed head `reviewed` (its Review 1 comment `comment_id`), the merge bases of both heads with the
+    base branch (`base_from`, `base_to`), the touched files of the pull request, the changed lines of the interdiff in
+    them and of the whole own diff, and the earlier review comments with findings (`findings`); `full` - the hub could
+    not scope it (`reason`), so Review 1 reviews the whole diff as before. Paths, counts, SHAs and comment IDs only
+    (E-67)."""
+
+    outcome: str
+    reviewed: str
+    comment_id: int
+    at: datetime
+    base_from: str | None = None
+    base_to: str | None = None
+    files: tuple[str, ...] = ()
+    interdiff_lines: int | None = None
+    own_lines: int | None = None
+    findings: tuple[int, ...] = ()
+    reason: str | None = None
+
+    def json(self) -> dict[str, Any]:
+        return {
+            "outcome": self.outcome,
+            "reviewed": self.reviewed,
+            "comment_id": self.comment_id,
+            "at": format_time(self.at),
+            "base_from": self.base_from,
+            "base_to": self.base_to,
+            "files": list(self.files),
+            "interdiff_lines": self.interdiff_lines,
+            "own_lines": self.own_lines,
+            "findings": list(self.findings),
+            "reason": self.reason,
+        }
+
+    @staticmethod
+    def of(value: Mapping[str, Any]) -> Scope:
+        return Scope(
+            outcome=value["outcome"],
+            reviewed=value["reviewed"],
+            comment_id=value["comment_id"],
+            at=parse_time(value["at"]),
+            base_from=value["base_from"],
+            base_to=value["base_to"],
+            files=tuple(value["files"]),
+            interdiff_lines=value["interdiff_lines"],
+            own_lines=value["own_lines"],
+            findings=tuple(value["findings"]),
+            reason=value["reason"],
+        )
 
 
 @dataclass(frozen=True)
@@ -88,6 +222,27 @@ class Facts:
     review2: Review | None
     turn_ended: bool
     fixer: bool
+    carriable: frozenset[int] = frozenset()
+    """The runs an older clean review could carry over to the head while the switch is on (ADR-1468)."""
+    carry_on: bool = False
+    """The switch `coordinator_review_carry` is on: only then does a judgement `carried` count (ADR-1468)."""
+    light_ran: bool = False
+    """The light checks of the trusted lifecycle have a run on the head (`light_missing` false in auto-merge's facts of
+    the head)."""
+    scopable: bool = False
+    """The switch `coordinator_review1_scope` is on, the hub's reader reads the repository and an earlier head has a
+    clean Review 1: the hub can scope Review 1 of the head (ADR-1476)."""
+    scope_on: bool = False
+    """The switch `coordinator_review1_scope` is on: only then does a scope go into the job (ADR-1476)."""
+    overlap: tuple[tuple[str, ...], int] | None = None
+    """The files both sides changed since the merge base, kept by the hub's reader for a conflicting head, and the
+    count of all (ADR-1469, `basemerge.taken`); None when the hub holds no such list."""
+    overlap_pending: bool = False
+    """The switch `coordinator_base_merge` is on and the facts of the conflicting head are not built yet (ADR-1469)."""
+    rerun: Runs = ()
+    """The red runs of the head the hub may re-run once (ADR-1467, `store.triage_of`); empty without the triage."""
+    stale: int = 0
+    """The failures of an older head on this head the hub left out (ADR-1467), for the measurement."""
 
     @property
     def labelled(self) -> bool:
@@ -111,9 +266,18 @@ class Order:
     report: bool = False
     delivered_at: datetime | None = None
     session_id: UUID | None = None
+    carried: tuple[str | None, str | None] = (None, None)
+    """The older head each review of `comments` was carried over from (Review 1, Review 2), None for a review of the
+    head itself (ADR-1468)."""
+    scope: Scope | None = None
+    """The hub's scope of the job `review_1` of a later head (ADR-1476), None for a review of the whole diff."""
+    paths: tuple[str, ...] | None = None
+    overlap: int | None = None
+    runs: Runs = ()
 
     def json(self) -> dict[str, Any]:
         return {
+            **_overlap_json(self),
             "id": str(self.id),
             "kind": self.kind,
             "head": self.head,
@@ -126,12 +290,18 @@ class Order:
             "report": self.report,
             "delivered_at": None if self.delivered_at is None else format_time(self.delivered_at),
             "session_id": None if self.session_id is None else str(self.session_id),
+            "carried": list(self.carried),
+            "scope": None if self.scope is None else self.scope.json(),
+            "runs": [list(item) for item in self.runs],
         }
 
     @staticmethod
     def of(value: Mapping[str, Any]) -> Order:
         labels, delivered, session = value["labels"], value["delivered_at"], value["session_id"]
+        carried = value.get("carried") or (None, None)  # a job of a state written before ADR-1468 names none
+        scope = value.get("scope")  # none in a job written before ADR-1476
         return Order(
+            runs=runs_of(value.get("runs")),  # a job stored before ADR-1467 has none
             id=UUID(value["id"]),
             kind=value["kind"],
             head=value["head"],
@@ -144,7 +314,25 @@ class Order:
             report=value["report"],
             delivered_at=None if delivered is None else parse_time(delivered),
             session_id=None if session is None else UUID(session),
+            carried=(carried[0], carried[1]),
+            scope=None if scope is None else Scope.of(scope),
+            **_overlap_of(value),
         )
+
+
+def _overlap_json(order: Order) -> dict[str, Any]:
+    """The list of a conflict job (ADR-1469) in its JSON; nothing for a job without one, so a state of ADR-1417 is
+    written as before."""
+    if order.paths is None:
+        return {}
+    return {"paths": list(order.paths), "overlap": order.overlap}
+
+
+def _overlap_of(value: Mapping[str, Any]) -> dict[str, Any]:
+    """The list of a conflict job from its JSON (`_overlap_json`); a stored job without one has none."""
+    if value.get("paths") is None:
+        return {}
+    return {"paths": tuple(value["paths"]), "overlap": value["overlap"]}
 
 
 @dataclass(frozen=True)
@@ -160,11 +348,25 @@ class State:
     since: datetime | None = None
     closed_head: bool = False
     order: Order | None = field(default=None)
+    carry: tuple[Carry, ...] = ()
+    """The hub's judgements of the head's review runs, at most one per run (ADR-1468)."""
+    own_review1: bool = False
+    """The head needs its own Review 1: its light checks did not start on the carried one (module docstring)."""
+    scope: Scope | None = None
+    """The hub's scope of Review 1 of the head, None while it has none (ADR-1476)."""
+    reran: Runs = ()
+    """The runs of the head the job `rerun` named (ADR-1467): a head gets that job once."""
+    stale: int = 0
+    """The most failures of an older head the hub left out on this head (ADR-1467, `Facts.stale`)."""
 
     @property
     def waiting(self) -> bool:
         """The state holds a job not delivered yet."""
         return self.order is not None and self.order.delivered_at is None
+
+    def judged(self, run: int) -> Carry | None:
+        """The hub's judgement of review run `run` for the head, None while it has none."""
+        return next((found for found in self.carry if found.run == run), None)
 
     def json(self, now: datetime) -> dict[str, Any]:
         return {
@@ -178,6 +380,11 @@ class State:
             "since": None if self.since is None else format_time(self.since),
             "closed_head": self.closed_head,
             "order": None if self.order is None else self.order.json(),
+            "carry": [found.json() for found in self.carry],
+            "own_review1": self.own_review1,
+            "scope": None if self.scope is None else self.scope.json(),
+            "reran": [list(item) for item in self.reran],
+            "stale": self.stale,
         }
 
     @staticmethod
@@ -185,7 +392,11 @@ class State:
         if not value:
             return State()
         since, order = value["since"], value["order"]
+        carry = tuple(Carry.of(found) for found in value.get("carry") or ())  # none in a state before ADR-1468
+        scope = value.get("scope")  # none in a state before ADR-1476
         return State(
+            reran=runs_of(value.get("reran")),  # a state stored before ADR-1467 has neither
+            stale=int(value.get("stale") or 0),
             step=value["step"],
             repo=value["repo"],
             number=value["number"],
@@ -195,7 +406,17 @@ class State:
             since=None if since is None else parse_time(since),
             closed_head=value["closed_head"],
             order=None if order is None else Order.of(order),
+            carry=carry,
+            own_review1=value.get("own_review1") is True,
+            scope=None if scope is None else Scope.of(scope),
         )
+
+
+def runs_of(value: object) -> Runs:
+    """Runs as the driver state keeps them (`[[run id, attempt], ...]`); none for a missing value."""
+    if not isinstance(value, list):
+        return ()
+    return tuple((int(item[0]), int(item[1])) for item in value)
 
 
 MakeId = Callable[[], UUID]
@@ -212,23 +433,58 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId) ->
     if facts.head != state.head or facts.repo != state.repo or facts.number != state.number:
         rounds = 0 if state.step == ASKED else state.rounds
         state = State(step=OBSERVE, repo=facts.repo, number=facts.number, head=facts.head, rounds=rounds, since=now)
+    if facts.stale > state.stale:
+        state = replace(state, stale=facts.stale)  # kept for the measurement of ADR-1467, whatever the step
     if not facts.turn_ended or state.waiting or state.step == ASKED:
         return state
     return _head(facts, state, now, make_id)
 
 
 def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
-    """The steps of the head (module docstring, points 4 to 6)."""
+    """The steps of the head (module docstring, points 4 to 6, and "Carry-over")."""
     if facts.mergeable == "conflict":
         return _conflict(facts, state, now, make_id)
-    for run, review in ((1, facts.review1), (2, facts.review2)):
+    first = _carried(facts, state, 1)
+    if first is not None and first.carried_from is not None and not facts.light_ran:
+        judged = cast(Carry, state.judged(1))
+        if now - judged.at > LIGHT_WAIT:  # the carried Review 1 started no light checks: the head gets its own
+            state, first = replace(state, own_review1=True), None
+    reviews = {1: first, 2: _carried(facts, state, 2)}
+    for run in (1, 2):
+        review = reviews[run]
+        if review is None and _awaits_carry(facts, state, run, now):
+            return state
         if review is None or review.result == INVALID:
-            return _review(facts, state, run, now, make_id)
+            return _review(facts, state, run, now, make_id, reviews=reviews)
         if review.result == DEFECTS:
             if _fixing(state, FIX_REVIEW, review.comment_id):
                 return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
             return _round(state, FIX_REVIEW, now, make_id, run=run, comment_id=review.comment_id)
-    return _checks(facts, state, now, make_id)
+    return _checks(facts, state, now, make_id, reviews)
+
+
+def _carried(facts: Facts, state: State, run: int) -> Review | None:
+    """The review of run `run` the head counts (module docstring, "Carry-over"): its own comment, else the hub's
+    judgement `carried` of the run - for Review 1 only while the head needs no own Review 1, and never in a private
+    repository, whose full suite and local CI report need review comments of the head (ADR-655) -, else None."""
+    own = facts.review1 if run == 1 else facts.review2
+    judged = state.judged(run)
+    if own is not None or judged is None or judged.outcome != CARRIED or facts.private or not facts.carry_on:
+        return own
+    if run == 1 and state.own_review1:
+        return own
+    return Review(NO_DEFECT, judged.comment_id, judged.at, carried_from=judged.head)
+
+
+def _awaits_carry(facts: Facts, state: State, run: int, now: datetime) -> bool:
+    """A newly observed head waits for the hub's judgement of run `run` (module docstring, "Carry-over"): an older
+    clean review could carry over and no judgement is there yet, or for Review 1 the hub can scope it and has not yet
+    ("Scoped Review 1") - while `CARRY_WAIT` has not passed since the head was observed."""
+    if state.step != OBSERVE or now - cast(datetime, state.since) > CARRY_WAIT:
+        return False
+    if run == 1 and facts.scopable and state.scope is None:
+        return True  # the hub's scope of a later Review 1 comes in the same pass (ADR-1476)
+    return run in facts.carriable and state.judged(run) is None
 
 
 def _conflict(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
@@ -237,47 +493,82 @@ def _conflict(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
         return state if state.step == CONFLICT else _step(state, CONFLICT, now)
     if _fixing(state, CONFLICT):
         return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
-    return _round(state, CONFLICT, now, make_id)
+    if facts.overlap_pending:  # ADR-1469: the hub's list of the files of both sides comes with the next build
+        if state.step != CONFLICT:
+            return _step(state, CONFLICT, now)
+        if now - _began(state) <= PREPARE_WAIT:
+            return state
+    paths = {} if facts.overlap is None else {"paths": facts.overlap[0], "overlap": facts.overlap[1]}
+    return _round(state, CONFLICT, now, make_id, **paths)
 
 
-def _review(facts: Facts, state: State, run: int, now: datetime, make_id: MakeId) -> State:
-    """Review run `run` has no valid result for the head (module docstring, point 5)."""
+def _review(
+    facts: Facts, state: State, run: int, now: datetime, make_id: MakeId, *, reviews: Mapping[int, Review | None]
+) -> State:
+    """Review run `run` has no valid result for the head (module docstring, point 5); `reviews` the reviews the head
+    counts (`_carried`)."""
     kind, review = (REVIEW_1, facts.review1) if run == 1 else (REVIEW_2, facts.review2)
     if state.step != kind:
-        return _order(state, now, make_id, kind, tries=1, **_review_facts(facts, run))
+        return _order(state, now, make_id, kind, tries=1, **_review_facts(facts, state, run, reviews))
     began = _began(state)
     fresh_invalid = review is not None and review.at >= began  # an invalid record from before the job is no result
     if not fresh_invalid and now - began <= REVIEW_WAIT:
         return state
     if state.tries >= REVIEW_TRIES:
         return _ask(state, now, make_id, NO_VERDICT, run=run)
-    return _order(state, now, make_id, kind, tries=state.tries + 1, **_review_facts(facts, run))
+    return _order(state, now, make_id, kind, tries=state.tries + 1, **_review_facts(facts, state, run, reviews))
 
 
-def _review_facts(facts: Facts, run: int) -> dict[str, Any]:
-    """What the job of review run 2 names: Review 1's comment, the labels with `ci` while a draft lacks it (ADR-902) and
-    whether the head needs the local CI report of a private repository (ADR-655)."""
+def _review_facts(facts: Facts, state: State, run: int, reviews: Mapping[int, Review | None]) -> dict[str, Any]:
+    """What the job of a review run names. Review 1: the hub's scope of a later head while the switch is on and the
+    scope is `scoped` (module docstring, "Scoped Review 1"). Review 2: Review 1's comment (and the older head it was
+    carried over from), the labels with `ci` while a draft lacks it (ADR-902) and whether the head needs the local CI
+    report of a private repository (ADR-655). After a carried Review 1 no label is named: before a Review 1 comment of
+    the head only a person adds `ci` (ADR-983), and its light checks come from the head's own Review 1 after
+    `LIGHT_WAIT` (module docstring)."""
     if run == 1:
-        return {"run": 1}
-    review1 = cast(Review, facts.review1)  # run 2 is ordered only after a clean Review 1
-    labels = (*facts.labels, "ci") if facts.draft and not facts.labelled else None
-    return {"run": 2, "comments": (review1.comment_id,), "labels": labels, "report": facts.private}
+        scope = state.scope
+        scoped = facts.scope_on and scope is not None and scope.outcome == SCOPED
+        return {"run": 1, "scope": scope if scoped else None}
+    review1 = cast(Review, reviews[1])  # run 2 is ordered only after a clean Review 1
+    wanted = facts.draft and not facts.labelled and review1.carried_from is None
+    labels = (*facts.labels, "ci") if wanted else None
+    return {
+        "run": 2,
+        "comments": (review1.comment_id,),
+        "labels": labels,
+        "report": facts.private,
+        "carried": (review1.carried_from, None),
+    }
 
 
-def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
+def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId, reviews: Mapping[int, Review | None]) -> State:
     """Both reviews of the head are clean (module docstring, point 6)."""
     if facts.ci == "success":
         if state.closed_head:
             return state if state.step == DONE else _step(state, DONE, now)
-        comments = (cast(Review, facts.review1).comment_id, cast(Review, facts.review2).comment_id)
-        return replace(_order(state, now, make_id, CLOSING, comments=comments), closed_head=True)
+        review1, review2 = cast(Review, reviews[1]), cast(Review, reviews[2])
+        comments = (review1.comment_id, review2.comment_id)
+        carried = (review1.carried_from, review2.carried_from)
+        return replace(_order(state, now, make_id, CLOSING, comments=comments, carried=carried), closed_head=True)
     if facts.ci == "failure":
-        if _fixing(state, FIX_CHECKS):
-            return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
-        return _round(state, FIX_CHECKS, now, make_id)
+        return _red(facts, state, now, make_id)
     if state.step != CHECKS:
         return _step(state, CHECKS, now)
     return _waited(state, now, CHECKS_WAIT, CHECKS_REASON, make_id)
+
+
+def _red(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
+    """A check of the head is red (module docstring, point 6): the job `fix_checks` once per head, after the job
+    `rerun` where the hub may re-run the red runs (ADR-1467)."""
+    if _fixing(state, FIX_CHECKS):
+        return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
+    if facts.rerun and not state.reran:
+        # ADR-1467: the red runs are re-run once before the model looks at them; no round, nothing is fixed
+        return replace(_order(state, now, make_id, RERUN, runs=facts.rerun), reran=facts.rerun)
+    if set(facts.rerun) & set(state.reran) and now - _began(state) <= RERUN_WAIT:
+        return state  # the re-run has not shown yet: the attempts the job named are still the red ones
+    return _round(state, FIX_CHECKS, now, make_id)
 
 
 def _fixing(state: State, kind: str, comment_id: int | None = None) -> bool:

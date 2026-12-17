@@ -357,6 +357,22 @@ describe('saveSettings', () => {
       );
     }
   });
+
+  it('reads nothing in when the hub answers after a sign-out, and still returns the order', async () => {
+    const t = await taskWorld();
+    t.client.on('POST /v1/events', (body) => {
+      // a sign-out while the settings are saved
+      t.store.reset();
+      const event = (body as { events: { event: { header: { id: string } } }[] }).events[0]!.event;
+      return { results: [{ id: event.header.id, scope_id: t.wg, scope_seq: 12, replayed: false }] };
+    });
+    const saved = await saveSettings(t.context, { org: t.org, wg: t.wg, settings: VALID, base: '' });
+    const sent = (
+      t.client.of('POST /v1/events')[0]!.body as { events: { event: { header: Record<string, unknown> } }[] }
+    ).events[0]!.event;
+    expect(saved).toBe(`${sent.header.ts as string} ${sent.header.id as string}`);
+    expect(t.ingested).toEqual([]);
+  });
 });
 
 describe('merge criteria and separate duties (ADR-094)', () => {

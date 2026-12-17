@@ -3,7 +3,8 @@
 # 3 and 8). It takes far longer in one job than the ten minutes an automatic run may take (ADR-552, ADR-854), so it
 # runs only by hand, on any branch: `gh workflow run platform-web-e2e.yml --ref <branch>`, or Actions ->
 # platform-web-e2e -> Run workflow; never on a pull request, a push or a schedule. The quick web checks of a pull
-# request that touches the web client are in platform-web.yml.
+# request that touches the web client are in platform-web.yml. The one exception: the release gate dispatches it on
+# the newest staging head, once per head (ADR-1065 section 8).
 name: platform-web-e2e
 
 on:

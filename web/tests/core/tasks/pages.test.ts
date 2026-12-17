@@ -136,6 +136,25 @@ describe('paged lists', () => {
     expect(t.ingested).toHaveLength(0);
   });
 
+  it('writes nothing after a sign-out while the page enters the store', async () => {
+    const t = await taskWorld();
+    const list: PagedList = { org: t.org, scope: t.wg, query: { task: 't1' } };
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, (_body, target) =>
+      target.includes(`before=${NEWEST}`)
+        ? { events: [stored(30), stored(20)], next_before: 20, head: 30 }
+        : { events: [stored(10)], next_before: null, head: 30 },
+    );
+    // a sign-out while the reader reads the page
+    t.context.ingest.mockImplementation(async () => t.store.reset());
+    await openNewest(t.context, list);
+    // neither the dropped events, the boundary nor the ready state enter the next person's store
+    expect(t.store.getState().pages).toEqual({});
+    setPage(t.store, pagesKey(list), { status: 'ready', before: 20 });
+    await loadEarlier(t.context, list);
+    expect(t.store.getState().pages).toEqual({});
+    expect(t.context.ingest).toHaveBeenCalledTimes(2);
+  });
+
   it('sets the boundary to the new page, drops bulk events below it and raises overlapping lists', async () => {
     const t = await taskWorld();
     const task: PagedList = { org: t.org, scope: t.wg, query: { task: 't1' } };

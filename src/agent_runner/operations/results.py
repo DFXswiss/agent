@@ -19,6 +19,9 @@
   devices), opened from the same stored events (`github.push`, `github.rebase`).
 - `task_pulls(...)`: the pull requests a task opened or found with `github.create_pull_request`, the same way (the
   run a `github.rerun` names must belong to one of them, ADR-552).
+- `fetch_named(...)`: a device that began the workgroup's scope at its present position (ADR-538 section 6a) keeps no
+  result written before; the attested results of `task_commits`/`task_pulls` and the original of a duplicate
+  (`pipeline._duplicate`) are fetched as named, by their operation.
 """
 
 from __future__ import annotations
@@ -211,6 +214,35 @@ async def _attested_results(
     return found
 
 
+async def fetch_named(context: Any, pool: Any, wg_id: str, operations: Mapping[str, str | None]) -> None:
+    """The `operation.result` events of `operations` (operation ID -> the attested result event ID, or None for any
+    result of it) this device does not keep yet, fetched as named (`ref` the operation) when they lie at or below the
+    position this device began the workgroup's scope at (ADR-538 section 6a: it loaded no history;
+    `inbox.pull.Inbox.fetch`, nothing for a scope pulled from its start). A fetch that fails is said
+    (`runner.operations result_fetch_failed`) and adds nothing: the readers fail closed as with a hub that does not
+    answer."""
+    from agent_runner.inbox.pull import FetchFailed, inbox_for  # noqa: PLC0415 - the inbox imports the consumers
+
+    inbox = inbox_for(context) if getattr(context, "identity", None) is not None else None
+    if inbox is None or not operations:
+        return
+    async with store_session(pool) as conn:
+        cur = await conn.execute(
+            "SELECT operation_id::text, event_id::text FROM runner.operation_result"
+            " WHERE operation_id = ANY(%s::uuid[]) AND wg_id = %s",
+            (sorted(operations), wg_id),
+        )
+        kept = await cur.fetchall()
+    for operation_id, wanted in sorted(operations.items()):
+        if any(row[0] == operation_id and wanted in (None, row[1]) for row in kept):
+            continue
+        try:
+            await inbox.fetch(wg_id, ("operation.result",), ref=operation_id)
+        except FetchFailed as exc:
+            context.log.write(f"runner.operations result_fetch_failed operation_id={operation_id} error={exc}\n")
+            context.log.flush()
+
+
 PULL_TYPE = "github.create_pull_request"
 _PULL_URL_RE = re.compile(r"^https://[^/]+/([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})/pull/([1-9][0-9]{0,9})$")
 
@@ -245,6 +277,7 @@ async def task_pulls(
     if not hub:
         return found
     attested = await device_api.succeeded_operations(context, task_id, (PULL_TYPE,))
+    await fetch_named(context, pool, wg_id, {item.operation_id: item.result_event_id for item in attested})
     async with store_session(pool) as conn:
         results = await _attested_results(
             conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested, types=(PULL_TYPE,)
@@ -268,5 +301,6 @@ async def own_commits(
     if needed is not None and needed in found:
         return found
     attested = await device_api.succeeded_operations(context, task_id, records.TASK_COMMIT_TYPES)
+    await fetch_named(context, pool, wg_id, {item.operation_id: item.result_event_id for item in attested})
     async with store_session(pool) as conn:
         return await task_commits(conn, task_id, wg_id=wg_id, storage_key=storage_key, attested=attested)

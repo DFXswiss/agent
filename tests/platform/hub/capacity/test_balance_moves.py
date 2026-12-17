@@ -1,0 +1,288 @@
+"""U-HUB-capacity (ADR-1452 section 6): the balancing moves of idle work in the job `capacity.rebalance`.
+
+The scene of the moves of ADR-631 (`test_moves.Moves`): tasks whose main sessions run on device `S`, the other
+device `B`. `S` is not short here (its capacity warning is off), so only the balancing step can ask for a release; the
+release itself is the protocol of ADR-631 and is tested there.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+
+from agent_hub.capacity import balance, marks, room
+from agent_hub.db.pool import transaction
+from agent_hub.scheduler.core import Capacity
+from tests.platform.hub.capacity.test_moves import ROOM, WARNING, Moves, moves
+from tests.platform.hub.placement.test_placement import operator_choice
+
+__all__ = ["moves"]
+
+LATER = room.FRESH_SAMPLE.total_seconds() + 60
+"""Seconds after which the work VM sample of `Moves.task` is no longer live and the session has been idle long."""
+
+
+def calm(moves: Moves, *, later: float = LATER) -> None:
+    """Time passes; both devices report again (fresh scores), `S` with room (not short)."""
+    moves.desk.hub.clock.advance(later)
+    moves.desk.online(moves.short, ROOM)
+    moves.desk.online(moves.room, ROOM)
+
+
+def tasks(moves: Moves, count: int, *, state: str = "idle") -> list[tuple[str, str]]:
+    return [moves.task(state=state) for _ in range(count)]
+
+
+def marked(moves: Moves, found: list[tuple[str, str]]) -> list[str]:
+    """The sessions among `found` with an open mark, and their target is `B`."""
+    sessions = [session for _task, session in found if moves.mark(session).open]
+    assert all(moves.mark(session).target == moves.room.id for session in sessions)
+    return sessions
+
+
+def test_idle_work_moves_to_the_empty_device_one_at_a_time_and_stops_when_level(moves: Moves) -> None:
+    """Three idle sessions on `S`, none on `B`: one is asked per round; the move in flight counts on `B`, so the next
+    round asks no second one (2 against 1 is within one unit) - the moves never swing back."""
+    found = tasks(moves, 3)
+    calm(moves)
+    assert moves.run() == 1
+    assert len(marked(moves, found)) == 1
+    # the next rounds: the mark in flight counts on its target, 2 against 1 improves nothing
+    for _ in range(3):
+        moves.desk.hub.clock.advance(16)
+        moves.desk.online(moves.short, ROOM)
+        moves.desk.online(moves.room, ROOM)
+        assert moves.run() == 0
+    assert len(marked(moves, found)) == 1
+
+
+def test_an_uneven_start_converges_over_rounds(moves: Moves) -> None:
+    """Four idle sessions on `S`, none on `B`. A released idle session without an undelivered prompt gets no next
+    session until its next prompt (ADR-631), so after each finished move `S` holds one unit less and `B` none more:
+    the rounds release one session each until `S` is within one unit of `B` (1 against 0), then nothing more. Each
+    released task's next prompt goes to the stored target within the cooldown (`task.moved_at`)."""
+    found = tasks(moves, 4)
+    calm(moves)
+    released: list[str] = []
+    for _ in range(3):
+        assert moves.run() == 1
+        session = next(session for session in marked(moves, found) if session not in released)
+        moves.answer(session, "releasing")
+        moves.end(session)
+        released.append(session)
+        assert moves.mains(next(task for task, item in found if item == session))[-1][1] == "stopped"
+        calm(moves, later=16)
+    assert moves.run() == 0
+    assert len(released) == 3
+    assert moves.desk.rows(
+        "SELECT count(*) FROM hub.task WHERE id = ANY(%s::uuid[]) AND moved_at IS NOT NULL",
+        [task for task, session in found if session in released],
+    ) == [(3,)]
+
+
+def test_a_session_with_a_live_work_vm_stays(moves: Moves) -> None:
+    found = tasks(moves, 3)
+    calm(moves)
+    for _task, session in found:
+        moves.workvm(session)  # a fresh sample of a running work VM
+    assert moves.run() == 0
+    assert marked(moves, found) == []
+
+
+def test_a_session_that_ended_its_turn_lately_stays(moves: Moves) -> None:
+    found = tasks(moves, 3)
+    calm(moves, later=balance.IDLE_SECONDS - 60)
+    moves.desk.execute("DELETE FROM hub.metric_sample")  # no live work VM: only the idle time holds it
+    assert moves.run() == 0
+    assert marked(moves, found) == []
+
+
+@pytest.mark.parametrize("state", ["working", "resuming"])
+def test_a_running_turn_is_never_interrupted(moves: Moves, state: str) -> None:
+    found = tasks(moves, 3, state="working")
+    if state == "resuming":
+        for _task, session in found:
+            moves.desk.execute("UPDATE hub.session SET state = 'resuming' WHERE id = %s", session)
+    calm(moves)
+    assert moves.run() == 0
+    assert marked(moves, found) == []
+
+
+def test_a_task_that_moved_within_the_cooldown_stays(moves: Moves) -> None:
+    found = tasks(moves, 3)
+    calm(moves)
+    for task, _session in found:
+        moves.desk.execute("UPDATE hub.task SET moved_at = %s WHERE id = %s", moves.now() - timedelta(minutes=5), task)
+    assert moves.run() == 0
+    for task, _session in found:
+        moves.desk.execute(
+            "UPDATE hub.task SET moved_at = %s WHERE id = %s",
+            moves.now() - marks.MOVE_COOLDOWN - timedelta(seconds=1),
+            task,
+        )
+    assert moves.run() == 1
+
+
+def test_work_chosen_onto_its_device_by_an_operator_stays(moves: Moves) -> None:
+    """Balancing is no reason to override a person's choice (unlike a device short of room, ADR-631)."""
+    found = tasks(moves, 3)
+    operator_choice(moves.desk, moves.fleet, found[0][0], moves.short.id)  # makes the writer an operator once
+    for task, _session in found[1:]:
+        response = moves.desk.scene.writer.browser.put(
+            f"/v1/tasks/{task}/placement", json={"device_id": moves.short.id, "vm_id": None}
+        )
+        assert response.status_code == 200, response.text
+    calm(moves)
+    assert moves.run() == 0
+    assert marked(moves, found) == []
+
+
+def test_a_dedicated_mac_keeps_its_task(moves: Moves) -> None:
+    found = tasks(moves, 2, state="working")
+    for _task, session in found:
+        operation, _answer = moves.ops.decide(session, "mac.request")
+        moves.ops.finish(operation)
+        moves.desk.transition(session, "idle")
+    calm(moves)
+    assert moves.run() == 0
+
+
+def test_an_operation_in_progress_keeps_its_task(moves: Moves) -> None:
+    found = tasks(moves, 2, state="working")
+    for _task, session in found:
+        moves.ops.decide(session, "test.run")
+        moves.desk.transition(session, "idle")
+    calm(moves)
+    assert moves.run() == 0
+
+
+def test_a_balanced_fleet_moves_nothing(moves: Moves) -> None:
+    """One idle session on `S`, none on `B`: 1 against 0 is within one unit."""
+    found = tasks(moves, 1)
+    calm(moves)
+    assert moves.run() == 0
+    assert marked(moves, found) == []
+
+
+def test_a_target_without_room_or_capacity_move_takes_nothing(moves: Moves) -> None:
+    found = tasks(moves, 3)
+    calm(moves)
+    moves.desk.online(moves.room, {**ROOM, **WARNING})  # its capacity warning is on: no room
+    assert moves.run() == 0
+    moves.desk.online(moves.room, ROOM)
+    moves.desk.execute("UPDATE hub.device SET features = %s WHERE id = %s", ["log.trust"], moves.room.id)
+    assert moves.run() == 0  # `B` does not take a remote session (`capacity.move`)
+    assert marked(moves, found) == []
+
+
+def test_a_single_device_or_a_device_offline_balances_nothing(moves: Moves) -> None:
+    tasks(moves, 3)
+    calm(moves)
+    moves.desk.offline(moves.room)
+    assert moves.run() == 0
+
+
+def test_a_release_asked_on_the_device_in_this_round_holds_the_balance(moves: Moves) -> None:
+    found = tasks(moves, 4)
+    calm(moves)
+    moves.desk.execute(
+        "UPDATE hub.session SET release_requested_at = %s, release_closed_at = %s, release_cut = false,"
+        " release_need_mib = 0 WHERE id = %s",
+        moves.now(),
+        moves.now(),
+        found[0][1],
+    )
+    assert moves.run() == 0
+
+
+def test_the_shares_count_the_moves_in_flight(moves: Moves) -> None:
+    found = tasks(moves, 3)
+    calm(moves)
+    with transaction(moves.desk.hub.pool) as connection:
+        devices = room.devices(connection, moves.now(), 30)
+        before = balance.fleet(connection, devices, locked=False)
+        assert before.share(moves.short.id) > before.share(moves.room.id)
+        assert balance.inflight(connection, sorted(devices)) == dict.fromkeys(devices, 0)
+    assert moves.run() == 1
+    with transaction(moves.desk.hub.pool) as connection:
+        moving = balance.inflight(connection, sorted(devices))
+        # a mark counts only on the devices asked for: its source alone, or its target alone
+        assert balance.inflight(connection, [moves.short.id]) == {moves.short.id: -1}
+        assert balance.inflight(connection, [moves.room.id]) == {moves.room.id: 1}
+    assert (moving[moves.short.id], moving[moves.room.id]) == (-1, 1)
+    # a marked session that takes no place on its source (suspended) takes no unit off it; its target still counts
+    marked_session = marked(moves, found)[0]
+    moves.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", marked_session)
+    with transaction(moves.desk.hub.pool) as connection:
+        moving = balance.inflight(connection, sorted(devices))
+    assert (moving[moves.short.id], moving[moves.room.id]) == (0, 1)
+
+
+def test_a_suspended_session_takes_no_place_and_is_not_balanced(moves: Moves) -> None:
+    found = tasks(moves, 3)
+    for _task, session in found:
+        moves.desk.execute("UPDATE hub.session SET state = 'suspended' WHERE id = %s", session)
+    calm(moves)
+    assert moves.run() == 0
+    assert marked(moves, found) == []
+
+
+def test_the_targets_are_tried_by_their_share_once_they_take_the_session() -> None:
+    """Reviewer's case with devices of different cores: the source holds 4 units on 4 cores; A holds 0 on 1 core
+    (after the move 1 per core: no gain), B holds 1 on 8 cores (after the move a quarter: a gain). B is tried first."""
+    found = balance.Fleet({"S": 4, "A": 0, "B": 1}, {"S": 4, "A": 1, "B": 8})
+    ordered = sorted(["A", "B"], key=found.order_key)
+    assert ordered == ["B", "A"]
+    assert balance.improves(found.share("S"), found.units["B"], found.weights["B"]) is True
+    assert balance.improves(found.share("S"), found.units["A"], found.weights["A"]) is False
+
+
+def test_the_weights_are_those_of_the_decision_not_of_every_online_device() -> None:
+    """Review 2 of #1452: a third online device that reports no cores does not turn the weights of a move between two
+    devices that do into 1 each; the move is judged as the scheduler judges its candidates (A 36 cores 10 units, B 12
+    cores 4 units: after a move B would hold 5/12 > 10/36 - no move)."""
+
+    def device(key: str, cores: int | None) -> room.Device:
+        optional = {} if cores is None else {"cpus": cores}
+        return room.Device(key, "platform", None, Capacity(optional=optional), None)
+
+    devices = {"A": device("A", 36), "B": device("B", 12), "C": device("C", None)}
+    counted = balance.Fleet({"A": 10, "B": 4, "C": 0}, {"A": 1, "B": 1, "C": 1})
+    found = balance.scoped(counted, devices, ["A", "B", "A"])
+    assert (found.units, found.weights) == ({"A": 10, "B": 4}, {"A": 36, "B": 12})
+    assert balance.improves(found.share("A"), found.units["B"], found.weights["B"]) is False
+    # weighed over every online device it would have moved (10 > 5)
+    assert balance.improves(counted.share("A"), counted.units["B"], counted.weights["B"]) is True
+
+
+def test_equal_targets_keep_the_schedulers_order_never_a_device_id() -> None:
+    """Two equal empty targets: the order they come in (the scheduler's, load score then turn) stays, whichever ID is
+    smaller, so the leftover unit does not always fall on the smallest ID."""
+    found = balance.Fleet({"S": 2, "A": 0, "B": 0}, {"S": 1, "A": 1, "B": 1})
+    assert sorted(["B", "A"], key=found.order_key) == ["B", "A"]
+    assert sorted(["A", "B"], key=found.order_key) == ["A", "B"]
+
+
+def test_an_improving_target_without_room_beside_its_bookings_takes_nothing(moves: Moves) -> None:
+    """`B` would improve the distribution, but a move booked there takes its room (`room.booked_mib`): nothing is
+    asked."""
+    found = tasks(moves, 4)
+    calm(moves)
+    moves.desk.execute(
+        "UPDATE hub.session SET release_requested_at = %s, release_target = %s, release_cut = false,"
+        " release_need_mib = 1000000 WHERE id = %s",
+        moves.now() - timedelta(seconds=60),
+        moves.room.id,
+        found[0][1],
+    )
+    assert moves.run() == 0
+    assert marked(moves, found[1:]) == []
+
+
+def test_fewer_than_two_devices_balance_nothing(moves: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    tasks(moves, 3)
+    calm(moves)
+    only = room.devices
+    monkeypatch.setattr(room, "devices", lambda *args: dict(list(only(*args).items())[:1]))
+    assert balance.run(moves.context) == 0

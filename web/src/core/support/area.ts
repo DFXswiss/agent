@@ -346,6 +346,7 @@ export async function sendSupportPrompt(
 ): Promise<number> {
   if (!sendable(text)) refuse(text.length > PROMPT_MAX ? 'size_exceeded' : 'request_invalid');
   const { store } = context;
+  const generation = store.generation;
   const { userId, identity } = store.getState().me;
   if (userId === null || identity === null) refuse('unauthorized');
   const opened = await openOrg(context, org);
@@ -373,9 +374,12 @@ export async function sendSupportPrompt(
   });
   if (!isRecord(answer) || !Number.isSafeInteger(answer.scope_seq)) throw new HubError('unavailable', 200);
   const seq = answer.scope_seq as number;
+  // an answer after a sign-out writes nothing into the next person's store (and reads nothing of it)
+  if (store.generation !== generation) return seq;
   const entries = await readEntries(opened, platformOf(context), org, wg, [
     { scope_seq: seq, received_at: null, event },
   ]);
+  if (store.generation !== generation) return seq;
   putEvents(store, wg, entries);
   return seq;
 }

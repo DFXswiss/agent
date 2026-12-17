@@ -5,7 +5,8 @@
 A consistency test checks files of the repository - closed lists, contracts, ADR anchors, documentation, hygiene, pins -
 alone, together with the code they describe or through a double on the loopback interface, and needs no PostgreSQL,
 browser, Docker or internet, so it runs in seconds. The heavy suites
-(`platform-runner`, `platform-web`) start by hand only; the job `check` of `platform-pr-check.yml`, the required check
+(`platform-runner`, `platform-web`) start by hand only (on the newest staging head the release gate starts them,
+ADR-1065 section 8); the job `check` of `platform-pr-check.yml`, the required check
 of every pull request, runs every test of `tests/platform/light-consistency.json` with this script before a merge into
 develop.
 

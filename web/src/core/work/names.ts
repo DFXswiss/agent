@@ -117,6 +117,60 @@ export function loadWorkNames(context: TasksContext, org: string): Promise<numbe
   return pullOnce(context, org, org, { kinds: [TOPIC_KEY_KIND, TYPE_KIND, WORKFLOW_KIND], pages: NAME_PAGES });
 }
 
+/** The name of a resolution of the organization (ADR-906 section 1): read only by the status button (WM-08). */
+export const RESOLUTION_KIND = 'resolution.profile';
+
+/** The names a move of the status button shows (WM-08): of the workflows' transitions and of the resolutions. */
+export interface MoveNames {
+  /** Transition ID → its name (the newest profile of each workflow; a transition without one shows its target). */
+  readonly transitions: ReadonlyMap<string, string>;
+  /** Resolution ID → its name (the built-in resolution has none: its name is the client's). */
+  readonly resolutions: ReadonlyMap<string, string>;
+}
+
+function transitionNames(body: unknown): [string, string][] {
+  if (!isRecord(body) || !isRecord(body.transitions)) return [];
+  const entries = Object.entries(body.transitions);
+  return entries.length <= 400 && entries.every(([, name]) => isName(name)) ? (entries as [string, string][]) : [];
+}
+
+const moveNamesOf = memoize((scope: ScopeEvents): MoveNames => {
+  const transitions = new Map<string, [string, string][]>();
+  const resolutions = new Map<string, string>();
+  const entries = [...scope.entries.values()]
+    .filter((entry) => entry.status === 'verified' && typeof entry.header!.ref === 'string')
+    .sort((a, b) => a.scopeSeq - b.scopeSeq);
+  for (const entry of entries) {
+    const ref = entry.header!.ref as string;
+    // only a profile in form names its transitions (`statusNames`), the newest one in form wins
+    if (entry.header!.kind === WORKFLOW_KIND && statusNames(entry.body) !== null) {
+      transitions.set(ref, transitionNames(entry.body));
+    } else if (entry.header!.kind === RESOLUTION_KIND) {
+      const name = isRecord(entry.body) ? entry.body.name : undefined;
+      if (isName(name)) resolutions.set(ref, name);
+    }
+  }
+  return { transitions: new Map([...transitions.values()].flat()), resolutions };
+});
+
+const NO_MOVE_NAMES: MoveNames = { transitions: new Map(), resolutions: new Map() };
+
+/** The names of the transitions and resolutions of `org` the reader has opened (none before they are read). */
+export const selectMoveNames =
+  (org: string) =>
+  (state: StoreState): MoveNames => {
+    const scope = state.events[org];
+    return scope === undefined ? NO_MOVE_NAMES : moveNamesOf(scope);
+  };
+
+/**
+ * Pulls the names of the resolutions of `org` once per sign-in, when the status button asks for a resolution: only
+ * while the hub has work management on and only for a reader of the organization's scope.
+ */
+export function loadResolutionNames(context: TasksContext, org: string): Promise<number> {
+  return pullOnce(context, org, org, { kinds: [RESOLUTION_KIND], pages: NAME_PAGES });
+}
+
 /**
  * The topics whose key prefix - current or former - is `prefix`: the current holders first, then the former ones
  * (ADR-906 section 2: a key resolves through the topic that holds its prefix now before one that held it before).

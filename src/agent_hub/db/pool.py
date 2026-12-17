@@ -6,6 +6,7 @@ resolves names in `pg_catalog`, then `hub`, with `pg_temp` last, and works in UT
 
 from __future__ import annotations
 
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, LiteralString
@@ -14,7 +15,7 @@ import psycopg
 from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import ConnectionString
-from agent_hub.http.timing import TimedConnection, TimedCursor, attributed
+from agent_hub.http.timing import TimedConnection, TimedCursor, attributed, pool_waited
 
 SESSION: LiteralString = "SET ROLE NONE; SET search_path = pg_catalog, hub, pg_temp; SET TIME ZONE 'UTC'"
 """The session settings as one simple query: one round trip instead of one per statement and the transaction around
@@ -32,7 +33,16 @@ the borrower's thread and counts under the borrower's owner, not under this one.
 class HubPool(ConnectionPool[psycopg.Connection[Any]]):
     """The hub's pool: psycopg_pool's own, with the return of a connection counted under `thread pool`. The return has
     no public hook: `_return_connection` is psycopg_pool's private one, and
-    `test_timing.test_the_pool_owns_the_return_of_a_connection` fails when it is no longer called."""
+    `test_timing.test_the_pool_owns_the_return_of_a_connection` fails when it is no longer called. The time a borrower
+    waits for a connection - the pool's check of the lent connection included - counts as its pool wait
+    (`agent_hub.http.timing.pool_waited`, `pool_wait_ms` of a slow request's line), also when the wait fails."""
+
+    def getconn(self, timeout: float | None = None) -> psycopg.Connection[Any]:
+        begun = time.perf_counter()
+        try:
+            return super().getconn(timeout)
+        finally:
+            pool_waited(time.perf_counter() - begun)
 
     def _return_connection(self, conn: psycopg.Connection[Any], *args: Any, **kwargs: Any) -> None:
         with attributed(POOL_OWNER, "thread"):

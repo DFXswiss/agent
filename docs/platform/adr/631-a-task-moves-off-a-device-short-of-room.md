@@ -1,6 +1,8 @@
 # ADR-631: A task moves off a device that is short of room while another device has room
 
 Status: Accepted (2026-12-04, decided by the orchestrator on the owner's rule)
+Amended by [ADR-1452](1452-all-work-symmetric-across-eligible-runners.md) (2026-12-16, rule E-71 as changed): the targets of a move are tried in the occupancy order, and a child stays with its parent only while the parent's device is as little occupied as the best other candidate (section 7).
+The job `capacity.rebalance` also moves idle main sessions for balance through this release protocol, with its locks and cooldown (ADR-1452 section 6).
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §7 with addendum item 5 and §8 - with the last steps of P7 the prompt of a remote child, each instruction and the child's answer are sealed between the parent's guest and the child's guest, so neither runner builds or reads them and the runners hand them over as ciphertext,
 and the workspace copy of a handed-over test run and the head archive of a handed-over CI check are no longer sealed or opened by a runner with the workgroup key: the session's guest seals the copy to the guest of the run's VM, the log is sealed by the central executor, and where the head archive of a CI check is opened for the CI VM is placed with the inventory of P7 (§4a).
 Which device runs the child, the run or the check stays as decided here.

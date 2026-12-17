@@ -8,7 +8,8 @@ result through the guest, a re-delivery at the hub's `lost`, at a value that doe
 The hub is a double of the protocol's routes whose requests and answers are held against their contracts; the guest
 is a double of its control routes that seals and opens with the real formats and the session's boot key, its requests
 and answers held against the guest contracts. One test per direction runs the central executor's own code
-(`agent_runner.central.operations.Executor`) against the same hub double, so both sides read each other's values.
+(`agent_runner.central.operations.Executor`) against the same hub double, so both sides read each other's values; the
+executor keeps what it keeps in a real migrated store.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from agent_runner.crypto.encoding import b64u_decode, b64u_encode
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.reconcile import wire
+from agent_runner.store.pool import open_pool
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from tests.platform.contracts.harness import Contracts
 
@@ -582,8 +584,9 @@ def test_an_answer_of_the_guest_of_another_type_or_state_is_refused() -> None:
 # -- both sides of the protocol --------------------------------------------------------------------------------------
 
 
-def executor_of(rig: Rig, prechecks: Mapping[str, ops.Precheck]) -> ops.Executor:
-    """The central executor's own code (`agent_runner.central.operations`) on the same hub double."""
+def executor_of(rig: Rig, prechecks: Mapping[str, ops.Precheck], kept: ops.Kept) -> ops.Executor:
+    """The central executor's own code (`agent_runner.central.operations`) on the same hub double, keeping what it keeps
+    in a real store."""
     known = {DEVICE: ops.DeviceKeys(rig.device_keys.kem_public(), rig.device_keys.sig_public())}
     return ops.Executor(
         device=EXECUTOR,
@@ -594,13 +597,27 @@ def executor_of(rig: Rig, prechecks: Mapping[str, ops.Precheck]) -> ops.Executor
         relay=ops.Relay(rig.hub.request),
         wall=lambda: 1000.0,
         memory=ops.Memory(),
+        kept=kept,
         log=lambda _text: None,
         prechecks=prechecks,
     )
 
 
-def test_the_executors_precheck_answer_reaches_the_session_device() -> None:
-    async def body(rig: Rig) -> None:
+def both(dsn: str, body: Callable[[Rig, ops.Kept], Coroutine[Any, Any, None]]) -> None:
+    """Run `body` with a rig and the executor's store in the migrated database `dsn`."""
+
+    async def main() -> None:
+        pool = await open_pool(dsn, min_size=1, max_size=2)
+        try:
+            await body(Rig(), ops.Kept(pool))
+        finally:
+            await pool.close()
+
+    asyncio.run(main())
+
+
+def test_the_executors_precheck_answer_reaches_the_session_device(store_dsn: str) -> None:
+    async def body(rig: Rig, kept: ops.Kept) -> None:
         seen: list[tuple[Json, Json | None]] = []
 
         async def precheck(_check: ops.Check, params: Any, gitstate: Any) -> ops.Verdict:
@@ -610,19 +627,19 @@ def test_the_executors_precheck_answer_reaches_the_session_device() -> None:
         assert (await rig.request_check(GITSTATE)).state == "sent"
         [sent] = rig.hub.sent(side.CHECKS)
         rig.hub.values[(OPERATION, "params")] = {"items": sent["items"]}
-        executor = executor_of(rig, {"github.commit": precheck})
+        executor = executor_of(rig, {"github.commit": precheck}, kept)
         found = ops.Check(operation=OPERATION, session=SESSION, device=DEVICE, type="github.commit", at="t")
         assert await executor.check(found)
         assert seen == [(PARAMS, GITSTATE)]
         answered = await rig.check_answer()
         assert answered == side.Answered("verdict", ops.Verdict("passed", {"dedupe": {"tree": "b" * 40}}))
 
-    run(body)
+    both(store_dsn, body)
 
 
-def test_the_executors_result_reaches_the_guest_through_the_session_device() -> None:
-    async def body(rig: Rig) -> None:
-        executor = executor_of(rig, {})
+def test_the_executors_result_reaches_the_guest_through_the_session_device(store_dsn: str) -> None:
+    async def body(rig: Rig, kept: ops.Kept) -> None:
+        executor = executor_of(rig, {}, kept)
         fields = rig.device.registration(operation=OPERATION, session=SESSION, boot_key=rig.boot_key)
         routed = ops.Routed(
             operation=OPERATION,
@@ -636,4 +653,4 @@ def test_the_executors_result_reaches_the_guest_through_the_session_device() -> 
         found = await rig.deliver()
         assert found == side.Delivery("opened", "github.commit", {"sha": "c" * 40}, GITSTATE)
 
-    run(body)
+    both(store_dsn, body)

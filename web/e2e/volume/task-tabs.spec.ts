@@ -46,7 +46,8 @@ test('tab:details', async ({ volume }, info) => {
     id: 'tab:details',
     path: orgPath(volume.data, `/t/${volume.data.big_task}`),
     ready: (page) => page.getByTestId('task.links.item').first(),
-    primary: (page) => page.getByTestId('task.fields.status'),
+    // the volume hub has work management on: the status is the status button of the tab in two columns (WM-08)
+    primary: (page) => page.getByTestId('task.status.button'),
     also: ['list:task.links'],
   });
 });

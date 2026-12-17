@@ -157,8 +157,7 @@ for availability; whether they stay is that task's decision.
 > The order of the devices of this section, with both of its
 > amendments, and the addendum of 2026-12-07 at the end of this document (a device whose work starts wait) no
 > longer apply.
-> A new session goes to the eligible device with the lowest stored load score, the smallest device
-> ID among equal scores; the free room, the level, a waiting work VM queue and an inbox that is catching up order
+> A new session goes to the eligible device with the smallest occupancy once it takes the work, then the lowest stored load score, then the devices in turn ([ADR-1452](1452-all-work-symmetric-across-eligible-runners.md), 2026-12-16); the free room, the level, a waiting work VM queue and an inbox that is catching up order
 > nothing.
 > What stays of this decision: a platform device joins by itself and is a candidate without an
 > assignment (§1-§3, §5-§7).
