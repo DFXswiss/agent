@@ -270,6 +270,17 @@ describe('giveName', () => {
     expect(w.ingested).toHaveLength(0);
   });
 
+  it('reads nothing in when the hub answers after a sign-out', async () => {
+    const { w, a } = await setup();
+    w.client.on('POST /v1/events', () => {
+      // a sign-out while the name is sent
+      w.store.reset();
+      return { results: [{ id: 'x', scope_id: w.org, scope_seq: 100, replayed: false }] };
+    });
+    await expect(giveName(w.context, w.org, a.bob.id, 'Bob')).resolves.toBeUndefined();
+    expect(w.ingested).toEqual([]);
+  });
+
   it('is refused by every reader when it names a device or comes from a non-admin', async () => {
     const { w, a } = await setup();
     const epoch = w.world.state.epoch(ORG, w.org);

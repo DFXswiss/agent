@@ -134,6 +134,7 @@ export async function grantRelease(
   access: Access,
   directory: Directory,
 ): Promise<number> {
+  const generation = context.store.generation;
   let attempts = 0;
   await withLogRetry(context, org, async (actor, number) => {
     attempts = number;
@@ -167,7 +168,8 @@ export async function grantRelease(
       body: { ...built.body, wraps, events: [info] },
     });
     requireHead(answer, built.log);
-    install(context.store, org, actor.userId, built);
+    // an answer after a sign-out writes nothing into the next person's store: no log, no keys
+    if (context.store.generation === generation) install(context.store, org, actor.userId, built);
   });
   return attempts;
 }
