@@ -7,6 +7,9 @@
 // locked session as on "My subscriptions"; off, the route shows the situation view of before as it was. The tests set
 // the switch themselves (never the shipped value). uPlot is replaced here as in `subscription-history.test.tsx`.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { Prefs } from '../../src/core/account/prefs';
+import { orgSection, prefsCollapseLocks } from '../../src/core/calm/collapse';
+import { CollapseLocksProvider } from '../../src/ui/calm/collapse';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setLog } from '../../src/core/store/slices/orgs';
@@ -669,6 +672,46 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
     expect(await screen.findByTestId('subscriptions.overview.figures')).toHaveClass('grid');
     expect(screen.getByTestId('subscriptions.charts')).toHaveClass('gap-4');
     expect(screen.queryByTestId('subscriptions.charts.head')).toBeNull();
+  });
+
+  it('keeps the figure in sight when the chart is closed, and pins the chart per organization with its lock', async () => {
+    const t = await world();
+    const storage = new Map<string, string>();
+    const locks = prefsCollapseLocks(
+      new Prefs({
+        getItem: (key) => storage.get(key) ?? null,
+        setItem: (key, value) => void storage.set(key, value),
+        removeItem: (key) => void storage.delete(key),
+      }),
+      'user-test',
+    );
+    mount(
+      t,
+      PAGES.map((page) => ({
+        ...page,
+        element: <CollapseLocksProvider value={locks}>{page.element}</CollapseLocksProvider>,
+      })),
+      `/o/${t.org}`,
+    );
+    const section = await screen.findByTestId('home.netfree.section');
+    await screen.findByTestId('home.netfree.overview.figure.free');
+    // open as the start page shows its chart at once (ADR-1189), the figure in the row of the controls
+    expect(section).toHaveAttribute('data-open', 'true');
+    expect(screen.getByTestId('home.netfree.chart.head')).toContainElement(
+      screen.getByTestId('home.netfree.overview.figure.free'),
+    );
+    expect(within(section).getByRole('heading', { level: 2 })).toContainElement(
+      screen.getByTestId('home.netfree.section.toggle'),
+    );
+    fireEvent.click(screen.getByTestId('home.netfree.section.toggle'));
+    expect(section).toHaveAttribute('data-open', 'false');
+    expect(screen.queryByTestId('home.netfree.chart')).toBeNull();
+    // the figure moves below the heading and stays in sight
+    expect(screen.getByTestId('home.netfree.overview.figure.free')).toBeVisible();
+    fireEvent.click(screen.getByTestId('home.netfree.section.lock'));
+    expect(locks.pin(orgSection(t.org, 'home.subscriptions'))).toBe('closed');
+    expect(locks.pin(orgSection('another-org', 'home.subscriptions'))).toBeNull();
+    expect(screen.getByTestId('home.netfree.section.toggle')).toHaveAttribute('aria-disabled', 'true');
   });
 });
 

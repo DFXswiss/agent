@@ -92,6 +92,7 @@
   "vm.kind.ci": "CI-VM",
   "vm.state.other": "Anderer Zustand",
   "vm.values": "Werte",
+  "device.values": "Messwerte",
   "vm.cpu": "CPU",
   "vm.memory": "Arbeitsspeicher (tatsächlich)",
   "vm.uptime": "Laufzeit",

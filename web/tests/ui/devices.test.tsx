@@ -26,7 +26,7 @@ import {
 import { idOf } from '../core/log/world';
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import type { AppParts } from './app-stand-in';
-import { mount as mountWorld, names } from './org-world';
+import { cardValuesOpen, mount as mountWorld, names } from './org-world';
 
 afterEach(() => vi.useRealTimers());
 
@@ -39,7 +39,8 @@ function mount(w: OrgWorld, routes: Parameters<typeof mountWorld>[1], path: stri
     sessions: [],
     summary: { capacity_low: 0, memory_alarms: 0, unassigned: 0 },
   }));
-  return mountWorld(w, routes, path, { watchMonitoring: () => () => undefined, ...extra });
+  // the measured values of the cards locked open: the tests below read them (the section itself: `collapse` below)
+  return mountWorld(w, routes, path, { watchMonitoring: () => () => undefined, ...extra }, 'en', cardValuesOpen);
 }
 
 const CAPACITY = {

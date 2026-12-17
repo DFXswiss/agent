@@ -19,6 +19,7 @@ import { Disclosure } from '../../calm/Disclosure';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
+import { orgSection } from '../../../core/calm/collapse';
 import { CapacityCharts } from './CapacityCharts';
 import { RunnerHoursChart } from './RunnerHoursChart';
 import { useUnits } from './units';
@@ -97,9 +98,17 @@ export function MonitoringScreen() {
           {t('device-card.monitoring-link')}
         </Link>
       </p>
-      {charts && <CapacityCharts org={org} />}
+      {/* each section closed while calm, the net free chart open by itself while the hub reports low capacity, each with
+          its lock (`calm/Disclosure.tsx`) */}
+      {charts && <CapacityCharts org={org} attention={low > 0} />}
       {hours && (
-        <Disclosure summary={t('monitoring.hours.title')} urlKey="hours" testId="monitoring.hours.disclosure">
+        <Disclosure
+          summary={t('monitoring.hours.title')}
+          urlKey="hours"
+          heading={2}
+          lockId={orgSection(org, 'monitoring.hours')}
+          testId="monitoring.hours.disclosure"
+        >
           <RunnerHoursChart org={org} />
         </Disclosure>
       )}
