@@ -3892,6 +3892,7 @@ all still shown, in these places:
   "Show all {n}" leads to the full list.
   What the hub cut stands above the rows.
   Above the rows a sentence names their source: each row shows its physical host, CPU and memory measured on the host by its runner, its state and notice; a VM's own values and alarms are on the page of its device (`platform-fleet.devices.source`).
+  The CPU and memory bars of a sample past its `stale_at` or of an offline device are greyed with the words "(last report)".
   No sentence about memory alarms stands on the page.
   The ten rows are the first ten of the hub's order, the newest enrolment first – the page picks none by a rule of
   its own.
@@ -3915,7 +3916,9 @@ all still shown, in these places:
   This page is the place of the platform overview where a VM's memory alarm and a set-aside VM are shown as such: in the group, in the VM's line with its light, and in the note of a set-aside VM.
   Its values also show its active work, the number of all its VMs (without the groups, which its disclosures count), the runner's hardware name ("Hardware") for a device named by its label, and for a paused device since when and the reason the operator wrote (never the operator's ID).
   The values are those of the host (`08-monitoring.md` §1.2), and a sentence above them says so: values of the physical host, measured by its runner, while the VMs below have their own.
-  Beside CPU, memory and disk they show the free disk of the VM volume (`capacity.disk_free_mib`, a dash where the runner reports none), and the macOS memory pressure and the host's swap as "Not measured", since no runner reports them; never a value of a VM in their place.
+  Beside CPU, memory and disk they show the macOS memory pressure and the host's swap as "Not measured", since no runner reports them; never a value of a VM in their place.
+  The free disk of the VM volume (`capacity.disk_free_mib`) stands only while the sample names no disk, so the volume shows once (§12.3b), as on the device card.
+  A value of a sample past its `stale_at`, and every host value of an offline device, is greyed with the words "(last report)", never shown as current (`08-monitoring.md` §1.2); a value never reported stays a dash without them.
   Below them the region "Room for VMs" keeps measurement and reservation apart: the memory really free for VMs (`memory_measured_free_mib`, "measured"), the memory promised to VMs of what may be promised and the VMs waiting with their memory ("reserved").
   A runner before CAPACITY-STATE reports the room for new VMs already less its queue (`memory_free_mib`) instead of the measured free memory; it stands under its own name ("Room for new VMs (less its queue)"), never as measured.
   Each figure shows only where the runner reports it, the region not at all without any; for an offline device it says that the figures are its last report.
