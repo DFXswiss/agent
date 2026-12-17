@@ -18,11 +18,11 @@
 //   open state where the opened content shows the summary in a place of its own): both are visible
 //   whether the section is open or closed.
 import '../../core/i18n/lazy/calm';
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { choiceAfterUnlock, choiceOf, type Pin, shownOpen } from '../../core/calm/collapse';
 import { useI18n } from '../i18n';
 import { useCollapseLocks, usePin } from './collapse';
-import { useQueryParam } from './useQuery';
+import { useQueryParam, type WriteMode } from './useQuery';
 
 export interface DisclosureProps {
   /** The line of the button: what the detail is. */
@@ -237,7 +237,8 @@ function View({
 /** The person's own choice of the open state: in the component, or in the address under `urlKey`. */
 interface Choice {
   readonly value: boolean | null;
-  readonly set: (value: boolean | null) => void;
+  /** Keeps a choice (null: none); `effect` for a change made from an effect (`WriteMode` of the address). */
+  readonly set: (value: boolean | null, mode?: WriteMode) => void;
 }
 
 type Shared = Omit<DisclosureProps, 'urlKey'> & { readonly testId: string; readonly choice: Choice };
@@ -248,14 +249,19 @@ function Controlled({ defaultOpen = false, attention = false, lockId, name, choi
   const locks = useCollapseLocks();
   const pin = usePin(locks, lockId);
   const auto = attention || defaultOpen;
-  // a new warning opens the section again over an earlier choice: the choice is set aside (state derived from a changed
-  // input, while rendering) until the person chooses anew
+  // a new warning opens the section again over an earlier "closed": that choice is cleared where it is kept (the
+  // address too, so a reload or a link shows what the page shows); until the clearing arrives it is set aside while
+  // rendering (state derived from a changed input). An "open" choice stays: the warning gone, the section stays open.
   const [seen, setSeen] = useState(attention);
   const [aside, setAside] = useState(false);
   if (seen !== attention) {
     setSeen(attention);
-    if (attention) setAside(true);
+    if (attention && choice.value === false) setAside(true);
   }
+  if (aside && choice.value !== false) setAside(false);
+  useEffect(() => {
+    if (aside && choice.value === false) choice.set(null, 'effect');
+  }, [aside, choice]);
   const [said, setSaid] = useState('');
   const current = aside ? null : choice.value;
   const open = shownOpen(pin, current, auto);
@@ -281,9 +287,10 @@ function Controlled({ defaultOpen = false, attention = false, lockId, name, choi
               return;
             }
             locks.setPin(lockId, null);
+            // with a warning the section follows it again: the kept choice is cleared, also in the address
             const kept = choiceAfterUnlock(pin, attention);
-            setAside(kept === null);
-            if (kept !== null) choice.set(choiceOf(kept, auto));
+            setAside(false);
+            choice.set(kept === null ? null : choiceOf(kept, auto));
             setSaid(t('calm.lock.unlocked'));
           },
         };
@@ -291,17 +298,21 @@ function Controlled({ defaultOpen = false, attention = false, lockId, name, choi
 }
 
 function Local(props: Omit<Shared, 'choice'>) {
-  const [value, set] = useState<boolean | null>(null);
-  return <Controlled {...props} choice={{ value, set }} />;
+  const [value, setValue] = useState<boolean | null>(null);
+  const choice = useMemo<Choice>(() => ({ value, set: (next) => setValue(next) }), [value]);
+  return <Controlled {...props} choice={choice} />;
 }
 
 function InAddress({ urlKey, ...props }: Omit<Shared, 'choice'> & { readonly urlKey: string }) {
   const [value, setValue] = useQueryParam(urlKey);
   // the automatic state leaves the address as it is
-  const choice: Choice = {
-    value: value === '1' ? true : value === '0' ? false : null,
-    set: (next) => setValue(next === null ? null : next ? '1' : '0'),
-  };
+  const choice = useMemo<Choice>(
+    () => ({
+      value: value === '1' ? true : value === '0' ? false : null,
+      set: (next, mode) => setValue(next === null ? null : next ? '1' : '0', mode),
+    }),
+    [value, setValue],
+  );
   return <Controlled {...props} choice={choice} />;
 }
 
