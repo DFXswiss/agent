@@ -524,7 +524,7 @@ def test_the_triage_of_a_coordinated_head(rules: Rules) -> None:
     read.answers[f"{base}/check-runs/21/annotations"] = [STALE_NOTE]
     built = asyncio.run(hubfacts.build(read, REPO, NUMBER, protected=(), now=NOW, triage=True))
     assert (built.facts["red_checks"], built.facts["checks"]) == (True, "failure")
-    assert built.facts["triage"] == {"stale": 1, "red": False, "checks": "success", "rerun": []}
+    assert built.facts["triage"] == {"stale": 1, "red": False, "checks": "success", "rerun": [], "going": False}
     rules.light = False
     built = asyncio.run(hubfacts.build(read, REPO, NUMBER, protected=(), now=NOW, triage=True))
     assert built.facts["triage"]["checks"] == "failure"

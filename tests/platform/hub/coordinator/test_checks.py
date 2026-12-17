@@ -117,7 +117,7 @@ def test_failed_is_auto_merges_red() -> None:
 def test_a_stale_failure_is_left_out_and_counted() -> None:
     read = Answers({notes(1): [{"title": "ci after review 1", "message": MOVED}]})
     found = triage(read, [run_(1)])
-    assert found == {"stale": 1, "red": False, "checks": "none", "rerun": []}  # no check of this head ran yet
+    assert found == {"stale": 1, "red": False, "checks": "none", "rerun": [], "going": False}  # no check ran yet
     assert read.reads == [notes(1)]  # nothing red is left: the workflow runs are not read
     read.answers[notes(1)] = [{"title": None, "message": APP_MOVED}]  # DFXswiss/app's words
     assert triage(read, [run_(1)])["stale"] == 1
@@ -128,7 +128,7 @@ def test_a_stale_failure_beside_a_newer_run_of_the_same_name() -> None:
     it passed, the required check `check` passes without the stale run."""
     read = Answers({notes(1): [{"title": "ci after review 1", "message": MOVED}]})
     found = triage(read, [run_(1), {**run_(2), "status": "in_progress", "conclusion": None}])
-    assert found == {"stale": 1, "red": False, "checks": "pending", "rerun": []}
+    assert found == {"stale": 1, "red": False, "checks": "pending", "rerun": [], "going": False}
     required = {"lifecycle": "success", "names": ("check",)}
     assert triage(read, [run_(1), run_(2, "success")], **required)["checks"] == "success"
     read.answers[notes(1)] = []  # the same failure as a plain one keeps the required check red
@@ -138,9 +138,24 @@ def test_a_stale_failure_beside_a_newer_run_of_the_same_name() -> None:
 def test_a_plain_failure_is_re_run_once_below_the_third_attempt() -> None:
     read = Answers({notes(1): [], notes(2): [], RUNS: {"workflow_runs": [workflow(50, 1), workflow(60, 2, 2), "x"]}})
     found = triage(read, [run_(1), run_(2, suite=2), run_(3, "success", suite=1)])
-    assert found == {"stale": 0, "red": True, "checks": "failure", "rerun": [[50, 1], [60, 2]]}
+    assert found == {"stale": 0, "red": True, "checks": "failure", "rerun": [[50, 1], [60, 2]], "going": False}
     read.answers[RUNS] = {"workflow_runs": [workflow(50, 1, 3)]}
     assert triage(read, [run_(1)])["rerun"] == []  # the third attempt is left failed (ADR-692)
+
+
+def test_a_red_run_whose_workflow_run_is_still_going_waits_for_its_end() -> None:
+    """Review 2 of #1467: a job that failed early while the other jobs of its workflow run go on (DFXswiss/app) is
+    never re-run while going (ADR-692) - the triage says `going` instead, and orders the re-run once it ended; a run
+    at its third attempt beside it leaves nothing to wait for."""
+    read = Answers({notes(1): [], notes(2): []})
+    read.answers[RUNS] = {"workflow_runs": [workflow(50, 1, status="in_progress"), workflow(60, 2)]}
+    found = triage(read, [run_(1), run_(2, suite=2)])
+    assert (found["red"], found["rerun"], found["going"]) == (True, [], True)
+    read.answers[RUNS] = {"workflow_runs": [workflow(50, 1, status="in_progress"), workflow(60, 2, 3)]}
+    capped = triage(read, [run_(1), run_(2, suite=2)])
+    assert (capped["rerun"], capped["going"]) == ([], False)
+    read.answers[RUNS] = {"workflow_runs": [workflow(50, 1), workflow(60, 2)]}
+    assert triage(read, [run_(1), run_(2, suite=2)])["rerun"] == [[50, 1], [60, 1]]
 
 
 @pytest.mark.parametrize(
@@ -155,7 +170,6 @@ def test_a_plain_failure_is_re_run_once_below_the_third_attempt() -> None:
         ({notes(1): []}, [run_(1, suite=None)], {}),
         ({notes(1): [], RUNS: {"workflow_runs": []}}, [run_(1)], {}),
         ({notes(1): [], RUNS: {"workflow_runs": [workflow(50, 1), workflow(51, 1)]}}, [run_(1)], {}),
-        ({notes(1): [], RUNS: {"workflow_runs": [workflow(50, 1, status="in_progress")]}}, [run_(1)], {}),
         ({notes(1): [], RUNS: {"workflow_runs": [{**workflow(50, 1), "id": "x"}]}}, [run_(1)], {}),
         ({notes(1): [], RUNS: {"workflow_runs": [{**workflow(50, 1), "run_attempt": 0}]}}, [run_(1)], {}),
         ({notes(1): [], RUNS: GitHubAppError("unavailable", 502)}, [run_(1)], {}),
@@ -174,13 +188,13 @@ def test_nothing_is_re_run_where_the_model_has_to_look(
     answers: dict[str, Any], head_runs: list[dict[str, Any]], change: dict[str, Any]
 ) -> None:
     found = triage(Answers(answers), head_runs, **change)
-    assert (found["red"], found["rerun"]) == (True, [])
+    assert (found["red"], found["rerun"], found["going"]) == (True, [], False)
 
 
 def test_the_verdicts_are_no_red_runs_and_are_not_read() -> None:
     read = Answers()
     found = triage(read, [run_(1, name="agent/approval")])
-    assert found == {"stale": 0, "red": False, "checks": "none", "rerun": []}
+    assert found == {"stale": 0, "red": False, "checks": "none", "rerun": [], "going": False}
     assert read.reads == []
     assert triage(read, [], statuses=[{"context": "agent/approval", "state": "failure"}])["red"] is False
 

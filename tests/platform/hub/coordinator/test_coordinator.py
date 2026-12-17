@@ -356,6 +356,8 @@ def test_the_triage_is_read_only_with_its_switch() -> None:
     assert store.checks_of({**found, "triage": {**stale, "checks": "pending"}}, True) == "pending"
     assert store.checks_of({**found, "triage": {**stale, "red": True}}, True) == "failure"
     assert store.checks_of({**found, "triage": None}, True) == "failure"  # a build without the mode's triage
+    going = {**stale, "red": True, "checks": "failure", "going": True}  # Review 2 of #1467: waits for the run's end
+    assert store.checks_of({**found, "triage": going}, True) == "pending"
     assert store.checks_of(None, True) == "pending"
     assert store.triage_of(found, True) == ((), 2)
     assert store.triage_of({**found, "triage": {"red": True, "rerun": [[5, 1], [6, 2]]}}, True) == (((5, 1), (6, 2)), 0)

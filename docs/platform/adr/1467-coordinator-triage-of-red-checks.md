@@ -37,7 +37,7 @@ For this ADR that is: the coordinator discards the failures of stale heads inste
 - Another failure of the gate's first step or of ADR-692's hold is `gate`: the titles `ci after review 1` and `review 1`, or under any title the texts "the branch moved after the gate's check", "Not a release pull request" and "light checks start only after Review 1".
 - Every other failed run is `plain`; a run whose annotations do not read is `unread`.
 - A gate whose first step words a stale head in a third form is not recognised: its runs are `plain`, so the coordinator re-runs them once before `fix_checks`, as without the triage it would give `fix_checks` at once.
-- `triage` holds `stale` (the number of `stale` runs), `red` and `checks` (auto-merge's `red_checks` and `checks` over the same lists without the `stale` runs; `checks` is `failure` where auto-merge's gate rules hold the head) and `rerun` (section 2).
+- `triage` holds `stale` (the number of `stale` runs), `red` and `checks` (auto-merge's `red_checks` and `checks` over the same lists without the `stale` runs; `checks` is `failure` where auto-merge's gate rules hold the head), `rerun` and `going` (section 2).
 - The hub keeps only the counts, the states and the run IDs with their attempts, never an annotation's text (E-67).
 - A read that fails for any cause but the budget gives the fail-safe value (`unread`, nothing to re-run), so the coordinator wakes the model as before; a failure of the budget holds the build like every other read.
 
@@ -45,6 +45,8 @@ For this ADR that is: the coordinator discards the failures of stale heads inste
 
 - `rerun` names the GitHub Actions runs of the head as `[run id, attempt]`, only when every red check left after the `stale` ones is a `plain` check run of the head whose workflow run (by its check suite) has finished below its third attempt.
 - A red status, a red run of GitHub's merge commit, a `gate` or `unread` run, or a run without its workflow run leaves `rerun` empty: the model has to look at it anyway.
+- A red run whose workflow run is still going is not re-run yet: a job failed early while the other jobs of its workflow run go on (DFXswiss/app's light workflow has several), or the build came just before the workflow run ended.
+- Then `triage` says `going`, the coordinator reads the head as pending and waits in the step `checks`, at most `CHECKS_WAIT`, and the next build after the run's end orders the `rerun`.
 - The machine (`agent_hub.coordinator.machine`, step `checks`) gives a red head the new job `rerun` with those runs, once per head (`State.reran`), and counts no round.
 - While the attempts the job named are still the red ones, it waits up to `RERUN_WAIT` (15 minutes) after the job's delivery; then, or when the re-run failed again (a higher attempt), it gives `fix_checks` as before.
 - The rules of ADR-692 hold: a run still going is never re-run, a run at its third attempt is left failed, and a run held for Review 1 (`gate`) or a stale run is never re-run - a stale run would fail again in its first step, since a re-run keeps the event and its inputs.

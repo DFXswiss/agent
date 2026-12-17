@@ -22,6 +22,11 @@ neither wakes the model for a failure that is no failure of the head nor before 
   the head (`GET /repos/{repo}/actions/runs?head_sha=`, by its check suite) has finished below its third attempt (the
   bound of ADR-692: a run at its third attempt is left failed); a red status, a red run of the merge commit, a `gate`
   or `unread` run, or a run without its workflow run leaves it empty - the model has to look at it anyway.
+- **Going** (`going`): true when the red runs would be re-run but a workflow run of them is still going - a job failed
+  early while other jobs of its workflow run (DFXswiss/app's light workflow has several), or the build came between the
+  end of the check run and the end of its workflow run. ADR-692 never re-runs a run still going, so `rerun` stays empty
+  and the coordinator reads the head as pending (`store.checks_of`): it waits, at most `CHECKS_WAIT`, and orders the
+  re-run once the run has finished.
 - **Stale** (`stale`): the number of `stale` runs left out, for the measurement of ADR-1467.
 
 A read that fails for any cause but the budget gives the fail-safe value (`unread`, no re-run): the coordinator then
@@ -126,29 +131,33 @@ def _attempt(value: object) -> int | None:
 
 async def rerun(
     read: Any, repo: str, head: str, red_runs: Sequence[Mapping[str, Any]], kinds_found: Mapping[int, str]
-) -> list[list[int]]:
-    """The workflow runs to re-run (module docstring, "Re-run"); `red_runs` the red check runs of the head left after
-    the `stale` ones, when nothing else is red."""
+) -> tuple[list[list[int]], bool]:
+    """The workflow runs to re-run and whether the re-run waits for a run still going (module docstring, "Re-run" and
+    "Going"); `red_runs` the red check runs of the head left after the `stale` ones, when nothing else is red."""
     suites: set[int] = set()
     for run in red_runs:
         ident, suite = run.get("id"), run.get("suite")
         if not isinstance(ident, int) or kinds_found.get(ident) != PLAIN or not isinstance(suite, int):
-            return []
+            return [], False
         suites.add(suite)
     workflow = await _workflow_runs(read, repo, head)
     if workflow is None:
-        return []
+        return [], False
     found: dict[int, int] = {}
+    going = False
     for suite in suites:
         owned = [item for item in workflow if item.get("check_suite_id") == suite]
         ident = owned[0].get("id") if len(owned) == 1 else None
         attempt = _attempt(owned[0].get("run_attempt")) if len(owned) == 1 else None
         if not isinstance(ident, int) or attempt is None or attempt >= MAX_ATTEMPT:
-            return []
+            return [], False
         if owned[0].get("status") != "completed":
-            return []
+            going = True  # ADR-692: a run still going is never re-run; the coordinator waits for its end
+            continue
         found[ident] = attempt
-    return [[ident, attempt] for ident, attempt in sorted(found.items())]
+    if going:
+        return [], True
+    return [[ident, attempt] for ident, attempt in sorted(found.items())], False
 
 
 async def triage(
@@ -157,10 +166,11 @@ async def triage(
     statuses: Sequence[Mapping[str, Any]], verdicts: frozenset[str], ran: frozenset[str],
     ignored: frozenset[int] | None, lifecycle: str | None, names: tuple[str, ...],
 ) -> dict[str, Any]:  # fmt: skip
-    """`stale`, `red`, `checks` and `rerun` of the head (module docstring); `ran` the names `ran_state` leaves out,
-    `ignored` the suites of the ignored workflows (None: they did not read), `lifecycle` the state of the lifecycle's
-    required workflows (None: it requires none; `failure` when their runs did not read) and `names` its required
-    checks, as auto-merge's `checks` fact takes them - the required checks over the runs without the `stale` ones."""
+    """`stale`, `red`, `checks`, `rerun` and `going` of the head (module docstring); `ran` the names `ran_state` leaves
+    out, `ignored` the suites of the ignored workflows (None: they did not read), `lifecycle` the state of the
+    lifecycle's required workflows (None: it requires none; `failure` when their runs did not read) and `names` its
+    required checks, as auto-merge's `checks` fact takes them - the required checks over the runs without the `stale`
+    ones."""
     kinds_found = await kinds(read, repo, head, head_runs, verdicts)
     stale = {ident for ident, kind in kinds_found.items() if kind == STALE}
     kept = [run for run in head_runs if run.get("id") not in stale]
@@ -178,11 +188,12 @@ async def triage(
         else checks.checks_with(checks.ran_state(runs, found_statuses, ran, ignored), required)
     )
     again: list[list[int]] = []
+    going = False
     red_kept = [run for run in kept if failed(run) and run.get("name") not in verdicts]
     red_other = [run for run in merge_runs if failed(run) and run.get("name") not in verdicts]
     red_statuses = [
         item for item in statuses if item.get("context") not in verdicts and item.get("state") in checks.BAD_STATUSES
     ]
     if red and red_kept and not red_other and not red_statuses:
-        again = await rerun(read, repo, head, red_kept, kinds_found)
-    return {"stale": len(stale), "red": red, "checks": state, "rerun": again}
+        again, going = await rerun(read, repo, head, red_kept, kinds_found)
+    return {"stale": len(stale), "red": red, "checks": state, "rerun": again, "going": going}

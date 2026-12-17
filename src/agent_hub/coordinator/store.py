@@ -69,14 +69,16 @@ def checks_of(found: dict[str, Any] | None, triage: bool = False) -> str:
     `success` only when every check ran and passed (`checks`) and the light checks of the trusted lifecycle have a run
     (`light_missing` false); everything else - pending checks, missing, stale or unread facts - is `pending`.
     With `triage` (the switch `coordinator_check_triage`, ADR-1467) `red_checks` and `checks` are those of the fact
-    `triage`, which leaves out the failures of an older head on this head, where the build wrote it."""
+    `triage`, which leaves out the failures of an older head on this head, where the build wrote it; a red head whose
+    re-run waits for a workflow run still going (`going`) is `pending`."""
     if found is None:
         return "pending"
     judged = found.get("triage") if triage else None
     if isinstance(judged, dict):
-        red, state = judged.get("red"), judged.get("checks")
+        # a red run that waits for its workflow run to end before its re-run is no red head yet (`going`, ADR-1467)
+        red, state = judged.get("red") is True and judged.get("going") is not True, judged.get("checks")
     else:
-        red, state = found.get("red_checks"), found.get("checks")
+        red, state = found.get("red_checks") is True, found.get("checks")
     if red is True:
         return "failure"
     if state == "success" and found.get("light_missing") is False:
