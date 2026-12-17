@@ -404,23 +404,32 @@ def test_a_cancelled_call_ends_its_command(limactl: Path, tmp_path: Path, monkey
 
 
 def test_a_linger_left_by_an_event_loop_refuses_nothing_in_another(limactl: Path, tmp_path: Path) -> None:
-    """A loop may close while a call lingers (its descendant still holds stdout): the next loop asks the same VM the
-    same question anew."""
+    """A loop may stop while a call of it lingers (its descendant still holds stdout, its end not cancelled): another
+    loop asks the same VM the same question anew, while the first loop still holds its own linger."""
 
     async def first() -> tuple[tuple[str, ...], ...]:
         await vm(limactl)(["orphan"], stdin=None, timeout=0.3, limit=100)
         return shell.lingering(0, "wvm-0a1b2c3d")
 
     async def second() -> tuple[tuple[tuple[str, ...], ...], ShellResult]:
-        return shell.lingering(0, "wvm-0a1b2c3d"), await vm(limactl)(["args", "z"], stdin=None, timeout=5.0, limit=100)
+        lingered = shell.lingering(0, "wvm-0a1b2c3d")
+        return lingered, await vm(limactl)(["orphan"], stdin=None, timeout=0.3, limit=100)
 
-    try:
-        assert asyncio.run(first()) == (("orphan",),)
-        assert asyncio.run(second()) == ((), ShellResult(0, b"z\n", False))
-    finally:
+    async def drained() -> tuple[tuple[str, ...], ...]:
         for line in pids(tmp_path):
             with contextlib.suppress(ProcessLookupError):
-                os.kill(line[1], 9)
+                os.kill(line[1], 9)  # the guest goes: every descendant ends
+        assert await until(lambda: not spawner._ends)
+        return shell.lingering(0, "wvm-0a1b2c3d")
+
+    old = asyncio.new_event_loop()
+    try:
+        assert old.run_until_complete(first()) == (("orphan",),)  # stopped, its end still pending
+        assert asyncio.run(second()) == ((), ShellResult(EXIT_TIMEOUT, b"", False))
+        assert len(pids(tmp_path)) == 2  # the other loop started its own process: it was not refused
+        assert old.run_until_complete(drained()) == ()
+    finally:
+        old.close()
 
 
 @pytest.mark.parametrize(
