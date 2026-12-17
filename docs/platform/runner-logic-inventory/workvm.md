@@ -26,7 +26,7 @@
 - `src/agent_runner/workvm/resources.py` | WV-03
 - `src/agent_runner/workvm/service.py` | WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29
 - `src/agent_runner/workvm/session_state.py` | WV-24
-- `src/agent_runner/workvm/shell.py` | WV-22
+- `src/agent_runner/workvm/shell.py` | WV-22, WV-48
 - `src/agent_runner/workvm/shutdown.py` | none - ends own processes
 - `src/agent_runner/workvm/sync.py` | WV-34, WV-42
 - `src/agent_runner/workvm/tasks.py` | WV-45
@@ -635,6 +635,19 @@
 - two devices differ: none that matters.
 - verdict: stays
 - why: the rhythm at which the device looks at its own hypervisor; the passes that carry policy are their own items (WV-13, WV-15, WV-16, WV-24) and shrink to reporting once those move.
+- adr538: none
+- risk: low
+
+### WV-48  Bound of the lingering shell calls of a VM
+- where: `src/agent_runner/workvm/shell.py` `VmShell.__call__`, `LINGER_LIMIT`, `EXIT_REFUSED`, `lingering`
+- names: `agent_runner.workvm.shell:LINGER_LIMIT`, `agent_runner.workvm.shell:EXIT_REFUSED`
+- kind: admit
+- decides: that a `limactl shell` call to a VM with `LINGER_LIMIT` calls still lingering (timed out, their descendant still holding stdout) starts no process and answers `EXIT_REFUSED`.
+- inputs: the device's own lingering processes per VM.
+- hub knows today: nothing; the callers read the code as no answer from the VM (the health pass reports the VM silent).
+- two devices differ: none that matters.
+- verdict: stays
+- why: a bound of the device's own processes and descriptors (ADR-820 section 3 items 1 and 2, like `MAX_PER_VM` of WV-47): without it a guest that answers nothing leaves a new orphan `ssh` and pipe per sampling round; it refuses visibly with its own code, never as a time-out.
 - adr538: none
 - risk: low
 
