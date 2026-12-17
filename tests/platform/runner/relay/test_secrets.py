@@ -212,9 +212,30 @@ def test_refresh_reads_the_hubs_answer(kem: X25519PrivateKey) -> None:
 
     asyncio.run(secrets.refresh(found, Hub({"secrets": [item(kem, "platform_model_key", "K")]})))
     assert found.platform_key() == "K"
+    assert (found.asked, found.answered) == (1, 1)
     for answer in (None, {"secrets": "x"}):
         asyncio.run(secrets.refresh(found, Hub(answer)))
     assert found.platform_key() == "K"
+    assert (found.asked, found.answered) == (3, 1)  # an answer out of form is no answer
+
+
+def test_a_missing_record_is_settled_only_by_a_read_begun_after_the_build_missed_it(kem: X25519PrivateKey) -> None:
+    found = held(kem)
+    assert not found.settled("b1")  # no answer of the hub yet (a restart)
+    found.take([])  # read 1, begun after b1 missed the record
+    assert found.settled("b1")
+    assert not found.settled("b2")  # read 1 is older than b2's order
+    late = found.begin()  # read 2, begun before b3 misses the record and answered after it
+    assert not found.settled("b3")
+    found.take([], late)
+    assert found.settled("b2")
+    assert not found.settled("b3")  # read 2 was in flight when b3 missed the record
+    found.take([])  # read 3
+    assert found.settled("b3")
+    found.take([], late)  # an older answer taken late moves nothing back
+    assert (found.asked, found.answered) == (3, 3)
+    found.keep(["b3"])
+    assert set(found.needed) == {"b3"}
 
 
 CERT_ROOT = Ed25519PrivateKey.from_private_bytes(bytes(range(40, 72)))

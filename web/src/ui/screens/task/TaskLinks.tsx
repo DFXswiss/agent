@@ -36,8 +36,10 @@ import { TITLES_MS } from '../home/AttentionGroup';
 import { useOrgView, useRowInfo, useTitles } from '../tasks/hooks';
 import { keyedWords, useLabeler } from '../../work/TaskName';
 import { useSearchScan } from '../tasks/scan';
+import { useKeyLookup } from './work/useKeyLookup';
 import { ScanStatus } from '../tasks/TaskTable';
 import '../../../core/i18n/lazy/ticketing';
+import '../../../core/i18n/lazy/work';
 
 const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm disabled:opacity-50';
 const INPUT = 'min-h-11 min-w-0 rounded border border-gray-300 px-2';
@@ -122,14 +124,21 @@ function AddLink({
     () => (number === null ? undefined : (found: Overview) => found.rows.some(numbered)),
     [number, numbered],
   );
-  const scan = useSearchScan(app.tasks, query, view, text.trim() !== '', enough);
+  // work management on: a key picks the task it names, resolved through the hub (WM-08; `work/useKeyLookup.ts`); off,
+  // and for a reader without the organization key, a key is searched as any other text
+  const lookup = useKeyLookup(row.org_id, text);
+  const scan = useSearchScan(app.tasks, query, view, text.trim() !== '' && lookup.status === 'none', enough);
   const candidates = useMemo(
     () =>
-      view.rows
-        .filter((item) => item.task_id !== row.task_id)
-        .filter((item) => number === null || numbered(item))
-        .slice(0, CANDIDATES),
-    [view.rows, row.task_id, number, numbered],
+      lookup.status === 'found'
+        ? [lookup.row].filter((item) => item.task_id !== row.task_id)
+        : lookup.status !== 'none'
+          ? []
+          : view.rows
+              .filter((item) => item.task_id !== row.task_id)
+              .filter((item) => number === null || numbered(item))
+              .slice(0, CANDIDATES),
+    [lookup, view.rows, row.task_id, number, numbered],
   );
   const name = useTaskNames(row.org_id, candidates);
   const link = async (other: TaskRow) => {
@@ -196,12 +205,27 @@ function AddLink({
       </div>
       {text.trim() !== '' && (
         <ul className="flex flex-col gap-1" data-testid="task.links.candidates" aria-busy={scan.loading}>
-          {candidates.length === 0 && (
+          {lookup.status === 'none' && candidates.length === 0 && (
             <li
               className="text-sm text-gray-700"
               data-testid={scan.loading ? 'task.links.searching' : 'task.links.no-match'}
             >
               {t(scan.loading ? 'ticketing.links.searching' : 'ticketing.links.no-match')}
+            </li>
+          )}
+          {/* a key: what its resolution answered (the same words for a key of no task and of one the reader cannot
+              read, invariant 2) */}
+          {lookup.status !== 'none' && (lookup.status !== 'found' || lookup.former || candidates.length === 0) && (
+            <li className="text-sm text-gray-700" data-testid="task.links.key" data-state={lookup.status}>
+              <span role="status">
+                {lookup.status === 'resolving'
+                  ? t('ticketing.links.searching')
+                  : lookup.status === 'missed'
+                    ? t(`work.key.${lookup.reason}`, { key: lookup.key })
+                    : candidates.length === 0
+                      ? t('ticketing.links.no-match')
+                      : t('work.page.link.former', { key: lookup.key })}
+              </span>
             </li>
           )}
           {candidates.map((item) => (

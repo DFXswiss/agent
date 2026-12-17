@@ -36,15 +36,18 @@ workgroups the caller reads (`wg:read`), integrated by the rule of a task's cons
 sample covers `SAMPLE_SECONDS`, a rollup bucket its samples' seconds up to the bucket (`agent_hub.monitoring.rollup.
 FIGURES`); the samples of a work VM that did not run are left out (`agent_hub.monitoring.rollup.ran`, and the rollups
 hold none). Every range is read by `usage_plan`: the raw samples after the bucket the rollup pass reached, before it
-the two-hour rollups where complete and the 5-minute rollups at the edges, summed in `numeric`. A session counts
-for its owner, a work VM for the owner of its session (`agent_hub.monitoring.rollup.owners`). The sessions are those
-whose lifetime meets the window, and in the per-session read (`measured_entities`) a part of the plan that starts more
-than `SESSION_GRACE` after a session ended is not read for it; the work VMs are found by their raw samples that name a
-session of those workgroups and, from the rollups, by the totals folded for such a session (`hub.metric_total`), and
-then attributed by `owners`. `people_of` sums per person. Once the back-fill of `runner_usage_entity`,
-`runner_usage_last`, `runner_usage_2h` and `runner_usage_day` reached the window (`usage_progress`), `measured` reads
-the same per person and bucket instead of per session; it applies the lifetime and `SESSION_GRACE` only in the raw
-part, so samples stamped later than a session's end plus the grace count in its rolled-up parts.
+the two-hour rollups where complete and the 5-minute rollups at the edges, summed in `numeric`. The raw samples are
+read for at most the newest `RAW_SPAN` up to the end of the 5-minute bucket holding the hub clock: an older span the
+pass has not reached counts nothing and the answer names it (`pending`, still being computed), so the read stays
+bounded while the pass lags. A session counts for its owner, a work VM for the owner of its session
+(`agent_hub.monitoring.rollup.owners`). The sessions are those whose lifetime meets the window, and in the
+per-session read (`measured_entities`) a part of the plan that starts more than `SESSION_GRACE` after a session ended
+is not read for it; the work VMs are found by their raw samples that name a session of those workgroups and, from the
+rollups, by the totals folded for such a session (`hub.metric_total`), and then attributed by `owners`. `people_of`
+sums per person. Once the back-fill of `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h` and
+`runner_usage_day` reached the window (`usage_progress`), `measured` reads the same per person and bucket instead of
+per session; it applies the lifetime and `SESSION_GRACE` only in the raw part, so samples stamped later than a
+session's end plus the grace count in its rolled-up parts.
 """
 
 from __future__ import annotations
@@ -97,6 +100,12 @@ _STEP_GAUGES = ("cpu_ratio", "mem_used_bytes", "mem_limit_bytes")
 _RAW_CORE = f"({cores('r')}::float8 * {SAMPLE_SECONDS})::numeric"
 _RAW_SECONDS = f"CASE WHEN {cores('r')} IS NULL THEN 0 ELSE {SAMPLE_SECONDS} END"
 """The core-seconds and CPU seconds of a raw sample `r`, by the cores the 5-minute rollup takes (`rollup.cores`)."""
+RAW_SPAN = 3600
+"""The most of a window, in seconds, that the runner usage reads from the raw samples: the newest hour up to the hub
+clock (`usage_plan`), whatever the range's step. The rollup pass
+runs every 5 minutes, so its raw part is a few minutes long; while the pass lags further (it has never run, or it
+stalled) the part between the bucket it reached and this last hour is not read (`Plan.pending`) and the answer names it
+as still being computed, so a request reads at most this hour of every session and work VM (hub-call-inventory M32)."""
 Span = tuple[datetime, datetime]
 
 
@@ -105,13 +114,16 @@ class Plan:
     """Where a window is read from: the two-hour rollups (`coarse`), the 5-minute rollups (`fine`), the raw samples
     (`raw`) and, for the free capacity, the device steps (`steps`, `device_capacity_step`) and the raw samples after the
     bucket the rollup pass reached, read as the 5-minute rollups the next pass writes of them (`tail`), each a half-open
-    span of the window; together they cover it once."""
+    span of the window; together they cover it once, but for the span of the runner usage that the rollup pass has not
+    reached and that lies before the newest `RAW_SPAN` up to the end of the 5-minute bucket holding the hub clock
+    (`pending`), which is not read."""
 
     coarse: Span | None
     fine: tuple[Span, ...]
     raw: Span | None
     steps: Span | None = None
     tail: Span | None = None
+    pending: Span | None = None
 
 
 def progress(connection: Connection) -> tuple[datetime | None, datetime | None]:
@@ -191,15 +203,22 @@ def device_plan(
     return Plan(coarse, _spans((window.start, coarse[0]), (coarse[1], end), *rest), None, steps, tail)
 
 
-def usage_plan(window: Window, rolled: datetime | None, complete: datetime | None) -> Plan:
-    """The runner usage of every range: the raw samples after the bucket the rollup pass reached (`rolled`), before it
-    the two-hour rollups where they are complete and the 5-minute rollups for the rest."""
+def usage_plan(window: Window, now: datetime, rolled: datetime | None, complete: datetime | None) -> Plan:
+    """The runner usage of every range: the raw samples after the bucket the rollup pass reached (`rolled`), at most the
+    newest `RAW_SPAN` up to the end of the 5-minute bucket holding the hub clock `now` - an older part after that
+    bucket is `pending`, not read -, before the bucket the two-hour rollups where they are complete and the 5-minute
+    rollups for the rest. The hour is counted back from the clock, not from the window's end: a window ends with the
+    step holding `now` (`read.range_window`), up to 2 hours (`30d`) or 6 hours (`90d`) ahead of the clock, and an hour
+    before that end would leave the newest samples pending while the pass runs (Review 2 of #1437)."""
     edge = _edge(window, rolled)
-    raw = (edge, window.end) if edge < window.end else None
+    newest = min(window.end, bucket_start(now) + timedelta(seconds=BUCKET_SECONDS))
+    raw_from = max(edge, newest - timedelta(seconds=RAW_SPAN))
+    raw = (raw_from, window.end) if raw_from < window.end else None
+    pending = (edge, raw_from) if edge < raw_from else None
     coarse = _coarse(window.start, edge, complete)
     if coarse is None:
-        return Plan(None, _spans((window.start, edge)), raw)
-    return Plan(coarse, _spans((window.start, coarse[0]), (coarse[1], edge)), raw)
+        return Plan(None, _spans((window.start, edge)), raw, pending=pending)
+    return Plan(coarse, _spans((window.start, coarse[0]), (coarse[1], edge)), raw, pending=pending)
 
 
 def _parts(plan: Plan) -> tuple[list[tuple[str, str, str]], dict[str, Any]]:
@@ -714,7 +733,9 @@ def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Wind
     a work VM that keeps its session; the caller uses it once the back-fill of both tables reached the window
     (`usage_progress`)."""
     parts, bounds = _parts(plan)
-    edge = plan.raw[0] if plan.raw is not None else window.end
+    # the raw part starts at `raw_from`; the rolled-up part ends at `edge`, before a pending part (`usage_plan`)
+    raw_from = plan.raw[0] if plan.raw is not None else window.end
+    edge = plan.pending[0] if plan.pending is not None else raw_from
     rolled = edge > window.start
     counted = _counted(parts, rolled)
     start_day = window.start.date()
@@ -736,7 +757,7 @@ def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Wind
     # statistics, and a plan that took the primary key for them read the 7 hours of every session (15 of 17 ms)
     raw = (
         f"SELECT r.entity_kind, r.entity_id, sum({_RAW_CORE}) AS core, sum({_RAW_SECONDS}) AS secs FROM (SELECT *"
-        " FROM hub.metric_sample WHERE ts >= %(edge)s AND ts < %(end)s OFFSET 0) r"
+        " FROM hub.metric_sample WHERE ts >= %(raw_from)s AND ts < %(end)s OFFSET 0) r"
         f" WHERE r.entity_kind = ANY(%(kinds)s) AND {ran('r')} GROUP BY r.entity_kind, r.entity_id"
     )
     rows = connection.execute(
@@ -757,7 +778,7 @@ def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Wind
         " AND g.org_id = %(org)s AND g.wg_id = ANY(%(wgs)s::uuid[]) OFFSET 0) g"
         " WHERE (x.entity_kind = 'workvm' OR (g.created_at < %(end)s"
         " AND (g.ended_at IS NULL OR g.ended_at >= %(start)s)"
-        f" AND (g.ended_at IS NULL OR g.ended_at >= %(edge)s - make_interval(secs => {SESSION_GRACE}))))),"
+        f" AND (g.ended_at IS NULL OR g.ended_at >= %(raw_from)s - make_interval(secs => {SESSION_GRACE}))))),"
         f" s AS (SELECT owner_id, entity_kind, sum(core) AS core, sum(secs) AS secs FROM ({' UNION ALL '.join(sums)}) p"
         " GROUP BY owner_id, entity_kind),"
         f" n AS (SELECT owner_id, entity_kind, sum(entities) AS entities FROM ({_counts(parts, rolled)}"
@@ -771,6 +792,7 @@ def measured(connection: Connection, org: UUID, wgs: Sequence[str], window: Wind
             "kinds": list(TOTAL_KINDS),
             "start": window.start,
             "edge": edge,
+            "raw_from": raw_from,
             "end": window.end,
             "start_day": start_day,
             "next_day": _day(window.start) + timedelta(days=1),
@@ -805,9 +827,11 @@ def measured_entities(
         if window.rollup
         else ""
     )
+    # their raw samples from the first part the plan reads: one only in a pending part counts nothing
+    since = window.start if any(source != "raw" for source, _, _ in parts) or plan.raw is None else plan.raw[0]
     candidates = (
         "(SELECT 'workvm'::text AS entity_kind, c.entity_id FROM (SELECT DISTINCT m.entity_id FROM hub.metric_sample m"
-        " JOIN wg_sessions g ON g.id = m.session_id WHERE m.entity_kind = 'workvm' AND m.ts >= %(start)s"
+        " JOIN wg_sessions g ON g.id = m.session_id WHERE m.entity_kind = 'workvm' AND m.ts >= %(since)s"
         f"{folded}) c)"
     )
     rows = connection.execute(
@@ -824,18 +848,21 @@ def measured_entities(
         " SELECT e.owner_id, e.entity_kind, sum(f.core)::float8, sum(f.measured), count(*) FROM e CROSS JOIN LATERAL"
         f" (SELECT sum(u.core) AS core, sum(u.secs) AS measured FROM ({units}) u) f WHERE f.core IS NOT NULL"
         " GROUP BY e.owner_id, e.entity_kind",
-        {"org": org, "wgs": list(wgs), "start": window.start, "end": window.end, **bounds},
+        {"org": org, "wgs": list(wgs), "start": window.start, "since": since, "end": window.end, **bounds},
     ).fetchall()
     return [Measured(str(row[0]), str(row[1]), float(row[2]), int(row[3]), int(row[4])) for row in rows]
 
 
-def runner_usage(connection: Connection, org: UUID, user: UUID, window: Window) -> dict[str, Any]:
-    """`GET /v1/monitoring/runner-usage` (module docstring); `404 not_found` for a caller who is no member of `org`."""
+def runner_usage(connection: Connection, org: UUID, user: UUID, window: Window, now: datetime) -> dict[str, Any]:
+    """`GET /v1/monitoring/runner-usage` (module docstring) by the hub clock `now`; `404 not_found` for a caller who is
+    no member of `org`."""
     with connection.transaction():
         _no_jit(connection)
         wgs = read.readable_wgs(connection, org, user)
-        plan = usage_plan(window, *progress(connection))
+        plan = usage_plan(window, now, *progress(connection))
         usage = usage_progress(connection)
         read_by = measured if usage is not None and usage <= window.start else measured_entities
         found = read_by(connection, org, wgs, window, plan)
-    return {**window.json(), **people_of(found, window.seconds)}
+    span = plan.pending
+    pending = None if span is None else {"from": format_time(span[0]), "to": format_time(span[1])}
+    return {**window.json(), "pending": pending, **people_of(found, window.seconds)}

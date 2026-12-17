@@ -2128,3 +2128,34 @@ def test_the_listings_of_the_device_state() -> None:
     assert remote.placed(
         {"sessions": [{"session_id": "a"}, {"session_id": "b", "parent_elsewhere": True}, "junk"]}
     ) == {"b": []}
+
+
+def test_params_whose_fetch_fails_are_said_and_not_taken(rig: Rig) -> None:
+    """ADR-538 section 6a: this device began the workgroup's scope at a position above the listed instruction, does
+    not hold its `operation.params` and the hub does not answer the fetch by its operation: it is said
+    (`params_fetch_failed`), nothing starts, and the wait of `_late` bounds it as before."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        child, request = uuid7(), uuid7()
+        prompts = [{"operation_id": request, "params_event_id": uuid7(), "triggered_by": None}]
+        async with env.pool.connection() as conn:
+            await conn.execute("INSERT INTO runner.inbox_start (scope_id, start_seq) VALUES (%s, 1000)", (WG,))
+        original = env.hub.route
+
+        def down(method: str, target: str, body: Any) -> Any:
+            if target.startswith("/v1/device/pull") and f"ref={request}" in target:
+                return 503, {"error": "unavailable"}
+            return original(method, target, body)
+
+        env.hub.route = down
+        await found.controller.reconcile(placed_state(found, child, prompts), Book())
+        await asyncio.wait([found.controller.remote.placing[child]])
+        assert [t for t in env.hub.targets("/v1/device/pull") if f"ref={request}" in t]
+        assert any(
+            f"remote params_fetch_failed child_session_id={child} operation_id={request} error=" in line
+            for line in found.lines
+        )
+        assert await env.rows("SELECT id FROM runner.session WHERE id = %s", child) == []
+
+    run(rig, body)

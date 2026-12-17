@@ -460,6 +460,8 @@ person's access to its workgroup (`wg_access`, `wg`, `org_member`); it adds no t
 The
 fields of the time of WM-16b (ADR-906 §9) read the two estimate columns of `task` and, for `time_spent`, the live rows
 of `work_log` (§2.4.8), summed once per task.
+The fields `start` and `due` of WM-09 (ADR-906 §5) read the two date columns of `task` (§2.4.10) and are of the kind
+`day`, a calendar day without a time zone.
 
 Tasks the system books as completed (HOT-53, migration `0058_task_completion`): `task.completed_by` text NULL (`user`,
 `system`, `agent`) names who closed a task as completed - a person, the system after the pull requests the task opened
@@ -878,6 +880,33 @@ The history triggers `board_history`, `board_column_history`,
 `board_column_status_history` and `task_history_rank` (watching `rank` of `task`, created after the migration filled
 the column, so the migration writes no history row) keep every overwritten value (§2.10); no route answers a row of
 `row_history`, so the kept ranks stay the hub's as well.
+
+#### 2.4.10 Start and due dates and the due days (WM-09, ADR-906 §5 and §9)
+
+Migration `20261216091853_work_dates` (`-- requires: 20261214072516_work_logs`).
+Days, IDs and a time only.
+An organization, workgroup or task ID of the new table has no foreign key (as in §2.4.6).
+Nothing is deleted: the writer role has `SELECT` and `INSERT` on `task_due_day`, and every overwritten date of a task
+is kept (§2.10).
+
+- Table: `task_due_day`
+  - Columns: `task_id` uuid NOT NULL, `day` date NOT NULL, `org_id` uuid NOT NULL, `wg_id` uuid NOT NULL, `at` timestamptz NOT NULL; PRIMARY KEY (`task_id`, `day`); index `task_due_day_order` (`at`, `task_id`)
+  - Notes: one row per task and UTC day on which the due-day job `dates.due` found the task's due day reached (`agent_hub.dates.due`, ADR-906 §12 invariant 15: the hub's day without a reader is the UTC day).
+    It is the record of "once" - the job inserts with ON CONFLICT DO NOTHING and notifies only for the rows it inserted - and the event the trigger "a due day reached" of a rule (ADR-906 §8, WM-14) reads in the order of `task_due_day_order`.
+    Append-only by grant.
+
+`task` gains two columns: `start_date` date NULL CHECK `task_start_date` and `due_date` date NULL CHECK
+`task_due_date`, each a day from 1900-01-01 to 2999-12-31 (`agent_hub.tasks.days.DAY_MIN` and `DAY_MAX`, the one bound
+of the fields route, the contract `work_day`, the query language and the agent tool; a test compares them), and
+CHECK `task_dates_order` (`start_date` ≤ `due_date` where both are set).
+NULL is no date, which every existing task takes without a rewrite of its row.
+Indexes: `task_due` (`wg_id`, `due_date`) WHERE `due_date` IS NOT NULL and `task_start` (`wg_id`, `start_date`) WHERE
+`start_date` IS NOT NULL serve a query over a date within the workgroup of the task list; `task_due_open` (`due_date`,
+`id`) WHERE `due_date` IS NOT NULL AND `status` <> 'completed' serves the scan of the due-day job; `task_topic_epic`
+(`topic_id`, `rank`) WHERE `issue_type` IN ('epic', 'custom') serves the timeline, which reads a topic's epics by rank.
+The history trigger `task_history_dates` (watching `start_date`, `due_date`) keeps every overwritten date (§2.10), a
+cleared one included.
+The previous hub code names neither column nor the table (ADR-906 §12 invariant 6).
 
 ### 2.5 Operations
 
@@ -1781,6 +1810,10 @@ wipe never changes the identity (legacy rule).
   - Notes: `pushed_origin_seq`, `hub_ws_last_connect`, `outbox_numbering` (counted up by every renumbering that moved or took away a numbered item of the outbox, `sync.outbox.position`)
 - Table: `inbox_cursor`
   - Columns: `scope_id` PK, `scope_seq`
+- Table: `inbox_start`
+  - Columns: `scope_id` PK, `start_seq`, `begun_at` (runner migration `20261216093000_inbox_start`)
+  - Notes: the present position at which the device began a workgroup scope it got for the first time (ADR-538 §6a, `05-runner.md` §2.3); events at or below it are fetched only as named.
+    No row: the scope was pulled from its start.
 - Table: `golden`
   - Columns: `version` PK, `lima_name`, `claude_version`, `guest_version`, `image_digest`, `built_at`, `state` CHECK in (`building`,`ready`,`retired`), `guest_changes` text[] default empty (runner migration `0058_golden_guest_changes`)
   - Notes: `guest_changes`: the names of the guest contract changes of the golden's guest (`src/agent_guest/contract_changes/`), which the gates after guest 0.32.0 ask for (ADR-491); empty for a golden of the former rule

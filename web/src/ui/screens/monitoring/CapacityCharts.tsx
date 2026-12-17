@@ -6,7 +6,8 @@
 //   switch of "My subscriptions" (1 h to 90 days), the legend and the data table of the shared `Chart`;
 // - "Who used how much" (`RunnerUsage`): the runner capacity per person as the overview of "Who used how much" of the
 //   subscriptions shows its people - the figures of the hub's total, the ten people who used most, each with the hub's
-//   share as a bar and its core hours, and "Show all {n}" to the full list (`RunnerUsageScreen`), which keeps the range.
+//   share as a bar and its core hours, and "Show all {n}" to the full list (`RunnerUsageScreen`), which keeps the range;
+//   a span the hub has not computed yet is said above them (`RunnerPending`), as the hourly charts say theirs.
 //
 // Each panel reads its answer only while it is open, for the range in the address (`capacity_range`, `runners_range`),
 // so a link leads to the same chart; the open state is in the address as well (`capacity`, `runners`).
@@ -21,6 +22,7 @@ import {
   DEVICE_LINES,
   loadCapacity,
   loadRunnerUsage,
+  type RunnerUsage as RunnerUsageAnswer,
 } from '../../../core/monitoring/capacity';
 import { formatPercent } from '../../../core/monitoring/units';
 import { Disclosure } from '../../calm/Disclosure';
@@ -111,6 +113,20 @@ export function CapacityChart({ org }: { readonly org: string }) {
   );
 }
 
+/** The span of the window the hub has not computed yet, as the hourly charts say theirs (nothing while it counted the
+ *  whole window). */
+export function RunnerPending({ usage }: { readonly usage: RunnerUsageAnswer | null }) {
+  const { t, locale } = useI18n();
+  if (usage === null || usage.pending === null) return null;
+  // the date in front when a bound lies on another day than the window's end
+  const time = (at: number) => logTime(at, { locale, timeZone: localTimeZone(), now: usage.window.to });
+  return (
+    <p className="text-sm text-gray-700" data-testid="monitoring.runners.pending">
+      {t('monitoring.runners.pending', { from: time(usage.pending.from), to: time(usage.pending.to) })}
+    </p>
+  );
+}
+
 export function RunnerUsage({ org }: { readonly org: string }) {
   const { t, locale } = useI18n();
   const units = useUnits();
@@ -148,6 +164,7 @@ export function RunnerUsage({ org }: { readonly org: string }) {
       <p className="text-sm text-gray-700">{t('monitoring.runners.intro')}</p>
       <RangeRow testId="monitoring.runners.range" rangeKey={RUNNERS_RANGE_KEY} />
       <ReadState read={read} {...RUNNERS_READ} testId="monitoring.runners" />
+      <RunnerPending usage={usage} />
       {usage !== null && items.length === 0 && (
         <p className="text-gray-700" data-testid="monitoring.runners.empty">
           {t('monitoring.runners.empty')}

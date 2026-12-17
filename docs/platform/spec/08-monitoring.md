@@ -430,6 +430,16 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
 - **Log** on the logger `agent_hub.timing`: one INFO line per request and one WARNING line per statement over 100 ms.
   - `hub.request method= route= kind= status= ms= budget=ok|over statements= db_ms=`
   - `hub.statement owner="<owner>" ms= statement=<hash> sql="<start of the statement's shape>"`
+- **Slow requests** on the same logger: one WARNING line per request over `AGENT_HUB_SLOW_REQUEST_MS` (default 1000 ms; a long poll writes none), with where its time went.
+  - `hub.slow method= route= kind= status= ms= db_ms= statements= pool_wait_ms= thread_wait_ms= outbound_ms= outbound= in_flight=`
+  - `pool_wait_ms` is the wait for a connection of the pool, the pool's check of the lent connection included; `thread_wait_ms` the wait of its work for a worker thread of the event loop; `outbound_ms` and `outbound` the time and number of its calls to the log store and to GitHub.
+- **The watch of the served hub** (`agent_hub.http.loadwatch`), a thread of its own that writes on the same logger what no request line can show.
+  - `hub.stall waited_ms= in_flight= oldest_ms= oldest="<method> <route>" stack="<module.function:line < ...>"` (WARNING): the event loop has not answered for longer than `AGENT_HUB_SLOW_REQUEST_MS`, repeated every 10 s while it lasts; `stack` names where the loop's thread is, code locations only.
+  - `hub.stall_end ms=` (WARNING): the loop answered again after a stall.
+  - `hub.load reason=<reasons> in_flight= oldest_ms= oldest= threads_busy= threads_queued= threads= pool_size= pool_available= pool_waiting= pool_max= http_connections= loop_lag_ms= db_active= db_idle_in_transaction= db_lock_waits= db_oldest_transaction_ms=` (WARNING): every 10 s while the load is high.
+  - The reasons are `pool_waiting`, `threads_queued`, `slow_request` (a request has waited longer than the bound) and `loop_lag` (the loop answered later than 100 ms).
+  - The `db_*` fields count the hub database's sessions from `pg_stat_activity`, never a query text; `db=pool_exhausted` says that no connection was free to read them.
+  - `hub.load reason=heartbeat ...` (INFO) without the `db_*` fields: at the start and every 5 minutes while the load is not high, so a gap in the log means the process wrote nothing.
 - **Statements in pipeline mode.**
   psycopg gives no duration per statement in a pipeline: a statement queued there counts its send under its own shape, and the server's time counts under the fixed shape `PIPELINE WAIT` (each wait of the connection while a pipeline is on: its sync, the fetch of its results, its exit).
 
@@ -954,6 +964,8 @@ The free capacity of `24h`, `7d`, `30d` and `90d` is read from the device steps 
 Before that bound, and for `30d`, it is read from the two-hour rollups `metric_rollup_2h` (§4) where the steps are whole two-hour buckets and their back-fill reached, else from the 5-minute rollups.
 A step read from the device steps, from the two-hour rollups or from the 5-minute rollups is the same figure, bit for bit: a device step is computed by the expression a step summed from the 5-minute rollups uses.
 The runner usage reads the raw samples after the bucket the rollup pass reached, before it the two-hour rollups for the whole two-hour buckets from that back-fill bound on and the 5-minute rollups for the rest (`usage_plan`).
+It reads the raw samples for at most the newest hour up to the end of the 5-minute bucket holding the hub's clock (`agent_hub.monitoring.capacity.RAW_SPAN`), not up to the window's end, which for `7d`, `30d` and `90d` lies up to one step after the clock.
+While the rollup pass lags further (it has never run, or it stalled), the span between the bucket it reached and that hour is not read: it counts in no figure, and the answer names it as still being computed (`pending`).
 It reads them per person and bucket, never per session (`agent_hub.monitoring.capacity.measured`, migration `20261215032233_runner_usage`).
 The whole two-hour buckets come from `runner_usage_day` for the whole UTC days among them and from `runner_usage_2h` for the rest, the per-workgroup, per-person and per-kind sums of the two-hour rollups; the 5-minute edges from `metric_rollup` with each entity's person and workgroup from `runner_usage_entity`; the raw part from the raw samples of that part only.
 How many sessions and work VMs of a person measured CPU in the window follows from the first and the last measured 5-minute bucket of each entity in `runner_usage_entity`, counted per day of the last bucket in `runner_usage_last` for the days after the window's start.

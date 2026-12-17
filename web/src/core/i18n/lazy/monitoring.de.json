@@ -87,6 +87,7 @@
   "runners.intro": "Die gemessene CPU der Sessions und Arbeits-VMs (Testläufe eingeschlossen) je Person, in Kernstunden: eine Kernstunde ist ein voll genutzter CPU-Kern während einer Stunde.",
   "runners.failed": "Die Nutzung der Runner-Kapazität konnte nicht gelesen werden: {reason}",
   "runners.empty": "In diesem Zeitraum hat niemand messbar Runner-Kapazität genutzt.",
+  "runners.pending": "Die Nutzung von {from} bis {to} wird noch berechnet und ist in diesen Zahlen noch nicht enthalten.",
   "runners.figure.people": "Personen",
   "runners.figure.core-hours": "Kernstunden",
   "runners.figure.mean": "Im Mittel",

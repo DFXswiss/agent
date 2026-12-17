@@ -165,6 +165,10 @@ class World:
     served_platform: list[Json] | None = None
     page_size: int = 1000
     pull_page: int = 1000
+    heads: bool | None = False
+    """What the pull answers in `heads` (ADR-538 section 6a: a new device begins a workgroup scope at the position the
+    hub names): True the present position; False position 0, so the device pulls every scope from its start as before;
+    None no `heads` at all (an older hub: the begin fails visibly)."""
     listed: list[str] | None = None
     """org IDs listed in the state (default: every org)."""
     received: dict[tuple[str, int], str] = field(default_factory=dict)
@@ -277,20 +281,34 @@ class PlatformHub(FakeHub):
         cursors = dict(item.split(":") for item in query.get("cursor", []))
         limit = min(int(query.get("limit", ["200"])[0]), self.world.pull_page)
         kinds = set(query["kinds"][0].split(",")) if "kinds" in query else None
+        narrowed = {name: query[name][0] for name in ("task", "ref") if name in query}
+
+        def header(sealed: Json) -> Json:
+            found = sealed.get("header") if isinstance(sealed, dict) else None
+            return found if isinstance(found, dict) else {}
+
         found = [
             (scope_id, seq, sealed)
             for scope_id, after in cursors.items()
             for seq, sealed in self.world.events.get(scope_id, [])
-            if seq > int(after) and (kinds is None or sealed["header"]["kind"] in kinds)
+            if seq > int(after)
+            and (kinds is None or header(sealed).get("kind") in kinds)
+            and all(header(sealed).get(name) == value for name, value in narrowed.items())
         ]
         chosen = found[:limit]
-        answer = {
+        self.pulled_events = getattr(self, "pulled_events", 0) + len(chosen)
+        answer: Json = {
             "events": [
                 {"scope_id": s, "scope_seq": q, "received_at": self.world.received_at(s, q, e), "event": e}
                 for s, q, e in chosen
             ],
             "more": len(found) > limit,
         }
+        if "heads" in query and self.world.heads is not None:
+            answer["heads"] = {
+                s: max((q for q, _e in self.world.events.get(s, [])), default=0) if self.world.heads else 0
+                for s in cursors
+            }
         self.check("api/device-pull.response.json", answer)
         return 200, answer
 

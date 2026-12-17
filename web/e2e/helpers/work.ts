@@ -85,6 +85,9 @@ export interface WorkSeed {
   readonly plain: string;
   /** The own status "In review" of the topic's workflow. */
   readonly review: string;
+  /** The topic's workflow "Review flow" and its default status of "completed" ("Done"; WM-08). */
+  readonly workflow: string;
+  readonly doneStatus: string;
 }
 
 /**
@@ -163,5 +166,95 @@ export async function seedWork(user: PageUser, org: string): Promise<WorkSeed> {
   const research = await captureTask(user, org, wg, { title: 'Card fees research' }, { ...inTopic, urgency: 'low' });
   await putFields(user, research, { issue_type: 'custom', type_id: type });
   const plain = await captureTask(user, org, wg, { title: 'Update the README' });
-  return { org, wg, topic, prefix, epic, story, done: doneTask, open, bug, research, plain, review };
+  return {
+    org,
+    wg,
+    topic,
+    prefix,
+    epic,
+    story,
+    done: doneTask,
+    open,
+    bug,
+    research,
+    plain,
+    review,
+    workflow,
+    doneStatus: done,
+  };
+}
+
+/** What `seedTaskPage` added to `seedWork`. */
+export interface TaskPageSeed extends WorkSeed {
+  /** The resolution "Won't do" of the organization. */
+  readonly resolution: string;
+  /** The own status "Shipped" (completed) and the transition "Ship it" into it, which needs a resolution. */
+  readonly shipped: string;
+  readonly ship: string;
+}
+
+/**
+ * The data of the task page in two columns (ADR-906 sections 1, 2 and 10; WM-08): the data of the shared parts, a
+ * resolution "Won't do" of the organization, and the topic's workflow again with an own status "Shipped" whose
+ * transition "Ship it" needs a resolution, and its move into "Done" needing a person and every child completed.
+ */
+export async function seedTaskPage(user: PageUser, org: string): Promise<TaskPageSeed> {
+  const seed = await seedWork(user, org);
+  const resolution = uuid7();
+  await user.request('PUT', `/v1/orgs/${org}/resolutions/${resolution}`, { position: 1 });
+  await writeOrgEvent(user, org, 'resolution.profile', resolution, { name: "Won't do" });
+  type Status = { status_id: string; category: string; category_default: boolean };
+  type Transition = {
+    transition_id: string;
+    from_status_id: string | null;
+    to_status_id: string;
+    conditions: string[];
+  };
+  const read = (await user.request('GET', `/v1/orgs/${org}/workflows/${seed.workflow}`)) as {
+    workflow: { version: number; statuses: Status[]; transitions: Transition[] };
+  };
+  const shipped = uuid7();
+  const ship = uuid7();
+  await user.request('PUT', `/v1/orgs/${org}/workflows/${seed.workflow}`, {
+    expected_version: read.workflow.version,
+    statuses: [
+      ...read.workflow.statuses.map(({ status_id, category, category_default }) => ({
+        status_id,
+        category,
+        category_default,
+      })),
+      { status_id: shipped, category: 'completed' },
+    ],
+    transitions: [
+      ...read.workflow.transitions.map(({ transition_id, from_status_id, to_status_id, conditions }) => ({
+        transition_id,
+        from_status_id,
+        to_status_id,
+        conditions: to_status_id === seed.doneStatus ? [...conditions, 'children_done'] : conditions,
+      })),
+      { transition_id: ship, from_status_id: null, to_status_id: shipped, conditions: ['resolution_required'] },
+    ],
+  });
+  // the names of `seedWork`, with the new status
+  const statusNames: Record<string, string> = {
+    ...Object.fromEntries(
+      read.workflow.statuses.map((status) => [
+        status.status_id,
+        status.status_id === seed.review
+          ? 'In review'
+          : status.category === 'todo'
+            ? 'Open'
+            : status.category === 'inProgress'
+              ? 'Working'
+              : 'Done',
+      ]),
+    ),
+    [shipped]: 'Shipped',
+  };
+  await writeOrgEvent(user, org, 'workflow.profile', seed.workflow, {
+    name: 'Review flow',
+    statuses: statusNames,
+    transitions: { [ship]: 'Ship it' },
+  });
+  return { ...seed, resolution, shipped, ship };
 }
