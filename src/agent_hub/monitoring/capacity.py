@@ -37,8 +37,8 @@ sample covers `SAMPLE_SECONDS`, a rollup bucket its samples' seconds up to the b
 FIGURES`); the samples of a work VM that did not run are left out (`agent_hub.monitoring.rollup.ran`, and the rollups
 hold none). Every range is read by `usage_plan`: the raw samples after the bucket the rollup pass reached, before it
 the two-hour rollups where complete and the 5-minute rollups at the edges, summed in `numeric`. The raw samples are
-read for at most the window's newest `RAW_SPAN`: an older span the pass has not reached counts nothing and the answer
-names it (`pending`, still being computed), so the read stays bounded while the pass lags. A session counts
+read for at most the newest `RAW_SPAN` up to the end of the 5-minute bucket holding the hub clock: an older span the
+pass has not reached counts nothing and the answer names it (`pending`, still being computed), so the read stays bounded while the pass lags. A session counts
 for its owner, a work VM for the owner of its session (`agent_hub.monitoring.rollup.owners`). The sessions are those
 whose lifetime meets the window, and in the per-session read (`measured_entities`) a part of the plan that starts more
 than `SESSION_GRACE` after a session ended is not read for it; the work VMs are found by their raw samples that name a
@@ -114,7 +114,8 @@ class Plan:
     (`raw`) and, for the free capacity, the device steps (`steps`, `device_capacity_step`) and the raw samples after the
     bucket the rollup pass reached, read as the 5-minute rollups the next pass writes of them (`tail`), each a half-open
     span of the window; together they cover it once, but for the span of the runner usage that the rollup pass has not
-    reached and that lies before the window's newest `RAW_SPAN` (`pending`), which is not read."""
+    reached and that lies before the newest `RAW_SPAN` up to the end of the 5-minute bucket holding the hub clock
+    (`pending`), which is not read."""
 
     coarse: Span | None
     fine: tuple[Span, ...]
