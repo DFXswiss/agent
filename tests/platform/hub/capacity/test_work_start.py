@@ -123,6 +123,20 @@ def test_older_due_tickets_of_the_device_never_hold_back_a_move(scene: Moves) ->
     assert scene.mark(work).target == scene.room.id
 
 
+def test_an_older_due_ticket_takes_the_local_grant_first(scene: Moves) -> None:
+    """While an older ticket of the device is due, a younger one does not take the device's local grant: the older
+    one gets it at its next poll (the device's order, Review 1 of #1559)."""
+    first, older, younger = (scene.task(state="working")[1] for _ in range(3))
+    scene.desk.offline(scene.room)
+    short = scene.fleet.client(scene.short)
+    assert short.post(PATH, json=request(first)).json() == {"state": "grant"}
+    assert short.post(PATH, json=request(older, 2)).json() == {"state": "waiting"}
+    assert short.post(PATH, json=request(first, action="close")).json() == {"state": "closed"}
+    scene.desk.hub.clock.advance(3)  # the older ticket is due and has not polled since
+    assert short.post(PATH, json=request(younger, 3)).json() == {"state": "waiting"}
+    assert short.post(PATH, json=request(older, 2)).json() == {"state": "grant"}
+
+
 def test_a_target_without_room_before_its_bookings_is_not_weighed(scene: Moves) -> None:
     """Targets that have no room for the task and its VM by their reported RAM are passed without reading their
     bookings: four of them ahead of a fifth with room do not use up `starts.WEIGHED` (Review 2 of #1536, finding 2)."""
