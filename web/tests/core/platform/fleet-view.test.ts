@@ -461,6 +461,15 @@ describe('the short name of a label', () => {
     // a host name as hardware name that is the label's own name is no hardware to remove
     expect(shortLabel('dfx02 Mac Studio M3 Ultra', 'dfx02')).toBe('dfx02');
     expect(shortLabel('dfx02', 'dfx02')).toBe('dfx02');
+    // a hardware name of one word is the host name of a computer without a model: never removed from the label
+    expect(shortLabel('dfx02 GPU box', 'dfx02')).toBe('dfx02 GPU box');
+    expect(shortLabel('hz-ci-01 Hetzner AX102', 'hz-ci-01')).toBe('hz-ci-01 Hetzner AX102');
+    expect(shortLabel('dfx02 (Zurich office)', 'dfx02')).toBe('dfx02 (Zurich office)');
+    // a bracket goes only where it wraps all that is left or lost its partner
+    expect(shortLabel('(dfx09 Mac mini M4)', 'Mac mini M4')).toBe('dfx09');
+    expect(shortLabel('(dfx10 · Mac mini M4', 'Mac mini M4')).toBe('dfx10');
+    expect(shortLabel('dfx11) Mac mini M4', 'Mac mini M4')).toBe('dfx11');
+    expect(shortLabel('Mac mini M4 - rack (A)', 'Mac mini M4')).toBe('rack (A)');
   });
 });
 
