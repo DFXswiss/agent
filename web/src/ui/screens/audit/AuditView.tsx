@@ -174,7 +174,7 @@ function Filters(props: {
   };
   return (
     <form
-      className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
+      className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2 lg:grid-cols-4"
       onSubmit={submit}
       data-testid="audit.filters"
     >
@@ -464,7 +464,7 @@ function Row({ item }: RowProps<AuditItem>) {
           data={{ 'data-result': row.result }}
         />
       </div>
-      <div className="flex flex-wrap gap-4 text-sm text-gray-700">
+      <div className="flex flex-wrap gap-x-4 gap-y-2 text-sm text-gray-700">
         {target !== null && <span data-testid="audit.row.target">{t('audit.row.target', { name: target })}</span>}
         {wg !== null && (
           <span data-testid="audit.row.wg">{t('audit.row.wg', { name: item.wg ?? t('names.workgroup.unknown') })}</span>

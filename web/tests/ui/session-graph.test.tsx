@@ -55,7 +55,7 @@ describe('the card "Sessions" of the session page', () => {
     expect(sessionPath(nodes, ORPHAN)).toEqual([]);
   });
 
-  it('shows the sessions above the page session as links with their states, the page session not again', async () => {
+  it('shows the sessions above the page session as plain links, the page session not again', async () => {
     const t = await world();
     mount(t, <SessionGraph entry={entryOf(t, GRANDCHILD)} />);
     const card = screen.getByTestId('session.graph');
@@ -66,10 +66,8 @@ describe('the card "Sessions" of the session page', () => {
     expect(steps.map((step) => step.textContent)).toEqual(['Main session', 'Subagent 1']);
     expect(steps[0]).toHaveAttribute('href', `/o/${t.org}/s/${MAIN}`);
     expect(steps[1]).toHaveAttribute('href', `/o/${t.org}/s/${CHILD}`);
-    expect(within(path).getAllByTestId('session.state').map((state) => state.dataset.state)).toEqual([
-      'idle',
-      'working',
-    ]);
+    // plain links: the states of the sessions are the rows of the task tab "Sessions", their one place
+    expect(within(path).queryAllByTestId('session.state')).toEqual([]);
     // the page's own session is named once, by the page's heading
     expect(within(path).queryByText('Subagent 1.1')).toBeNull();
     expect(within(path).queryByText('Failed')).toBeNull();

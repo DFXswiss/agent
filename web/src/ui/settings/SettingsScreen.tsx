@@ -49,7 +49,7 @@ export function SettingsScreen({
       {shown.map(({ id, titleKey, Component }) => (
         <section
           key={id}
-          className="flex flex-col gap-4"
+          className="flex flex-col gap-2"
           aria-labelledby={sectionAnchor(id)}
           data-testid={`settings.${id}`}
         >

@@ -1,7 +1,7 @@
 // The card "Sessions" at the top of the session page (06-web.md, the route `/o/:org/s/:session` of section 1; the DFX
-// Work design): the sessions above the page's own, from the main session of the task down, each a link with its state
-// (the page's session itself is the page's heading). The whole tree of the task's sessions keeps its one place, the task tab "Sessions" (`task-tabs/sessions/SessionsTab.tsx`):
-// "Show all" leads there, and "Back to the task" to the task. The path is read from the session rows the store holds
+// Work design): the sessions above the page's own, from the main session of the task down, each a plain link (the page's
+// session itself is the page's heading). The whole tree of the task's sessions with their states keeps its one place,
+// the task tab "Sessions" (`task-tabs/sessions/SessionsTab.tsx`): "Show all" leads there, and "Back to the task" to the task. The path is read from the session rows the store holds
 // (`parent_session_id`, `core/sessions/tree.ts`); nothing is counted or derived here.
 import { useId, useMemo } from 'react';
 import { Link } from 'react-router-dom';
@@ -10,7 +10,6 @@ import type { SessionEntry } from '../../../core/store/slices/tasks';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
-import { SessionState } from '../../task-tabs/sessions/SessionsTab';
 
 const ACT =
   'inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-blue-800 hover:underline md:min-h-8';
@@ -60,8 +59,8 @@ export function SessionGraph({ entry }: { readonly entry: SessionEntry }) {
           </Link>
         </div>
       </div>
-      {/* the sessions above the page's own, each a link with its state; the page's session itself is named by the
-          page's heading with its state, once */}
+      {/* the sessions above the page's own, each a plain link; the page's session itself is named by the page's heading
+          with its state, once */}
       {ancestors.length > 0 && (
         <nav aria-label={t('session.graph.path')} data-testid="session.graph.path">
           <ol className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
@@ -74,7 +73,6 @@ export function SessionGraph({ entry }: { readonly entry: SessionEntry }) {
                 >
                   {label(node)}
                 </Link>
-                <SessionState state={node.entry.row.state} />
                 <span aria-hidden="true" className="text-gray-500">
                   ›
                 </span>

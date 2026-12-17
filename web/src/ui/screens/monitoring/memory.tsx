@@ -23,7 +23,9 @@ export function MemoryBadge(props: { readonly sample: MetricSample | null; reado
   const reasons = memory.alarms.map((alarm) => t(`vm-memory.alarm.${alarm}`)).join(', ');
   return (
     <StateLabel
-      label={reasons === '' ? t(`vm-memory.state.${memory.state}`) : `${t(`vm-memory.state.${memory.state}`)}: ${reasons}`}
+      label={
+        reasons === '' ? t(`vm-memory.state.${memory.state}`) : `${t(`vm-memory.state.${memory.state}`)}: ${reasons}`
+      }
       tone={TONES[memory.state]}
       code={memory.state}
       testId={`${props.prefix}.memory-state`}
