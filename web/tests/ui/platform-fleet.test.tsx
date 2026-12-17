@@ -595,7 +595,7 @@ describe('platform overview: one device', () => {
     // its values are a detail of the row
     expect(within(vm).queryByTestId('platform-fleet.vm.size')).toBeNull();
     openValues(vm);
-    expect(within(vm).getByTestId('platform-fleet.vm.size')).toHaveTextContent('4 vCPU · 8.0 GiB RAM · 50 GiB disk');
+    expect(within(vm).getByTestId('platform-fleet.vm.size')).toHaveTextContent('4 vCPU · 8.0 GiB memory · 50 GiB disk');
     // the footprint lies a little above the configured RAM: no share of values that do not fit together
     expect(within(vm).getByTestId('platform-fleet.vm.memory')).toHaveTextContent(
       /^Host \(VM process\)8\.2 GiB of 8\.0 GiB$/,
@@ -612,7 +612,7 @@ describe('platform overview: one device', () => {
     expect(within(vm).getByTestId('platform-fleet.vm.uptime')).toHaveTextContent('1 h');
     const small = within(group('agent')).getAllByTestId('platform-fleet.vm')[1]!;
     openValues(small);
-    expect(within(small).getByTestId('platform-fleet.vm.size')).toHaveTextContent('– vCPU · 4.0 GiB RAM · – disk');
+    expect(within(small).getByTestId('platform-fleet.vm.size')).toHaveTextContent('– vCPU · 4.0 GiB memory · – disk');
     expect(within(small).getByTestId('platform-fleet.vm.memory')).toHaveTextContent('1.0 GiB of 4.0 GiB (25%)');
     // without values from inside the VM: no light, and it says so
     expect(within(small).queryByTestId('platform-fleet.vm.memory-state')).toBeNull();

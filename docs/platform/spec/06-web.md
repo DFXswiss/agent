@@ -3920,8 +3920,8 @@ The data behind these three pages, as the hub delivers it (where each value stan
   Each group is a
   disclosure on the device page, closed unless it needs attention (above).
   Per VM: its kind in words with the copy
-  control of its ID, state, size (vCPU / RAM / disk), actual CPU and memory (the host footprint against the
-  configured RAM), uptime, org, workgroup, occupying sessions or, for a work VM, "one session" with the copy control
+  control of its ID, state, size (vCPU / memory / disk), actual CPU and memory (the host footprint against the
+  configured memory), uptime, org, workgroup, occupying sessions or, for a work VM, "one session" with the copy control
   of its session ID.
 - Memory inside each workgroup VM and work VM (`08-monitoring.md` §1.1): the light "Enough reserve" / "Memory tight" /
   "Memory at the limit" with its reasons, MemAvailable as number and share of the RAM the VM's kernel sees (`MemTotal`, a little below the allocated RAM),

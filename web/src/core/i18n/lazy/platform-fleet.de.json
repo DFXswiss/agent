@@ -98,7 +98,7 @@
   "memory.value": "{used} von {total}",
   "share": "{value} ({percent})",
   "size": "Grösse",
-  "size.value": "{cpus} vCPU · {memory} RAM · {disk} Platte",
+  "size.value": "{cpus} vCPU · {memory} Arbeitsspeicher · {disk} Platte",
   "vms": "VMs dieses Geräts",
   "vms.search": "VMs suchen",
   "vm.kind.agent": "Agenten-VM",
