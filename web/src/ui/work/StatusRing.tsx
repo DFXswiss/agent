@@ -141,7 +141,13 @@ export function RingIcon({ status }: { readonly status: TaskStatus }) {
       <circle cx="6" cy="5.3" r="1.1" fill={BLUE} />
       <circle cx="6" cy="10.7" r="1.1" fill={BLUE} />
       <circle cx="10.4" cy="8" r="1.1" fill={BLUE} />
-      <path d="M6 6.4v3.2M6.2 6.3c.4 1.3 1.6 1.7 3.1 1.7" fill="none" stroke={BLUE} strokeWidth="1.1" strokeLinecap="round" />
+      <path
+        d="M6 6.4v3.2M6.2 6.3c.4 1.3 1.6 1.7 3.1 1.7"
+        fill="none"
+        stroke={BLUE}
+        strokeWidth="1.1"
+        strokeLinecap="round"
+      />
     </Svg>
   );
 }

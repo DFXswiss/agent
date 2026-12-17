@@ -68,7 +68,7 @@ export function SessionGraph({ entry }: { readonly entry: SessionEntry }) {
   const nodes = useMemo(() => flatten(roots), [roots]);
   const byId = useMemo(() => new Map(nodes.map((node) => [node.entry.row.session_id, node])), [nodes]);
   const path: SessionNode[] = [];
-  for (let node = byId.get(current); node !== undefined && path.length <= nodes.length; ) {
+  for (let node = byId.get(current); node !== undefined && path.length <= nodes.length;) {
     path.unshift(node);
     const parent = sessionMeta(node.entry).parent;
     node = parent === null ? undefined : byId.get(parent);

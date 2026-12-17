@@ -168,7 +168,9 @@ describe('task board presentation', () => {
       expect(screen.getByTestId('mark')).toHaveAttribute('data-situation', situation);
       expect(screen.getByTestId('mark')).toHaveAttribute('data-status', status);
       expect(screen.getByTestId('mark').querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
-      expect(screen.getByTestId('mark').querySelector('svg')).toHaveAttribute('data-ring', status);
+      // the ring of the state: the merge mark, else the ring of its kind (waiting, working, idle)
+      const ring = { merge: 'merge', waiting: 'wait', working: 'work', no_agent: 'idle' }[status];
+      expect(screen.getByTestId('mark').querySelector('svg')).toHaveAttribute('data-ring', ring);
       expect(screen.getByTestId('mark')).toHaveTextContent(expected[status]);
       const color = status === 'waiting' ? '#eab308' : status === 'no_agent' ? '#8d98aa' : '#1e6ef7';
       expect(screen.getByTestId('mark').innerHTML).toContain(color);

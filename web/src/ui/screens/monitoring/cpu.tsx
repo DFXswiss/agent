@@ -27,11 +27,7 @@ export function CpuStateBadge(props: { readonly state: CpuState | null; readonly
   const { t } = useI18n();
   if (props.state === null) return null;
   return (
-    <WordRing
-      kind={RINGS[props.state]}
-      testId={`${props.prefix}.cpu-state`}
-      data={{ 'data-level': props.state }}
-    >
+    <WordRing kind={RINGS[props.state]} testId={`${props.prefix}.cpu-state`} data={{ 'data-level': props.state }}>
       {t('cpu-health.state', { level: t(LEVEL[props.state]) })}
     </WordRing>
   );

@@ -146,9 +146,9 @@ function RunView({ run, single }: { readonly run: CiRun; readonly single: boolea
         <span className="font-medium" data-testid="ci.run.head">
           {t('ci.run.head', { repo: run.repo, number: run.number, sha: run.sha.slice(0, 12) })}
         </span>
-        <span className={`rounded px-1.5 py-0.5 text-xs ${BADGE[state]}`} data-testid="ci.run.state">
+        <WordRing kind={RING[state] ?? 'idle'} testId="ci.run.state">
           {t(`ci.run.state.${state}`)}
-        </span>
+        </WordRing>
         <span className="text-xs text-gray-600">{t('ci.run.queued')}</span>
         <EventTime at={parseTime(run.queued_at)} />
         {!single && (

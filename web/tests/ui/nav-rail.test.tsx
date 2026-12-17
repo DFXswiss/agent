@@ -90,7 +90,7 @@ describe('the icon rail between md and lg', () => {
       // the name is exactly the label: a badge's number never joins it
       expect(link).toHaveAccessibleName(label(id)!);
       // a 44 px target, centred in the rail, the full row from `lg`
-      expect(link).toHaveClass('min-h-11', 'min-w-11', 'justify-center', 'lg:justify-start', 'lg:px-3');
+      expect(link).toHaveClass('min-h-11', 'min-w-11', 'justify-center', 'lg:justify-start', 'lg:px-4');
     }
   });
 

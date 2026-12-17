@@ -108,7 +108,13 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
                       data-sorted={sorted ?? 'none'}
                     >
                       <path
-                        d={sorted === null ? 'M5 6l3-3 3 3M5 10l3 3 3-3' : sorted === 'desc' ? 'M4 6l4 4 4-4' : 'M4 10l4-4 4 4'}
+                        d={
+                          sorted === null
+                            ? 'M5 6l3-3 3 3M5 10l3 3 3-3'
+                            : sorted === 'desc'
+                              ? 'M4 6l4 4 4-4'
+                              : 'M4 10l4-4 4 4'
+                        }
                       />
                     </svg>
                   </button>
