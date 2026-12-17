@@ -27,8 +27,8 @@ With the light checks on push of ADR-1478 (`Facts.light`, the switch `coordinato
 `review_1` of a head names the dispatch of its light checks, so they run in parallel with Review 1; a red check of the
 head before Review 2 ends the wait for the reviews (`_red`) - while Review 1 has no record yet, its fix job names run 1,
 and the session ends its review subagent, which the hub cannot stop. Only the head's first `review_1` job names the
-light checks (`State.lit`), and a review whose subagent a `rerun` or `fix_checks` job left running is waited for again,
-never ordered a second time (`State.running`).
+light checks (`State.lit`), and a review whose subagent a `rerun` or `fix_checks` job left running is waited for again
+from the start of its wait, never ordered a second time (`State.running`); the job `rerun` names it.
 
 Every wait counts from the delivery of the job that started its step (`_began`).
 
@@ -231,10 +231,13 @@ class State:
     """The most failures of an older head the hub left out on this head (ADR-1467, `Facts.stale`)."""
     lit: bool = False
     """A `review_1` job of the head named its light checks (ADR-1478): every later job of the head names none."""
-    running: tuple[int, ...] = ()
-    """The review runs of a head with light checks whose job the session got and whose subagent may still run
-    (ADR-1478): after a `rerun` or `fix_checks` job that left one running, the machine waits for its result again
-    instead of ordering the run once more. A `fix_checks` job with run 1 ends Review 1 (`texts.STOP_REVIEW`)."""
+    running: int | None = None
+    """The review run whose subagent a `rerun` or `fix_checks` job of a red light check left running (ADR-1478): the
+    machine goes back to waiting for its result instead of ordering the run once more. A `fix_checks` job with run 1
+    ends Review 1 (`texts.STOP_REVIEW`)."""
+    running_since: datetime | None = None
+    """When the wait for that review began (`_began` of its step): the wait and the freshness of an invalid record count
+    from there again, as if the review step had never been left."""
 
     @property
     def waiting(self) -> bool:
@@ -256,7 +259,8 @@ class State:
             "reran": [list(item) for item in self.reran],
             "stale": self.stale,
             "lit": self.lit,
-            "running": list(self.running),
+            "running": self.running,
+            "running_since": None if self.running_since is None else format_time(self.running_since),
         }
 
     @staticmethod
@@ -267,8 +271,9 @@ class State:
         return State(
             reran=runs_of(value.get("reran")),  # a state stored before ADR-1467 has neither
             stale=int(value.get("stale") or 0),
-            lit=bool(value.get("lit")),  # a state stored before ADR-1478 has neither
-            running=tuple(int(item) for item in value.get("running") or ()),
+            lit=bool(value.get("lit")),  # a state stored before ADR-1478 has none of these
+            running=value.get("running"),
+            running_since=None if value.get("running_since") is None else parse_time(value["running_since"]),
             step=value["step"],
             repo=value["repo"],
             number=value["number"],
@@ -319,7 +324,13 @@ def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
         # findings of a Review 1 with defects go into the same fix job, so one push fixes both
         review1 = facts.review1
         findings = review1.comment_id if review1 is not None and review1.result == DEFECTS else None
-        return _red(facts, state, now, make_id, review=review1 is None, comment_id=findings)
+        open_run = 1 if review1 is None or review1.result == INVALID else 2
+        left: tuple[int, datetime | None] | None = None  # the review whose subagent may still run, and its wait's start
+        if state.step == (REVIEW_1 if open_run == 1 else REVIEW_2):
+            left = (open_run, _began(state))
+        elif state.running == open_run:
+            left = (open_run, state.running_since)
+        return _red(facts, state, now, make_id, review=review1 is None, comment_id=findings, left=left)
     for run, review in ((1, facts.review1), (2, facts.review2)):
         if review is None or review.result == INVALID:
             return _review(facts, state, run, now, make_id)
@@ -348,21 +359,18 @@ def _conflict(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
 def _review(facts: Facts, state: State, run: int, now: datetime, make_id: MakeId) -> State:
     """Review run `run` has no valid result for the head (module docstring, point 5)."""
     kind, review = (REVIEW_1, facts.review1) if run == 1 else (REVIEW_2, facts.review2)
+    if state.step != kind and state.running == run:
+        # ADR-1478: a `rerun` or `fix_checks` job of a red light check left this run's subagent running: back to its
+        # wait from where it began, not a second job (an invalid record posted meanwhile is a result of that wait)
+        state = replace(state, step=kind, since=state.running_since, running=None, running_since=None)
     if state.step != kind:
-        if run in state.running:
-            # ADR-1478: the session got this run's job for the head and its subagent may still run (a `rerun` or
-            # `fix_checks` job of a red light check left it running): wait for its result again, not a second job
-            return replace(state, step=kind, since=now)
         first = _review_facts(facts, run)
-        lit = run == 1 and bool(facts.light) and not state.lit
-        if lit:
+        if run == 1 and facts.light and not state.lit:
             # ADR-1478: the first Review 1 job of the head names the dispatch of its light checks, so they run in
             # parallel with the review; every later job of the head names none (the checks ran on this head)
             first = {**first, "light": facts.light, "branch": facts.branch, "base": facts.base}
-        ordered = _order(state, now, make_id, kind, tries=1, **first)
-        if not facts.light:
-            return ordered
-        return replace(ordered, lit=state.lit or lit, running=(*state.running, run))
+            return replace(_order(state, now, make_id, kind, tries=1, **first), lit=True)
+        return _order(state, now, make_id, kind, tries=1, **first)
     began = _began(state)
     fresh_invalid = review is not None and review.at >= began  # an invalid record from before the job is no result
     if not fresh_invalid and now - began <= REVIEW_WAIT:
@@ -404,22 +412,28 @@ def _red(
     *,
     review: bool = False,
     comment_id: int | None = None,
+    left: tuple[int, datetime | None] | None = None,
 ) -> State:
     """A check of the head is red (module docstring, point 6): the job `fix_checks` once per head, after the job
     `rerun` where the hub may re-run the red runs (ADR-1467); `review`: Review 1 of the head may still run (ADR-1478),
     so the fix job names run 1 and tells the session to end its review subagent; `comment_id`: Review 1 of the head
-    found defects, whose review comment the same fix job names (ADR-1478). A review that may still run
-    (`State.running`) keeps its tries through these jobs; the fix job with run 1 ends Review 1."""
+    found defects, whose review comment the same fix job names (ADR-1478); `left`: the review run whose subagent may
+    still run and the start of its wait (ADR-1478) - kept with its tries (`State.running`) and named in the job `rerun`,
+    whose session acts on that review's result; the fix job with run 1 ends Review 1."""
     if _fixing(state, FIX_CHECKS, comment_id):
         return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
-    kept = {"tries": state.tries} if state.running else {}
+    running, since = (None, None) if left is None else left
+    kept = {} if running is None else {"tries": state.tries}
     if facts.rerun and not state.reran:
         # ADR-1467: the red runs are re-run once before the model looks at them; no round, nothing is fixed
-        return replace(_order(state, now, make_id, RERUN, runs=facts.rerun, **kept), reran=facts.rerun)
+        rerun = _order(state, now, make_id, RERUN, runs=facts.rerun, run=running, **kept)
+        return replace(rerun, reran=facts.rerun, running=running, running_since=since)
     if set(facts.rerun) & set(state.reran) and now - _began(state) <= RERUN_WAIT:
         return state  # the re-run has not shown yet: the attempts the job named are still the red ones
+    if review and running == 1:
+        running, since = None, None  # the fix job ends Review 1 (`texts.STOP_REVIEW`)
     fixed = _round(state, FIX_CHECKS, now, make_id, run=1 if review else None, comment_id=comment_id, **kept)
-    return replace(fixed, running=tuple(item for item in state.running if not (review and item == 1)))
+    return replace(fixed, running=running, running_since=since)
 
 
 def _fixing(state: State, kind: str, comment_id: int | None = None) -> bool:

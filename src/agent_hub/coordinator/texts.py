@@ -91,6 +91,13 @@ RERUN_STEPS = (
     " when a check of this head fails again.",
     "3. A refused re-run (for example a run still going or too old): say so with the refusal and end your turn.",
 )
+REVIEWING_STEP = (
+    "2. {title} of this head may still be running in your review subagent: let it run to its end and act on its result"
+    " as its review job says - post its comment when it reports no defect, fix and push its findings when it lists"
+    " defects. Change nothing else and read no logs: the hub reads the result of the re-run and gives a fix job only"
+    " when a check of this head fails again."
+)
+"""Step 2 of a `rerun` job that a red light check gave while a review of the head runs (ADR-1478)."""
 """The job `rerun` (ADR-1467): the cheapest bounded job that re-runs a red run once, as long as the hub cannot re-run it
 itself (ADR-1417 section 6, open decision D-1 of ADR-1316)."""
 CONFLICT_STEPS = (
@@ -192,14 +199,18 @@ def _steps(order: Order, repo: str, number: int) -> list[str]:
 
 def _red(order: Order, repo: str) -> list[str]:
     """The steps of a red head: `fix_checks` - first ending a Review 1 that may still run (run 1, ADR-1478), with the
-    findings of a Review 1 with defects (its comment, ADR-1478) - or `rerun` with the runs it names (ADR-1467)."""
+    findings of a Review 1 with defects (its comment, ADR-1478) - or `rerun` with the runs it names (ADR-1467), and with
+    the review that may still run (its run, ADR-1478)."""
     if order.kind == machine.FIX_CHECKS:
         steps = list(FIX_CHECKS_STEPS)
         if order.comment_id is not None:
             steps.insert(1, FINDINGS_STEP.format(comment=order.comment_id))
         return [STOP_REVIEW, *steps] if order.run == 1 else steps
     runs = ", ".join(f'{{"repo": "{repo}", "run_id": {run}}} (attempt {attempt})' for run, attempt in order.runs)
-    return [f"1. A check of this head failed: re-run its run once with github.rerun, each of: {runs}.", *RERUN_STEPS]
+    first = f"1. A check of this head failed: re-run its run once with github.rerun, each of: {runs}."
+    if order.run is not None:  # ADR-1478: a review of the head may still run, whose findings the session pushes
+        return [first, REVIEWING_STEP.format(title=RUN_TITLE[order.run]), RERUN_STEPS[1]]
+    return [first, *RERUN_STEPS]
 
 
 def _dispatches(order: Order, repo: str, number: int) -> str:
