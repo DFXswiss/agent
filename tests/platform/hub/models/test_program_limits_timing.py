@@ -426,8 +426,9 @@ def _first_placement(keys: Keys) -> dict[str, list[float]]:
     """The figures of the ADR-818 amendment of 2026-12-17: the order a refusal names at the newest of `STAYED` orders
     of a session that all named the same access (`limits.ordered_before`: its `EXISTS` finds no other access, so it
     reads every earlier order of the session - the worst case), and a `401` of a first placement within the grace
-    pushed through the outbox - it now blocks the own subscription, and the hub decides again for the sessions on it. Before each push the session of the push before stops, the limits of the
-    own subscription end and a new session is placed on it, so every push finds the same sessions on the record."""
+    pushed through the outbox - it now blocks the own subscription, and the hub decides again for the sessions on it.
+    Before each push the session of the push before stops, the limits of the own subscription end and a new session
+    is placed on it, so every push finds the same sessions on the record."""
     own = limits.own_key(keys.bill.scene.writer.id)
     figures: dict[str, list[float]] = {}
     keys.execute(
