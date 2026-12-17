@@ -124,6 +124,25 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
 - The hub neither marks a draft in no class ready nor starts its light checks (`not_eligible` comes before both): the person who merges it marks it ready and starts them, with the label `ci` after the Review 1 comment or by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`).
 - A web client or agent tool before ADR-1276 does not list a link that waits `not_eligible`; update the client.
 
+## Merge orders of a person (ADR-1433)
+
+[ADR-1433](../adr/1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (owner's rule of 2026-12-16): merging is the hub's work, and no session merges.
+An admin of the organization sets a merge order centrally: merge every pull request of the tasks of one person in one repository into `develop`, opened until an optional end.
+
+```sh
+agent-platform wg merge-orders --wg <workgroup> --person <user id> --repo <owner>/<name> [--until <time>]
+agent-platform wg merge-orders --wg <workgroup>                # every open order and the newest ended ones
+agent-platform wg merge-orders --wg <workgroup> --end <order>  # end one; it stays listed
+```
+
+- The hub merges every covered pull request without a class, once every mechanical condition holds: Review 1 and Review 2 of the head without a defect, every check green, no conflict, no draft, no fork, no release, no protected path, a merge method GitHub allows.
+- The hub judges no kind of change for an order; a covered pull request shows the order on its link (`merge_order`), and every `pr.auto_merge` row of it names the order in place of the class.
+- A pull request set `off` is never merged, and the workgroup switch stays the emergency stop.
+- `staging` and `main` are never the base of an order.
+- An order covers only pull requests the hub keeps itself (a repository its reader reads, ADR-1137); an order for another repository is accepted but covers nothing.
+- A session never sets or ends an order (`403 mode_needs_instruction`), and the hub refuses every `github.merge` of a session with `rights_denied`.
+- Until decision D-1 of ADR-1316 gives the hub a write credential, the watching device carries out the hub's merge order with the merge account (steps 1 to 5).
+
 ## What the task is told
 
 The hub's answer tells the device what to tell the task's live session, and the device writes the notice (the hub never sees it):
@@ -189,7 +208,7 @@ every pull request a person set `off`.
   - Remedy: a person merges
 - Shown: `not_eligible: no_class`
   - Meaning: the head is in no class of ADR-1276 the hub merges: it is not tests only, and its text declares no bug fix and no switched feature
-  - Remedy: a bug fix or a switched feature adds its declaration to the text (section ADR-1276 above); otherwise a person merges it
+  - Remedy: a bug fix or a switched feature adds its declaration to the text (section ADR-1276 above), or an admin sets a merge order that covers it (section "Merge orders of a person"); otherwise a person merges it
 - Shown: `not_eligible: class_declaration`, `class_unconfirmed`, `class_paths`, `bugfix_without_test`, `switch_on`, `switch_unread`
   - Meaning: the class the text declares does not hold: the declaration is out of form, the two reviews of the head do not both confirm it, a path the class may not change, a bug fix without a test or without a change beside tests, a switch value of staging or production changes or the switch is on there, or the switch file does not read or the switch is missing
   - Remedy: fix the declaration or the change; a change that really switches staging or production is merged by a person

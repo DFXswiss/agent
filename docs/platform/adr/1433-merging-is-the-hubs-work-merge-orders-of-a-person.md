@@ -1,0 +1,74 @@
+# ADR-1433: Merging is the hub's work - merge orders of a person, sessions never merge
+
+Status: Accepted (2026-12-16, rule of the owner).
+Extends [ADR-695](695-auto-merge-per-task-and-pull-request.md) (auto-merge per task and pull request) and [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) (auto-merge only for changes that alter nothing in production); it weakens no condition of [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md).
+Follows [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88: coordination runs on the hub only).
+
+- [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
+- Deviates from DESIGN.md: no (ADR-695 recorded the deviation of automatic merges)
+- Summary: A person sets a merge order centrally on the hub: merge every pull request of a person in a repository into `develop`, opened until an optional end.
+  The hub merges every covered pull request once the mechanical conditions of auto-merge hold, without a class, because the hub never judges the kind of a change.
+  No session merges any more: the hub refuses every `github.merge` of a session.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+The owner, 2026-12-16, verbatim:
+
+> das ist eigentlich etwas das zentral auf dem agent hub gesetzt und vom agent hub durchgeführt werden sollte, der claude session selbst sollte es nicht zustehen zu mergen, eigentlich ist das agent hub arbeit
+
+> der hub hat keine inteligenz, der kann nicht die art von einem pr erkennen
+
+Earlier the same evening the owner had ordered:
+
+> ich will dass alle meine pr die jetzt im agent repo offen sind automatisch gemerged werden, das ist eine session spezifische regel nur für das agent repo
+
+> alle pr sollen selbst mergen im agent repo die von mir sind, alle pr hier!
+
+The orchestrator could only pass that on to each task's session as an instruction to merge itself (`github.merge`).
+The owner then said that this is wrong: the setting belongs on the hub, and the hub merges.
+
+What existed before this decision:
+
+- ADR-695 and ADR-1276: the hub decides auto-merge of every link a person did not set `off`, but merges only a head in a class (`tests`, with the Markdown records of tests).
+  A bug fix or a feature waited `not_eligible`, whatever was switched on.
+- A session could merge with `github.merge` (profile `merge`, or any session without a profile), refused only for a release.
+
+## Decision
+
+### 1. A merge order is a central setting of a person
+
+- A merge order of a workgroup names a person, a repository (`owner/name`), a base and an optional end (`until`): the hub merges every pull request of the tasks of that person in that repository into that base that was opened before the end (`hub.auto_merge_order`, `agent_hub.automerge.orders`).
+- The base is `develop` by default and never `staging` or `main` (`request_invalid` `/base`); a base the repository does not list in `auto_merge.bases` still waits `base_not_allowed`.
+- Only an admin of the organization sets and ends an order: `POST /v1/workgroups/{wg}/merge-orders`, `POST /v1/workgroups/{wg}/merge-orders/{order}/end`, and the agent tool `agent-platform wg merge-orders --wg <wg> [--person <user> --repo <owner/name> | --end <order>]`.
+- A session never sets or ends one: an agent whose pairing belongs to a session is refused `403 mode_needs_instruction`.
+- Every order is visible (`GET /v1/workgroups/{wg}/merge-orders`, the link's `auto_merge.merge_order`) and audited (`workgroup.merge_order`, `workgroup.merge_order_end`); an order is ended, never deleted (rule E-66).
+
+### 2. The hub merges every covered pull request on mechanical conditions only
+
+- A link is covered when an open order of its workgroup names the owner of the link's task, the repository and base of the link's pull request as the hub's reader keeps it (ADR-1137), and an end after the pull request's creation.
+- A covered link needs no class: the order lifts exactly the condition `not_eligible` (`agent_hub.automerge.conditions.Conditions.merge_order`).
+- Every other condition of ADR-695 §3 and of the owner decision of 2026-12-14 holds as for every link: Review 1 and Review 2 of exactly the head without a defect, every check green, no conflict, no draft, no fork, no release, no protected path, a merge method GitHub allows, signed commits as the merge criteria check them right before the merge call (ADR-1316 D-7).
+- A person's `off` on the link always wins, and the workgroup switch stays the emergency stop.
+- The hub judges no kind of change for an order.
+  Where a class is still needed (auto-merge without an order), it is declared by the authoring session and confirmed by both reviews at the head, and the hub only reads those facts (task of pull request #1430).
+- The hub records each decision of a covered link on the task (`pr.auto_merge`, with `merge_order` in place of the class) and tells the task's session after it merged, as it tells every merge.
+
+### 3. Sessions never merge
+
+- The hub refuses every `github.merge` of a session that passed the release checks with `denied` `rights_denied` (check H3d of `agent_hub.operations.register`, `agent_hub.operations.releases.session_refusal`), whatever its profile: also the built-in `merge` profile and the orchestrator session.
+- The class `merge` of the profiles stays for the deploys (`cloudflare.pages_*`); the type `github.merge` stays known, so an older runner reads a refusal it knows.
+- A pull request that no order covers and that is in no class is merged by a person.
+
+### 4. Who carries the merge out
+
+- The hub decides every merge and orders it with the organization's merge account (ADR-695 D4); the merge itself still runs where ADR-1316 P6 says: on the watching device until the hub holds a write credential of its own.
+- That credential is the open decision D-1 of ADR-1316, which touches a secret and waits for the owner; this decision does not take it.
+
+## Consequences
+
+- The owner's order of 2026-12-16 becomes one central record instead of an instruction to every session.
+- A finished bug fix or feature of a covered person merges without a person's click, under the same review and check conditions as a test-only change.
+- Sessions lose `github.merge`; a running session that requests it gets `rights_denied`.
+- Until D-1 is decided, the merge still depends on the watching device of the task carrying out the hub's order.

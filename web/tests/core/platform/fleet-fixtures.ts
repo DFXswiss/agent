@@ -61,8 +61,19 @@ export function deviceJson(extra: Record<string, unknown> = {}): Record<string, 
   };
 }
 
-/** The hub's `summary` of a platform. */
-export const FLEET_SUMMARY = { devices: 2, online: 2, vms: 8, memory_alarms: 0 };
+/** The hub's `summary` of a platform: the inventory of 8 VMs apart from the 3 active ones and their 4 sessions. */
+export const FLEET_SUMMARY = {
+  devices: 2,
+  online: 2,
+  paused: 1,
+  vms: 8,
+  memory_alarms: 0,
+  active_vms: 3,
+  active_sessions: 4,
+};
+
+/** The `summary` of an older hub, which counts neither the paused devices nor the active work. */
+export const OLDER_SUMMARY = { devices: 2, online: 2, vms: 8, memory_alarms: 0 };
 
 /** The platform operator who retired a device in the fixtures. */
 export const OPERATOR_ID = '01930003-0000-7000-8000-000000000009';

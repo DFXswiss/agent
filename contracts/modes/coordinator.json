@@ -21,7 +21,9 @@
     "github.commit",
     "github.push",
     "github.comment",
-    "human.question"
+    "human.question",
+    "github.workflow_dispatch",
+    "subagent.stop"
   ],
   "drivers": [],
   "settings": {

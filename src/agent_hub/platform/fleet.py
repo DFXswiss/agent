@@ -24,7 +24,9 @@ the only text is the reason a platform operator wrote for the `pause` of a devic
   score `load` of ADR-819; the `cpus` of
   `capacity` is the number of CPUs), `name_hint` (absent while none is known), the newest device sample (`latest`) and
   `stale` (no sample or older than 60 s, `agent_hub.monitoring.read`), `cpu_share` (`cpu_ratio` of that sample over
-  the CPUs, null without both or above 100 %) and `group_counts` (its listed VMs per group).
+  the CPUs, null without both or above 100 %), `group_counts` (its listed VMs per group) and `active` (the work its
+  listed VMs carry now, `active_of`: `sessions`, the occupying sessions of its active agent VMs, and `vms`, its active
+  agent and work VMs; a pool, stopped, broken or stale VM is inventory, never active work).
 - `vms`: the VMs of the listed devices, in device order, then by kind (`agent`, `pool`, `work`) and ID; at most
   `VMS_MAX` (`vms_truncated: true` when cut):
   - workgroup and pool VMs (`hub.vm`, not `deleted`): kind `agent` (it belongs to a workgroup) or `pool` (reserve, no
@@ -43,9 +45,17 @@ the only text is the reason a platform operator wrote for the `pause` of a devic
   web names it "Private - <name>" when the admin knows that user from an org they share; at most `ORGS_MAX`
   (`orgs_truncated: true` when cut).
 
-- `summary`: counted over the whole platform before any cap - the devices, those online, the VMs (workgroup, pool and
-  work VMs as listed above) and the VMs whose fresh memory sample raised an alarm (`mem_alarms`, 08-monitoring.md
-  section 1.1; a stale one counts no more).
+- `summary`: counted over the whole platform before any cap - the devices, those online, those paused (`paused`: a
+  `pause` is set, whatever the presence), the VMs (workgroup, pool and work VMs as listed above: the whole inventory),
+  the VMs whose fresh memory sample raised an alarm (`mem_alarms`, 08-monitoring.md section 1.1; a stale one counts no
+  more), and the active work by the rule of `active_of`: the active VMs (`active_vms`) and the occupying sessions of
+  the active agent VMs (`active_sessions`).
+
+A VM is **active** (`is_active`) when its newest sample is fresh (`STALE_SECONDS`) and it is neither set aside
+(`broken`) nor stopping or stopped, and it carries work: an agent VM with at least one occupying session
+(`agent_hub.scheduler.load.OCCUPYING`), or a work VM whose newest sample is `running`. A pool VM carries no work. The
+count is what the devices run now as their samples show it; it is not the scheduler's occupancy, which also counts work
+reserved on a device before it has a VM.
 
 Every read is bounded (ADR-086 section 2): the devices, each device's orgs, both VM reads and the orgs; the summary
 counts in the database.
@@ -180,30 +190,76 @@ def group_of(vm: dict[str, Any]) -> str:
     return "stopped" if vm["state"] in STOPPED else str(vm["kind"])
 
 
+RUNNING = "running"
+"""The state of a work VM's sample that carries work (`is_active`)."""
+
+
+def is_active(vm: dict[str, Any]) -> bool:
+    """The VM carries work now (module docstring): a fresh sample, its group `agent` with an occupying session or
+    `work` in the state `running`; a pool, stopped, broken or stale VM never."""
+    if vm["stale"]:
+        return False
+    if vm["group"] == "agent":
+        return int(vm["sessions"] or 0) > 0
+    return bool(vm["group"] == "work" and vm["state"] == RUNNING)
+
+
+def active_of(vms: Iterable[dict[str, Any]]) -> dict[str, int]:
+    """`active` of a device (module docstring) over its listed VMs, each with its `group`: the occupying sessions of
+    its active agent VMs and its active VMs."""
+    found = [vm for vm in vms if is_active(vm)]
+    return {"sessions": sum(int(vm["sessions"] or 0) for vm in found if vm["kind"] == "agent"), "vms": len(found)}
+
+
 def _summary(connection: Connection, now: datetime, online_seconds: int) -> dict[str, int]:
     """`summary` (module docstring): counted over the whole platform, before any cap."""
     found = connection.execute(
-        "SELECT count(*), count(*) FILTER (WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %s)"
+        "SELECT count(*), count(*) FILTER (WHERE p.disconnected_at IS NULL AND p.last_heartbeat_at > %s),"
+        " count(*) FILTER (WHERE d.placement_paused_at IS NOT NULL)"
         " FROM hub.device d"
         " LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.state <> 'removed'",
         (online_after(now, online_seconds),),
     ).fetchone()
+    # every listed VM with its newest sample: `open` an agent VM that is not stopping or stopped, or a running work VM
+    # (`is_active` before the freshness and the state `broken` of the sample); `sessions` its occupying sessions
     counted = connection.execute(
-        "WITH listed AS (SELECT 'vm' AS kind, v.id FROM hub.vm v JOIN hub.device d ON d.id = v.device_id"
-        " WHERE v.state <> 'deleted' AND d.state <> 'removed' UNION ALL SELECT 'workvm', w.entity_id FROM"
-        " (SELECT DISTINCT ON (entity_id) entity_id, device_id, session_id FROM hub.metric_sample"
-        " WHERE entity_kind = 'workvm' AND ts > %s ORDER BY entity_id, ts DESC) w"
+        "WITH listed AS (SELECT 'vm' AS kind, v.id, v.wg_id IS NOT NULL AND v.state <> ALL(%(stopped)s) AS open,"
+        " (SELECT count(*) FROM hub.session s WHERE s.vm_id = v.id AND s.state = ANY(%(occupying)s)) AS sessions"
+        " FROM hub.vm v JOIN hub.device d ON d.id = v.device_id"
+        " WHERE v.state <> 'deleted' AND d.state <> 'removed' UNION ALL SELECT 'workvm', w.entity_id,"
+        " w.state = %(running)s, 0 FROM"
+        " (SELECT DISTINCT ON (entity_id) entity_id, device_id, session_id, state FROM hub.metric_sample"
+        " WHERE entity_kind = 'workvm' AND ts > %(grace)s ORDER BY entity_id, ts DESC) w"
         " JOIN hub.session s ON s.id = w.session_id JOIN hub.device d ON d.id = w.device_id"
-        " WHERE d.state <> 'removed')"
-        " SELECT count(*), count(*) FILTER (WHERE EXISTS (SELECT 1 FROM (SELECT m.ts, m.mem_alarms"
-        " FROM hub.metric_sample m WHERE m.entity_kind = l.kind AND m.entity_id = l.id ORDER BY m.ts DESC LIMIT 1) n"
-        " WHERE n.ts >= %s AND cardinality(n.mem_alarms) > 0)) FROM listed l",
-        (now - SESSION_GRACE, now - timedelta(seconds=STALE_SECONDS)),
+        " WHERE d.state <> 'removed'),"
+        " sampled AS (SELECT l.kind, l.sessions, n.ts >= %(fresh)s AS fresh, n.mem_alarms,"
+        " coalesce(n.ts >= %(fresh)s AND l.open AND n.state IS DISTINCT FROM %(broken)s"
+        " AND (l.kind = 'workvm' OR l.sessions > 0), false) AS busy"
+        " FROM listed l LEFT JOIN LATERAL (SELECT m.ts, m.mem_alarms, m.state FROM hub.metric_sample m"
+        " WHERE m.entity_kind = l.kind AND m.entity_id = l.id ORDER BY m.ts DESC LIMIT 1) n ON true)"
+        " SELECT count(*), count(*) FILTER (WHERE fresh AND cardinality(mem_alarms) > 0),"
+        " count(*) FILTER (WHERE busy), coalesce(sum(sessions) FILTER (WHERE busy AND kind = 'vm'), 0) FROM sampled",
+        {
+            "stopped": sorted(STOPPED),
+            "occupying": list(OCCUPYING),
+            "running": RUNNING,
+            "grace": now - SESSION_GRACE,
+            "fresh": now - timedelta(seconds=STALE_SECONDS),
+            "broken": BROKEN,
+        },
     ).fetchone()
     # an aggregate always answers one row
     assert found is not None
     assert counted is not None
-    return {"devices": int(found[0]), "online": int(found[1]), "vms": int(counted[0]), "memory_alarms": int(counted[1])}
+    return {
+        "devices": int(found[0]),
+        "online": int(found[1]),
+        "paused": int(found[2]),
+        "vms": int(counted[0]),
+        "memory_alarms": int(counted[1]),
+        "active_vms": int(counted[2]),
+        "active_sessions": int(counted[3]),
+    }
 
 
 def _size(cpus: int | None, memory: int | None, disk: int | None) -> dict[str, int | None]:
@@ -313,10 +369,15 @@ def fleet(connection: Connection, user: UUID, now: datetime, online_seconds: int
     vms = [{**vm, "group": group_of(vm)} for vm in _with_samples(connection, listed[:VMS_MAX], now)]
     named_by: dict[str, list[str | None]] = {device["device_id"]: [] for device in devices}
     counts = {device["device_id"]: dict.fromkeys(GROUPS, 0) for device in devices}
+    mine: dict[str, list[dict[str, Any]]] = {device["device_id"]: [] for device in devices}
     for vm in vms:
         named_by[vm["device_id"]].append(vm["org_id"])
         counts[vm["device_id"]][vm["group"]] += 1
-    devices = [{**device, "group_counts": counts[device["device_id"]]} for device in devices]
+        mine[vm["device_id"]].append(vm)
+    devices = [
+        {**device, "group_counts": counts[device["device_id"]], "active": active_of(mine[device["device_id"]])}
+        for device in devices
+    ]
     referenced = [
         org for device in devices for org in (device["owner_org"], *device["org_ids"], *named_by[device["device_id"]])
     ]

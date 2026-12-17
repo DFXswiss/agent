@@ -48,6 +48,7 @@ an older pin must move at least to that revision first.
 If a person re-runs the event signal by hand, the guard may name it in its informational comment about manually started CI.
 
 **No CI before Review 1** ([ADR-902](platform/adr/902-no-ci-before-review-1.md), the owner's rule for every repository of the organization): on a pull request no run that takes a runner starts before a Review 1 comment names its current head, the guard's and the signal's included.
+The one narrow exception is [ADR-1478](platform/adr/1478-coordinator-light-checks-on-push.md): a task of agent.dfx.swiss in the working mode `coordinator` starts the light workflows of its own pull request's branch on push, in parallel with Review 1, while the platform has that switched on; the guard's and the signal's runs are not part of it.
 The examples follow it, and an adopter installs them so:
 
 - **The signal only for the release pull requests.** [examples/a38-pr-event.yml](../examples/a38-pr-event.yml) triggers only on pull requests into the release bases (`staging`, `main`) and its job runs only for a release pull request from the repository's own branch (`develop` -> `staging`, `staging` -> `main`);

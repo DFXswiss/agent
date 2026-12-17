@@ -105,7 +105,7 @@ async function queueOf(page: Page): Promise<string[]> {
 
 test.describe.configure({ mode: 'serial' });
 
-test('@E2E-64 @needs-vm two people in one task: the session knows who speaks, acts with the task\'s access and names the person who instructed in the audit, the queue is visible and a waiting prompt can be withdrawn', async ({
+test("@E2E-64 @needs-vm two people in one task: the session knows who speaks, acts with the task's access and names the person who instructed in the audit, the queue is visible and a waiting prompt can be withdrawn", async ({
   page,
   browser,
   e2e,
@@ -154,6 +154,7 @@ test('@E2E-64 @needs-vm two people in one task: the session knows who speaks, ac
   await connectGitHubToken(wendy.page, WENDY_TOKEN, WENDY_LOGIN);
   await navigateInApp(wendy.page, `/o/${org}/t/${task}`);
   await openChat(wendy.page); // the chat is the third tab (ADR-105)
+  const beforeWendy = (await githubRoutes(orchestrator)).length;
   await followUp(wendy.page, wendyPrompt);
   await expectAnswerInChat(wendy.page, "Wendy's comment is posted kz56-answer-w-m2q9.");
   // nothing waited for Wendy: the task's access acted at once
