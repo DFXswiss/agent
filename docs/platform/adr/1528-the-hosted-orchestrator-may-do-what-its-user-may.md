@@ -1,7 +1,7 @@
 # ADR-1528: The hosted orchestrator may do what its user may
 
 Status: Accepted (2026-12-17); replaces the limit of [ADR-320](320-hosted-orchestrator.md) section 3 (writes only to capture tasks and manage sessions) and the pause-only rule of [ADR-940](940-monitor-mode.md) section 7.
-It amends [ADR-098](098-working-modes.md) section 3, [ADR-695](695-auto-merge-per-task-and-pull-request.md) section 1, [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 4 for the hosted orchestrator.
+It amends [ADR-098](098-working-modes.md) section 3, [ADR-695](695-auto-merge-per-task-and-pull-request.md) section 1, [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md) sections 3, 7 and 8, [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 4 for the hosted orchestrator.
 
 - [KONZEPT](../KONZEPT.md): [E-49](../KONZEPT.md#e-49), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
