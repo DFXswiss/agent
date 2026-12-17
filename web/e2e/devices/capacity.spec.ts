@@ -9,6 +9,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
+import { openSection } from '../helpers/collapse.ts';
 import { freshUser } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 import { navigateInApp } from '../helpers/whiteboard.ts';
@@ -27,6 +28,8 @@ async function assigned(page: Page, origin: string, options: Parameters<typeof f
   await candidate.getByRole('radio').check();
   await page.getByTestId('devices.assign.confirm').click();
   await expect(page.getByTestId('devices.assign')).toHaveCount(0);
+  // the measured values are a section of the card, closed while the card shows no warning
+  await openSection(device(page, ada.device), 'devices.item.values');
   return device(page, ada.device);
 }
 
