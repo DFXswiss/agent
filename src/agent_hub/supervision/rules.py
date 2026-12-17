@@ -177,12 +177,7 @@ def newest(rows: Sequence[Row]) -> Row | None:
 
 def _escalated(held: Row | None, found: Case, facts: Facts) -> bool:
     """The task's newest row (`newest`) escalated this case under the newest input of a person."""
-    return (
-        held is not None
-        and held.event == ESCALATED
-        and held.key == found.key
-        and held.person_at == facts.person_at
-    )
+    return held is not None and held.event == ESCALATED and held.key == found.key and held.person_at == facts.person_at
 
 
 def _after_wake(facts: Facts, rows: Sequence[Row], wake: Row, found: Case, now: datetime) -> Decision | None:
