@@ -446,6 +446,8 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `POST /v1/device/central-builds/steps` with a report that moves a build from `judge` to `fetch` (a new row and its audit row): 100 requests, median 11.6 ms, p99 17.7 ms, slowest 18.7 ms; 0 of 100 over 100 ms.
 - Volume: 200 rules with 10,000 builds in 60,000 rows (production builds a handful of rules), 1,000,000 audit rows.
 - Measured: 2026-12-16 by #1419 at the hub, from the request handed to the application to the last byte, in the test `tests/platform/hub/centralbuilds/test_routes_timing.py` on a work VM with 4 cores.
+- On GitHub's runners (staging run 50105205581, 2026-12-17) 3 of 100 requests went over 100 ms: 105.3, 130.5 and 165.9 ms.
+- #1507 takes one of the request's two waits for a WAL flush away (the replay nonce of the signature gate commits without it); on a disk whose flush takes 10 ms the median went from 24.4 to 16.0 ms, `reports` from 24.3 to 16.0 ms (same base, same work VM).
 
 ### M12
 
@@ -523,6 +525,8 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `POST /v1/device/central-checks/route` (#1384: the answer names `channel` by `channel.NEWEST`), at one million operations routed to the executor, 300 certified platform devices, three executors and 10,000 channel addresses.
 - 200 requests per run (a new route and the same again), three runs: median 6.2 to 8.9 ms, p99 11.7 to 15.2 ms, slowest 19.1 ms; `channel.NEWEST` 0.02 ms, the statement of the candidates 0.16 ms.
 - Measured: 2026-12-16 by #1384 with the timing test named in [V1](#v1), on a work VM with 4 cores; the figures of the build host follow when it runs the test.
+- On GitHub's runners (staging run 50105205581, 2026-12-17) the routes of the operation protocol went over 100 ms in single requests: the route slowest 186.6 ms (p99 160.2 ms), `answer` 345.1 ms, `peek` 304.7 ms, `redeliver` 195.4 ms, the pre-check request 163.9 ms.
+- #1507 takes the wait for the WAL flush of the replay nonce out of every signed request: on a disk whose flush takes 10 ms, same base, `peek` went from median 13.8, p99 22.1, slowest 25.5 ms to 3.6, 5.0 and 15.0 ms, and every writing route of the protocol lost 10 ms of its median (the route 23.7 to 13.4 ms).
 
 ### M31
 
