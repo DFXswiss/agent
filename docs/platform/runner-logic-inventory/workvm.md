@@ -642,12 +642,13 @@
 - where: `src/agent_runner/workvm/shell.py` `VmShell.__call__`, `LINGER_LIMIT`, `EXIT_REFUSED`, `lingering`
 - names: `agent_runner.workvm.shell:LINGER_LIMIT`, `agent_runner.workvm.shell:EXIT_REFUSED`
 - kind: admit
-- decides: that a `limactl shell` call to a VM with `LINGER_LIMIT` calls still lingering (timed out, their descendant still holding stdout) starts no process and answers `EXIT_REFUSED`.
+- decides: that a `limactl shell` call to a VM with `LINGER_LIMIT` calls still lingering (timed out, their descendant still holding stdout) starts no process, answers `EXIT_REFUSED` and logs `runner.workvm shell_refused slot=<n> vm=<name> lingering=<n>`.
 - inputs: the device's own lingering processes per VM.
-- hub knows today: nothing; the callers read the code as no answer from the VM (the health pass reports the VM silent).
+- hub knows today: nothing of the refusal itself; the callers read the code as no answer from the VM, as a time-out (the job helper's answers `workvm_answer_invalid`, the health pass a silent VM with its alarm).
 - two devices differ: none that matters.
 - verdict: stays
-- why: a bound of the device's own processes and descriptors (ADR-820 section 3 items 1 and 2, like `MAX_PER_VM` of WV-47): without it a guest that answers nothing leaves a new orphan `ssh` and pipe per sampling round; it refuses visibly with its own code, never as a time-out.
+- why: a bound of the device's own processes and descriptors (ADR-820 section 3 item 2, like `MAX_PER_VM` of WV-47): without it a guest that answers nothing leaves a new orphan `ssh` and pipe per sampling round.
+- open: a refusal code of its own in the answers and a metric for the hub (ADR-820 section 5); today only the runner's log line tells a refusal from a time-out.
 - adr538: none
 - risk: low
 
@@ -672,7 +673,7 @@
 - **Device settings found in this group** (each listed once above): `WORKVM_MAX_SIZE`, since ADR-1085 `WORKVM_MAX_CPUS` (WV-02), `WORKVM_QUEUE_SECONDS` (WV-09),
    `WORKVM_DISK_QUOTA_GIB` (WV-10), `WORKVM_IDLE_SECONDS` and `WORKVM_KEEP_STOPPED_SECONDS` (WV-15), `WORKVM_POOL_SIZE` (WV-16), `LOG_MAX_MIB` (WV-27), `WORKVM_TEMPLATE` (WV-28), `BROWSER_IDLE_SECONDS` (WV-30), `BROWSER_SEARCH_URL` (WV-31), `BROWSER_LIVE_MAX_KBPS` (WV-35).
   `WORKVM_SSH_PORT_BASE`, `VM_PREFIX` and `WORKVM_SLOTS_SELF` are hardware-local naming and test mode, with no item.
-- **Stays, but needs a report to the hub that is missing today:** WV-19 (the scheduler does not use the device's "no work VM possible" state), WV-21 (version of the filter rules), WV-28 (image tag), WV-13 (stops made under memory pressure), WV-35 (the device's rate cap).
+- **Stays, but needs a report to the hub that is missing today:** WV-19 (the scheduler does not use the device's "no work VM possible" state), WV-21 (version of the filter rules), WV-28 (image tag), WV-13 (stops made under memory pressure), WV-35 (the device's rate cap), WV-48 (shell calls refused by the linger bound).
 - **The login scope** (`obtain_login`, `LOGIN_SCOPE`, `manager.py` 1204) starts a VM with no credit check and no billing; ADR-538 section 2 removes it from runner devices with P6.
   No item of its own.
 - **The move of a task** (`withdraw`, `_held`, `_withdrawn_meanwhile`, `in_flight`, `waiting`, `booting`, `calls_in`, `jobs_running`, `vm_lock`) supplies facts and carries out a cut.

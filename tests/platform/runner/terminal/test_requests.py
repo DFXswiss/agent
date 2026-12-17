@@ -395,11 +395,21 @@ def test_a_cancelled_helper_and_a_cancelled_sshd_end_do_not_stay_behind(
     SIGTERM at once and SIGKILL after the grace (`spawner.abandon`), the cancellation goes on."""
     monkeypatch.setattr(spawner, "END_GRACE_S", 0.2)
     monkeypatch.setattr(terminal, "END_WAIT", 30.0)
-    context = _limactl(tmp_path, "exec /bin/sleep 30")
+    helper = tmp_path / "helper.pid"
+    context = _limactl(tmp_path, f'echo "$$" > "{helper}"; exec /bin/sleep 30')
 
-    async def main() -> tuple[bool, int | None]:
+    def ended(pid: int) -> bool:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        return False
+
+    async def main() -> tuple[bool, bool, int | None]:
         task = asyncio.ensure_future(terminal.vm_shell(context, "agent-vm-1", ["hostkey"], 30))
-        await asyncio.sleep(0.2)
+        while not helper.exists() or not helper.read_text(encoding="utf-8").strip():
+            await asyncio.sleep(0.02)
+        pid = int(helper.read_text(encoding="utf-8"))
         task.cancel()
         try:
             await task
@@ -407,6 +417,10 @@ def test_a_cancelled_helper_and_a_cancelled_sshd_end_do_not_stay_behind(
             cancelled = True
         else:
             cancelled = False
+        for _ in range(250):  # the helper ends on SIGTERM and is reaped
+            if ended(pid):
+                break
+            await asyncio.sleep(0.02)
         sshd = await asyncio.create_subprocess_exec(
             "sh", "-c", "trap '' TERM; exec sleep 30", stdin=asyncio.subprocess.PIPE
         )
@@ -417,9 +431,9 @@ def test_a_cancelled_helper_and_a_cancelled_sshd_end_do_not_stay_behind(
             await ending
         await asyncio.wait_for(sshd.wait(), 5)
         await asyncio.sleep(0.3)  # the timer of the helper's end runs as well
-        return cancelled, sshd.returncode
+        return cancelled, ended(pid), sshd.returncode
 
-    assert asyncio.run(main()) == (True, -9)
+    assert asyncio.run(main()) == (True, True, -9)
 
 
 def test_a_helper_whose_descendant_keeps_stdout_does_not_hold_the_request(tmp_path: Path) -> None:

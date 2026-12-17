@@ -228,13 +228,19 @@ def end(process: asyncio.subprocess.Process, done: Callable[[], None] | None = N
 
 def abandon(process: asyncio.subprocess.Process) -> None:
     """End a process of `start` for a caller that is cancelled (also while the event loop ends), with nothing awaited
-    and no task made: SIGTERM now (`sudo` relays it to its command, which SIGKILL could not reach), then after
-    `END_GRACE_S` a timer of the loop sends SIGKILL if it still runs and closes the runner's ends of its pipes. The
-    process itself is reaped by the event loop's child watcher; a descendant that held a pipe gets EPIPE when it
-    writes."""
+    and no task made: SIGTERM now (`sudo` relays it to its command, which SIGKILL could not reach) and the runner's
+    ends of its pipes closed now (a descendant that held one gets EPIPE when it writes); after `END_GRACE_S` a timer of
+    the loop sends SIGKILL if it still runs. A loop that closes within the grace runs no timer: the process then has
+    SIGTERM only, and asyncio's transport sends SIGKILL when it is collected. The process itself is reaped by the
+    event loop's child watcher."""
     if process.returncode is None:
         with contextlib.suppress(ProcessLookupError):
             process.terminate()
+    transport = process._transport  # type: ignore[attr-defined]  # asyncio's own
+    for descriptor in (0, 1, 2):  # only the pipes: closing the transport itself would SIGKILL at once
+        pipe = transport.get_pipe_transport(descriptor)
+        if pipe is not None:
+            pipe.close()
     asyncio.get_running_loop().call_later(END_GRACE_S, _kill_and_close, process)
 
 

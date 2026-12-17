@@ -810,8 +810,10 @@ def workvms_for(context: Any) -> WorkVms | None:
         config.vm_class, db, lambda: str(lima_home(context.host.env)), device_admission.disk_in_flight
     )
 
+    shell_log = _logger(context)
+
     def shell_for(vm: WorkVm) -> VmShell:
-        return VmShell(command, vm.slot, vm.lima_name)
+        return VmShell(command, vm.slot, vm.lima_name, log=shell_log)
 
     settings = Settings(
         slots=count,

@@ -280,7 +280,8 @@ def test_the_lingering_calls_of_a_vm_are_bounded(
     affected."""
     monkeypatch.setattr(shell, "LINGER_LIMIT", 2)
     started = counting_starts(monkeypatch)
-    blocked = vm(limactl)
+    logged: list[str] = []
+    blocked = VmShell(SlotCommand((), limactl=str(limactl)), 0, "wvm-0a1b2c3d", log=logged.append)
 
     async def body() -> tuple[list[ShellResult], int, ShellResult, bool]:
         results = [await blocked(["orphan", str(n)], stdin=None, timeout=0.2, limit=100) for n in range(4)]
@@ -296,6 +297,7 @@ def test_the_lingering_calls_of_a_vm_are_bounded(
     results, starts, elsewhere, cleared = asyncio.run(body())
     assert results == [ShellResult(EXIT_TIMEOUT, b"", False)] * 2 + [ShellResult(shell.EXIT_REFUSED, b"", False)] * 2
     assert starts == 2
+    assert logged == ["runner.workvm shell_refused slot=0 vm=wvm-0a1b2c3d lingering=2"] * 2
     assert elsewhere == ShellResult(0, b"", False)
     assert cleared
 

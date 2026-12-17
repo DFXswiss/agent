@@ -4489,7 +4489,8 @@ covers that.
   - Verdict: stays
   - Kind: admit
   - Where: `src/agent_runner/workvm/shell.py` `VmShell.__call__`, `LINGER_LIMIT`, `EXIT_REFUSED`, `lingering`
-  - Decides: that a `limactl shell` call to a VM with `LINGER_LIMIT` calls still lingering (timed out, their descendant still holding stdout) starts no process and answers `EXIT_REFUSED`: a bound of the device's own processes and descriptors (ADR-820 section 3 item 1 and 2, like `MAX_PER_VM` of WV-47), so a guest that answers nothing costs a bounded number of them.
+  - Decides: that a `limactl shell` call to a VM with `LINGER_LIMIT` calls still lingering (timed out, their descendant still holding stdout) starts no process, answers `EXIT_REFUSED` and logs `runner.workvm shell_refused`: a bound of the device's own processes and descriptors (ADR-820 section 3 item 2, like `MAX_PER_VM` of WV-47), so a guest that answers nothing costs a bounded number of them.
+    The callers read the code as no answer from the VM, as a time-out (the job helper's answers `workvm_answer_invalid`, the health pass a silent VM with its alarm); a refusal code of its own in the answers and a metric for the hub are still missing (ADR-820 section 5).
   - Package: -
 
 ## Areas
