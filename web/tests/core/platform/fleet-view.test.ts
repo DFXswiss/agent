@@ -384,10 +384,7 @@ describe('the hardware of a device', () => {
     expect(hardwareTotals(device({}, null))).toEqual({ cores: null, memoryBytes: null, diskBytes: null });
     expect(
       hardwareTotals(
-        device(
-          { cpus: 0, memory_total_mib: 1.5 },
-          sample('2026-12-01T10:00:00.000Z', { disk_limit_bytes: null }),
-        ),
+        device({ cpus: 0, memory_total_mib: 1.5 }, sample('2026-12-01T10:00:00.000Z', { disk_limit_bytes: null })),
       ),
     ).toEqual({ cores: null, memoryBytes: null, diskBytes: null });
     expect(hardwareTotals(device({ cpus: '8', memory_total_mib: -1 })).cores).toBeNull();

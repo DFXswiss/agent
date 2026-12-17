@@ -619,15 +619,13 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
   ];
   // the hardware from `md` on: the table then scrolls sideways inside its frame; a phone's card keeps the short form
   // and the full list shows the hardware in a line of every row
-  const parts = PARTS.map(
-    (part): Column<DeviceItem> => ({
-      id: part,
-      header: t(HARDWARE_HEADERS[part]),
-      cell: (item) => <HardwarePart item={item} part={part} />,
-      priority: 2,
-      sortable: true,
-    }),
-  );
+  const parts = PARTS.map((part): Column<DeviceItem> => ({
+    id: part,
+    header: t(HARDWARE_HEADERS[part]),
+    cell: (item) => <HardwarePart item={item} part={part} />,
+    priority: 2,
+    sortable: true,
+  }));
   const figuresOf = (
     id: 'cores' | 'ram' | 'disk',
     value: (totals: HardwareTotals) => number | null,

@@ -1595,7 +1595,9 @@ describe('platform overview: the hardware of every device', () => {
     label(w, THIRD, 'builder', 401);
     mount(w, at, '/platform/fleet');
     await waitFor(() => expect(devices()).toHaveLength(5));
-    await waitFor(() => expect(within(row(DEVICE)).getByTestId('platform-fleet.device.link')).toHaveTextContent('dfx05'));
+    await waitFor(() =>
+      expect(within(row(DEVICE)).getByTestId('platform-fleet.device.link')).toHaveTextContent('dfx05'),
+    );
     return w;
   }
 
@@ -1643,7 +1645,8 @@ describe('platform overview: the hardware of every device', () => {
     expect(within(frame).getByRole('table').className).toContain('md:w-max');
     // the hardware stands in the table from md on; the card of a phone keeps its short form
     expect(cell(DEVICE, 'chip').className).toContain('hidden md:table-cell');
-    expect(cell(DEVICE, 'name').className).not.toContain('hidden md:table-cell');
+    expect(cell(DEVICE, 'chip').classList.contains('hidden')).toBe(true);
+    expect(cell(DEVICE, 'name').classList.contains('hidden')).toBe(false);
     const order = () => devices().map((item) => item.dataset.device);
     const sortBy = (column: string) =>
       fireEvent.click(
@@ -1685,7 +1688,9 @@ describe('platform overview: the hardware of every device', () => {
         /^Type: Mac · Model: Studio · Chip: M3 · Variant: Ultra · CPU cores \(logical\): 28 · Total RAM: 96 GiB · Total disk: 2\.0 TiB$/,
       ),
     );
-    expect(line(THIRD)).toHaveTextContent(/^Model: Dell PowerEdge R640 · CPU cores \(logical\): 24 · Total disk: 100 GiB$/);
+    expect(line(THIRD)).toHaveTextContent(
+      /^Model: Dell PowerEdge R640 · CPU cores \(logical\): 24 · Total disk: 100 GiB$/,
+    );
     expect(line(FIFTH)).toHaveTextContent(/^CPU cores \(logical\): 8 · Total disk: 100 GiB$/);
     // a device that reported nothing has no line
     expect(line(FOURTH)).toBeNull();
@@ -1698,7 +1703,11 @@ describe('platform overview: the hardware of every device', () => {
     fireEvent.change(sort, { target: { value: 'cores' } });
     expect(devices().map((item) => item.dataset.device)).toEqual([DEVICE, THIRD, OTHER_DEVICE, FIFTH, FOURTH]);
     fireEvent.change(sort, { target: { value: 'chip' } });
-    expect(devices().map((item) => item.dataset.device).slice(-2)).toEqual([DEVICE, OTHER_DEVICE]);
+    expect(
+      devices()
+        .map((item) => item.dataset.device)
+        .slice(-2),
+    ).toEqual([DEVICE, OTHER_DEVICE]);
   });
 
   it('speaks German in the line of the full list', async () => {
@@ -1709,6 +1718,8 @@ describe('platform overview: the hardware of every device', () => {
     expect(within(row(OTHER_DEVICE)).getByTestId('platform-fleet.device.hardware-line')).toHaveTextContent(
       /^Typ: MacBook · Modell: Pro · Chip: M4 · Variante: Max · CPU-Kerne \(logisch\): 14 · RAM gesamt: 36 GiB · Speicher gesamt: 100 GiB$/,
     );
-    expect(within(screen.getByTestId('platform-fleet.all.sort')).getByRole('option', { name: 'grösster Speicher' })).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId('platform-fleet.all.sort')).getByRole('option', { name: 'grösster Speicher' }),
+    ).toBeInTheDocument();
   });
 });
