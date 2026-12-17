@@ -290,7 +290,7 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # requests of the default and of a workgroup (PR-STALE-BY-PERSON); the merged pull requests with reviews or fixes
     # pending of the default and of a workgroup (ADR-1153 decision 8); and the task's pull requests on their own
     # sub-page of the task at a glance (#1245: a deep link was answered 404)
-    assert len(SPA_ROUTES) == 95
+    assert len(SPA_ROUTES) == 97
     assert {"/o/{org}/repos/{owner}/{name}", "/o/{org}/repos/{former}", "/o/{org}/t/{task}/pulls"} <= set(SPA_ROUTES)
     assert {"/o/{org}/pulls/obligations", "/o/{org}/w/{wg}/pulls/obligations"} <= set(SPA_ROUTES)
     assert "/subscriptions/limits/{subscription}" in SPA_ROUTES

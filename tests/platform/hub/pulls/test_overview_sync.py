@@ -29,10 +29,16 @@ ALIASES: Mapping[str, str] = MappingProxyType({"api": "example-org/backend"})
 
 
 def write(
-    connection: psycopg.Connection[Any], names: list[str], *, at: float = 0.0, entries: tuple[CoreRepo, ...] = (AGENT, API)
+    connection: psycopg.Connection[Any],
+    names: list[str],
+    *,
+    at: float = 0.0,
+    entries: tuple[CoreRepo, ...] = (AGENT, API),
 ) -> sync.SyncResult:
     with connection.transaction():
-        return sync.write_list(connection, ORG, entries, ALIASES, FIXED_NOW + timedelta(seconds=at), names)
+        return sync.write_list(
+            connection, ORG, entries, ALIASES, FIXED_NOW + timedelta(seconds=at), overview_names=names
+        )
 
 
 def listed(connection: psycopg.Connection[Any]) -> list[tuple[Any, ...]]:
@@ -157,7 +163,10 @@ def test_a_repository_read_only_for_the_overview_takes_no_part_in_coordination(
             pull=("example-org/extra", 1),
         )
         assert tasks.link_title(writer, org_id=UUID(ORG), pull=(extra, 1), title="01a2742e - x", now=FIXED_NOW) is None
-        assert tasks.link_title(writer, org_id=UUID(ORG), pull=(UUID(USER), 1), title="01a2742e - x", now=FIXED_NOW) is None
+        assert (
+            tasks.link_title(writer, org_id=UUID(ORG), pull=(UUID(USER), 1), title="01a2742e - x", now=FIXED_NOW)
+            is None
+        )
         stages = {row[2] for row in writer.execute(glance_check._REPOS).fetchall()}
         assert "example-org/extra" not in stages
         assert "dfxswiss/agent" in stages

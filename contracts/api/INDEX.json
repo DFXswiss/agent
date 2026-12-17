@@ -6840,7 +6840,7 @@
       },
       "request_kind": "body",
       "request": "api/org-pull-overview-put.request.json",
-      "response": "api/org-pull-overview.response.json",
+      "response": "api/org-pull-overview-put.response.json",
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-1516"

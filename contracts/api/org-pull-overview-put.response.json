@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-pull-overview-put.response.json",
+  "title": "PUT /v1/orgs/{org}/pull-overview response",
+  "description": "ADR-1516 section 1: the organization's list of repositories of the open pull request overview as the hub stored it, the answer of GET.",
+  "$ref": "org-pull-overview.response.json"
+}

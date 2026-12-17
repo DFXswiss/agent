@@ -23,7 +23,7 @@ alias has no mapping (`read_error` `alias_unmapped`: kept, never skipped). A pas
 Without `AGENT_HUB_CORE_REPOS_ORG` nothing is written. No GitHub call: the reader (ADR-1137 sections 2 and 3) fills
 the GitHub facts of these rows.
 
-The overview setting of that organization (`hub.org_pull_overview`, ADR-1516 section 2) adds the repositories it names
+The overview setting of that organization (`hub.core_pull_overview`, ADR-1516 section 2) adds the repositories it names
 that no entry of the file takes (a named entry or a mapped alias, compared in lower case): each is one more pair
 `(None, owner/name)` without branches, listed with `coordinated` false, so the reader reads it and no coordination of
 A38 takes it. Every pair of the file is `coordinated`; a repository that moves between the file and the setting keeps
@@ -110,7 +110,7 @@ def overview_entries(names: Sequence[str], wanted: Sequence[tuple[CoreRepo, Pair
 
 
 def _list_repo(
-    connection: Any, org_id: str, pair: Pair, listed: Mapping[Pair, str], now: datetime, coordinated: bool
+    connection: Any, org_id: str, pair: Pair, listed: Mapping[Pair, str], now: datetime, *, coordinated: bool
 ) -> tuple[str, str]:
     """The listed row of `pair` (`id`, how it came): `kept`, `relisted` or `listed` (module docstring, step 3), with
     `coordinated` as given."""
@@ -168,6 +168,7 @@ def write_list(
     entries: Sequence[CoreRepo],
     aliases: Mapping[str, str],
     now: datetime,
+    *,
     overview_names: Sequence[str] = (),
 ) -> SyncResult:
     """Write `entries` and the repositories of the overview setting `overview_names` for `org_id` (module docstring) in
@@ -198,7 +199,7 @@ def write_list(
     added: list[str] = []
     relisted: list[str] = []
     for entry, pair in wanted:
-        row_id, how = _list_repo(connection, org_id, pair, listed, now, coordinated[pair])
+        row_id, how = _list_repo(connection, org_id, pair, listed, now, coordinated=coordinated[pair])
         if how == "listed":
             added.append(entry.key)
         elif how == "relisted":
@@ -221,7 +222,7 @@ def sync_repos(context: Any) -> SyncResult | None:
             entries,
             context.config.core_repo_aliases,
             context.clock(),
-            overview.setting(connection, org_id),
+            overview_names=overview.setting(connection, org_id),
         )
     _log(result)
     return result
@@ -238,7 +239,7 @@ def sync_in(connection: Any, config: Any, org_id: UUID, now: datetime) -> SyncRe
         core_repos.load(),
         config.core_repo_aliases,
         now,
-        overview.setting(connection, org_id),
+        overview_names=overview.setting(connection, org_id),
     )
     _log(result)
     return result

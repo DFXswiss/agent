@@ -1,6 +1,6 @@
 """The open pull request overview of an organization (ADR-1516): its setting and the counts of its page.
 
-- `hub.org_pull_overview` holds at most one row per organization: the ordered list of its repositories. There is no
+- `hub.core_pull_overview` holds at most one row per organization: the ordered list of its repositories. There is no
   default and no list in the code: without a row the setting is empty and the page shows no repository.
 - `answer(connection, org)`: `{repos, set_at}` of `GET /v1/orgs/{org}/pull-overview` (a member of the organization).
 - `put(connection, org, user, repos, now=...)`: `PUT /v1/orgs/{org}/pull-overview` (an admin of the organization): the
@@ -48,7 +48,7 @@ COUNTS: LiteralString = (
     "SELECT s.name, CASE WHEN r.id IS NULL OR r.read_at IS NULL OR r.read_error IS NOT NULL"
     " OR r.read_at < %(now)s - make_interval(secs => %(stale)s) THEN NULL"
     " ELSE (SELECT count(*) FROM hub.core_pull p WHERE p.repo_id = r.id AND p.state = 'open') END"
-    " FROM hub.org_pull_overview o CROSS JOIN LATERAL unnest(o.repos) WITH ORDINALITY AS s(name, position)"
+    " FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) WITH ORDINALITY AS s(name, position)"
     " LEFT JOIN hub.core_repo r ON r.org_id = o.org_id AND r.unlisted_at IS NULL AND r.full_name = lower(s.name)"
     " WHERE o.org_id = %(org)s ORDER BY s.position"
 )
@@ -59,13 +59,13 @@ requests of a repository)."""
 
 def setting(connection: Connection, org_id: UUID | str) -> list[str]:
     """The repositories of the organization's setting in its order; empty without a row."""
-    row = connection.execute("SELECT repos FROM hub.org_pull_overview WHERE org_id = %s", (org_id,)).fetchone()
+    row = connection.execute("SELECT repos FROM hub.core_pull_overview WHERE org_id = %s", (org_id,)).fetchone()
     return [] if row is None else list(row[0])
 
 
 def answer(connection: Connection, org_id: UUID) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/pull-overview` (module docstring)."""
-    row = connection.execute("SELECT repos, set_at FROM hub.org_pull_overview WHERE org_id = %s", (org_id,)).fetchone()
+    row = connection.execute("SELECT repos, set_at FROM hub.core_pull_overview WHERE org_id = %s", (org_id,)).fetchone()
     return {"repos": [] if row is None else list(row[0]), "set_at": None if row is None else format_time(row[1])}
 
 
@@ -91,14 +91,14 @@ def put(connection: Connection, org_id: UUID, user: UUID, repos: Sequence[str], 
     wanted = check(repos)
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))  # the audit lock before the row
     row = connection.execute(
-        "SELECT repos FROM hub.org_pull_overview WHERE org_id = %s FOR UPDATE", (org_id,)
+        "SELECT repos FROM hub.core_pull_overview WHERE org_id = %s FOR UPDATE", (org_id,)
     ).fetchone()
     before = None if row is None else list(row[0])
     if before == wanted:
         unchanged()
         return False
     connection.execute(
-        "INSERT INTO hub.org_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s)"
+        "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s)"
         " ON CONFLICT (org_id) DO UPDATE SET repos = EXCLUDED.repos, set_by = EXCLUDED.set_by,"
         " set_at = EXCLUDED.set_at",
         (org_id, wanted, user, now),

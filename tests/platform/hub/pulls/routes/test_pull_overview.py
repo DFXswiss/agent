@@ -39,17 +39,13 @@ def get(desk: Desk, path: str, status: int = 200, actor: Any = None) -> Json:
 
 def put(desk: Desk, repos: Any, status: int = 200, actor: Any = None) -> Json:
     extensions = NOT_CONTRACT if status != 200 else {}
-    response = (actor or desk.scene.admin).browser.put(
-        setting_path(desk), json={"repos": repos}, extensions=extensions
-    )
+    response = (actor or desk.scene.admin).browser.put(setting_path(desk), json={"repos": repos}, extensions=extensions)
     assert response.status_code == status, response.text
     return dict(response.json())
 
 
 def audit(desk: Desk) -> list[tuple[str, Any]]:
-    rows = desk.fleet.rows(
-        "SELECT actor_id, detail FROM hub.audit WHERE action = 'org.pull_overview' ORDER BY seq"
-    )
+    rows = desk.fleet.rows("SELECT actor_id, detail FROM hub.audit WHERE action = 'org.pull_overview' ORDER BY seq")
     return [(str(row[0]), row[1]) for row in rows]
 
 
@@ -75,7 +71,7 @@ def frames(published: publish.MemoryPublisher) -> list[Any]:
 def test_an_organization_without_a_setting_has_no_repository_and_no_count(desk: Desk) -> None:
     assert get(desk, setting_path(desk)) == {"repos": [], "set_at": None}
     assert get(desk, counts_path(desk)) == {"repos": []}
-    assert desk.fleet.rows("SELECT count(*) FROM hub.org_pull_overview") == [(0,)]
+    assert desk.fleet.rows("SELECT count(*) FROM hub.core_pull_overview") == [(0,)]
 
 
 def test_an_admin_sets_the_list_every_member_reads_it_and_a_change_is_audited_and_kept(
@@ -97,7 +93,7 @@ def test_an_admin_sets_the_list_every_member_reads_it_and_a_change_is_audited_an
     reordered = put(desk, list(reversed(SETTING)))
     assert reordered["repos"] == list(reversed(SETTING))
     assert audit(desk)[-1] == (admin, {"before_count": 4, "count": 4})
-    assert desk.fleet.rows("SELECT count(*) FROM hub.row_history WHERE table_name = 'org_pull_overview'") == [(1,)]
+    assert desk.fleet.rows("SELECT count(*) FROM hub.row_history WHERE table_name = 'core_pull_overview'") == [(1,)]
     assert len(frames(published)) == 2
     # the empty list is a setting too
     assert put(desk, [])["repos"] == []
@@ -111,7 +107,7 @@ def test_only_an_admin_writes_and_a_stranger_reads_nothing(desk: Desk) -> None:
     assert response.status_code in (403, 404)
     for path in (setting_path(desk), counts_path(desk)):
         assert desk.scene.stranger.browser.get(path).status_code == 404
-    assert desk.fleet.rows("SELECT count(*) FROM hub.org_pull_overview") == [(0,)]
+    assert desk.fleet.rows("SELECT count(*) FROM hub.core_pull_overview") == [(0,)]
 
 
 def test_a_malformed_or_repeated_entry_and_a_long_list_are_refused(desk: Desk) -> None:
@@ -122,11 +118,9 @@ def test_a_malformed_or_repeated_entry_and_a_long_list_are_refused(desk: Desk) -
         "params_invalid",
     )
     assert put(desk, "example-org/app", status=400)["error"] == "request_invalid"
-    response = desk.scene.admin.browser.put(
-        setting_path(desk), json={"repos": [], "more": 1}, extensions=NOT_CONTRACT
-    )
+    response = desk.scene.admin.browser.put(setting_path(desk), json={"repos": [], "more": 1}, extensions=NOT_CONTRACT)
     assert response.status_code == 400
-    assert desk.fleet.rows("SELECT count(*) FROM hub.org_pull_overview") == [(0,)]
+    assert desk.fleet.rows("SELECT count(*) FROM hub.core_pull_overview") == [(0,)]
     with pytest.raises(Exception, match="params_invalid"):
         overview.check([f"example-org/r{index}" for index in range(overview.MAX_REPOS + 1)])
 

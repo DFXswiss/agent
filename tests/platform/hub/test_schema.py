@@ -1349,6 +1349,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("read_failure_at", TS),
         ("read_failure_remaining", INT),
         ("read_failure_reset_at", TS),
+        # a repository read only for the open pull request overview takes no part in coordination (ADR-1516 section 2,
+        # migration 20261217195912_pull_overview)
+        ("coordinated", BOOL),
     ],
     "core_branch": [
         ("id", U),
@@ -1476,6 +1479,14 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("created_at", TS),
         ("removed_at", TS),
         ("removed_by", U),
+    ],
+    # an organization's list of repositories of the open pull request overview (ADR-1516 section 1, migration
+    # 20261217195912_pull_overview)
+    "core_pull_overview": [
+        ("org_id", U),
+        ("repos", A),
+        ("set_by", U),
+        ("set_at", TS),
     ],
     # the stages of a merged core pull request and its revert (TASK-GLANCE, migration
     # 20261214173809_core_pull_stages)
@@ -3948,6 +3959,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "core_review",
             "core_pull_ignore",
             "core_pull_stage",
+            "core_pull_overview",
         ):
             # a board and a column are archived, a status leaves a column by an ended row (E-66; ADR-906 section 3,
             # migration 20261214072649_boards);
@@ -3956,7 +3968,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # the current rows of the core repositories' pull requests are overwritten, every version kept by
             # hub.keep_row(), an unlisted repository or branch is marked (E-66; ADR-1137 section 4, migration
             # 20261214110324_core_pulls); an ignored core pull request is ended by a mark (migration
-            # 20261214222314_core_pull_ignore);
+            # 20261214222314_core_pull_ignore); the list of the open pull request overview is overwritten by an
+            # admin's change, every version kept by hub.keep_row() (ADR-1516, migration 20261217195912_pull_overview);
             # a handed-over renewal is kept, its confirmation is set once (E-66; ADR-538 section 6, migration
             # 20261211140635_renewal_handover); a handed-over minted token alike (migration
             # 20261215193222_minted_handover);

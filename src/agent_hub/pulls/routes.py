@@ -288,7 +288,11 @@ class OverviewRequest(Closed):
 async def get_open_counts(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
     now = context.clock()
     return await _read(
-        context, principal, org, "open_counts", lambda connection, org_id, _user: overview.counts(connection, org_id, now)
+        context,
+        principal,
+        org,
+        "open_counts",
+        lambda connection, org_id, _user: overview.counts(connection, org_id, now),
     )
 
 

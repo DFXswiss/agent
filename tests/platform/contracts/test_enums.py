@@ -603,6 +603,9 @@ and the action stays so the audit rows stored while it existed keep a known acti
 PULL_IGNORE_AUDIT = "pull_ignore.add pull_ignore.remove"
 """ADR-1035 amendment 1 as ADR-1137 re-keys it (contracts/changes/ADR-1035.md): a member ignores a pull request of a
 core repository in their own reads or no longer does."""
+ADR1516_AUDIT = "org.pull_overview"
+"""ADR-1516 (contracts/changes/ADR-1516.md): an admin changed the organization's list of the open pull request
+overview."""
 PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 """contracts/changes/PR-AGE-RESPONSIBLE.md: a member set the responsible person of a pull-request link."""
 ADR1106_AUDIT = "mac_booking.end mac_booking.book mac_booking.assign"

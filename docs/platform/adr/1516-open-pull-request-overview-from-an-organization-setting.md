@@ -34,7 +34,7 @@ The task 01a28589 passed on the order as the owner's request, in these words of 
 
 ### 1. The setting
 
-- `hub.org_pull_overview` holds at most one row per organization: the ordered list of `owner/name`, at most 50, each once in any case.
+- `hub.core_pull_overview` holds at most one row per organization: the ordered list of `owner/name`, at most 50, each once in any case.
 - No migration writes a row and the code holds no list: an organization without a row has an empty list.
 - `GET /v1/orgs/{org}/pull-overview` answers it to every member; `PUT` takes the whole list from an admin (`org:admin`), audited `org.pull_overview` with the number of entries before and after.
 - An unchanged list writes nothing; a change overwrites the row, and `hub.row_history` keeps the old one (E-66).
