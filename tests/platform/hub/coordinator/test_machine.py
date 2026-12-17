@@ -305,6 +305,38 @@ def test_a_red_light_check_and_the_findings_of_review_1_go_into_one_fix_job() ->
     assert (both.order.kind, both.order.comment_id, both.rounds) == ("fix_checks", 9, 2)
 
 
+def test_a_review_a_red_light_check_left_running_is_waited_for_not_ordered_again() -> None:
+    """ADR-1478: the job `rerun` of a red light check leaves Review 1 running - once the re-run shows, the machine waits
+    for that review again with its tries (no second `review_1` job, no second dispatch of the light checks); a
+    `fix_checks` job without run 1 leaves Review 2 running the same way; after the fix job with run 1, which ended
+    Review 1, the next `review_1` job names no light checks, since they ran on the head."""
+    reviewing = delivered(step(facts(light=LIGHT, branch="feature"), State()))
+    assert (reviewing.lit, reviewing.running) == (True, (1,))
+    red = facts(light=LIGHT, branch="feature", ci="failure", rerun=((5, 1),))
+    rerun = delivered(step(red, reviewing, timedelta(minutes=5)))
+    assert rerun.order is not None
+    assert (rerun.step, rerun.order.kind, rerun.tries, rerun.running) == ("rerun", "rerun", 1, (1,))
+    later = timedelta(minutes=8)
+    waiting = step(replace(red, ci="pending"), rerun, later)
+    assert (waiting.step, waiting.order, waiting.tries, waiting.since) == ("review_1", rerun.order, 1, NOW + later)
+    assert step(replace(red, ci="success"), waiting, later + machine.REVIEW_WAIT) == waiting  # the wait counts anew
+    # Review 2 runs and a light check goes red: the fix job leaves it running, and the machine waits for it again
+    second = delivered(step(facts(light=LIGHT, branch="feature", review1=clean(1)), State()))
+    assert (second.lit, second.running) == (False, (2,))
+    fixing = delivered(step(facts(light=LIGHT, branch="feature", review1=clean(1), ci="failure"), second))
+    assert fixing.order is not None
+    assert (fixing.order.kind, fixing.order.run, fixing.tries, fixing.running) == ("fix_checks", None, 1, (2,))
+    again = step(facts(light=LIGHT, branch="feature", review1=clean(1), ci="success"), fixing, later)
+    assert (again.step, again.order) == ("review_2", fixing.order)
+    # the fix job with run 1 ended Review 1: a new job without a second dispatch of the light checks
+    stopped = delivered(step(replace(red, rerun=()), reviewing, timedelta(minutes=5)))
+    assert stopped.order is not None
+    assert (stopped.order.kind, stopped.order.run, stopped.running, stopped.lit) == ("fix_checks", 1, (), True)
+    anew = step(replace(red, rerun=(), ci="success"), stopped, later)
+    assert anew.order is not None
+    assert (anew.order.kind, anew.order.light, anew.order.branch, anew.running) == ("review_1", (), None, (1,))
+
+
 def test_a_job_with_light_checks_survives_its_json() -> None:
     first = step(facts(light=LIGHT, branch="feature"), State())
     assert State.of(first.json(NOW)) == first

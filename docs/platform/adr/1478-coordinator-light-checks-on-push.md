@@ -44,7 +44,7 @@ The decision text for this ADR, one sentence per line:
 - In `DFXswiss/agent` these are `pr` and `head` for `platform-pr-check.yml` and `platform-static.yml`; in `DFXswiss/app` `pr`, `head` and `base` (the pull request's base branch) for `pr.yml`, which without `base` would run the whole Jest suite instead of the tests the change touches (`light.WITH_BASE`).
 - It names them only while the switch is on and the hub's last build of the pull request's facts says the head is no fork's.
 - The first head of a pull request without such a build gets no dispatch and keeps ADR-902.
-- A repeated `review_1` job of the same head names none.
+- Every later `review_1` job of the same head names none, also one after a fix job that ended Review 1 (`State.lit`).
 
 ### 2. A red light check before Review 2
 
@@ -52,6 +52,7 @@ The decision text for this ADR, one sentence per line:
 - While the switch gives the head light checks, a red check of the head before Review 2 ends the wait for the reviews: the job `rerun` of ADR-1467 where it applies, else `fix_checks`.
 - While Review 1 has no record yet, the fix job names run 1, and its text tells the session to end its review subagent with `subagent.stop` and post nothing of its result.
 - When Review 1 of the head found defects, the same fix job names its review comment as well, so one push fixes the findings and the failed check (the bundling of the owner's decision).
+- The job `rerun`, and a fix job without run 1, leave a running review as it is: once the re-run shows or the session ends its turn without a new head, the machine waits for that review's result again with its tries, and never orders the same run a second time (`State.running`).
 - The hub cannot stop a session's subagent: a review that the session does not end runs to its end and reviews a head that the fix replaces; its record names that head and counts for nothing on the new one.
 - A Review 1 that passed before the light check went red is not repeated for that head: the fix makes a new head, which gets both reviews again as today.
 

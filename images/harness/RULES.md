@@ -524,10 +524,14 @@ Operation types and parameter examples:
   with `failed_only: false`; a run of another pull request or one that still runs is refused (`rights_denied`):
   `{"type": "github.rerun", "params": {"repo": "example-org/example-repo", "run_id": 123456789}}`
 - `github.workflow_dispatch` – start a GitHub Actions workflow on the head branch of an open pull request of this task,
-  for an artefact only a workflow produces (visual baselines, goldens): `workflow` is the file name below
-  `.github/workflows/`, `ref` the branch, `inputs` optional (at most 10 texts).
+  for an artefact only a workflow produces (visual baselines, goldens), or for the light checks a Review 1 job of the
+  working mode `coordinator` names (ADR-1478): `workflow` is the file name below `.github/workflows/`, `ref` the
+  branch, `inputs` optional (at most 10 texts).
   The operation's contract holds the list of workflows per repository that may be started (today the visual baselines
-  of DFXswiss/app and the goldens of RealUnitCH/app), never one whose name holds deploy, release, prd, prod,
+  of DFXswiss/app and the goldens of RealUnitCH/app, and the light checks `platform-pr-check.yml` and
+  `platform-static.yml` of DFXswiss/agent and `pr.yml` of DFXswiss/app, which the platform admits only for a task in
+  the working mode `coordinator` while the switch `coordinator_light_on_push` is on, else `light_not_coordinated`),
+  never one whose name holds deploy, release, prd, prod,
   production or publish, and never a dispatch on develop, staging, main or master, a `refs/`, `heads/`, `tags/` or
   `remotes/` name or a SHA: such a request is refused at once (`params_invalid`, the pointer names the field).
   It runs only while the workflow file on your branch is the same as on the repository's default branch (a changed or
