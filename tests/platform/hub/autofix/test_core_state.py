@@ -262,6 +262,12 @@ def test_the_adapter_maps_the_central_state(checkpoints: Checkpoints) -> None:
     ):
         other = Core(checkpoints, **options)
         assert read(checkpoints, other.pull(1)).live is False
+    # a repository the hub reads only for the overview of ADR-1516 is not live for automatic conflict resolution
+    overview_only = Core(checkpoints, full_name="dfxswiss/overview-only")
+    overview_pull = overview_only.pull(1)
+    assert read(checkpoints, overview_pull).live is True
+    checkpoints.outbox.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", overview_only.repo)
+    assert read(checkpoints, overview_pull).live is False
 
 
 def test_the_adapter_reads_the_task_links_the_feed_and_the_conflicts(checkpoints: Checkpoints) -> None:

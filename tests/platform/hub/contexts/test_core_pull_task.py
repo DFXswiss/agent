@@ -149,6 +149,9 @@ def test_the_hub_names_its_core_repositories_to_the_devices_of_the_organization(
     core_org(ops.scene.org)
     listed = {"org_id": ops.scene.org, "repositories": [REPO.lower(), "example-org/zeta"]}
     assert error(client.get("/v1/device/core-repos")) == (200, listed)
+    # a repository the hub reads only for the overview of ADR-1516 is no core repository for the devices
+    ops.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE full_name = 'example-org/zeta'")
+    assert error(client.get("/v1/device/core-repos")) == (200, {**listed, "repositories": [REPO.lower()]})
     # a device of no workgroup of that organization gets nothing, not even the organization's ID
     core_org(new_id())
     assert error(client.get("/v1/device/core-repos")) == (200, nothing)
