@@ -31,13 +31,13 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Not measured: 357 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Since #1395: `GET /v1/me/github-identities` holds as [M25](#m25).
 - Since #1433: the three merge-order routes `/v1/workgroups/{wg}/merge-orders` hold as [M34](#m34) to [M36](#m36).
-- Routes: 525 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 44 rows - 14 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 30 held (one of them also an open call; section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; since #1437: the violation V15 of #1415 became M32; since #1447: M7 became the violation [V16](#v16)).
+- Routes: 528 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
+- Measured per request: 49 rows - 14 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 35 held (one of them also an open call; section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; since #1437: the violation V15 of #1415 became M32; since #1447: M7 became the violation [V16](#v16)).
 - Partly measured: 6 rows.
-- Not measured: 355 rows besides the 120 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Not measured: 353 rows besides the 120 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Since #1395: `GET /v1/me/github-identities` holds as [M25](#m25).
 - Since #1447: `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16), until then the held entry M7, because its read of a task's children had requests over 100 ms.
-- Since #1508: `GET /v1/me/devices` holds as [M38](#m38) and `GET /v1/orgs/{org}/devices` as [M39](#m39), measured at the hub by the runner version timing test; two rows fewer not measured.
+- Since #1508: `GET /v1/me/devices` holds as [M38](#m38) and `GET /v1/orgs/{org}/devices` as [M39](#m39), measured at the hub by the runner version timing test; #1508 also recounted the three lines above from the route table (they said 525 rows, 30 held and 355 not measured before it).
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
 - The newest entries: #1417 and #1419 [M10](#m10) to [M12](#m12), #1415 [M16](#m16) to [M21](#m21), #1437 [M32](#m32) (the violation V15 of #1415, repaired), #1397 [M22](#m22) to [M24](#m24) (their IDs since #1438), #1384 [M30](#m30) and [M31](#m31) (renumbered by #1446; #1440 had renumbered them as well, and its IDs are gone), #1394 [M26](#m26), #1478 the light check of [M31](#m31).
 
