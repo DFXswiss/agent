@@ -46,7 +46,8 @@ His words: "macht das alles sinn? falls ja dann go".
 ### 2. The cancellers leave the queue alone (ADR-1458)
 
 - GitHub creates a branch for each queue entry, and a push of that branch would start `ci-cancel.yml`, whose job `platform-pr-check` would join the group of the queue's run and could cancel it.
-- So the push trigger of `ci-cancel.yml` ignores the queue's branches: `branches: ["**", "!gh-readonly-queue/**"]`.
+- So the push trigger of `ci-cancel.yml` ignores the queue's branches: `!gh-readonly-queue/**` in its `branches`.
+- Since the last addendum of [ADR-957](957-fewer-ci-runs-per-head.md) it ignores exactly `develop`, `staging` and `main` as well: `branches: ["**", "!develop", "!staging", "!main", "!gh-readonly-queue/**"]`.
 
 ### 3. The hub orders no direct merge on a queued base
 

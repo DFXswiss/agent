@@ -114,7 +114,7 @@ SCRIPT = re.compile(
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "ec3434d1cb67f039bdcad548008ac36f59aa8c449955bdd4dc6fbcc77ab19e38",
-    f"{WF}ci-cancel.yml": "d171985d4f361b1c694b8f9b32f80929652030edd28f1cfeb5152ad028a0b97e",
+    f"{WF}ci-cancel.yml": "f6b3ad77b6dcdd869bc3742a076185350bc51ec3c0c144c0d00008e6c919ad46",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
     f"{WF}{RELEASE_GATE_FILE}": "6c00ec49571d6ce4e03324ecdcc7b0b4db44387039f06905116144eeb7bff18e",
@@ -219,11 +219,13 @@ LIGHT_TRIGGERS = frozenset({"push", "workflow_dispatch"})
 """A light workflow has no `pull_request` trigger at all (ADR-957): the release pull requests take the result of the
 push run of their head's commit."""
 BRANCHES = frozenset({"develop", "staging", "main"})
-CANCEL_PUSH = {"branches": ["**", "!gh-readonly-queue/**"]}
-"""The push trigger of the canceller: every branch, develop, staging and main included; on these three branches every
-job's group is one of its own (`CANCEL_KEY`), so their push cancels nothing. The branches of the merge queue are left
-out (ADR-1458): the queue's run of a light workflow is keyed by its branch, and a canceller of the queue's push would
-join that group and cancel the run."""
+CANCEL_PUSH = {"branches": ["**", "!develop", "!staging", "!main", "!gh-readonly-queue/**"]}
+"""The push trigger of the canceller: every branch, nested names included, but exactly develop, staging and main and
+the merge queue's branches (ADR-957, addendum; ADR-1458). A push to develop, staging or main starts no canceller run,
+so it shows no cancel check and cancels nothing: the push runs of these branches are the light checks and the release
+pull requests' results, and a heavy suite a person started there runs to its end. The queue's run of a light workflow
+is keyed by its branch, and a canceller of the queue's push would join that group and cancel the run. A filter of
+branches alone starts no run for a tag push."""
 RELEASE_BASES = frozenset({"staging", "main"})
 """The bases of the release pull requests: the only `pull_request` branch filter a workflow may have."""
 RELEASE_TYPES = ["opened", "synchronize", "reopened"]
@@ -376,28 +378,79 @@ LIGHT_TRIGGER_SET = {
 }
 SIGNAL_TYPES = ["opened", "reopened", "synchronize", "edited", "ready_for_review"]
 CANCEL_TRIGGER_SET = {"push": CANCEL_PUSH, "pull_request": {"types": ["closed"]}}
-"""The canceller: a push to every branch but the merge queue's (ADR-1458) and the close of a pull request."""
+"""The canceller: a push to every branch but develop, staging, main and the merge queue's (ADR-957, ADR-1458) and the
+close of a pull request."""
 CANCEL_EXPRESSION = (
     "github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && "
     "github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && "
     "format('refs/heads/{0}', github.head_ref) || format('refs/pull/{0}/merge', github.event.pull_request.number)) "
     "|| github.ref"
 )
-REF_CANCEL_KEY = "${{ " + CANCEL_EXPRESSION + " }}"
-"""`CANCEL_EXPRESSION` alone: the pushed ref, or for a closed pull request the ref of its head branch in this repository
-(`refs/heads/<head_ref>`, what a dispatched run's `github.ref` is). A closed release pull request, fork pull request or
-other pull request whose head is develop, staging or main keys by its own `refs/pull/<n>/merge` (the group of its own
-`pull_request` runs), built from its number: `github.ref` of a pull request closed by its merge is its base branch, so
-it is never the key, and the close never cancels the push runs of its head or its base. No canceller job takes this key
-by itself: on a push to develop, staging or main it would cancel the run there (the mutations X-*-cancels-develop)."""
-CANCEL_KEY = (
+CANCEL_KEY = "${{ " + CANCEL_EXPRESSION + " }}"
+"""The key of every canceller group, light and heavy: the pushed ref of a feature branch (the trigger `CANCEL_PUSH`
+starts no run for develop, staging, main or the merge queue), or for a closed pull request the ref of its head branch
+in this repository (`refs/heads/<head_ref>`, what a dispatched run's `github.ref` is). A closed release pull request,
+fork pull request or other pull request whose head is develop, staging or main keys by its own `refs/pull/<n>/merge`
+(the group of its own `pull_request` runs), built from its number: `github.ref` of a pull request closed by its merge
+is its base branch, so it is never the key, and the close never cancels the push runs of its head or its base."""
+PUSH_GUARD_KEY = (
     "${{ (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || "
     "github.ref == 'refs/heads/main')) && format('none-{0}', github.run_id) || (" + CANCEL_EXPRESSION + ") }}"
 )
-"""The key of every canceller group, light and heavy: `REF_CANCEL_KEY`, but a push to develop, staging or main gets a
-group of its own (`none-<run id>`), so it never cancels a run there: the push run of a light workflow is the light check
-itself and the release pull request's result (ADR-957), and a heavy suite a person started there runs to its end and
-reports on the commit it started on (ADR-957, addendum)."""
+"""The former key, with a group of its own for a push to develop, staging or main: redundant since the trigger leaves
+those pushes out, so a canceller job that still carries it is a breach (the mutations X-*-keeps-the-push-guard)."""
+
+
+def _glob(pattern: str) -> re.Pattern[str]:
+    """A branch filter pattern of GitHub's filter cheat sheet: `**` any characters, `*` any but `/`, `?` one character
+    but `/`; the other characters literally (the canceller's patterns use no other special character)."""
+    out = ""
+    index = 0
+    while index < len(pattern):
+        if pattern.startswith("**", index):
+            out, index = out + ".*", index + 2
+        elif pattern[index] == "*":
+            out, index = out + "[^/]*", index + 1
+        elif pattern[index] == "?":
+            out, index = out + "[^/]", index + 1
+        else:
+            out, index = out + re.escape(pattern[index]), index + 1
+    return re.compile(out)
+
+
+def push_starts_a_run(spec: Any, ref: str) -> bool:
+    """Whether GitHub starts a `push` run of a workflow whose push trigger is `spec` for the pushed `ref`: no filter
+    runs for every branch and tag; a filter of branches alone (`branches` or `branches-ignore`) runs for no tag, and a
+    filter of tags alone for no branch. Under `branches` the patterns are read in order, a `!` pattern excludes what an
+    earlier one included, and the last match decides."""
+    spec = spec if isinstance(spec, dict) else {}
+    branch = ref.removeprefix("refs/heads/") if ref.startswith("refs/heads/") else None
+    tag = ref.removeprefix("refs/tags/") if ref.startswith("refs/tags/") else None
+    has_branches = "branches" in spec or "branches-ignore" in spec
+    has_tags = "tags" in spec or "tags-ignore" in spec
+    name, include, ignore = (
+        (branch, spec.get("branches"), spec.get("branches-ignore"))
+        if branch is not None
+        else (tag, spec.get("tags"), spec.get("tags-ignore"))
+    )
+    if name is None:
+        return False
+    if not has_branches and not has_tags:
+        return True
+    if (branch is not None and not has_branches) or (tag is not None and not has_tags):
+        return False
+    if ignore is not None:
+        return not any(_glob(str(pattern)).fullmatch(name) for pattern in ignore)
+    matched = False
+    for pattern in include or []:
+        text = str(pattern)
+        if text.startswith("!"):
+            matched = matched and not _glob(text[1:]).fullmatch(name)
+        elif _glob(text).fullmatch(name):
+            matched = True
+    return matched
+
+
 MANUAL_ONLY: dict[str, dict[str, Any]] = {"workflow_dispatch": {}}
 TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     "agent-core-dev.yaml": {"push": {"branches": ["develop"]}, "workflow_dispatch": {}},
@@ -828,31 +881,69 @@ def test_the_testing_spec_keeps_no_stale_ci_claim() -> None:
     assert [wrong for wrong in TESTING_WRONG if wrong in text] == []
 
 
-@pytest.mark.parametrize("branch", sorted(BRANCHES))
-@pytest.mark.parametrize("name", sorted(LIGHT_FILES))
-def test_no_canceller_job_cancels_a_long_lived_branch_s_light_push_run(name: str, branch: str) -> None:
-    """A push to develop, staging or main gives the light workflows' canceller jobs a group of their own: the push run
-    of these branches is the light check itself and the release pull request's result (ADR-957), which a newer commit
-    of the branch cancels through its own newer push run in the same group."""
-    workflows = committed()
-    push = _run_on(f"refs/heads/{branch}", "push")
-    canceller = evaluate(canceller_group(workflows, name), push)
-    assert canceller == f"{workflows[name]['name']}-none-{push['run_id']}"
-    assert canceller != evaluate(_resolved_group(workflows[name]) or "", push)
+CANCEL_PUSH_REFS = [
+    ("refs/heads/develop", False),
+    ("refs/heads/staging", False),
+    ("refs/heads/main", False),
+    ("refs/heads/gh-readonly-queue/develop/pr-7-" + "a" * 40, False),
+    ("refs/heads/gh-readonly-queue/main/pr-8-" + "b" * 40, False),
+    ("refs/tags/v1.2.3", False),
+    ("refs/tags/develop", False),
+    ("refs/heads/feature", True),
+    ("refs/heads/fix/a", True),
+    ("refs/heads/fix/a/b", True),
+    ("refs/heads/develop/feature", True),
+    ("refs/heads/feature/develop", True),
+    ("refs/heads/main-hotfix", True),
+    ("refs/heads/staging2", True),
+    ("refs/heads/gh-readonly-queue", True),
+]
+"""Which pushes start a canceller run: no push of exactly develop, staging or main, of the merge queue's branches or of
+a tag; every other branch, nested names and names that only contain a long-lived branch's name included."""
 
 
-@pytest.mark.parametrize("branch", sorted(BRANCHES))
-@pytest.mark.parametrize("name", sorted(HEAVY_SUITES))
-def test_a_push_of_a_long_lived_branch_spares_a_heavy_suite_started_there(name: str, branch: str) -> None:
-    """A heavy suite a person started by hand on develop, staging or main runs to its end: the canceller job of the
-    next push of that branch takes a group of its own, so the run goes stale and reports on the commit it started on.
-    A newer manual run of the same suite on that branch still cancels it through the suite's own group."""
+@pytest.mark.parametrize(("ref", "starts"), CANCEL_PUSH_REFS)
+def test_the_canceller_runs_for_feature_pushes_only(ref: str, starts: bool) -> None:
+    """ADR-957, addendum: a push to develop, staging or main starts no canceller run, so it shows no cancel check and
+    cancels nothing; a push of any feature branch still starts one."""
+    assert push_starts_a_run(triggers(committed()[CANCEL_FILE])["push"], ref) is starts
+
+
+@pytest.mark.parametrize(
+    ("spec", "ref", "starts"),
+    [
+        (None, "refs/tags/v1", True),
+        ({"branches": ["**"]}, "refs/tags/v1", False),
+        ({"branches-ignore": ["main"]}, "refs/tags/v1", False),
+        ({"branches-ignore": ["main"]}, "refs/heads/main", False),
+        ({"branches-ignore": ["main"]}, "refs/heads/feature", True),
+        ({"tags": ["v*"]}, "refs/heads/feature", False),
+        ({"tags": ["v*"]}, "refs/tags/v1", True),
+        ({"branches": ["*"]}, "refs/heads/fix/a", False),
+        ({"branches": ["**", "!main", "main"]}, "refs/heads/main", True),
+        ({"branches": ["fix/?"]}, "refs/heads/fix/a", True),
+        ({"branches": ["fix/?"]}, "refs/heads/fix/ab", False),
+        ({"branches": ["**", "!gh-readonly-queue/**"]}, "refs/heads/develop", True),
+        ({"branches": ["**"]}, "refs/pull/1/merge", False),
+    ],
+)
+def test_the_push_filter_model_follows_github_s_rules(spec: Any, ref: str, starts: bool) -> None:
+    """The model of `push_starts_a_run`: no filter takes tags, a branch filter alone takes none, `*` stops at `/`, and
+    the last matching pattern decides (the former trigger took develop)."""
+    assert push_starts_a_run(spec, ref) is starts
+
+
+@pytest.mark.parametrize("name", sorted(CANCEL_TARGETS))
+def test_no_push_of_a_long_lived_branch_joins_a_target_s_group(name: str) -> None:
+    """No canceller job keeps a group of its own for a push of develop, staging or main any more: such a push starts
+    no run, so its push run of a light workflow and a heavy suite a person started there go on; a newer manual run of
+    the same suite, and a newer light push run, still replace the older one through the target's own group."""
     workflows = committed()
-    push = _run_on(f"refs/heads/{branch}", "push")
-    dispatched = evaluate(_resolved_group(workflows[name]) or "", _run_on(f"refs/heads/{branch}", "workflow_dispatch"))
-    canceller = evaluate(canceller_group(workflows, name), push)
-    assert canceller == f"{workflows[name]['name']}-none-{push['run_id']}"
-    assert canceller != dispatched
+    on = triggers(workflows[CANCEL_FILE])
+    for branch in sorted(BRANCHES):
+        assert not push_starts_a_run(on["push"], f"refs/heads/{branch}")
+    assert "none-" not in canceller_group(workflows, name)
+    assert "github.run_id" not in canceller_group(workflows, name)
     assert workflows[name]["concurrency"]["cancel-in-progress"] is True
 
 
@@ -940,11 +1031,11 @@ def _gate_breaches(data: dict[Any, Any]) -> list[str]:
 
 
 def _canceller_breaches(name: str, data: dict[Any, Any], workflows: dict[str, dict[Any, Any]]) -> list[str]:
-    """X: the canceller (ADR-957) runs once on a push of any branch but the merge queue's `gh-readonly-queue/**`
-    (ADR-1458) and on a closed pull request; each of its jobs joins
+    """X: the canceller (ADR-957) runs once on a push of any branch but exactly develop, staging, main and the merge
+    queue's `gh-readonly-queue/**` (ADR-1458), and on a closed pull request; each of its jobs joins
     exactly one target's group on that branch, cancels, takes no runner (it only calls `ci-cancel-nothing.yml`, whose
-    one job is skipped) and never carries a required check name. Every job, light or heavy, leaves develop, staging and
-    main alone (`CANCEL_KEY`)."""
+    one job is skipped) and never carries a required check name. The trigger leaves develop, staging and main alone
+    (`CANCEL_PUSH`), and a close keys a release, fork or back-merge pull request by its own number (`CANCEL_KEY`)."""
     if name == CANCEL_NOTHING:
         return _nothing_breaches(name, data)
     found: list[str] = []
@@ -2100,28 +2191,22 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: d["jobs"]["test"]["concurrency"].update({"group": "tests-${{ github.ref }}"}),
         "canceller group",
     ),
-    (
-        "X-light-group-cancels-develop",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-pr-check"]["concurrency"].update(
-            {"group": "platform-pr-check-" + REF_CANCEL_KEY}
-        ),
-        "canceller group",
-    ),
-    (
-        "X-heavy-group-cancels-develop",
-        CANCEL_FILE,
-        lambda d: d["jobs"]["platform-web"]["concurrency"].update({"group": "platform-web-" + REF_CANCEL_KEY}),
-        "canceller group",
-    ),
+    # the push-only guard of the former key is redundant since the trigger leaves those pushes out: one key for all
     *[
         (
-            f"X-heavy-group-cancels-develop-{job}",
+            f"X-keeps-the-push-guard-{job}",
             CANCEL_FILE,
-            lambda d, job=job: d["jobs"][job]["concurrency"].update({"group": f"{job}-" + REF_CANCEL_KEY}),
+            lambda d, job=job: d["jobs"][job]["concurrency"].update({"group": f"{job}-" + PUSH_GUARD_KEY}),
             "canceller group",
         )
-        for job in ("test", "platform-runner", "platform-web-e2e")
+        for job in (
+            "platform-static",
+            "platform-pr-check",
+            "test",
+            "platform-runner",
+            "platform-web",
+            "platform-web-e2e",
+        )
     ],
     (
         "X-two-targets-share-a-group",
@@ -2233,10 +2318,10 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: d.update({"permissions": {"actions": "write"}}),
         "canceller with permissions",
     ),
-    # the canceller's trigger stays every branch, develop, staging and main included, but the merge queue's
-    # `gh-readonly-queue/**` (ADR-1458: a queue branch is no branch of a person's push, and its canceller run would
-    # cancel the queue's check): for every other branch its groups decide what a push cancels (`CANCEL_KEY`), so no
-    # other branch filter may move that decision into the trigger
+    # the canceller's trigger is every branch but exactly develop, staging, main and the merge queue's
+    # `gh-readonly-queue/**` (ADR-957 addendum, ADR-1458): a push of a long-lived branch would show cancel checks and,
+    # with the simplified key, cancel the light push run or a heavy suite there; a queue push would cancel the queue's
+    # check; a tag or a narrower filter would change which feature pushes cancel
     *[
         (
             f"X-canceller-push-{label}",
@@ -2245,10 +2330,30 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             "canceller trigger",
         )
         for label, push in (
-            ("ignores-the-long-lived-branches", {"branches-ignore": ["develop", "staging", "main"]}),
-            ("ignores-develop", {"branches-ignore": ["develop"]}),
+            ("takes-the-long-lived-branches", {"branches": ["**", "!gh-readonly-queue/**"]}),
+            ("takes-develop", {"branches": ["**", "!staging", "!main", "!gh-readonly-queue/**"]}),
+            ("takes-staging", {"branches": ["**", "!develop", "!main", "!gh-readonly-queue/**"]}),
+            ("takes-main", {"branches": ["**", "!develop", "!staging", "!gh-readonly-queue/**"]}),
+            ("takes-the-queue", {"branches": ["**", "!develop", "!staging", "!main"]}),
+            (
+                "re-includes-main",
+                {"branches": ["**", "!develop", "!staging", "!main", "!gh-readonly-queue/**", "main"]},
+            ),
+            (
+                "excludes-nested-release-names",
+                {"branches": ["**", "!develop*", "!staging", "!main", "!gh-readonly-queue/**"]},
+            ),
+            ("one-level-only", {"branches": ["*", "!develop", "!staging", "!main", "!gh-readonly-queue/**"]}),
+            (
+                "ignores-the-long-lived-branches",
+                {"branches-ignore": ["develop", "staging", "main", "gh-readonly-queue/**"]},
+            ),
             ("feature-branches-only", {"branches": ["feature/**"]}),
             ("no-filter-with-tags", None),
+            (
+                "with-tags",
+                {"branches": ["**", "!develop", "!staging", "!main", "!gh-readonly-queue/**"], "tags": ["**"]},
+            ),
         )
     ],
     # the close of a release pull request cancels its own runs, never a long-lived branch's push runs
@@ -5373,13 +5478,13 @@ def test_the_docs_forbid_skip_markers(relative: str) -> None:
 GUARD_RELEASE_RULE = "a completed `pull_request` run of a fork or of any other head starts no guard job"
 """Review 1 pass 7 (1): the guard's `pull_request` branch is the release pull requests' only."""
 HEAVY_CANCEL_RULE = (
-    "On a push to develop, staging or main no canceller job cancels anything: every canceller job, light or heavy, "
-    "gives it a group of its own (`<name>-none-<run id>`), because the push runs of these branches are the light "
-    "checks themselves and a heavy suite a person started there runs to its end and reports on the commit it started "
-    "on."
+    "A push to develop, staging or main starts no canceller run (its trigger leaves out exactly these three branches "
+    "and `gh-readonly-queue/**`), so it shows no cancel check and cancels nothing "
+    "through a canceller, because the push runs of these branches are the light checks themselves and a heavy suite a "
+    "person started there runs to its end and reports on the commit it started on."
 )
 """Review 1 pass 7 (2); a heavy suite started by hand on develop, staging or main is no longer cancelled by the next
-push there (ADR-957, addendum)."""
+push there (ADR-957, addenda): since the second addendum the trigger leaves those pushes out."""
 LIGHT_PUSH_REPLACE_RULE = (
     "The newer light push run of such a branch still replaces the older one in its own group "
     "(`<name>-refs/heads/<branch>`, `cancel-in-progress: true`), as a newer manual run of a heavy suite replaces the "
@@ -5394,9 +5499,13 @@ HEAVY_CANCEL_WRONG = (
     "a newer commit of that branch cancels it.",
     "a newer commit of the branch cancels them",
     "A push to develop, staging or main cancels nothing",
+    "-none-<run id>",
+    "the canceller runs on a push of every branch but the merge queue's",
+    "runs on a push to every branch but the merge queue's",
 )
-"""The superseded rule: a push to develop, staging or main cancelled a heavy suite started there; and the false claim
-that such a push cancels nothing at all (its newer light push run replaces the older one)."""
+"""The superseded rules: a push to develop, staging or main cancelled a heavy suite started there, and later started a
+canceller run whose jobs took a group of their own (`<name>-none-<run id>`); and the false claim that such a push
+cancels nothing at all (its newer light push run replaces the older one)."""
 CONFLICT_CLOSE_RULE = (
     "Closing a pull request that GitHub reports as conflicting cancels nothing: GitHub starts no `pull_request` run "
     "for a pull request with a merge conflict, the close included, so no canceller runs and the runs of its last "
