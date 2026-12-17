@@ -521,6 +521,32 @@ def test_refusal_rules() -> None:
     assert relay.refused_in_session(["github", "connect", "--token", "-"]) is False
 
 
+def test_only_optimize_is_a_group_with_value_options() -> None:
+    """The rule of `relay.SESSION_REFUSED`'s comment: the top level and every group parser but `optimize` take no
+    option with a value, and no entry of the deny-list or of `LOCAL_OPTIONS` lies below `optimize`."""
+    parser = cli.build_parser()
+    found: list[str] = []
+
+    def walk(current: Any, path: list[str]) -> None:
+        children = [
+            action.choices
+            for action in current._actions  # noqa: SLF001 - argparse keeps its subparsers there
+            if getattr(action, "choices", None) and isinstance(action.choices, dict)
+        ]
+        if not children:
+            return
+        valued = [a for a in current._actions if a.option_strings and a.nargs != 0]  # noqa: SLF001
+        if valued:
+            found.append(" ".join(path))
+        for name, child in children[0].items():
+            walk(child, [*path, name])
+
+    walk(parser, [])
+    assert found == ["optimize"]
+    for words in [*relay.SESSION_REFUSED, *relay.LOCAL_OPTIONS]:
+        assert words[0] != "optimize", words
+
+
 def test_every_local_option_is_an_option_of_its_command() -> None:
     parser = cli.build_parser()
     for words, options in relay.LOCAL_OPTIONS.items():

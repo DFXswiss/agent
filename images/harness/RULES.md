@@ -1098,7 +1098,8 @@ the approval gate's `agent/approval`), Review 1 and a Review 2 without any
 defect, every required check green, no conflict, no protected path changed.
 Never request `github.merge` for it, never ask a person to merge a pull request the platform may merge (one in a class
 or one a person's merge order covers),
-and never switch auto-merge on for another task or pull request.
+and never switch auto-merge on for another task or pull request (only the hosted orchestrator does so for its user,
+on its user's word, ADR-1528).
 A release pull request, a
 pull request from a fork and a change of the merge rules themselves (workflows, `.github/pr-guard.json`,
 `.github/a38.json`, `.agent/ci.json`, the guard) stay with a person.

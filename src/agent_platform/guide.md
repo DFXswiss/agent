@@ -1235,7 +1235,7 @@ agent-platform pr auto-fix <owner>/<name>#<n> off       # or on; without it show
 agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or off, inherit; --approvals N, --check NAME, --quiet-minutes M
 agent-platform pr assign --task <task_id> --pr <owner>/<name>#<n> --assignee <user_id>   # or me; --as-task: the task's person again
 agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
-agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<name>   # the hub merges that person's pull requests into develop; --until, --end <id>; without options listed (admins, never a session)
+agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<name>   # the hub merges that person's pull requests into develop; --until, --end <id>; without options listed (admins, never a session but an admin's hosted orchestrator, ADR-1528)
 ```
 
 **Repositories** (ADR-1035 section 8 as ADR-1137 sections 7 and 9 replace its read): the state of the

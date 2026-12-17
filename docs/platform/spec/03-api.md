@@ -615,7 +615,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Right: wg:read / org:admin / org:admin
   - Request → Response: → `{orders:[merge_order], cut}` / `{person_id, repo, base?, until?}` → `merge_order` / → `merge_order`: the merge orders of a person (`hub.auto_merge_order`, `objects.json#/$defs/merge_order`); the hub merges every covered pull request once the mechanical conditions of auto-merge hold, without a class.
     The list holds every open order and the newest 100 ended ones, newest first, and `cut` says when older ended orders were left out (they stay, E-66).
-    Only an admin of the organization sets and ends one, never a session (`403 mode_needs_instruction`), not on an archived workgroup (`403`).
+    Only an admin of the organization sets and ends one, never a session (`403 mode_needs_instruction`) but the admin's hosted orchestrator for the admin (ADR-1528), not on an archived workgroup (`403`).
     `base` defaults to `develop` and is never `staging` or `main` (`400 request_invalid` at `/base`), `person_id` is an active member (`/person_id`), at most 50 orders are open (`400 request_invalid` at the root).
     The same open order again and ending an ended order change nothing; audit `workgroup.merge_order {person_id, until}` and `workgroup.merge_order_end {person_id, until}`; read audit `read.workgroup.merge_orders`
 - Endpoint: `GET /v1/workgroups/{wg}/mac-booking` / `POST …/mac-booking` / `PUT …/mac-booking/holder` / `POST …/mac-booking/end` **(ADR-1106, only while the switch `mac_booking` is on)**
@@ -704,7 +704,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
 - Endpoint: `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` **(ADR-1088 §7; feature `auto_fix_conflicts`)**
   - Right: wg:write on the workgroup of the pull request's newest task link; org:admin for a pull request no task is linked to yet
   - Request → Response: `{setting}` (`on` or `off`) → the pull request's `auto_fix` (as the read above): a person switches auto-fix of one pull request of the hub's central state on or off (`hub.pr_fix_setting`, updated in place; a pull request without a row is `on`).
-    A session's request (an agent whose pairing belongs to a session) is `403 forbidden`.
+    A session's request (an agent whose pairing belongs to a session) is `403 forbidden`; the user's hosted orchestrator switches it for its user (ADR-1528).
     `off` outdates an open order that was not handed yet (never sent, it is cleared and uses up nothing); a handed one runs to its end.
     `on` again makes the hub's next decision order a conflict that is still open, also on the same head and base, unless an order of that head and base was handed before (ADR-1088 §4).
     The same setting changes nothing; audit `pr.auto_fix_setting {pull_id, setting}`; a person without the right `403 forbidden`; a pull request the central state does not hold in the organization `404`; while the switch is off the route does not exist (`404`).

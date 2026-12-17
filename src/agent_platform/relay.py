@@ -53,9 +53,10 @@ TIMEOUT_S = 60.0
 # orchestrator's agent as well, `ORCHESTRATOR_EXCEPTIONS`) - and the commands that act on the computer the tool runs on
 # (its logins, services, windows and files), which in a session is the guest's account that holds the agent's keys.
 # Every command whose option writes or reads a path stays refused (`PATH_OPTIONS`). An entry is a prefix of the
-# command's words (`command_words`): neither the top level nor a group's parser takes an option with a value, so the
-# words before the leaf's options are exactly the command's path, and an option before the first word other than
-# `BARE` is refused.
+# command's words (`command_words`): the top level takes no option with a value, and of the groups only `optimize`
+# does (it runs itself and has the subcommand `adopt`; neither is an entry here), so for every entry the words before
+# the leaf's options are exactly the command's path (`test_session.test_only_optimize_is_a_group_with_value_options`),
+# and an option before the first word other than `BARE` is refused.
 SESSION_REFUSED: dict[tuple[str, ...], str] = {
     # the agent itself: pairing, registering and recovering an agent (ADR-082 section 6; the guest's `pair --session`
     # is `guest_command`)

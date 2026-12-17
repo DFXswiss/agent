@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-16, rule of the owner).
 Extends [ADR-695](695-auto-merge-per-task-and-pull-request.md) (auto-merge per task and pull request) and [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md) (auto-merge only for changes that alter nothing in production); it weakens no condition of [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md).
 Follows [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88: coordination runs on the hub only).
+Amended by [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) (2026-12-17, the owner's decision): an admin's hosted orchestrator sets and ends a merge order for its admin; every other session still never does.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no (ADR-695 recorded the deviation of automatic merges)
@@ -42,7 +43,7 @@ What existed before this decision:
 - A merge order of a workgroup names a person, a repository (`owner/name`), a base and an optional end (`until`): the hub merges every pull request of the tasks of that person in that repository into that base that was opened before the end (`hub.auto_merge_order`, `agent_hub.automerge.orders`).
 - The base is `develop` by default and never `staging` or `main` (`request_invalid` `/base`); a base the repository does not list in `auto_merge.bases` still waits `base_not_allowed`.
 - Only an admin of the organization sets and ends an order: `POST /v1/workgroups/{wg}/merge-orders`, `POST /v1/workgroups/{wg}/merge-orders/{order}/end`, and the agent tool `agent-platform wg merge-orders --wg <wg> [--person <user> --repo <owner/name> | --end <order>]`.
-- A session never sets or ends one: an agent whose pairing belongs to a session is refused `403 mode_needs_instruction`.
+- A session never sets or ends one: an agent whose pairing belongs to a session is refused `403 mode_needs_instruction`; the admin's hosted orchestrator acts for its admin (ADR-1528).
 - Every order is visible (`GET /v1/workgroups/{wg}/merge-orders`, the link's `auto_merge.merge_order`) and audited (`workgroup.merge_order`, `workgroup.merge_order_end`); an order is ended, never deleted (rule E-66).
 
 ### 2. The hub merges every covered pull request on mechanical conditions only

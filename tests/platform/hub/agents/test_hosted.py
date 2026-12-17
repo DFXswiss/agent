@@ -455,17 +455,17 @@ FORMERLY_REFUSED_WRITES = [
 def test_the_hosted_agent_passes_every_route_of_its_user_but_the_exceptions() -> None:
     """ADR-1528: the hosted orchestrator's agent passes every route its user's other agents pass, apart from the
     person's steps (`ORCHESTRATOR_EXCEPTIONS`); reads and the agent's own routes stay."""
-    assert agent_allowed("GET", "/v1/tasks/{task}", "browser", "active", orchestrator=True)
-    assert agent_allowed("HEAD", "/v1/tasks/{task}", "browser", "active", orchestrator=True)
-    assert agent_allowed("POST", "/v1/agent/identity", "agent", "active", orchestrator=True)
+    assert agent_allowed("GET", "/v1/tasks/{task}", "browser", "active", in_session=True)
+    assert agent_allowed("HEAD", "/v1/tasks/{task}", "browser", "active", in_session=True)
+    assert agent_allowed("POST", "/v1/agent/identity", "agent", "active", in_session=True)
     for method, path in FORMERLY_REFUSED_WRITES:
-        assert agent_allowed(method, path, "browser", "active", orchestrator=True), (method, path)
+        assert agent_allowed(method, path, "browser", "active", in_session=True), (method, path)
         assert agent_allowed(method, path, "browser", "active")  # every other agent as before
     for method, path in ORCHESTRATOR_EXCEPTIONS:
-        assert not agent_allowed(method, path, "browser", "active", orchestrator=True), (method, path)
+        assert not agent_allowed(method, path, "browser", "active", in_session=True), (method, path)
     # an agent of a person keeps the routes of its user
     assert agent_allowed("DELETE", "/v1/me/agents", "browser", "active")
-    assert not agent_allowed("PUT", "/v1/tasks/{task}/fields", "browser", "confirmed", orchestrator=True)
+    assert not agent_allowed("PUT", "/v1/tasks/{task}/fields", "browser", "confirmed", in_session=True)
 
 
 def _ordinary_task(scene: Scene, user: Actor | None = None, draft: OrgDraft | None = None) -> str:
@@ -533,10 +533,21 @@ def test_the_hosted_agent_is_refused_only_the_steps_of_the_person(world: World, 
         assert answer.json().get("detail") != {"reason": "orchestrator"}, answer.text
         assert answer.status_code != 403 or answer.json().get("error") != "forbidden", (method, path, answer.text)
     assert agent_row(scene.hub, agent.agent_id)["state"] == "active"  # type: ignore[index]
-    # a main orchestrator of an ordinary session keeps every route of its user
+    # a main orchestrator made from an ordinary session is refused the same steps of the person (ADR-1528 section 2:
+    # the agent tool's `api` in a session reaches no other route), and keeps every other route of its user
     plain = build(world, fleet)
-    other = orchestrator_of(plain)
-    assert other.client(plain.hub).delete("/v1/me/agents").status_code == 200
+    other = orchestrator_of(plain).client(plain.hub)
+    refused(other.delete("/v1/me/agents"), 403, "forbidden")
+    refused(other.post("/v1/me/credentials/rotate", json={}, extensions=NOT_CONTRACT), 403, "forbidden")
+    refused(
+        other.put(f"/v1/vault/items/{new_id()}/confirmations/{new_id()}", json={}, extensions=NOT_CONTRACT),
+        403,
+        "forbidden",
+    )
+    answer = other.post(f"/v1/orgs/{plain.draft.id}/log", json={}, extensions=NOT_CONTRACT)
+    assert answer.status_code != 403 or answer.json().get("error") != "forbidden", answer.text
+    # an agent of the person outside any session keeps the person's steps (ADR-056 section 4)
+    assert agent_allowed("DELETE", "/v1/me/agents", "browser", "active")
 
 
 def test_the_hosted_agent_switches_a_mode_on_for_its_user(world: World, fleet: Fleet) -> None:
@@ -606,13 +617,11 @@ def test_the_hosted_agent_keeps_its_limit_after_a_newer_hosted_task(world: World
         refused(answer, 403, "forbidden", "orchestrator")
         changed = client.put(f"/v1/tasks/{scene.task}/agent-profile", json={"profile": profile})
         refused(changed, 403, "forbidden", "orchestrator")
-    # an ordinary task never gets the built-in profile by a change, so its agent keeps every route of its user
+    # an ordinary task never gets the built-in profile by a change
     plain = build(world, fleet)
-    other = orchestrator_of(plain)
     given = plain.user.browser.put(f"/v1/tasks/{plain.task}/agent-profile", json={"profile": ORCHESTRATOR})
     refused(given, 403, "forbidden", "orchestrator")
     assert rows(world.hub, "SELECT agent_profile FROM hub.task WHERE id = %s", plain.task) == [(None,)]
-    assert other.client(plain.hub).delete("/v1/me/agents").status_code == 200
 
 
 def test_closing_one_of_two_leaves_the_other(world: World, fleet: Fleet) -> None:

@@ -20,15 +20,18 @@ from __future__ import annotations
 import ast
 import threading
 import time
+import uuid
 from pathlib import Path
-from typing import Any
+from types import MappingProxyType
+from typing import Any, Literal
 
 import psycopg
 import pytest
 
 import agent_hub
 from agent_hub.agents import store
-from agent_hub.agents.scope import ORCHESTRATOR_EXCEPTIONS, agent_allowed
+from agent_hub.agents.scope import ORCHESTRATOR_EXCEPTIONS, agent_allowed, session_paired
+from agent_hub.auth.keys import Principal
 from tests.platform.hub.agents.own import confirm_body, submitted
 from tests.platform.hub.agents.support import rows
 from tests.platform.hub.agents.test_hosted import body, create, hosted_scene
@@ -229,10 +232,10 @@ def test_the_orchestrator_exceptions_are_pinned() -> None:
     }
     assert all(reason.strip() for reason in ORCHESTRATOR_EXCEPTIONS.values())
     for method, path in ORCHESTRATOR_EXCEPTIONS:
-        assert not agent_allowed(method, path, "browser", "active", orchestrator=True)
+        assert not agent_allowed(method, path, "browser", "active", in_session=True)
     # the device's routes stay closed to every agent; its user's routes are open to it
-    assert not agent_allowed("PUT", "/v1/device/tasks/{task}/monitor/runs/{run}", "device", "active", orchestrator=True)
-    assert not agent_allowed("PUT", "/v1/device/telegram/{owner}", "device", "active", orchestrator=True)
+    assert not agent_allowed("PUT", "/v1/device/tasks/{task}/monitor/runs/{run}", "device", "active", in_session=True)
+    assert not agent_allowed("PUT", "/v1/device/telegram/{owner}", "device", "active", in_session=True)
     for method, path in (
         ("GET", "/v1/monitors"),
         ("PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"),
@@ -240,7 +243,7 @@ def test_the_orchestrator_exceptions_are_pinned() -> None:
         ("POST", "/v1/device-requests"),
         ("GET", "/v1/me/telegram"),
     ):
-        assert agent_allowed(method, path, "browser", "active", orchestrator=True), (method, path)
+        assert agent_allowed(method, path, "browser", "active", in_session=True), (method, path)
 
 
 def test_the_orchestrator_passes_every_route_of_its_user_but_the_exceptions(hub: HubHarness) -> None:
@@ -254,7 +257,21 @@ def test_the_orchestrator_passes_every_route_of_its_user_but_the_exceptions(hub:
     writes = 0
     for method, path, spec in found:
         plain = agent_allowed(method, path, spec.auth, "active")
-        hosted = agent_allowed(method, path, spec.auth, "active", orchestrator=True)
+        hosted = agent_allowed(method, path, spec.auth, "active", in_session=True)
         assert hosted == (plain and (method, path) not in ORCHESTRATOR_EXCEPTIONS), (method, path)
         writes += hosted and method != "GET"
     assert writes > 100
+
+
+def test_every_agent_paired_to_a_session_gets_the_exceptions() -> None:
+    """ADR-1528 section 2: the hosted orchestrator and a main orchestrator made from a session (`in_session`) are both
+    paired to a session, an agent of the person outside one is not, and a browser session never."""
+
+    def principal(kind: Literal["agent", "session"], **marks: object) -> Principal:
+        return Principal(kind, "k", uuid.uuid4(), "user", MappingProxyType(marks))
+
+    assert session_paired(principal("agent", orchestrator=True, in_session=True))
+    assert session_paired(principal("agent", orchestrator=False, in_session=True))
+    assert not session_paired(principal("agent", orchestrator=False, in_session=False))
+    assert not session_paired(principal("agent"))
+    assert not session_paired(principal("session", orchestrator=True, in_session=True))

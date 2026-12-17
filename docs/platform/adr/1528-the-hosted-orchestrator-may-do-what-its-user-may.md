@@ -1,6 +1,7 @@
 # ADR-1528: The hosted orchestrator may do what its user may
 
-Status: Accepted (2026-12-17); replaces the limit of [ADR-320](320-hosted-orchestrator.md) section 3 (writes only to capture tasks and manage sessions) and the pause-only rule of [ADR-940](940-monitor-mode.md) section 7, and amends [ADR-098](098-working-modes.md) section 3 for the hosted orchestrator.
+Status: Accepted (2026-12-17); replaces the limit of [ADR-320](320-hosted-orchestrator.md) section 3 (writes only to capture tasks and manage sessions) and the pause-only rule of [ADR-940](940-monitor-mode.md) section 7.
+It amends [ADR-098](098-working-modes.md) section 3, [ADR-695](695-auto-merge-per-task-and-pull-request.md) section 1, [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) and [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 4 for the hosted orchestrator.
 
 - [KONZEPT](../KONZEPT.md): [E-49](../KONZEPT.md#e-49), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
@@ -52,7 +53,7 @@ The decision text for this ADR, one sentence per line:
 
 ### 3. What stays with the person
 
-The hub refuses these routes to the hosted orchestrator's agent (`ORCHESTRATOR_EXCEPTIONS`), and the tool refuses their commands:
+The hub refuses these routes to every agent paired to a platform session - the hosted orchestrator and a main orchestrator made from a session (`ORCHESTRATOR_EXCEPTIONS`, `agents.scope.session_paired`) -, so the tool's generic `api` in a session reaches none of them either, and the tool refuses their commands:
 
 - Adding a passkey or an approval key of the release to production (`passkey add`, the approval passkeys): a WebAuthn ceremony of the person's authenticator.
 - Removing a passkey or an approval key: the account's security and the two-key approval of a release to production stay with the person.

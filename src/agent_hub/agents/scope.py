@@ -26,8 +26,10 @@ gets, at its creation, is the user's hosted orchestrator. Since the owner's deci
 owner's words: "du musst dowas zwingend können, grundsätzlich musst du alles können was ich kann") it may do what its
 user may, for the user and with the user's rights, like every other agent of the user: the gate admits it on every
 route above, apart from `ORCHESTRATOR_EXCEPTIONS`, the steps that stay with the person (the passkey, the account's
-security and the person's approvals), each with its reason. ADR-1528 replaces the limit of ADR-320 section 3 (the
-owner's decision of 2026-12-01, writes only to capture tasks and manage sessions). The resolver marks the agent by the
+security and the person's approvals), each with its reason. The same exceptions hold for every agent paired to a
+platform session (a main orchestrator made from a session, ADR-082 section 6; `session_paired`). ADR-1528 replaces
+the limit of ADR-320 section 3 (the owner's decision of 2026-12-01, writes only to capture tasks and manage
+sessions). The resolver marks the agent by the
 profile snapshot of the agent's own task (`agent_hub.agents.keys.resolve_agent`), which never changes
 (`hosted.locked`), so the exceptions stay with the agent for its whole life. Every request of it is audited with the
 agent (`agent_hub.audit.chain.ACTING_AGENT`), as for every agent.
@@ -96,33 +98,43 @@ ORCHESTRATOR_EXCEPTIONS: Mapping[tuple[str, str], str] = {
     ("POST", "/v1/me/host/answer"): "answers a request of the person's laptop bridge: only the laptop's own agent tool "
     "(ADR-904 section 4)",
 }
-"""The writes the hosted orchestrator's agent may not call, beyond `EXCEPTIONS` (ADR-1528 section 3): each one needs the
-person's passkey or authenticator, guards the account's security, or is an approval of the person. Everything else
-its user may call, it calls for the user; the handlers check the user's rights as for every agent."""
+"""The writes an agent paired to a platform session may not call, beyond `EXCEPTIONS` (ADR-1528 section 3): each one
+needs the person's passkey or authenticator, guards the account's security, or is an approval of the person. They hold
+for the hosted orchestrator and for a main orchestrator made from a session alike (`session_paired`), so the agent
+tool's generic `api` in a session reaches none of them. Everything else its user may call, such an agent calls for the
+user; the handlers check the user's rights as for every agent."""
 
 
 def orchestrator_agent(principal: Principal) -> bool:
     """Whether `principal` is the hosted orchestrator's agent: an agent the resolver marked `orchestrator`
-    (`agent_hub.agents.keys.resolve_agent`). The gate (`agent_hub.http.pipeline.check_auth`) and a route that treats
-    that agent as its user rather than as a session ask the same."""
+    (`agent_hub.agents.keys.resolve_agent`). A route that treats that agent as its user rather than as a session asks
+    this (`agent_hub.modes.choice.session_agent`)."""
     return principal.kind == "agent" and principal.attributes.get("orchestrator") is True
 
 
+def session_paired(principal: Principal) -> bool:
+    """Whether `principal` is an agent paired to a platform session (the resolver's `in_session`, or the hosted
+    orchestrator's mark): the gate (`agent_hub.http.pipeline.check_auth`) refuses it `ORCHESTRATOR_EXCEPTIONS`."""
+    return orchestrator_agent(principal) or (
+        principal.kind == "agent" and principal.attributes.get("in_session") is True
+    )
+
+
 def orchestration_allowed(method: str, path: str, auth: str) -> bool:
-    """Whether the hosted orchestrator's agent may call `method path`: every route but `ORCHESTRATOR_EXCEPTIONS`
+    """Whether an agent paired to a session may call `method path`: every route but `ORCHESTRATOR_EXCEPTIONS`
     (ADR-1528); the agent's own routes (class `agent`) always."""
     return auth == "agent" or (method, path) not in ORCHESTRATOR_EXCEPTIONS
 
 
-def agent_allowed(method: str, path: str, auth: str, state: object, *, orchestrator: bool = False) -> bool:
+def agent_allowed(method: str, path: str, auth: str, state: object, *, in_session: bool = False) -> bool:
     """Whether an agent in `state` may call the route `method path` (path template as declared) of the
-    authentication class `auth`; the agent of a hosted orchestrator (`orchestrator`) only the routes of
+    authentication class `auth`; an agent paired to a session (`in_session`) only the routes of
     `orchestration_allowed`. A `HEAD` is decided as the `GET` of the same route."""
     method = "GET" if method == "HEAD" else method
     if (method, path) in CONFIRMED_ROUTES:
         return state in (CONFIRMED, ACTIVE)
     if state != ACTIVE or (method, path) in EXCEPTIONS:
         return False
-    if orchestrator and not orchestration_allowed(method, path, auth):
+    if in_session and not orchestration_allowed(method, path, auth):
         return False
     return auth in BROWSER_ADMITTED
