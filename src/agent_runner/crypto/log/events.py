@@ -125,10 +125,10 @@ KIND_RULES: tuple[KindRule, ...] = (
     # a topic of captured tasks, created by whoever captures (ADR-107 section 3)
     KindRule("topic.profile", "org", (USER,), ORG_MEMBER, {"wg": "empty", "task": "empty", "ref": "set"}),
     # the custom fields of a topic, the labels and the saved views of the organization (ADR-455 sections 2, 3, 6),
-    # and its saved filters (ADR-906 section 6)
+    # its saved filters (ADR-906 section 6) and the name and goal of a sprint (section 4: planning is every member's)
     *(
         KindRule(kind, "org", (USER,), ORG_MEMBER, {"wg": "empty", "task": "empty", "ref": "set"})
-        for kind in ("topic.fields", "label.profile", "view.profile", "filter.profile")
+        for kind in ("topic.fields", "label.profile", "view.profile", "filter.profile", "sprint.profile")
     ),
     # the names of a workflow with its statuses and transitions and of a resolution, an admin's configuration
     # (ADR-906 section 1), of an own issue type, the key prefix of a topic (section 2) and the names and quick

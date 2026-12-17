@@ -233,7 +233,9 @@ def test_a_repository_read_only_for_the_overview_stays_out_of_every_existing_vie
     core_one = seed.pull(core, 1, title=title)
     seed.pull(core, 2)
     extra_one = seed.pull(extra, 1, title=title)
-    # ignore rows of both, as one of a repository that moved from `core_repos.json` into the setting keeps (E-66)
+    seed.pull(extra, 2)
+    # ignore rows of number 1 of both, as one of a repository that moved from `core_repos.json` into the setting keeps
+    # (E-66); number 2 of both stays not ignored, so the default feed and list show what the filter leaves out
     for pull_id in (core_one, extra_one):
         seed.insert(
             "core_pull_ignore",
@@ -245,14 +247,14 @@ def test_a_repository_read_only_for_the_overview_stays_out_of_every_existing_vie
                 "created_at": seed.now,
             },
         )
-    for repo in (core, extra):
+    for repo, number in ((core, 1), (extra, 1), (core, 2), (extra, 2)):
         seed.insert(
             "core_pull_change",
             {
                 "id": seed.id(),
                 "org_id": seed.org,
                 "repo_id": repo,
-                "number": 1,
+                "number": number,
                 "at": seed.now,
                 "kind": "opened",
                 "to_value": "open",
@@ -274,10 +276,10 @@ def test_a_repository_read_only_for_the_overview_stays_out_of_every_existing_vie
     assert set(listed(repo="example-org/extra")) == set()
     assert desk.scene.reader.browser.get(f"{pulls}/example-org/extra/1").status_code == 404
     # the feed leaves the caller's ignored pull requests out by default and lists them alone with `ignored=1`
-    for params, repos in (({}, set()), ({"ignored": "1"}, {"example-org/core"})):
+    for params, shown in (({}, {("example-org/core", 2)}), ({"ignored": "1"}, {("example-org/core", 1)})):
         feed = desk.scene.reader.browser.get(f"{pulls}/changes", params=params)
         assert feed.status_code == 200, feed.text
-        assert {item["repo"] for item in feed.json()["changes"]} == repos
+        assert {(item["repo"], item["number"]) for item in feed.json()["changes"]} == shown
     ignores = desk.scene.reader.browser.get(f"{pulls}/ignores")
     assert ignores.status_code == 200, ignores.text
     assert [(item["repo"], item["number"]) for item in ignores.json()["ignores"]] == [("example-org/core", 1)]
@@ -304,7 +306,7 @@ def test_a_repository_read_only_for_the_overview_stays_out_of_every_existing_vie
     assert unclaimed == (True,)
     put(desk, ["example-org/extra", "example-org/core"])
     assert get(desk, counts_path(desk))["repos"] == [
-        {"repo": "example-org/extra", "open": 1},
+        {"repo": "example-org/extra", "open": 2},
         {"repo": "example-org/core", "open": 2},
     ]
 

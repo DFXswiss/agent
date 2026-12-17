@@ -5,6 +5,7 @@
     "computed": true,
     "mode": "kanban",
     "swimlane": "none",
+    "estimate_unit": "tasks",
     "position": 0,
     "version": 0,
     "created_by": null,

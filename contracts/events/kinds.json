@@ -182,6 +182,18 @@
       "device_pull": false
     },
     {
+      "kind": "sprint.profile",
+      "body": "events/sprint.profile.json",
+      "scopes": [
+        "org"
+      ],
+      "authors": [
+        "user"
+      ],
+      "max_ct_bytes": 262144,
+      "device_pull": false
+    },
+    {
       "kind": "whiteboard.entry",
       "body": "events/whiteboard.entry.json",
       "scopes": [

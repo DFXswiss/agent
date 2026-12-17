@@ -4,7 +4,8 @@
 // - A section is closed while what it shows is calm and opens by itself while it has an existing warning or error of
 //   the hub (`attention`; the page names it, this module judges nothing and knows no threshold).
 // - A person's own choice (the chevron) stays over routine updates of the data; a new warning (attention turning on)
-//   opens the section again, over an earlier choice.
+//   opens the section again over an earlier "closed", which is cleared where it is kept (the address too); an "open"
+//   choice stays when the warning clears.
 // - A lock pins the state the section shows at the moment it is locked, open or closed: while locked, neither the
 //   chevron nor a warning changes it, across updates, navigation and reloads. Unlocking resumes the automatic
 //   behaviour: a section with a warning opens, a calm one keeps the state it was pinned in as the person's choice.

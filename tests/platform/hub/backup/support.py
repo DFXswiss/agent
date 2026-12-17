@@ -441,6 +441,12 @@ class Estate:
                 (new_id(), board, board_column, org, now),
             ),
             (
+                # a planned sprint of the board (ADR-906 section 4): exported after its board, before the task rows
+                "INSERT INTO hub.sprint (id, org_id, board_id, number, created_by, created_at)"
+                " VALUES (%s, %s, %s, 1, %s, %s)",
+                (new_id(), org, board, writer.id, now),
+            ),
+            (
                 # the writer's pin of the task (ADR-715)
                 "INSERT INTO hub.task_pin (id, user_id, task_id, org_id, pinned_at) VALUES (%s, %s, %s, %s, %s)",
                 (new_id(), writer.id, self.task, org, now),

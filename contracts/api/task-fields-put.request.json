@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-fields-put.request.json",
   "title": "PUT /v1/tasks/{task}/fields request",
-  "description": "Body of PUT /v1/tasks/{task}/fields: the ticket fields to change, at least one (03-api.md section 4.6, ADR-107 section 5). status completed closes the task, todo or inProgress reopens a closed task without an agent; null clears the person or the topic. With work management on (ADR-906 section 1): status means the default status of that category, status_id an own status of the workflow of the task's topic; under an own workflow a status change needs a live transition whose conditions hold (409 conflict with detail.reason transition or condition). With the hierarchy (ADR-906 section 2): issue_type, type_id, parent_id and color; a tree has three levels in one workgroup, a sub-task always has a parent and its parent's topic (409 conflict with detail.reason hierarchy), a parent holds at most 500 children (413 quota_exceeded, scope task).",
+  "description": "Body of PUT /v1/tasks/{task}/fields: the ticket fields to change, at least one (03-api.md section 4.6, ADR-107 section 5). status completed closes the task, todo or inProgress reopens a closed task without an agent; null clears the person or the topic. With work management on (ADR-906 section 1): status means the default status of that category, status_id an own status of the workflow of the task's topic; under an own workflow a status change needs a live transition whose conditions hold (409 conflict with detail.reason transition or condition). With the hierarchy (ADR-906 section 2): issue_type, type_id, parent_id and color; a tree has three levels in one workgroup, a sub-task always has a parent and its parent's topic (409 conflict with detail.reason hierarchy), a parent holds at most 500 children (413 quota_exceeded, scope task). With sprints (ADR-906 section 4): sprint_id and points; a task's sub-tasks follow it into its sprint.",
   "type": "object",
   "properties": {
     "status": {
@@ -148,6 +148,28 @@
         }
       ],
       "description": "the due date, null for none (ADR-906 section 5); never before the start date; only while the hub serves work management"
+    },
+    "sprint_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the sprint the task is in (ADR-906 section 4): a planned or active sprint of a board of the task's topic, null: the backlog; an epic is in no sprint and a sub-task follows its parent (400 request_invalid /sprint_id otherwise); a sprint holds at most 50 tasks, every sub-task counted (413 quota_exceeded, scope sprint); only while the hub serves work management"
+    },
+    "points": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/story_points"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the task's story points, a whole number from 0 to 999 (ADR-906 section 4), null: none; only while the hub serves work management"
     }
   },
   "minProperties": 1,
