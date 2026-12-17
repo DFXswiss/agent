@@ -1,5 +1,5 @@
-// The detail column of the task page (ADR-906 section 10, "the detail column on the right"; work package WM-08): the
-// status button with the agent's state beside it, then one item per field - the person, who created the task, the
+// The detail column of the task page (ADR-906 section 10, "the detail column on the right"; work package WM-08), below
+// the status section that `WorkDetails` renders above it: one item per field - the person, who created the task, the
 // type, the urgency, the parent, the epic (an epic's colour), the key, the topic and the GitHub organization and
 // repository. The fields stand in `DETAIL_SECTIONS`, one entry each, in their order: a later package adds its
 // section there - watchers and time (WM-17), sprint and points (WM-21), the dates (WM-22), the offer of a rule (WM-15) -

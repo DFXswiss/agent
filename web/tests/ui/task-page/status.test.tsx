@@ -424,6 +424,21 @@ describe('a move that needs a resolution', () => {
     expect(screen.getByTestId('task.status.resolution')).toBeInTheDocument();
   });
 
+  it('says that the organization has no resolution, offers no move and keeps the focus in the step', async () => {
+    const { t } = await asked(() => ({ resolutions: [] }));
+    const none = await screen.findByTestId('task.status.resolution.none');
+    expect(none).toHaveTextContent('The organization has no resolution, and this move needs one.');
+    expect(screen.queryAllByTestId('task.status.resolution.option')).toHaveLength(0);
+    expect(screen.queryByTestId('task.status.resolution.loading')).toBeNull();
+    expect(screen.getByTestId('task.status.resolution.move')).toBeDisabled();
+    expect(screen.getByTestId('task.status.resolution.group')).toHaveFocus();
+    fireEvent.submit(screen.getByTestId('task.status.resolution'));
+    expect(t.client.of(`PUT /v1/tasks/${TASK}/fields`)).toHaveLength(0);
+    fireEvent.keyDown(screen.getByTestId('task.status.resolution'), { key: 'Escape' });
+    expect(screen.queryByTestId('task.status.resolution')).toBeNull();
+    expect(button()).toHaveFocus();
+  });
+
   it('closes the step when the button opens the menu again, with the focus on the menu', async () => {
     await asked(() => ({ resolutions: [{ resolution_id: 'r1' }] }));
     await screen.findAllByTestId('task.status.resolution.option');

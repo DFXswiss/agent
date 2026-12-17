@@ -188,6 +188,12 @@ function ResolutionStep({
             </button>
           </p>
         )}
+        {/* no live resolution: the hub accepts none for this move, so the step says why it cannot go on */}
+        {read.status === 'ready' && read.ids.length === 0 && (
+          <p className="text-sm text-theme-text-muted" role="status" data-testid="task.status.resolution.none">
+            {t('work.page.resolution.none')}
+          </p>
+        )}
         {read.status === 'ready' &&
           read.ids.map((resolution, index) => (
             <label key={resolution} className="flex min-h-11 items-center gap-2 text-sm text-theme-text">

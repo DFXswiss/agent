@@ -4,7 +4,7 @@
 // field of the fields route whose value in the same request can satisfy it), and it judges every move again when it is
 // written (`PUT /v1/tasks/{task}/fields`, `status_id` or `status` with an optional `resolution_id`). A move the hub
 // refuses comes back as a `409 conflict` with its reason (`transition`, `condition` with the failing codes,
-// `hierarchy`, `moving`), which the page says in words (`moveRefusal`).
+// `hierarchy`, `moving`), which the page says in words (`pageRefusal`).
 //
 // The read is a route of work management: it is asked only while the hub has the switch on (the page renders the
 // button only then), so a hub with the switch off - or one from before it - is never asked.

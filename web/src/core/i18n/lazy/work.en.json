@@ -54,7 +54,7 @@
   "page.status.agent": "Agent",
   "page.refused.moving": "{task} was not moved: the workflow of its topic is changing. Try again in a moment.",
   "page.resolution.legend": "Resolution for {target}",
-  "page.resolution.builtin": "Done",
+  "page.resolution.none": "The organization has no resolution, and this move needs one.",
   "page.resolution.unnamed": "Resolution {number}",
   "page.resolution.loading": "Loading the resolutions …",
   "page.resolution.failed": "The resolutions could not be read: {reason}",

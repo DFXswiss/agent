@@ -54,7 +54,7 @@
   "page.status.agent": "Agent",
   "page.refused.moving": "{task} wurde nicht verschoben: Der Workflow seines Themas wird gerade geändert. Versuche es gleich noch einmal.",
   "page.resolution.legend": "Lösung für {target}",
-  "page.resolution.builtin": "Erledigt",
+  "page.resolution.none": "Die Organisation hat keine Lösung, und dieser Schritt braucht eine.",
   "page.resolution.unnamed": "Lösung {number}",
   "page.resolution.loading": "Die Lösungen werden geladen …",
   "page.resolution.failed": "Die Lösungen konnten nicht gelesen werden: {reason}",
