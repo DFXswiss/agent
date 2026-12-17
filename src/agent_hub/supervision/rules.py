@@ -10,7 +10,9 @@ earlier rows of `hub.task_supervision`.
   works, starts, failed, a person's prompt waits, or its turn ended for a credit, a quota or a device), the turn ended
   less than `GRACE` ago, an operation of the task runs, the task's attention record is not one of `QUIET` (a question,
   an approval, a refused operation, a wait the platform continues by itself, an untold conflict: their own record
-  shows them), or the hub has not read a pull request since the turn ended.
+  shows them), or the hub has not read a pull request since the turn ended (`Facts.unread`) and the turn ended less
+  than `READ_BOUND` ago. After that bound the stored state decides: a reader that is not configured or keeps failing
+  never holds a task silently for good.
 - a `Case`: the unfinished pull requests and their key.
 
 `decide(facts, rows, now)` then answers at most one new row:
@@ -43,6 +45,9 @@ from uuid import UUID
 GRACE = timedelta(seconds=120)
 """How long the hub waits after a turn ended before it decides: the review comment a session posts at the end of its
 turn reaches the hub's state of the pull requests within the reader's interval of 60 seconds (ADR-1137)."""
+READ_BOUND = GRACE + 3 * timedelta(seconds=300)
+"""How long after a turn end a pull request the hub has not read since then holds the decision: the grace and three
+of the reader's longest reconciliation intervals (300 seconds, ADR-1137 section 3). Then the stored state decides."""
 DELIVERY_BOUND = timedelta(minutes=15)
 """How long a wake may wait for its delivery before the task is shown to people (`undelivered`)."""
 MAX_WAKES = 2
@@ -100,7 +105,8 @@ class Facts:
     pulls: tuple[Pull, ...]
     """The open pull requests the task changed after `person_at` with a head that is not in a conflict, each once."""
     unread: bool
-    """One of them was not read by the hub since the turn ended."""
+    """The hub has not read one of them since the turn ended: neither its row was written since then nor did a
+    reconciliation of its repository succeed since then (`agent_hub.supervision.facts`)."""
 
 
 @dataclass(frozen=True)
@@ -145,12 +151,13 @@ def case(facts: Facts, now: datetime) -> Case | str:
     if not facts.task_open or facts.coordinator or facts.stopped or facts.interrupted or facts.person_at is None:
         return RESOLVED
     unfinished = tuple(pull for pull in facts.pulls if pull.unfinished)
-    if not unfinished and not facts.unread:
-        return RESOLVED
     ended = facts.turn_ended_at
+    unread = facts.unread and ended is not None and now - ended < READ_BOUND
+    if not unfinished and not unread:
+        return RESOLVED
     if facts.session_state not in TURN_ENDED or ended is None or ended <= facts.person_at:
         return WAIT
-    if facts.running or facts.attention not in QUIET or now - ended < GRACE or facts.unread:
+    if facts.running or facts.attention not in QUIET or now - ended < GRACE or unread:
         return WAIT
     return Case(key_of(unfinished), unfinished)
 

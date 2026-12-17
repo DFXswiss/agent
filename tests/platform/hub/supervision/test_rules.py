@@ -93,10 +93,20 @@ def test_resolved(changes: dict[str, object]) -> None:
         {"turn_ended_at": NOW - rules.GRACE + timedelta(seconds=1)},
         {"unread": True},
         {"pulls": (), "unread": True},
+        {"turn_ended_at": None, "unread": True},
+        {"turn_ended_at": NOW - rules.READ_BOUND + timedelta(seconds=1), "unread": True},
     ],
 )
 def test_wait(changes: dict[str, object]) -> None:
     assert rules.case(_facts(**changes), NOW) == rules.WAIT
+
+
+def test_an_unread_pull_request_holds_the_decision_only_until_its_bound() -> None:
+    """A reader that is not configured or keeps failing never holds a task for good: after `READ_BOUND` the stored
+    state decides."""
+    late = {"person_at": NOW - rules.READ_BOUND - timedelta(minutes=2), "turn_ended_at": NOW - rules.READ_BOUND}
+    assert rules.case(_facts(unread=True, **late), NOW) == FOUND
+    assert rules.case(_facts(unread=True, pulls=(DONE,), **late), NOW) == rules.RESOLVED
 
 
 @pytest.mark.parametrize("attention", sorted(rules.QUIET))

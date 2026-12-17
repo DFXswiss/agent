@@ -45,13 +45,17 @@ The hub reads only its own tables (`agent_hub.supervision.facts`):
   A link the task only read, commented or reviewed, a link by the title and a pull request changed only before that input are not taken: an open draft alone is never work.
   A merged or closed pull request, a release pull request and a head in a conflict GitHub reports for it are left out; the conflict has its own rules (ADR-608, ADR-1088).
 - The newest Review 1 and Review 2 record of each such head (`hub.core_review`); a head lacks its reviews unless both are `no_defect`.
+- Whether the hub read each such pull request since the turn end: its row was written since then (`hub.core_pull.read_at`), or a reconciliation of its repository succeeded since then (`hub.core_repo.read_at` without `read_error` and `read_failure`).
+  The reader rewrites a pull request's row only when its state differs, so an unchanged draft keeps its older `read_at`; the successful reconciliation that listed it is what says it was read.
+  A reader that is not configured, failed or has not reconciled since the turn end leaves the pull request unread.
 
 ### 2. The decision
 
 The job `supervision.sweep` decides every candidate task once a minute, each in a transaction of its own (`agent_hub.supervision.store.step`, the rule `agent_hub.supervision.rules.decide`):
 
 - Nothing to supervise (`resolved`): the task is closed, the mode `coordinator` is on, a person stopped the session or interrupted its last turn, or no pull request of section 1 lacks a review.
-- Not now (`wait`): the session did not end its turn normally after the newest input of a person (it works, starts, failed, a person's prompt waits), the turn ended less than two minutes ago, an operation of the task runs, the hub has not read a pull request since the turn ended, or the attention record is anything but `merge`, `done/idle` or `blocked/pulls_unfinished`.
+- Not now (`wait`): the session did not end its turn normally after the newest input of a person (it works, starts, failed, a person's prompt waits), the turn ended less than two minutes ago, an operation of the task runs, the hub has not read a pull request since the turn ended (section 1) and the turn ended less than 17 minutes ago, or the attention record is anything but `merge`, `done/idle` or `blocked/pulls_unfinished`.
+  The 17 minutes are the grace and three of the reader's longest reconciliation intervals (300 seconds); after them the stored state decides, so a reader that is not configured or keeps failing never holds a task silently for good.
   So a question, an approval, a refused operation, a credit or quota wait, an urgency hold, a GitHub or model wait and an untold conflict keep their own record and their own way on.
 - A case: the hub wakes the session once for the set of unfinished pull requests and their heads (`woken`).
 - It escalates the case once, as `blocked/pulls_unfinished`, when the session ended a turn normally after the wake and the set did not change (`no_progress`), when the wake was not reported delivered within 15 minutes and the session ended no turn after it (`undelivered`), or when two wakes were given under the same input of a person already (`limit`).

@@ -15,6 +15,12 @@
   pull request that is merged or closed, a release pull request and one whose current head is in a conflict GitHub
   reports for it (the watch of ADR-608 and the fix of ADR-1088 tell that) are left out. The reviews are the newest
   record of each run at the current head (`hub.core_review`), as the coordinator mode reads them.
+- A pull request is read since the turn end when the hub wrote its row since then (`hub.core_pull.read_at`, written
+  only when the reader or a webhook rewrites the row) or a reconciliation of its repository succeeded since then
+  (`hub.core_repo.read_at` without `read_error` and `read_failure`: `agent_hub.pulls.store.write_repo` writes it with
+  the time the reconciliation started and clears both, ADR-1137). A reconciliation lists every open pull request and
+  rewrites the ones whose state differs, so an unchanged row keeps its older `read_at` and still counts as read. A
+  reader that is not configured, failed or has not reconciled since the turn end leaves it unread (`Facts.unread`).
 """
 
 from __future__ import annotations
@@ -51,7 +57,8 @@ _REVIEW = (
     " AND v.head_sha = p.head_sha AND v.run = {run} ORDER BY v.at DESC, v.comment_id DESC LIMIT 1)"
 )
 _PULLS = (
-    "SELECT DISTINCT ON (p.id) p.id, r.full_name, p.number, p.head_sha, p.read_at, "
+    "SELECT DISTINCT ON (p.id) p.id, r.full_name, p.number, p.head_sha,"
+    " GREATEST(p.read_at, CASE WHEN r.read_error IS NULL AND r.read_failure IS NULL THEN r.read_at END), "
     + _REVIEW.format(run=1)
     + ", "
     + _REVIEW.format(run=2)

@@ -117,8 +117,20 @@ def _link(ops: Ops, repo: str, number: int, task: str, *, role: str | None, at: 
 
 
 def _read(ops: Ops) -> None:
-    """The hub's reader reads every pull request again now (ADR-1137)."""
-    ops.desk.execute("UPDATE hub.core_pull SET read_at = %s WHERE org_id = %s", _now(ops), ops.desk.org)
+    """A reconciliation of every repository of the organization succeeds now and finds no pull request whose state
+    differs: what `agent_hub.pulls.store.write_repo` writes (ADR-1137). The rows of the pull requests keep their
+    `read_at`, as the reader leaves an unchanged row alone."""
+    ops.desk.execute(
+        "UPDATE hub.core_repo SET read_at = %s, read_error = NULL, read_failure = NULL, read_failure_at = NULL"
+        " WHERE org_id = %s",
+        _now(ops),
+        ops.desk.org,
+    )
+
+
+def _push(ops: Ops, number: int, head: str) -> None:
+    """The reader rewrites a pull request whose head moved (`agent_hub.pulls.store.write_pull`): a new `read_at`."""
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s, read_at = %s WHERE number = %s", head, _now(ops), number)
 
 
 def _review(ops: Ops, repo: str, number: int, run: int, result: str, *, head: str) -> None:
@@ -358,7 +370,7 @@ def test_new_heads_get_a_second_wake_and_a_third_case_is_shown_to_people(ops: Op
     first = _woken(ops, scene)
     _post(ops, first["id"], scene.session)
     ops.desk.transition(scene.session, "working", "platform_prompt")
-    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE number = 2184", "e" * 40)
+    _push(ops, 2184, "e" * 40)
     _link(ops, scene.repos[APP], 2184, scene.task, role="pushed", at=_now(ops))
     _advance(ops, 30)
     ops.desk.transition(scene.session, "idle")
@@ -369,7 +381,7 @@ def test_new_heads_get_a_second_wake_and_a_third_case_is_shown_to_people(ops: Op
     assert f"{APP}#2184 at head eeeeeeee" in second["text"]
     _post(ops, second["id"], scene.session)
     ops.desk.transition(scene.session, "working", "platform_prompt")
-    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE number = 2184", "f" * 40)
+    _push(ops, 2184, "f" * 40)
     _link(ops, scene.repos[APP], 2184, scene.task, role="pushed", at=_now(ops))
     _advance(ops, 30)
     ops.desk.transition(scene.session, "idle")
@@ -488,11 +500,34 @@ def _running(ops: Ops, scene: Scene) -> None:
 
 
 def _unread(ops: Ops, scene: Scene) -> None:
+    """The reader has not reconciled the repositories since the turn end (its interval has not come yet)."""
     ops.desk.execute(
-        "UPDATE hub.core_pull SET read_at = %s WHERE org_id = %s", scene.ended - timedelta(seconds=1), ops.desk.org
+        "UPDATE hub.core_repo SET read_at = %s WHERE org_id = %s", scene.ended - timedelta(seconds=1), ops.desk.org
     )
 
 
+def _read_failed(ops: Ops, scene: Scene) -> None:
+    """A reconciliation after the turn end started and failed (`agent_hub.pulls.store.set_read_failure`): the time of
+    the last success may be fresh, but the read did not finish."""
+    ops.desk.execute(
+        "UPDATE hub.core_repo SET read_failure = 'unavailable', read_failure_at = %s WHERE org_id = %s",
+        _now(ops),
+        ops.desk.org,
+    )
+
+
+def _read_refused(ops: Ops, scene: Scene) -> None:
+    """GitHub does not let the App read the repositories (`agent_hub.pulls.store.set_read_error` writes `read_at`)."""
+    ops.desk.execute(
+        "UPDATE hub.core_repo SET read_error = 'forbidden', read_at = %s WHERE org_id = %s", _now(ops), ops.desk.org
+    )
+
+
+UNREAD = {
+    "state_not_read_since_the_turn_end": _unread,
+    "reconciliation_failed": _read_failed,
+    "reconciliation_refused": _read_refused,
+}
 NEGATIVE = {
     "stopped_by_a_person": _stop,
     "open_question": _question,
@@ -503,7 +538,7 @@ NEGATIVE = {
     "conflict_told_elsewhere": _conflict,
     "coordinator_mode": _coordinator,
     "operation_runs": _running,
-    "state_not_read_since_the_turn_end": _unread,
+    **UNREAD,
 }
 
 
@@ -512,11 +547,38 @@ def test_no_wake_where_a_person_or_another_rule_decides(ops: Ops, case: str) -> 
     scene = _incident(ops)
     NEGATIVE[case](ops, scene)
     _advance(ops, GRACE)
-    if case != "state_not_read_since_the_turn_end":
+    if case not in UNREAD:
         _read(ops)
     assert _sweep(ops) == 0
     assert _rows(ops, scene.task) == []
     assert _notices(ops) == []
+
+
+def test_an_unchanged_draft_is_read_by_the_reconciliation_of_its_repository(ops: Ops) -> None:
+    """The regression of the third review of #1490: the reader rewrites a pull request's row only when its state
+    differs, so the unreviewed drafts of the incident keep a `read_at` before the turn end. The repository's successful
+    reconciliation after the turn end is the read: the session is woken."""
+    scene = _incident(ops)
+    _advance(ops, GRACE)
+    _read(ops)
+    pulls = ops.desk.rows("SELECT max(read_at) FROM hub.core_pull WHERE org_id = %s", ops.desk.org)
+    assert pulls[0][0] < scene.ended  # no row was written since the turn end
+    assert _sweep(ops) == 1
+    assert [row[0] for row in _rows(ops, scene.task)] == ["woken"]
+
+
+@pytest.mark.parametrize("case", sorted(UNREAD))
+def test_an_unread_state_holds_the_decision_only_until_its_bound(ops: Ops, case: str) -> None:
+    """A reader that is not configured, failing or refused never holds the task silently for good: after
+    `READ_BOUND` the stored state decides (ADR-1490 section 2)."""
+    scene = _incident(ops)
+    _advance(ops, GRACE)
+    UNREAD[case](ops, scene)
+    _advance(ops, (scene.ended + rules.READ_BOUND - _now(ops)).total_seconds() - 1)
+    assert _sweep(ops) == 0
+    _advance(ops, 1)
+    assert _sweep(ops) == 1
+    assert [row[0] for row in _rows(ops, scene.task)] == ["woken"]
 
 
 def test_an_interrupt_of_a_person_ends_the_supervision_of_that_turn(ops: Ops) -> None:
