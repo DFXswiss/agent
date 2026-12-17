@@ -1796,7 +1796,15 @@ class WorkVms:
                     waiter.granted = True
                     self.queue.append(waiter)
                     return found
-            raise OperationFailed("workvm_unavailable", message="No capacity for the device-bound VM.")
+            if waiter.hub_placed:  # a central build reports the refusal through the build protocol
+                raise OperationFailed("workvm_unavailable", message="No capacity for the device-bound VM.")
+            # a resume or a login VM can start only on this device: no room now is a capacity outcome, never final
+            raise OperationFailed(
+                "timeout",
+                retryable=True,
+                retry_after=ASK_AGAIN_S,
+                message="No room for the VM on its device right now; ask again.",
+            )
         return await self._standalone_start(waiter, attempt, memory_mib)
 
     async def _standalone_start(
@@ -3123,12 +3131,13 @@ class WorkVms:
         `upstream_error` is raised (`_start_stopped`, HOT-42) -, and unless its start found no instance that is not
         confirmed gone, or failed otherwise while the volume of the slot homes is away: then it stays stopped with its
         disk too and `workvm_unavailable` is raised (`_start_stopped`, `_resume_held`: with `NO_VOLUME` when the
-        volume is the cause, else `NOT_RESUMED`). Raises `timeout` when the slot did not become free
-        within `WORKVM_QUEUE_SECONDS`; the VM stays stopped with its disk. Before the queue it waits for the volume of
-        the slot homes as a new start does (`_volume_back`; `wait` False inside a tool call): `workvm_unavailable`
-        with `NO_VOLUME` while it stays away, the VM stopped with its disk. The resume is a start in flight of the VM
-        (`_resuming`, `_held_by`) until it returns - also after it left the queue -, and a call counts itself in
-        `calls` right after, without a wait between (`_call`)."""
+        volume is the cause, else `NOT_RESUMED`). Raises `timeout` (retryable) when the slot has no room: with a hub
+        at once after one physical check on its device (WORK-START, 13-work-vm.md section 2), without a hub when the
+        slot did not become free within `WORKVM_QUEUE_SECONDS`; the VM stays stopped with its disk. Before the queue
+        it waits for the volume of the slot homes as a new start does (`_volume_back`; `wait` False inside a tool
+        call): `workvm_unavailable` with `NO_VOLUME` while it stays away, the VM stopped with its disk. The resume
+        is a start in flight of the VM (`_resuming`, `_held_by`) until it returns - also after it left the queue -,
+        and a call counts itself in `calls` right after, without a wait between (`_call`)."""
         self.volumes.opened.discard(vm.id)  # a start leaves the task volume closed (`volume_ready`)
         with self._resuming(vm.id):
             await self._volume_back(wait=wait)
