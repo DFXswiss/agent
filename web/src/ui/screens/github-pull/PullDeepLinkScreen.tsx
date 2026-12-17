@@ -289,12 +289,15 @@ function useHitTexts(hits: readonly DeepLinkHit[]): ReadonlyMap<string, string> 
           const directory = selectDirectory(hit.org)(state);
           const row = state.tasks.tasks[hit.link.taskId];
           const title = row === undefined ? null : selectTitle(row.wg_id, row.task_id, row.title_event_id)(state);
+          // a name the browser does not hold (yet) is no part of the text
           return [
-            directory.orgName ?? '',
-            directory.workgroups.get(hit.link.wg) ?? '',
-            title?.status === 'verified' ? title.text : '',
-            row?.number === undefined ? '' : `#${row.number}`,
-          ].join(' ');
+            directory.orgName,
+            directory.workgroups.get(hit.link.wg),
+            title?.status === 'verified' ? title.text : null,
+            row?.number === undefined ? null : `#${row.number}`,
+          ]
+            .filter((part): part is string => typeof part === 'string')
+            .join(' ');
         })
         // a name never holds NUL: the one separator a title cannot break
         .join('\u0000'),
@@ -302,8 +305,9 @@ function useHitTexts(hits: readonly DeepLinkHit[]): ReadonlyMap<string, string> 
   );
   const joined = useStore(select, app.store);
   return useMemo(() => {
+    // one line per hit, in the order of `hits`: the selector wrote exactly these
     const lines = joined.split('\u0000');
-    return new Map(hits.map((hit, index) => [hitKey(hit), lines[index] ?? '']));
+    return new Map(hits.map((hit, index) => [hitKey(hit), lines[index]!]));
   }, [hits, joined]);
 }
 
@@ -321,7 +325,8 @@ function AllLinks({ pull, status }: { readonly pull: PullRef; readonly status: S
   const found = status.kind === 'ready' ? status.found : null;
   const hits = found?.hits ?? NO_HITS;
   const texts = useHitTexts(hits);
-  const text = useCallback((hit: DeepLinkHit) => texts.get(hitKey(hit)) ?? '', [texts]);
+  // every hit the shell searches is one of `hits`, so the map holds its text
+  const text = useCallback((hit: DeepLinkHit) => texts.get(hitKey(hit))!, [texts]);
   return (
     <FullListPage<DeepLinkHit>
       title={t('pulls.deeplink.all.title', { name })}

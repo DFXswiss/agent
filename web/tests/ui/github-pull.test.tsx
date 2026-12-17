@@ -321,6 +321,67 @@ describe('the overview of one pull request', () => {
     expect(screen.getByTestId('calm.filter.search')).toHaveValue('payment');
   });
 
+  it('searches the sub-page by the task number and by the names of organization and workgroup', async () => {
+    const t = await taskWorld();
+    profile(t);
+    const [one, three] = await workgroups(t, 2);
+    base(t, [t.wg, one!], [TASK, OTHER]);
+    // TASK has the number 7, in the store and in the hub's answer of its row; the task of the third link has no row in
+    // the browser
+    const numbered = taskRow(t, { task_id: TASK, wg_id: t.wg, number: 7 }) as TaskRow;
+    t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: numbered, sessions: [] }));
+    act(() => t.store.update('tasks', (state) => ({ ...state, tasks: { ...state.tasks, [TASK]: numbered } })));
+    const THIRD = '0190f000-0000-7000-8000-000000000003';
+    t.client.on(`GET /v1/scopes/${three}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    // the names of the organization and of the third workgroup, as their verified profile events
+    const named = (seq: number, kind: string, extra: Record<string, unknown>, name: string): EventEntry => ({
+      org: t.org,
+      scopeId: t.org,
+      scopeSeq: seq,
+      receivedAt: null,
+      event: {},
+      status: 'verified',
+      code: null,
+      header: { id: `profile-${seq}`, kind, author: t.me.id, ts: '2026-12-01T10:00:00.000Z', ...extra },
+      body: { name },
+    });
+    putEvents(t.store, t.org, [
+      named(1, 'org.profile', {}, 'Acme'),
+      named(2, 'wg.profile', { wg: three }, 'Platform team'),
+    ]);
+    oneRead(t, [
+      [t.wg, await linkIn(t, t.wg, TASK, EXAMPLE)],
+      [one!, await linkIn(t, one!, OTHER, EXAMPLE, { created_at: '2026-12-02T10:00:00.000Z' })],
+      [three!, await linkIn(t, three!, THIRD, EXAMPLE, { created_at: '2026-12-03T10:00:00.000Z' })],
+    ]);
+    mount(t, SCREEN, `${PATH}/all`);
+    const page = await screen.findByTestId('deeplink.all');
+    await waitFor(() => expect(within(page).getAllByTestId('deeplink.hit')).toHaveLength(3));
+    const shown = () =>
+      within(page)
+        .getAllByTestId('deeplink.hit')
+        .map((hit) => hit.dataset.task);
+    const search = (value: string) => fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value } });
+    // the task's number
+    search('#7');
+    await waitFor(() => expect(shown()).toEqual([TASK]));
+    // the workgroup's name finds the link whose task row the browser does not hold
+    search('platform team');
+    await waitFor(() => expect(shown()).toEqual([THIRD]));
+    // the organization's name finds every link of it, newest first
+    search('acme');
+    await waitFor(() => expect(shown()).toEqual([THIRD, OTHER, TASK]));
+  });
+
+  it('says that nothing is linked for a user without an organization, and reads nothing', async () => {
+    const t = await taskWorld();
+    profile(t, []);
+    oneRead(t, []);
+    mount(t, SCREEN, PATH);
+    expect(await screen.findByTestId('deeplink.none')).toBeInTheDocument();
+    expect(t.client.of('GET /v1/me/pr-involvement')).toHaveLength(0);
+  });
+
   it('says on the sub-page what could not be searched, and that nothing is linked', async () => {
     const t = await taskWorld();
     profile(t);
