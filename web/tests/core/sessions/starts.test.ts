@@ -288,6 +288,27 @@ describe('the read', () => {
     expect(t.store.getState().tasks.tasks[T2]).toBeUndefined();
   });
 
+  it('returns the read but puts no task row into the store when the answer comes after a sign-out', async () => {
+    const t = await taskWorld();
+    const task = taskRow(t, { task_id: T1 });
+    t.client.on(`GET /v1/orgs/${t.org}/session-starts`, () => {
+      // a sign-out while the tree is read
+      t.store.reset();
+      return {
+        generated_at: at(100),
+        tasks: [{ task, pinned_at: null, creator: null }],
+        more: 0,
+        sessions: [session(1, T1, null)],
+        sessions_cut: false,
+        totals: { sessions: 1, models: [] },
+      };
+    });
+    const read = await loadStarts(t.context, t.org);
+    expect(read.tasks.map((item) => item.task.task_id)).toEqual([T1]);
+    expect(read.sessions).toEqual([session(1, T1, null)]);
+    expect(t.store.getState().tasks.tasks).toEqual({});
+  });
+
   it('refuses an answer outside the contract', async () => {
     const t = await taskWorld();
     const valid = {

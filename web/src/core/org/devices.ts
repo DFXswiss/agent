@@ -625,8 +625,10 @@ export async function assignDevice(
   return submitted;
 }
 
-/** Renames a device: a new `device.profile` event (org scope, `ref` = device), read into the store at once. */
+/** Renames a device: a new `device.profile` event (org scope, `ref` = device), read into the store at once (not after
+ *  a sign-out). */
 export async function renameDevice(context: TasksContext, org: string, device: string, input: string): Promise<void> {
+  const generation = context.store.generation;
   const label = deviceLabel(input) ?? refuse('params_invalid');
   const actor = actorOf(context.store, org);
   const state = actor.log.state;
@@ -653,5 +655,7 @@ export async function renameDevice(context: TasksContext, org: string, device: s
   if (!isRecord(result) || result.scope_id !== org || !Number.isSafeInteger(result.scope_seq)) {
     throw new HubError('unavailable', 200);
   }
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation !== generation) return;
   await context.ingest(org, org, [{ scope_seq: result.scope_seq as number, received_at: null, event }]);
 }

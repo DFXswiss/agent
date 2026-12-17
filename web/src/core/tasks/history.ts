@@ -35,7 +35,7 @@ import { type LinkChoice, linkSide, LINK_KINDS, type LinkKind } from './links';
 import { pagesKey } from './paged-list';
 import { readEvents } from './org-events';
 import type { TasksContext } from './pull';
-import { loadTask, sendErrorCode } from './send';
+import { loadTask, SendError, sendErrorCode } from './send';
 
 /** Audit pages read at most, and rows per page (the hub's largest page). */
 export const HISTORY_PAGES = 20;
@@ -455,13 +455,21 @@ export function historyTarget(org: string, task: string, before: string | null):
   return `/v1/orgs/${encodeURIComponent(org)}/audit?${query.toString()}`;
 }
 
-/** Reads both sources of the history of `task` (module comment); the events enter the store. */
+/**
+ * Reads both sources of the history of `task` (module comment); the events enter the store (not after a sign-out: an
+ * answer after it enters nothing and is `unauthorized`, the history would be read from the next person's store).
+ */
 export async function loadHistory(
   context: TasksContext,
   org: string,
   wg: string,
   task: string,
 ): Promise<HistorySource> {
+  const generation = context.store.generation;
+  // an answer after a sign-out writes nothing into the next person's store
+  const signedIn = () => {
+    if (context.store.generation !== generation) throw new SendError('unauthorized');
+  };
   const rows: AuditRow[] = [];
   let next: string | null = null;
   for (let page = 0; page < HISTORY_PAGES && (page === 0 || next !== null); page += 1) {
@@ -476,12 +484,15 @@ export async function loadHistory(
     // the read is the shown tab's paged list (`showHistory`) from the start of its first page on: the event store keeps
     // its events, and raises its boundary when it still drops one (no silent gap, ADR-086 section 1); without a shown
     // tab there is no list, and none is created
+    signedIn();
     if (context.store.getState().pages[key] !== undefined) setPage(context.store, key, { before: null });
     let before: number | null = NEWEST;
     let count = 0;
     for (let page = 0; page < EVENT_PAGES && before !== null; page += 1) {
       const read = await readEvents(context, wg, { kinds: [kind], task }, before, PAGE_MAX);
+      signedIn();
       await context.ingest(org, wg, read.events);
+      signedIn();
       // the events of the page that failed verification are never shown: counted, so the tab can say so
       const scope = context.store.getState().events[wg];
       for (const { scope_seq: scopeSeq } of read.events) {

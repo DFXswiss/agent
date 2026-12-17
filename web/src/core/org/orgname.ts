@@ -86,8 +86,14 @@ type Profile =
   | { readonly kind: 'org.profile'; readonly name: string }
   | { readonly kind: 'wg.profile'; readonly wg: string; readonly name: string };
 
-/** Seals the profile events with the current `OK`, sends them in one request and reads them into the store. */
-async function send(context: TasksContext, org: string, profiles: readonly Profile[]): Promise<void> {
+/** Seals the profile events with the current `OK`, sends them in one request and reads them into the store (not after
+ *  a sign-out: `generation` is the store's when the caller started). */
+async function send(
+  context: TasksContext,
+  org: string,
+  profiles: readonly Profile[],
+  generation: number,
+): Promise<void> {
   const actor = actorOf(context.store, org);
   const state = actor.log.state;
   const epoch = state.epoch(ORG, org);
@@ -125,6 +131,8 @@ async function send(context: TasksContext, org: string, profiles: readonly Profi
     }
     return { scope_seq: result.scope_seq as number, received_at: null, event };
   });
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation !== generation) return;
   await context.ingest(org, org, stored);
 }
 
@@ -136,17 +144,25 @@ export interface OrgRenamed {
 /** Renames the organization (admins); its default workgroup follows while its name follows the org's. */
 export async function renameOrg(context: TasksContext, org: string, input: string): Promise<OrgRenamed> {
   const name = workgroupName(input) ?? refuse('params_invalid');
+  const generation = context.store.generation;
   const actor = actorOf(context.store, org);
   const state = actor.log.state;
   if (!state.isAdmin(actor.userId)) refuse('forbidden');
   await pullOnce(context, org, org, { kinds: PROFILE_KINDS });
+  // the names below come from the store: never from the next person's
+  if (context.store.generation !== generation) refuse('unauthorized');
   const directory = selectDirectory(org)(context.store.getState());
   const current = directory.workgroups.get(state.defaultWg) ?? null;
   const defaultWgRenamed = followsOrg(current, directory.orgName) && current !== name;
-  await send(context, org, [
-    { kind: 'org.profile', name },
-    ...(defaultWgRenamed ? [{ kind: 'wg.profile' as const, wg: state.defaultWg, name }] : []),
-  ]);
+  await send(
+    context,
+    org,
+    [
+      { kind: 'org.profile', name },
+      ...(defaultWgRenamed ? [{ kind: 'wg.profile' as const, wg: state.defaultWg, name }] : []),
+    ],
+    generation,
+  );
   return { defaultWgRenamed };
 }
 
@@ -155,10 +171,13 @@ export type EnsureNamesResult = 'renamed' | 'kept' | 'not-admin';
 
 /** Writes the names `planNames` asks for when an admin opens `org` (module comment). */
 export async function ensureNames(context: TasksContext, org: string): Promise<EnsureNamesResult> {
+  const generation = context.store.generation;
   const actor = actorOf(context.store, org);
   const state = actor.log.state;
   if (!state.isAdmin(actor.userId)) return 'not-admin';
   await pullOnce(context, org, org, { kinds: PROFILE_KINDS });
+  // the plan below comes from the store: never from the next person's
+  if (context.store.generation !== generation) refuse('unauthorized');
   const store = context.store.getState();
   const directory = selectDirectory(org)(store);
   // the private org is named after its founder: another admin's own names never name it (only the workgroup rule)
@@ -170,10 +189,15 @@ export async function ensureNames(context: TasksContext, org: string): Promise<E
     founder ? selectOwnNames(org, actor.userId)(store) : [],
   );
   if (plan.org === null && plan.wg === null) return 'kept';
-  await send(context, org, [
-    ...(plan.org === null ? [] : [{ kind: 'org.profile' as const, name: plan.org }]),
-    ...(plan.wg === null ? [] : [{ kind: 'wg.profile' as const, wg: state.defaultWg, name: plan.wg }]),
-  ]);
+  await send(
+    context,
+    org,
+    [
+      ...(plan.org === null ? [] : [{ kind: 'org.profile' as const, name: plan.org }]),
+      ...(plan.wg === null ? [] : [{ kind: 'wg.profile' as const, wg: state.defaultWg, name: plan.wg }]),
+    ],
+    generation,
+  );
   return 'renamed';
 }
 

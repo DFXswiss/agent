@@ -104,6 +104,39 @@ describe('loadChat', () => {
     expect(t.store.getState().chat.loads[TASK]).toEqual({ status: 'error', code: 'not_found' });
   });
 
+  it('writes no load state after a sign-out, at any step of the load', async () => {
+    const t = await taskWorld();
+    let signedOut = null as ReturnType<typeof t.store.getState> | null;
+    const signOut = () => {
+      t.store.reset();
+      signedOut = t.store.getState();
+    };
+    // while the task is read: the row comes back, nothing is written and nothing more is read
+    t.client.on(`GET /v1/tasks/${TASK}`, () => {
+      signOut();
+      return { task: taskRow(t), sessions: [] };
+    });
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
+    expect((await loadChat(t.context, TASK))!.task_id).toBe(TASK);
+    expect(t.store.getState()).toBe(signedOut);
+    expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(0);
+    // a failure after a sign-out records no error
+    t.client.on(`GET /v1/tasks/${TASK}`, () => {
+      signOut();
+      throw new HubError('unavailable', 503);
+    });
+    expect(await loadChat(t.context, TASK)).toBeNull();
+    expect(t.store.getState()).toBe(signedOut);
+    // while the newest page is read: no `ready`
+    t.client.on(`GET /v1/tasks/${TASK}`, () => ({ task: taskRow(t), sessions: [] }));
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      signOut();
+      return { events: [], next_before: null, head: 0 };
+    });
+    expect((await loadChat(t.context, TASK))!.task_id).toBe(TASK);
+    expect(t.store.getState().chat.loads[TASK]).toBeUndefined();
+  });
+
   it('changes the load state only when it differs', async () => {
     const t = await taskWorld();
     setLoad(t.store, TASK, 'loading');
@@ -198,6 +231,20 @@ describe('controls', () => {
     t.client.on(`POST /v1/tasks/${TASK}/close`, () => ({ task: null }));
     await expect(closeTask(t.context, TASK)).rejects.toMatchObject({ code: 'unavailable' });
   });
+
+  it('stores no closed row when the person signed out while the hub closed the task', async () => {
+    const t = await taskWorld();
+    const closed = taskRow(t, { state: 'closed', closed_at: '2026-11-21T12:00:05.000Z' });
+    let signedOut = null as ReturnType<typeof t.store.getState> | null;
+    t.client.on(`POST /v1/tasks/${TASK}/close`, () => {
+      t.store.reset();
+      signedOut = t.store.getState();
+      return { task: closed };
+    });
+    await expect(closeTask(t.context, TASK)).resolves.toBeUndefined();
+    expect(t.store.getState()).toBe(signedOut);
+    expect(t.store.getState().tasks.tasks[TASK]).toBeUndefined();
+  });
 });
 
 describe('loadSession', () => {
@@ -246,5 +293,24 @@ describe('loadSession', () => {
     expect((await loadSession(t.context, SESSION))!.session_id).toBe(SESSION);
     expect(t.store.getState().tasks.sessions).toEqual({});
     expect(t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(0);
+  });
+
+  it('writes no detail after a sign-out during the task’s load or a failed request', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/sessions/${SESSION}`, () => ({ session: sessionRow(t), transitions: [], children: ['c1'] }));
+    t.client.on(`GET /v1/tasks/${TASK}`, () => {
+      // a sign-out while the session's task is loaded
+      t.store.reset();
+      return { task: taskRow(t), sessions: [] };
+    });
+    expect((await loadSession(t.context, SESSION))!.session_id).toBe(SESSION);
+    expect(t.store.getState().sessions.details).toEqual({});
+    t.client.on(`GET /v1/sessions/${SESSION}`, () => {
+      // a sign-out while the session is read, then the hub refuses
+      t.store.reset();
+      throw new HubError('forbidden', 403);
+    });
+    expect(await loadSession(t.context, SESSION)).toBeNull();
+    expect(t.store.getState().sessions.details).toEqual({});
   });
 });

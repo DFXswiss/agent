@@ -15,7 +15,7 @@ import {
   setAutoMerge,
 } from '../../../src/core/pulls/autoMerge';
 import { isLinkRow, loadLinks } from '../../../src/core/pulls/links';
-import { idOf, listKey, linkList, setLinkAutoMerge, type PullLink } from '../../../src/core/pulls/state';
+import { idOf, listKey, linkList, listPage, setLinkAutoMerge, type PullLink } from '../../../src/core/pulls/state';
 import { RequestError } from '../../../src/core/requests/client';
 import { loadAutoMerge, parseRelease, setAutoMerge as setRelease } from '../../../src/core/wg-settings/autoMerge';
 import { sealedRow } from './rows';
@@ -178,6 +178,22 @@ describe('setting a link’s auto-merge', () => {
     expect(t.store.getState().pulls.links[idOf(link)]!.autoMerge).toEqual(answer);
     t.client.on(route, () => ({ ...MERGE, state: 'x' }));
     await expect(setAutoMerge(t.context, link, 'off', {})).rejects.toBeInstanceOf(HubError);
+  });
+
+  it('returns the hub’s answer but stores nothing when it comes after a sign-out', async () => {
+    const t = await taskWorld();
+    const row = await sealedRow(t, { task: TASK, ref: { repo: 'Org/App', number: 7 } });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [row], next_cursor: null }));
+    await loadLinks(t.context, t.org, t.wg, TASK);
+    const link = Object.values(t.store.getState().pulls.links)[0]!;
+    t.client.on(`PUT /v1/workgroups/${t.wg}/pr-links/1/${encodeURIComponent(row.tag)}/auto-merge`, () => {
+      // a sign-out while the setting is sent; the next person's store holds the same link
+      t.store.reset();
+      listPage(t.store, listKey(t.wg, TASK), [link], null, true);
+      return MERGE;
+    });
+    expect(await setAutoMerge(t.context, link, 'on', {})).toMatchObject({ setting: 'on', state: 'waiting' });
+    expect(t.store.getState().pulls.links[idOf(link)]).toEqual(link);
   });
 
   it('leaves a link that is no longer loaded out of the store', async () => {

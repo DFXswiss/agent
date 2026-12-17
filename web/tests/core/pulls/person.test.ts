@@ -183,6 +183,47 @@ describe('the figures and the store', () => {
     expect(t.store.getState().pulls).toBe(before);
   });
 
+  it('keeps the figures it reads anew out of the store when they come after a sign-out', async () => {
+    const t = await taskWorld();
+    const key = listKey(t.wg, null);
+    const first = { open: 5, conflict: 1, untold: 1, waiting: 1, stale: 2 };
+    const second = { open: 4, conflict: 1, untold: 1, waiting: 1, stale: 1 };
+    listPage(t.store, key, [], null, true, { counts: first, stalePeople: null });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => {
+      // a sign-out while the figures are read; the next person's store holds the same list
+      t.store.reset();
+      listPage(t.store, key, [], null, true, { counts: first, stalePeople: null });
+      return { items: [], next_cursor: null, counts: second };
+    });
+    await refreshCounts(t.context, t.org, t.wg);
+    expect(linkList(t.store.getState().pulls, key).counts).toEqual(first);
+  });
+
+  it("returns without storing the hub's person or reading the figures when the answer comes after a sign-out", async () => {
+    const t = await taskWorld();
+    const key = listKey(t.wg, null);
+    const own = link('a', { wg: t.wg, personId: TASK });
+    const figures = {
+      counts: { open: 1, conflict: 0, untold: 0, waiting: 0, stale: 1 },
+      stalePeople: [{ person: TASK, count: 1 }],
+    };
+    listPage(t.store, key, [own], null, true, figures);
+    t.client.on(`PUT /v1/workgroups/${t.wg}/pr-links/1/a/assignee`, () => {
+      // a sign-out while the person is set; the next person's store holds the same link
+      t.store.reset();
+      listPage(t.store, key, [own], null, true, figures);
+      return { assignee_id: P1, person_id: P1 };
+    });
+    let reads = 0;
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => {
+      reads += 1;
+      return { items: [], next_cursor: null, counts: figures.counts };
+    });
+    await expect(setAssignee(t.context, t.org, own, P1)).resolves.toBeUndefined();
+    expect(t.store.getState().pulls.links[`${t.wg} 1 a`]).toEqual(own);
+    expect(reads).toBe(0);
+  });
+
   it("reads the hub's old pull requests per person and refuses another form", () => {
     const P2 = '0190f000-0000-7000-8000-0000000000e2';
     expect(parseStalePeople(undefined)).toBeNull();
