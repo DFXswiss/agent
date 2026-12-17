@@ -117,7 +117,9 @@
           "estimate_seconds": 28800,
           "remaining_seconds": 3600,
           "start_date": "2026-11-01",
-          "due_date": "2026-11-20"
+          "due_date": "2026-11-20",
+          "sprint_id": "0193a000-0000-7000-8000-000000000601",
+          "points": 5
         },
         "times": [
           "2026-11-20T23:30:00.000Z",
@@ -138,7 +140,9 @@
           "topic_id": "0193a000-0000-7000-8000-0000000000c1",
           "status_id": "0193a000-0000-7000-8000-000000000305",
           "estimate_seconds": 7200,
-          "due_date": "2026-11-21"
+          "due_date": "2026-11-21",
+          "sprint_id": "0193a000-0000-7000-8000-000000000602",
+          "points": 3
         },
         "times": [
           "2026-11-21T04:59:59.000Z",
@@ -174,7 +178,8 @@
           "issue_type": "bug",
           "estimate_seconds": 3600,
           "remaining_seconds": 0,
-          "start_date": "2026-12-01"
+          "start_date": "2026-12-01",
+          "points": 8
         },
         "times": [
           "2026-11-16T00:00:00.000Z",
@@ -213,7 +218,8 @@
           "assignee_id": "0193a000-0000-7000-8000-0000000000b2",
           "issue_type": "story",
           "parent_id": "0193a000-0000-7000-8000-000000000103",
-          "due_date": "2026-11-22"
+          "due_date": "2026-11-22",
+          "points": 2
         },
         "times": [
           "2026-11-15T23:00:00.000Z",
@@ -245,7 +251,8 @@
         "set": {
           "urgency": "low",
           "issue_type": "custom",
-          "type_id": "0193a000-0000-7000-8000-000000000411"
+          "type_id": "0193a000-0000-7000-8000-000000000411",
+          "points": 0
         },
         "times": [
           "2026-11-18T09:00:00.500Z",
@@ -360,7 +367,34 @@
         "task_id": "0193a000-0000-7000-8000-000000000104",
         "seconds": 3600
       }
-    ]
+    ],
+    "sprints": {
+      "boards": [
+        {
+          "board_id": "0193a000-0000-7000-8000-0000000006e1",
+          "topic_id": "0193a000-0000-7000-8000-0000000000c1",
+          "columns": [
+            "0193a000-0000-7000-8000-0000000006f1",
+            "0193a000-0000-7000-8000-0000000006f2",
+            "0193a000-0000-7000-8000-0000000006f3"
+          ]
+        }
+      ],
+      "sprints": [
+        {
+          "sprint_id": "0193a000-0000-7000-8000-000000000601",
+          "board_id": "0193a000-0000-7000-8000-0000000006e1",
+          "start": [
+            "2026-11-16",
+            "2026-11-29"
+          ]
+        },
+        {
+          "sprint_id": "0193a000-0000-7000-8000-000000000602",
+          "board_id": "0193a000-0000-7000-8000-0000000006e1"
+        }
+      ]
+    }
   },
   "rows": [
     {
@@ -399,7 +433,9 @@
           "spent": 1800
         },
         "start_date": "2026-11-01",
-        "due_date": "2026-11-20"
+        "due_date": "2026-11-20",
+        "sprint_id": "0193a000-0000-7000-8000-000000000601",
+        "points": 5
       },
       "sealed": {
         "title": "Fix login bug",
@@ -459,7 +495,9 @@
           "spent": 0
         },
         "start_date": null,
-        "due_date": "2026-11-21"
+        "due_date": "2026-11-21",
+        "sprint_id": "0193a000-0000-7000-8000-000000000602",
+        "points": 3
       },
       "sealed": {
         "title": "Straße erneuern",
@@ -513,7 +551,9 @@
           "spent": 5400
         },
         "start_date": "2026-11-21",
-        "due_date": "2026-11-22"
+        "due_date": "2026-11-22",
+        "sprint_id": null,
+        "points": null
       },
       "sealed": {
         "title": "Quarterly report",
@@ -558,7 +598,9 @@
           "spent": 3600
         },
         "start_date": "2026-12-01",
-        "due_date": null
+        "due_date": null,
+        "sprint_id": null,
+        "points": 8
       },
       "sealed": {
         "title": "Old task",
@@ -610,7 +652,9 @@
           "spent": 0
         },
         "start_date": null,
-        "due_date": null
+        "due_date": null,
+        "sprint_id": null,
+        "points": null
       },
       "sealed": {
         "title": "UPPER case Title",
@@ -655,7 +699,9 @@
           "spent": 0
         },
         "start_date": null,
-        "due_date": "2026-11-22"
+        "due_date": "2026-11-22",
+        "sprint_id": null,
+        "points": 2
       },
       "sealed": {
         "title": "zeta",
@@ -702,7 +748,9 @@
           "spent": 0
         },
         "start_date": null,
-        "due_date": null
+        "due_date": null,
+        "sprint_id": null,
+        "points": null
       },
       "sealed": {
         "title": "first of a millisecond",
@@ -747,7 +795,9 @@
           "spent": 0
         },
         "start_date": null,
-        "due_date": null
+        "due_date": null,
+        "sprint_id": null,
+        "points": 0
       },
       "sealed": {
         "title": "second of a millisecond",
@@ -7515,6 +7565,330 @@
         2,
         3
       ]
+    },
+    {
+      "text": "sprint = 0193a000-0000-7000-8000-000000000601",
+      "tz": "UTC",
+      "where": {
+        "field": "sprint",
+        "op": "=",
+        "value": "0193a000-0000-7000-8000-000000000601"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "sprint != 0193a000-0000-7000-8000-000000000601",
+      "tz": "UTC",
+      "where": {
+        "field": "sprint",
+        "op": "!=",
+        "value": "0193a000-0000-7000-8000-000000000601"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1
+      ]
+    },
+    {
+      "text": "sprint IN (0193a000-0000-7000-8000-000000000601, 0193a000-0000-7000-8000-000000000602)",
+      "tz": "UTC",
+      "where": {
+        "field": "sprint",
+        "op": "in",
+        "values": [
+          "0193a000-0000-7000-8000-000000000601",
+          "0193a000-0000-7000-8000-000000000602"
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1
+      ]
+    },
+    {
+      "text": "sprint NOT IN (0193a000-0000-7000-8000-000000000601)",
+      "tz": "UTC",
+      "where": {
+        "field": "sprint",
+        "op": "not_in",
+        "values": [
+          "0193a000-0000-7000-8000-000000000601"
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1
+      ]
+    },
+    {
+      "text": "sprint IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "sprint",
+        "op": "empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "sprint IS NOT EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "sprint",
+        "op": "not_empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1
+      ]
+    },
+    {
+      "text": "points = 5",
+      "tz": "UTC",
+      "where": {
+        "field": "points",
+        "op": "=",
+        "value": 5
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "points != 5",
+      "tz": "UTC",
+      "where": {
+        "field": "points",
+        "op": "!=",
+        "value": 5
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        3,
+        5,
+        7
+      ]
+    },
+    {
+      "text": "points < 5",
+      "tz": "UTC",
+      "where": {
+        "field": "points",
+        "op": "<",
+        "value": 5
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        5,
+        7
+      ]
+    },
+    {
+      "text": "points <= 5",
+      "tz": "UTC",
+      "where": {
+        "field": "points",
+        "op": "<=",
+        "value": 5
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        5,
+        7
+      ]
+    },
+    {
+      "text": "points > 2",
+      "tz": "UTC",
+      "where": {
+        "field": "points",
+        "op": ">",
+        "value": 2
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        3
+      ]
+    },
+    {
+      "text": "points >= 3",
+      "tz": "UTC",
+      "where": {
+        "field": "points",
+        "op": ">=",
+        "value": 3
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        3
+      ]
+    },
+    {
+      "text": "points IN (0, 8)",
+      "tz": "UTC",
+      "where": {
+        "field": "points",
+        "op": "in",
+        "values": [
+          0,
+          8
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        3,
+        7
+      ]
+    },
+    {
+      "text": "points NOT IN (0, 8)",
+      "tz": "UTC",
+      "where": {
+        "field": "points",
+        "op": "not_in",
+        "values": [
+          0,
+          8
+        ]
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        5
+      ]
+    },
+    {
+      "text": "points IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "points",
+        "op": "empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        4,
+        6
+      ]
+    },
+    {
+      "text": "points IS NOT EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "points",
+        "op": "not_empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        3,
+        5,
+        7
+      ]
+    },
+    {
+      "text": "sprint IN openSprints()",
+      "tz": "UTC",
+      "where": {
+        "field": "sprint",
+        "op": "in",
+        "list": {
+          "fn": "openSprints",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": false,
+      "matches": [
+        0,
+        1
+      ]
+    },
+    {
+      "text": "sprint IN futureSprints()",
+      "tz": "UTC",
+      "where": {
+        "field": "sprint",
+        "op": "in",
+        "list": {
+          "fn": "futureSprints",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": false,
+      "matches": [
+        1
+      ]
+    },
+    {
+      "text": "sprint IN closedSprints()",
+      "tz": "UTC",
+      "where": {
+        "field": "sprint",
+        "op": "in",
+        "list": {
+          "fn": "closedSprints",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": false,
+      "matches": []
+    },
+    {
+      "text": "sprint NOT IN openSprints()",
+      "tz": "UTC",
+      "where": {
+        "field": "sprint",
+        "op": "not_in",
+        "list": {
+          "fn": "openSprints",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": false,
+      "matches": []
     }
   ],
   "orders": [
@@ -35323,6 +35697,1054 @@
             ]
           },
           "problem": "due"
+        }
+      ]
+    },
+    {
+      "text": "sprint = 0193a000-0000-7000-8000-000000000401",
+      "where": {
+        "field": "sprint",
+        "op": "=",
+        "value": "0193a000-0000-7000-8000-000000000401"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "sprint_id": "0193a000-0000-7000-8000-000000000401"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "sprint_id": "0193a000-0000-7000-8000-000000000402"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "sprint_id": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": 7
+          },
+          "problem": "sprint"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": true
+          },
+          "problem": "sprint"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": [
+              "0193a000-0000-7000-8000-000000000401"
+            ]
+          },
+          "problem": "sprint"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": {
+              "a": "0193a000-0000-7000-8000-000000000401"
+            }
+          },
+          "problem": "sprint"
+        }
+      ]
+    },
+    {
+      "text": "sprint != 0193a000-0000-7000-8000-000000000401",
+      "where": {
+        "field": "sprint",
+        "op": "!=",
+        "value": "0193a000-0000-7000-8000-000000000401"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "sprint_id": "0193a000-0000-7000-8000-000000000402"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "sprint_id": "0193a000-0000-7000-8000-000000000401"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "sprint_id": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": 7
+          },
+          "problem": "sprint"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": true
+          },
+          "problem": "sprint"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": [
+              "0193a000-0000-7000-8000-000000000401"
+            ]
+          },
+          "problem": "sprint"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": {
+              "a": "0193a000-0000-7000-8000-000000000401"
+            }
+          },
+          "problem": "sprint"
+        }
+      ]
+    },
+    {
+      "text": "sprint IN (0193a000-0000-7000-8000-000000000401, 0193a000-0000-7000-8000-000000000402)",
+      "where": {
+        "field": "sprint",
+        "op": "in",
+        "values": [
+          "0193a000-0000-7000-8000-000000000401",
+          "0193a000-0000-7000-8000-000000000402"
+        ]
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "sprint_id": "0193a000-0000-7000-8000-000000000401"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "sprint_id": "0193a000-0000-7000-8000-000000000403"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "sprint_id": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": 7
+          },
+          "problem": "sprint"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": true
+          },
+          "problem": "sprint"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": [
+              "0193a000-0000-7000-8000-000000000401"
+            ]
+          },
+          "problem": "sprint"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": {
+              "a": "0193a000-0000-7000-8000-000000000401"
+            }
+          },
+          "problem": "sprint"
+        }
+      ]
+    },
+    {
+      "text": "sprint NOT IN (0193a000-0000-7000-8000-000000000401, 0193a000-0000-7000-8000-000000000402)",
+      "where": {
+        "field": "sprint",
+        "op": "not_in",
+        "values": [
+          "0193a000-0000-7000-8000-000000000401",
+          "0193a000-0000-7000-8000-000000000402"
+        ]
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "sprint_id": "0193a000-0000-7000-8000-000000000403"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "sprint_id": "0193a000-0000-7000-8000-000000000401"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "sprint_id": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": 7
+          },
+          "problem": "sprint"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": true
+          },
+          "problem": "sprint"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": [
+              "0193a000-0000-7000-8000-000000000401"
+            ]
+          },
+          "problem": "sprint"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": {
+              "a": "0193a000-0000-7000-8000-000000000401"
+            }
+          },
+          "problem": "sprint"
+        }
+      ]
+    },
+    {
+      "text": "sprint IS EMPTY",
+      "where": {
+        "field": "sprint",
+        "op": "empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "sprint_id": "0193a000-0000-7000-8000-000000000401"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "sprint_id": null
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": true
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": 7
+          },
+          "problem": "sprint"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": true
+          },
+          "problem": "sprint"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": [
+              "0193a000-0000-7000-8000-000000000401"
+            ]
+          },
+          "problem": "sprint"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": {
+              "a": "0193a000-0000-7000-8000-000000000401"
+            }
+          },
+          "problem": "sprint"
+        }
+      ]
+    },
+    {
+      "text": "sprint IS NOT EMPTY",
+      "where": {
+        "field": "sprint",
+        "op": "not_empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "sprint_id": "0193a000-0000-7000-8000-000000000401"
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "sprint_id": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": 7
+          },
+          "problem": "sprint"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": true
+          },
+          "problem": "sprint"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": [
+              "0193a000-0000-7000-8000-000000000401"
+            ]
+          },
+          "problem": "sprint"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "sprint_id": {
+              "a": "0193a000-0000-7000-8000-000000000401"
+            }
+          },
+          "problem": "sprint"
+        }
+      ]
+    },
+    {
+      "text": "points = 0",
+      "where": {
+        "field": "points",
+        "op": "=",
+        "value": 0
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "points": 0
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "points": 60
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "points": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": "5"
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": true
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": 2.5
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": [
+              5
+            ]
+          },
+          "problem": "points"
+        }
+      ]
+    },
+    {
+      "text": "points != 0",
+      "where": {
+        "field": "points",
+        "op": "!=",
+        "value": 0
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "points": 60
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "points": 0
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "points": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": "5"
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": true
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": 2.5
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": [
+              5
+            ]
+          },
+          "problem": "points"
+        }
+      ]
+    },
+    {
+      "text": "points < 3600",
+      "where": {
+        "field": "points",
+        "op": "<",
+        "value": 3600
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "points": 3540
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "points": 3600
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "points": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": "5"
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": true
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": 2.5
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": [
+              5
+            ]
+          },
+          "problem": "points"
+        }
+      ]
+    },
+    {
+      "text": "points <= 3600",
+      "where": {
+        "field": "points",
+        "op": "<=",
+        "value": 3600
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "points": 3600
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "points": 3660
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "points": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": "5"
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": true
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": 2.5
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": [
+              5
+            ]
+          },
+          "problem": "points"
+        }
+      ]
+    },
+    {
+      "text": "points > 0",
+      "where": {
+        "field": "points",
+        "op": ">",
+        "value": 0
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "points": 60
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "points": 0
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "points": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": "5"
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": true
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": 2.5
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": [
+              5
+            ]
+          },
+          "problem": "points"
+        }
+      ]
+    },
+    {
+      "text": "points >= 600",
+      "where": {
+        "field": "points",
+        "op": ">=",
+        "value": 600
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "points": 600
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "points": 540
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "points": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": "5"
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": true
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": 2.5
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": [
+              5
+            ]
+          },
+          "problem": "points"
+        }
+      ]
+    },
+    {
+      "text": "points IN (0, 3600)",
+      "where": {
+        "field": "points",
+        "op": "in",
+        "values": [
+          0,
+          3600
+        ]
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "points": 0
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "points": 999
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "points": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": "5"
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": true
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": 2.5
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": [
+              5
+            ]
+          },
+          "problem": "points"
+        }
+      ]
+    },
+    {
+      "text": "points NOT IN (0, 3600)",
+      "where": {
+        "field": "points",
+        "op": "not_in",
+        "values": [
+          0,
+          3600
+        ]
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "points": 999
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "points": 0
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "points": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": "5"
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": true
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": 2.5
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": [
+              5
+            ]
+          },
+          "problem": "points"
+        }
+      ]
+    },
+    {
+      "text": "points IS EMPTY",
+      "where": {
+        "field": "points",
+        "op": "empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "points": 3600
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "points": null
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": true
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": "5"
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": true
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": 2.5
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": [
+              5
+            ]
+          },
+          "problem": "points"
+        }
+      ]
+    },
+    {
+      "text": "points IS NOT EMPTY",
+      "where": {
+        "field": "points",
+        "op": "not_empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "points": 3600
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "points": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": "5"
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": true
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": 2.5
+          },
+          "problem": "points"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "points": [
+              5
+            ]
+          },
+          "problem": "points"
         }
       ]
     }

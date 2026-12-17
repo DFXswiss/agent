@@ -4,6 +4,7 @@ Status: Accepted (2026-12-08); amended 2026-12-11 by the owner for `/subscriptio
 the top, the list closed; C6, C2 and the row of section 5)
 Amended 2026-12-14 by [ADR-1189](1189-start-page-net-free.md) (section 9): while the feature `start_net_free` is on, the start page of WP-1 is the start page of net free.
 Amended 2026-12-15 by [ADR-1291](1291-device-capacity-on-the-start-page.md) (section 9): while the feature `start_device_capacity` is on, that start page also shows the device capacity, open (C6), and may be higher (C2).
+Amended 2026-12-17 by [ADR-1516](1516-open-pull-request-overview-from-an-organization-setting.md) (section 4): the page `/o/:org/open-pulls` is only the table of every repository of its organization's setting, at most 50, without a summary (C14) and without "Show all" (C3), and may be higher (C2).
 
 - [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no

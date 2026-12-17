@@ -1,0 +1,10 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-pull-overview.request.json",
+  "title": "GET /v1/orgs/{org}/pull-overview request",
+  "description": "query parameters of GET /v1/orgs/{org}/pull-overview (03-api.md section 4.20, ADR-1516 section 1): the organization's setting of the open pull request overview",
+  "type": "object",
+  "properties": {},
+  "required": [],
+  "additionalProperties": false
+}

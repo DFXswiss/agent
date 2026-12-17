@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-sprint-complete.request.json",
+  "title": "POST /v1/orgs/{org}/sprints/{sprint}/complete request",
+  "description": "Body of POST /v1/orgs/{org}/sprints/{sprint}/complete (03-api.md section 4.6.14, ADR-906 section 4): to_sprint_id, a planned sprint of the same board the open tasks the caller may write go to; absent or null: the backlog. The open tasks the caller may not write go to the backlog.",
+  "type": "object",
+  "properties": {
+    "to_sprint_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "additionalProperties": false
+}

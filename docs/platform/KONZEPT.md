@@ -2391,6 +2391,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Geltungsbereich:** Solange der Schalter `start_device_capacity` (`src/agent_hub/features.json`) an ist, stehen das Diagramm „Netto frei im Verlauf“ der Geräte und die zwei Stunden-Diagramme auch auf der Startseite `/o/:org`, offen und je unter einer eigenen Überschrift („Abos: netto frei“, „Geräte: netto frei“).
     Sie kommen aus denselben Antworten des Hubs und aus denselben Komponenten wie auf der Monitoring-Seite; nichts wird ein zweites Mal berechnet.
   - **Umsetzung:** [ADR-1291](adr/1291-device-capacity-on-the-start-page.md); die Prüfung `web/tests/ui/one-place.test.tsx` nennt die beiden Module von `CapacityChart` mit diesem Entscheid als Grund.
+- **Ausnahme (2026-12-17) – Offene Pull Requests je Repository:**
+  - **Wortlaut** (wie der Auftrag von #1516 ihn als Anordnung des Auftraggebers weitergab): „Dedicated page whose entire content is ONLY a table with two columns Repository and Open PRs.“ · „apply the narrow C14 and E61 exceptions for this page as needed and document them“
+  - **Geltungsbereich:** Die Seite `/o/:org/open-pulls` zeigt die offenen Pull Requests laut GitHub für die Repositories der Einstellung der Organisation, neben der Zahl „Offen“ der Seite „Repositories“ (die nur gezählte Pull Requests nennt); sonst nichts.
+  - **Umsetzung:** [ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) §4; die Prüfung `web/tests/ui/one-place.test.tsx` nennt die Seite mit diesem Entscheid als Grund.
 
 <a id="e-62"></a>
 

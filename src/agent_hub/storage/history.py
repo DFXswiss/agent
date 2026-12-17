@@ -333,6 +333,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "agent_profile": (Kept(ORG, ("scope", "scope_id", "name")),),
         # the org's role models and preselected handling, overwritten by an admin's change (ADR-1012 section 4)
         "org_task_handling": (Kept(ORG, ("org_id",)),),
+        # the org's list of the open pull request overview, overwritten by an admin's change (ADR-1516 section 1)
+        "core_pull_overview": (Kept(ORG, ("org_id",)),),
         # a repeated announcement of an issuer only moves `announced_at` (models/outbox.py `dfx_key_state`)
         "dfx_issuer": (Kept(DEVICE, ("device_id",), bumped=("announced_at",)),),
         "dfx_key": (Kept(ORG, ("request_id",), excluded=("envelope",)),),
@@ -422,6 +424,17 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
                 suffix="history_time",
             ),
+            # the sprint and the story points (ADR-906 section 4): overwritten by the fields route, by an act on a
+            # sprint or a board that moves its tasks, and by the triggers task_tree_sprint and task_reopen_sprint;
+            # every overwrite is kept (20261216091619_sprints)
+            Kept(
+                (("task", "id"),),
+                ("id",),
+                watched=("sprint_id", "points"),
+                events="UPDATE",
+                changed=True,
+                suffix="history_sprint",
+            ),
             # the start and the due date (ADR-906 section 5): overwritten by the fields route, a cleared date included;
             # every overwrite is kept (20261216091853_work_dates)
             Kept(
@@ -448,6 +461,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "board": (Kept(ORG, ("id",)),),
         "board_column": (Kept(ORG, ("id",)),),
         "board_column_status": (Kept(ORG, ("id",)),),
+        # --- the sprints of a board (ADR-906 section 4): a planned sprint is archived, a closed one stays - never
+        # deleted ---
+        "sprint": (Kept(ORG, ("id",)),),
         "task_mode": (Kept(TASK, ("task_id", "mode"), watched=("reason", "driver_state")),),
         # a monitor's state and settings, replaced by a person, a report or the sweep (ADR-940, monitor/store.py)
         "monitor": (
