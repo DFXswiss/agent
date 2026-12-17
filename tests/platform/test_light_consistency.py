@@ -17,6 +17,7 @@ import re
 import runpy
 import subprocess
 import sys
+import sysconfig
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -368,6 +369,11 @@ def _interpreter_scripts(monkeypatch: pytest.MonkeyPatch, scripts: Path, names: 
         (scripts / name).write_text("#!/bin/sh\n", encoding="utf-8")
         (scripts / name).chmod(0o755)
     monkeypatch.setattr(TOOL, "scripts_dir", lambda: scripts)
+
+
+def test_the_scripts_directory_is_the_one_pip_installs_this_interpreters_scripts_into() -> None:
+    assert TOOL.scripts_dir() == Path(sysconfig.get_path("scripts"))
+    assert TOOL.scripts_dir().is_absolute()
 
 
 def test_an_environment_like_the_job_is_fit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
