@@ -175,9 +175,10 @@ def parse_json(raw: bytes) -> object:
 
 
 def format_time(moment: datetime) -> str:
-    """`YYYY-MM-DDTHH:MM:SS.mmmZ` in UTC with milliseconds (header times, section 1)."""
-    utc = moment.astimezone(UTC)
-    return utc.strftime("%Y-%m-%dT%H:%M:%S.") + f"{utc.microsecond // 1000:03d}Z"
+    """`YYYY-MM-DDTHH:MM:SS.mmmZ` in UTC with milliseconds (header times, section 1). `isoformat` writes it in C, the
+    year always with four digits, and takes half the time of `strftime`: a page of the hub formats thousands of times
+    (`agent_hub.pulls.read`, ADR-1191)."""
+    return moment.astimezone(UTC).isoformat(timespec="milliseconds").removesuffix("+00:00") + "Z"
 
 
 def parse_time(text: object) -> datetime:
