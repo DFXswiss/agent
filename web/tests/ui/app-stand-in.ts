@@ -53,9 +53,12 @@ const MEMBERS = {
 
 /**
  * The stand-in of `AppSession` with the members of `parts`, each read from `parts` on every access (a getter of
- * `parts` stays a getter); reading any other member throws with its name.
+ * `parts` stays a getter); reading any other member throws with its name. A key `AppSession` does not have (also the
+ * index signature of a `Record<string, unknown>`, which would let every member through unchecked) fails the typecheck.
  */
-export function appStandIn(parts: AppParts): AppSession {
+export function appStandIn<P extends AppParts>(
+  parts: P & Record<Exclude<keyof P, keyof AppSession>, never>,
+): AppSession {
   const app: Record<string, unknown> = {};
   for (const member of Object.keys(MEMBERS) as (keyof AppSession)[]) {
     if (member in parts) {

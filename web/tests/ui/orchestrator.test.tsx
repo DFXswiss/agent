@@ -8,6 +8,7 @@ import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CeremonyCancelled } from '../../src/core/account/ceremony';
+import { Prefs } from '../../src/core/account/prefs';
 import { WAIT_MS } from '../../src/core/agents/orchestrator';
 import {
   fingerprint,
@@ -28,7 +29,7 @@ import { AgentsSection } from '../../src/ui/settings/sections/agents';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN } from './chat-world';
-import { appStandIn } from './app-stand-in';
+import { type AppParts, appStandIn } from './app-stand-in';
 
 configure({ asyncUtilTimeout: 10_000 });
 
@@ -63,7 +64,7 @@ interface Scene {
   readonly pairing: string;
   readonly view: Record<string, unknown>;
   readonly entry: SessionEntry;
-  readonly app: Record<string, unknown>;
+  readonly app: AppParts;
   readonly begin: ReturnType<typeof vi.fn>;
   readonly unlock: ReturnType<typeof vi.fn>;
 }
@@ -107,7 +108,8 @@ async function scene(
     anon: vi.fn(),
     userId: t.me.id,
     rootKey: 'A'.repeat(43),
-    prefs: undefined,
+    // handed to the mocked `confirmPairing`
+    prefs: new Prefs(null),
     begin,
     unlock,
   };
