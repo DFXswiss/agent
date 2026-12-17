@@ -216,11 +216,15 @@ On the page of one device the groups of its VMs, each VM with its own memory lig
 A VM start that failed, a VM set aside after a failed restart (`broken`), a VM or work VM that does not answer and work VM steps that keep failing are events of the VM.
 They show at the VM, in the group "set aside" of the page of one device, and in the VM alerts of §5, which may name the device only as the place where it happened; a device list counts them only as neutral inventory.
 They are no device notice, set no device "needs attention" and change no device state or capacity.
+The one place where they count per device is placement: the hub counts the failed starts of a device's sessions and work VMs and takes a device whose starts keep failing out of the candidates for new work (`03-api.md` §4.6.2 point 8), with the alert `agent-hub-device-start-failing` (§5).
+That count is a placement signal of the scheduler and an alert of VM lifecycle located at the device; it is no host value, no capacity reason, no device state and no notice or attention of a device view.
 A device that is itself unreachable or offline is a device state; the VMs it can no longer report are then unknown, not failed.
 
 **Missing data.**
 A host value the runner did not report is shown on the device as not measured (a dash or the words), never as 0, never as an older value shown as current (it greys at `stale_at`, §6), and never replaced by a guest value.
-A missing host value raises no device warning of its own and clears none; the capacity warning keeps its own rule for a device without its inputs (`03-api.md` §4.6.2).
+A single host value missing from a device sample that otherwise arrived raises no device warning of its own and clears none.
+The capacity warning keeps its own rule for a device without its inputs (`03-api.md` §4.6.2).
+Samples of the device that stop arriving altogether are a device matter of their own: the device alerts `agent-runner-textfile-absent` and `agent-runner-textfile-stale` (§5) fire for them, and no guest value fills the gap.
 A guest value that is missing stays a matter of that VM ("Memory in the VM not measured", `06-web.md` §7.6), and the device does not change.
 
 **Examples.**

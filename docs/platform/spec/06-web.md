@@ -3831,12 +3831,12 @@ main navigation, next to the platform invitations ([ADR-765](../adr/765-header-w
 Anyone else gets the neutral "not available" page (§12.6); the hub refuses them too and records every read
 (`GET /v1/platform/fleet`, `03-api.md` §4.11, `08-monitoring.md` §6.2).
 
-**A calm page with two sub-pages** ([ADR-796](../adr/796-calm-pages.md), §12.3c); what the two points below list is
-all still shown, in these places:
-
 **Device values are host values** ([`08-monitoring.md` §1.2](08-monitoring.md#12-device-monitoring-judges-the-physical-host-only)): what these pages say about a device - its figures, state, notice, badge, bars, "needs attention", order and filters - comes from its physical host only.
 A VM's guest values (memory light, alarms, pressure, OOM kills, swap) and its lifecycle events (set aside, failed start) belong to that VM; the pages show them only on the page of one device, in its VM groups and VM lines after the drill-down, never as a value of the device.
 The landing page and the full list are device lists: they show no guest memory alarm and no VM attention anywhere - no banner or warning sentence, no figure of VMs that need attention, no red or warning tone for set-aside VMs -, also not labelled as about VMs; their VM inventory, counts and navigation stay, in a neutral tone.
+
+**A calm page with two sub-pages** ([ADR-796](../adr/796-calm-pages.md), §12.3c); what the two points below list is
+all still shown, in these places:
 
 - **The landing page** `/platform/fleet`: five figures – devices, online, active sessions, VMs (the hub's `summary`)
   and devices with low capacity (the listed devices the hub flags `capacity_low`) – and at most ten devices as one row each: name with the copy control of its ID (or "Device
@@ -3860,7 +3860,8 @@ The landing page and the full list are device lists: they show no guest memory a
   From `md` on the table takes the width of its cells and scrolls sideways inside its frame (`data-scroll-ok`, §12.3c C12); a phone's card shows the hardware columns nowhere, the full list shows them in a line of each row.
   A click on a column orders the rows (a number with the most first, a second click turns it).
   "Show all {n}" leads to the full list.
-  What the hub cut stands above the rows; no sentence about memory alarms stands on the page.
+  What the hub cut stands above the rows.
+  No sentence about memory alarms stands on the page.
   The ten rows are the first ten of the hub's order, the newest enrolment first – the page picks none by a rule of
   its own.
 - **Every device** `/platform/fleet/all` (`FullListPage`, list `platform.fleet`): the same row per device in the
