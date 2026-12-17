@@ -15,6 +15,9 @@ type Shape<T> = T extends (...args: never[]) => unknown ? T : T extends object ?
 /** The members a test gives its stand-in, each typed as `AppSession` types it. */
 export type AppParts = { readonly [K in keyof AppSession]?: Shape<AppSession[K]> };
 
+/** The keys of `P`, each one `AppSession` does not have as `never`. */
+type KnownKeys<P> = { readonly [K in keyof P]: K extends keyof AppSession ? unknown : never };
+
 /** Every public member of `AppSession` (a new, dropped or renamed member fails the typecheck here). */
 const MEMBERS = {
   store: true,
@@ -53,12 +56,12 @@ const MEMBERS = {
 
 /**
  * The stand-in of `AppSession` with the members of `parts`, each read from `parts` on every access (a getter of
- * `parts` stays a getter); reading any other member throws with its name. A key `AppSession` does not have (also the
- * index signature of a `Record<string, unknown>`, which would let every member through unchecked) fails the typecheck.
+ * `parts` stays a getter); reading any other member throws with its name. `P` only carries the keys of `parts`, so a key
+ * `AppSession` does not have fails the typecheck also in a stand-in held in a variable (and so does the index signature
+ * of a `Record<string, unknown>`, which would let every member through unchecked), while the members themselves are
+ * checked against `AppParts` alone, where an object literal of a member still may only name that member's keys.
  */
-export function appStandIn<P extends AppParts>(
-  parts: P & Record<Exclude<keyof P, keyof AppSession>, never>,
-): AppSession {
+export function appStandIn<P>(parts: AppParts & KnownKeys<P>): AppSession {
   const app: Record<string, unknown> = {};
   for (const member of Object.keys(MEMBERS) as (keyof AppSession)[]) {
     if (member in parts) {
