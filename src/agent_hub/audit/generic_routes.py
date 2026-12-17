@@ -49,6 +49,7 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/passkeys/login/begin"),
         ("POST", "/v1/recovery/finish"),
         ("POST", "/v1/device/outbox"),
+        ("POST", "/v1/device/work-start"),  # renewals of the lease recorded in hub.work_start
         ("POST", "/v1/device/requests/{id}/responses"),
         ("POST", "/v1/community/join"),
         ("PUT", "/v1/community/read"),

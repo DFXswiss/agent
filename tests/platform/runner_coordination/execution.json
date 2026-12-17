@@ -283,6 +283,9 @@
     },
     "agent_runner.workvm.browser_live": {
       "/v1/device/sessions/{session}/browser/live": "execution:session"
+    },
+    "agent_runner.workvm.service": {
+      "/v1/device/work-start": "execution:VM"
     }
   },
   "github": {

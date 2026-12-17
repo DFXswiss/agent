@@ -146,7 +146,7 @@ class Fleet:
 def fleet(connection: Connection, devices: dict[str, room.Device], *, locked: bool) -> Fleet:
     """The units of every device with the moves in flight (never below 0), and its weight."""
     ids = sorted(devices)
-    counted = occupancy.counts(connection, ids, locked=locked)
+    counted = occupancy.counts(connection, ids, locked=locked, incoming=False)
     moving = inflight(connection, ids)
     weights = occupancy.weights({key: occupancy.cores(item.capacity.optional) for key, item in devices.items()})
     return Fleet({key: max(counted.get(key, 0) + moving[key], 0) for key in ids}, weights)

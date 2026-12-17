@@ -169,6 +169,32 @@ def test_resume_waits_for_its_slot_and_memory_and_a_failing_start_gives_a_new_vm
     assert any("resume_failed" in line for line in world.logs)
 
 
+def test_a_resume_without_room_on_a_runner_with_a_hub_answers_a_retryable_timeout(world: World) -> None:
+    """With a hub the resume of a stopped VM gets one physical check on its own device (WORK-START, 13-work-vm.md
+    section 2): no room there now is a capacity outcome, `timeout` and retryable, never a final `workvm_unavailable`;
+    the VM keeps its disk."""
+
+    async def body(vms: WorkVms) -> tuple[OperationFailed, str]:
+        first = await vms.request(session(), {"cpus": 4})
+        vm = await records.get(vms.deps.db, first["workvm_id"])
+        assert vm is not None
+        await vms.stop(vm, reason="session_paused")
+
+        async def send(data: Any) -> str:
+            return "closed" if data["action"] == "close" else "waiting"
+
+        vms.deps.start_request = send
+        world.free_mib = 1024
+        with pytest.raises(OperationFailed) as refused:
+            await vms._resume(vm)
+        kept = await records.get(vms.deps.db, vm.id)
+        assert kept is not None
+        return refused.value, kept.state
+
+    failure, state = world.run(body)
+    assert (failure.code, failure.retryable, state) == ("timeout", True, "stopped")
+
+
 def test_a_failing_stop_deletes_the_vm(world: World) -> None:
     async def body(vms: WorkVms) -> bool:
         created = await vms.request(session(), {"cpus": 4})

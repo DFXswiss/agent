@@ -1526,7 +1526,16 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   Every deletion is a `workvm.state` `deleted` event with its reason: nothing goes silently.
 - **New VMs** take the free slot with the fewest stopped VMs (then the lowest number), so the own slot of a stopped VM
   is mostly free when it is needed.
-- **Queue** (`WORKVM_QUEUE_SECONDS`, 13 §2): requests wait in the order of their place.
+- **Central admission** (WORK-START, 13 §2, 03-api.md §6.1): a runner connected to the hub keeps no queue of its own for the new work, browser, test run or CI VM of a task's session.
+  The request holds a ticket at the hub (`WorkVms._central_start`, `POST /v1/device/work-start`) and polls it every 2 s with `poll`; the runner reserves no place, slot or RAM while it waits (`WorkVms.hub_calls` keeps only the handle to cancel it).
+  On `grant` the runner makes one physical check with its own admission (below, §3.8); a start that does not fit gives the grant back with `refuse`, and the hub decides again.
+  On `moving` the hub has asked to release the task's session to another device (§6.7), and the request waits for that.
+  A poll the hub does not answer (transport, 429, 5xx) is asked again with the same ticket and action; a refusal of the hub (an older hub without the route answers 404) ends the request with `workvm_unavailable`, retryable.
+  At `WORKVM_QUEUE_SECONDS` the request answers `timeout` (retryable, `retry_after` `WORKVM_QUEUE_SECONDS` + 61 s); a cancel, a failure or the end of the boot closes the ticket with `close`.
+  A request that can start only on this device - the resume of a stopped VM in its own slot, a login VM - gets one physical check without a ticket; without room it answers `timeout`, retryable, and a stopped VM keeps its disk.
+  A central image build carries the hub's placement already and reports a refusal through the build protocol.
+  Places, the estimate, the `runner.workvm_wait` mirror and the FIFO order below remain only for a runner without a hub (`Deps.start_request` None, the harnesses).
+- **Queue** of a runner without a hub (`WORKVM_QUEUE_SECONDS`, 13 §2): requests wait in the order of their place.
   The place belongs to the task
   or session (`workvm.manager.Place`), not to the request: a request that timed out keeps it for the wait its answer
   asks for before the next request (`retry_after`, `WORKVM_QUEUE_SECONDS` + 61 s) and another `WORKVM_QUEUE_SECONDS`
@@ -1637,10 +1646,11 @@ use it up to 100 %.
   first refusal until the hub's next attempt starts here, or a placement of the task ends with a VM without a new one
   (a stay of §3.3.1, the older-golden fallback of §3.3: then no next attempt follows; `ensure_vm`)
   (`refused`/`started`, at most `REFUSAL_HOLD_S`, 120 s).
+  Since WORK-START the hub keeps the order of the starts of a task's sessions: a refused session start of a task (or of a dedicated VM) leaves no hold here (`admission.requesting` with `central`), and a work VM request of a connected runner holds a ticket only for its one physical check after the hub's grant (§3.7).
   A new
   request may start only with the RAM the waiting requests ahead of it leave (`ahead_mib`, reason `turn`); with room
   for all, all start.
-  Within a kind its own queue keeps the order (work VMs FIFO); CI requests carry a group
+  Within a kind its own queue keeps the order (work VMs FIFO on a runner without a hub, else the hub's order, §3.7); CI requests carry a group
   (organisation, class) and the same rule holds between the groups.
 - **One transaction**: the workgroup VM area and the work VM area take the same lock (`Admission.lock`;
   `Pool.slot_lock` and `WorkVms.slot_lock` are this lock) from the check to the row that holds the capacity.
@@ -1677,8 +1687,9 @@ use it up to 100 %.
   minute while the host's really free memory is below its reserve (`WorkVms.pressure_pass`, ADR-364).
 - A workgroup VM refused here fails its session with `capacity_exhausted` (`memory`, `disk`, `turn`, `macos` or no slot; never `cpu`), the hub
   places the next attempt - here or on another device where it fits - unless the session takes a VM of an older
-  golden (§3.3, §3.3.1); a work VM request waits in its queue (§3.7).
-  A session start refused for a refusal that passes on its own (`PASSING`: `disk`, `turn`; the CPU refuses no
+  golden (§3.3, §3.3.1); a work VM request of a connected runner gives its grant back to the hub (§3.7).
+  The start of a session of a task or of a dedicated VM goes back to the hub at its first `capacity_exhausted` (WORK-START, `VmManager` with `central`): the hub places the next attempt by its central order, here or on a device with room, so the device's own wait below would only hold the attempt back.
+  Only a start without a task or dedicated VM, where the hub has no order to keep, still waits as follows: a refusal that passes on its own (`PASSING`: `disk`, `turn`; the CPU refuses no
   session's VM) chooses again every 2 s for up to 60 s first
   (`vm.lifecycle.SLOT_WAIT_S`, `runner.vm.slot_wait`), outside the workgroup's lock, so the workgroup's resumes and
   starts on a VM with room go on meanwhile (Release 44, 2026-12-02: a golden build refused three starts for 30 s with
@@ -1695,7 +1706,7 @@ use it up to 100 %.
   was refused for capacity is not restarted against the same refusal (the restart needs the same slot).
   A waiting work,
   browser, test or CI VM logs why it waits when it begins and every 30 s: `runner.workvm admission_wait ticket= kind=
-  waited_s= reason=` - `queue` (its turn in the FIFO), `slot`, or the admission's last refusal of its kind with its
+  waited_s= reason=` - `queue` (its turn in the FIFO of a runner without a hub), `slot`, `disk`, or the admission's last refusal of its kind with its
   numbers.
   `agent-runner status` shows per kind the active, the waiting and the longest wait (`status.admission …
   waited_s=`); the metric `agent_runner_admission_wait_seconds{kind}` and the alert `agent-runner-admission-wait`
