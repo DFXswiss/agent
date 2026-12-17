@@ -14,7 +14,7 @@ import '../../../core/i18n/lazy/cpu-health';
 import '../../../core/i18n/lazy/vm-memory';
 
 /** The tone of a level (its ring: ok passed, tight waiting, full failed). */
-export const TONES: Readonly<Record<CpuState, Tone>> = { ok: 'good', tight: 'warn', full: 'bad' };
+const TONES: Readonly<Record<CpuState, Tone>> = { ok: 'good', tight: 'warn', full: 'bad' };
 
 /** The level's words: `ok` in #385's words of its light, `tight` and `full` in the CPU's own (#385's say "Memory"). */
 const LEVEL: Readonly<Record<CpuState, string>> = {

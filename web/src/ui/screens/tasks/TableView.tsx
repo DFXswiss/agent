@@ -114,6 +114,7 @@ import { LabelPicker } from './LabelsDialog';
 import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { scanPages, useSearchScan } from './scan';
+import { SortArrow } from '../../calm/ResponsiveTable';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { arranged, type GroupProps, GroupHeader, UnresolvedOpeners } from './Grouping';
 import { HandlingSelect } from './HandlingFilter';
@@ -1366,28 +1367,7 @@ export function TableView(props: TableViewProps) {
                       data-testid="table.sort"
                     >
                       <span className="truncate">{names.column(column)}</span>
-                      <svg
-                        viewBox="0 0 16 16"
-                        className="h-3 w-3 shrink-0"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="1.5"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
-                        focusable="false"
-                        data-sorted={direction ?? 'none'}
-                      >
-                        <path
-                          d={
-                            direction === null
-                              ? 'M5 6l3-3 3 3M5 10l3 3 3-3'
-                              : direction === 'desc'
-                                ? 'M4 6l4 4 4-4'
-                                : 'M4 10l4-4 4 4'
-                          }
-                        />
-                      </svg>
+                      <SortArrow direction={direction} />
                     </button>
                     <Resizer
                       width={width(column)}

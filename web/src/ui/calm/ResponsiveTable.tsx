@@ -63,6 +63,30 @@ const CELL: Readonly<Record<Priority, string>> = {
 const HEAD: Readonly<Record<Priority, string>> = { 1: '', 2: '', 3: 'hidden lg:table-cell' };
 const ARIA_SORT = { asc: 'ascending', desc: 'descending' } as const;
 
+/** The one arrow of a sortable column header (06-web.md section 12.3a, "Tables"): both chevrons while the column does
+ *  not order the rows, one chevron in the direction of the order while it does. Also the arrow of the task table
+ *  (`screens/tasks/TableView.tsx`). */
+export function SortArrow({ direction }: { readonly direction: 'asc' | 'desc' | null }) {
+  return (
+    <svg
+      viewBox="0 0 16 16"
+      className="h-3 w-3 shrink-0"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="1.5"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      focusable="false"
+      data-sorted={direction ?? 'none'}
+    >
+      <path
+        d={direction === null ? 'M5 6l3-3 3 3M5 10l3 3 3-3' : direction === 'desc' ? 'M4 6l4 4 4-4' : 'M4 10l4-4 4 4'}
+      />
+    </svg>
+  );
+}
+
 export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
   const { label, columns, rows, getKey, limit = OVERVIEW_LIMIT, sort, onSort, testId = 'calm.table' } = props;
   const { t } = useI18n();
@@ -93,30 +117,7 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
                     data-column={column.id}
                   >
                     {column.header}
-                    {/* the design's arrow: both chevrons while the column does not order the rows, one chevron in the
-                        direction of the order while it does */}
-                    <svg
-                      viewBox="0 0 16 16"
-                      className="h-3 w-3 shrink-0"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.5"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                      focusable="false"
-                      data-sorted={sorted ?? 'none'}
-                    >
-                      <path
-                        d={
-                          sorted === null
-                            ? 'M5 6l3-3 3 3M5 10l3 3 3-3'
-                            : sorted === 'desc'
-                              ? 'M4 6l4 4 4-4'
-                              : 'M4 10l4-4 4 4'
-                        }
-                      />
-                    </svg>
+                    <SortArrow direction={sorted} />
                   </button>
                 ) : (
                   column.header

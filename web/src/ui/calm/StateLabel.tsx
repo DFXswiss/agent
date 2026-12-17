@@ -28,6 +28,10 @@ export interface StateLabelProps {
   readonly testId?: string;
   /** Further `data-*` attributes of the caller (its own tests and guards). */
   readonly data?: Readonly<Record<`data-${string}`, string>>;
+  /** `status` for a state a screen reader announces when it changes (a warning with its reasons). */
+  readonly role?: 'status';
+  /** A long label (a state with its reasons) wraps instead of staying on one line. */
+  readonly wrap?: boolean;
   /** A lozenge: the word on the surface of this category instead of the ring (module comment). */
   readonly fill?: Fill;
   /** Words read before the label by a screen reader only (a lozenge: "Status:"), where the place does not say it. */
@@ -52,10 +56,11 @@ export function StateLabel(props: StateLabelProps) {
   }
   return (
     <span
-      className="inline-flex items-center gap-2 whitespace-nowrap text-sm font-medium text-gray-900"
+      className={`inline-flex items-center gap-2 text-sm font-medium text-gray-900 ${props.wrap === true ? 'min-w-0' : 'whitespace-nowrap'}`}
       data-testid={testId}
       data-tone={tone}
       data-state={code}
+      role={props.role}
       {...data}
     >
       <RingMark kind={props.ring ?? TONE_RING[tone]} />

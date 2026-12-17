@@ -228,7 +228,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     The other subscriptions are counted, never listed: their list is `/subscriptions` (E-61; `one-place.test.tsx` holds the link).
     The chosen one is named as the reader may read it - a token file by its label, a record as "My subscriptions" names it, one the hub sent without a name as "a subscription of the organization".
     The client computes and compares no figure (E-58).
-    Nothing is shown for a session the hub never decided for
+    Nothing is shown for a session the hub never decided for.
+    Below the head stands the card "Sessions" (`session.graph`, `SessionGraph.tsx`): the sessions above this one, from the task's main session down, each a link with its state, as the task tab "Sessions" names them; this session itself is the page's heading.
+    Its head holds "Show all", the link to the task tab "Sessions" (`?tab=sessions`, the one place of the whole tree, `one-place.test.tsx`), and "Back to the task"
   - Right: task:read
 - Route: `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard`
   - Screen: whiteboards (§6.1)

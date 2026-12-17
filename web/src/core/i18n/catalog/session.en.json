@@ -31,6 +31,5 @@
   "orchestrator.label": "A session on DFX hardware",
   "graph.title": "Sessions",
   "graph.show": "Show all",
-  "graph.path": "Path to this session",
-  "graph.main": "Main session"
+  "graph.path": "Path to this session"
 }

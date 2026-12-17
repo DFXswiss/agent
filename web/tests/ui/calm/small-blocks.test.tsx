@@ -84,6 +84,18 @@ describe('StateLabel', () => {
     mount(<StateLabel label="Done" fill="completed" data={{ 'data-run': 'r2' }} />);
     expect(screen.getByTestId('calm.state')).toHaveAttribute('data-run', 'r2');
   });
+
+  it('stays on one line by default and wraps a long label with a live status on request', () => {
+    const view = mount(<StateLabel label="Running" />);
+    expect(screen.getByTestId('calm.state')).toHaveClass('whitespace-nowrap');
+    expect(screen.getByTestId('calm.state')).not.toHaveAttribute('role');
+    view.unmount();
+    mount(<StateLabel label="Tight: little reserve, memory pressure" tone="warn" wrap role="status" />);
+    const badge = screen.getByRole('status');
+    expect(badge).toHaveTextContent('Tight: little reserve, memory pressure');
+    expect(badge).not.toHaveClass('whitespace-nowrap');
+    expect(badge).toHaveClass('min-w-0');
+  });
 });
 
 describe('UsageBar', () => {

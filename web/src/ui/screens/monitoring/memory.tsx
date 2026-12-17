@@ -7,13 +7,13 @@ import '../../../core/i18n/lazy/vm-memory';
 import type { MetricSample } from '../../../core/monitoring/overview';
 import { formatPsi, type MemoryState, vmMemory } from '../../../core/monitoring/memory';
 import { useI18n } from '../../i18n';
-import { RingMark, TONE_RING } from '../../calm/ring';
-import { TONES } from './cpu';
+import { StateLabel } from '../../calm/StateLabel';
+import type { Tone } from '../../calm/tone';
 import { Metric, orNone } from './parts';
 import { useUnits } from './units';
 
-/** The light of a VM's memory has the levels and tones of the CPU state (`cpu.tsx`). */
-const TONE: Readonly<Record<MemoryState, (typeof TONES)[keyof typeof TONES]>> = TONES;
+/** The tone of the light (its ring: enough reserve passed, tight waiting, at the limit failed). */
+const TONES: Readonly<Record<MemoryState, Tone>> = { ok: 'good', tight: 'warn', full: 'bad' };
 
 /** The light of a VM's memory with its reasons (nothing while the memory inside the VM was not measured). */
 export function MemoryBadge(props: { readonly sample: MetricSample | null; readonly prefix: string }) {
@@ -22,20 +22,15 @@ export function MemoryBadge(props: { readonly sample: MetricSample | null; reado
   if (memory === null) return null;
   const reasons = memory.alarms.map((alarm) => t(`vm-memory.alarm.${alarm}`)).join(', ');
   return (
-    <span
-      className="inline-flex items-center gap-2 text-sm font-medium text-gray-900"
-      data-testid={`${props.prefix}.memory-state`}
-      data-state={memory.state}
-      data-alarms={memory.alarms.join(',')}
-      role={memory.alarms.length > 0 ? 'status' : undefined}
-    >
-      {/* the ring of the calm state label; the light keeps its own element for its reasons and its live status */}
-      <RingMark kind={TONE_RING[TONE[memory.state]]} />
-      <span>
-        {t(`vm-memory.state.${memory.state}`)}
-        {reasons !== '' && `: ${reasons}`}
-      </span>
-    </span>
+    <StateLabel
+      label={reasons === '' ? t(`vm-memory.state.${memory.state}`) : `${t(`vm-memory.state.${memory.state}`)}: ${reasons}`}
+      tone={TONES[memory.state]}
+      code={memory.state}
+      testId={`${props.prefix}.memory-state`}
+      data={{ 'data-alarms': memory.alarms.join(',') }}
+      wrap
+      {...(memory.alarms.length > 0 && { role: 'status' as const })}
+    />
   );
 }
 

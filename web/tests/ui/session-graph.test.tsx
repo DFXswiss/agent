@@ -55,19 +55,24 @@ describe('the card "Sessions" of the session page', () => {
     expect(sessionPath(nodes, ORPHAN)).toEqual([]);
   });
 
-  it('shows the path with links to the earlier steps and the state of the page session', async () => {
+  it('shows the sessions above the page session as links with their states, the page session not again', async () => {
     const t = await world();
     mount(t, <SessionGraph entry={entryOf(t, GRANDCHILD)} />);
     const card = screen.getByTestId('session.graph');
     expect(within(card).getByRole('heading', { level: 2 })).toHaveTextContent('Sessions');
     const path = within(card).getByRole('navigation', { name: 'Path to this session' });
     const steps = within(path).getAllByTestId('session.graph.step');
+    // the names of the task tab "Sessions"
     expect(steps.map((step) => step.textContent)).toEqual(['Main session', 'Subagent 1']);
     expect(steps[0]).toHaveAttribute('href', `/o/${t.org}/s/${MAIN}`);
     expect(steps[1]).toHaveAttribute('href', `/o/${t.org}/s/${CHILD}`);
-    const current = within(path).getByText('Subagent 1.1');
-    expect(current).toHaveAttribute('aria-current', 'page');
-    expect(within(path).getByTestId('session.state')).toHaveAttribute('data-state', 'failed');
+    expect(within(path).getAllByTestId('session.state').map((state) => state.dataset.state)).toEqual([
+      'idle',
+      'working',
+    ]);
+    // the page's own session is named once, by the page's heading
+    expect(within(path).queryByText('Subagent 1.1')).toBeNull();
+    expect(within(path).queryByText('Failed')).toBeNull();
     // the whole tree has its one place on the task's tab "Sessions"; no count of the client's own
     expect(within(card).getByTestId('session.graph.all')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=sessions`);
     expect(within(card).getByTestId('session.graph.all')).toHaveTextContent('Show all');
@@ -75,19 +80,20 @@ describe('the card "Sessions" of the session page', () => {
     expect(within(card).queryByRole('list', { name: /Sessions of this task/ })).toBeNull();
   });
 
-  it('shows the main session alone, in German', async () => {
+  it('shows no path for the main session, in German, with the names of the task tab', async () => {
     const t = await world();
     mount(t, <SessionGraph entry={entryOf(t, MAIN)} />, 'de');
-    const path = screen.getByRole('navigation', { name: 'Pfad zu dieser Session' });
-    expect(within(path).queryAllByTestId('session.graph.step')).toEqual([]);
-    expect(within(path).getByText('Hauptsession')).toHaveAttribute('aria-current', 'page');
+    expect(screen.queryByTestId('session.graph.path')).toBeNull();
     expect(screen.getByTestId('session.graph.all')).toHaveTextContent('Alle zeigen');
+    cleanup();
+    mount(t, <SessionGraph entry={entryOf(t, CHILD)} />, 'de');
+    expect(screen.getByTestId('session.graph.step')).toHaveTextContent(/^Haupt-Session$/);
   });
 
   it('keeps the card with its links for a session outside the tree', async () => {
     const t = await world();
     mount(t, <SessionGraph entry={entryOf(t, ORPHAN)} />);
-    expect(within(screen.getByTestId('session.graph.path')).queryAllByRole('listitem')).toEqual([]);
+    expect(screen.queryByTestId('session.graph.path')).toBeNull();
     expect(screen.getByTestId('session.back')).toBeInTheDocument();
   });
 });

@@ -1,6 +1,6 @@
-// The card "Sessions" at the top of the session page (06-web.md section 5.5; the DFX Work design): the path from the
-// main session of the task to the page's session, each step before it a link, the page's session with its state. The
-// whole tree of the task's sessions keeps its one place, the task tab "Sessions" (`task-tabs/sessions/SessionsTab.tsx`):
+// The card "Sessions" at the top of the session page (06-web.md, the route `/o/:org/s/:session` of section 1; the DFX
+// Work design): the sessions above the page's own, from the main session of the task down, each a link with its state
+// (the page's session itself is the page's heading). The whole tree of the task's sessions keeps its one place, the task tab "Sessions" (`task-tabs/sessions/SessionsTab.tsx`):
 // "Show all" leads there, and "Back to the task" to the task. The path is read from the session rows the store holds
 // (`parent_session_id`, `core/sessions/tree.ts`); nothing is counted or derived here.
 import { useId, useMemo } from 'react';
@@ -36,8 +36,10 @@ export function SessionGraph({ entry }: { readonly entry: SessionEntry }) {
   const { org_id: org, task_id: task, session_id: current } = entry.row;
   const sessions = useStore((state) => state.tasks.sessions, app.store);
   const path = useMemo(() => sessionPath(flatten(sessionTree(sessions, task)), current), [sessions, task, current]);
+  const ancestors = path.slice(0, -1);
+  // the names of the task tab "Sessions", where the card's "Show all" leads
   const label = (node: SessionNode) =>
-    node.depth === 0 ? t('session.graph.main') : t('task.chat.subagent', { path: node.path.join('.') });
+    node.depth === 0 ? t('task.sessions.main') : t('task.chat.subagent', { path: node.path.join('.') });
   const taskPath = `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`;
   return (
     <section
@@ -58,17 +60,12 @@ export function SessionGraph({ entry }: { readonly entry: SessionEntry }) {
           </Link>
         </div>
       </div>
-      <nav aria-label={t('session.graph.path')} data-testid="session.graph.path">
-        <ol className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
-          {path.map((node, index) =>
-            index === path.length - 1 ? (
-              <li key={node.entry.row.session_id} className="flex min-w-0 items-center gap-2">
-                <span className="font-semibold" aria-current="page">
-                  {label(node)}
-                </span>
-                <SessionState state={node.entry.row.state} />
-              </li>
-            ) : (
+      {/* the sessions above the page's own, each a link with its state; the page's session itself is named by the
+          page's heading with its state, once */}
+      {ancestors.length > 0 && (
+        <nav aria-label={t('session.graph.path')} data-testid="session.graph.path">
+          <ol className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+            {ancestors.map((node) => (
               <li key={node.entry.row.session_id} className="flex min-w-0 items-center gap-2">
                 <Link
                   className="text-gray-900 hover:underline"
@@ -77,14 +74,15 @@ export function SessionGraph({ entry }: { readonly entry: SessionEntry }) {
                 >
                   {label(node)}
                 </Link>
+                <SessionState state={node.entry.row.state} />
                 <span aria-hidden="true" className="text-gray-500">
                   ›
                 </span>
               </li>
-            ),
-          )}
-        </ol>
-      </nav>
+            ))}
+          </ol>
+        </nav>
+      )}
     </section>
   );
 }
