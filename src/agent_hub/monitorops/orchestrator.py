@@ -16,8 +16,10 @@ For an owner with an undelivered notice or an open orchestrator message (`waitin
 - for a closed orchestrator task (a person closed it; its next prompt reopens it);
 - after a session a person stopped (audit `session.control` `stop`, `agent_hub.sessions.failover.held`);
 - at the cap: `RESTART_CAP` (3) placements with this reason within the last hour (`WINDOW`);
-- before the backoff after such a placement that ended `failed`: its end plus `120 s * 2**(k-1)`, `k` the failed ones of
-  the window (`agent_hub.monitorops.placement.backoff`, the rule of the monitor's own placement).
+- before the backoff after such a placement that ended `failed`: its end plus 30 s, 120 s, then 600 s for the first,
+  second and every further failed one of the window (`agent_hub.monitorops.placement.backoff`, the rule of the
+  monitor's own placement, with the numbers of `agent_hub.sessions.recovery`; recovery itself does not fit, because
+  the orchestrator's session is placed without an instruction to repeat, ADR-1495 section 3).
 
 Each placement is audited `monitor.orchestrator` (the new and the ended session, the ended one's state and reason, the
 attempt within the hour; actor the hub, target the orchestrator's task). The hosted orchestrator is no monitor: its

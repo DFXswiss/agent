@@ -47,15 +47,15 @@ def test_an_ended_orchestrator_is_placed_again_with_a_backoff_up_to_the_cap(ops:
     _sweep(ops, now + timedelta(seconds=15))
     assert len(_main_sessions(ops, task)) == 2  # it has not ended: no second one
 
-    _fail(ops, first, now + timedelta(seconds=20))  # k = 1: 120 s after its end
-    _sweep(ops, now + timedelta(seconds=139))
+    _fail(ops, first, now + timedelta(seconds=20))  # k = 1: 30 s after its end
+    _sweep(ops, now + timedelta(seconds=49))
     assert len(_main_sessions(ops, task)) == 2
-    _sweep(ops, now + timedelta(seconds=140))
+    _sweep(ops, now + timedelta(seconds=50))
     assert len(_main_sessions(ops, task)) == 3
-    _fail(ops, _main_sessions(ops, task)[-1][0], now + timedelta(seconds=200))  # k = 2: 240 s
-    _sweep(ops, now + timedelta(seconds=439))
+    _fail(ops, _main_sessions(ops, task)[-1][0], now + timedelta(seconds=200))  # k = 2: 120 s
+    _sweep(ops, now + timedelta(seconds=319))
     assert len(_main_sessions(ops, task)) == 3
-    _sweep(ops, now + timedelta(seconds=440))
+    _sweep(ops, now + timedelta(seconds=320))
     assert len(_main_sessions(ops, task)) == 4
     _fail(ops, _main_sessions(ops, task)[-1][0], now + timedelta(seconds=500))  # three in the hour: the cap
     _sweep(ops, now + timedelta(seconds=3000))

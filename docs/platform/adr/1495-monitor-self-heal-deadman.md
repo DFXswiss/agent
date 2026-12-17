@@ -31,8 +31,13 @@ It also amends [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) §2: th
 - The rule "a session this placement started that `failed` is not placed again" is replaced by a backoff and a cap (`agent_hub.monitorops.placement`):
   - `n` = the main sessions of the task whose first transition reason is `monitor` and that were created within the last hour, `k` = those of them that `failed`.
   - `n >= 3` (`RESTART_CAP`): nothing is placed; the window moves on, so a later hour places again.
-  - After a monitor placement that ended `failed`, the next waits until its end (`hub.session.ended_at`, its creation without one) plus `120 s * 2^(k-1)` (`BACKOFF_BASE_S`, `placement.backoff`).
+  - After a monitor placement that ended `failed`, the next waits until its end (`hub.session.ended_at`, its creation without one) plus 30 s, 120 s, then 600 s for the first, second and every further failed one (`BACKOFF_SECONDS[k - 1]`, `placement.backoff`).
   - A session that failed with any reason (`stalled`, a VM that did not start, a lost device, ...) counts the same.
+- **Relation to the hub's automatic next attempt** (`agent_hub.sessions.recovery`, ADR-371 §1):
+  - The numbers are recovery's own: `RESTART_CAP` is `recovery.MAX_ATTEMPTS` (3) and `BACKOFF_SECONDS` is `recovery.BACKOFF_SECONDS` (30, 120, 600 s), so both paths give up and space their attempts alike.
+  - Recovery itself is not used, and its counting is not either: recovery repeats only an unanswered instruction of a failed session and starts no attempt when none is left, which is exactly why monitor #1635 got none.
+  - A monitor needs a session without an instruction, and recovery counts attempts in a row since the last session a person caused, while a monitor's sessions have no person.
+  - So the placement counts its own placements of the last hour (`WINDOW`), a deviation from recovery's counting with that reason.
 - Every other rule stays: no placement after a person's stop (`failover.held`), for a closed task, a mode that is off or a paused monitor, or while the newest main session has not ended.
 - **Restart prompt**: a placement after a main session that `failed` (any one, not only one this placement started) is a restart.
   The hub orders one platform prompt for the new session (`hub.monitor_message`, channel `session`): "The monitor stalled at <time of the failure, UTC>; resume the monitor and check the gap since the last successful run at <last_ok_at or never>."
@@ -81,7 +86,8 @@ It also amends [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) §2: th
 - The monitor sweep (`agent_hub.monitorops.orchestrator`, after the monitors' own transactions) places a new main session of the owner's hosted orchestrator (the one `GET /v1/me/orchestrator` names) when the owner has an undelivered notice or an open orchestrator message and that session has ended (`stopped` or `failed`).
   It uses the ordinary path (`create_main_session`, the scheduler's decision), with the start reason `monitor_notice`, no prompt and no `triggered_by`.
   Once it is live, the listing above delivers.
-- Not placed: for a closed orchestrator task; after a session a person stopped (`failover.held`); at the cap of three such placements of the task within the hour; before `120 s * 2^(k-1)` after such a placement that ended `failed` (`k` the failed ones of the hour) - the rules of §1.
+- Not placed: for a closed orchestrator task; after a session a person stopped (`failover.held`); at the cap of three such placements of the task within the hour; before 30 s, 120 s, then 600 s after such a placement that ended `failed` (`placement.backoff`, the numbers of `agent_hub.sessions.recovery`) - the rules of §1.
+- Recovery does not fit here either: the orchestrator's session is placed without an instruction to repeat, and its cap counts this reason's placements of the hour, not attempts in a row since a person's session (§1).
 - Each placement is audited `monitor.orchestrator` (the new and the ended session, the ended one's state and reason, the attempt within the hour).
 - The test route (§4) places it the same way at once.
 - A device below the minimum runner version (ADR-1299) lists no notice and no message; its resting hosted orchestrator session moves to a compliant device when its owner has an undelivered notice or an open orchestrator message (`agent_hub.failover.outdated.NOTICES` counts both).
@@ -149,3 +155,5 @@ It also amends [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) §2: th
 - The runner sends the hub's text with the bot token (notice kind `telegram`): independent of a model turn, but a new runner job with a token in plaintext (§5).
 - A second bot or a mail: a second channel to configure; the owner's orchestrator and its Telegram channel already exist (ADR-706).
 - Unlimited restarts without a backoff: a session that fails at once would loop and use VMs and model access without end.
+- The hub's automatic next attempt (`agent_hub.sessions.recovery`) for the monitor's session: it repeats only an unanswered instruction and counts attempts since a person's session, and a monitor's session has neither (§1); its numbers are reused.
+- An own doubling backoff (`120 s * 2^(k-1)`, an earlier draft): a second spacing next to recovery's without a reason to differ.

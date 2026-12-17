@@ -10,6 +10,7 @@ from typing import Any
 from agent_hub.crypto.encoding import format_time
 from agent_hub.monitor import store
 from agent_hub.monitorops import placement
+from agent_hub.sessions import recovery
 from agent_hub.sessions.effects import Effects
 from tests.platform.hub.monitor.test_monitor import _checked, _now, _on, _put, _run, _sweep
 from tests.platform.hub.operations.support import Ops
@@ -62,7 +63,8 @@ def _ids(ops: Ops, task: str) -> set[str]:
 
 
 def test_a_failed_monitor_session_is_placed_again_with_a_backoff_up_to_the_cap(ops: Ops) -> None:
-    """ADR-1495 section 1: after a failed monitor placement the next one waits 120 s, then 240 s; the fourth
+    """ADR-1495 section 1: after a failed monitor placement the next one waits 30 s, then 120 s (the spacing of
+    `agent_hub.sessions.recovery.BACKOFF_SECONDS`); the fourth
     placement within the hour is refused (the cap of three), and the hour moving on places again. Each placement after
     a failed session gets one restart prompt and is audited `monitor.restart`."""
     now = _now(ops)
@@ -81,17 +83,19 @@ def test_a_failed_monitor_session_is_placed_again_with_a_backoff_up_to_the_cap(o
     assert text.startswith(f"The monitor stalled at {format_time(now - timedelta(seconds=30))}; resume the monitor")
     assert "since the last successful run at never." in text
 
-    _fail(ops, first, now + timedelta(seconds=10))  # k = 1: 120 s after its end
-    _sweep(ops, now + timedelta(seconds=129))
+    assert placement.RESTART_CAP == recovery.MAX_ATTEMPTS
+    assert placement.BACKOFF_SECONDS == recovery.BACKOFF_SECONDS == (30, 120, 600)
+    _fail(ops, first, now + timedelta(seconds=10))  # k = 1: 30 s after its end
+    _sweep(ops, now + timedelta(seconds=39))
     assert len(_main_sessions(ops, task)) == 2
-    _sweep(ops, now + timedelta(seconds=130))
+    _sweep(ops, now + timedelta(seconds=40))
     second = _main_sessions(ops, task)[-1][0]
     assert len(_main_sessions(ops, task)) == 3
 
-    _fail(ops, second, now + timedelta(seconds=200))  # k = 2: 240 s after its end
-    _sweep(ops, now + timedelta(seconds=439))
+    _fail(ops, second, now + timedelta(seconds=200))  # k = 2: 120 s after its end
+    _sweep(ops, now + timedelta(seconds=319))
     assert len(_main_sessions(ops, task)) == 3
-    _sweep(ops, now + timedelta(seconds=440))
+    _sweep(ops, now + timedelta(seconds=320))
     third = _main_sessions(ops, task)[-1][0]
     assert len(_main_sessions(ops, task)) == 4
     assert [item["attempt"] for item in _restarts(ops, task)] == [1, 2, 3]

@@ -166,8 +166,8 @@ Amended by [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) 
   task starts its next session, and its runs go on.
   A session that `failed` is placed again with a backoff and a cap (ADR-1495 §1, replacing "a session this placement
   started and that `failed` is not placed again"): at most three monitor placements per hour, the next one after a
-  failed monitor placement `120 s * 2^(k-1)` after its end (`k` the failed ones of the hour), and the new session gets
-  one restart prompt.
+  failed monitor placement 30 s, 120 s, then 600 s after its end (the numbers of `agent_hub.sessions.recovery`), and
+  the new session gets one restart prompt.
 - **The device executes a run** (P2): it resumes the session's VM if it is suspended, but never the model's turn.
   It
   hands the guest the sealed check version and the sealed state of the last successful run, and the device opens both

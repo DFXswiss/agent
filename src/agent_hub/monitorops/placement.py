@@ -15,8 +15,14 @@ backoff and a cap instead of never:
   within the last hour (`WINDOW`), `k` the number of those that `failed`. With `n >= RESTART_CAP` nothing is placed
   (the dead-man alert of `agent_hub.monitorops.deadman` then says "Neustart gescheitert"); the window moves on, so the
   next hour may place again.
-- After a monitor placement that ended `failed`, the next one waits until `ended_at + BACKOFF_BASE_S * 2**(k - 1)`
-  (`ended_at` the time of its final transition, `hub.session.ended_at`; its creation when the row has none).
+- After a monitor placement that ended `failed`, the next one waits until `ended_at + BACKOFF_SECONDS[k - 1]` (30 s,
+  120 s, then 600 s; `ended_at` the time of its final transition, `hub.session.ended_at`; its creation when the row has
+  none).
+- The numbers are those of the hub's automatic next attempt (`agent_hub.sessions.recovery.MAX_ATTEMPTS` and
+  `BACKOFF_SECONDS`, ADR-371 section 1); its counting is not: recovery repeats only an unanswered instruction and
+  starts no attempt when none is left - which is why monitor #1635 got none -, and counts attempts in a row since the
+  last session a person caused, while a monitor's session carries no instruction and has no person. So the placement
+  counts its own placements of the last hour (ADR-1495 section 1).
 - A placement after a `failed` main session (any one, not only this placement's) is a **restart**: the new session
   gets one platform prompt (`agent_hub.monitorops.messages.order_restart`: when the monitor stalled and the last
   successful run), and the restart is audited `monitor.restart`. A placement after a session that ended normally is
@@ -46,7 +52,7 @@ from agent_hub.monitor import rules
 from agent_hub.monitor import store as monitors
 from agent_hub.monitorops import messages
 from agent_hub.scheduler import load
-from agent_hub.sessions import failover
+from agent_hub.sessions import failover, recovery
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import create_main_session
 from agent_hub.sessions.taskstate import HUB, audit, lock_task
@@ -56,10 +62,11 @@ Connection = psycopg.Connection[Any]
 REASON = "monitor"
 """The reason of the first transition (`requested`) of a main session placed for a monitor's run."""
 ENDED = ("stopped", "failed")
-RESTART_CAP = 3
-"""At most this many monitor placements within `WINDOW`."""
-BACKOFF_BASE_S = 120
-"""The wait after the first failed monitor placement of the window; it doubles with every further one."""
+RESTART_CAP = recovery.MAX_ATTEMPTS
+"""At most this many monitor placements within `WINDOW` (3, the limit of the hub's automatic next attempt)."""
+BACKOFF_SECONDS = recovery.BACKOFF_SECONDS
+"""The wait after the first, second and every further failed monitor placement of the window (30 s, 120 s, 600 s, the
+spacing of the hub's automatic next attempt)."""
 WINDOW = timedelta(hours=1)
 RUNNING, FAILED = "running", "failed"
 """The restart states of the dead-man alert (`restart_state`): a restart can still come, or it cannot."""
@@ -97,8 +104,8 @@ def restarts(connection: Connection, task_id: UUID, now: datetime, *, reason: st
 
 def backoff(failed: int) -> timedelta:
     """The wait after a placement that ended `failed`, with `failed` such placements in the window:
-    `BACKOFF_BASE_S * 2**(failed - 1)`."""
-    return timedelta(seconds=BACKOFF_BASE_S * 2 ** (max(failed, 1) - 1))
+    `BACKOFF_SECONDS[failed - 1]`, the last one for every further failure."""
+    return timedelta(seconds=BACKOFF_SECONDS[min(max(failed, 1), len(BACKOFF_SECONDS)) - 1])
 
 
 Newest = tuple[UUID, str, datetime, str | None, datetime, str | None]

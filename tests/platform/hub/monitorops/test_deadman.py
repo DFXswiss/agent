@@ -10,7 +10,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from agent_hub.crypto.ids import uuid7
-from agent_hub.monitorops import messages
+from agent_hub.monitorops import deadman, messages
 from agent_hub.notices import monitor
 from tests.platform.hub.monitor.test_monitor import _checked, _now, _on, _put, _sweep
 from tests.platform.hub.monitorops.test_notices import _insert, _orchestrator
@@ -84,8 +84,8 @@ def test_one_message_down_one_when_the_restart_failed_and_one_up(ops: Ops) -> No
     assert _messages(ops, task) == []
 
     down_at = now + timedelta(minutes=6)
-    _fail(ops, _main_sessions(ops, task)[-1][0], down_at - timedelta(minutes=1))
-    _sweep(ops, down_at)
+    _fail(ops, _main_sessions(ops, task)[-1][0], down_at - timedelta(seconds=10))
+    _sweep(ops, down_at)  # within the 30 s backoff: no placement yet, the reason is the stalled session's
     down = f"Monitor #{number} läuft seit {_clock(last_ok)} nicht mehr: die Sitzung hängt. Neustart läuft."
     assert _messages(ops, task) == [("down", down, None)]
     _sweep(ops, down_at + timedelta(seconds=15))
@@ -288,6 +288,48 @@ def test_the_reason_names_a_cap_a_failing_check_or_no_report(ops: Ops) -> None:
     assert texts[capped].endswith(": zu viele Weckrufe, pausiert. Neustart gescheitert.")  # paused: no restart
     assert texts[failing].endswith(": die Prüfung schlägt fehl. Neustart läuft.")
     assert texts[silent].endswith(": keine Prüfung gemeldet. Neustart läuft.")
+
+
+def test_the_reason_names_no_free_machine_for_an_unplaced_or_a_machine_failure(ops: Ops) -> None:
+    """Review 2: `keine Maschine frei` for a down monitor whose newest main session waits unplaced (`requested`
+    without a device), and for one whose newest ended main session failed for want of a VM (`vm_start_failed`, one of
+    `deadman.MACHINE_REASONS`); both texts in full."""
+    now = _now(ops)
+    _orchestrator(ops)
+    waiting, waiting_session = _on(ops)
+    _checked(ops, waiting)
+    last_ok = now - timedelta(minutes=20)
+    _ok_at(ops, waiting, last_ok)
+    ops.desk.execute("UPDATE hub.session SET state = 'requested', device_id = NULL WHERE id = %s", waiting_session)
+    no_vm, no_vm_session = _on(ops)
+    _checked(ops, no_vm)
+    _ok_at(ops, no_vm, last_ok)
+    _fail(ops, no_vm_session, now - timedelta(minutes=1), reason="vm_start_failed")
+    _sweep(ops, now)
+    clock = _clock(last_ok)
+    for task in (waiting, no_vm):
+        down = f"Monitor #{_number(ops, task)} läuft seit {clock} nicht mehr: keine Maschine frei. Neustart läuft."
+        assert _messages(ops, task) == [("down", down, None)]
+    assert "vm_start_failed" in deadman.MACHINE_REASONS
+
+
+def test_a_restart_prompt_reported_with_other_covers_is_refused(ops: Ops) -> None:
+    """Review 2: the outcome of a restart prompt names exactly that prompt in `covers`; anything else is `400
+    request_invalid` with the pointer `/covers`, and the prompt stays open."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _checked(ops, task)
+    _fail(ops, session, now - timedelta(seconds=10))
+    _sweep(ops, now)
+    placed = _main_sessions(ops, task)[-1][0]
+    ops.desk.execute("UPDATE hub.session SET state = 'working', device_id = %s WHERE id = %s", ops.device.id, placed)
+    [listed] = _notices(ops)
+    key = listed["id"]
+    for covers in ([key, str(uuid7())], [str(uuid7())]):
+        refused = _post(ops, key, placed, covers, outcome="delivered")
+        assert refused.status_code == 400, refused.text
+        assert (refused.json()["error"], refused.json()["detail"]) == ("request_invalid", {"pointers": ["/covers"]})
+    assert ops.desk.rows("SELECT outcome FROM hub.monitor_message WHERE id = %s", key) == [(None,)]
 
 
 def test_the_test_message_goes_with_the_orchestrator_s_notices(ops: Ops) -> None:
