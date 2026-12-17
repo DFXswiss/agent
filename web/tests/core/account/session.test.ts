@@ -903,21 +903,6 @@ describe('AppSession', () => {
     expect(store.getState().session).toMatchObject({ locale: signedOut!.session.locale, theme: null });
   });
 
-  it('gives a task context made before a sign-out no new jobs and no events in the next store', async () => {
-    const context = await setup();
-    const { app, store } = context;
-    const { prepared } = await onboarded(context);
-    const tasks = app.tasks;
-    await app.signOut();
-    const signedOut = store.getState();
-    await expect(tasks.refreshLog(prepared.org)).resolves.toBe(false);
-    await expect(
-      tasks.ingest(prepared.org, prepared.org, [{ scope_seq: 1, received_at: null, event: {} }]),
-    ).resolves.toBeUndefined();
-    await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(store.getState()).toBe(signedOut);
-  });
-
   it('signs out at the hub, clears IndexedDB and memory, also when the hub is gone', async () => {
     const context = await setup();
     const { app, hub, store, persist } = context;

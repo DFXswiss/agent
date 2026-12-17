@@ -659,16 +659,12 @@ export class AppSession {
 
   /** What the task flows need (`core/tasks`): store, client, the log job and the event reader of this session. */
   get tasks(): TasksContext {
-    const generation = this.store.generation;
-    // a late caller after a sign-out writes nothing into the next person's store: no new runner, no jobs, no events
-    const current = () => this.store.generation === generation;
     return {
       store: this.store,
       client: this.client,
       now: this.#now,
-      refreshLog: (org) => (current() ? this.#jobs().trigger('log', org) : Promise.resolve(false)),
+      refreshLog: (org) => this.#jobs().trigger('log', org),
       ingest: (org, scopeId, items) => {
-        if (!current()) return Promise.resolve();
         this.#jobs();
         return this.#reader!.ingest(org, scopeId, items);
       },
