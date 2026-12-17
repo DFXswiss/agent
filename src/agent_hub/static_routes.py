@@ -76,6 +76,8 @@ SPA_ROUTES = (
     "/o/{org}/repos/{owner}/{name}",
     # an address of before (the watched repository, the retired manage page) that the web client leads to `/repos`
     "/o/{org}/repos/{former}",
+    # the open pull request overview (ADR-1516)
+    "/o/{org}/open-pulls",
     "/o/{org}/starts",
     "/o/{org}/w/{wg}/settings",
     "/o/{org}/devices",
@@ -100,6 +102,8 @@ SPA_ROUTES = (
     "/o/{org}/costs/value/subscriptions",
     "/o/{org}/skills",
     "/o/{org}/settings/task-handling",
+    # the setting of the open pull request overview (ADR-1516)
+    "/o/{org}/settings/pull-overview",
     # the pages of milestones (ADR-1049 section 9); the web client hides them while the feature is off
     "/o/{org}/milestones",
     "/o/{org}/milestones/all",

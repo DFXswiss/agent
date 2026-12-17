@@ -1826,6 +1826,18 @@
       "group": "pull_ignore"
     },
     {
+      "action": "read.org.pull_open_counts",
+      "group": "read"
+    },
+    {
+      "action": "read.org.pull_overview",
+      "group": "read"
+    },
+    {
+      "action": "org.pull_overview",
+      "group": "org"
+    },
+    {
       "action": "host.use",
       "group": "operation"
     },

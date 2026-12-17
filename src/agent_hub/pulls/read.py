@@ -99,8 +99,10 @@ SUMMARY: LiteralString = (
     " CROSS JOIN LATERAL (SELECT coalesce(jsonb_agg(jsonb_build_object('name', b.name, 'head_sha', b.head_sha,"
     " 'ci', b.ci, 'ci_counts', b.ci_counts, 'read_at', b.read_at) ORDER BY b.listed_at, b.name), '[]'::jsonb)"
     " AS branches FROM hub.core_branch b WHERE b.repo_id = r.id AND b.unlisted_at IS NULL) b"
-    " WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL ORDER BY r.listed_at, r.id"
+    " WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.coordinated ORDER BY r.listed_at, r.id"
 )
+"""The summary of the core repositories (module docstring): a repository the hub reads only for the overview of
+ADR-1516 (`coordinated` false) is no row of it."""
 
 PULL: LiteralString = (
     "SELECT "

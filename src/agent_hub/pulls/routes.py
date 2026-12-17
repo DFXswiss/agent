@@ -10,6 +10,15 @@
 | `GET /v1/orgs/{org}/pulls/ignores` | `org:member`: read resource `org.pull_ignores` (the caller's own rows) |
 | `POST /v1/orgs/{org}/pulls/ignores` | `org:member`: audit `pull_ignore.add` |
 | `POST /v1/orgs/{org}/pulls/ignores/{id}/remove` | `org:member`, the caller's own row: audit `pull_ignore.remove` |
+| `GET /v1/orgs/{org}/pulls/open-counts` | `org:member`: read resource `org.pull_open_counts` (ADR-1516) |
+| `GET /v1/orgs/{org}/pull-overview` | `org:member`: read resource `org.pull_overview` (ADR-1516) |
+| `PUT /v1/orgs/{org}/pull-overview` | `org:admin`: audit `org.pull_overview` (ADR-1516) |
+
+The open pull request overview of ADR-1516 (`agent_hub.pulls.overview`): `open-counts` answers, per repository of the
+organization's setting in its order, the pull requests GitHub lists as open, or null where no current read of that
+organization holds them. The `PUT` of the setting writes the reader's list of the core organization in the same
+transaction (`agent_hub.pulls.sync.sync_in`) and sends the frame `pulls` after the commit, so the page and the reader
+follow the setting without a deploy.
 
 A member of any organization reads that organization's rows; only the organization of `AGENT_HUB_CORE_REPOS_ORG` has
 any (the job `pulls.sync_repos`), every other one answers empty. A malformed query value is `400 request_invalid` with
@@ -43,7 +52,7 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
-from agent_hub.pulls import ignores, read
+from agent_hub.pulls import frames, ignores, overview, read, sync
 from agent_hub.pulls.metrics import READ_SECONDS
 from agent_hub.workgroups.routes import path_id
 
@@ -265,6 +274,49 @@ async def remove_ignore(
 
     row = await _member(context, principal, org, work)
     return {"id": str(row.id), "pull_id": str(row.pull_id), "removed": True}
+
+
+class OverviewRequest(Closed):
+    """Body of `PUT /v1/orgs/{org}/pull-overview`: the whole ordered list (`agent_hub.pulls.overview.check`)."""
+
+    repos: Annotated[list[StrictStr], Field(max_length=overview.MAX_REPOS)]
+
+
+@router.get(
+    "/v1/orgs/{org}/pulls/open-counts", auth="browser", right="org:member", read_resource="org.pull_open_counts"
+)
+async def get_open_counts(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+    now = context.clock()
+    return await _read(
+        context, principal, org, "open_counts", lambda connection, org_id, _user: overview.counts(connection, org_id, now)
+    )
+
+
+@router.get("/v1/orgs/{org}/pull-overview", auth="browser", right="org:member", read_resource="org.pull_overview")
+async def get_overview(context: Context, principal: CurrentPrincipal, org: str) -> dict[str, Any]:
+    return await _read(
+        context, principal, org, "overview", lambda connection, org_id, _user: overview.answer(connection, org_id)
+    )
+
+
+@router.put("/v1/orgs/{org}/pull-overview", auth="browser", right="org:admin")
+async def put_overview(
+    body: OverviewRequest, context: Context, principal: CurrentPrincipal, org: str
+) -> dict[str, Any]:
+    user, org_id, now = cast(UUID, principal.principal_id), path_id(org), context.clock()
+
+    def run() -> tuple[dict[str, Any], bool]:
+        with transaction(context.pool) as connection:
+            rights.require(connection, user, rights.ORG_ADMIN, org_id=org_id, write=True)
+            changed = overview.put(connection, org_id, user, body.repos, now=now)
+            if changed:
+                sync.sync_in(connection, context.config, org_id, now)
+            return overview.answer(connection, org_id), changed
+
+    answer, changed = await asyncio.to_thread(run)
+    if changed:
+        frames.send([org_id])  # after the commit: the page and the reader's rows of the organization changed
+    return answer
 
 
 @router.get(

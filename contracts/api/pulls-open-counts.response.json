@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/pulls-open-counts.response.json",
+  "title": "GET /v1/orgs/{org}/pulls/open-counts response",
+  "description": "ADR-1516 section 3: one entry per repository of the organization's setting, in its order (empty without a setting); open is the number of pull requests GitHub lists as open (drafts, every author and base, with or without a task) from a current read of the organization's own rows, or null while no such read holds it (never read, read failed, read older than ten minutes, or no row of the organization).",
+  "type": "object",
+  "properties": {
+    "repos": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "object",
+        "properties": {
+          "repo": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+          },
+          "open": {
+            "type": ["integer", "null"],
+            "minimum": 0
+          }
+        },
+        "required": ["repo", "open"],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": ["repos"],
+  "additionalProperties": false
+}

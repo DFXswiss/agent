@@ -76,6 +76,9 @@ AUDIT_ACTIONS = frozenset(
         "read.org.pull_ignores",
         "pull_ignore.add",
         "pull_ignore.remove",
+        "read.org.pull_open_counts",  # ADR-1516
+        "read.org.pull_overview",  # ADR-1516
+        "org.pull_overview",  # ADR-1516
         "read.platform.github_hooks",
         "read.platform.github_budgets",
         "github_hook.create",

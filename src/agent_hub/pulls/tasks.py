@@ -16,7 +16,8 @@ core repository to its task from three sources, the first that applies:
    organization and a repository on that list.
 2. **Title** (`link_title`, `title_task`): a title that starts with the first 8 hex digits of a task ID of the
    organization and ` - ` (the convention of the organization's pull requests) names that task when exactly one task of
-   the organization matches; `link_title` writes it as a row of `source` `title` (no role, session or operation) - the
+   the organization matches; `link_title` writes it as a row of `source` `title` (no role, session or operation),
+   only for a coordinated repository (one the hub reads only for the overview of ADR-1516 links no task) - the
    writers of the pull requests (`agent_hub.pulls.store.write_pull` of the reader, `agent_hub.pulls.handoff.write_pull`
    of the hand-off, ADR-1137 section 3) call it in their transaction when they write a new pull request or a changed
    title, after `lock_claims`. The read applies the same match
@@ -87,7 +88,7 @@ def device_list(connection: Connection, view: DeviceView, core_org: str | None) 
         return {"org_id": None, "repositories": []}
     rows = connection.execute(
         "SELECT full_name FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL AND full_name IS NOT NULL"
-        " ORDER BY full_name",
+        " AND coordinated ORDER BY full_name",
         (core_org,),
     ).fetchall()
     return {"org_id": core_org, "repositories": [str(row[0]) for row in rows]}
@@ -116,7 +117,7 @@ def link_operation(
     a pull request of no listed core repository."""
     repo, number = pull
     found = connection.execute(
-        "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL",
+        "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL AND coordinated",
         (org_id, repo.lower()),
     ).fetchone()
     if found is None:
@@ -156,11 +157,15 @@ def lock_claims(connection: Connection, repo_id: UUID) -> None:
 
 def link_title(connection: Connection, *, org_id: UUID, pull: Pull, title: str, now: datetime) -> UUID | None:
     """Write the title's task as a row of `source` `title` (module docstring, source 2) unless the newest title row of
-    the pull request names it already; the task, or None when the title names none."""
+    the pull request names it already; the task, or None when the title names none or the repository is no
+    coordinated one (module docstring, source 2)."""
+    repo_id, number = pull
+    coordinated = connection.execute("SELECT coordinated FROM hub.core_repo WHERE id = %s", (repo_id,)).fetchone()
+    if coordinated is None or not coordinated[0]:
+        return None
     task_id = title_task(connection, org_id, title)
     if task_id is None:
         return None
-    repo_id, number = pull
     newest = connection.execute(
         "SELECT task_id FROM hub.core_pull_task WHERE repo_id = %s AND number = %s AND source = 'title'"
         " ORDER BY at DESC, id DESC LIMIT 1",
