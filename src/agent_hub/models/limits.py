@@ -395,9 +395,8 @@ def renewed_marks(connection: Connection, owner: UUID | str, at: datetime, famil
     """A new version of the owner's own subscription that is not a login of the same account (module docstring: "A
     new version of an own subscription"): its `exhausted` marks that still hold end, with `ended_by` `version`
     (nothing is deleted, E-66) - of the first program's record, or with `family` of that further program's record only
-    (`own_key`). Called in the transaction of the record's write, before its audit rows take the lock of the audit
-    chain (`agent_hub.models.occasions.new_version`), so the end never depends on the decision after its commit. The
-    number of marks ended."""
+    (`own_key`). Called in the transaction of the record's write (`agent_hub.models.occasions.new_version`, which
+    names the lock order), so the end never depends on the decision after its commit. The number of marks ended."""
     return int(connection.execute(_RENEWED_MARKS, (at, ENDED_BY_VERSION, own_key(owner, family), at)).rowcount)
 
 

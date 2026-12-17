@@ -13,9 +13,11 @@ from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.credentials import records
 from agent_hub.models import limits, occasions
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.central.test_renewals import online, polls
@@ -192,6 +194,47 @@ def test_the_marks_end_with_the_write_also_when_the_occasion_fails(desk: Desk, c
     stale = desk.record(writer, KIND, version=1, record_id=first["header"]["id"])
     assert desk.put(writer, stale, 0).status_code == 409
     assert _open(desk, key) == 1
+
+
+def test_a_write_aborted_as_a_deadlock_victim_is_run_once_more(
+    desk: Desk, calls: list[Call], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An outbox push takes the lock of the audit chain and the rows of `hub.access_limit` in either order, so the write
+    of an own subscription, which ends its marks and appends audit rows, may be chosen as a deadlock victim: both
+    credential routes run it once more, as the outbox route does. The aborted attempt rolled its end of the mark back;
+    the second one ends it once."""
+    writer, device = desk.scene.writer, desk.scene.device
+    key = limits.own_key(writer.id)
+    stored = records.put_record
+    attempts: list[str] = []
+
+    def deadlocked_once(connection: Any, **options: Any) -> Any:
+        attempts.append(options["kind"])
+        if len(attempts) % 2 == 1:
+            raise psycopg.errors.DeadlockDetected("deadlock detected")
+        return stored(connection, **options)
+
+    monkeypatch.setattr(records, "put_record", deadlocked_once)
+    _mark(desk, key)
+    first = desk.record(writer, KIND)
+    assert desk.put(writer, first, 0).status_code == 200
+    assert (_open(desk, key), _by_version(desk, key)) == (0, 1)
+    # the device's write the same way
+    _mark(desk, key)
+    request = _request(desk, writer, device)
+    newer = desk.record(writer, KIND, version=2, author=device, record_id=first["header"]["id"])
+    assert _own_device_put(desk.client(device), writer, newer, 1, request).status_code == 200
+    assert (_open(desk, key), _by_version(desk, key)) == (0, 2)
+    assert attempts == [KIND] * 4
+    assert len(calls) == 2
+
+
+def _by_version(desk: Desk, key: str) -> int:
+    """The marks of `key` a new version ended."""
+    [(count,)] = desk.world.rows(
+        "SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND ended_by = 'version'", key
+    )
+    return int(count)
 
 
 _MARK = (

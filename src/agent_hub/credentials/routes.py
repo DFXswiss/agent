@@ -87,6 +87,7 @@ from collections.abc import Callable
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
+import psycopg
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.agents.identity import actor, audience_of
@@ -171,10 +172,23 @@ class RotateBody(BaseModel):
     records: list[dict[str, Any]] = Field(max_length=ROTATION_RECORDS)
 
 
-async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
-    def run() -> T:
+async def _in_transaction[T](context: HubContext, work: Callable[[Any], T], *, once_more: bool = False) -> T:
+    """`work` in one transaction in a worker thread; with `once_more` a transaction PostgreSQL aborts as a deadlock
+    victim is run once more, as the device outbox does (`agent_hub.outbox.routes`): the write of an own subscription
+    ends its used-up marks (`occasions.new_version`) and appends audit rows, and an outbox push takes the lock of the
+    audit chain and the same rows of `hub.access_limit` in either order (`agent_hub.outbox.process`, rule 2)."""
+
+    def attempt() -> T:
         with context.pool.connection() as connection, connection.transaction():
             return work(connection)
+
+    def run() -> T:
+        if not once_more:
+            return attempt()
+        try:
+            return attempt()
+        except psycopg.errors.DeadlockDetected:
+            return attempt()
 
     return await asyncio.to_thread(run)
 
@@ -223,9 +237,9 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
     if body.account_ref is not None and not subscription:
         raise HubError("params_invalid")
 
-    effects = Effects()
-
-    def work(connection: Any) -> tuple[records.Change, list[Notification]]:
+    def work(connection: Any) -> tuple[records.Change, list[Notification], Effects]:
+        # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
+        effects = Effects()
         same = False
         if subscription:
             # HOT-39: an account that is an organization's subscription is never stored again as an own one
@@ -233,9 +247,8 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             # a login of the account the current version holds (the sync of the owner's tool) keeps the marks of the
             # own subscription (`occasions.new_version`); read before this upload names its account
             same = accounts.same(connection, user, body.account_ref)
-        # a new login ends the used-up marks of the own subscription with the write itself (ADR-818 section 6) -
-        # before the record's audit rows take the lock of the audit chain: rows of `hub.access_limit` first, then
-        # that lock, the order of an outbox push (`agent_hub.outbox.process`); a refused write rolls it back
+        # a new login ends the used-up marks of the own subscription with the write itself (ADR-818 section 6); a
+        # refused write rolls it back, and a deadlock with an outbox push runs the write once more (`_in_transaction`)
         occasions.new_version(connection, user, found_kind, now, same_account=same)
         change = records.put_record(
             connection,
@@ -253,9 +266,9 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
         # E-05 (ADR-079): tasks that failed for want of model access continue by themselves
         model_retry.after_credential(connection, user, found_kind, now, effects)
         account = account_change(connection, user, "credential_changed", now, target=found_kind)
-        return change, account
+        return change, account, effects
 
-    change, account = await _in_transaction(context, work)
+    change, account, effects = await _in_transaction(context, work, once_more=True)
     notices.hint_devices(change.devices, user)
     await publish_rows_async(context, account)
     effects.flush()
@@ -357,8 +370,6 @@ async def put_device_credential(
     if (body.request_id is None) == (body.renewal is None):
         raise HubError("request_invalid", detail={"pointers": ["/renewal"]})
 
-    effects = Effects()
-
     def allowed(connection: Any) -> bool:
         if body.request_id is not None:
             return authorizes_write(connection, device, owner_id, request_id=UUID(body.request_id), kind=kind, now=now)
@@ -372,15 +383,17 @@ async def put_device_credential(
             raise HubError("not_found")  # nothing to renew: a new login comes with its request
         return True
 
-    def work(connection: Any) -> records.Change:
+    def work(connection: Any) -> tuple[records.Change, Effects]:
+        # the effects of this attempt only: an attempt aborted as a deadlock victim sends none (`_in_transaction`)
+        effects = Effects()
         if not is_eligible(connection, device, owner_id) or not allowed(connection):
             raise HubError("forbidden")
         if kind == records.TELEGRAM_BOT:
             # answering `telegram.link`: the device adds an account, never another bot
             telegram.require_stored(connection, owner_id, body.bot_id)
         # a renewal of the stored login is the same account and keeps the used-up marks of the own subscription; a
-        # login on the device may be another one and ends them with the write (`occasions.new_version`), before the
-        # record's audit rows take the lock of the audit chain (the order of an outbox push)
+        # login on the device may be another one and ends them with the write (`occasions.new_version`); a deadlock
+        # with an outbox push runs the write once more (`_in_transaction`)
         occasions.new_version(connection, owner_id, kind, now, same_account=body.renewal is not None)
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
         change = records.put_record(
@@ -396,9 +409,9 @@ async def put_device_credential(
         )
         # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079)
         model_retry.after_credential(connection, owner_id, kind, now, effects)
-        return change
+        return change, effects
 
-    change = await _in_transaction(context, work)
+    change, effects = await _in_transaction(context, work, once_more=True)
     notices.hint_devices(change.devices, owner_id)
     effects.flush()
     # and the same occasion to decide the access of the owner's live sessions again (ADR-818 section 6), after the

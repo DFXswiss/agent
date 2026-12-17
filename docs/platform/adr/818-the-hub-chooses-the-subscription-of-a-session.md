@@ -426,6 +426,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   An `exhausted` mark - of a streak, or of a provider's `retry_after` of up to 8 days - held until its time, and a reading that shows the access free ends a `retry_after` mark, but the usage endpoint refuses a setup token, so no reading ever ended it.
   So an owner whose subscription was used up and who stored a login of another account with free quota kept every session waiting until the former account's release, and the new login was never tried.
   Now a new version of the owner's own subscription also ends its `exhausted` marks that still hold, of either kind, with `ended_by` `version`, in the transaction of the record's write before its audit rows (`limits.renewed_marks`, `occasions.new_version`), so a failed decision after the commit cannot leave them.
+  An outbox push takes the lock of the audit chain and these rows in either order, so both credential routes run a write that PostgreSQL aborts as a deadlock victim once more, as the outbox route does.
   Its waiting sessions are decided again at once with the stored record (`occasions.credential`) and run on the new login.
   If the new login is used up too, its provider's next `429` marks it again by the rules above.
   The marks stay when the hub can tell that the new version is a login of the same account: a device's renewal of the stored login, or an upload that names the account the current version was named with (`agent_hub.subscriptions.accounts.same`, HOT-39).

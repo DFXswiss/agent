@@ -172,9 +172,10 @@ def task(
 def new_version(connection: Connection, owner: UUID, kind: str, now: datetime, *, same_account: bool) -> None:
     """A new version of the owner's own record of `kind` is written in this transaction (module docstring): for an own
     subscription of either program that is not a login of the same account, the `exhausted` marks of its key end
-    (`limits.renewed_marks`); nothing for any other kind. Called before the write appends its audit rows: the rows of
-    `hub.access_limit` are locked before the lock of the audit chain, as an outbox push locks them
-    (`agent_hub.outbox.process`), never after it; a write refused later rolls the end back."""
+    (`limits.renewed_marks`); nothing for any other kind. Called before the write appends its audit rows; a write
+    refused later rolls the end back. An outbox push takes the lock of the audit chain and the same rows in either
+    order (`agent_hub.outbox.process`, rule 2), so the credential routes run a write PostgreSQL aborts as a deadlock
+    victim once more, as the outbox route does (`agent_hub.credentials.routes._in_transaction`)."""
     if same_account or (kind != SUBSCRIPTION and kind not in PROGRAM_SUBSCRIPTIONS):
         return
     limits.renewed_marks(connection, owner, now, PROGRAM_SUBSCRIPTIONS.get(kind))
