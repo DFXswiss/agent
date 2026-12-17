@@ -25,12 +25,10 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 ## Coverage
 
 - Routes: 536 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 66 rows - 26 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 40 held (2 of them, `GET /v1/device/pull`, `GET /{rest:path}`, also open calls; section [Held](#held)).
+- Measured per request: 66 rows - 26 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 40 held (two of them, `GET /v1/device/pull` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Partly measured: 12 rows (since #1505: the six rows of [P5](#p5)).
 - Not measured: 340 rows besides the 118 open calls without a figure here, among them the 16 pages of [C4](#c4).
-- These counts are taken from the route table: #1507, #1524 and #1527 recounted them, and #1516 recounted them again after each of its merges of develop, when the section held more than one set of counts.
-- Since #1395: `GET /v1/me/github-identities` holds as [M25](#m25).
-- Since #1433: the three merge-order routes `/v1/workgroups/{wg}/merge-orders` hold as [M34](#m34) to [M36](#m36).
+- These counts are taken from the route table (#1507 recounted them after the merge of #1508, #1527 with its rows, and #1535 after the merge of #1524 had left older count blocks in this section; #1516 counted its five rows in).
 - How these counts came about: since #1382 P3 became M8 and M6 became the violation V12 on run 9 of its volume test, since #1437 the violation V15 of #1415 became M32, since #1433 three merge-order routes hold, since #1447 M7 became the violation [V16](#v16), since #1499 six routes are the violation [V17](#v17), since #1508 two routes hold.
 - Since #1507 six central routes are the violations V18 to V20 and one holds as M37 (details in the line of #1507 below).
 - Since #1527: the two pages of the deep link of a pull request and the catch-all `GET /{rest:path}` hold as [M40](#m40).
