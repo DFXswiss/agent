@@ -897,6 +897,27 @@ def _http_date(offset: timedelta) -> str:
     return format_datetime(datetime.now(timezone.utc) + offset, usegmt=True)
 
 
+def test_bearer_json_without_a_client_owns_one_that_ignores_proxy_environment_and_redirects(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, Any] = {}
+
+    class RecordingClient(httpx.Client):
+        def __init__(self, **kwargs: Any) -> None:
+            seen.update(kwargs)
+            super().__init__(transport=httpx.MockTransport(handler), **kwargs)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=usage_body())
+
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:8123")
+    monkeypatch.setattr(httpx, "Client", RecordingClient)
+    assert _get_bearer_json("https://usage.example.com/", {}, WINDOWS_LABEL) == usage_body()
+    assert seen["trust_env"] is False
+    assert seen["follow_redirects"] is False
+    assert seen["timeout"] == usage.USAGE_TIMEOUT_SECONDS
+
+
 def test_deeply_nested_body_is_invalid_json(monkeypatch: pytest.MonkeyPatch) -> None:
     # CPython's json decoder raises RecursionError, not ValueError, for a body
     # nested deeply enough; it must be reported like any other invalid JSON.
