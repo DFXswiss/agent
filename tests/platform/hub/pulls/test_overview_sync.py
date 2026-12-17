@@ -3,6 +3,8 @@ coordination of A38 that leaves them out, on a real PostgreSQL."""
 
 from __future__ import annotations
 
+import threading
+import time
 from collections.abc import Iterator, Mapping
 from datetime import timedelta
 from types import MappingProxyType, SimpleNamespace
@@ -139,6 +141,39 @@ def test_the_job_and_a_change_of_the_setting_read_the_core_organizations_setting
         again = sync.sync_in(writer, context(pool, ORG).config, UUID(ORG), FIXED_NOW)
     assert again is not None
     assert again.listed == ("example-org/second",)
+
+
+def _waiting_for_the_list_lock(connection: psycopg.Connection[Any]) -> bool:
+    row = connection.execute(
+        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND objid = %s",
+        (sync.LOCK_KEY % 2**32,),
+    ).fetchone()
+    return row is not None and int(row[0]) > 0
+
+
+def test_a_pass_that_waits_for_a_change_of_the_setting_writes_that_change(
+    pool: Any, writer: psycopg.Connection[Any]
+) -> None:
+    """Review 1 of #1516: the job reads the setting under the lock of the list, so a change that commits while the job
+    waits for that lock is the one it writes, never the older setting."""
+    assert sync.sync_repos(context(pool, ORG)) is not None
+    done: dict[str, Any] = {}
+    with writer.transaction():
+        overview.put(writer, UUID(ORG), UUID(USER), ["example-org/late"], now=FIXED_NOW)
+        assert sync.sync_in(writer, context(pool, ORG).config, UUID(ORG), FIXED_NOW) is not None
+        job = threading.Thread(target=lambda: done.setdefault("result", sync.sync_repos(context(pool, ORG))))
+        job.start()
+        with pool.connection() as probe:
+            deadline = time.monotonic() + 10
+            while not _waiting_for_the_list_lock(probe):
+                assert time.monotonic() < deadline, "the pass never waited for the lock of the list"
+                time.sleep(0.01)
+    job.join(10)
+    assert not job.is_alive()
+    assert done["result"].unlisted == ()
+    assert writer.execute(
+        "SELECT coordinated, unlisted_at IS NULL FROM hub.core_repo WHERE full_name = 'example-org/late'"
+    ).fetchall() == [(False, True)]
 
 
 def test_a_repository_read_only_for_the_overview_takes_no_part_in_coordination(

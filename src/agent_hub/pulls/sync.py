@@ -222,10 +222,18 @@ def sync_repos(context: Any) -> SyncResult | None:
             entries,
             context.config.core_repo_aliases,
             context.clock(),
-            overview_names=overview.setting(connection, org_id),
+            overview_names=_locked_setting(connection, org_id),
         )
     _log(result)
     return result
+
+
+def _locked_setting(connection: Any, org_id: UUID | str) -> list[str]:
+    """The overview setting of `org_id`, read under the lock of the list: a change of the setting that commits while a
+    pass waits for the lock is the one the pass writes, never an older setting read before it (the lock is reentrant
+    within the transaction, so `write_list` takes it again without waiting)."""
+    connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_KEY,))
+    return overview.setting(connection, org_id)
 
 
 def sync_in(connection: Any, config: Any, org_id: UUID, now: datetime) -> SyncResult | None:
@@ -239,7 +247,7 @@ def sync_in(connection: Any, config: Any, org_id: UUID, now: datetime) -> SyncRe
         core_repos.load(),
         config.core_repo_aliases,
         now,
-        overview_names=overview.setting(connection, org_id),
+        overview_names=_locked_setting(connection, org_id),
     )
     _log(result)
     return result

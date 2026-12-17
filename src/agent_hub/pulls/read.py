@@ -111,7 +111,8 @@ SUMMARY: LiteralString = (
     " ORDER BY r.listed_at, r.id"
 )
 """The summary of the core repositories (module docstring): a repository the hub reads only for the overview of
-ADR-1516 (`coordinated` false) is no row of it."""
+ADR-1516 (`coordinated` false) is no row of it, nor of the list, one pull request or the feed below (each reads
+`r.coordinated`); only `agent_hub.pulls.overview.counts` counts its pull requests."""
 
 PULL: LiteralString = (
     "SELECT "
@@ -128,7 +129,8 @@ PULL: LiteralString = (
     + IGNORED
     + " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
     + TASK_JOIN
-    + " WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.full_name = %(name)s AND p.number = %(number)s"
+    + " WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name = %(name)s"
+    " AND p.number = %(number)s"
 )
 
 CHANGE_IGNORED: LiteralString = (
@@ -142,7 +144,7 @@ CHANGE_COLUMNS: LiteralString = (
 
 CHANGES: LiteralString = (
     "SELECT " + CHANGE_COLUMNS + " FROM hub.core_pull_change c JOIN hub.core_repo r ON r.id = c.repo_id"
-    " WHERE c.org_id = %(org)s AND NOT " + CHANGE_IGNORED + " AND {cursor} ORDER BY c.at, c.id LIMIT %(limit)s"
+    " AND r.coordinated WHERE c.org_id = %(org)s AND NOT " + CHANGE_IGNORED + " AND {cursor} ORDER BY c.at, c.id LIMIT %(limit)s"
 )
 """The feed without the caller's ignored pull requests (`ignored=0`): the index `(at, id)` in the feed's order, each
 change probed against the caller's rows; a page reads its rows and the caller's ignored changes between them."""
@@ -151,7 +153,7 @@ IGNORED_CHANGES: LiteralString = (
     "SELECT " + CHANGE_COLUMNS + " FROM hub.core_pull_ignore i JOIN hub.core_pull p ON p.id = i.core_pull_id"
     " CROSS JOIN LATERAL (SELECT c.* FROM hub.core_pull_change c WHERE c.repo_id = p.repo_id AND c.number = p.number"
     " AND c.org_id = %(org)s AND {cursor} ORDER BY c.at, c.id LIMIT %(limit)s) c"
-    " JOIN hub.core_repo r ON r.id = c.repo_id"
+    " JOIN hub.core_repo r ON r.id = c.repo_id AND r.coordinated"
     " WHERE i.org_id = %(org)s AND i.user_id = %(user)s AND i.removed_at IS NULL ORDER BY c.at, c.id LIMIT %(limit)s"
 )
 """The feed of only the caller's ignored pull requests (`ignored=1`): from the caller's at most `IGNORE_MAX` rows, per
@@ -326,6 +328,7 @@ def pulls(connection: Any, org: UUID, user: UUID, found: Filter) -> dict[str, An
     clauses: list[LiteralString] = [
         "r.org_id = %(org)s",
         "r.unlisted_at IS NULL",
+        "r.coordinated",
         "p.state = %(state)s",
         IGNORED if found.ignored else "NOT " + IGNORED,
     ]

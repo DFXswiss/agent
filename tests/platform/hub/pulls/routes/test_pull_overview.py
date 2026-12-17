@@ -15,7 +15,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.glance import read as glance_read
-from agent_hub.pulls import overview
+from agent_hub.pulls import overview, tasks
 from agent_hub.stream import publish
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
@@ -223,34 +223,74 @@ def test_the_core_organizations_setting_reaches_the_readers_list_at_once(
     ) == [(False, False)]
 
 
-def test_a_title_names_no_task_in_a_repository_read_only_for_the_overview(desk: Desk, seed: Seed) -> None:
-    """Review 1 of #1516: the title match of the reads (`tasks.responsible_join`, `tasks.none_where`) and the task's
-    own list of pull requests (`glance.read.pulls_of`) take a pull request of a coordinated repository only."""
+def test_a_repository_read_only_for_the_overview_stays_out_of_every_existing_view(desk: Desk, seed: Seed) -> None:
+    """Review 1 of #1516: a pull request of a repository the hub reads only for the overview (`coordinated` false) is
+    no row of the list, of `task=none`, of one pull request, of the change feed or of the ignore list, its title names
+    no task (`tasks.responsible_join`, `tasks.none_where`) and it is none of the task's own pull requests
+    (`glance.read.pulls_of`); only the counts of the overview take it."""
     task = seed.task(desk.scene.wg, str(desk.scene.writer.id))
     title = f"{task[:8]} - the task's change"
     core = seed.repo("example-org/core", read_at=seed.now)
     extra = seed.repo("example-org/extra", read_at=seed.now, coordinated=False)
     seed.pull(core, 1, title=title)
+    seed.pull(core, 2)
     seed.pull(extra, 1, title=title)
+    for repo in (core, extra):
+        seed.insert(
+            "core_pull_change",
+            {
+                "id": seed.id(),
+                "org_id": seed.org,
+                "repo_id": repo,
+                "number": 1,
+                "at": seed.now,
+                "kind": "opened",
+                "to_value": "open",
+                "cause": "reconcile",
+            },
+        )
     pulls = f"/v1/orgs/{desk.scene.org}/pulls"
 
-    def listed(**params: str) -> dict[str, Any]:
+    def listed(**params: str) -> dict[tuple[str, int], Any]:
         response = desk.scene.reader.browser.get(pulls, params=params)
         assert response.status_code == 200, response.text
-        return {item["repo"]: item["task"] for item in response.json()["pulls"]}
+        return {(item["repo"], item["number"]): item["task"] for item in response.json()["pulls"]}
 
     found = listed()
-    assert found["example-org/core"]["id"] == task
-    assert found["example-org/core"]["via"] == "title"
-    assert found["example-org/extra"] is None
-    assert set(listed(task="none")) == {"example-org/extra"}
-    one = desk.scene.reader.browser.get(f"{pulls}/example-org/extra/1")
-    assert one.status_code == 200, one.text
-    assert one.json()["task"] is None
+    assert set(found) == {("example-org/core", 1), ("example-org/core", 2)}
+    assert (found[("example-org/core", 1)]["id"], found[("example-org/core", 1)]["via"]) == (task, "title")
+    assert set(listed(task="none")) == {("example-org/core", 2)}
+    assert set(listed(repo="example-org/extra")) == set()
+    assert desk.scene.reader.browser.get(f"{pulls}/example-org/extra/1").status_code == 404
+    feed = desk.scene.reader.browser.get(f"{pulls}/changes")
+    assert feed.status_code == 200, feed.text
+    assert {item["repo"] for item in feed.json()["changes"]} == {"example-org/core"}
+    refused = desk.scene.reader.browser.post(
+        f"{pulls}/ignores", json={"repo": "example-org/extra", "number": 1}, extensions=NOT_CONTRACT
+    )
+    assert refused.status_code == 404
     with desk.hub.pool.connection() as connection:
         own, total = glance_read.pulls_of(connection, UUID(task), UUID(str(desk.scene.org)))
+        # the title match itself, also where a read reaches the row of such a repository directly
+        title_task = connection.execute(
+            "SELECT t.id FROM hub.core_pull p"
+            + tasks.responsible_join(repo="p.repo_id", number="p.number", title="p.title")
+            + " WHERE p.repo_id = %(repo)s AND p.number = 1",
+            {"org": seed.org, "repo": extra},
+        ).fetchone()
+        unclaimed = connection.execute(
+            "SELECT " + tasks.none_where("p") + " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = 1",
+            {"org": seed.org, "repo": extra},
+        ).fetchone()
     assert [(item["repo"], item["number"]) for item in own] == [("example-org/core", 1)]
     assert total == 1
+    assert title_task == (None,)
+    assert unclaimed == (True,)
+    put(desk, ["example-org/extra", "example-org/core"])
+    assert get(desk, counts_path(desk))["repos"] == [
+        {"repo": "example-org/extra", "open": 1},
+        {"repo": "example-org/core", "open": 2},
+    ]
 
 
 def test_another_organizations_setting_lists_nothing_for_the_reader(desk: Desk, seed: Seed) -> None:
