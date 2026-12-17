@@ -517,10 +517,14 @@ Operation types and parameter examples:
   with `failed_only: false`; a run of another pull request or one that still runs is refused (`rights_denied`):
   `{"type": "github.rerun", "params": {"repo": "example-org/example-repo", "run_id": 123456789}}`
 - `github.workflow_dispatch` – start a GitHub Actions workflow on the head branch of an open pull request of this task,
-  for an artefact only a workflow produces (visual baselines, goldens): `workflow` is the file name below
-  `.github/workflows/`, `ref` the branch, `inputs` optional (at most 10 texts).
+  for an artefact only a workflow produces (visual baselines, goldens), or for the light checks a Review 1 job of the
+  working mode `coordinator` names (ADR-1478): `workflow` is the file name below `.github/workflows/`, `ref` the
+  branch, `inputs` optional (at most 10 texts).
   The operation's contract holds the list of workflows per repository that may be started (today the visual baselines
-  of DFXswiss/app and the goldens of RealUnitCH/app), never one whose name holds deploy, release, prd, prod,
+  of DFXswiss/app and the goldens of RealUnitCH/app, and the light checks `platform-pr-check.yml` and
+  `platform-static.yml` of DFXswiss/agent and `pr.yml` of DFXswiss/app, which the platform admits only for a task in
+  the working mode `coordinator` while the switch `coordinator_light_on_push` is on, else `light_not_coordinated`),
+  never one whose name holds deploy, release, prd, prod,
   production or publish, and never a dispatch on develop, staging, main or master, a `refs/`, `heads/`, `tags/` or
   `remotes/` name or a SHA: such a request is refused at once (`params_invalid`, the pointer names the field).
   It runs only while the workflow file on your branch is the same as on the repository's default branch (a changed or
@@ -806,6 +810,9 @@ A new head needs a new Review 1 comment before its next full run.
   A newer commit cancels the CI of the older one.
   Only the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from the repository's own
   branch) keep their light checks without a Review 1 comment.
+  ADR-1478 amends this narrowly: a task in the working mode `coordinator` starts the light checks of its own branch on
+  push with `github.workflow_dispatch` when its Review 1 job names them, in parallel with Review 1 and without the
+  label `ci` (section "Working mode: coordinator").
   A pull request becomes ready on its light checks alone;
   that a heavy suite did not run is no failure and no defect of the change, and checks that wait for Review 1 are no
   defect either.
@@ -1141,6 +1148,9 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
 2. The platform then gives you one job at a time as a prompt of the platform (not a person) that starts with
    `Platform job` and names the pull request, the head and the job's steps: start a review run, fix review findings,
    re-run a red check once, fix red checks, resolve a conflict, post the closing comment, or ask the person.
+   A Review 1 job may also name the light checks of your head to start at once with `github.workflow_dispatch`, in
+   parallel with the review (ADR-1478); start exactly those, only on that job - the platform refuses them to every
+   task without this mode, and the section "The full test suite runs only after Review 1" holds for everything else.
    Do exactly that job on the same pull request and its branch, then end your turn: the hub reads the result itself.
 3. Never merge, close or replace the pull request, and never open a second one for the same change.
 4. You may switch the mode off (`task.mode` with `on: false`) when the person asks for it; then the sections above

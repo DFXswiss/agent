@@ -137,6 +137,7 @@ The review does not change files.
   also for the platform checks `agent/<name>` of agent.dfx.swiss): Since phase 3 of [ADR-871](docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md) this repository has no guard workflow and no `a38 pr event`:
   the platform's approval gate judges A38, and every statement of this rule about the guard's job and the signal applies to the repositories of the rule that still install them. (1) on a pull request no run that takes a runner starts before a Review 1 comment for its current head exists - no light check, no signal (`a38 pr event`), no guard job, no review bot, no platform check.
   Apart from the release pull requests, the only runs before Review 1 are the jobs of the gate and of the guard for A38 review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`): they are part of the review process, read the comment and the pull request through the API, check out no code of it and build or test nothing.
+  [ADR-1478](docs/platform/adr/1478-coordinator-light-checks-on-push.md) adds one narrow exception to this point, stated at the end of this rule: the light checks a task in the working mode `coordinator` starts on push.
   Two limits hold for every claim of this rule.
   First, a pull request's own changes to workflow files take effect before Review 1.
   A commit that adds or changes a workflow with a `pull_request` or `push` trigger starts that workflow on a runner before any review, and a run dispatched in the race between the gate's check and its dispatch runs the workflow file of the new tip,
@@ -148,6 +149,7 @@ The review does not change files.
   the visible title `First review with <reviewer>` (or `Erster Review mit <reviewer>`) with any reviewer - the review session's model on the platform ([KONZEPT E-80](docs/platform/KONZEPT.md#e-80);
   older comments name `Review session <ID>`), the reviewer's name in a local review run, every first-run comment the A38 guard counts and in its JSON `"head"` equal to the pull request's current head and `"defects":0` (the platform uses the A38 guard's stricter count of the author's first run);
   (2) the label `ci` does not lift that gate, and a new commit voids it until a Review 1 comment names the new head; (3) then only the light checks start automatically, a draft only with the label `ci`.
+  The coordinator's own dispatch of ADR-1478 (end of this rule) is no automatic start and needs no label `ci`.
   On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
   If the label comes after the comment, GitHub starts nothing by itself: the platform starts the gate once per pull request and head - when it adds `ci` itself, and through its CI controller when it finds `ci` on a draft whose current head has a Review 1 comment the A38 guard counts, whoever set the label (ADR-1145).
   The Review 1 comment is never posted again for this: the platform refuses a second review comment of the same kind for the same head with the same result (`review_duplicate`, ADR-1145).
@@ -193,6 +195,7 @@ The review does not change files.
   in a push it skips that push's cancellers, so the runs of the older commit go on, and in the head commit of a pull request it also skips the pull request's `pull_request` runs, the canceller of its close included, so closing such a pull request cancels nothing.
   Such markers must not be used on a branch of this repository.
   The only exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from this repository's own branch) get no review comments by this repository's rule and keep their light checks without a Review 1 comment.
+  ADR-1478 amends this sentence narrowly with a second exception, stated at the end of this rule: the light checks of a task in the working mode `coordinator`.
   How it works here: the light workflows `platform-static` (lint, format, types; its paths) and the required `platform-pr-check` have no pull request trigger for ordinary pull requests; the gate `ci after review 1` runs on the comment, checks it against the current head through the API, runs no code of the pull request and dispatches them for exactly that head (ADR-902, section 1).
   `platform-pr-check` checks the JSON and Markdown files and runs the fast consistency tests of `tests/platform/light-consistency.json` (section "Heavy test suites").
   `platform-pr-check` also runs the release build checks of the web client when the change touches what that build reads (section "Heavy test suites"), so a pull request that crosses the first-load budget cannot be merged.
@@ -222,6 +225,9 @@ The review does not change files.
   A pull request becomes ready on the light checks alone.
   `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
   Never set a label to start a heavy suite; start one by hand only when a person asks for it.
+  The one narrow exception is the owner's decision of 2026-12-17 ([ADR-1478](docs/platform/adr/1478-coordinator-light-checks-on-push.md)), in the owner's words "macht das alles sinn? falls ja dann go".
+  While the switch `coordinator_light_on_push` is on, a task in the working mode `coordinator` starts the light workflows of its own pull request's branch (never a fork's) with `github.workflow_dispatch` on push, in parallel with Review 1.
+  The platform refuses that dispatch to every other task (`light_not_coordinated`), and heavy suites stay after Review 1.
 - **Merge queue of develop** ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)): a pull request into `develop` is checked once more by `check` on its merge result with the newest `develop` before it lands; `static` stays outside the queue.
   `platform-pr-check` alone runs on the event `merge_group` of that queue; its first step accepts only a branch `gh-readonly-queue/develop/...`, compared with case, and the canceller leaves those branches alone.
   The queue is a ruleset of `develop` of its own ([ADR-1471](docs/platform/adr/1471-a-merge-queue-on-develop.md) section 5): a person turns it on only once the hub's merge enqueues a pull request, since GitHub refuses the direct merge call on a base that requires a merge queue.

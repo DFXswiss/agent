@@ -35,6 +35,9 @@ the task (rule E-76, ADR-820):
    new workflow (check H4c, rule E-76; `rights_denied`, the pipeline names `dispatch_facts.WORKFLOW_CHANGED` or
    `WORKFLOW_NEW` by the hub's reason), and a person dispatches such a workflow.
    A refusal of these reads that is an access refusal keeps its next step (`reach.refusal`).
+5. a pair of the contract's light checks (`contract.light`, `$defs/light`, ADR-1478) is named as the fact `light`:
+   the **hub** admits it only for a task in the working mode `coordinator` while its switch is on (check H4c), and
+   this device refuses nothing by it.
 
 Every branch name this module sends to GitHub is the full ref (`refs/heads/<name>`, `HEADS`): GitHub resolves a bare
 name as git does, a tag of the same name first.
@@ -79,7 +82,7 @@ from urllib.parse import quote
 from agent_runner.github import access, actions, dispatch_facts, ops, reach
 from agent_runner.github.actions import _same
 from agent_runner.github.client import GitHubClient, GitHubError, refused_here
-from agent_runner.operations import rules
+from agent_runner.operations import contract, rules
 from agent_runner.operations.extensions import (
     CheckFailed,
     OperationContext,
@@ -199,7 +202,13 @@ async def check(request: PrecheckRequest) -> PrecheckResult:
         if not declares(_text(found)):
             raise CheckFailed("rights_denied", message=NO_TRIGGER)
         reviewed = await _workflow_file(github, repo, workflow, f"{HEADS}{default}")
-    data = {"head_sha": sha, dispatch_facts.DATA: numbers, dispatch_facts.WORKFLOW: _compared(found, reviewed)}
+    data: dict[str, Any] = {
+        "head_sha": sha,
+        dispatch_facts.DATA: numbers,
+        dispatch_facts.WORKFLOW: _compared(found, reviewed),
+    }
+    if contract.light(params):
+        data[dispatch_facts.LIGHT] = True  # a fact for the hub's check H4c (ADR-1478); nothing is refused here
     return PrecheckResult(dedupe={"head_sha": sha}, data={**data, dispatch_facts.BASE: default})
 
 

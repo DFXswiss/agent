@@ -244,14 +244,15 @@
         },
         "dispatch_pull": {
           "type": "object",
-          "description": "github.workflow_dispatch rejected rights_denied by check H4c (ADR-1259 section 3, rule E-76), also on a repetition: the reason, so the session reads its sentence - not_own (no tag of the registration is a link of the task under its epoch), workflow_changed or workflow_new (the registration's fact workflow); the hub checks the fact before the tags",
+          "description": "github.workflow_dispatch rejected rights_denied by check H4c (ADR-1259 section 3, rule E-76), also on a repetition: the reason, so the session reads its sentence - not_own (no tag of the registration is a link of the task under its epoch), workflow_changed or workflow_new (the registration's fact workflow), light_not_coordinated (the fact light of a task without the working mode coordinator or with the hub's switch coordinator_light_on_push off, ADR-1478); the hub checks the facts before the tags",
           "properties": {
             "refused": {
               "type": "string",
               "enum": [
                 "not_own",
                 "workflow_changed",
-                "workflow_new"
+                "workflow_new",
+                "light_not_coordinated"
               ]
             }
           },

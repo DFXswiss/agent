@@ -35,6 +35,7 @@ They need no GitHub and refuse before the pre-check reads anything, each with `p
    It is an assertion of its own next to the allowlist, so no entry lifts it; a test keeps every entry passing it.
 3. The allowlist (`$defs/allowed`, one `anyOf` entry per pair): the repository (a pattern of owner/name in any case) and the workflow's file name (a `const`, exactly) must be the pair of an entry.
    Its first entries are `DFXswiss/app` with `visual-update.yml` and `RealUnitCH/app` with `golden-regenerate.yaml`.
+   [ADR-1478](1478-coordinator-light-checks-on-push.md) adds the light checks of the CI gate (`$defs/light`), which check H4c admits only for a task in the working mode `coordinator` (the fact `light`).
 
 `ops/objects.json#/$defs/params_github_workflow_dispatch` applies `workflow-dispatch.json#/$defs/params`, so the rules are part of the parameters' schema and every party validates the same reviewed text.
 The guest refuses a request locally with the contracts its golden bundles (`request_operation`).
