@@ -10,6 +10,8 @@ import {
   deviceOrder,
   fleetCounts,
   groupNeedsAttention,
+  hardwareOf,
+  hardwareTotals,
   NUMERIC_SORTS,
   VM_STATES,
   vmCount,
@@ -105,6 +107,8 @@ describe('what needs attention', () => {
 });
 
 const EMPTY = { devices: [], vms: [], orgs: [], summary: { devices: 0, online: 0, vms: 0, memory_alarms: 0 } };
+/** The five base counters of a capacity, without any optional figure. */
+const CAPACITY = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 4, vm_slots_free: 4, pool_ready: 1 };
 
 describe('the figures of the page', () => {
   it("are the hub's (rule E-58): its summary, and the listed devices it flags as low on capacity – no sum", () => {
@@ -170,8 +174,68 @@ describe('the orders of the devices', () => {
   });
 
   it('names the columns that hold a number', () => {
-    expect(DEVICE_SORTS).toEqual(['name', 'state', 'active', 'vms', 'cpu', 'memory']);
-    expect(NUMERIC_SORTS).toEqual(['active', 'vms', 'cpu', 'memory']);
+    expect(DEVICE_SORTS).toEqual([
+      'name',
+      'type',
+      'model',
+      'chip',
+      'variant',
+      'cores',
+      'ram',
+      'disk',
+      'state',
+      'active',
+      'vms',
+      'cpu',
+      'memory',
+    ]);
+    expect(NUMERIC_SORTS).toEqual(['cores', 'ram', 'disk', 'active', 'vms', 'cpu', 'memory']);
+  });
+
+  it('orders by the parts of the hardware name and by its figures, a device without them first', () => {
+    const FOURTH = '01930014-0000-7000-8000-000000000017';
+    const listed = parseFleet({
+      ...EMPTY,
+      devices: [
+        deviceJson({ name_hint: 'Mac Studio M3 Ultra', capacity: { ...CAPACITY, cpus: 28, memory_total_mib: 98_304 } }),
+        deviceJson({
+          device_id: OTHER,
+          name_hint: 'MacBook Pro M10 Max',
+          capacity: { ...CAPACITY, cpus: 14, memory_total_mib: 36_864 },
+          latest: sample('2026-12-01T10:00:00.000Z', { disk_limit_bytes: 2000 * GIB }),
+        }),
+        deviceJson({ device_id: THIRD, name_hint: 'Mac mini M4', capacity: { ...CAPACITY, cpus: 10 } }),
+        // a name that is no Mac's and no figures at all
+        deviceJson({ device_id: FOURTH, name_hint: 'dfx-builder', capacity: CAPACITY, latest: null }),
+      ],
+    }).devices;
+    const sorted = (column: (typeof DEVICE_SORTS)[number]) =>
+      [...listed].sort(deviceOrder(column, () => '', 'en')).map((device) => device.device_id);
+    expect(sorted('type')).toEqual([FOURTH, DEVICE, THIRD, OTHER]);
+    expect(sorted('model')).toEqual([FOURTH, THIRD, OTHER, DEVICE]);
+    // the model as its column shows it: here the whole name of the fourth device, which is no Mac's
+    const shownModel = (device: FleetDevice) =>
+      device.device_id === FOURTH ? 'dfx-builder' : (hardwareOf(device.name_hint)?.model ?? '');
+    expect(
+      [...listed].sort(deviceOrder('model', () => '', 'en', shownModel)).map((device) => device.device_id),
+    ).toEqual([FOURTH, THIRD, OTHER, DEVICE]);
+    const raw = (device: FleetDevice) => (device.device_id === FOURTH ? 'Q-box' : shownModel(device));
+    expect([...listed].sort(deviceOrder('model', () => '', 'en', raw)).map((device) => device.device_id)).toEqual([
+      THIRD,
+      OTHER,
+      FOURTH,
+      DEVICE,
+    ]);
+    // the chips by their number: M3 before M4 before M10
+    expect(sorted('chip')).toEqual([FOURTH, DEVICE, THIRD, OTHER]);
+    // the base chip has no variant
+    expect(sorted('variant').slice(0, 2).sort()).toEqual([FOURTH, THIRD].sort());
+    expect(sorted('variant').slice(2)).toEqual([OTHER, DEVICE]);
+    expect(sorted('cores')).toEqual([FOURTH, THIRD, OTHER, DEVICE]);
+    // a device that reported no RAM before every other
+    expect(sorted('ram')[0]).toBe(THIRD);
+    expect(sorted('ram').slice(2)).toEqual([OTHER, DEVICE]);
+    expect(sorted('disk')).toEqual([FOURTH, DEVICE, THIRD, OTHER]);
   });
 
   it('orders by the active work – sessions, then VMs, a device without the hub’s figure first – and a paused device after an open one', () => {
@@ -287,5 +351,60 @@ describe('the name of a device', () => {
     expect(shown.get(OTHER)).toEqual({ base: null, source: 'none', number: 1 });
     expect(shown.get(THIRD)).toEqual({ base: 'Mac mini M4', source: 'hint', number: null });
     expect(deviceNames(listed([{ name_hint: undefined }]), new Map()).get(DEVICE)!.number).toBe(1);
+  });
+});
+
+describe('the hardware of a device', () => {
+  it('splits the name a Mac reports into type, model, chip and variant', () => {
+    // the owner's example: dfx05 | Mac | Studio | M3 | Ultra
+    expect(hardwareOf('Mac Studio M3 Ultra')).toEqual({ type: 'Mac', model: 'Studio', chip: 'M3', variant: 'Ultra' });
+    expect(hardwareOf('MacBook Pro M4 Max')).toEqual({ type: 'MacBook', model: 'Pro', chip: 'M4', variant: 'Max' });
+    expect(hardwareOf('Mac mini M4 Pro')).toEqual({ type: 'Mac', model: 'mini', chip: 'M4', variant: 'Pro' });
+    // a base chip has no variant, an iMac no model, a model of two words stays whole
+    expect(hardwareOf('Mac mini M4')).toEqual({ type: 'Mac', model: 'mini', chip: 'M4', variant: null });
+    expect(hardwareOf('iMac M3')).toEqual({ type: 'iMac', model: null, chip: 'M3', variant: null });
+    expect(hardwareOf(' MacBook  Air 15 M2 ')).toEqual({ type: 'MacBook', model: 'Air 15', chip: 'M2', variant: null });
+    expect(hardwareOf('Mac Pro M2 Ultra')).toEqual({ type: 'Mac', model: 'Pro', chip: 'M2', variant: 'Ultra' });
+    // an Intel Mac reports its model alone: no chip, no variant – nothing guessed
+    expect(hardwareOf('Mac mini')).toEqual({ type: 'Mac', model: 'mini', chip: null, variant: null });
+    expect(hardwareOf('MacBook Pro')).toEqual({ type: 'MacBook', model: 'Pro', chip: null, variant: null });
+  });
+
+  it('leaves every other name whole: a Linux model, a host name, a virtual Mac, extra words, none', () => {
+    for (const name of [
+      'Dell PowerEdge R640',
+      'dfx05',
+      'Apple Virtual Machine 1 M1 (Virtual)',
+      'Mac Studio M3 Ultra (2025)',
+      'Mac Studio M3 Turbo',
+      'Mac Studio M3Ultra',
+      'Macintosh',
+      // a host name in another case is no name the profiler writes
+      'imac',
+      'macbook',
+      'mac mini M4',
+      'Mac Studio M3 ultra',
+      '   ',
+      '',
+      undefined,
+    ])
+      expect(hardwareOf(name)).toBeNull();
+  });
+
+  it('takes the figures the device reported, never a missing, malformed or zero one', () => {
+    const device = (capacity: Record<string, unknown>, latest: unknown = sample('2026-12-01T10:00:00.000Z')) =>
+      parseFleet({ ...EMPTY, devices: [deviceJson({ capacity: { ...CAPACITY, ...capacity }, latest })] }).devices[0]!;
+    expect(hardwareTotals(device({ cpus: 28, memory_total_mib: 98_304 }))).toEqual({
+      cores: 28,
+      memoryBytes: 96 * GIB,
+      diskBytes: 100 * GIB,
+    });
+    expect(hardwareTotals(device({}, null))).toEqual({ cores: null, memoryBytes: null, diskBytes: null });
+    expect(
+      hardwareTotals(
+        device({ cpus: 0, memory_total_mib: 1.5 }, sample('2026-12-01T10:00:00.000Z', { disk_limit_bytes: null })),
+      ),
+    ).toEqual({ cores: null, memoryBytes: null, diskBytes: null });
+    expect(hardwareTotals(device({ cpus: '8', memory_total_mib: -1 })).cores).toBeNull();
   });
 });
