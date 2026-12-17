@@ -946,6 +946,21 @@ def test_the_command_writes_the_evidence_and_the_images(clone: tuple[Path, str],
     assert run_cli(repo, reviewed, head, tmp_path)[0] == 0
 
 
+def test_the_command_never_lets_one_image_replace_another(clone: tuple[Path, str], tmp_path: Path) -> None:
+    """`sub/x.png` and `sub__x.png` once wrote to the same file name; each keeps its own path now."""
+    repo, reviewed = clone
+    (repo / ROOT / "sub").mkdir()
+    (repo / ROOT / "sub" / "x.png").write_bytes(png(b"nested"))
+    (repo / ROOT / "sub__x.png").write_bytes(png(b"flat"))
+    images = tmp_path / "img"
+    code, found = run_cli(repo, reviewed, head_of(repo), tmp_path, "--images", str(images))
+    assert code == 0
+    assert found is not None
+    assert len(set(found["images"])) == len(found["images"]) == 2
+    assert (images / ROOT / "sub" / "x.head.png").read_bytes() == png(b"nested")
+    assert (images / ROOT / "sub__x.head.png").read_bytes() == png(b"flat")
+
+
 def test_the_command_writes_full_shas_for_names_and_short_shas(clone: tuple[Path, str], tmp_path: Path) -> None:
     repo, reviewed = clone
     (repo / ROOT / "a.png").write_bytes(png(b"a3"))
