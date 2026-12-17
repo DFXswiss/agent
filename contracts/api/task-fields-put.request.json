@@ -158,7 +158,7 @@
           "type": "null"
         }
       ],
-      "description": "the sprint the task is in (ADR-906 section 4): a planned or active sprint of a board of the task's topic, null: the backlog; an epic is in no sprint and a sub-task follows its parent (400 request_invalid /sprint_id otherwise); a sprint holds at most 1000 tasks (413 quota_exceeded, scope sprint); only while the hub serves work management"
+      "description": "the sprint the task is in (ADR-906 section 4): a planned or active sprint of a board of the task's topic, null: the backlog; an epic is in no sprint and a sub-task follows its parent (400 request_invalid /sprint_id otherwise); a sprint holds at most 50 tasks, every sub-task counted (413 quota_exceeded, scope sprint); only while the hub serves work management"
     },
     "points": {
       "anyOf": [
