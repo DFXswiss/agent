@@ -25,6 +25,11 @@
   in its queue. A completed reconciliation lists every open pull request and rewrites the ones whose state differs,
   so an unchanged row keeps its older `read_at` and still counts as read. A reader that is not configured, failed or
   has not completed a reconciliation since the turn end leaves it unread (`Facts.unread`).
+- While the switch `open_pull_guard` is on, a pull request is `guarded` when the guard of ADR-1517 ordered a notice or
+  a start for this task at exactly its current head (`hub.core_pull_order`, the index `core_pull_order_once`): that
+  head is the guard's, and the supervision does not wake the session for it again (`rules.case`, the owner's decision
+  of 2026-12-17, option A). The caller holds the task's row, under which the guard orders too
+  (`agent_hub.openpulls.store`). With the switch off no order counts, whatever rows exist.
 """
 
 from __future__ import annotations
@@ -66,7 +71,9 @@ _PULLS = (
     + _REVIEW.format(run=1)
     + ", "
     + _REVIEW.format(run=2)
-    + " FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
+    + ", (%s AND EXISTS (SELECT 1 FROM hub.core_pull_order o WHERE o.repo_id = p.repo_id AND o.number = p.number"
+    " AND o.head_sha = p.head_sha AND o.kind IN ('notice', 'start') AND o.task_id = ct.task_id))"
+    " FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE ct.task_id = %s AND ct.role = ANY(%s) AND ct.at > %s AND r.full_name IS NOT NULL AND r.unlisted_at IS NULL"
     " AND p.state = 'open' AND NOT p.release"
@@ -75,8 +82,9 @@ _PULLS = (
 )
 
 
-def read(connection: Connection, task_id: UUID, now: datetime) -> Facts | None:
-    """The facts of the task (module docstring), None for an unknown task."""
+def read(connection: Connection, task_id: UUID, now: datetime, *, guard: bool = False) -> Facts | None:
+    """The facts of the task (module docstring), None for an unknown task; `guard` is whether the switch
+    `open_pull_guard` is on (the guard's orders count only then)."""
     task = connection.execute(
         _TASK.format(person=person_input("t.id")), (list(RUNNING_OPERATION_STATES), task_id)
     ).fetchone()
@@ -90,9 +98,9 @@ def read(connection: Connection, task_id: UUID, now: datetime) -> Facts | None:
     pulls: list[Pull] = []
     unread = False
     if person_at is not None:
-        for row in connection.execute(_PULLS, (task_id, list(HEAD_ROLES), person_at)).fetchall():
-            pull_id, repo, number, head, read_at, review1, review2 = row
-            pulls.append(Pull(cast(UUID, pull_id), repo, number, head, review1, review2))
+        for row in connection.execute(_PULLS, (guard, task_id, list(HEAD_ROLES), person_at)).fetchall():
+            pull_id, repo, number, head, read_at, review1, review2, guarded = row
+            pulls.append(Pull(cast(UUID, pull_id), repo, number, head, review1, review2, guarded=bool(guarded)))
             unread = unread or (ended is not None and read_at < ended)
     return Facts(
         task_open=bool(task_open),

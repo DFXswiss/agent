@@ -725,10 +725,10 @@ def test_a_failing_task_does_not_stop_the_pass(ops: Ops, monkeypatch: pytest.Mon
     _advance(ops, GRACE)
     original = store.step
 
-    def step(connection: Any, task_id: Any, now: datetime, effects: Any) -> Any:
+    def step(connection: Any, task_id: Any, now: datetime, effects: Any, **switches: bool) -> Any:
         if str(task_id) == first.task:
             raise RuntimeError("invented failure")
-        return original(connection, task_id, now, effects)
+        return original(connection, task_id, now, effects, **switches)
 
     monkeypatch.setattr(store, "step", step)
     assert _sweep(ops) == 1

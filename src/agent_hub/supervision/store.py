@@ -5,7 +5,10 @@
   The newest row of a task is always its newest row that is not `delivered` (`rules.newest`): a delivery reported
   after the hub escalated that wake is stored (E-66) and never takes the place of the escalation.
 - `step`: one decision of one task in the caller's transaction. The task row is taken `FOR UPDATE SKIP LOCKED` (a task
-  another transaction holds is decided by the next pass, nothing waits), the facts are read (`facts.read`), the rule
+  another transaction holds is decided by the next pass, nothing waits); the guard of ADR-1517 orders for the task
+  under the same row taken the same way (`agent_hub.openpulls.store`), so the two never decide one task at once and
+  each reads the other's committed rows (the owner's decision of 2026-12-17, option A). Then the facts are read
+  (`facts.read`), the rule
   decides (`rules.decide`), and its one row is appended with the audit row `task.supervision {event, reason, pulls}` by
   the hub; an `escalated` or `cleared` row refreshes the task's attention record (`blocked/pulls_unfinished`, ADR-076).
   A `woken` row names the device of the session to tell (the hint `notice_now`, after the commit). A `resolved` row ends
@@ -116,13 +119,16 @@ def _append(
     return row_id
 
 
-def step(connection: Connection, task_id: UUID, now: datetime, effects: Effects) -> Stepped | None:
+def step(
+    connection: Connection, task_id: UUID, now: datetime, effects: Effects, *, guard: bool = False
+) -> Stepped | None:
     """One decision of the task (module docstring); None when nothing changed or another transaction holds the task.
-    The frames of a changed attention record go to `effects`, which the caller sends after the commit."""
+    The frames of a changed attention record go to `effects`, which the caller sends after the commit. `guard` is
+    whether the switch `open_pull_guard` is on: then a head the guard ordered for is its own (`facts.read`)."""
     if connection.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE SKIP LOCKED", (task_id,)).fetchone() is None:
         return None
     task = cast(TaskRow, lock_task(connection, task_id))
-    found = reading.read(connection, task_id, now)
+    found = reading.read(connection, task_id, now, guard=guard)
     rows = rows_of(connection, task_id)
     decision = None if found is None else decide(found, rows, now)
     if found is None or decision is None:

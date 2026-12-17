@@ -5,7 +5,9 @@ earlier rows of `hub.task_supervision`.
 
 - `RESOLVED`: nothing is to supervise - the task is closed, the working mode `coordinator` runs its pull requests, a
   person stopped the newest main session or interrupted its last turn, there is no input of a person, or no pull
-  request the task changed after that input lacks a clean review at its current head.
+  request the task changed after that input lacks a clean review at its current head - a head the guard of ADR-1517
+  already ordered a notice or a start for (`Pull.guarded`) is the guard's and counts as none (the owner's decision of
+  2026-12-17, option A: one wake per head).
 - `WAIT`: maybe later - the newest main session did not end its turn normally after the newest input of a person (it
   works, starts, failed, a person's prompt waits, or its turn ended for a credit, a quota or a device), the turn ended
   less than `GRACE` ago, an operation of the task runs, the task's attention record is not one of `QUIET` (a question,
@@ -79,6 +81,9 @@ class Pull:
     head: str
     review1: str | None
     review2: str | None
+    guarded: bool = False
+    """The guard of ADR-1517 ordered a notice or a start for this head of the task (`facts`, only while its switch is
+    on): the head is the guard's, and the supervision takes no case for it (`case`)."""
 
     @property
     def unfinished(self) -> bool:
@@ -157,7 +162,7 @@ def case(facts: Facts, now: datetime) -> Case | str:
     """What the facts say (module docstring): `RESOLVED`, `WAIT` or a `Case`."""
     if not facts.task_open or facts.coordinator or facts.stopped or facts.interrupted or facts.person_at is None:
         return RESOLVED
-    unfinished = tuple(pull for pull in facts.pulls if pull.unfinished)
+    unfinished = tuple(pull for pull in facts.pulls if pull.unfinished and not pull.guarded)
     ended = facts.turn_ended_at
     unread = facts.unread and ended is not None and now - ended < READ_BOUND
     if not unfinished and not unread:

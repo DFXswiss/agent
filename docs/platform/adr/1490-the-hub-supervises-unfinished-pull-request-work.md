@@ -1,7 +1,7 @@
 # ADR-1490: The hub supervises a session that stops with unfinished pull request work
 
 Status: Proposed (2026-12-17).
-Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention reason `blocked/pulls_unfinished` of rule 6) and [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P4 (the notice kind `supervision`).
+Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention reason `blocked/pulls_unfinished` of rule 6), [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P4 (the notice kind `supervision`) and [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) (its guard skips a head the supervision woke or escalated, section 5).
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
 - Deviates from DESIGN.md: no
@@ -88,6 +88,29 @@ A device that listed a wake just before the sweep escalated it may report `deliv
 
 - Rule 6 of ADR-076 gets the reason `blocked/pulls_unfinished` (ref: the main session), after `conflict_untold` and before `merge`, for an idle task whose newest supervision row (section 2: never a `delivered` row) is an escalation under the newest input of a person.
 - Its situation is "stuck": a person opens the task and writes to the agent; the notification of a new `blocked` occasion tells the owner (ADR-076 section 5).
+
+### 5. The coordination with the guard of open pull requests (ADR-1517)
+
+The owner decided on 2026-12-17 (option A), in the owner's words:
+
+> implement option A in existing DFXswiss/agent PR #1490 against develop.
+> Keep both mechanisms and switches.
+> Ensure ADR-1517 skips a PR head already woken or escalated by pull_supervision, including concurrent checks.
+> Preserve independent behavior when disabled and eligibility of new heads.
+
+- Both mechanisms and both switches stay; neither wakes a session twice for one head of a pull request.
+- The guard skips a head the supervision woke or escalated (ADR-1517 §5): while `pull_supervision` is on, a `woken` or `escalated` row of the responsible task that names the pull request's row at exactly its current head leaves the pull request alone at that head, whatever row is the task's newest (`agent_hub.openpulls.store`, rule 5).
+- The converse holds as well, because the supervision may wake after the guard: it waits for the reader, for an operation or for a quiet attention record, while the guard waits ten minutes after the turn end.
+  While `open_pull_guard` is on, a head for which the guard ordered a `notice` or a `start` for the task (`hub.core_pull_order`) is the guard's, and the supervision takes no case for it (`Pull.guarded` in `agent_hub.supervision.facts` and `rules.case`).
+- Both skips are per head: a new head is decided again by either, unless the other one already woke, escalated or ordered for that head.
+- With one switch off the other mechanism reads none of its rows and acts as it did alone, whatever rows exist; with both off nothing acts.
+- Nothing new is written for a skip: the guard's step is `left` with the reason `supervision`, and the supervision's case leaves the head out.
+
+**Locks.**
+- Both decide a task only under the task's row and take it without waiting: the supervision `FOR UPDATE SKIP LOCKED` (`agent_hub.supervision.store.step`), the guard after its tried prompt lock with `watch._task_free` (`FOR UPDATE SKIP LOCKED`), both then `lock_task` on the row they hold.
+- Each reads the other's rows only under that row, and the other writes its wake or order only under it, so of two decisions of the same task at once one skips the task and decides on its next pass after the other committed.
+- Neither ever waits for a task row, so neither can be part of a wait cycle through one; each then waits only for the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`), which it takes after the task row, in the order the attention store and the hub's writers of a task use (the task row, then the audit lock).
+- A writer that holds the audit lock and then locks a task row (the device's conflict report, `watch._task_free`) takes that row without waiting too, and neither sweep takes a repository's claim lock of `20261214231556_core_pull_claimed` or the task's state lock, so no cycle exists with any writer.
 
 ## Consequences
 
