@@ -441,6 +441,19 @@ The gate, its path lists, the canceller, `.github/pr-guard.json` and `.agent/ci.
 limit grows from 2 to 5 minutes, and `tests/platform/test_ci_start_rule.py` pins the step, its paths, its fail-closed
 branch and its push run.
 
+## Addendum: the static checks of the web client and the E2E harness before a merge (#1489)
+
+`npm run lint` (eslint and `prettier --check`) and `npm run typecheck` of `web/` ran only in the heavy suite `platform-web`.
+eslint, prettier, tsc, ruff and mypy of `e2e/platform` ran in no workflow at all: only the local `make platform-e2e` and `make platform-ci` run them.
+So prettier findings of two web tests reached develop unnoticed and turned release #1434 red (fixed by #1482).
+The same gap had left two E2E specs unformatted and two with undefined names since #636; this change fixes them, so the new step starts green.
+These checks build nothing and need no service, database, browser or Docker, so they are light.
+The required job `check` of `platform-pr-check` runs them on every run, without a condition, as `make platform-static-web`, after `npm ci --prefix web` and the Python install it already does.
+One after the other they took 120 s on GitHub's runner and pushed the job to 326 s, over the five minutes of a light check.
+So the target has four independent parts (lint and types of `web/`, the JavaScript and the Python checks of `e2e/platform`), and the step runs them side by side on the runner's four cores (`make -j4`).
+The heavy suite `platform-web` keeps running the checks of `web/` as part of its whole run; for `e2e/platform` this step is the only CI run.
+The gate, its path lists, the canceller, `.github/pr-guard.json`, `.agent/ci.json` and the job's limit of 8 minutes stay as they are; `tests/platform/test_ci_start_rule.py` pins the step and the Makefile recipe.
+
 ## Addendum: the release gate starts the heavy suites of the newest staging head
 
 By the owner's words quoted in [ADR-1065](1065-a38-test-and-review-protocol.md) section 8, the release gate dispatches each heavy suite that has no run at the newest staging head, once per head, on GitHub Actions.
