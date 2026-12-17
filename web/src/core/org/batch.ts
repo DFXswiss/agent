@@ -13,7 +13,7 @@
 // 4. on `seq_conflict` (another browser appended first) the log is re-read and steps 1-3 run again, at most
 //    `BATCH_ATTEMPTS` times in total; any other refusal ends the flow with its code.
 // After success the verified log of the batch replaces the stored one and the new keys of scopes the user reads are
-// kept in memory. `progress` reports a new attempt after `seq_conflict` (the dialog otherwise shows only "Saving …";
+// kept in memory (not after a sign-out). `progress` reports a new attempt after `seq_conflict` (the dialog otherwise shows only "Saving …";
 // key handling stays out of sight, ADR-058 section 4).
 import { formatTime } from '../encoding/time';
 import { CryptoError } from '../crypto/errors';
@@ -162,6 +162,7 @@ export async function submitBatch(
   planner: Planner,
   progress?: (step: SubmitProgress) => void,
 ): Promise<Submitted> {
+  const generation = context.store.generation;
   let attempts = 0;
   const built = await withLogRetry(
     context,
@@ -188,7 +189,8 @@ export async function submitBatch(
         body: { ...result.body, events, ...plan.extra },
       });
       requireHead(answer, result.log);
-      install(context.store, org, actor.userId, result);
+      // an answer after a sign-out writes nothing into the next person's store: no log, no keys
+      if (context.store.generation === generation) install(context.store, org, actor.userId, result);
       return result;
     },
     (attempt) => progress?.({ step: 'retry', attempt }),

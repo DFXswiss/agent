@@ -39,6 +39,7 @@ export async function ensureOwnName(
   org: string,
   orgs: readonly string[],
 ): Promise<OwnNameResult> {
+  const generation = context.store.generation;
   const actor = actorOf(context.store, org);
   await pullOnce(context, org, org, { kinds: PROFILE_KINDS });
   if (selectOwnName(org, actor.userId)(context.store.getState()) !== '') return 'present';
@@ -58,6 +59,8 @@ export async function ensureOwnName(
   if (!isRecord(result) || result.scope_id !== org || !Number.isSafeInteger(result.scope_seq)) {
     throw new HubError('unavailable', 200);
   }
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation !== generation) return 'written';
   await context.ingest(org, org, [{ scope_seq: result.scope_seq as number, received_at: null, event }]);
   return 'written';
 }

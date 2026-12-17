@@ -868,6 +868,17 @@ describe('writeTaskFields', () => {
       expect(await rejects(writeTaskFields(t.context, task, EMPTY_SET))).toBe('unavailable');
     }
   });
+
+  it('reads the written set into no store when the hub answers after a sign-out', async () => {
+    const t = await taskWorld();
+    t.client.on('POST /v1/events', () => {
+      // a sign-out while the set is sent
+      t.store.reset();
+      return { results: [{ id: 'x', scope_id: t.wg, scope_seq: 21 }] };
+    });
+    expect(await writeTaskFields(t.context, row(t), EMPTY_SET)).toBe(21);
+    expect(t.ingested).toEqual([]);
+  });
 });
 
 describe('reading the set of a task before an edit', () => {
@@ -935,6 +946,20 @@ describe('reading the set of a task before an edit', () => {
       withLabels(set, ['2804bad6-fe94-7a55-8f18-b2b37e300919']),
     );
     expect(await opened(t, 0)).toEqual({ values: {}, labels: ['2804bad6-fe94-7a55-8f18-b2b37e300919'] });
+  });
+
+  it('reads nothing into the store and refuses when the hub answers after a sign-out', async () => {
+    const t = await taskWorld();
+    let pages: unknown = null;
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      // a sign-out while the set is read: the task has none (read to the start)
+      t.store.reset();
+      pages = t.store.getState().pages;
+      return { events: [], next_before: null };
+    });
+    expect(await rejects(readTaskFields(t.context, row(t, { task_id: T2 })))).toBe('unauthorized');
+    expect(t.store.getState().pages).toBe(pages);
+    expect(t.ingested).toEqual([]);
   });
 
   it('runs the edits of one task one at a time, each on a fresh read, and applies only label changes', async () => {

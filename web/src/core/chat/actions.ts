@@ -83,17 +83,22 @@ export async function loadEarlierChat(context: TasksContext, list: PagedList): P
 
 /** Loads the task and the newest page of its chat events; the load state is kept per task in the `chat` slice. */
 export async function loadChat(context: TasksContext, task: string): Promise<TaskRow | null> {
+  const generation = context.store.generation;
   setLoad(context.store, task, 'loading');
+  // an answer after a sign-out writes nothing into the next person's store
+  const current = () => context.store.generation === generation;
   try {
     const row = await loadTask(context, task);
+    if (!current()) return row;
     const list = chatList(row.org_id, row.wg_id, task, undefined, context.store.getState().config.config);
     await openNewest(context, list);
+    if (!current()) return row;
     const page = selectPages(list)(context.store.getState());
     if (page.status === 'error') throw new HubError(page.code!, 0);
     setLoad(context.store, task, 'ready');
     return row;
   } catch (error) {
-    setLoad(context.store, task, 'error', sendErrorCode(error));
+    if (current()) setLoad(context.store, task, 'error', sendErrorCode(error));
     return null;
   }
 }
@@ -126,7 +131,10 @@ export async function controlSession(context: TasksContext, session: string, act
 }
 
 export async function closeTask(context: TasksContext, task: string): Promise<void> {
+  const generation = context.store.generation;
   const answer = await context.client.request('POST', `/v1/tasks/${encodeURIComponent(task)}/close`, { body: {} });
   if (!isRecord(answer) || !isTaskRow(answer.task)) throw new HubError('unavailable', 200);
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation !== generation) return;
   putTasks(context.store, [answer.task]);
 }

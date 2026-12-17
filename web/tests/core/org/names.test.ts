@@ -270,6 +270,17 @@ describe('giveName', () => {
     expect(w.ingested).toHaveLength(0);
   });
 
+  it('reads nothing in when the hub answers after a sign-out', async () => {
+    const { w, a } = await setup();
+    w.client.on('POST /v1/events', () => {
+      // a sign-out while the name is sent
+      w.store.reset();
+      return { results: [{ id: 'x', scope_id: w.org, scope_seq: 100, replayed: false }] };
+    });
+    await expect(giveName(w.context, w.org, a.bob.id, 'Bob')).resolves.toBeUndefined();
+    expect(w.ingested).toEqual([]);
+  });
+
   it('is refused by every reader when it names a device or comes from a non-admin', async () => {
     const { w, a } = await setup();
     const epoch = w.world.state.epoch(ORG, w.org);
@@ -445,6 +456,18 @@ describe('ensureOwnName', () => {
     await expect(ensureOwnName(w.context, w.org, ['other'])).rejects.toBeInstanceOf(HubError);
     w.client.on('POST /v1/events', () => null);
     await expect(ensureOwnName(w.context, w.org, ['other'])).rejects.toBeInstanceOf(HubError);
+    expect(w.ingested.flatMap((item) => item.items)).toHaveLength(0);
+  });
+
+  it('reads nothing into the store when the person signed out while the hub took the name', async () => {
+    const { w } = await setup();
+    elsewhere(w);
+    w.client.on('POST /v1/events', () => {
+      w.store.reset();
+      return { results: [{ scope_id: w.org, scope_seq: 100 }] };
+    });
+    expect(await ensureOwnName(w.context, w.org, [w.org, 'other'])).toBe('written');
+    expect(w.client.of('POST /v1/events')).toHaveLength(1);
     expect(w.ingested.flatMap((item) => item.items)).toHaveLength(0);
   });
 

@@ -279,6 +279,22 @@ describe('confirmPairing', () => {
     expect(await codeOf(() => confirmPairing(other.context, prepared))).toBe('header_invalid');
   });
 
+  it('runs no log job and no rotation when the person signed out while the hub confirmed', async () => {
+    const t = await confirmWorld();
+    const bot = await actor('first bot');
+    t.world.add(bot);
+    const prepared = await prepare(t, bot, 1);
+    t.confirm.before.push(() => {
+      t.store.reset();
+      return { agent_id: prepared.pairingId };
+    });
+    await expect(confirmPairing(t.context, prepared)).resolves.toBeUndefined();
+    expect(t.confirm.bodies).toHaveLength(1);
+    // the log job of the org ran only before the request
+    expect(t.context.refreshLog).toHaveBeenCalledTimes(1);
+    expect(t.hub.rotations).toEqual([]);
+  });
+
   it('asks the gate right before each request, tells it the answer, and sends nothing when it refuses', async () => {
     const t = await confirmWorld();
     const bot = await actor('first bot');

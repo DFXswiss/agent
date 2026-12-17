@@ -11,7 +11,7 @@ import type { LiveShare } from '../../../src/core/net/shared';
 import { Persist } from '../../../src/core/persist';
 import { DeviceKeys } from '../../../src/core/persist/device-key';
 import { createStore } from '../../../src/core/store';
-import { setProfile } from '../../../src/core/store/slices/me';
+import { setProfile, setSession } from '../../../src/core/store/slices/me';
 import { setActiveOrg, setLiveOrg, setLocale, setPhase, setPrfMissing } from '../../../src/core/store/slices/session';
 import { FakeAuthenticator, giveRecoveryCode } from './authenticator';
 import { CONFIG, HubFailure, ORIGIN, RENEW_MS, SimHub, T0 } from './hub';
@@ -396,6 +396,25 @@ describe('AppSession: stay signed in (rule E-40)', () => {
     release();
     await pending;
     expect(await persist.loadSession()).toBeNull();
+  });
+
+  it('neither stores nor takes the renewed session when the tab signed out while it was written', async () => {
+    let now = T0;
+    const { app, hub, persist, store } = await staying({ now: () => now });
+    now = T0 + RENEW_EVERY_MS;
+    hub.now = now;
+    const save = persist.saveSession.bind(persist);
+    vi.spyOn(persist, 'saveSession').mockImplementationOnce(async (session) => {
+      // the sign-out clears the entry first, then the renewal's write lands
+      await app.signOut();
+      await save(session);
+    });
+    await app.renewIfDue();
+    expect(hub.renewals).toHaveLength(2);
+    expect(await persist.loadSession()).toBeNull();
+    expect(store.getState().me.session).toBeNull();
+    expect(store.getState().me.userId).toBeNull();
+    expect(store.getState().session.phase).toBe('anonymous');
   });
 
   it('starts and stops renewing when the settings change the entry, and not without a session', async () => {
@@ -828,6 +847,60 @@ describe('AppSession', () => {
     await app.saveTheme('dark', 'de');
     expect(user.settings).toEqual({ model_access: 'auto', model_id: null, locale: 'de', theme: 'dark' });
     expect(store.getState().session.theme).toBe('dark');
+  });
+
+  it('writes nothing of a GET /v1/me answer that arrives after a sign-out', async () => {
+    const context = await setup();
+    const { app, hub, store } = context;
+    const { registration } = await onboarded(context);
+    const body = { user_id: registration.userId, settings: { locale: 'de', theme: 'dark' } };
+    let signedOut = null as ReturnType<typeof store.getState> | null;
+    hub.override.set('GET /v1/me', () => {
+      store.reset();
+      // the same person signs in again before the answer arrives
+      setSession(store, registration.userId, { keyId: 'session.next', expiresAt: T0 + RENEW_MS });
+      signedOut = store.getState();
+      return body;
+    });
+    await expect(app.loadMe()).resolves.toEqual(body);
+    expect(store.getState().me).toBe(signedOut!.me);
+    expect(store.getState().session).toBe(signedOut!.session);
+    expect(store.getState().me.profile).toBeNull();
+  });
+
+  it('puts neither the identity nor the phase unlocked back after a sign-out during the unlock', async () => {
+    const context = await setup();
+    const { app, hub, auth, store } = context;
+    const registration = await register(app.anon, auth, hub.addInvite());
+    await app.begin(await signIn({ anon: app.anon, credentials: auth, origin: ORIGIN }));
+    const loadMe = app.loadMe.bind(app);
+    vi.spyOn(app, 'loadMe').mockImplementationOnce(async () => {
+      const me = await loadMe();
+      await app.signOut();
+      return me;
+    });
+    await expect(app.unlock(registration.identity)).resolves.toBeUndefined();
+    expect(store.getState().me.identity).toBeNull();
+    expect(store.getState().session.phase).toBe('anonymous');
+    expect(store.getState().orgs.byId).toEqual({});
+    expect(app.staysSignedIn).toBe(false);
+  });
+
+  it('writes no saved locale or theme into the store after a sign-out', async () => {
+    const context = await setup();
+    const { app, hub, store } = context;
+    await onboarded(context);
+    let signedOut = null as ReturnType<typeof store.getState> | null;
+    hub.override.set('PUT /v1/me/settings', (body) => {
+      store.reset();
+      signedOut = store.getState();
+      return body;
+    });
+    await expect(app.saveLocale('de')).resolves.toBeUndefined();
+    expect(store.getState()).toBe(signedOut);
+    await expect(app.saveTheme('dark', 'de')).resolves.toBeUndefined();
+    expect(store.getState()).toBe(signedOut);
+    expect(store.getState().session).toMatchObject({ locale: signedOut!.session.locale, theme: null });
   });
 
   it('signs out at the hub, clears IndexedDB and memory, also when the hub is gone', async () => {

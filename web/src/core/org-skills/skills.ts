@@ -152,12 +152,14 @@ function refuse(code: string): never {
   throw new SkillsError(code);
 }
 
-/** Seals and sends a setting of `target` (the organization or one of its workgroups); returns its `scope_seq`. */
+/** Seals and sends a setting of `target` (the organization or one of its workgroups) and reads it into the store (not
+ *  after a sign-out); returns its `scope_seq`. */
 export async function saveSource(
   context: TasksContext,
   input: { readonly org: string; readonly target: string; readonly source: SkillSource | null },
 ): Promise<number> {
   const { store } = context;
+  const generation = store.generation;
   const { userId, identity } = store.getState().me;
   const entry = orgEntry(store.getState().orgs, input.org);
   if (userId === null || identity === null) refuse('unauthorized');
@@ -187,6 +189,8 @@ export async function saveSource(
   if (!isRecord(result) || result.id !== header.id || !Number.isSafeInteger(result.scope_seq)) {
     throw new HubError('unavailable', 200);
   }
+  // an answer after a sign-out writes nothing into the next person's store
+  if (store.generation !== generation) return result.scope_seq as number;
   await context.ingest(input.org, input.org, [{ scope_seq: result.scope_seq as number, received_at: null, event }]);
   return result.scope_seq as number;
 }

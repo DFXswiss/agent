@@ -313,6 +313,17 @@ describe('reading a released workgroup', () => {
     });
   });
 
+  it('returns the position but puts no event into the store when the answer comes after a sign-out', async () => {
+    const s = await supportWorld({ access: 'write' });
+    s.client.on(`POST /v1/tasks/${TASK}/prompts`, () => {
+      // a sign-out while the prompt is sent
+      s.store.reset();
+      return { scope_seq: 7, session_id: 'x' };
+    });
+    expect(await sendSupportPrompt(s.context, s.w.org, s.one, TASK, 'Hi')).toBe(7);
+    expect(s.store.getState().events).toEqual({});
+  });
+
   it('refuses an answer without a position', async () => {
     const s = await supportWorld({ access: 'write' });
     s.client.on(`POST /v1/tasks/${TASK}/prompts`, () => ({}));

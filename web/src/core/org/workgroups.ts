@@ -186,13 +186,14 @@ export function archivePlan(wg: string): Planner {
   };
 }
 
-/** Renames a workgroup: a new `wg.profile` event, read into the store at once. */
+/** Renames a workgroup: a new `wg.profile` event, read into the store at once (not after a sign-out). */
 export async function renameWorkgroup(
   context: OrgContext & Pick<TasksContext, 'ingest'>,
   org: string,
   wg: string,
   input: string,
 ): Promise<void> {
+  const generation = context.store.generation;
   const name = workgroupName(input) ?? refuse('params_invalid');
   const actor = actorOf(context.store, org);
   const state = actor.log.state;
@@ -212,5 +213,7 @@ export async function renameWorkgroup(
   if (!isRecord(result) || result.scope_id !== org || !Number.isSafeInteger(result.scope_seq)) {
     throw new HubError('unavailable', 200);
   }
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation !== generation) return;
   await context.ingest(org, org, [{ scope_seq: result.scope_seq as number, received_at: null, event }]);
 }

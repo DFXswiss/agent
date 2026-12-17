@@ -433,6 +433,7 @@ export async function linkPull(
   ref: PullRef,
 ): Promise<LinkOutcome> {
   const { store } = context;
+  const generation = store.generation;
   const userId = store.getState().me.userId;
   const state = orgEntry(store.getState().orgs, org).log?.state;
   if (userId === null || state === undefined || !state.canWriteWg(userId, wg)) refuse('forbidden');
@@ -456,11 +457,12 @@ export async function linkPull(
     throw new HubError('unavailable', 200);
   }
   const link = await openLink(store, org, wg, epoch, tag, answer.link);
-  if (answer.created) {
+  // an answer after a sign-out writes nothing into the next person's store: no row, no figures, no auto-fix
+  if (answer.created && store.generation === generation) {
     addLink(store, link);
     await refreshCounts(context, org, wg);
     // the new row shows its pull request's auto-fix as the hub holds it (module comment)
-    await readAutoFix(context, org, pullsOf([link]));
+    if (store.generation === generation) await readAutoFix(context, org, pullsOf([link]));
   }
   return answer.created ? { status: 'created', link } : { status: 'exists', links: [link] };
 }
@@ -472,8 +474,11 @@ export async function linkPull(
 export async function refreshCounts(context: TasksContext, org: string, wg: string): Promise<void> {
   const key = listKey(wg, null);
   if (context.store.getState().pulls.lists[key]?.counts === undefined) return;
+  const generation = context.store.generation;
   try {
     const page = await readPage(context, org, wg, null, null, 1);
+    // an answer after a sign-out writes nothing into the next person's store
+    if (context.store.generation !== generation) return;
     if (page.figures.counts !== null) setListCounts(context.store, key, page.figures);
   } catch {
     // the figures stay as the last read gave them
@@ -483,6 +488,7 @@ export async function refreshCounts(context: TasksContext, org: string, wg: stri
 /** Removes a person's link (module comment). */
 export async function unlinkPull(context: TasksContext, link: PullLink): Promise<void> {
   if (link.linkedBy === null) refuse('id_conflict');
+  const generation = context.store.generation;
   try {
     await context.client.request(
       'DELETE',
@@ -491,6 +497,8 @@ export async function unlinkPull(context: TasksContext, link: PullLink): Promise
   } catch (error) {
     if (!(error instanceof HubError) || error.code !== 'not_found') throw error;
   }
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation !== generation) return;
   removeLink(context.store, link);
 }
 
@@ -504,6 +512,7 @@ export async function setAssignee(
   link: PullLink,
   assignee: string | null,
 ): Promise<void> {
+  const generation = context.store.generation;
   const answer = await context.client.request(
     'PUT',
     `/v1/workgroups/${encodeURIComponent(link.wg)}/pr-links/${link.epoch}/${encodeURIComponent(link.tag)}/assignee`,
@@ -517,6 +526,8 @@ export async function setAssignee(
     throw new HubError('unavailable', 200);
   }
   const person = typeof answer.person_id === 'string' ? answer.person_id : null;
+  // an answer after a sign-out writes nothing into the next person's store: no person, no figures
+  if (context.store.generation !== generation) return;
   setLinkAssignee(context.store, link, answer.assignee_id as string | null, person);
   // the counts do not change with a link's person, only its breakdown per person: read anew only for a list that holds
   // the hub's breakdown, so a hub with the feature off gets no request more than before

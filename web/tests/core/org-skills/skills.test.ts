@@ -196,6 +196,18 @@ describe('saveSource', () => {
       );
     }
   });
+
+  it('reads nothing in when the hub answers after a sign-out, and still returns the position', async () => {
+    const t = await taskWorld();
+    t.client.on('POST /v1/events', (body) => {
+      // a sign-out while the source is saved
+      t.store.reset();
+      const event = (body as { events: { event: { header: { id: string } } }[] }).events[0]!.event;
+      return { results: [{ id: event.header.id, scope_id: t.org, scope_seq: 21 }] };
+    });
+    expect(await saveSource(t.context, { org: t.org, target: t.org, source: SOURCE })).toBe(21);
+    expect(t.ingested).toEqual([]);
+  });
 });
 
 describe('loadSources', () => {
