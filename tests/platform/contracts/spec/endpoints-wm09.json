@@ -1,0 +1,19 @@
+{
+  "description": "Endpoints added by work package WM-09 of ADR-906 (section 5): the timeline of a topic; 03-api.md section 4.6. It belongs to the feature work_management.",
+  "rights": [
+    "org:member"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/topics/{topic}/timeline",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.6"
+    }
+  ]
+}

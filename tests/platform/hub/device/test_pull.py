@@ -207,6 +207,35 @@ def test_pull_a_kind_with_an_underscore(world: World, fleet: Fleet) -> None:
     assert answer["events"][0]["event"] == named
 
 
+def test_heads_and_the_task_and_ref_filters(world: World, fleet: Fleet) -> None:
+    """ADR-538 section 6a: `heads=true` names the present position of every requested scope with the page; `task` and
+    `ref` narrow every scope to one task's events or to the events with one `ref`, so a device that began a scope at
+    its present position fetches exactly what it needs. Neither filter records drained scopes."""
+    scene = org_device_scene(world)
+    fill(scene)
+    task, _session = scene.start_session()
+    named = scene.wg_event(scene.writer, "task.agent_name", task=task)
+    assert scene.post(scene.writer, named).status_code == 200
+    client = fleet.client(scene.device)
+    cursors = [f"{scene.wg}:0", f"{scene.org}:0"]
+    begun = client.get("/v1/device/pull", params={"cursor": cursors, "kinds": "settings.workgroup", "heads": "true"})
+    assert kinds(begun.json()) == [(scene.wg, 2, "settings.workgroup")]
+    assert begun.json()["heads"] == {scene.wg: 5, scene.org: 3}
+    assert "heads" not in client.get("/v1/device/pull", params={"cursor": cursors}).json()
+    one_task = client.get("/v1/device/pull", params={"cursor": f"{scene.wg}:0", "task": task}).json()
+    assert kinds(one_task) == [(scene.wg, 5, "task.agent_name")]
+    profiles = client.get("/v1/device/pull", params={"cursor": f"{scene.org}:0"}).json()["events"]
+    member = profiles[2]["event"]["header"]
+    assert member["kind"] == "member.profile"
+    by_ref = client.get("/v1/device/pull", params={"cursor": cursors, "ref": member["ref"]}).json()
+    assert kinds(by_ref) == [(scene.org, 3, "member.profile")]
+    nothing = client.get("/v1/device/pull", params={"cursor": cursors, "ref": new_id()}).json()
+    assert nothing == {"events": [], "more": False}
+    for params, pointer in (({"task": "nope"}, "/task"), ({"ref": "nope"}, "/ref"), ({"heads": "1"}, "/heads")):
+        response = client.get("/v1/device/pull", params={"cursor": cursors, **params}, extensions=NOT_CONTRACT)
+        assert response.json() == {"error": "request_invalid", "detail": {"pointers": [pointer]}}, params
+
+
 def test_pull_rights(world: World, fleet: Fleet) -> None:
     scene = org_device_scene(world)
     fill(scene)

@@ -146,8 +146,10 @@ def device_for(
         load.inputs(connection, task.wg_id, now, binding.online_window(), owner=task.owner_id, task=task.id),
         load.task_model(connection, task.id),
     )
-    # the least strained first (`room_key`, ADR-1284, as `placement.device_for`), the scheduler's order among equals
-    judged = sorted(capacity_room.eligible(found.candidates, now), key=lambda pair: room_key(*pair))
+    # the least strained first (`room_key`, ADR-1284, as `placement.device_for`), the scheduler's order among equals:
+    # the smallest occupancy of now once it takes the child (ADR-1452; the caller holds the task row)
+    current = load.refreshed(connection, found.candidates)
+    judged = sorted(capacity_room.eligible(current, now), key=lambda pair: room_key(*pair))
     eligible = [item for item, _fit in judged]
     usable = fitting(connection, eligible, str(parent_device), now, setting=setting)
     return UUID(usable[0].device_id) if usable else None

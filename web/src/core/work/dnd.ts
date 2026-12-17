@@ -27,7 +27,8 @@ export type DragState =
       readonly item: string;
       readonly from: string;
       readonly to: string;
-      readonly reason: Refusal;
+      /** A `Refusal`, or a reason of the place's own reading of a failed move (`useDragDrop`, option `refusal`). */
+      readonly reason: string;
       /** The failing condition codes the hub named (`409 conflict`, `condition`). */
       readonly conditions: readonly string[];
     };
@@ -38,7 +39,7 @@ export type DragAction =
   | { readonly type: 'cancel' }
   | { readonly type: 'drop'; readonly target?: string }
   | { readonly type: 'accepted' }
-  | { readonly type: 'refused'; readonly reason: Refusal; readonly conditions: readonly string[] }
+  | { readonly type: 'refused'; readonly reason: string; readonly conditions: readonly string[] }
   | { readonly type: 'dismiss' };
 
 export const IDLE: DragState = { phase: 'idle' };

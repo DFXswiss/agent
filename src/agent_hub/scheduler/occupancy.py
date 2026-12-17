@@ -1,0 +1,186 @@
+"""The occupancy of a device: the automatic work it runs or has been given (ADR-1452, KONZEPT E-71 as changed on
+2026-12-16).
+
+The owner's objective: all work running on Agent is distributed symmetrically across all eligible runners. The hub
+therefore counts, for every candidate device at the moment of a placement, its **work units** across every
+organization and workgroup (a device serves several of them, ADR-471), read from the database in the placing
+transaction (`counts`):
+
+- every session placed on the device in a state that takes a place (`OCCUPYING`: `requested` with a device - a
+  session placed and not yet started, the *reserved* work - up to `stopping`; a child is a session like any other);
+- every central image build placed on the device that has not ended (`BUILD_STATES`, its newest row,
+  `agent_hub.centralbuilds`);
+- every run handed to the device that has not ended (`hub.ci_handover`, `booked` or `running`; none is handed since
+  the ADR-631 addendum of 2026-12-12, so this counts only rows of before).
+
+Work VMs, test runs and the CI VMs of a session start on the session's device (ADR-059 decision 11, a required
+affinity): they are part of their session's unit and never placed by the hub on their own, so they count through it.
+
+**Reserved work and herding.** A placement and the write of its device happen in one transaction; `counts` takes the
+global audit lock first (`LOCK` is `agent_hub.audit.chain.AUDIT_LOCK`, `pg_advisory_xact_lock`), so a second placement
+waits until the first one committed and then counts it. Requests that arrive together between two heartbeats are
+therefore counted one after the other and never all land on the same device (the burst of ADR-819 section 7 is gone).
+It is the audit lock on purpose, not a lock of its own: every placement path appends its audit row in the same
+transaction and so takes that lock anyway, until its commit; a second lock would be taken in either order by
+different paths (a placement before its audit row, a registration of `agent_hub.operations.register` after the audit
+lock) and could deadlock. Taking the one lock earlier only holds it longer.
+
+**Completions and changing eligibility** need no bookkeeping of their own: a session that ended (`stopped`, `failed`,
+`suspended`) leaves `OCCUPYING`, a build that ended leaves `BUILD_STATES`, and a device that is not eligible is no
+candidate; every placement counts anew from the database.
+
+**Weight** (`weights`): devices of different size take work in proportion to their CPU cores (`cpus` of the reported
+capacity) - but only when every device of the decision reports them; otherwise every device weighs 1, so a device that
+does not report its cores never weighs as much as 36 others. Equal devices weigh the same, so equal work differs by at
+most one between them.
+
+**Ties** (`turns`, `turn`): among devices with the same occupancy after the placement (and the same load score) the
+hub takes them in turn: the devices of the decision are ranked by their ID, and the rank is moved back by the
+decision's round, modulo their number. The round is a counter that only grows, by one per decision (`next_turn`, the
+sequence `TURN_SEQUENCE`, read under the placement lock), so the first place among equal devices passes from one
+device to the next, also when the fleet comes back to an equal state after its work ended - deterministic for the same
+inputs, and no device ID is preferred for good, also not for the unit left over (`round_of`).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from fractions import Fraction
+from typing import Any
+
+import psycopg
+
+from agent_hub.audit.chain import AUDIT_LOCK
+
+Connection = psycopg.Connection[Any]
+
+LOCK = AUDIT_LOCK
+"""The transaction lock of every automatic placement (`counts`): the global audit lock (module docstring)."""
+OCCUPYING = (
+    "requested",
+    "vm_assigning",
+    "vm_ready",
+    "sandbox_ready",
+    "agent_starting",
+    "prompt_delivering",
+    "working",
+    "idle",
+    "resuming",
+    "stopping",
+)
+"""Session states that take a place on their device (the runner's `ACTIVE_SESSION_STATES`; not `suspended`); the one
+list, `agent_hub.scheduler.load.OCCUPYING` is this tuple, and the predicate of `session_device_occupying` names the
+same states (`tests/platform/hub/scheduler/test_symmetric.py` keeps them equal)."""
+BUILD_STATES = ("building", "upload")
+"""The states of a central build that runs on its device (`agent_hub.centralbuilds.loop`)."""
+HANDED_STATES = ("booked", "running")
+"""The states of a handed run that has not ended (`hub.ci_handover`)."""
+
+
+def _literals(states: Sequence[str]) -> str:
+    """The states as an SQL list of literals (`'a', 'b'`): the predicate of a partial index, so a generic plan of the
+    prepared statement uses the index as well (a parameter would not match the predicate)."""
+    return ", ".join(repr(state) for state in states)
+
+
+COUNTS = (
+    "SELECT u.device_id::text, count(*) FROM ("
+    " SELECT s.device_id FROM hub.session s WHERE s.device_id = ANY(%(devices)s::uuid[])"
+    f" AND s.state IN ({_literals(OCCUPYING)})"
+    " UNION ALL SELECT b.device_id FROM hub.central_build b WHERE b.device_id = ANY(%(devices)s::uuid[])"
+    f" AND b.state IN ({_literals(BUILD_STATES)})"
+    " AND NOT EXISTS (SELECT 1 FROM hub.central_build n WHERE n.id = b.id AND n.seq > b.seq)"
+    " UNION ALL SELECT h.target_id FROM hub.ci_handover h WHERE h.target_id = ANY(%(devices)s::uuid[])"
+    f" AND h.state IN ({_literals(HANDED_STATES)})"
+    ") u(device_id) GROUP BY u.device_id"
+)
+"""The work units of the devices that have any (module docstring), in one read of each table for all devices: the
+sessions through `session_device_occupying`, the builds through `central_build_device` (both partial indexes of
+migration `20261216220500_central_build_device`, only the rows that count) with the primary key for a newer row of a
+build, the handed runs through `ci_handover_target`. The volume test measured the earlier form of one subquery per
+device and table at 9.4 ms in a placement of 42 devices (`docs/platform/hub-call-inventory.md`, V7)."""
+
+
+def lock(connection: Connection) -> None:
+    """Take the transaction lock of the placements (module docstring); a second call in the same transaction waits
+    for nothing."""
+    connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
+
+
+def counts(connection: Connection, device_ids: Sequence[str], *, locked: bool = True) -> dict[str, int]:
+    """The work units of each device (module docstring), after the placement lock unless `locked` is false (a read
+    that places nothing)."""
+    if not device_ids:
+        return {}
+    if locked:
+        lock(connection)
+    found = {str(row[0]): int(row[1]) for row in connection.execute(COUNTS, {"devices": list(device_ids)}).fetchall()}
+    return {str(device): found.get(str(device), 0) for device in device_ids}
+
+
+def cores(capacity: object) -> int:
+    """The CPU cores a device reports (`cpus` of its stored capacity); 0 when it reports none or the capacity is
+    malformed."""
+    if not isinstance(capacity, Mapping):
+        return 0
+    value = capacity.get("cpus")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        return 0
+    return value
+
+
+def weights(reported: Mapping[str, int]) -> dict[str, int]:
+    """The weight of every device of one decision (module docstring): its cores when every device reports them, else
+    1 for each."""
+    if reported and all(value > 0 for value in reported.values()):
+        return dict(reported)
+    return dict.fromkeys(reported, 1)
+
+
+def after(occupancy: int, weight: int) -> Fraction:
+    """The share of the device once it takes the work: its work units plus the new one, per weight. The smallest
+    share takes the work, so equal devices stay within one unit of each other."""
+    return Fraction(occupancy + 1, max(weight, 1))
+
+
+def turns(device_ids: Iterable[str]) -> dict[str, int]:
+    """The rank of every device of one decision among the decision's device IDs, from 0 (module docstring); `turn`
+    moves it by the round into the tie key."""
+    ordered = sorted(set(device_ids))
+    return {device: index for index, device in enumerate(ordered)}
+
+
+TURN_SEQUENCE = "hub.placement_turn"
+"""The counter of the decisions (migration `20261217120940_placement_turn`): it only grows, by one per decision
+that reads it (`next_turn`), so an equal state that comes back - all work ended - gets the next turn, not the same."""
+
+
+def next_turn(connection: Connection) -> int:
+    """The decision's round (module docstring, "Ties"): the next value of `TURN_SEQUENCE`. Read once per decision,
+    under the placement lock (`agent_hub.scheduler.load.refreshed`)."""
+    row = connection.execute(f"SELECT nextval('{TURN_SEQUENCE}')").fetchone()
+    return int(row[0]) if row is not None else -1
+
+
+def round_of(units: Iterable[int], turns: Iterable[int]) -> int:
+    """The round of one decision as `turn` takes it: the counter its candidates carry (`Candidate.turn`, the same for
+    all of them, from 0), or - for candidates of no database decision, which carry -1 - the sum of their units moved
+    by its cycle (the sum divided by the number of devices), so the unit left over in a burst falls on another device
+    each cycle. The counter needs no cycle: it grows by one per decision, whatever the units do."""
+    found = max(turns, default=-1)
+    if found >= 0:
+        return found
+    listed = list(units)
+    total = sum(listed)
+    return total + (total // len(listed) if listed else 0)
+
+
+def turn(ranks: Mapping[str, int], round_: int, device_id: str) -> int:
+    """The tie key of `device_id` (`turns`): `(rank - round) mod n` with the round of `round_of`, so equal devices come
+    one after another and no device ID is preferred for good."""
+    return (ranks[device_id] - round_) % len(ranks)
+
+
+def text(rows: Iterable[tuple[str, int, int]]) -> str:
+    """`occupied=<device>:<units>/<weight>,...` of the placement log, in the order of the decision (`-` for none)."""
+    return f"occupied={','.join(f'{device}:{units}/{weight}' for device, units, weight in rows) or '-'}"
