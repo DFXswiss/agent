@@ -16,8 +16,11 @@
 #
 # After each suite the job `report <suite>` dispatches the release gate on main, so the gate judges that suite as soon
 # as it ended, not only when the whole run ended: a dispatch with the workflow token starts a run, no other event of
-# this run would. It reads nothing, checks out nothing and runs no code of the commit; a failed dispatch is a warning,
-# never a red check, since the run's own `workflow_run` events and the gate's schedule judge it as well.
+# this run would. It dispatches only when the release gate file of main names this workflow: an older gate of main
+# would dispatch each suite's own workflow, which would cancel the called suite in its group and run it again (the
+# release that brings this workflow). It reads only that file, checks out nothing and runs no code of the commit; a
+# failed read or dispatch is a notice or a warning, never a red check, since the run's own `workflow_run` events and
+# the gate's schedule (both from the default branch's file) judge it as well.
 #
 # No pull request, label, comment or push of another branch starts it, so an ordinary pull request gets no run; a person
 # may start it by hand on staging (Actions -> release suites -> Run workflow, branch staging), and on any other branch
@@ -62,14 +65,20 @@ jobs:
     timeout-minutes: 2
     permissions:
       actions: write
+      contents: read
     steps:
       - name: Let the release gate judge the suite
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          gh api -X POST "repos/$REPO/actions/workflows/platform-release-gate.yml/dispatches" -f ref=main ||
-            echo "::warning::release gate not dispatched; the run's events and its schedule judge the suite"
+          if gh api "repos/$REPO/contents/.github/workflows/platform-release-gate.yml?ref=main" --jq .content |
+            base64 -d | grep -q platform-release-suites.yml; then
+            gh api -X POST "repos/$REPO/actions/workflows/platform-release-gate.yml/dispatches" -f ref=main ||
+              echo "::warning::release gate not dispatched; the run's events and its schedule judge the suite"
+          else
+            echo "::notice::the release gate of main does not know the release suites yet; not dispatched"
+          fi
   report-platform-runner:
     name: report platform-runner
     needs: [platform-runner]
@@ -78,14 +87,20 @@ jobs:
     timeout-minutes: 2
     permissions:
       actions: write
+      contents: read
     steps:
       - name: Let the release gate judge the suite
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          gh api -X POST "repos/$REPO/actions/workflows/platform-release-gate.yml/dispatches" -f ref=main ||
-            echo "::warning::release gate not dispatched; the run's events and its schedule judge the suite"
+          if gh api "repos/$REPO/contents/.github/workflows/platform-release-gate.yml?ref=main" --jq .content |
+            base64 -d | grep -q platform-release-suites.yml; then
+            gh api -X POST "repos/$REPO/actions/workflows/platform-release-gate.yml/dispatches" -f ref=main ||
+              echo "::warning::release gate not dispatched; the run's events and its schedule judge the suite"
+          else
+            echo "::notice::the release gate of main does not know the release suites yet; not dispatched"
+          fi
   report-platform-web:
     name: report platform-web
     needs: [platform-web]
@@ -94,14 +109,20 @@ jobs:
     timeout-minutes: 2
     permissions:
       actions: write
+      contents: read
     steps:
       - name: Let the release gate judge the suite
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          gh api -X POST "repos/$REPO/actions/workflows/platform-release-gate.yml/dispatches" -f ref=main ||
-            echo "::warning::release gate not dispatched; the run's events and its schedule judge the suite"
+          if gh api "repos/$REPO/contents/.github/workflows/platform-release-gate.yml?ref=main" --jq .content |
+            base64 -d | grep -q platform-release-suites.yml; then
+            gh api -X POST "repos/$REPO/actions/workflows/platform-release-gate.yml/dispatches" -f ref=main ||
+              echo "::warning::release gate not dispatched; the run's events and its schedule judge the suite"
+          else
+            echo "::notice::the release gate of main does not know the release suites yet; not dispatched"
+          fi
   report-platform-web-e2e:
     name: report platform-web-e2e
     needs: [platform-web-e2e]
@@ -110,11 +131,17 @@ jobs:
     timeout-minutes: 2
     permissions:
       actions: write
+      contents: read
     steps:
       - name: Let the release gate judge the suite
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          gh api -X POST "repos/$REPO/actions/workflows/platform-release-gate.yml/dispatches" -f ref=main ||
-            echo "::warning::release gate not dispatched; the run's events and its schedule judge the suite"
+          if gh api "repos/$REPO/contents/.github/workflows/platform-release-gate.yml?ref=main" --jq .content |
+            base64 -d | grep -q platform-release-suites.yml; then
+            gh api -X POST "repos/$REPO/actions/workflows/platform-release-gate.yml/dispatches" -f ref=main ||
+              echo "::warning::release gate not dispatched; the run's events and its schedule judge the suite"
+          else
+            echo "::notice::the release gate of main does not know the release suites yet; not dispatched"
+          fi

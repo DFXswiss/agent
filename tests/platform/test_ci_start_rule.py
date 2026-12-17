@@ -14,8 +14,9 @@ cancels everything of the older one at once without a runner (`ci-cancel.yml`, o
 enters the group of one light workflow or heavy suite of the branch and only calls `ci-cancel-nothing.yml`, whose job
 is skipped by `if: false`; a heavy suite a person started by hand on develop, staging or main runs to its end, except
 on staging, where the release gate's run on a newer head replaces it). A heavy suite starts only by hand, except that
-the release gate starts each one on the newest staging head (`RELEASE_GATE_STARTS`, ADR-1065 section 8); the deploy
-workflows keep their serialization.
+on the newest staging head the push to staging runs each one through the release suites (`RELEASE_SUITES_FILE`,
+ADR-1065 section 9) and the release gate starts each one that has no run there (`RELEASE_GATE_STARTS`, section 8);
+the deploy workflows keep their serialization.
 
 The allowlists below are explicit: a new workflow or job has to be named in one of them before it may start on an
 automatic trigger, and what a light, control, gate or deploy job may run is pinned (a control workflow's triggers and
@@ -100,12 +101,19 @@ RELEASE_REPORT_STEP: dict[str, Any] = {
     "name": "Let the release gate judge the suite",
     "env": {"GH_TOKEN": "${{ github.token }}", "REPO": "${{ github.repository }}"},
     "run": (
-        'gh api -X POST "repos/$REPO/actions/workflows/platform-release-gate.yml/dispatches" -f ref=main ||\n'
-        '  echo "::warning::release gate not dispatched; the run\'s events and its schedule judge the suite"\n'
+        'if gh api "repos/$REPO/contents/.github/workflows/platform-release-gate.yml?ref=main" --jq .content |\n'
+        "  base64 -d | grep -q platform-release-suites.yml; then\n"
+        '  gh api -X POST "repos/$REPO/actions/workflows/platform-release-gate.yml/dispatches" -f ref=main ||\n'
+        '    echo "::warning::release gate not dispatched; the run\'s events and its schedule judge the suite"\n'
+        "else\n"
+        '  echo "::notice::the release gate of main does not know the release suites yet; not dispatched"\n'
+        "fi\n"
     ),
 }
 """The one step of a `report <suite>` job: it dispatches the release gate on main (a dispatch with the workflow token
-starts a run, no other event of the run would), and a failed dispatch is a warning, never a red check."""
+starts a run, no other event of the run would), but only when main's gate file names the release suites: an older gate
+of main would dispatch each suite's own workflow, which cancels the called suite in its group and runs it again (Review
+2 of #1498, finding 1). A failed read or dispatch is a notice or a warning, never a red check."""
 
 
 def release_suites_jobs() -> dict[str, dict[str, Any]]:
@@ -120,7 +128,7 @@ def release_suites_jobs() -> dict[str, dict[str, Any]]:
             "if": "${{ always() && " + RELEASE_SUITES_CONDITION + " }}",
             "runs-on": "ubuntu-latest",
             "timeout-minutes": 2,
-            "permissions": {"actions": "write"},
+            "permissions": {"actions": "write", "contents": "read"},
             "steps": [RELEASE_REPORT_STEP],
         }
     return jobs
@@ -137,7 +145,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "44a69b62c919a7bbe5e2ef67a953429cfe6d420218d121133ebb4bcdcd0c95b0",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
-    RELEASE_GATE_FILE: "cd55e7b09cc974c779978af6041876f150a1615ed639d48f18d71676424d9323",
+    RELEASE_GATE_FILE: "5d2db9ac1c5aa0e23d64bc09bc582887b14caf2769624db2c0ea8c1ff4ff1057",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -157,8 +165,8 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel.yml": "f6b3ad77b6dcdd869bc3742a076185350bc51ec3c0c144c0d00008e6c919ad46",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
-    f"{WF}{RELEASE_GATE_FILE}": "1de0f6de130653ae1b552fbd73397961ee1e4e59c76cf8093988a4332343b869",
-    f"{WF}{RELEASE_SUITES_FILE}": "f7cd69a793458dd7c4de104f89ae5a1d1307e9d5c539fdbbb4d88e74bd6bbe47",
+    f"{WF}{RELEASE_GATE_FILE}": "85954d4b84c211fd92ede8f46ba700c5698d48befd27cb530f55f65a37362306",
+    f"{WF}{RELEASE_SUITES_FILE}": "7b3bb7ddc70021b836e76168fbce07c612bc747797592933b227ad30ed38d9ff",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -372,7 +380,9 @@ TOOLS = re.compile(r"(?:^|[\s;&|(`])(?:npm|npx|node|pip3?|pytest|make|docker|pyt
 STARTS = re.compile(r"gh\s+workflow\s+run|/dispatches\b|gh\s+run\s+rerun|/rerun\b")
 """A step that starts another workflow run."""
 RELEASE_GATE_STARTS = frozenset({f"{RELEASE_GATE_FILE}/gate"})
-"""The one control job that starts workflow runs: the release gate dispatches each heavy suite that has no counted run
+"""The one control job that starts workflow runs of the heavy suites (the `report <suite>` jobs of the release
+suites, `RELEASE_SUITES_FILE`, dispatch only the release gate itself): the release gate dispatches each heavy suite
+that has no counted run
 at the newest staging head, once per head (owner's words of 2026-12-16, overriding ADR-863 and ADR-902 for that head:
 "das scheint mir ein fehler zu sein" on suites that wait for a person to start them). Its script is pinned by
 `CONTROL_PINS` and `CONTROL_FILE_PINS`, and `tests/platform/test_release_gate.py` runs it and proves that it dispatches
@@ -1695,6 +1705,57 @@ def test_the_release_suites_call_every_heavy_suite_once_on_staging_only() -> Non
     assert _resolved_group(data) == "release suites-${{ github.ref }}"
     assert data["concurrency"]["cancel-in-progress"] is True
     assert _resolved_group(data) not in {_resolved_group(load(WORKFLOWS / name)) for name in HEAVY_SUITES}
+
+
+REPORT_FAKE_GH = """#!/bin/sh
+echo "$*" >> "$CALLS"
+case "$*" in
+  *"/contents/"*)
+    [ "$MAIN_GATE" = fail ] && { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
+    printf '%s' "$MAIN_GATE" | base64 ;;
+  *"/dispatches"*)
+    [ "$DISPATCH" = fail ] && { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
+    : ;;
+esac
+"""
+
+
+@pytest.mark.parametrize(
+    ("main_gate", "dispatch", "dispatched", "says"),
+    [
+        ("SUITES = 'platform-release-suites.yml'", "ok", True, ""),
+        ("SUITES = 'platform-release-suites.yml'", "fail", True, "::warning::release gate not dispatched"),
+        ("HEAVY = {'test.yml': 'test'}", "ok", False, "::notice::the release gate of main does not know"),
+        ("fail", "ok", False, "::notice::the release gate of main does not know"),
+    ],
+)
+def test_the_report_step_dispatches_only_a_gate_of_main_that_knows_the_release_suites(
+    tmp_path: Path, main_gate: str, dispatch: str, dispatched: bool, says: str
+) -> None:
+    """Review 2 of #1498, finding 1: main's gate before this change dispatches each suite's own workflow, which cancels
+    the called suite and runs it again; the step runs as GitHub runs it (`bash -e`) with a fake `gh` and never fails."""
+    step = load(WORKFLOWS / RELEASE_SUITES_FILE)["jobs"]["report-test"]["steps"][0]
+    assert step == RELEASE_REPORT_STEP
+    gh = tmp_path / "gh"
+    gh.write_text(REPORT_FAKE_GH, encoding="utf-8")
+    gh.chmod(0o755)
+    calls = tmp_path / "calls"
+    env = {
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ.get('PATH', '')}",
+        "CALLS": str(calls),
+        "MAIN_GATE": main_gate,
+        "DISPATCH": dispatch,
+        "REPO": "DFXswiss/agent",
+    }
+    done = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
+    made = [line for line in calls.read_text().splitlines() if "/dispatches" in line]
+    assert made == (
+        ["api -X POST repos/DFXswiss/agent/actions/workflows/platform-release-gate.yml/dispatches -f ref=main"]
+        if dispatched
+        else []
+    )
+    assert says in done.stdout
 
 
 @pytest.mark.parametrize(
