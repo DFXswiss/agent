@@ -8,6 +8,7 @@ non-zero exits. The account mode (`sudo -n -u ...`) is only checked as argv; sud
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import os
 import stat
 from pathlib import Path
@@ -35,15 +36,21 @@ case "$mode" in
     sleep) exec sleep 30 ;;
     quit) exit "$1" ;;
     fail) echo "boom" >&2; exit 3 ;;
+    orphan) sleep 30 & printf '%s %s\\n' "$$" "$!" >> "{pids}"; exec sleep 30 ;;
+    stubborn) trap '' TERM; printf '%s\\n' "$$" >> "{pids}"; while :; do sleep 0.1; done ;;
+    leaves) sh -c 'sleep 0.6; echo late; exec sleep 30' & printf '%s %s\\n' "$$" "$!" >> "{pids}"; exit 0 ;;
 esac
 """
+"""`orphan` is the command of an unresponsive guest: a descendant (the `ssh` of `limactl shell`) inherits stdout and
+outlives the command; `leaves` exits at once and leaves such a descendant; `stubborn` ignores SIGTERM. They note
+their PIDs in `pids.log`."""
 
 
 @pytest.fixture
 def limactl(tmp_path: Path) -> Path:
     path = tmp_path / "bin" / "limactl"
     path.parent.mkdir()
-    path.write_text(SCRIPT.format(log=tmp_path / "argv.log"), encoding="utf-8")
+    path.write_text(SCRIPT.format(log=tmp_path / "argv.log", pids=tmp_path / "pids.log"), encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     return path
 
@@ -179,6 +186,212 @@ def test_vm_shell_ends_with_the_kill_when_the_output_was_buffered_beyond_the_str
 def test_vm_shell_times_out(limactl: Path) -> None:
     assert call(vm(limactl), ["sleep"], timeout=0.3) == ShellResult(EXIT_TIMEOUT, b"", False)
     assert call(vm(limactl), ["sleep"], stdin=b"in", timeout=0.3) == ShellResult(EXIT_TIMEOUT, b"", False)
+
+
+def pids(tmp_path: Path) -> list[list[int]]:
+    path = tmp_path / "pids.log"
+    if not path.exists():
+        return []
+    return [[int(word) for word in line.split()] for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+async def until(condition: Any, within: float = 5.0) -> bool:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + within
+    while not condition():
+        if loop.time() >= deadline:
+            return False
+        await asyncio.sleep(0.02)
+    return True
+
+
+def counting_starts(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    started: list[list[str]] = []
+    start = spawner.start
+
+    async def recorded(argv: Any, **options: Any) -> asyncio.subprocess.Process:
+        started.append(list(argv))
+        return await start(argv, **options)
+
+    monkeypatch.setattr(spawner, "start", recorded)
+    return started
+
+
+def test_a_descendant_holding_stdout_does_not_hold_the_call(
+    limactl: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Seen 2026-12-17: the `ssh` of `limactl shell` waited for the banner of a guest that did not answer and kept
+    stdout open after the command was killed; `await process.wait()` waited for it, and with it the metrics round and
+    the test runs' reconciliation. The call ends at its time limit, the command is ended and reaped, the descendant
+    is not signalled (it is not the runner's: a slot account's, or the shared multiplexer), the same question to the
+    same VM starts no second process while the first lingers, other questions and other VMs are answered, and the
+    linger ends with the descendant."""
+    started = counting_starts(monkeypatch)
+    blocked = vm(limactl)
+    healthy = VmShell(SlotCommand((), limactl=str(limactl)), 1, "wvm-1a1b2c3d")
+    key = (blocked.slot, blocked.lima_name)
+
+    async def body() -> dict[str, Any]:
+        loop = asyncio.get_running_loop()
+        began = loop.time()
+        first = await blocked(["orphan"], stdin=b"in", timeout=0.3, limit=1000)
+        took = loop.time() - began
+        [[command, descendant]] = pids(tmp_path)
+        lingered = shell.lingering(*key)
+        again = await blocked(["orphan"], stdin=None, timeout=0.3, limit=1000)
+        starts_after_again = len(started)
+        other = await blocked(["args", "x"], stdin=None, timeout=5.0, limit=1000)
+        elsewhere = await healthy(["args", "y"], stdin=None, timeout=5.0, limit=1000)
+        reaped = await until(lambda: not alive(command))
+        descendant_alive = alive(descendant)
+        os.kill(descendant, 9)  # the guest goes: the descendant ends, and with it the linger
+        cleared = await until(lambda: not shell.lingering(*key))
+        return {
+            "first": first,
+            "took": took,
+            "lingered": lingered,
+            "again": again,
+            "starts_after_again": starts_after_again,
+            "other": other,
+            "elsewhere": elsewhere,
+            "reaped": reaped,
+            "descendant_alive": descendant_alive,
+            "cleared": cleared,
+        }
+
+    seen = asyncio.run(body())
+    assert seen["first"] == ShellResult(EXIT_TIMEOUT, b"", False)
+    assert seen["took"] < 2.0  # the time limit, not the descendant's 30 s
+    assert seen["lingered"] == (("orphan",),)
+    assert seen["again"] == ShellResult(EXIT_TIMEOUT, b"", False)
+    assert seen["starts_after_again"] == 1  # no second `limactl shell` for the question still open
+    assert seen["other"] == ShellResult(0, b"x\n", False)
+    assert seen["elsewhere"] == ShellResult(0, b"y\n", False)
+    assert seen["reaped"]  # the command itself ended (SIGTERM) and was reaped
+    assert seen["descendant_alive"]  # never signalled by the runner
+    assert seen["cleared"]
+    assert not shell._ends
+
+
+def test_the_lingering_calls_of_a_vm_are_bounded(
+    limactl: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """However often a sampler asks an unresponsive guest, at most `LINGER_LIMIT` processes of it linger: beyond, every
+    call to that VM answers at once without starting one; another VM is not affected."""
+    monkeypatch.setattr(shell, "LINGER_LIMIT", 2)
+    started = counting_starts(monkeypatch)
+    blocked = vm(limactl)
+
+    async def body() -> tuple[list[ShellResult], int, ShellResult, bool]:
+        results = [await blocked(["orphan", str(n)], stdin=None, timeout=0.2, limit=100) for n in range(4)]
+        starts = len(started)
+        elsewhere = await VmShell(SlotCommand((), limactl=str(limactl)), 1, "wvm-1a1b2c3d")(
+            ["quit", "0"], stdin=None, timeout=5.0, limit=100
+        )
+        for _command, descendant in pids(tmp_path):
+            os.kill(descendant, 9)
+        cleared = await until(lambda: not shell.lingering(blocked.slot, blocked.lima_name))
+        return results, starts, elsewhere, cleared
+
+    results, starts, elsewhere, cleared = asyncio.run(body())
+    assert results == [ShellResult(EXIT_TIMEOUT, b"", False)] * 4
+    assert starts == 2
+    assert elsewhere == ShellResult(0, b"", False)
+    assert cleared
+
+
+def test_a_command_that_ignores_sigterm_is_killed(
+    limactl: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(shell, "END_GRACE_S", 0.2)
+
+    async def body() -> tuple[ShellResult, bool, bool]:
+        result = await vm(limactl)(["stubborn"], stdin=None, timeout=0.3, limit=100)
+        [[command]] = pids(tmp_path)
+        killed = await until(lambda: not alive(command))
+        cleared = await until(lambda: not shell.lingering(0, "wvm-0a1b2c3d"))
+        return result, killed, cleared
+
+    assert asyncio.run(body()) == (ShellResult(EXIT_TIMEOUT, b"", False), True, True)
+
+
+def test_a_command_that_exited_while_its_descendant_holds_stdout(limactl: Path, tmp_path: Path) -> None:
+    """`limactl` itself may exit while its `ssh` keeps stdout: the call ends at its time limit all the same, nothing is
+    signalled, what the descendant writes later is read and dropped, and the linger ends with the descendant."""
+
+    async def body() -> tuple[ShellResult, bool, bool]:
+        result = await vm(limactl)(["leaves"], stdin=None, timeout=0.3, limit=100)
+        [[_command, descendant]] = pids(tmp_path)
+        lingered = shell.lingering(0, "wvm-0a1b2c3d") == (("leaves",),)
+        await asyncio.sleep(0.6)  # its late line (after 0.6 s) goes to the end of the call, not to the call
+        os.kill(descendant, 9)
+        return result, lingered, await until(lambda: not shell.lingering(0, "wvm-0a1b2c3d"))
+
+    assert asyncio.run(body()) == (ShellResult(EXIT_TIMEOUT, b"", False), True, True)
+
+
+@pytest.mark.parametrize("mode", ["stubborn", "orphan"])
+def test_a_cancelled_end_kills_the_command_and_closes_its_pipes(
+    limactl: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """The end of a call is cancelled with the event loop (a stopping daemon): it kills the command if it still runs
+    (`stubborn`, within its grace) or only closes the pipes the descendant holds (`orphan`), and the call lingers no
+    more."""
+    monkeypatch.setattr(shell, "END_GRACE_S", 30.0)
+
+    async def body() -> tuple[bool, bool, bool]:
+        await vm(limactl)([mode], stdin=None, timeout=0.3, limit=100)
+        command = pids(tmp_path)[0][0]
+        if mode == "orphan":
+            assert await until(lambda: not alive(command))  # SIGTERM ended it; its descendant holds stdout
+        [end] = shell._ends
+        end.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await end
+        killed = await until(lambda: not alive(command))
+        for line in pids(tmp_path):
+            for pid in line[1:]:
+                os.kill(pid, 9)
+        return killed, not shell.lingering(0, "wvm-0a1b2c3d"), not shell._ends
+
+    assert asyncio.run(body()) == (True, True, True)
+
+
+def test_a_cancelled_call_ends_its_command(limactl: Path, tmp_path: Path) -> None:
+    """A caller cancelled from outside (a watchdog, a stopping daemon) gets its cancellation at once, and the command
+    does not stay behind."""
+
+    async def body() -> tuple[bool, float, bool, bool]:
+        loop = asyncio.get_running_loop()
+        task = asyncio.ensure_future(vm(limactl)(["orphan"], stdin=b"in", timeout=30.0, limit=100))
+        assert await until(lambda: len(pids(tmp_path)) == 1)
+        began = loop.time()
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            cancelled = True
+        else:
+            cancelled = False
+        took = loop.time() - began
+        [[command, descendant]] = pids(tmp_path)
+        reaped = await until(lambda: not alive(command))
+        os.kill(descendant, 9)
+        cleared = await until(lambda: not shell.lingering(0, "wvm-0a1b2c3d"))
+        return cancelled, took, reaped, cleared
+
+    cancelled, took, reaped, cleared = asyncio.run(body())
+    assert cancelled
+    assert took < 1.0
+    assert (reaped, cleared) == (True, True)
 
 
 @pytest.mark.parametrize(
