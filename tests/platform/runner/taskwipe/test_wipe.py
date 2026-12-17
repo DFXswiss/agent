@@ -225,6 +225,7 @@ NOT_PER_TASK = {
     "golden_switch_request": "an operator's request of that move",
     "guest_cursor": "the journal position of a workgroup VM",
     "inbox_cursor": "the inbox position of a scope",
+    "inbox_start": "the position a device began a workgroup scope at (ADR-538 section 6a)",
     "log_entry": "an organization's membership log",
     "log_head": "an organization's membership log head",
     "mac_box": "a dedicated Mac box of the device (its `host_key`); its Macs are rows of `mac`",

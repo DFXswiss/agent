@@ -632,6 +632,10 @@ Steps (each idempotent):
   always returned.
   A newly assigned device therefore starts at the events of its own epochs, and its cursor moves past
   the older ones with the first page.
+  A workgroup scope the device gets for the first time (no cursor) begins at its present position (ADR-538 §6a): the device loads the state kinds (`settings.workgroup`, `task.meta`, `task.agent_name`, the whiteboard kinds) up to the position the hub names with them (`heads=true`), sets its cursor there and keeps it in `inbox_start`; it loads no history.
+  What lies below the position is fetched only as something names it (`Inbox.fetch`, the same checks and consumers): a routed prompt by its `scope_seq`, a child's `operation.params` and an operation's `operation.result` by `ref`, a task's chat by `task` (`queries.refetch`).
+  A fetch that fails never stands for "nothing there".
+  The org scope holds only state and is pulled from its start; a scope with a cursor is never begun again.
   One kind comes of every epoch: `settings.skills` of the org scope (ADR-433
   §1), which the consumer `skills.settings` keeps also unopened (`Consumer.unopened`), so a skill source this device
   cannot read fails the organization's starts loudly instead of being missing.
@@ -1260,8 +1264,8 @@ The measurement starts no thread and no process and waits for nothing, so it run
 heartbeat.
 The runner only measures and reports (E-62): it computes no score and compares the figures with nothing.
 **What the hub places by** (`03-api.md` §4.6.2): the hub computes the device's load score, the larger of the two
-figures, stores every measurement and places a new session on the eligible device with the lowest stored score, the
-smallest device ID among equal scores.
+figures, stores every measurement and places a new session on the eligible device with the smallest occupancy once it
+takes the work, then the lowest stored score, then in turn (ADR-1452); the runner reports and decides none of it.
 A device whose heartbeat carries no measurement keeps its older score, which
 stops being fresh after 30 seconds; such a device takes no new session until it measures again.
 
@@ -4247,6 +4251,7 @@ Hermetic tests only (login-CLI double
 > Built with step P2 (§10.6b): the hub
 > prefers a central executor for the logins and their screen (`subscription_screen`, 03-api.md §4.1), and its
 > installation keeps the login VMs.
+> On the hub host each login runs in a container of its own (a target of ADR-538 P4, not built yet, proposed by pull request #1448 and open for the owner's confirmation, ADR-538 §2), never in a nested VM.
 > `session` and `mac` stay on the runner device.
 > Target of ADR-538 §4a (last steps of P7): the tunnel key of kind
 > `session` is sealed to the browser VM guest's boot key and the runner splices ciphertext; kind `mac` stays readable

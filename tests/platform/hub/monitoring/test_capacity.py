@@ -77,7 +77,8 @@ def members_for_long(watch: Watch, migrated_db: HubDatabase) -> None:
 
 
 def test_free_capacity_from_raw_samples_with_its_gaps(watch: Watch) -> None:
-    """Range `1h`: per step the product of the device-free values of the devices that sent a sample in it."""
+    """Range `1h`: per step the average of the device-free values of the devices that sent a sample in it, weighted
+    by their cores."""
     cpus(watch, watch.own, 8)
     cpus(watch, watch.shared, 4)
     watch.desk.execute("UPDATE hub.device SET name_hint = 'Mac mini M6' WHERE id = %s", watch.own.id)
@@ -85,7 +86,7 @@ def test_free_capacity_from_raw_samples_with_its_gaps(watch: Watch) -> None:
     at = [found.start + timedelta(seconds=300 * index) for index in range(found.points)]
     own, shared = watch.own, watch.shared
     # step 0: own 4.0 of 8 cores (avg of 2.0 and 6.0) and 2000 of 4000 bytes -> 0.5 x 0.5; shared 1 of 4 cores, no
-    # memory used -> 0.75 x 1.0; total 0.25 x 0.75 = 18.75 %
+    # memory used -> 0.75 x 1.0; total (8 x 0.25 + 4 x 0.75) / 12 = 41.67 % (the product said 18.75 %)
     device_sample(watch, own, at[0], 2.0, 1000)
     device_sample(watch, own, at[0] + timedelta(seconds=15), 6.0, 3000)
     device_sample(watch, shared, at[0] + timedelta(seconds=30), 1.0, 0)
@@ -114,7 +115,8 @@ def test_free_capacity_from_raw_samples_with_its_gaps(watch: Watch) -> None:
     assert body["to"] == found.json()["to"]
     assert [moment for moment, _ in body["points"]] == found.moments()
     rest = [None] * (found.points - 6)
-    assert values(body["points"]) == [18.75, 0.0, 0.0, None, None, None, *rest]
+    assert values(body["points"])[0] == pytest.approx(100 * 5 / 12)
+    assert values(body["points"])[1:] == [0.0, 0.0, None, None, None, *rest]
     assert values(body["available"]) == [2, 1, 1, 2, 0, 1, *([0] * (found.points - 6))]
     devices = {device["device_id"]: device for device in body["devices"]}
     assert set(devices) == {own.id, shared.id}
@@ -253,10 +255,18 @@ def test_a_device_counts_in_the_steps_it_was_the_orgs_device(watch: Watch, migra
     assert devices[watch.own.id] == [*[87.5 * 0.75] * 7, *[None] * 5]
     assert devices[watch.shared.id] == [*[75.0 * 0.75] * 3, *[None] * 9]
     assert devices[late.id] == [*[None] * 9, *[50.0 * 0.75] * 3]
+    # the total weighs only the devices of each step by their cores: own (8) and shared (4) in steps 0-2, own alone in
+    # steps 3-6, none in steps 7-8, late (2) alone after; a device outside its membership weighs nothing
+    totals = values(body["points"])
+    assert totals[0:3] == pytest.approx([(8 * 65.625 + 4 * 56.25) / 12] * 3)
+    assert totals[3:7] == pytest.approx([65.625] * 4)
+    assert totals[7:9] == [None, None]
+    assert totals[9:] == pytest.approx([37.5] * 3)
     # shared joined again with late (step 8): both of its memberships count, the gap between them does not
     rejoin(watch, watch.shared, joined_seq(watch, late))
     again = answer(watch.admin, PATHS[0], watch.mine.id, "1h")
     assert values(again["available"]) == [2, 2, 2, 1, 1, 1, 1, 0, 0, 2, 2, 2]
+    assert values(again["points"])[9:] == pytest.approx([(4 * 56.25 + 2 * 37.5) / 6] * 3)
     shared = next(device for device in again["devices"] if device["device_id"] == watch.shared.id)
     assert values(shared["points"]) == [*[75.0 * 0.75] * 3, *[None] * 6, *[75.0 * 0.75] * 3]
     # a removal whose log entry is missing is never taken for none: that membership is left out, the other stays
@@ -332,13 +342,88 @@ def test_above_the_device_lines_the_devices_carry_no_points(watch: Watch, migrat
     assert body["device_points"] is False
     assert all(device["points"] == [] for device in body["devices"])
     assert values(body["available"])[0] == capacity.DEVICE_LINES + 1
-    assert values(body["points"])[0] == pytest.approx(100 * 0.375 ** (capacity.DEVICE_LINES + 1))
+    # identical devices: the total is each device's own share (the product said 0.375 to the fourth, 2 %)
+    assert values(body["points"])[0] == pytest.approx(37.5)
     # at the line limit every device carries its points
     retire(watch, devices[-1], found.start - timedelta(seconds=1))
     limited = answer(watch.admin, PATHS[0], watch.mine.id, "1h")
     assert len(limited["devices"]) == capacity.DEVICE_LINES
     assert limited["device_points"] is True
     assert [values(device["points"])[0] for device in limited["devices"]] == [37.5] * capacity.DEVICE_LINES
+
+
+SNAPSHOT = ((28, 79.9), (28, 82.3), (18, 74.1), (18, 67.2), (18, 57.8), (12, 66.4), (36, 38.9), (36, 52.4))
+"""The owner's snapshot of 2026-12-16: per device its cores and free percent; the product said 2.56 %."""
+
+
+def org_devices(watch: Watch, migrated_db: HubDatabase, count: int) -> list[Any]:
+    """`count` devices of `mine` (its two and new ones), members for 100 days."""
+    devices = [watch.own, watch.shared]
+    for _ in range(count - len(devices)):
+        added = watch.world.device()
+        watch.world.join(watch.mine, added, wgs={watch.mine.default_wg: "device"})
+        devices.append(added)
+    _restamp(
+        migrated_db,
+        "UPDATE hub.membership_entry SET received_at = received_at - interval '100 days' WHERE received_at > %s",
+        watch.now() - timedelta(days=1),
+    )
+    return devices
+
+
+def test_the_owners_snapshot_is_the_core_weighted_average_raw_and_rolled_up(
+    watch: Watch, migrated_db: HubDatabase
+) -> None:
+    """Eight devices of the owner's snapshot, read by the database's path above the device lines (`device_frees`): the
+    total is sum(cpus x free) / sum(cpus) = 62.93 %, not the product of 2.56 %, from the raw samples (`1h`), from the
+    raw samples as the 5-minute rollups the next pass writes (`24h` before the pass) and from the rollups after it."""
+    devices = org_devices(watch, migrated_db, len(SNAPSHOT))
+    found = window(watch, "1h")
+    for device, (count, percent) in zip(devices, SNAPSHOT, strict=True):
+        cpus(watch, device, count)
+        # no memory in use: the device's free share is its free CPU share
+        device_sample(watch, device, found.start, count * (1 - percent / 100), 0)
+    expected = sum(count * percent for count, percent in SNAPSHOT) / sum(count for count, _ in SNAPSHOT)
+    assert round(expected, 2) == 62.93
+    raw = answer(watch.admin, PATHS[0], watch.mine.id, "1h")
+    assert raw["device_points"] is False
+    assert values(raw["available"])[0] == len(SNAPSHOT)
+    # the samples hold `real` CPU values: equal within a ten-thousandth of a percentage point
+    assert values(raw["points"])[0] == pytest.approx(expected, abs=1e-4)
+
+    def measured(body: dict[str, Any]) -> list[float]:
+        return [value for value in values(body["points"]) if value is not None]
+
+    rolled_to(watch, found.start - timedelta(hours=1))
+    tail = answer(watch.admin, PATHS[0], watch.mine.id, "24h")
+    assert tail["rollup"] is True
+    assert measured(tail) == pytest.approx([expected], abs=1e-4)
+    with watch.hub.pool.connection() as connection:
+        roll_up(connection, watch.now())
+    assert answer(watch.admin, PATHS[0], watch.mine.id, "24h")["points"] == tail["points"]
+    for range_id in ("7d", "30d", "90d"):
+        assert measured(answer(watch.admin, PATHS[0], watch.mine.id, range_id)) == pytest.approx(
+            [expected], abs=1e-4
+        ), range_id
+
+
+def test_one_saturated_device_lowers_the_total_by_its_cores_only(watch: Watch) -> None:
+    """The Python path of at most three devices: a device at full CPU weighs with its cores, the step is not 0."""
+    cpus(watch, watch.own, 8)
+    cpus(watch, watch.shared, 24)
+    found = window(watch, "1h")
+    # own saturated (8 of 8 cores) -> 0; shared 6 of 24 cores, 1000 of 4000 bytes -> 0.75 x 0.75
+    device_sample(watch, watch.own, found.start, 8.0, 0)
+    device_sample(watch, watch.shared, found.start, 6.0, 1000)
+    # step 1: both wholly busy -> 0; step 2: both wholly free -> 100
+    device_sample(watch, watch.own, found.start + timedelta(seconds=300), 8.0, 4000)
+    device_sample(watch, watch.shared, found.start + timedelta(seconds=300), 24.0, 0)
+    device_sample(watch, watch.own, found.start + timedelta(seconds=600), 0.0, 0)
+    device_sample(watch, watch.shared, found.start + timedelta(seconds=600), 0.0, 0)
+    body = answer(watch.admin, PATHS[0], watch.mine.id, "1h")
+    assert body["device_points"] is True
+    assert values(body["points"])[0] == pytest.approx(24 * 56.25 / 32)
+    assert values(body["points"])[1:3] == [0.0, 100.0]
 
 
 def test_the_free_values_from_the_database_equal_the_loop_over_the_device_steps(
@@ -388,11 +473,12 @@ def test_the_free_values_from_the_database_equal_the_loop_over_the_device_steps(
             assert len(listed) == 5
             plan = capacity.device_plan(found, *capacity.progress(connection), capacity.steps_progress(connection))
             steps = capacity.device_steps(connection, [device.device_id for device in listed], found, plan)
-            loop: dict[int, list[float | None]] = {}
+            loop: dict[int, list[capacity.Weighted]] = {}
             for member in listed:
                 for index, values in steps.get(member.device_id, {}).items():
                     if any(index in counted for counted in member.steps(found)):
-                        loop.setdefault(index, []).append(capacity.device_free(values[0], member.cpus, *values[1:]))
+                        share = capacity.device_free(values[0], member.cpus, *values[1:])
+                        loop.setdefault(index, []).append((member.cpus, share))
             frees = capacity.device_frees(connection, listed, found, plan)
             assert frees == loop, range_id
             assert len(frees) > 0

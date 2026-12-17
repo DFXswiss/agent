@@ -1,12 +1,13 @@
 # ADR-1471: A merge queue on `develop`
 
 Status: Accepted (2026-12-17; the owner decided the merge queue, this ADR prepares the repository, and the owner switches the ruleset on).
-Amends [ADR-902](902-no-ci-before-review-1.md) (a third trigger of the required light check), [ADR-957](957-fewer-ci-runs-per-head.md) (the canceller ignores the queue's branches) and [ADR-695](695-auto-merge-per-task-and-pull-request.md) (the hub orders no direct merge on a base with a merge queue).
+Amends [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md) (section 4: one entry at a time without batching, a check timeout of 15 minutes) and [ADR-695](695-auto-merge-per-task-and-pull-request.md) (the hub orders no direct merge on a base with a merge queue).
+The workflow side - the trigger `merge_group` of `platform-pr-check`, the light jobs' condition and first step, and the canceller that leaves the queue's branches alone - is ADR-1458's, which reached `develop` first; sections 1 and 2 only restate it.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88), [E-60](../KONZEPT.md#e-60)
 - Deviates from DESIGN.md: no
 - Summary: Where a ruleset of `develop` requires GitHub's merge queue, the queue merges one pull request at a time, and only after the required check `check` passed on the merge result of `develop` with that pull request.
-  This repository is ready for it: `platform-pr-check` runs on `merge_group`, the cancellers leave the queue's runs alone, and the hub orders no merge call that GitHub would refuse.
+  The workflows are ready for it through ADR-1458; this ADR adds that the hub orders no merge call that GitHub would refuse, and fixes the queue's settings.
   The owner switches the ruleset on with one command (section 5) and off with another.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -30,24 +31,19 @@ His words: "macht das alles sinn? falls ja dann go".
 
 ## Decision
 
-### 1. The required light check runs on the merge result
+### 1. The required light check runs on the merge result (ADR-1458)
 
-- `platform-pr-check.yml` gets the trigger `merge_group` (type `checks_requested`); its job `check` runs for it like for a push of `develop`.
-- The job condition of every light job adds `github.event_name == 'merge_group'`, and the fail-closed first step adds the case `merge_group`: it passes only for a ref that starts with `refs/heads/gh-readonly-queue/develop/`, compared in bash with case, and fails every other merge group.
-  A skipped job would count as passed for a required check, so the job condition accepts every merge group and the first step fails the wrong ones, as it does for a moved dispatch head.
+- `platform-pr-check.yml` names the trigger `merge_group` (type `checks_requested`, `branches: [develop]`); its job `check` runs for a queue branch of `develop` (`startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/')`), and its fail-closed first step accepts only such a branch, compared in bash with case.
+  GitHub sends that event only for the queue of `develop`, so no merge group of another base starts a run, and the required check stays missing there instead of skipped.
 - A merge group is no CI before Review 1: only a pull request whose head already passed Review 1, Review 2 and its light checks enters the queue, so ADR-902's hold stays as it is.
 - The release build checks of the web client run in every merge group run, like in a push run of `develop`: the merge result is the commit `develop` gets.
-- `platform-static.yml` gets no `merge_group` trigger.
-  Its check `static` is no required check (the gate starts it only for its paths, ADR-902), the queue waits only for required checks, and the push run of `develop` checks the merged commit anyway.
-  It keeps the same job condition and first step as `platform-pr-check`, since the pins compare every light job with one first step.
+- `platform-static.yml` names no `merge_group` trigger: its check `static` is no required check, the queue waits only for required checks, and the push run of `develop` checks the merged commit anyway; it keeps the same job condition and first step as `platform-pr-check`.
 - The concurrency group stays `platform-pr-check-${{ github.ref }}`: the ref of a merge group is its own queue branch, so each queue entry has a group of its own.
 
-### 2. The cancellers leave the queue alone
+### 2. The cancellers leave the queue alone (ADR-1458)
 
-- GitHub creates a branch for each queue entry, and a push of that branch would start `ci-cancel.yml`.
-  Its job `platform-pr-check` would key by that branch's ref, join the group of the queue's run and could cancel it.
+- GitHub creates a branch for each queue entry, and a push of that branch would start `ci-cancel.yml`, whose job `platform-pr-check` would join the group of the queue's run and could cancel it.
 - So the push trigger of `ci-cancel.yml` ignores the queue's branches: `branches: ["**", "!gh-readonly-queue/**"]`.
-  Nothing else of ADR-957 changes; `auto-release-pr.yaml`, the release gate and the deploy workflows are untouched.
 
 ### 3. The hub orders no direct merge on a queued base
 
@@ -72,11 +68,12 @@ His words: "macht das alles sinn? falls ja dann go".
 
 The order:
 
-1. A person merges this pull request into `develop` (it changes workflow files and is in no auto-merge class).
+1. A person merges this pull request into `develop` (it changes the hub's merge rules and is in no auto-merge class).
 2. The owner creates the ruleset below (an action on GitHub that needs the owner's explicit yes).
 3. The next finished pull request goes into the queue with "Merge when ready"; its run of `check` on `gh-readonly-queue/develop/...` shows that the queue works.
 
-The owner creates the ruleset of step 2 only after the open decision D-1 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (the hub's own GitHub write credential) is decided, because while the queue is on, the pull requests the hub would merge by itself wait for a person's "Merge when ready" (section 3) until P6 of ADR-1316, which needs D-1, lets the hub enqueue them.
+The owner creates the ruleset of step 2 only when ADR-1458 section 4 allows it: once the hub enqueues the pull requests it merges by itself, which P6 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) brings after the open decision D-1 (the hub's own GitHub write credential).
+Should the ruleset be on earlier, section 3 keeps the hub from merge calls GitHub would refuse, and those pull requests wait for a person's "Merge when ready".
 
 The command, with an admin's `gh` login:
 
@@ -113,8 +110,8 @@ gh api --method POST repos/DFXswiss/agent/rulesets --input - <<'JSON'
 JSON
 ```
 
-- `max_entries_to_build`, `min_entries_to_merge` and `max_entries_to_merge` of 1: one entry at a time, no batching.
-- `check_response_timeout_minutes` of 15: the job `check` has 8 minutes, plus the wait for a runner.
+- `max_entries_to_build`, `min_entries_to_merge` and `max_entries_to_merge` of 1: one entry at a time, no batching (this replaces the group size of 1 to 5 of ADR-1458 section 4).
+- `check_response_timeout_minutes` of 15: the job `check` has 8 minutes, plus the wait for a runner (this replaces the 30 minutes of ADR-1458 section 4).
 - `integration_id` 15368 is GitHub Actions, so only the workflow's check run satisfies `check`.
 - `check` is then also required on the head of every pull request into `develop`, which ADR-902 and the hub already require.
 

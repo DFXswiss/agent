@@ -6,12 +6,16 @@ no control or signal workflow. The only way the light checks of an ordinary pull
 `ci-after-review-1.yml` (`issue_comment`, its job only for a trusted author's first-review comment), which checks the
 comment against the current head through the API and dispatches every light workflow with that head; a light job runs
 for a dispatch or for a push to develop, staging or main, whose result on the head's commit is the release pull
-request's (develop -> staging or staging -> main, ADR-957; no review comments by the repository's rule), and a
+request's (develop -> staging or staging -> main, ADR-957; no review comments by the repository's rule), and a light
+job of `QUEUE_FILES` also for the merge queue of develop, on the merge result of a pull request that enters it at its
+merge (ADR-1458), and a
 dispatched job whose `inputs.head != github.sha` fails closed in its first step, without checkout. A newer commit
 cancels everything of the older one at once without a runner (`ci-cancel.yml`, one run per push: each of its jobs
 enters the group of one light workflow or heavy suite of the branch and only calls `ci-cancel-nothing.yml`, whose job
-is skipped by `if: false`; a heavy suite a person started by hand on develop, staging or main runs to its end). A heavy
-suite starts only by hand; the deploy workflows keep their serialization.
+is skipped by `if: false`; a heavy suite a person started by hand on develop, staging or main runs to its end, except
+on staging, where the release gate's run on a newer head replaces it). A heavy suite starts only by hand, except that
+the release gate starts each one on the newest staging head (`RELEASE_GATE_STARTS`, ADR-1065 section 8); the deploy
+workflows keep their serialization.
 
 The allowlists below are explicit: a new workflow or job has to be named in one of them before it may start on an
 automatic trigger, and what a light, control, gate or deploy job may run is pinned (a control workflow's triggers and
@@ -43,8 +47,9 @@ LIGHT_JOBS = frozenset({("platform-static.yml", "static"), ("platform-pr-check.y
 """Light jobs: format, lint, types, build, unit tests without services; under about five minutes on the runner."""
 LIGHT_FILES = frozenset(name for name, _job in LIGHT_JOBS)
 HEAVY_SUITES = frozenset({"test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml"})
-"""The heavy suites a person starts by hand on a branch; a newer commit of a feature branch cancels them as well, a
-newer commit of develop, staging or main does not (the run reports on the commit it started on)."""
+"""The heavy suites a person starts by hand on a branch, and the release gate on the newest staging head; a newer
+commit of a feature branch cancels them as well, a newer commit of develop or main does not (the run reports on the
+commit it started on), and on staging the gate's run on the newer head replaces the older head's run."""
 GATE_FILE = "ci-after-review-1.yml"
 GATE_JOB = "dispatch"
 CANCEL_FILE = "ci-cancel.yml"
@@ -109,7 +114,7 @@ SCRIPT = re.compile(
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "ec3434d1cb67f039bdcad548008ac36f59aa8c449955bdd4dc6fbcc77ab19e38",
-    f"{WF}ci-cancel.yml": "02c847e3156a40968780704edbeffec0fee71928ebef6750de906c99db40c52a",
+    f"{WF}ci-cancel.yml": "d171985d4f361b1c694b8f9b32f80929652030edd28f1cfeb5152ad028a0b97e",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
     f"{WF}{RELEASE_GATE_FILE}": "6c00ec49571d6ce4e03324ecdcc7b0b4db44387039f06905116144eeb7bff18e",
@@ -210,17 +215,15 @@ pending run: `cancel-in-progress: false` keeps a release step in progress from b
 newer run of the group replaces the waiting one and the newest run decides; the deploys and the gate have no group. So
 none of them may get `cancel-in-progress: true` or another group."""
 MANUAL = frozenset({"workflow_dispatch", "workflow_call"})
-LIGHT_TRIGGERS = frozenset({"push", "workflow_dispatch", "merge_group"})
+LIGHT_TRIGGERS = frozenset({"push", "workflow_dispatch"})
 """A light workflow has no `pull_request` trigger at all (ADR-957): the release pull requests take the result of the
-push run of their head's commit. `merge_group` is the merge queue of develop (ADR-1471): only the required light
-workflow `platform-pr-check` has it (`TRIGGER_SETS`)."""
+push run of their head's commit."""
 BRANCHES = frozenset({"develop", "staging", "main"})
-QUEUE_BRANCHES = "gh-readonly-queue/**"
-"""The branches GitHub's merge queue creates, one per entry (`gh-readonly-queue/<base>/pr-<n>-<sha>`, ADR-1471)."""
-CANCEL_PUSH = {"branches": ["**", f"!{QUEUE_BRANCHES}"]}
+CANCEL_PUSH = {"branches": ["**", "!gh-readonly-queue/**"]}
 """The push trigger of the canceller: every branch, develop, staging and main included; on these three branches every
-job's group is one of its own (`CANCEL_KEY`), so their push cancels nothing. The merge queue's branches start no
-canceller: a canceller of such a branch's push would join the group of the queue's run on that ref (ADR-1471)."""
+job's group is one of its own (`CANCEL_KEY`), so their push cancels nothing. The branches of the merge queue are left
+out (ADR-1458): the queue's run of a light workflow is keyed by its branch, and a canceller of the queue's push would
+join that group and cancel the run."""
 RELEASE_BASES = frozenset({"staging", "main"})
 """The bases of the release pull requests: the only `pull_request` branch filter a workflow may have."""
 RELEASE_TYPES = ["opened", "synchronize", "reopened"]
@@ -228,11 +231,18 @@ RELEASE_TYPES = ["opened", "synchronize", "reopened"]
 LIGHT_GATE = (
     "(github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' || "
     "github.ref == 'refs/heads/main')) || "
-    "github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group'"
+    "github.event_name == 'workflow_dispatch' || "
+    "(github.event_name == 'merge_group' && startsWith(github.ref, 'refs/heads/gh-readonly-queue/develop/'))"
 )
 """The exact job condition of a light job (whitespace-normalised): a push to develop, staging or main (the release pull
-requests take its result, ADR-957); a dispatch whose head is still the branch's tip; a merge group of develop's merge
-queue (ADR-1471). The first step fails a dispatch whose head moved and a merge group of another base."""
+requests take its result, ADR-957); a dispatch whose head is still the branch's tip; a run of the merge queue of develop
+(ADR-1458), which only the workflows of `QUEUE_FILES` name as an event, so it never fires for another light job.
+`startsWith` compares without case; the first step compares the queue's branch with case."""
+QUEUE_FILES = frozenset({"platform-pr-check.yml"})
+"""The light workflows the merge queue of develop runs (ADR-1458): the required check `check` on the merge result of
+every queued pull request. No other workflow may name the event `merge_group`."""
+QUEUE_TRIGGER = {"types": ["checks_requested"], "branches": ["develop"]}
+"""The exact `merge_group` trigger of a workflow of `QUEUE_FILES`: the queue of develop only."""
 RELEASE_GATE = (
     "github.event.pull_request.head.repo.full_name == github.repository && "
     "((github.head_ref == 'develop' && github.base_ref == 'staging') || "
@@ -355,30 +365,18 @@ def triggers(data: dict[Any, Any]) -> dict[str, Any]:
 
 
 ALLOWED_EVENTS = frozenset(
-    {
-        "push",
-        "pull_request",
-        "issue_comment",
-        "workflow_dispatch",
-        "workflow_call",
-        "schedule",
-        "workflow_run",
-        "merge_group",
-    }
+    {"push", "pull_request", "issue_comment", "workflow_dispatch", "workflow_call", "schedule", "workflow_run"}
 )
-"""The only events a workflow of this repository may name; `status`, `check_suite`, `check_run`,
-`repository_dispatch`, `pull_request_target`, the review events and every other event are refused. `merge_group` only
-where `TRIGGER_SETS` names it: the required light workflow `platform-pr-check` (ADR-1471)."""
+"""The only events a workflow of this repository may name; `status`, `check_suite`, `check_run`, `merge_group`,
+`repository_dispatch`, `pull_request_target`, the review events and every other event are refused. The one exception:
+`merge_group` in a workflow of `QUEUE_FILES`, with exactly `QUEUE_TRIGGER` (ADR-1458)."""
 LIGHT_TRIGGER_SET = {
     "workflow_dispatch": {"inputs": ["head", "pr"]},
     "push": {"branches": ["develop", "staging", "main"]},
 }
-MERGE_GROUP = {"merge_group": {"types": ["checks_requested"]}}
-"""The trigger of the merge queue (ADR-1471): GitHub sends it only where a ruleset of the base requires a merge queue;
-the queue merges an entry only when the required check `check` passed on the queue's branch."""
 SIGNAL_TYPES = ["opened", "reopened", "synchronize", "edited", "ready_for_review"]
 CANCEL_TRIGGER_SET = {"push": CANCEL_PUSH, "pull_request": {"types": ["closed"]}}
-"""The canceller: a push to every branch and the close of a pull request."""
+"""The canceller: a push to every branch but the merge queue's (ADR-1458) and the close of a pull request."""
 CANCEL_EXPRESSION = (
     "github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && "
     "github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && "
@@ -409,7 +407,7 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     CANCEL_FILE: CANCEL_TRIGGER_SET,
     CANCEL_NOTHING: {"workflow_call": {}},
     "platform-guest-linux.yml": {"workflow_call": {}, "workflow_dispatch": {}},
-    "platform-pr-check.yml": {**LIGHT_TRIGGER_SET, **MERGE_GROUP},
+    "platform-pr-check.yml": LIGHT_TRIGGER_SET | {"merge_group": QUEUE_TRIGGER},
     "platform-release-source.yml": {"pull_request": {"branches": ["staging", "main"], "types": SIGNAL_TYPES}},
     RELEASE_GATE_FILE: {
         "pull_request": {"branches": ["main"], "types": SIGNAL_TYPES},
@@ -448,7 +446,8 @@ def trigger_set(data: dict[Any, Any]) -> dict[str, dict[str, Any]]:
 
 def _trigger_set_breaches(name: str, data: dict[Any, Any]) -> list[str]:
     """D, the allowlist of every workflow's complete trigger set and of the events at all."""
-    found = [f"{name}: event {event} refused" for event in sorted(set(triggers(data)) - ALLOWED_EVENTS)]
+    allowed = ALLOWED_EVENTS | ({"merge_group"} if name in QUEUE_FILES else set())
+    found = [f"{name}: event {event} refused" for event in sorted(set(triggers(data)) - allowed)]
     if name not in TRIGGER_SETS:
         found.append(f"{name}: trigger set not allowlisted ({trigger_set(data)})")
     elif trigger_set(data) != TRIGGER_SETS[name]:
@@ -489,9 +488,13 @@ def light_group(data: dict[Any, Any]) -> str:
 
 def _light_trigger_breaches(name: str, on: dict[str, Any]) -> list[str]:
     """A light workflow has exactly the shared triggers: a dispatch with the inputs `pr` and `head` and a push to
-    exactly develop, staging and main. No `pull_request`: the release pull requests take the result of their head's
-    push run (ADR-957)."""
-    found = [f"{name}: trigger {event} not allowed in a light workflow" for event in sorted(set(on) - LIGHT_TRIGGERS)]
+    exactly develop, staging and main, and for a workflow of `QUEUE_FILES` also the merge queue of develop, exactly
+    `QUEUE_TRIGGER` (ADR-1458). No `pull_request`: the release pull requests take the result of their head's push run
+    (ADR-957)."""
+    allowed = LIGHT_TRIGGERS | ({"merge_group"} if name in QUEUE_FILES else set())
+    found = [f"{name}: trigger {event} not allowed in a light workflow" for event in sorted(set(on) - allowed)]
+    if name in QUEUE_FILES and on.get("merge_group") != QUEUE_TRIGGER:
+        found.append(f"{name}: the merge queue trigger is not exactly {QUEUE_TRIGGER!r}")
     dispatch = on.get("workflow_dispatch")
     inputs = dispatch.get("inputs") if isinstance(dispatch, dict) else None
     inputs = inputs if isinstance(inputs, dict) else {}
@@ -872,34 +875,6 @@ def test_no_two_targets_share_a_canceller_group() -> None:
     assert len(own) == len(CANCEL_TARGETS)
 
 
-QUEUE_REF = "refs/heads/gh-readonly-queue/develop/pr-12-" + "a" * 40
-"""The ref of a merge group of develop's merge queue (ADR-1471)."""
-
-
-def test_no_canceller_runs_for_a_queue_branch_whose_push_would_cancel_the_queue_s_run() -> None:
-    """A merge group run of the required check is in the group of its queue branch's ref. A canceller run of that
-    branch's push would join the same group and could cancel it, so the canceller's push ignores every queue branch:
-    the negative pattern comes after `**`, where GitHub's filter takes it as an exclusion (ADR-1471)."""
-    workflows = committed()
-    name = "platform-pr-check.yml"
-    queued = evaluate(_resolved_group(workflows[name]) or "", _run_on(QUEUE_REF, "merge_group"))
-    assert queued == f"platform-pr-check-{QUEUE_REF}"
-    assert evaluate(canceller_group(workflows, name), _run_on(QUEUE_REF, "push")) == queued
-    assert triggers(workflows[CANCEL_FILE])["push"] == {"branches": ["**", "!gh-readonly-queue/**"]}
-
-
-def test_only_the_required_light_workflow_runs_in_the_merge_queue() -> None:
-    """The merge queue waits only for required checks: `check` of `platform-pr-check` runs on each merge group;
-    `static` is no required check (the gate starts it only for its paths), so a queue run of it would hold nothing and
-    only take a runner (ADR-1471)."""
-    workflows = committed()
-    assert triggers(workflows["platform-pr-check.yml"])["merge_group"] == {"types": ["checks_requested"]}
-    assert list(workflows["platform-pr-check.yml"]["jobs"]) == ["check"]
-    assert "check" in required_names()
-    events = {name: set(triggers(data)) for name, data in workflows.items()}
-    assert {name for name, found in events.items() if "merge_group" in found} == {"platform-pr-check.yml"}
-
-
 def _comment_and_run_breaches(name: str, jobs: dict[str, Any], on: dict[str, Any]) -> list[str]:
     """`issue_comment` only for the gate's exact condition; `workflow_run` for no workflow at all: its only user, the
     A38 guard, is removed (ADR-871 section 7, phase 3), and the approval gate of agent.dfx.swiss judges A38 on the
@@ -965,7 +940,8 @@ def _gate_breaches(data: dict[Any, Any]) -> list[str]:
 
 
 def _canceller_breaches(name: str, data: dict[Any, Any], workflows: dict[str, dict[Any, Any]]) -> list[str]:
-    """X: the canceller (ADR-957) runs once on a push of any branch and on a closed pull request; each of its jobs joins
+    """X: the canceller (ADR-957) runs once on a push of any branch but the merge queue's `gh-readonly-queue/**`
+    (ADR-1458) and on a closed pull request; each of its jobs joins
     exactly one target's group on that branch, cancels, takes no runner (it only calls `ci-cancel-nothing.yml`, whose
     one job is skipped) and never carries a required check name. Every job, light or heavy, leaves develop, staging and
     main alone (`CANCEL_KEY`)."""
@@ -1734,32 +1710,11 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             ("status", "platform-pr-check.yml"),
             ("check_suite", "platform-release-source.yml"),
             ("check_run", "agent-core-dev.yaml"),
+            ("merge_group", "platform-static.yml"),
             ("repository_dispatch", "auto-release-pr.yaml"),
             ("deployment_status", "ci-after-review-1.yml"),
         )
     ],
-    # `merge_group` only on the required light workflow (ADR-1471): anywhere else it changes the pinned trigger set
-    *[
-        (
-            f"D-merge_group-{name}",
-            name,
-            lambda d: d[True].update({"merge_group": {"types": ["checks_requested"]}}),
-            "trigger set changed",
-        )
-        for name in ("platform-static.yml", "auto-release-pr.yaml", "test.yml", "agent-core-dev.yaml")
-    ],
-    (
-        "D-merge_group-other-types",
-        "platform-pr-check.yml",
-        lambda d: d[True].update({"merge_group": {"types": ["checks_requested", "destroyed"]}}),
-        "trigger set changed",
-    ),
-    (
-        "D-canceller-on-queue-branches",
-        CANCEL_FILE,
-        lambda d: d[True].update({"push": {"branches": ["**"]}}),
-        "trigger set changed",
-    ),
     (
         "D-workflow-run-in-a-light-workflow",
         "platform-pr-check.yml",
@@ -2278,8 +2233,10 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: d.update({"permissions": {"actions": "write"}}),
         "canceller with permissions",
     ),
-    # the canceller's trigger stays every branch, develop, staging and main included: its groups decide what a push
-    # cancels (`CANCEL_KEY`), so no branch filter may move that decision into the trigger
+    # the canceller's trigger stays every branch, develop, staging and main included, but the merge queue's
+    # `gh-readonly-queue/**` (ADR-1458: a queue branch is no branch of a person's push, and its canceller run would
+    # cancel the queue's check): for every other branch its groups decide what a push cancels (`CANCEL_KEY`), so no
+    # other branch filter may move that decision into the trigger
     *[
         (
             f"X-canceller-push-{label}",
@@ -3308,8 +3265,8 @@ def test_the_docs_state_the_gate_s_long_lived_head_check(relative: str) -> None:
 CASE_RULE = (
     "GitHub compares expressions and concurrency group names without case. So the light jobs' first step runs for "
     "every event they run for and compares in bash, with case, before the checkout: a `push` run passes only for "
-    "`develop`, `staging` or `main`, a dispatch only for the head the gate checked, a merge group only for the queue "
-    "of `develop` (ADR-1471); no other event is a trigger (an "
+    "`develop`, `staging` or `main`, a dispatch only for the head the gate checked, a `merge_group` run only for a "
+    "branch `gh-readonly-queue/develop/...` (ADR-1458); no other event is a trigger (an "
     "added one would skip the job, so the tests pin the triggers). The guard's `head_branch` check "
     "compares without case as well (its job only reads the pull request). Branch names must therefore not be a case "
     "variant of `develop`, `staging` or `main` (such as `Develop`), and no two branches may differ only in case (such "
@@ -3700,7 +3657,8 @@ RACE_RUN = "\n".join(
         '    case "$REF" in',
         "      refs/heads/gh-readonly-queue/develop/*) ;;",
         "      *)",
-        '        echo "::error title=ci after review 1::${REF} is no merge group of develop (names compare with case)"',
+        '        echo "::error title=ci after review 1::${REF} is no merge queue branch of develop (names compare '
+        'with case)"',
         "        exit 1",
         "        ;;",
         "    esac",
@@ -3728,8 +3686,8 @@ RACE_STEP = {
 }
 """D3: the first step of every light job, before the checkout. GitHub compares expressions without case, so the job
 condition lets a branch `Develop` through; this step compares in bash, with case: a dispatch whose head moved, a push
-of a branch other than develop, staging and main, a merge group whose queue branch is not one of develop (ADR-1471),
-and every other event (a `pull_request` included, ADR-957) fail closed."""
+of a branch other than develop, staging and main, and every other event (a `pull_request` included, ADR-957) fail
+closed."""
 
 
 EVENT_RUN = "\n".join(
@@ -3892,17 +3850,16 @@ def _race(env: dict[str, str]) -> int:
         ({"EVENT": "push", "REF": "refs/heads/Develop"}, False),
         ({"EVENT": "push", "REF": "refs/heads/MAIN"}, False),
         ({"EVENT": "push", "REF": "refs/heads/feature"}, False),
-        # a merge group of develop's merge queue (ADR-1471), and nothing else
-        ({"EVENT": "merge_group", "REF": "refs/heads/gh-readonly-queue/develop/pr-12-" + "a" * 40}, True),
-        ({"EVENT": "merge_group", "REF": "refs/heads/gh-readonly-queue/main/pr-12-" + "a" * 40}, False),
-        ({"EVENT": "merge_group", "REF": "refs/heads/gh-readonly-queue/staging/pr-12-" + "a" * 40}, False),
-        ({"EVENT": "merge_group", "REF": "refs/heads/gh-readonly-queue/Develop/pr-12-" + "a" * 40}, False),
-        ({"EVENT": "merge_group", "REF": "refs/heads/gh-readonly-queue/develop"}, False),
+        # the merge queue of develop only (ADR-1458), its branch compared with case
+        ({"EVENT": "merge_group", "REF": "refs/heads/gh-readonly-queue/develop/pr-7-" + "a" * 40}, True),
+        ({"EVENT": "merge_group", "REF": "refs/heads/gh-readonly-queue/Develop/pr-7-" + "a" * 40}, False),
+        ({"EVENT": "merge_group", "REF": "refs/heads/GH-READONLY-QUEUE/develop/pr-7-" + "a" * 40}, False),
+        ({"EVENT": "merge_group", "REF": "refs/heads/gh-readonly-queue/staging/pr-7-" + "a" * 40}, False),
+        ({"EVENT": "merge_group", "REF": "refs/heads/gh-readonly-queue/main/pr-7-" + "a" * 40}, False),
         ({"EVENT": "merge_group", "REF": "refs/heads/develop"}, False),
-        ({"EVENT": "merge_group", "REF": "refs/heads/feature/gh-readonly-queue/develop/x"}, False),
+        ({"EVENT": "merge_group", "REF": "refs/heads/feature"}, False),
         ({"EVENT": "merge_group", "REF": ""}, False),
-        ({"EVENT": "push", "REF": "refs/heads/gh-readonly-queue/develop/pr-12-" + "a" * 40}, False),
-        ({"EVENT": "Merge_Group", "REF": "refs/heads/gh-readonly-queue/develop/pr-12-" + "a" * 40}, False),
+        ({"EVENT": "push", "REF": "refs/heads/gh-readonly-queue/develop/pr-7-" + "a" * 40}, False),
         # no light run on a pull request at all, a release pull request's included (ADR-957)
         (_pr("develop", "staging"), False),
         (_pr("staging", "main"), False),
@@ -5098,7 +5055,8 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
     ),
 }
 """The CI start rule itself, pinned word for word in CONTRIBUTING and the ADR's summary: the label `ci` does not lift
-the gate, a new commit voids it, a draft also needs `ci`, heavy suites only by hand, a newer commit cancels the older
+the gate, a new commit voids it, a draft also needs `ci`, heavy suites only by hand (except the release gate's start
+on the newest staging head, `RELEASE_GATE_STARTS`), a newer commit cancels the older
 one apart from the four cases of the cancellers' limits, and the release pull requests are the only exception to the
 Review 1 hold."""
 EXCEPTION_WRONG = (
@@ -5938,7 +5896,7 @@ def test_every_check_of_the_definition_names_its_kind() -> None:
 # requests that crossed the budget stayed green and every release build refused at `build-image`. The required light
 # job `check` of `platform-pr-check`, which the gate dispatches for every pull request, now runs
 # `make platform-web-check` when the change touches what that build reads, and every push run of develop, staging and
-# main runs it.
+# main and every run of the merge queue of develop (ADR-1458) runs it.
 
 WEB_CHECK_STEP = "The release build checks of the web client"
 WEB_CHECK_PATHS = ("web", "src/agent_platform/guide.md", "Makefile", ".github/workflows/platform-pr-check.yml")
@@ -6093,6 +6051,16 @@ DISPATCH = "workflow_dispatch"
         ({"event": DISPATCH, "changed": "docs/a.md", "ref": "refs/heads/Develop"}, False),
         # every push run of develop, staging or main runs them: two changes that fit alone can exceed the budget
         ({"event": "push", "changed": "docs/a.md", "ref": "refs/heads/develop"}, True),
+        # every run of the merge queue of develop runs them on the merge result (ADR-1458): it is no dispatch, so it
+        # never compares and never skips
+        (
+            {
+                "event": "merge_group",
+                "changed": "docs/a.md",
+                "ref": "refs/heads/gh-readonly-queue/develop/pr-7-" + "a" * 40,
+            },
+            True,
+        ),
     ],
 )
 def test_the_web_check_runs_for_its_paths_on_every_push_and_fails_closed(

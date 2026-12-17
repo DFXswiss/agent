@@ -130,6 +130,8 @@ set in the image from its build argument, never in the environment file of a hos
 `unknown`.
 A hub from before `COMMIT` refuses it like any unknown name, so an environment's image build sets it only
 once the environment's branch contains it (`../runbooks/platform-release.md` §0.1).
+`SLOW_REQUEST_MS` (1 to 600000, default 1000): a request that takes longer writes the log line `hub.slow`, and an event loop that does not answer for longer writes `hub.stall` (`08-monitoring.md` §3.1).
+A hub from before `SLOW_REQUEST_MS` refuses it like any unknown name, so an environment sets it only once its branch contains it.
 Any other `AGENT_HUB_*` name is refused (`AGENT_HUB_TEST_*` belongs to the test suites).
 
 **Runner downloads (ADR-074 §7).**
@@ -1279,17 +1281,12 @@ score** per device, `min(100, max(cpu_use_pct, memory_use_pct))` (`core.score`),
 clock at the receipt of the heartbeat, stores every measurement (`hub.device_load`, append-only, one row per heartbeat
 that carries one, so one per device and 15 seconds; the two figures are never part of the stored `device.capacity`) and keeps the newest score on the device (`device.load_score`, `device.load_measured_at`;
 `agent_hub.stream.presence.record_load`, `02-data-model.md` §2.1 and §2.8).
-A new session goes to the **eligible
-device with the lowest stored score; among equal scores the smallest device ID wins.
-That is the whole order**
-(`core.judge`, `core.choose`): nothing else orders the devices - no level, no CPU bound, no starts in flight, no free
-RAM or free slots as a rank, no waiting work VM queue, no inbox catch-up.
-A workgroup's running VM on one device is no
-reason to prefer that device: when another eligible device has a lower score the session goes there, and a new VM
-starts there if the workgroup has none.
-Every session placed between two measurements sees the same stored scores, so
-all of them go to the same device while it stays eligible; the hub adds nothing to a score for the sessions it just
-placed (ADR-819 §7).
+A new session goes to the **eligible device with the smallest occupancy once it takes the work** - its active and reserved work units across every organization (occupying sessions, children included, running central builds, handed runs; `agent_hub.scheduler.occupancy.counts`) plus one, per its CPU cores when every eligible device reports them, else per device;
+**among equal occupancies the lowest stored score; among equal scores the devices take turns** (`occupancy.turn`: the rank of the device ID moved back by the decision's round, the next value of the sequence `hub.placement_turn`).
+That is the whole order (ADR-1452 amending ADR-819 §4; `core.judge`, `core.order`, `core.choose`): no level, no CPU bound, no free RAM or free slots as a rank, no inbox catch-up.
+A workgroup's running VM on one device is no reason to prefer that device.
+Each decision reads the occupancy after the global audit lock in its own transaction (`load.refreshed`), so the sessions placed between two measurements count one after another and spread over the eligible devices; the stored score stays as measured (ADR-1452 §3, replacing ADR-819 §7).
+The job `capacity.rebalance` also moves idle main sessions where that makes the occupancy clearly more even (ADR-1452 §6, `agent_hub.capacity.balance`).
 
 **Eligible** is a yes or a no before the order, never a rank; a device that fails one point is no candidate, whatever
 its score (`core.judge`, the first failed point in this order): (1) **online** and not closed for new sessions
@@ -1435,7 +1432,7 @@ A device that refused is not eligible for the refused workgroup (`refused`), and
 judged from its report like every other device (ADR-819 §5, point 7: one rule of one interval for both, in place of
 the former stay behind "until another session of the workgroup is placed there").
 There is no last resort: the
-attempt goes to the eligible device with the lowest score, and when no device is eligible it waits
+attempt goes to the first eligible device in the order above (the smallest occupancy, then the lowest score), and when no device is eligible it waits
 `scheduling` (`capacity_exhausted`) and is placed with the next report that makes one eligible.
 Not after the user
 stopped the session.
@@ -1529,7 +1526,7 @@ A turn it
 cannot cut moves right after its end (`move_after_turn` marked by its `held` row); a request
 that went unanswered is not asked again for that session within 30 minutes.
 Since ADR-819 "room for a task" includes that the device is eligible for it by this scheduler (a fresh load
-score among the points), and among several devices with room the one with the lowest load score is the target; the
+score among the points), and among several devices with room the first in the scheduler's order (the smallest occupancy, then the lowest load score, ADR-1452) is the target; the
 terms of the former order of the devices (CPU over its bound, the headroom step, the free RAM as a rank) are gone.
 
 #### 4.6.3 Follow-up prompts
@@ -2462,6 +2459,73 @@ quick filters of at most 2000 characters each (the largest body stays far below 
 The
 hub never reads it; a quick filter is stored here (WM-05), edited by WM-19 and applied by WM-20.
 
+#### 4.6.13 Start and due dates, overdue and the timeline (WM-09, ADR-906 §5 and §9)
+
+Everything here belongs to the feature `work_management` (§4.6, ADR-906 §11): while it is off the timeline answers
+like an unknown path, the two fields are refused at their pointer, the parameter `tz` is refused on `GET
+/v1/tasks/{task}` like any name the route does not have, a task row carries no `start_date` or `due_date`, an answer no
+`reader`, and the job `dates.due` does nothing.
+Stored dates and due days stay as they are, and the CHECKs stay on.
+The tables are 02-data-model.md §2.4.10, the contracts `contracts/changes/WM-09.md`.
+
+- **Two dates.**
+  `PUT /v1/tasks/{task}/fields` takes `start_date` and `due_date`, each a calendar day `YYYY-MM-DD` of the years
+  1900 to 2999 or null (anything else - another form, a day the calendar does not have - `400 request_invalid` at the
+  field); a start after the due date the task has once the request is applied is `400 request_invalid` at the pointers
+  of the dates the request names.
+  The route audits them in `task.fields`, keeps every overwritten date in the history (`task_history_dates`) and tells
+  the watchers `task.changed`.
+  `task_row` carries both (`start_date`, `due_date`, null without one).
+- **Overdue** (ADR-906 §12 invariant 15).
+  `task_reader.overdue` is true for a task in no `completed` status whose due date lies before the reader's day: the
+  day of the time zone the request names in `tz` (`UTC` or a region's zone of the zone database; an unknown name `400
+  request_invalid` at `/tz`), the UTC day without it.
+  `tz` is a parameter of the reader mechanism (`agent_hub.tasks.reader`), not of single routes: every route that
+  answers `reader` or `readers` takes it - `GET /v1/tasks/{task}`, `GET /v1/workgroups/{wg}/tasks`, the board view and
+  its column pages and the timeline -, the routes of a later package through the same mechanism.
+  The zone moves the reader's day: of `overdue`, of a query's values that depend on it - a duration, a function of the
+  day and a calendar day compared with a time field - (so a query with one may select other rows in another zone) and
+  of the timeline's default window (so its `window` and `summary.due_in_window`); without such a value in its query a
+  route answers the same rows in the same order in every zone.
+- **The condition** `due_date_required` of a workflow transition (§4.6.7): the task has a due date once the move is
+  applied; the field `due_date` of the same request satisfies it.
+- **The query** (ADR-906 §6, WM-10): the hub fields `start` (alias `startdate`) and `due` (alias `duedate`), of the kind
+  `day` - a calendar day without a time zone; a value is a day, now moved by a duration or a function of the reader's
+  day, each of the latter two naming the day of its instant in the request's time zone, never an instant; an end
+  (`endOfDay`, `endOfWeek`), the first instant after its day or week, names the last day of that day or week, and
+  `<` and `>=` compare with the first instant after it as for a time: `due <= endOfWeek()` and `due < endOfWeek()` are
+  due by Sunday, `due < endOfDay()` is due today or before, `due >= endOfDay()` is due after today.
+  Both are empty without a date, the list is ordered by them, and the rows carry both.
+- **`GET /v1/orgs/{org}/topics/{topic}/timeline`** (`org:member`, read action `read.org.topic.timeline`):
+  `?from=&to=&parent=&tz=&cursor=&limit=` → `{rows: [{task, span}], readers, links, summary {epics_open,
+  due_in_window, late_links}, window {from, to}, next_cursor, total}`.
+  - The rows are the epics of the topic in the workgroups the caller reads, by rank; with `parent` the children of that
+    epic by rank, whatever their topic - a `parent` that is no epic of the topic the caller reads is `404 not_found`
+    like an unknown one; an unknown topic is `404` as well.
+  - `span {start, due, from_children}` of a row is its own bar where it has a date (a single date a bar of one day),
+    else the bar from the earliest start to the latest due day of its direct children; null when neither has a date.
+    A tree lives in one workgroup, so a span tells nothing of a task the caller cannot read.
+  - `links` are the `blocks` links between two rows of the page, by link ID, at most 1000, each with `late` where the
+    blocking span ends after the blocked one starts; a link to a task outside the page - and so every link to a task the
+    caller cannot read - is neither answered nor counted.
+  - `summary` counts over the epics of the topic the caller reads and their children, alike on every page:
+    `epics_open` (in no `completed` status), `due_in_window` (due date in the window) and `late_links`.
+  - The window (`from`, `to`, both or neither) is at most 731 days; without both it is the 91 days from the reader's
+    day; a malformed or too long window is `400 request_invalid` at `/from` or `/to`.
+    Rows are not filtered by it.
+  - Pages of at most 100 rows (default 50; fewer than the 200 of a list, so a page with its spans, readers and summary
+    stays within the bound of E-87) after the row the opaque `cursor` names (`{id}`, the rank stays the hub's);
+    a cursor of no task of the organization the caller reads is `400` at `/cursor`; `total` is the number of rows of
+    the whole list.
+  - `readers` beside the rows: the progress of an epic's children is `readers[].children`, the overdue mark
+    `readers[].overdue` for the day of `tz`.
+- **The due-day job** `dates.due` (every five minutes): the open tasks whose due date is the current UTC day are
+  recorded once per task and day in `task_due_day` (the record of "once" and the event of the rules of ADR-906 §8), and
+  each recorded task tells its assignee `task.due` (§4.9) while that person reads the task and has not switched the
+  preference `due` off; one audit row `task.due {day, notified}` per recorded task.
+  A due day that passed while the job did not run is not told on a later day.
+  Two runs at once and a run after a crash tell every task once per due day.
+
 ### 4.7 Operations (read-only for browsers)
 
 `GET /v1/tasks/{task}/operations` (task:read) → newest first; `GET /v1/operations/{id}` (task:read) → operation
@@ -2521,7 +2585,8 @@ ADR-081 §6, ADR-091 §3), else `null`; and, with a reading, `fable_state {usabl
 `null` without a reading.
 Since 2026-12-15 (ADR-818 §6, "Amendment 2026-12-15") a window of the whole subscription at 100 % or more without a known reset makes `state` not usable as well, with `release` `null`, and makes a token file `exhausted` with `until` `null` in `GET /v1/orgs/{org}/quotas`.
 The `cause` of `need` may also be `provider_refused`, which the hub derives, no client does, while the provider refuses the record (a `blocked` limit of `hub.access_limit` that holds, made by a `401`/`403` of a session on it, ADR-818 §6; a further record's by its ID, the primary record's by its owner's key), with `blocker` `manual` and `since` the time of the first such block.
-That need is never stored and ends with the block: a further record's with a new version of the record or, unless the block is confirmed, a reading or an answered request that shows its current version works after the block (`access_observation` below); the primary record's when its owner stores it again.
+That need is never stored and ends with the block: a further record's with a new version of the record or, unless the block is confirmed, a reading or an answered request that shows its current version works after the block (`access_observation` below);
+the primary record's when its owner stores it again or, unless the block is confirmed, with a reading of its current version taken after the block (ADR-818 §6, amendment of 2026-12-16).
 A stored need of the measuring device wins over a derived one, and `provider_refused` wins over `unreadable`.
 `shared:[{id,via:{pool,orgs},owner_id,reading,state,fable_state,mine:{five_hour,week},tasks:[{task_id,org_id,sessions,last_used_at}],tasks_truncated}]` (ADR-703):
 every further subscription record of another owner the caller's sessions may use (the one rule of this list and of the placement, ADR-788) - its use mirror names an organization the caller and its owner are both active members of (2026-12-07),
@@ -2707,7 +2772,7 @@ kind (`notification_detail` of `contracts/api/objects.json`: `task.attention` `{
 stage S4b: a session waits for the owner's laptop bridge; opens the task, pushed with the variant `laptop`), `message.direct` `{from,message}` (ADR-1050),
 `milestone.at_risk`, `milestone.overdue`, `milestone.reached` `{milestone,seq}` (ADR-1049, target kind `milestone` `{kind,org,milestone}`), a single ID as `{entry}`, `{prompt}`, `{subject}`, `{admin}`, `{wg}`, `{person}`,
 `{}` without a reference; the kinds of work management below: `task.assigned` `{by}`, `task.status` and `task.changed`
-`{by,fields}`, `task.mentioned` `{by,event}`; null for a `ref` of another form), and `target`, where opening it leads (`{kind,org?,wg?,
+`{by,fields}`, `task.mentioned` `{by,event}`, `task.due` `{day}`; null for a `ref` of another form), and `target`, where opening it leads (`{kind,org?,wg?,
 task?,level?,subscription?,with?}`, kinds `board`, `task`, `org`, `members`, `devices`, `workgroups`, `workgroup_settings`,
 `settings`, `subscriptions`, `messages` (`{kind,org,with}`: the conversation with the sender of a direct message,
 ADR-1050) and `org_skills` (`{kind,org}`: the page "Organization skills" `/o/:org/skills`, which
@@ -2745,11 +2810,11 @@ the web client opens the subscription's login with one click.
 `message.direct` (ADR-1050) to the recipient person of a new direct message, in the storing transaction, `ref` = `<sender>:<message>`; `rotation.required` is no longer created (KOR-34, ADR-058: owed rotations run silently in the admins' browsers); existing rows stay valid and render neutrally.
 
 Notifications of work management **(new, ADR-906 §9, work package WM-16a; feature `work_management`, §4.6)**.
-Four
-kinds tell of a task, each to people who read it; every row names its task, and its target is that task (`{kind:
+Each
+kind tells of a task, to people who read it; every row names its task, and its target is that task (`{kind:
 task}`).
-`ref` is `<by>:<what>`: `<by>` the person who made the change, empty when no person did (the hub itself, an
-agent's session, a rule), which `detail.by` gives as null.
+The `ref` of the four kinds of WM-16a is `<by>:<what>`: `<by>` the person who made the change, empty when no person did
+(the hub itself, an agent's session, a rule), which `detail.by` gives as null.
 
 - Kind: `task.assigned`
   - To: the person a task was assigned to, at its creation or by a change of its person
@@ -2771,6 +2836,11 @@ agent's session, a rule), which `detail.by` gives as null.
   - `ref`: `<by>:<event>`
   - `detail`: `{by, event}`
   - Preference key: `mentioned`
+- Kind: `task.due` (WM-09, ADR-906 §9)
+  - To: the person the task is assigned to, on its due day - the UTC day of the job `dates.due` (§4.6.13), once per task and due day
+  - `ref`: `<day>`, the due day `YYYY-MM-DD` (no `<by>`: no person acts)
+  - `detail`: `{day}`
+  - Preference key: `due`
 
 `<fields>` are the names of the changed task fields of `PUT /v1/tasks/{task}/fields` – codes of the hub, at most 32,
 separated by commas, in the order of the field registry –, never a value; a close names `status`.
@@ -2807,7 +2877,7 @@ audited per task, not a status change of a person.
 Rows written inside a request are published after its commit (`notification` frames with the recipient's unread
 count, as every other kind); the close of a task tells its watchers after the commit of the close, whichever route,
 job or agent closed it.
-None of the four kinds is pushed to installed apps.
+None of these kinds is pushed to installed apps.
 A later package adds a kind of its own
 data through the same mechanism: an entry of `agent_hub/<area>/notification_kinds.py` with its preference key and the
 split of its `ref`, and a call of `agent_hub.notifications.work.notify` with the recipients its data names
@@ -2947,7 +3017,7 @@ Follow-up requests
   - Request → Response:
     `?org=&range=` (`range` one of `1h`, `5h`, `24h`, `7d`, `30d`, `90d`) →
     `{from,to,step,rollup,points:[[ts,free_percent|null]],available:[[ts,count]],devices:[{device_id,name_hint?,cpus|null,points:[[ts,free_percent|null]]}],devices_truncated,device_points}`: the free device capacity of the organization over time (08-monitoring.md §6.3).
-    `points` holds one entry per step of the window `[from, to)`, `ts` the step's start; `free_percent` (0..100) is the product of the device-free values of the devices available in the step, null for a gap.
+    `points` holds one entry per step of the window `[from, to)`, `ts` the step's start; `free_percent` (0..100) is the average of the device-free values of the devices available in the step, each weighted by its CPU cores (sum(cpus x free) / sum(cpus)), null for a gap; it is measured headroom, not schedulable capacity.
     `available` holds the number of devices available in each step (0 where none was), `devices` each device that was a device of the organization in the window with its own device-free value per step (null where it was not available or had no figure), in the order of the device list.
     A device counts only in the steps that lie wholly within one of its memberships and start before it was retired (08-monitoring.md §6.3).
     `device_points` false when more devices are listed than the chart draws lines for (3, `agent_hub.monitoring.capacity.DEVICE_LINES`): then every device's `points` is empty, so the answer holds at most 3 devices times the window's steps of device points.
@@ -2957,7 +3027,8 @@ Follow-up requests
   - Right: org:member; only sessions of workgroups with wg:read count
   - Request → Response:
     `?org=&range=` (the ranges of `GET /v1/monitoring/capacity`) →
-    `{from,to,step,rollup,people:[{user_id,core_seconds,measured_seconds,session_core_seconds|null,workvm_core_seconds|null,sessions,workvms,mean_cores,share}],total:{people,core_seconds|null,measured_seconds,sessions,workvms,mean_cores|null}}`: who used how much runner capacity in the window (08-monitoring.md §6.3).
+    `{from,to,step,rollup,pending:{from,to}|null,people:[{user_id,core_seconds,measured_seconds,session_core_seconds|null,workvm_core_seconds|null,sessions,workvms,mean_cores,share}],total:{people,core_seconds|null,measured_seconds,sessions,workvms,mean_cores|null}}`: who used how much runner capacity in the window (08-monitoring.md §6.3).
+    `pending` is the span of the window the hub's rollup pass has not reached and that lies before the newest hour up to the hub's clock (a window of `30d` or `90d` ends hours after the clock): still being computed, its use is in no figure of the answer; null when every part of the window is counted.
     `core_seconds` is the measured CPU in core-seconds of the person's sessions and work VMs, `measured_seconds` the seconds their CPU samples cover, `session_core_seconds`/`workvm_core_seconds` the two parts (null where that kind measured nothing), `sessions`/`workvms` how many of them measured CPU in the window.
     `mean_cores` is `core_seconds` over the window's length in seconds, `share` the person's `core_seconds` over the total's (0 when the total is 0).
     People by `core_seconds` (descending), then `user_id`; only persons with a measured CPU value; `total.core_seconds` and `total.mean_cores` null when nothing was measured.
@@ -4087,7 +4158,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `builds?` for a central executor that announced `central.builds` (ADR-538 §4c point 2, `agent_hub.centralbuilds.store.executor_orders`): its running image builds `[{build_id,rule,head,state,step,attempt,device,placement,size,sha256}]`.
     In it `rule` is the rule's item of the build's version as the root signed it, `step` the step the build orders (`judge`, `fetch`, `publish`, null while the device builds) and `attempt` the retries so far.
     `build_rules?` next to `builds`: the newest signed item of every build rule, removed ones included (`executor_section`, at most 1000), which the executor verifies and judges a rule's conflict with the other rules against.
-  - `central_builds?` (ADR-538 §4c point 3, `agent_hub.centralbuilds.store.device_orders`): for a platform device that announced `ci.central_build`, the builds placed on it that it builds or uploads, `[{build_id,executor,channel,task_id,cpus,timeout_seconds,max_bytes,head,placement,state}]` - no repository, branch, image or tag; absent for every other device.
+  - `central_builds?` (ADR-538 §4c point 3, `agent_hub.centralbuilds.store.device_orders`): for a platform device that announced `ci.central_build`, the builds placed on it that it builds or uploads, `[{build_id,executor,channel,task_id,org_id,wg_id,session_id,cpus,timeout_seconds,max_bytes,head,placement,state}]` - no repository, branch, image or tag; absent for every other device.
+    `org_id`, `wg_id` and `session_id` are the fixed task's organization, workgroup and newest main session (`store.with_owners`): the device checks and ends the build by that organization's credit and bills the CI VM to that session; a build whose task the hub no longer holds or that has no main session is not placed (a placed one stops) and ends `error` with `no_owner`.
     ADR-538 §4b (step P4, `agent_hub.central.device_state`): `api` 3, with `limits.api` 6, adds the fields below, each list at most `PAGE` (500) entries, oldest first, and a runner before it ignores them, so it keeps the behaviour of `api` 2.
     Every entry of `operations` names `handover` (the registration's mark), `boot_key` and `boot_sig` (null without `handover`; 04-crypto.md §4.15f);
     `checks` for a central executor the open pre-check requests the hub named it for (`[{operation_id,session_id,device_id,type,at}]`);
@@ -4116,7 +4188,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     at most `limit` events and at most 4 MiB of stored event bytes over all scopes (always at least one event; a scope that leaves events behind ends the page, `more` true; HOT-29);
     per scope only events sealed with an epoch at or above the first epoch the device held by the hub's verified log (the epochs whose holders include it, 05-runner.md §2.3), lowered to the epochs of the keys of an invitation package it accepted and to the oldest epoch of a wrap stored for it - the older ones are never returned, so the cursor moves past them with the first page,
     except `settings.skills` of the org scope, which comes of every epoch (ADR-433 §1); a pull with cursors and without `kinds` records the scopes it drained (`device_presence.inbox_drained`, `02-data-model.md` §2.1; kept, but the placement no longer reads it, ADR-819 §4).
-    A kind of a feature that is off in the hub's environment is no kind here either: `kinds` that names it is `400 request_invalid` `/kinds`, exactly as for a name that is no kind (ADR-906 §11)
+    A kind of a feature that is off in the hub's environment is no kind here either: `kinds` that names it is `400 request_invalid` `/kinds`, exactly as for a name that is no kind (ADR-906 §11).
+    `&task=` and `&ref=` (UUIDv7) narrow every scope to the events of one task or with one header `ref`, `&heads=true` adds `heads: {<scope_id>: <scope_seq>}`, the present position of every requested scope read in the same snapshot (ADR-538 §6a: a device begins a new workgroup scope at its present position and fetches older events only as named); a pull with either filter records no drained scopes
 - Endpoint: `GET /v1/device/vnc/{request}` (WebSocket)
   - Right: device_addressed: the device of an active `vnc.open` root
   - Request → Response: the device's end of a VNC tunnel (ADR-106 §3, §4.10): `{"type":"paired"}` once the owner's client joined, then binary records relayed unchanged
@@ -4594,6 +4667,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     A `401`/`403` of a further subscription that names another version than the record's current one blocks nothing and is no act of the session (an older one: a token a later write replaced; a newer one: a version the hub does not hold yet).
     One that names the current version blocks nothing while the record was written within 180 s before the refusal or after it, and later blocks that version, which the record's next version ends.
     A `401`/`403` without a version, of a subscription record written within 60 s before the refusal or after it, blocks nothing (the request may still have carried the token its renewal revoked).
+    The 60 s of grace after the order do not hold for a `401`/`403` of a session whose earlier orders named no other access and were all carried out, a first placement above all (`limits.Observed.before`, ADR-818 §6 amendment 2026-12-17).
     A success is taken from the `usage` item of a session (output tokens).
     The block of a record of the organization ends by itself (`ended_at`, `ended_by`) at a readable `quota` reading of the record, or at a `usage` item with output tokens and `at` of a session whose order in effect at `at` named the record, that comes after the block and after the record's current version was written.
     After such an end the record is on probation until a `usage` item with output tokens of a request made after the end, at most for 24 hours: one session at a time is placed on it, a further one 600 s after the newest such placement.

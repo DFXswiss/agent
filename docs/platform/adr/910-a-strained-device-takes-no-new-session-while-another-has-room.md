@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-10, the owner's decision of the same day); amends [ADR-819](819-one-load-score-per-device.md)
 §5 (the eligibility gets point 8) and with it rule [E-71](../KONZEPT.md#e-71) (the yes-or-no question before the order)
 Amended by [ADR-1284](1284-the-least-strained-device-first.md) (2026-12-15): when every device is strained the least strained one comes first, and the gate `AGENT_HUB_CAPACITY_MOVE` this text names is removed (the moves of ADR-631 are always on).
+Amended by [ADR-1452](1452-all-work-symmetric-across-eligible-runners.md) (2026-12-16, rule E-71 as changed): the order after this point is the occupancy once the device takes the work, then the score, then the devices in turn.
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
@@ -97,7 +98,7 @@ The placement log names it
 `not_eligible=<device>:strained(queue+slots)`.
 When every device that passed points 1-7 is strained, all stay
 eligible.
-The order is untouched: the lowest stored score, then the smallest device ID.
+The order is untouched: the lowest stored score, then the smallest device ID (since [ADR-1452](1452-all-work-symmetric-across-eligible-runners.md), 2026-12-16: the smallest occupancy once the device takes the work, then the lowest stored score, then the devices in turn).
 
 This is a yes or no, as E-71 requires for "Platz für die VM": a device on which the session's work VMs would wait
 while another device would start them at once has no room for that session's work.

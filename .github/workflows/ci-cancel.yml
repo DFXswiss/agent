@@ -1,5 +1,6 @@
 # No CI before Review 1 (ADR-902), "a newer commit cancels everything of the older one at once", in one run per
-# push (ADR-957): a push to any branch, or the close of a pull request, starts one run of this workflow, and each of
+# push (ADR-957): a push to any branch but the merge queue's gh-readonly-queue/** (ADR-1458), or the close of a pull
+# request, starts one run of this workflow, and each of
 # its jobs enters the concurrency group of one light workflow or heavy suite on that branch with
 # `cancel-in-progress: true`, so it cancels that target's running or waiting run. A job-level group shares its names
 # with the workflow-level groups of the targets (`<workflow name>-<ref>`). No job takes a runner: each job only calls
@@ -23,14 +24,12 @@
 # The groups stay one per target and never shared between targets: a heavy suite a person started is cancelled only by
 # a newer commit of its feature branch or the close of that branch's pull request, or by a newer manual run of the same
 # suite on that branch (develop, staging and main included), never by the start of another suite or of a light check.
-#
-# The merge queue's branches (`gh-readonly-queue/**`, ADR-1471) start no canceller: GitHub creates such a branch for
-# each queue entry and runs the required light check there by `merge_group`, in the group of that branch's ref; a
-# canceller of the branch's push would join that group and could cancel the queue's run.
 name: ci cancel
 
 on:
   push:
+    # every branch but the merge queue's own (ADR-1458): its run of platform-pr-check is keyed by that branch, and a
+    # canceller run of the queue's push would join and cancel it
     branches: ["**", "!gh-readonly-queue/**"]
   pull_request:
     types: [closed]

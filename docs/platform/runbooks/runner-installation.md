@@ -30,7 +30,8 @@ The platform profile still installs them today.
 Exception of the owner of 2026-12-16 to rule E-78, approved with the words "do it! jetzt umsetzen!": new runner devices of the platform are added now, before step P6.
 Such a device has no operator secret file or setting (for example no `AGENT_RUNNER_OPENROUTER_KEY_FILE`, `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR` or `AGENT_RUNNER_OPERATOR_GITHUB_TOKEN_FILE`) and runs with `LOGIN_AUTOMATION=off`.
 Everything else is as for every runner device of this runbook.
-This record does not decide whether the platform-key sync of ADR-470 and the scope keys of the scopes `platform` and `cred` belong to "everything else"; until the owner decides, they stay as today's platform profile installs them.
+Answered on 2026-12-16 by the orchestrator under the owner's delegation of that day ("beantworte du wenn du kannst"): such a device gets exactly what every runner device gets today, so the platform key of ADR-470 and the scope keys of the scopes `platform` and `cred` only if every existing runner device has them too.
+It has no operator secret file or setting and runs with `LOGIN_AUTOMATION=off`; nothing wider.
 Step P6 strips it like every other runner device (§7).
 The exception covers nothing else.
 The legacy-path functions end with the strip (§7),

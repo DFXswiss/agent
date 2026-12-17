@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-12-11); amends [ADR-902](902-no-ci-before-review-1.md) (section 1 points 1, 3 and 4: the light
 workflows' release trigger, the cancellers and the guard's `workflow_run`)
+Amended by [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md): `platform-pr-check` also runs on the merge queue of develop (`merge_group`), and the canceller runs on a push of every branch but the merge queue's `gh-readonly-queue/**`.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -34,7 +35,7 @@ comment and two guard runs of the light completions.
 
 1. **The release pull requests take the push results.**
    `platform-static.yml` and `platform-pr-check.yml` run on
-   `push` to `develop`, `staging` and `main` and on the gate's dispatch, nothing else.
+   `push` to `develop`, `staging` and `main` and on the gate's dispatch, nothing else; `platform-pr-check.yml` alone also runs on the merge queue of develop (`merge_group`, ADR-1458).
    A release pull request's head is
    the tip of `develop` or `staging`, and every commit there is pushed, so the push run of exactly that commit exists;
    its check runs (`static`, `check`) belong to the commit, which is the head the pull request shows.
@@ -54,8 +55,7 @@ comment and two guard runs of the light completions.
    `staging` of this repository as a release head's run, and a completed run of event `workflow_dispatch` (the light
    runs after Review 1), as before; a cancelled or skipped run and a failed release head's run start no guard job.
 3. **One canceller run per push.**
-   `ci-cancel.yml` runs on a push to every branch and on the close of a pull request.
-   The merge queue's branches `gh-readonly-queue/**` are the one exception: their push starts no canceller, since it would join the group of the queue's run of `check` ([ADR-1471](1471-a-merge-queue-on-develop.md)).
+   `ci-cancel.yml` runs on a push to every branch but the merge queue's `gh-readonly-queue/**` (ADR-1458) and on the close of a pull request.
    It has no workflow-level group; its job `<target>` (`platform-static`, `platform-pr-check`, `test`,
    `platform-runner`, `platform-web`, `platform-web-e2e`) has the job-level group of its target, exactly the group the
    six canceller workflows had, with `cancel-in-progress: true`, and only calls `ci-cancel-nothing.yml`.
@@ -99,7 +99,7 @@ The measured 20 on #941 also hold the guard runs of the older head's cancelled p
   The push run of `develop` or
   `staging` produces `check` and `static` on exactly that commit.
 - **No skipped light job.**
-  A light job runs for every event it has (a push of a long-lived branch, a dispatch); a push
+  A light job runs for every event it has (a push of a long-lived branch, a dispatch, for `platform-pr-check` a run of the merge queue of develop, ADR-1458); a push
   of a case variant (`Develop`) fails in the first step.
   No other event is a trigger, and the tests pin the triggers:
   an added trigger would skip the job, not fail it.

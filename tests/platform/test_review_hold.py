@@ -100,12 +100,15 @@ def test_no_other_workflow_starts_a_heavy_suite() -> None:
 def test_a_light_check_has_no_pull_request_trigger_of_an_ordinary_pull_request(name: str) -> None:
     """ADR-902, ADR-957: no label and no event of a pull request starts it, a release pull request's included (it takes
     the result of its head's push run); only a push to develop, staging or main and the gate's dispatch with the head
-    do, and for the required one a merge group of develop's merge queue (ADR-1471)."""
+    do, and for the required check the merge queue of develop, which a pull request enters only at its merge, after
+    both reviews (ADR-1458)."""
     on = triggers(name)
     queue = {"merge_group"} if name == REQUIRED else set()
-    assert set(on) == {"push", "workflow_dispatch", *queue}
+    assert set(on) == {"push", "workflow_dispatch"} | queue
     assert on["push"]["branches"] == ["develop", "staging", "main"]
     assert on["workflow_dispatch"]["inputs"]["head"]["required"] is True
+    if queue:
+        assert on["merge_group"] == {"types": ["checks_requested"], "branches": ["develop"]}
     [job] = workflow(name)["jobs"].values()
     # the first step runs for every event of the job and compares event, branch and head in bash, with case
     assert job["steps"][0]["if"] == (
@@ -117,10 +120,9 @@ def test_a_light_check_has_no_pull_request_trigger_of_an_ordinary_pull_request(n
 
 
 def test_the_required_check_runs_for_every_reviewed_pull_request_and_push() -> None:
-    # a release pull request's `check` is the push run's of its head commit (ADR-957); a merge group's is its own run
-    # on the queue's branch (ADR-1471)
+    # a release pull request's `check` is the push run's of its head commit (ADR-957); the merge queue of develop
+    # checks a reviewed pull request once more on its merge result (ADR-1458)
     assert set(triggers(REQUIRED)) == {"push", "workflow_dispatch", "merge_group"}
-    assert triggers(REQUIRED)["merge_group"] == {"types": ["checks_requested"]}
     assert triggers(REQUIRED)["push"] == {"branches": ["develop", "staging", "main"]}
     assert list(workflow(REQUIRED)["jobs"]) == ["check"]
     gate = (WORKFLOWS / "ci-after-review-1.yml").read_text(encoding="utf-8")

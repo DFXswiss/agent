@@ -700,26 +700,60 @@ export function TaskBoard({
   );
 }
 
-/** How far a search went, with "Search further" while a list has a further page. */
-export function ScanStatus({ scan }: { readonly scan: SearchScan }) {
+/**
+ * A search that reads pages of its own (the parent picker of the task page, WM-08) instead of a task list's: its words
+ * of how far it went (`said`, also once every page is read), a failed read said in their place (`failed`; "Search
+ * further" then reads the page again), the button's ref and the test IDs.
+ */
+export interface OwnScan {
+  readonly said: string;
+  readonly failed: { readonly text: string; readonly code: string } | null;
+  readonly further: RefObject<HTMLButtonElement>;
+  readonly testId: string;
+  readonly furtherTestId: string;
+}
+
+/**
+ * How far a search went, with "Search further" while a list has a further page. A task list's search (`own` absent)
+ * shows nothing once every page is read and while a request loads. A search of pages of its own (`own`) keeps its line
+ * and its button while a page is read: the button stays focusable and `aria-disabled` and ignores activation, so the
+ * focus stays on it.
+ */
+export function ScanStatus({ scan, own }: { readonly scan: SearchScan; readonly own?: OwnScan }) {
   const { t, locale } = useI18n();
-  if (!scan.hasMore || scan.loading) return null;
+  if (own === undefined && (!scan.hasMore || scan.loading)) return null;
   const scanned = formatNumber(scan.scanned, locale);
+  const said =
+    own !== undefined
+      ? own.said
+      : scan.total === null
+        ? t('tasks.search.scanned', { scanned })
+        : t('tasks.search.scanned-of', { scanned, total: formatNumber(scan.total, locale) });
+  const waiting = own !== undefined && scan.loading;
   return (
-    <div className="flex flex-wrap items-center gap-x-2 text-sm text-gray-700" data-testid="tasks.search.status">
-      <p>
-        {scan.total === null
-          ? t('tasks.search.scanned', { scanned })
-          : t('tasks.search.scanned-of', { scanned, total: formatNumber(scan.total, locale) })}
-      </p>
-      <button
-        type="button"
-        className="min-h-11 min-w-11 text-blue-800 underline"
-        onClick={scan.searchFurther}
-        data-testid="tasks.search.further"
-      >
-        {t('tasks.search.further')}
-      </button>
+    <div
+      className="flex flex-wrap items-center gap-x-2 text-sm text-gray-700"
+      data-testid={own?.testId ?? 'tasks.search.status'}
+    >
+      {own?.failed ? (
+        <p className="text-theme-danger-text" data-code={own.failed.code}>
+          {own.failed.text}
+        </p>
+      ) : (
+        <p>{said}</p>
+      )}
+      {scan.hasMore && (
+        <button
+          ref={own?.further}
+          type="button"
+          className={`min-h-11 min-w-11 text-blue-800 underline${own === undefined ? '' : ' aria-disabled:opacity-50'}`}
+          aria-disabled={waiting || undefined}
+          onClick={waiting ? undefined : scan.searchFurther}
+          data-testid={own?.furtherTestId ?? 'tasks.search.further'}
+        >
+          {t('tasks.search.further')}
+        </button>
+      )}
     </div>
   );
 }
