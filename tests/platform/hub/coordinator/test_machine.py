@@ -175,6 +175,63 @@ def test_red_checks_are_fixed_once_per_head() -> None:
     assert step(facts(**reviewed), delivered(fixing), timedelta(minutes=30)) == delivered(fixing)
 
 
+def test_a_red_run_is_re_run_once_before_the_fix_job() -> None:
+    """ADR-1467 section 2: the job `rerun` once per head and without a round; the same attempts still red wait up to
+    `RERUN_WAIT` after its delivery, then `fix_checks`; a re-run that failed again (a higher attempt) gives
+    `fix_checks` at once; checks pending in between keep the head's re-run."""
+    reviewed = {"review1": clean(1), "review2": clean(2), "ci": "failure"}
+    rerun = step(facts(**reviewed, rerun=((5, 1),)), State())
+    assert rerun.order is not None
+    assert (rerun.step, rerun.order.kind, rerun.order.runs, rerun.reran, rerun.rounds) == (
+        "rerun",
+        "rerun",
+        ((5, 1),),
+        ((5, 1),),
+        0,
+    )
+    handed = delivered(rerun)
+    assert step(facts(**reviewed, rerun=((5, 1),)), handed, timedelta(minutes=10)) == handed
+    late = step(facts(**reviewed, rerun=((5, 1),)), handed, machine.RERUN_WAIT + timedelta(seconds=1))
+    assert late.order is not None
+    assert (late.step, late.order.kind, late.rounds, late.reran) == ("fixing", "fix_checks", 1, ((5, 1),))
+    again = step(facts(**reviewed, rerun=((5, 2),)), handed, timedelta(minutes=1))
+    assert again.order is not None
+    assert (again.order.kind, again.rounds) == ("fix_checks", 1)
+    unread = step(facts(**reviewed), handed, timedelta(minutes=1))  # nothing to re-run any more: the model looks
+    assert unread.order is not None
+    assert unread.order.kind == "fix_checks"
+    pending = step(facts(**{**reviewed, "ci": "pending"}), handed, timedelta(minutes=2))
+    assert (pending.step, pending.reran) == ("checks", ((5, 1),))
+    assert step(facts(**reviewed, rerun=((5, 1),)), pending, timedelta(minutes=3)) == pending  # within the wait
+    green = step(facts(**{**reviewed, "ci": "success"}), pending, timedelta(minutes=4))
+    assert green.order is not None
+    assert green.order.kind == "closing"
+    fresh = step(facts(**reviewed, rerun=((5, 1),), head=OTHER), handed)  # a new head gets its own re-run
+    assert fresh.order is not None
+    assert (fresh.head, fresh.order.kind, fresh.order.head, fresh.reran) == (OTHER, "rerun", OTHER, ((5, 1),))
+
+
+def test_the_failures_of_an_older_head_are_counted_whatever_the_step() -> None:
+    """ADR-1467 section 5: the most left-out failures of the head stay in the state, also while the turn runs."""
+    counted = step(facts(turn_ended=False, stale=2), State())
+    assert (counted.step, counted.stale) == ("observe", 2)
+    assert step(facts(turn_ended=False, stale=1), counted).stale == 2
+    assert step(facts(turn_ended=False, stale=0, head=OTHER), counted).stale == 0
+
+
+def test_a_state_and_a_job_stored_before_the_triage_still_read() -> None:
+    state = delivered(step(facts(), State()))
+    stored = state.json(NOW)
+    del stored["reran"], stored["stale"]
+    assert stored["order"] is not None
+    del stored["order"]["runs"]
+    assert State.of(stored) == state
+    rerun = step(facts(review1=clean(1), review2=clean(2), ci="failure", rerun=((5, 1), (6, 2)), stale=3), State())
+    assert State.of(rerun.json(NOW)) == rerun
+    assert rerun.json(NOW)["reran"] == [[5, 1], [6, 2]]
+    assert machine.runs_of(None) == ()
+
+
 def test_a_conflict_is_resolved_by_the_session_or_left_to_auto_fix() -> None:
     conflict = step(facts(mergeable="conflict"), State())
     assert conflict.order is not None
@@ -312,6 +369,13 @@ def test_every_job_has_the_hub_s_text() -> None:
     fix = texts.text(_order("fix_review", run=2, comment_id=52), REPO, 7)
     assert "Review 2 of this head found defects: its review comment 52 lists them" in fix
     assert "github.get_job_logs" in texts.text(_order("fix_checks"), REPO, 7)
+    rerun = texts.text(_order("rerun", runs=((5, 1), (6, 2))), REPO, 7)
+    assert (
+        f're-run its run once with github.rerun, each of: {{"repo": "{REPO}", "run_id": 5}} (attempt 1),'
+        f' {{"repo": "{REPO}", "run_id": 6}} (attempt 2).'
+    ) in rerun
+    assert all(line in rerun for line in texts.RERUN_STEPS)
+    assert "github.get_job_logs" not in rerun
     assert f'github.merge_base with {{"repo": "{REPO}", "number": 7}}' in texts.text(_order("conflict"), REPO, 7)
     closing = texts.text(_order("closing", comments=(101, 102)), REPO, 7)
     comment = texts.closing_comment(_order("closing", comments=(101, 102)), REPO, 7)

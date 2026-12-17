@@ -13,7 +13,7 @@ import { isRecord } from '../registry';
 import { orgEntry } from '../store/slices/orgs';
 import type { StoreState } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
-import { actorOf } from './batch';
+import { actorOf, refuse } from './batch';
 import { DEVICE_PROFILE, type HubDevice, loadOrgDevices, renameDevice } from './devices';
 
 /** Pages of the hub's device list read at most (`LIMIT_MAX` devices each). */
@@ -30,11 +30,11 @@ function profileRef(event: unknown): string | null {
 }
 
 /**
- * Reads every page of the org's `device.profile` events (also into the store, for the names on screen); the devices
- * they name, from the events as answered. Null when there are more than `PROFILE_PAGES` pages or an event names no
- * device: then a label of any device cannot be ruled out.
+ * Reads every page of the org's `device.profile` events (also into the store, for the names on screen; not after a
+ * sign-out); the devices they name, from the events as answered. Null when there are more than `PROFILE_PAGES` pages
+ * or an event names no device: then a label of any device cannot be ruled out.
  */
-async function pullProfiles(context: TasksContext, org: string): Promise<Set<string> | null> {
+async function pullProfiles(context: TasksContext, org: string, generation: number): Promise<Set<string> | null> {
   const found = new Set<string>();
   let before: number = NEWEST;
   for (let page = 0; page < PROFILE_PAGES; page += 1) {
@@ -44,6 +44,8 @@ async function pullProfiles(context: TasksContext, org: string): Promise<Set<str
       if (ref === null) return null;
       found.add(ref);
     }
+    // an answer after a sign-out writes nothing into the next person's store
+    if (context.store.generation !== generation) refuse('unauthorized');
     await context.ingest(org, org, read.events);
     if (read.nextBefore === null) return found;
     before = read.nextBefore;
@@ -99,11 +101,14 @@ export function unnamed(
 /** Labels every device of `org` without one by its proposal (module comment); the devices labelled. Throws the pull's,
  *  the list's or the hub's error. */
 export async function labelUnnamedDevices(context: TasksContext, org: string): Promise<string[]> {
+  const generation = context.store.generation;
   const actor = actorOf(context.store, org);
   if (!actor.log.state.isAdmin(actor.userId)) return [];
-  const read = await pullProfiles(context, org);
+  const read = await pullProfiles(context, org, generation);
   if (read === null) return [];
   const rows = await hubDevices(context, org);
+  // the devices to label come from the store: never from the next person's
+  if (context.store.generation !== generation) refuse('unauthorized');
   const labelled: string[] = [];
   for (const { device, name } of unnamed(context.store.getState(), org, rows, read)) {
     await renameDevice(context, org, device, name);

@@ -145,6 +145,12 @@ The session does not decide the next step; it ends its turn after each job.
 - No new rule, refusal or gate.
 - The session brief is unchanged in version 1; a follow-up pull request gives the tasks in this mode a short brief instead of the pull-request sections of `images/harness/RULES.md`.
 
+## Addendum 2026-12-17: the triage of red checks (ADR-1467)
+
+- Behind the switch `coordinator_check_triage` (`src/agent_hub/features.json`), the step `checks` of section 3 reads `red_checks` and `checks` without the failures of an older head on the head (the CI gate's "the branch moved after the gate's check"), from the fact `triage` of auto-merge's build ([ADR-1467](1467-coordinator-triage-of-red-checks.md) §1).
+- A red head whose red runs the hub may re-run gets the job `rerun` once before `fix_checks` (ADR-1467 §2 and §3); the job counts no round.
+- The owner's decision of 2026-12-17 and the measurement are in ADR-1467.
+
 ## Later
 
 One line each, for separate tasks after the comparison with established systems:

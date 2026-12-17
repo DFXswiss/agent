@@ -6,9 +6,11 @@ A waiting session is a session in state `requested` without a device whose task 
 scheduler's inputs once per workgroup and runs the scheduler for each of its waiting sessions, oldest first, with the
 task's chosen device and VM (`hub.task.placement_*`), booking every placement on the chosen candidate (a pending
 session there; a new VM it needs takes a slot), so a device that comes back with one free slot
-does not get every waiting session - that is room, not order: the stored load scores stay as they are, so every
-session of a round goes to the eligible device with the lowest score while it has room (ADR-819 section 7): with a
-device the session is placed (hint `session.start`, task `starting`);
+does not get every waiting session - that is room. The order balances the occupancy (ADR-1452): each session's
+transaction reads every candidate's work units again after the placement lock (`load.refreshed`), so the sessions
+placed before it - in this round or by any other path - count, and a round spreads over the eligible devices instead
+of landing on the one with the lowest score: with a device the session is placed (hint `session.start`, task
+`starting`);
 without one the task keeps waiting and gets the current reason; a session whose reason did not change is left
 untouched. A waiting child attempt after a refusal for capacity (`agent_hub.sessions.child_retry`) goes only to a
 device the filter of its creation lets through (`child_retry.fitting`: announced `subagent.retry`, not its parent's
@@ -53,7 +55,7 @@ def waiting_wgs(connection: Any, now: datetime, where: str = "", params: tuple[A
 def booked(found: list[Candidate], device_id: str) -> list[Candidate]:
     """The candidates after a session of the workgroup was placed on `device_id`: one more pending session there (it
     uses the room of the device's VMs of the workgroup, else a new VM, `agent_hub.scheduler.core`). Nothing is added
-    to the device's score (ADR-819 section 7)."""
+    to the device's score or occupancy: the next session's transaction reads the occupancy anew (`load.refreshed`)."""
     return [item if item.device_id != device_id else replace(item, pending=item.pending + 1) for item in found]
 
 
@@ -78,7 +80,8 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
                 session = cast(SessionRow, lock_session(connection, session_id))
                 if task.state == "closed" or session.device_id is not None or session.state != "requested":
                     continue
-                owned = load.with_owner(connection, found, task.owner_id)
+                # ADR-1452: the occupancy of now, after the placement lock (the task and session rows are held)
+                owned = load.with_owner(connection, load.refreshed(connection, found), task.owner_id)
                 # only the devices that run the task's program (ADR-1027, `load.with_runtime`)
                 runtime = runtimes[str(task_id)]
                 running = load.with_runtime(connection, owned, runtime)

@@ -59,5 +59,9 @@ ranks a device by its free RAM less its queue (`Capacity.host_free_mib` only fee
 session on the eligible device with the lowest load score.
 The memory counters and `capacity_low` with its memory
 reasons stay: they say whether a new VM has room, and order nothing.
+
+**Amended by ADR-1452 (2026-12-16, rule E-71 as changed; no contract change).**
+The hub places a session on the eligible device with the smallest occupancy once it takes the work, then the lowest
+load score, then the devices in turn.
 The web's badge is red for `memory` and `slots`
 and amber for `promised` and `queued`.

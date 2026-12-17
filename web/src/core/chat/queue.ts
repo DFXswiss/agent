@@ -132,6 +132,7 @@ export async function withdrawPrompt(
   task: string,
   event: string,
 ): Promise<'withdrawn' | 'withdrawing'> {
+  const generation = context.store.generation;
   const answer = await context.client.request(
     'POST',
     `${taskPath(task)}/prompts/${encodeURIComponent(event)}/withdraw`,
@@ -139,6 +140,8 @@ export async function withdrawPrompt(
   );
   const state = isRecord(answer) ? answer.state : null;
   if (state !== 'withdrawn' && state !== 'withdrawing') throw new HubError('unavailable', 200);
+  // an answer after a sign-out writes nothing into the next person's store (no queue, no reload of it)
+  if (context.store.generation !== generation) return state;
   const queue = context.store.getState().queue.byTask[task];
   if (queue !== undefined) {
     putQueue(context.store, task, withdrawn(queue, event, state, new Date(context.now()).toISOString()));

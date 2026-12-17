@@ -29,7 +29,8 @@ outcome the executor reports (`POST /v1/device/central-builds/steps`):
   `unreachable`, which the hub orders again; every other refusal is `error` with its code.
 
 The spool (`Spool`) holds at most one head archive and one image archive per build; both are removed once the build is
-no longer ordered (`Spool.keep`).
+no longer ordered (`Spool.keep`). It is the executor's own directory `<home>/central-builds` (`buildrun.SPOOL`); a
+runner device that builds keeps its files apart in `<home>/central-device-builds` (`agent_runner.ci.central_build`).
 """
 
 from __future__ import annotations
@@ -48,7 +49,12 @@ from agent_runner.ci import publish
 FEATURE = "central.builds"
 HEAD_BYTES = 512 * 1024 * 1024
 """The largest head archive (ADR-538 section 4c point 4)."""
-HEAD_MOVED, RULE_STALE, RULE_INVALID, UNREACHABLE = "head_moved", "rule_stale", "rule_invalid", "unreachable"
+HEAD_MOVED, UNREACHABLE = "head_moved", "unreachable"
+RULE_STALE = "rule_stale"
+"""The refusal of an order of a replaced or removed rule (module docstring, **The rule**; registered in
+15-prerequisites.md, whose check reads constants of this form only)."""
+RULE_INVALID = "rule_invalid"
+"""The refusal of an order whose rule the platform root did not sign (module docstring, **The rule**)."""
 WAITING = "waiting"
 """No outcome yet: the image archive is not complete; nothing is reported."""
 CONTAINED = frozenset({"identical", "behind"})

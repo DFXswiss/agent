@@ -6,7 +6,7 @@
 | `GET /v1/device/state` | `device:any` | `state` |
 | `GET /v1/device/logs?org&after&limit`, `GET /v1/device/platform-log?after&limit` | `device` | `logs` |
 | `GET/POST /v1/device/wraps` | `device` | `wraps` |
-| `GET /v1/device/pull?cursor&kinds&limit` | `device:wg` / `device:org` | `pull` |
+| `GET /v1/device/pull?cursor&kinds&limit&task&ref&heads` | `device:wg` / `device:org` | `pull` |
 | `GET /v1/device/workgroups/{wg}/tasks?state&before&limit`, `GET /v1/device/tasks/{task}` | `device:wg` | `tasks` |
 | `GET /v1/device/tasks/{task}/ci?before&limit` | `device:wg` | `ci` |
 
@@ -48,6 +48,7 @@ UUID7_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[
 CURSOR_RE = re.compile(rf"({UUID7_RE.pattern}):({SEQ_RE.pattern})")
 KINDS_RE = re.compile(r"[a-z_]+(\.[a-z_]+)?(,[a-z_]+(\.[a-z_]+)?){0,31}")
 BEFORE_RE = re.compile(r"[A-Za-z0-9_-]{1,256}")
+HEADS_RE = re.compile(r"true")
 KEY_SCOPES = frozenset({"org", "wg", "cred"})
 MAX_CURSORS = 10000
 MAX_EPOCH = 2**31 - 1
@@ -230,23 +231,39 @@ def _cursors(values: list[str]) -> list[pull.Cursor]:
 async def get_pull(
     context: Context,
     principal: ActiveDevice,
+    *,
     cursor: Annotated[list[str] | None, Query()] = None,
     kinds: str | None = None,
     limit: str | None = None,
+    task: str | None = None,
+    ref: str | None = None,
+    heads: str | None = None,
 ) -> dict[str, Any]:
     cursors = _cursors(cursor or [])
     selected = _text("kinds", kinds, KINDS_RE)
     size = _number("limit", limit, LOG_LIMIT_RE, pull.PAGE_DEFAULT)
+    task_id, ref_id = _uuid("task", task), _uuid("ref", ref)
+    with_heads = _text("heads", heads, HEADS_RE) is not None
     device = device_id(principal)
     root = context.config.platform_root_key
     names = None if selected is None else selected.split(",")
 
     def work(connection: Any) -> pull.PullPage:
         view = device_view(connection, device, root)
-        return pull.pull_page(connection, view, cursors, kinds=names, limit=size)
+        return pull.pull_page(
+            connection,
+            view,
+            cursors,
+            kinds=names,
+            limit=size,
+            task=task_id,
+            ref=None if ref_id is None else str(ref_id),
+            heads=with_heads,
+        )
 
     page = await _read(context, work)
-    if cursors and names is None:  # the runner's form: its drained scopes count for the scheduler
+    narrowed = task_id is not None or ref_id is not None
+    if cursors and names is None and not narrowed:  # the runner's form: its drained scopes count for the scheduler
         await _write(context, lambda connection: pull.record_drained(connection, device, page.drained))
     return page.answer
 

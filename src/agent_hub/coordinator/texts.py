@@ -68,6 +68,13 @@ FIX_CHECKS_STEPS = (
     "3. A failure the change did not cause: re-run its run with github.rerun. A red approval gate that waits for the"
     " local CI report of a private repository: post that report of this head.",
 )
+RERUN_STEPS = (
+    "2. Change nothing, push nothing and read no logs: the hub reads the result of the re-run and gives a fix job only"
+    " when a check of this head fails again.",
+    "3. A refused re-run (for example a run still going or too old): say so with the refusal and end your turn.",
+)
+"""The job `rerun` (ADR-1467): the cheapest bounded job that re-runs a red run once, as long as the hub cannot re-run it
+itself (ADR-1417 section 6, open decision D-1 of ADR-1316)."""
 CONFLICT_STEPS = (
     "2. Resolve every listed conflict, keeping the intent of both sides; run the targeted tests of the files the merge"
     " changed.",
@@ -156,13 +163,21 @@ def _steps(order: Order, repo: str, number: int) -> list[str]:
         title = RUN_TITLE[cast(int, order.run)]
         first = f"1. {title} of this head found defects: its review comment {order.comment_id} lists them"
         return [f'{first} (github.get_pull_request with "brief": false).', *FIX_REVIEW_STEPS]
-    if kind == machine.FIX_CHECKS:
-        return list(FIX_CHECKS_STEPS)
+    if kind in (machine.FIX_CHECKS, machine.RERUN):
+        return _red(order, repo)
     if kind == machine.CONFLICT:
         return _conflict(order, f'{{"repo": "{repo}", "number": {number}}}')
     if kind == machine.CLOSING:
         return [CLOSING_STEPS[0], closing_comment(order, repo, number), CLOSING_STEPS[1]]
     return _ask(order, repo, number)
+
+
+def _red(order: Order, repo: str) -> list[str]:
+    """The steps of a red head: `fix_checks`, or `rerun` with the runs it names (ADR-1467)."""
+    if order.kind == machine.FIX_CHECKS:
+        return list(FIX_CHECKS_STEPS)
+    runs = ", ".join(f'{{"repo": "{repo}", "run_id": {run}}} (attempt {attempt})' for run, attempt in order.runs)
+    return [f"1. A check of this head failed: re-run its run once with github.rerun, each of: {runs}.", *RERUN_STEPS]
 
 
 def _review(order: Order, repo: str, number: int) -> list[str]:

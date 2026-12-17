@@ -393,3 +393,8 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
   `ci` in a job condition; it also checks the kinds of `.agent/ci.json`.
   `tests/platform/runner/ci/test_start_rule.py` and the gate cases of `tests/platform/runner/github/test_merge.py`
   prove the controller and the merge gate.
+
+## Addendum: the release gate starts the heavy suites of the newest staging head
+
+Decision point 4 no longer holds for the newest head of `staging` in `DFXswiss/agent`: by the owner's words quoted in [ADR-1065](1065-a38-test-and-review-protocol.md) section 8, the release gate dispatches each heavy suite that has no run at that head, once per head, in every judging run (`workflow_run`, comment, pull request, dispatch on main and schedule events).
+Every other branch keeps point 4.

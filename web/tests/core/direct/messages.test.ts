@@ -409,6 +409,19 @@ describe('sending', () => {
     expect(await codeOf(() => sendSealed(w.context, draft(), sealed))).toBe('conflict');
   });
 
+  it('reads no log and seals nothing again when the person signed out while the hub refused', async () => {
+    const sealed = await sealDraft(w.context, draft());
+    w.client.on('POST /v1/direct-messages', () => {
+      w.context.store.reset();
+      throw new HubError('conflict', 409, { reason: 'readers_changed', readers: [] });
+    });
+    const seen: Sealed[] = [];
+    expect(await codeOf(() => sendSealed(w.context, draft(), sealed, (again) => seen.push(again)))).toBe('conflict');
+    expect(w.context.refreshLog).not.toHaveBeenCalled();
+    expect(seen).toEqual([]);
+    expect(w.client.of('POST /v1/direct-messages')).toHaveLength(1);
+  });
+
   it('passes every other refusal on', async () => {
     w.client.on('POST /v1/direct-messages', () => {
       throw new HubError('rate_limited', 429, null, 4);

@@ -20,8 +20,10 @@ import { LIMIT, readPages } from './pages';
 const SETTLED_PAGES = Math.ceil(1000 / LIMIT);
 const inviteKey = (row: InviteRow) => row.invite_id;
 
-/** Seals and sends one org-scope event of the signed-in admin and reads it into the store at once. */
+/** Seals and sends one org-scope event of the signed-in admin and reads it into the store at once (not after a
+ *  sign-out). */
 async function sendName(context: TasksContext, org: string, ref: string, name: string): Promise<void> {
+  const generation = context.store.generation;
   const actor = actorOf(context.store, org);
   const state = actor.log.state;
   const epoch = state.epoch(ORG, org);
@@ -45,6 +47,8 @@ async function sendName(context: TasksContext, org: string, ref: string, name: s
   if (!isRecord(result) || result.scope_id !== org || !Number.isSafeInteger(result.scope_seq)) {
     throw new HubError('unavailable', 200);
   }
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation !== generation) return;
   await context.ingest(org, org, [{ scope_seq: result.scope_seq as number, received_at: null, event }]);
 }
 

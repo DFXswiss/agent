@@ -19,7 +19,9 @@ The order of the steps is today's process of the harness rules, moved unchanged 
    the run once more, then `asked`; a record with defects (Review 2, or one a person posted) - the job `fix_review`.
 6. Both clean: the checks of the head as auto-merge judges them (`store.checks_of`). `success` - the job `closing` once
    per head, then `done`; `failure` - the job `fix_checks`; still pending or none - `checks`, and `asked` after
-   `CHECKS_WAIT`.
+   `CHECKS_WAIT`. With the triage of ADR-1467 (`Facts.rerun`, the switch `coordinator_check_triage`): a failure whose
+   red runs the hub may re-run gets the job `rerun` first, once per head (`State.reran`); while the same attempts are
+   still red the machine waits up to `RERUN_WAIT`, then - or when the re-run failed again - `fix_checks`.
 
 Every wait counts from the delivery of the job that started its step (`_began`).
 
@@ -38,16 +40,17 @@ from uuid import UUID
 from agent_hub.crypto.encoding import format_time, parse_time
 
 START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT = "start", "observe", "review_1", "review_2", "fixing", "conflict"
-CHECKS, CLOSING, DONE, ASKED, CLOSED = "checks", "closing", "done", "asked", "closed"
-STEPS = (START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT, CHECKS, CLOSING, DONE, ASKED, CLOSED)
+CHECKS, CLOSING, DONE, ASKED, CLOSED, RERUN = "checks", "closing", "done", "asked", "closed", "rerun"
+STEPS = (START, OBSERVE, REVIEW_1, REVIEW_2, FIXING, CONFLICT, CHECKS, RERUN, CLOSING, DONE, ASKED, CLOSED)
 FIX_REVIEW, FIX_CHECKS, ASK = "fix_review", "fix_checks", "ask"
-KINDS = (REVIEW_1, REVIEW_2, FIX_REVIEW, FIX_CHECKS, CONFLICT, CLOSING, ASK)
+KINDS = (REVIEW_1, REVIEW_2, FIX_REVIEW, FIX_CHECKS, RERUN, CONFLICT, CLOSING, ASK)
 """The kinds of job (`Order.kind`)."""
 STEP_OF = {
     REVIEW_1: REVIEW_1,
     REVIEW_2: REVIEW_2,
     FIX_REVIEW: FIXING,
     FIX_CHECKS: FIXING,
+    RERUN: RERUN,
     CONFLICT: CONFLICT,
     CLOSING: CLOSING,
     ASK: ASKED,
@@ -63,6 +66,11 @@ FIX_WAIT = timedelta(hours=2)
 CHECKS_WAIT = timedelta(hours=6)
 PREPARE_WAIT = timedelta(minutes=10)
 """How long a conflict job waits for the hub's list of the files of both sides (ADR-1469); then it goes without."""
+RERUN_WAIT = timedelta(minutes=15)
+"""How long the machine waits for a re-run to show after the job `rerun` (ADR-1467): the same attempts still red after
+it give the job `fix_checks`."""
+Runs = tuple[tuple[int, int], ...]
+"""GitHub Actions runs as `(run id, attempt)`."""
 
 
 @dataclass(frozen=True)
@@ -96,6 +104,10 @@ class Facts:
     count of all (ADR-1469, `basemerge.taken`); None when the hub holds no such list."""
     overlap_pending: bool = False
     """The switch `coordinator_base_merge` is on and the facts of the conflicting head are not built yet (ADR-1469)."""
+    rerun: Runs = ()
+    """The red runs of the head the hub may re-run once (ADR-1467, `store.triage_of`); empty without the triage."""
+    stale: int = 0
+    """The failures of an older head on this head the hub left out (ADR-1467), for the measurement."""
 
     @property
     def labelled(self) -> bool:
@@ -121,6 +133,7 @@ class Order:
     session_id: UUID | None = None
     paths: tuple[str, ...] | None = None
     overlap: int | None = None
+    runs: Runs = ()
 
     def json(self) -> dict[str, Any]:
         return {
@@ -137,12 +150,14 @@ class Order:
             "report": self.report,
             "delivered_at": None if self.delivered_at is None else format_time(self.delivered_at),
             "session_id": None if self.session_id is None else str(self.session_id),
+            "runs": [list(item) for item in self.runs],
         }
 
     @staticmethod
     def of(value: Mapping[str, Any]) -> Order:
         labels, delivered, session = value["labels"], value["delivered_at"], value["session_id"]
         return Order(
+            runs=runs_of(value.get("runs")),  # a job stored before ADR-1467 has none
             id=UUID(value["id"]),
             kind=value["kind"],
             head=value["head"],
@@ -187,6 +202,10 @@ class State:
     since: datetime | None = None
     closed_head: bool = False
     order: Order | None = field(default=None)
+    reran: Runs = ()
+    """The runs of the head the job `rerun` named (ADR-1467): a head gets that job once."""
+    stale: int = 0
+    """The most failures of an older head the hub left out on this head (ADR-1467, `Facts.stale`)."""
 
     @property
     def waiting(self) -> bool:
@@ -205,6 +224,8 @@ class State:
             "since": None if self.since is None else format_time(self.since),
             "closed_head": self.closed_head,
             "order": None if self.order is None else self.order.json(),
+            "reran": [list(item) for item in self.reran],
+            "stale": self.stale,
         }
 
     @staticmethod
@@ -213,6 +234,8 @@ class State:
             return State()
         since, order = value["since"], value["order"]
         return State(
+            reran=runs_of(value.get("reran")),  # a state stored before ADR-1467 has neither
+            stale=int(value.get("stale") or 0),
             step=value["step"],
             repo=value["repo"],
             number=value["number"],
@@ -223,6 +246,13 @@ class State:
             closed_head=value["closed_head"],
             order=None if order is None else Order.of(order),
         )
+
+
+def runs_of(value: object) -> Runs:
+    """Runs as the driver state keeps them (`[[run id, attempt], ...]`); none for a missing value."""
+    if not isinstance(value, list):
+        return ()
+    return tuple((int(item[0]), int(item[1])) for item in value)
 
 
 MakeId = Callable[[], UUID]
@@ -239,6 +269,8 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId) ->
     if facts.head != state.head or facts.repo != state.repo or facts.number != state.number:
         rounds = 0 if state.step == ASKED else state.rounds
         state = State(step=OBSERVE, repo=facts.repo, number=facts.number, head=facts.head, rounds=rounds, since=now)
+    if facts.stale > state.stale:
+        state = replace(state, stale=facts.stale)  # kept for the measurement of ADR-1467, whatever the step
     if not facts.turn_ended or state.waiting or state.step == ASKED:
         return state
     return _head(facts, state, now, make_id)
@@ -305,12 +337,23 @@ def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State
         comments = (cast(Review, facts.review1).comment_id, cast(Review, facts.review2).comment_id)
         return replace(_order(state, now, make_id, CLOSING, comments=comments), closed_head=True)
     if facts.ci == "failure":
-        if _fixing(state, FIX_CHECKS):
-            return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
-        return _round(state, FIX_CHECKS, now, make_id)
+        return _red(facts, state, now, make_id)
     if state.step != CHECKS:
         return _step(state, CHECKS, now)
     return _waited(state, now, CHECKS_WAIT, CHECKS_REASON, make_id)
+
+
+def _red(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
+    """A check of the head is red (module docstring, point 6): the job `fix_checks` once per head, after the job
+    `rerun` where the hub may re-run the red runs (ADR-1467)."""
+    if _fixing(state, FIX_CHECKS):
+        return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
+    if facts.rerun and not state.reran:
+        # ADR-1467: the red runs are re-run once before the model looks at them; no round, nothing is fixed
+        return replace(_order(state, now, make_id, RERUN, runs=facts.rerun), reran=facts.rerun)
+    if set(facts.rerun) & set(state.reran) and now - _began(state) <= RERUN_WAIT:
+        return state  # the re-run has not shown yet: the attempts the job named are still the red ones
+    return _round(state, FIX_CHECKS, now, make_id)
 
 
 def _fixing(state: State, kind: str, comment_id: int | None = None) -> bool:

@@ -63,6 +63,7 @@ def test_a_waiting_main_session_gets_no_hint(desk: Desk, published: MemoryPublis
 def test_an_ended_main_session_is_replaced(
     desk: Desk, published: MemoryPublisher, end: str, reason: str | None
 ) -> None:
+    desk.offline(desk.scene.other_device)  # one device: the replacement's device and estimate are known (ADR-1452)
     task, session = desk.started()
     desk.walk(session, "prompt_delivering", "working", "idle")
     desk.transition(session, end, reason)
@@ -306,6 +307,7 @@ def test_a_followup_to_a_session_the_device_ends_goes_to_the_next_session(
 ) -> None:
     """NA-04: the hub routed a follow-up to a live session that the device ends in the same instant (the prompt is
     not accepted): the hub starts the next main session at once and the prompt is pending there."""
+    desk.offline(desk.scene.other_device)  # one device: the next session's hint goes to it (ADR-1452)
     task, first = desk.started()
     desk.walk(first, "prompt_delivering", "working", "idle")
     event = desk.prompt_event(desk.scene.writer, task)
@@ -327,6 +329,7 @@ def test_a_followup_to_a_session_the_device_ends_goes_to_the_next_session(
 
 
 def test_a_carried_prompt_counts_as_delivered_by_the_next_session(desk: Desk) -> None:
+    desk.offline(desk.scene.other_device)  # one device: every session of the task reports from it (ADR-1452)
     task, first = desk.started()
     desk.walk(first, "prompt_delivering", "working", "idle")
     event = desk.prompt_event(desk.scene.writer, task)

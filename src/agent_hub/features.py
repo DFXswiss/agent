@@ -132,6 +132,10 @@ URGENCY_QUOTA_PAUSE = "urgency_quota_pause"
 """Tasks pause by their urgency while the free subscription quota of their organization is low (ADR-1148): the hold of
 `agent_hub.urgency.rule` over the access order, the hold of a task and the count of "My subscriptions". While it is off
 the hub holds nothing, the next look releases every open hold, and no answer names a hold."""
+COORDINATOR_CHECK_TRIAGE = "coordinator_check_triage"
+"""The coordinator of the working mode `coordinator` triages a red check before it wakes the model (ADR-1467,
+`agent_hub.coordinator.checks`): it leaves out the failures of an older head on the head and has a red run re-run once.
+Read only for a task in the mode; off, the coordinator reads the checks as ADR-1417 does. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -154,6 +158,7 @@ FEATURES = (
     COORDINATOR_BASE_MERGE,
     START_DEVICE_CAPACITY,
     URGENCY_QUOTA_PAUSE,
+    COORDINATOR_CHECK_TRIAGE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

@@ -280,7 +280,8 @@ and the agent tool.
   - Name: Device assignment and scheduling
   - Topology: T1
   - Steps (summary): Two devices (second runner instance with its own home on the runner device) assigned to one wg; a second wg with first one of them, then both; a device with one VM slot for two wgs
-  - Asserted outcomes: Scheduler order of 03 §4.6.2 (ADR-819): the eligible device with the lowest stored load score (`hub.device.load_score`), the smaller device ID among equal scores; only assigned devices are candidates; the estimate follows the wg's VM on the chosen device (running 2500 ms, stopped 6500 ms, a pool VM 3000 ms);
+  - Asserted outcomes: Scheduler order of 03 §4.6.2 (ADR-1452, ADR-819): the device is one the order allows by the database as it stood at the placement - the fewest work units, then the lowest stored load score (`hub.device.load_score`), both devices on a full tie (they take turns by `hub.placement_turn`);
+    only assigned devices are candidates; the estimate follows the wg's VM on the chosen device (running 2500 ms, stopped 6500 ms, a pool VM 3000 ms);
     a running VM of the wg attracts nothing when the other device's score is not higher; a device that refused for lack of capacity is left out until its next heartbeat
 - ID: E2E-39
   - Name: Existing user joins a further org
@@ -959,6 +960,7 @@ explicit manual start: `gh workflow run <workflow>.yml --ref <branch>` (Actions 
 They
 have no `pull_request` trigger: no pull request event, no label, no ready for review, no Review 1 comment, no push and
 no schedule starts them or a gate job of them ([ADR-863](../adr/863-heavy-suites-only-by-manual-start.md)).
+The one exception is the newest head of `staging`: the release gate starts each heavy suite there itself, once per head ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 8).
 Nothing is
 held, so nothing is released: `scripts/review_hold.py` only answers `released=false` to a workflow file from before
 ADR-863 that still runs its gate.

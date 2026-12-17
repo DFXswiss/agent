@@ -490,6 +490,7 @@ def test_without_a_device_a_prompt_is_withdrawn_at_once(desk: Desk, published: M
 
 
 def test_a_main_session_is_triggered_by_the_author_of_its_first_prompt(desk: Desk) -> None:
+    desk.offline(desk.scene.other_device)  # one device: every session of the task reports from it (ADR-1452)
     scene = desk.scene
     task, first = desk.started()
     assert desk.session(first)["triggered_by"] == scene.writer.id
@@ -578,6 +579,7 @@ def test_a_prompt_for_a_session_without_an_online_device_notifies_its_author(
 
 def test_a_device_going_offline_notifies_the_authors_of_its_waiting_prompts(desk: Desk) -> None:
     device, writer = desk.scene.device, desk.scene.writer
+    desk.offline(desk.scene.other_device)  # one device: both tasks run on it (ADR-1452 spreads them otherwise)
     notification_signals.bind(desk.hub.app.state.hub)
     try:
         task, session = desk.started()

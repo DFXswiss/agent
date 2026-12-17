@@ -130,7 +130,8 @@ def test_pull_follows_more_pages_and_skips_repeats(rig: Rig) -> None:
             inbox = await ready(env, recorder)
             assert await inbox.pull_all() == 5
             assert [e.scope_seq for e in recorder.seen] == [1, 2, 3, 4, 5]
-            assert len(env.hub.targets("/v1/device/pull")) == 3
+            # the begin, at the position 0 the hub names (ADR-538 section 6a), then three pages
+            assert len(env.hub.targets("/v1/device/pull")) == 4
             # a hub repeating old events changes nothing
             env.hub.scripted = []
             async with env.pool.connection() as conn:
@@ -296,7 +297,7 @@ def test_an_lh_the_refreshed_log_does_not_reach_is_a_fork(rig: Rig) -> None:
             assert book.pull_scopes() == {}
             fork = [a for a in await env.audits() if a["action"] == "runner.log_fork"]
             assert [a["detail"] for a in fork] == [{"verified_seq": 4, "offered_seq": 9}]
-            assert await cursors(env) == {}
+            assert await cursors(env) == {spec.default_wg: 0}  # begun at the position 0 the hub names, nothing taken
 
     asyncio.run(body())
 
@@ -325,7 +326,7 @@ def test_a_failing_consumer_holds_its_scope_and_is_retried(rig: Rig) -> None:
             inbox = await ready(env, recorder)
             assert await inbox.pull_all() == 1
             assert [e.kind for e in recorder.seen] == ["org.profile"]
-            assert await cursors(env) == {spec.org: 1}
+            assert await cursors(env) == {spec.default_wg: 0, spec.org: 1}  # the workgroup begun at 0, its prompt held
             assert "runner.inbox consumer_failed scope=" in env.log()
             assert "error=RuntimeError" in env.log()
             assert "consumer down" not in env.log()
@@ -342,6 +343,7 @@ def test_unexpected_scopes_and_invalid_pages(rig: Rig) -> None:
             inbox = await ready(env, Recorder())
             stray = prompt(spec, label="x", scope_id=pid("a/wg/one"))
             env.hub.scripted = [
+                (200, {"events": [], "more": False, "heads": {spec.default_wg: 0}}, {}),  # the begin
                 (
                     200,
                     {
@@ -356,7 +358,7 @@ def test_unexpected_scopes_and_invalid_pages(rig: Rig) -> None:
                         "more": True,
                     },
                     {},
-                )
+                ),
             ]
             assert await inbox.pull_all() == 0
             assert f"runner.inbox unexpected_scope scope={pid('a/wg/one')}" in env.log()
@@ -553,7 +555,7 @@ def test_an_entitled_epoch_key_is_waited_for(rig: Rig) -> None:
             assert [e.kind for e in recorder.seen] == ["org.profile"]
             waiting = f"runner.inbox key_waiting scope={spec.default_wg} seq=1 epoch=2"
             assert waiting in env.log()
-            assert await cursors(env) == {spec.org: 1}
+            assert await cursors(env) == {spec.default_wg: 0, spec.org: 1}  # the workgroup begun at 0, its key waits
             for _ in range(3):  # every pull meets the waiting scope again: logged once, not per pull (2026-12-11)
                 assert await inbox.pull_all() == 0
             assert env.log().count(waiting) == 1
@@ -580,7 +582,7 @@ def test_a_blocked_scope_does_not_starve_the_others(rig: Rig) -> None:
             inbox = await ready(env, recorder)
             await inbox.pull_all()
             assert [e.scope_seq for e in recorder.seen] == [1, 2, 3]
-            assert await cursors(env) == {spec.org: 3}
+            assert await cursors(env) == {spec.default_wg: 0, spec.org: 3}  # the workgroup begun at 0, then blocked
 
     asyncio.run(body())
 

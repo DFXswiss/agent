@@ -24,6 +24,7 @@ import {
   DEV_A,
   DEV_B,
   ORG,
+  PENDING,
   RUNNER_USAGE,
   T1,
   T2,
@@ -130,6 +131,7 @@ describe('parseRunnerUsage', () => {
       step: 1800,
       rollup: true,
     });
+    expect(usage.pending).toBeNull();
     expect(usage.people.map((person) => person.userId)).toEqual([USER_A, USER_B]);
     expect(usage.people[0]).toEqual({
       userId: USER_A,
@@ -161,8 +163,20 @@ describe('parseRunnerUsage', () => {
     expect(nothing.total.meanCores).toBeNull();
   });
 
+  it('reads the span the hub has not computed yet; a hub before the field counted the whole window', () => {
+    expect(parseRunnerUsage({ ...RUNNER_USAGE, pending: PENDING }).pending).toEqual({
+      from: Date.parse(PENDING.from),
+      to: Date.parse(PENDING.to),
+    });
+    const { pending: _, ...older } = RUNNER_USAGE;
+    expect(parseRunnerUsage(older).pending).toBeNull();
+  });
+
   it('refuses a malformed answer, person or total', () => {
     const person = RUNNER_USAGE.people[0]!;
+    unavailable(() => parseRunnerUsage({ ...RUNNER_USAGE, pending: 'x' }));
+    unavailable(() => parseRunnerUsage({ ...RUNNER_USAGE, pending: { from: PENDING.from } }));
+    unavailable(() => parseRunnerUsage({ ...RUNNER_USAGE, pending: { ...PENDING, from: 'yesterday' } }));
     unavailable(() => parseRunnerUsage(null));
     unavailable(() => parseRunnerUsage({ ...RUNNER_USAGE, people: null }));
     unavailable(() => parseRunnerUsage({ ...RUNNER_USAGE, rollup: 1 }));

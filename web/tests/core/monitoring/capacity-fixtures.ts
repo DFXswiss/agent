@@ -53,6 +53,7 @@ export const RUNNER_USAGE = {
   to: '2026-12-15T09:05:00.000Z',
   step: 1800,
   rollup: true,
+  pending: null,
   people: [
     {
       user_id: USER_A,
@@ -79,3 +80,6 @@ export const RUNNER_USAGE = {
   ],
   total: { people: 2, core_seconds: 108000, measured_seconds: 72000, sessions: 5, workvms: 2, mean_cores: 0.179 },
 };
+
+/** The span of `RUNNER_USAGE` the hub has not computed yet (its rollup pass lags): 09:05 to 08:05 of the next day. */
+export const PENDING = { from: T1, to: '2026-12-15T08:05:00.000Z' };

@@ -200,6 +200,8 @@ async function readHistory(
       })
       .sort((a, b) => a.scope_seq - b.scope_seq);
     await context.ingest(location.org, scopeId, fresh);
+    // a sign-out during the reader's work: the next person's store gets no load state of this history
+    if (store.generation !== generation) return;
     const next = Number.isSafeInteger(body.next_before) ? (body.next_before as number) : null;
     setHistoryLoad(store, entry, 'ready', null, next);
   } catch (error) {
