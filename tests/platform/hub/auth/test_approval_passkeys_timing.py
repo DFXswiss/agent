@@ -41,7 +41,8 @@ from agent_hub.crypto.recovery import recovery_id, sign_proof
 from agent_hub.http import limits
 from tests.platform.hub.auth.authenticator import Account, FakeBrowser, seed_invite
 from tests.platform.hub.auth.test_passkeys_manage import assertion, proof_begin
-from tests.platform.hub.conftest import SignedClient
+from tests.platform.hub.conftest import HubDatabase, SignedClient
+from tests.platform.hub.quiet import quiet
 
 CALLS = 200
 WARM = 20
@@ -65,6 +66,10 @@ SELECT decode(md5('m' || i) || md5('n' || i), 'hex'), %(user)s, '\\x04'::bytea |
   %(now)s FROM generate_series(1, %(active)s) AS i;
 ANALYZE hub.passkey, hub.approval_passkey, hub.ceremony
 """
+SEEDED = ("hub.passkey", "hub.approval_passkey", "hub.ceremony")
+"""The tables `VOLUME` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`): without it the
+server's checkpoint and autovacuum of the 300,000 seeded rows fell into the measured calls (single calls of 120 to 297
+ms in run 50103289851, where the same routes' median was 7 ms)."""
 POINT = b"\x04" + bytes.fromhex("ab" * 64)
 NO_CONTRACT = {"contract": False}
 """The measured registrations add a key per call, so `excludeCredentials` grows beyond what the contracts allow in
@@ -221,9 +226,10 @@ class Scene:
 
 
 def prepare(
-    browser: FakeBrowser, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+    browser: FakeBrowser, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, database: HubDatabase
 ) -> tuple[Bench, Scene]:
-    """Seed the volume, sign the measured user in and put the timer around the app (module docstring)."""
+    """Seed the volume, quiet the server after it (`SEEDED`), sign the measured user in and put the timer around the
+    app (module docstring)."""
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     hub = browser.hub
@@ -235,6 +241,7 @@ def prepare(
     for statement in VOLUME.split(";"):
         if statement.strip():
             owner.execute(statement, values if "%(" in statement else None)
+    quiet(database, *SEEDED)
     assert len(ok(client.get(BASE))["approval_passkeys"]) == ACTIVE
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
@@ -272,9 +279,9 @@ def figures(durations: list[float]) -> tuple[float, float, float]:
 
 @pytest.mark.timing
 def test_every_route_of_the_approval_passkeys_stays_below_100_ms(
-    browser: FakeBrowser, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+    browser: FakeBrowser, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, migrated_db: HubDatabase
 ) -> None:
-    bench, _scene = prepare(browser, owner, monkeypatch)
+    bench, _scene = prepare(browser, owner, monkeypatch, migrated_db)
     # the list first, with the measured user's 19 active approval passkeys; the registrations lift the quota after it
     measured = {"GET /v1/me/approval-passkeys": bench.measure("GET /v1/me/approval-passkeys")}
     monkeypatch.setattr(approval_passkeys, "PER_USER", 1_000_000)
