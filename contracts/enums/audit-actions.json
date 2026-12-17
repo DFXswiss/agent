@@ -1554,6 +1554,14 @@
       "group": "task"
     },
     {
+      "action": "monitor.restart",
+      "group": "task"
+    },
+    {
+      "action": "monitor.message",
+      "group": "task"
+    },
+    {
       "action": "task.mode_driver",
       "group": "task"
     },

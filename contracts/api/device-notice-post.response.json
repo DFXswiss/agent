@@ -2,14 +2,15 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-notice-post.response.json",
   "title": "POST /v1/device/notices/{id} response",
-  "description": "Body of a successful response to POST /v1/device/notices/{id}: delivered after the outcome delivered, open while the notice stays listed.",
+  "description": "Body of a successful response to POST /v1/device/notices/{id}: delivered after the outcome delivered, open while the notice stays listed, refused once a Telegram message's refusal is stored (kind telegram, ADR-1495).",
   "type": "object",
   "properties": {
     "state": {
       "type": "string",
       "enum": [
         "delivered",
-        "open"
+        "open",
+        "refused"
       ]
     }
   },

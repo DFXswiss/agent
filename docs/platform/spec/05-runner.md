@@ -4624,11 +4624,19 @@ A notice that is malformed, or of a kind the device does not know, hands nothing
 without the route (an older one) is logged once.
 The notice goes through the wake of working modes (an instruction of a person goes first, a paused session is resumed),
 stored for nobody with the cause of its kind (`monitor` for the notices of monitors to the hosted orchestrator).
-Each outcome goes once to `POST /v1/device/notices/{id}` as `{kind, outcome, session_id, covers}`: `delivered`, or
+Each outcome goes once to `POST /v1/device/notices/{id}` as `{kind, outcome, session_id, covers, code?}`: `delivered`, or
 `held` while the session cannot take it now; the hub lists a held notice again, and an outcome the hub could not be told
 is reported with the next fetch.
 Since P4 the notices of monitors to the owner's hosted orchestrator come only this way: the section `monitor` of the
 device state no longer lists them, and the reconcile step `monitor` no longer hands them.
+The kind `monitor` also carries the restart prompt of a monitor session the hub placed after a failed one (ADR-1495),
+handed like every notice of that kind.
+The kind `telegram` (ADR-1495, `agent_runner.notices.telegram`) is no prompt: the device sends its `text` as a fixed
+text (the bridge's `inbound.send_fixed`, respecting the bot's pause after a `429`) to every linked chat of the owner
+whose bridge row (`runner.telegram_poll`) names the notice's session and is served by this device, and reports
+`delivered` (at least one chat took it), `held` (not served here now, a record version not confirmed yet, the bot's
+pause) or `refused` with its `code` (`no_bot`, `no_linked_chat`, `token_revoked`, `send_failed`); the hub stores the
+code and lists the message no more. A runner before ADR-1495 leaves the kind out and the hub keeps the message listed.
 
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 

@@ -1,0 +1,15 @@
+{
+  "notices": [
+    {
+      "id": "0193000c-0000-7000-8000-0000000000f9",
+      "kind": "telegram",
+      "session_id": "0193000c-0000-7000-8000-0000000000a1",
+      "prompt_id": "0193000c-0000-7000-8000-0000000000b2",
+      "text": "Monitor #1635 läuft seit 01:15 nicht mehr: die Sitzung hängt. Neustart läuft.",
+      "line": "a monitor message of the platform for the owner's Telegram chats.",
+      "covers": [
+        "0193000c-0000-7000-8000-0000000000f9"
+      ]
+    }
+  ]
+}

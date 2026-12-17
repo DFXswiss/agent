@@ -3,6 +3,7 @@
 Status: Proposed (2026-12-11); built in the packages of §11, the first (P1, the hub) with this ADR, the second (P2,
 the operations, the runs and the wakes) in pull request #949
 Amended by work package P4 of ADR-1316 (rule E-88, pull request #1316): the hub writes the text of the notices to the owner's hosted orchestrator and hands them through its generic notice route (`GET /v1/device/notices`, `POST /v1/device/notices/{id}`); the section `monitor` of the device state no longer lists them, and `PUT /v1/device/monitor/notices/{notice}` is gone (§7, §10).
+Amended by [ADR-1495](1495-monitor-self-heal-deadman.md) (pull request #1495): a monitor's main session that failed is placed again with a backoff and at most three monitor placements per hour, with one restart prompt (§3); a monitor without a successful run for its stale time is told to the owner's Telegram as a plain message the device sends without a model turn, through the notice kind `telegram`, and `POST /v1/me/telegram/test` sends a test message (§7, §8, §9).
 
 - [KONZEPT](../KONZEPT.md): [E-32](../KONZEPT.md#e-32), [E-76](../KONZEPT.md#e-76), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-69](../KONZEPT.md#e-69), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§10 Punkt 3](../KONZEPT.md#k-10-b3)
 - Deviates from DESIGN.md: no
@@ -160,8 +161,10 @@ Amended by work package P4 of ADR-1316 (rule E-88, pull request #1316): the hub 
   the hub places no session again and orders no run; the monitor goes `stale` after its stale time (§7) and its owner
   gets the one notice `stale` (and the orchestrator its notice), so the person who stopped it decides: a prompt to the
   task starts its next session, and its runs go on.
-  A session that this placement started and that `failed` is not
-  placed again either (no loop); the monitor goes `stale` the same way.
+  A session that `failed` is placed again with a backoff and a cap (ADR-1495 §1, replacing "a session this placement
+  started and that `failed` is not placed again"): at most three monitor placements per hour, the next one after a
+  failed monitor placement `120 s * 2^(k-1)` after its end (`k` the failed ones of the hour), and the new session gets
+  one restart prompt.
 - **The device executes a run** (P2): it resumes the session's VM if it is suspended, but never the model's turn.
   It
   hands the guest the sealed check version and the sealed state of the last successful run, and the device opens both
@@ -344,6 +347,11 @@ run:
   one notice "recovered".
   That covers a lost device, a session that cannot be placed and a broken pipeline alike; a
   check that keeps failing is reported, stays `degraded` and is never stale.
+- **Dead-man alert straight to Telegram** (ADR-1495 §2): a monitor without a successful run for its stale time (a pause
+  of a cap counts, a person's pause does not) is told to its owner once as a plain German message
+  (`Monitor #<n> läuft seit <HH:MM> nicht mehr: <Grund>. Neustart läuft|gescheitert.`), once more when the restart
+  failed for good, and once when a run succeeds again; the device that serves the owner's Telegram channel sends it to
+  the linked chats as a fixed text (the notice kind `telegram`), without the monitor's or the orchestrator's session.
 - **To the hosted orchestrator** (Telegram both ways, building on ADR-706, ADR-320 and ADR-763, with no second bot or
   channel):
   - The hub hands the owner's hosted orchestrator a **platform notice** for these events: a brake, `stale` or
@@ -483,7 +491,11 @@ run:
 - Kind: device route (ADR-1316 P4)
   - Name: `GET /v1/device/notices`, `POST /v1/device/notices/{id}`
   - Who: `device:any`
-  - What: the listed notices of one owner, with the hub's text, as one prompt to the owner's hosted orchestrator by the device of its live session, `{id}` the newest; `delivered` delivers each with the older ones of its task it superseded; audited `monitor.notice`
+  - What: the listed notices of one owner, with the hub's text, as one prompt to the owner's hosted orchestrator by the device of its live session, `{id}` the newest; `delivered` delivers each with the older ones of its task it superseded; audited `monitor.notice`. ADR-1495: the kind `monitor` also carries a restart prompt to the live session it is for, and the kind `telegram` an owner's monitor messages to the device of the newest main session of the owner's hosted orchestrator, whatever its state; `delivered` and `refused` (with its code) are stored once; audited `monitor.message`
+- Kind: route (ADR-1495)
+  - Name: `POST /v1/me/telegram/test`
+  - Who: `user`
+  - What: one test message to the caller's own Telegram chats through the path of the dead-man alert, at most one open per owner; audited `monitor.message`
 - Kind: device route (P3)
   - Name: `PUT /v1/device/tasks/{task}/monitor/turns/{ref}`
   - Who: `device:wg`
@@ -538,6 +550,10 @@ The page "Monitors" opens with the hub's figures and the newest ten rows; its fu
   session's interval is a `monitor.update` by the device); P3 adds `monitor.notice` (a notice delivered) and `monitor.turn` (a watched turn ended: reported by the device, or closed by the sweep when its session ended).
   P2 needs no migration: a mute until the clear is the
   `muted_until` 9999-12-31, which the clear sets back to null.
+- ADR-1495 adds `hub.monitor_message (id, task_id, owner_id, channel telegram|session, event
+  down|restart_failed|up|test|restart, text, session_id, ordered_at, outcome, code, outcome_at, outcome_by)` and
+  `hub.monitor.down_since`, `down_restart` (hub migration `20261217171500_monitor_message`), and the audit actions
+  `monitor.restart` and `monitor.message`.
 
 ### 10. The brief (harness section "Working mode: monitor")
 

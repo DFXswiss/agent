@@ -5,7 +5,9 @@
 | `GET /v1/device/notices` | `device:any`: the open notices the device is to hand to sessions it runs |
 | `POST /v1/device/notices/{id}` | `device:any`: the device's outcome of one of them |
 
-Each kind of `KINDS` lists its notices and takes its outcomes in its own module. A notice of another device, an
+Each kind of `KINDS` lists its notices and takes its outcomes in its own module: `monitor` (the orchestrator notices
+and the restart prompts of monitors), `telegram` (the monitors' messages the device sends to the owner's Telegram
+chats, ADR-1495) and `coordinator`; the refusal's `code` is stored for `telegram` only. A notice of another device, an
 unknown one or one of an unknown kind is `404 not_found`; the reads are audited `read.device.notices`. A device whose
 runner is below the minimum runner version (KONZEPT E-89, `agent_hub.device.runner_version`) is listed no notice - new
 work - while its outcome of a notice handed before is still taken.
@@ -28,16 +30,17 @@ from agent_hub.http.routing import HubRouter
 from agent_hub.monitorops.notices import LIST_MAX
 from agent_hub.workgroups.routes import path_id
 
-from . import coordinator, monitor
+from . import coordinator, monitor, telegram
 
 router = HubRouter()
 NOTICE_HINT = "notice_now"
 """The content-free hint to the device that is to hand a notice now (`03-api.md` section 6.2)."""
-KINDS = (monitor.KIND, coordinator.KIND)
+KINDS = (monitor.KIND, coordinator.KIND, telegram.KIND)
 OUTCOMES = ("delivered", "held", "refused")
 OUTCOMES_OF: dict[str, Callable[..., dict[str, Any]]] = {
     monitor.KIND: monitor.outcome,
     coordinator.KIND: coordinator.outcome,
+    telegram.KIND: telegram.outcome,
 }
 """The function of each kind that takes the device's outcome of one of its notices."""
 CODE_MAX = 64
@@ -47,7 +50,7 @@ class OutcomeBody(Strict):
     """Body of `POST /v1/device/notices/{id}`: the kind, the outcome, the session the prompt went to, the stored notices
     it carried (the listed `covers`) and the guest's code of a refusal."""
 
-    kind: Literal["monitor", "coordinator"]
+    kind: Literal["monitor", "coordinator", "telegram"]
     outcome: Literal["delivered", "held", "refused"]
     session_id: Uuid7
     covers: Annotated[list[Uuid7], Field(min_length=1, max_length=LIST_MAX)]
@@ -76,9 +79,10 @@ def _listed(connection: Any, device: UUID) -> list[dict[str, Any]]:
     # the outcome of a notice it was handed before
     if runner_version.device_below(connection, device):
         return []
-    # one answer holds at most LIST_MAX notices: the coordinator's jobs take the room the monitor notices leave, and
-    # the rest are listed with a later fetch once these are delivered
-    found = monitor.listed(connection, device)
+    # one answer holds at most LIST_MAX notices: the Telegram messages and then the coordinator's jobs take the room the
+    # monitor notices leave, and the rest are listed with a later fetch once these are delivered
+    found = monitor.listed(connection, device, LIST_MAX)
+    found += telegram.listed(connection, device, LIST_MAX - len(found))
     return [*found, *coordinator.listed(connection, device, LIST_MAX - len(found))]
 
 
@@ -90,6 +94,6 @@ async def post_notice(context: Context, principal: ActiveDevice, id: str, body: 
     return await _in_transaction(
         context,
         lambda connection: OUTCOMES_OF[body.kind](
-            connection, device, key, body.outcome, session=UUID(body.session_id), covers=covers, now=now
+            connection, device, key, body.outcome, session=UUID(body.session_id), covers=covers, now=now, code=body.code
         ),
     )

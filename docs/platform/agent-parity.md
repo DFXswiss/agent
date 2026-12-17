@@ -391,6 +391,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: settings/telegram (disconnect the bot: the record deleted with its token and every linked account; the user or the user's own agent, never the hosted orchestrator)
   - Command: `telegram disconnect`
   - State: done
+- Action: telegram-test
+  - Screen: settings/telegram (ADR-1495: one test message `Testnachricht: Monitor-Meldungen kommen an.` to the linked chats through the path of the monitors' dead-man alert, `POST /v1/me/telegram/test`, at most one open per owner; the section has no button for it yet, the user or the user's own agent sends it with the tool)
+  - Command: `telegram test`
+  - State: done
 - Action: org-skills-show
   - Screen: settings/org-skills on the page screens/org-skills (`/o/:org/skills`, ADR-642: the organization's skill source and the workgroup overrides; the starts in the org audit, linked; ADR-433)
   - Command: `org skills show`

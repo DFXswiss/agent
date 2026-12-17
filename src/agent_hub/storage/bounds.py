@@ -672,6 +672,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per brake, stale, recovery or told end of a turn of a monitor (ADR-940 section 7), never deleted;"
             " the device state lists at most 100 undelivered of an owner",
         ),
+        "monitor_message": (
+            "record",
+            "one per restart of a monitor's session (at most 3 per monitor and hour) and per change of its dead-man"
+            " state (down, restart failed, up), plus a person's test messages, at most one open per owner (ADR-1495),"
+            " never deleted",
+        ),
         "host_request": (
             "record",
             "one per attempt of a host operation the hub admitted for a session (ADR-904 stage S4a), never deleted",

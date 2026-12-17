@@ -10,7 +10,7 @@
       "maxItems": 100,
       "items": {
         "type": "object",
-        "description": "One notice (ADR-1316 P4): its key, kind, the session it goes to, the prompt's ID (the same for every hand-over of this notice to this session), the hub's text of the prompt and its sender line, and the stored notices the one prompt carries (covers).",
+        "description": "One notice (ADR-1316 P4): its key, kind, the session it goes to, the prompt's ID (the same for every hand-over of this notice to this session), the hub's text of the prompt and its sender line, and the stored notices the one prompt carries (covers). The kind telegram (ADR-1495) is no prompt: the device sends the text to the linked Telegram chats of the owner whose hosted orchestrator's newest main session is session_id; covers is the message alone.",
         "properties": {
           "id": {
             "$ref": "../common.json#/$defs/uuid"
@@ -19,7 +19,8 @@
             "type": "string",
             "enum": [
               "monitor",
-              "coordinator"
+              "coordinator",
+              "telegram"
             ]
           },
           "session_id": {

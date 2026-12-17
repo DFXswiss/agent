@@ -297,6 +297,9 @@ RULES: tuple[TableRule, ...] = (
     # the notices of the org's monitors to their owner's hosted orchestrator (ADR-940 section 7, migration
     # 20261211195311_monitor_notice)
     TableRule("monitor_notice", TASK_ROWS),
+    # the restart prompts and Telegram messages of the org's monitors (ADR-1495, migration
+    # 20261217171500_monitor_message); a person's test message has no task and belongs to no organization's export
+    TableRule("monitor_message", TASK_ROWS),
     # the links between the org's tasks (ADR-455 section 4): both tasks are the org's, after the task rows
     TableRule("task_link", ORG_ROWS),
     # the tasks a person pinned to the top of "Who started whom" (ADR-715), open and ended ones: the org's rows

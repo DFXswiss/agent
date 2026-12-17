@@ -4,6 +4,7 @@
 |---|---|
 | `PUT /v1/device/telegram/{owner}` | `device:session` of the newest main session of the user's hosted orchestrator |
 | `GET /v1/me/telegram` | `user`: the status of the caller's bot |
+| `POST /v1/me/telegram/test` | `user`: one test message to the caller's own chats (ADR-1495 section 3, `post_test`) |
 
 The bridge of the runner that runs the user's hosted orchestrator (ADR-763, `GET /v1/me/orchestrator` `orchestrator`,
 also when closed) talks to Telegram and reports here what the page "Telegram" shows: the state of the bot (`unchecked`,
@@ -61,15 +62,18 @@ from pydantic import BaseModel, ConfigDict, Field
 from agent_hub.agents import hosted
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
-from agent_hub.auth.fields import Uuid7
+from agent_hub.auth.fields import Empty, Uuid7
 from agent_hub.credentials.routes import MAX_SAFE_INTEGER, BotId
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal
 from agent_hub.http.routing import HubRouter
+from agent_hub.monitorops import messages
+from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.platform.routes import in_transaction
 from agent_hub.sessions.derive import FINAL
+from agent_hub.sessions.effects import Effects
 from agent_hub.telegram import store
 
 router = HubRouter()
@@ -151,3 +155,28 @@ async def put_status(context: Context, principal: ActiveDevice, owner: str, body
 async def get_status(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
     user: UUID = user_id(principal)
     return {"telegram": await in_transaction(context, lambda connection: store.status(connection, user))}
+
+
+@router.post("/v1/me/telegram/test", auth="browser", right="user")
+async def post_test(context: Context, principal: CurrentPrincipal, _body: Empty) -> dict[str, Any]:
+    """`{message_id, ordered}`: one test message `Testnachricht: Monitor-Meldungen kommen an.` for the caller's own
+    Telegram chats through the path of the monitors' dead-man alert (ADR-1495 section 3,
+    `agent_hub.monitorops.messages.order_test`): at most one open per owner (a repeat answers the open one with
+    `ordered` false and writes nothing), `409 conflict` (reason `no_orchestrator`) without a hosted orchestrator;
+    audited `monitor.message`. The device that serves the caller's channel is told at once (`notice_now`)."""
+    user: UUID = user_id(principal)
+    now = context.clock()
+
+    def work(connection: Any) -> tuple[UUID, bool, Effects]:
+        message, ordered = messages.order_test(connection, user, now)
+        effects = Effects()
+        if not ordered:
+            unchanged()
+            return message, ordered, effects
+        for device in messages.telegram_devices(connection, user):
+            effects.hint(device, NOTICE_HINT, {})
+        return message, ordered, effects
+
+    message, ordered, effects = await in_transaction(context, work)
+    effects.flush()
+    return {"message_id": str(message), "ordered": ordered}

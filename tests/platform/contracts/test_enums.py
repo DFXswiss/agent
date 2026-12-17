@@ -324,6 +324,7 @@ KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 
 MONITOR_AUDIT = "monitor.update monitor.state monitor.wake monitor.run monitor.delivered"  # ADR-940 section 9
 MONITOR_OPS_AUDIT = "monitor.check_set monitor.mute"  # ADR-940 P2
 MONITOR_NOTICE_AUDIT = "monitor.notice monitor.turn"  # ADR-940 P3
+MONITOR_SELF_HEAL_AUDIT = "monitor.restart monitor.message"  # ADR-1495 (contracts/changes/ADR-1495.md)
 # ADR-110 section 6 (contracts/changes/DBG-01.md): a session queried the DFX debug endpoint.
 DBG01_AUDIT = "dfx.read"
 # ADR-524 section 6 (contracts/changes/CFP-01.md): a session deployed to Cloudflare Pages or rolled production back.

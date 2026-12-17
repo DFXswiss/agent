@@ -17,7 +17,11 @@ The kinds (`KINDS`), each a module of this package with `listed` and `outcome`:
 
 - `monitor` (`monitor`): the notices of monitors to their owner's hosted orchestrator (ADR-940 section 7, stored in
   `hub.monitor_notice` by `agent_hub.monitorops.notices`), one prompt per orchestrator session; before P4 the device
-  wrote their text (`agent_runner.monitor.notices`).
+  wrote their text (`agent_runner.monitor.notices`); and the restart prompt of a monitor session the hub placed after
+  a failed one (ADR-1495, `hub.monitor_message` channel `session`), to that session while it is live.
+- `telegram` (`telegram`): the monitors' messages to the owner's Telegram chats (ADR-1495, `hub.monitor_message`
+  channel `telegram`): no prompt - the device of the newest main session of the owner's hosted orchestrator, whatever
+  its state, sends the text to the linked chats; `refused` stores its `code`.
 - `coordinator` (`coordinator`): the jobs of the working mode `coordinator` to the task's own main session once its
   turn has ended (ADR-1417 section 5, stored in `hub.task_mode.driver_state` by `agent_hub.coordinator.store`), one
   prompt per job.

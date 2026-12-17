@@ -276,6 +276,14 @@ class Estate:
                 " VALUES (%s, %s, %s, 'turn_end', %s, %s, %s)",
                 (new_id(), self.task, scene.writer.id, now, now, scene.device.id),
             ),
+            (
+                # a Telegram message of the dead-man alert, sent by the device (ADR-1495,
+                # 20261217171500_monitor_message)
+                "INSERT INTO hub.monitor_message (id, task_id, owner_id, channel, event, text, ordered_at, outcome,"
+                " outcome_at, outcome_by) VALUES (%s, %s, %s, 'telegram', 'down', 'Monitor #1 läuft seit 01:15 nicht"
+                " mehr: keine Prüfung gemeldet. Neustart läuft.', %s, 'delivered', %s, %s)",
+                (new_id(), self.task, scene.writer.id, now, now, scene.device.id),
+            ),
         ]
 
     def _rows(self) -> None:

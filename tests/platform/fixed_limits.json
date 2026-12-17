@@ -4556,6 +4556,9 @@
   },
   "contracts/audit/task.due.json": {
    "/properties/notified/maximum": "integer"
+  },
+  "contracts/audit/monitor.restart.json": {
+   "/properties/attempt/maximum": "retry"
   }
  }
 }

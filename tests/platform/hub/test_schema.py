@@ -1570,6 +1570,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("asked_session", U),
         ("asked_ended_at", TS),
         ("asked_end_reason", T),
+        ("down_since", TS),  # 20261217171500_monitor_message
+        ("down_restart", T),
     ],
     "monitor_check": [
         ("task_id", U),
@@ -1649,6 +1651,22 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("ordered_at", TS),
         ("delivered_at", TS),
         ("delivered_by", U),
+    ],
+    # the restart prompts and Telegram messages of monitors (ADR-1495, 20261217171500_monitor_message): the hub's fixed
+    # texts with a task number and times only
+    "monitor_message": [
+        ("id", U),
+        ("task_id", U),
+        ("owner_id", U),
+        ("channel", T),
+        ("event", T),
+        ("text", T),
+        ("session_id", U),
+        ("ordered_at", TS),
+        ("outcome", T),
+        ("code", T),
+        ("outcome_at", TS),
+        ("outcome_by", U),
     ],
     # milestones (ADR-1049 section 1, migration 20261212151830_milestones): IDs, times, codes and counts; title, goal
     # and item texts are sealed events
@@ -2993,6 +3011,9 @@ PLAINTEXT_ALLOWED = {
     # the refusal of an auto-fix order: an error code of the contract, of the session's operation or the guest
     # (ADR-1088 section 8, migration 20261214082911_pr_auto_fix)
     ("pr_fix", "error_code"),
+    # the refusal of a monitor's Telegram message: a code of the device route's contract (no_bot, no_linked_chat,
+    # token_revoked, send_failed), never a text (ADR-1495, migration 20261217171500_monitor_message)
+    ("monitor_message", "code"),
     ("monitor_run", "result_sealed"),  # the run's result sealed under the workgroup key; the hub never opens it
     ("audit", "result"),  # closed list ok/denied/rejected/duplicate/failed
     ("session", "agent_path"),  # ordinals joined by dots, a subagent's place below its main agent (ADR-095)
@@ -3841,6 +3862,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "pr_fix",
             "pr_fix_state",
             "monitor_notice",
+            "monitor_message",  # never deleted (E-66, migration 20261217171500_monitor_message)
             "cost_hour",
             "unheld_cost_hour",
             "metric_rollup_2h",  # derived, never deleted (E-66, migration 20261214200254_metric_rollup_2h)

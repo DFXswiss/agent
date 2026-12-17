@@ -1388,6 +1388,23 @@
       "owner": "ADR-706"
     },
     {
+      "method": "POST",
+      "path": "/v1/me/telegram/test",
+      "name": "me-telegram-test",
+      "section": "4.8",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/me-telegram-test.request.json",
+      "response": "api/me-telegram-test.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1495"
+    },
+    {
       "method": "GET",
       "path": "/v1/whiteboards",
       "name": "whiteboards-list",

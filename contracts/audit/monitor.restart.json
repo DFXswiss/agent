@@ -1,0 +1,42 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/monitor.restart.json",
+  "title": "audit detail monitor.restart",
+  "description": "detail of audit rows with action monitor.restart: the hub placed a monitor's main session again after a main session that failed (ADR-1495 section 1; actor the hub, target the task): the new session, the failed one with the reason of its failure, the number of the monitor placement within the hour (at most 3) and the restart prompt ordered for the new session. Metadata only; every value is flat.",
+  "type": "object",
+  "properties": {
+    "session_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "failed_session_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "failed_reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3
+    },
+    "notice_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "session_id",
+    "failed_session_id",
+    "failed_reason",
+    "attempt",
+    "notice_id"
+  ],
+  "additionalProperties": false
+}
