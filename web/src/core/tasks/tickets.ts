@@ -10,7 +10,8 @@
 //   placement), with the optional `urgency`, `assignee_id`, `topic_id`; the hub answers `session: null`. The prepared
 //   body is kept by the caller: a retry sends the identical request (same IDs, same bytes).
 // - `putFields`: `PUT /v1/tasks/{task}/fields` with the changed status, urgency, person or topic (null clears the last
-//   two); the answer's row enters the store. `completed` closes the task, `todo`/`inProgress` reopen a closed one.
+//   two); the answer's row enters the store (not after a sign-out). `completed` closes the task, `todo`/`inProgress`
+//   reopen a closed one.
 // - `writeMeta`: a new sealed `task.meta` with the full set of the sealed fields (`POST /v1/events`), read into the
 //   store at once; the row is loaded again so that it names the new title event. An edit goes through `editMeta`: it
 //   reads the task's own newest `task.meta` first (`readMeta`, filter `task=`) and never writes over fields it does
@@ -248,7 +249,9 @@ export async function sendCapture(context: TasksContext, prepared: PreparedCaptu
 
 // --- edit ---
 
-/** `PUT /v1/tasks/{task}/fields` with the given hub fields; the answer's row enters the store. */
+/**
+ * `PUT /v1/tasks/{task}/fields` with the given hub fields; the answer's row enters the store (not after a sign-out).
+ */
 export async function putFields(context: TasksContext, task: TaskRow, fields: HubFields): Promise<TaskRow> {
   if (Object.keys(fields).length === 0) return task;
   const generation = context.store.generation;
