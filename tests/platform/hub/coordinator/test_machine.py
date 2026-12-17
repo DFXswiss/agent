@@ -633,6 +633,20 @@ def test_a_later_review_1_waits_for_its_scope_and_names_it() -> None:
     assert (second.order.kind, second.order.scope) == ("review_2", None)  # Review 2 stays a full review
 
 
+def test_a_scoped_review_1_job_starts_the_light_checks_and_a_carried_review_1_counts() -> None:
+    """ADR-1476 with ADR-1478: the first `review_1` job of a later head carries both the hub's scope and the head's
+    light checks; a red light check after a carried clean Review 1 gives the fix job without run 1, since the carried
+    review counts as the head's Review 1 (ADR-1468)."""
+    found = facts(scopable=True, scope_on=True, light=LIGHT, branch="feature")
+    first = step(found, replace(observed(), scope=scoped()))
+    assert first.order is not None
+    assert (first.order.kind, first.order.scope, first.order.light, first.lit) == ("review_1", scoped(), LIGHT, True)
+    carried = facts(carriable=frozenset({1}), light=LIGHT, branch="feature", light_ran=True, ci="failure")
+    fixing = step(carried, observed(judged(1)))
+    assert fixing.order is not None
+    assert (fixing.order.kind, fixing.order.run, fixing.running) == ("fix_checks", None, None)
+
+
 def test_a_carried_head_that_needs_its_own_review_1_gets_the_scope() -> None:
     """A carried Review 1 whose light checks did not start falls back to the head's own Review 1 (ADR-1468): that job
     names the hub's scope (ADR-1476); while the carried Review 1 counts, the scope is not used."""
@@ -740,6 +754,10 @@ def test_every_job_has_the_hub_s_text() -> None:
         ' "base": "develop"}}'
     ) in app
     assert "0a." not in review1
+    # a scoped Review 1 job (ADR-1476) names the light checks as well: it is the head's only job that names them
+    scoped_lit = texts.text(_order("review_1", run=1, scope=scoped(), light=LIGHT, branch="feature"), REPO, 7)
+    assert "0. A later round: the hub scoped this Review 1" in scoped_lit
+    assert "0a. Start the light checks of this head now" in scoped_lit
     stop = texts.text(_order("fix_checks", run=1), REPO, 7)
     assert texts.STOP_REVIEW in stop
     assert texts.STOP_REVIEW not in texts.text(_order("fix_checks"), REPO, 7)

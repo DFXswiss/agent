@@ -280,9 +280,9 @@ def _review(order: Order, repo: str, number: int) -> list[str]:
             " review-scope as your rules say; for the class merge or markdown give the subagent the reduced review"
             " prompt it writes instead of the prompt below."
         )
-        if order.light:
-            steps.append(LIGHT_STEP.format(calls=_dispatches(order, repo, number)))
-    else:
+    if run == 1 and order.light:  # ADR-1478: also in a scoped job (ADR-1476), the head's only one naming them
+        steps.append(LIGHT_STEP.format(calls=_dispatches(order, repo, number)))
+    if run != 1:
         if order.carried[0] is not None:
             steps.append(
                 f"0. Review 1 of head {_short(order.carried[0])} (comment {order.comments[0]}) carries over to this"
