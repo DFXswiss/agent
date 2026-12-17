@@ -897,6 +897,19 @@ def _http_date(offset: timedelta) -> str:
     return format_datetime(datetime.now(timezone.utc) + offset, usegmt=True)
 
 
+def test_deeply_nested_body_is_invalid_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    # CPython's json decoder raises RecursionError, not ValueError, for a body
+    # nested deeply enough; it must be reported like any other invalid JSON.
+    def nested(_self: httpx.Response, **_kwargs: Any) -> Any:
+        raise RecursionError("maximum recursion depth exceeded while decoding a JSON array")
+
+    monkeypatch.setattr(httpx.Response, "json", nested)
+    with pytest.raises(StoreError) as info:
+        _answer(httpx.Response(200, text="[[[]]]"))
+    assert str(info.value) == f"{WINDOWS_LABEL} returned invalid JSON"
+    assert isinstance(info.value.__cause__, RecursionError)
+
+
 def test_rate_limit_carries_the_retry_after_seconds() -> None:
     with pytest.raises(UsageRateLimited) as info:
         _answer(httpx.Response(429, headers={"Retry-After": "166"}, json={"error": {}}))
