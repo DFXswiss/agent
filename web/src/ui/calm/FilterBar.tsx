@@ -81,7 +81,7 @@ function Chip({ chip, testId }: { readonly chip: FilterChip; readonly testId: st
   return (
     <button
       type="button"
-      className="inline-flex min-h-11 min-w-0 items-center gap-2 rounded-full border border-gray-300 bg-white px-4 break-words text-left text-sm text-gray-800"
+      className="inline-flex min-h-11 min-w-0 items-center gap-2 rounded border border-gray-300 bg-white px-4 break-words text-left text-sm text-gray-800"
       aria-label={t('calm.filter.chip.remove', params)}
       onClick={() => chip.onRemove()}
       data-testid={`${testId}.chip`}

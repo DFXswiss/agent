@@ -165,7 +165,7 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
   return (
     // the marker tells the calm-page guard that this is a full-list sub-page, which may be long (`e2e/volume/calm.ts`)
     <main
-      className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4"
+      className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-4 p-4"
       data-calm-page="full-list"
       data-testid={testId}
     >

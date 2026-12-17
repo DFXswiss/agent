@@ -331,7 +331,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
               <li key={chip}>
                 <button
                   type="button"
-                  className="min-h-11 rounded-full border border-gray-300 px-4 text-sm"
+                  className="min-h-11 rounded border border-gray-300 px-4 text-sm"
                   onClick={() => fill(chip)}
                   data-testid={`composer.chip.${chip}`}
                 >
