@@ -417,20 +417,41 @@ def _outbox(keys: Keys, session: str, label: str) -> tuple[dict[str, list[float]
     return figures, changed
 
 
-def _first_placement(keys: Keys, first: str) -> dict[str, list[float]]:
-    """The figures of the ADR-818 amendment of 2026-12-17: the order a refusal names at the newest order of a session
-    with many orders (`limits.ordered_before`, whose `EXISTS` reads every earlier order of the session), and a `401` of
+STAYED = 200
+"""The orders of the session whose newest order `_first_placement` measures, all on one access: far more than a
+session gets in its life (an order changes only with its access or its wait)."""
+
+
+def _first_placement(keys: Keys) -> dict[str, list[float]]:
+    """The figures of the ADR-818 amendment of 2026-12-17: the order a refusal names at the newest of `STAYED` orders
+    of a session that all named the same access (`limits.ordered_before`: its `EXISTS` finds no other access, so it
+    reads every earlier order of the session - the worst case), and a `401` of
     a first placement within the grace pushed through the outbox - it now blocks the own subscription, and the hub
     decides again for the sessions on it. Before each push the session of the push before stops, the limits of the
     own subscription end and a new session is placed on it, so every push finds the same sessions on the record."""
     own = limits.own_key(keys.bill.scene.writer.id)
     figures: dict[str, list[float]] = {}
-    [(newest,)] = keys.rows("SELECT max(seq) FROM hub.access_decision WHERE session_id = %s", first)
-    assert newest > 1
+    keys.execute(
+        "UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s AND ended_at IS NULL", _now(keys), own
+    )
+    stayed = _claude(keys)
+    # its later orders name the same access, as decisions made again that kept it would
+    keys.execute(
+        "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen, wait,"
+        " reason, candidates, applied, decided_at) SELECT gen_random_uuid(), d.session_id, n, d.org_id, d.device_id,"
+        " d.trigger, d.kind, d.source, d.chosen, d.wait, d.reason, d.candidates, d.applied, d.decided_at"
+        " FROM hub.access_decision d, generate_series(2, %s) n WHERE d.session_id = %s AND d.seq = 1",
+        STAYED,
+        stayed,
+    )
     with keys.hub.pool.connection() as connection:
-        figures["_ORDERED at the newest order (limits.ordered_before)"] = _slowest(
-            lambda: limits.ordered_before(connection, UUID(first), newest)
+        found = limits.ordered_before(connection, UUID(stayed), STAYED)
+        assert found is not None
+        assert found[2] is False
+        figures[f"_ORDERED at the newest of {STAYED} orders on one access (limits.ordered_before)"] = _slowest(
+            lambda: limits.ordered_before(connection, UUID(stayed), STAYED)
         )
+    keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", stayed)
     placed: list[str] = []
 
     def place() -> None:
@@ -541,7 +562,7 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
     timed, _pinned_changed = _outbox(keys, codex, "pinned session")
     figures.update(timed)
     if not BEFORE:  # the cases of this change's own calls (module docstring)
-        figures.update(_first_placement(keys, first))
+        figures.update(_first_placement(keys))
         figures.update(_after_only(keys, codex, own, now))
     # one line per figure, each at the start of a line (pytest's progress may stand before the first print): the slowest
     # call (the figure held to the bound), then every call in milliseconds
