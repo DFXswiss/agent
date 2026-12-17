@@ -445,6 +445,19 @@ describe('setting a pull request’s auto-fix', () => {
     expect(autoFixOf(t.store.getState().pulls, t.org, ref)).toEqual(answer);
   });
 
+  it('returns the hub’s answer but stores nothing when it comes after a sign-out', async () => {
+    const t = await taskWorld();
+    featureOn(t);
+    const ref = { repo: 'Org/App', number: 7 };
+    t.client.on(`PUT /v1/orgs/${t.org}/pulls/Org/App/7/auto-fix`, () => {
+      // a sign-out while the setting is sent
+      t.store.reset();
+      return FIX;
+    });
+    expect(await setAutoFix(t.context, t.org, ref, 'on')).toMatchObject({ setting: 'on', state: 'handed' });
+    expect(t.store.getState().pulls.autoFix).toEqual({});
+  });
+
   it('changes nothing for no entries', () => {
     const store = createStore();
     const before = store.getState().pulls;

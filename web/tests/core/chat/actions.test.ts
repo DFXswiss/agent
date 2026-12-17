@@ -247,4 +247,23 @@ describe('loadSession', () => {
     expect(t.store.getState().tasks.sessions).toEqual({});
     expect(t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(0);
   });
+
+  it('writes no detail after a sign-out during the task’s load or a failed request', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/sessions/${SESSION}`, () => ({ session: sessionRow(t), transitions: [], children: ['c1'] }));
+    t.client.on(`GET /v1/tasks/${TASK}`, () => {
+      // a sign-out while the session's task is loaded
+      t.store.reset();
+      return { task: taskRow(t), sessions: [] };
+    });
+    expect((await loadSession(t.context, SESSION))!.session_id).toBe(SESSION);
+    expect(t.store.getState().sessions.details).toEqual({});
+    t.client.on(`GET /v1/sessions/${SESSION}`, () => {
+      // a sign-out while the session is read, then the hub refuses
+      t.store.reset();
+      throw new HubError('forbidden', 403);
+    });
+    expect(await loadSession(t.context, SESSION)).toBeNull();
+    expect(t.store.getState().sessions.details).toEqual({});
+  });
 });
