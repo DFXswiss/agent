@@ -986,7 +986,7 @@ A fork's pull request gets no CI from the gate, and no workflow approves a held 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
 starts only the jobs that decide something about it: `platform-static`, which the gate dispatches for an ordinary pull request only when the change touches the platform paths its script lists (a release pull request takes it from the push run of its head on every commit), and
 `platform-pr-check`, one job of a few minutes that also runs the fast consistency tests of `tests/platform/light-consistency.json` and, when the change touches what the release build reads, the release build checks of the web client (`make platform-web-check`).
-On every run `platform-pr-check` also runs the static checks of the web client and the E2E harness (`make platform-static-web`: eslint, prettier, tsc, ruff and mypy), which `platform-web` and `platform-e2e` run again.
+On every run `platform-pr-check` also runs the static checks of the web client and the E2E harness (`make platform-static-web`: eslint, prettier, tsc, ruff and mypy); for the E2E harness this is their only CI run, since no workflow runs `make platform-e2e`.
 
 A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of
 `scripts/affected_tests.py`, #621) selects the whole suite, the guest tests and the whole gate for an event that is no

@@ -143,9 +143,10 @@ jobs:
       - name: The fast consistency tests of the web client
         run: python3 -I scripts/light_consistency.py web
       # The static checks of the web client and the E2E harness (Makefile `platform-static-web`: eslint, prettier and
-      # tsc of web/ and e2e/platform, ruff and mypy of e2e/platform; no build, test, service or browser). They ran only
-      # in the heavy suites platform-web and platform-e2e, so formatting and type errors reached develop unnoticed and
-      # turned the release red (#1434, #1482). Every run runs them, without a condition: they need seconds.
+      # tsc of web/ and e2e/platform, ruff and mypy of e2e/platform; no build, test, service or browser). Those of web/
+      # ran only in the heavy suite platform-web, those of e2e/platform in no workflow at all (only the local
+      # `make platform-e2e`), so formatting and type errors reached develop unnoticed and turned the release red
+      # (#1434, #1482). Every run runs them, without a condition: about one and a half minutes.
       - name: The static checks of the web client and the E2E harness
         run: make PYTHON=python3 platform-static-web
       # The release build checks of the web client (Makefile `platform-web-check`, web/scripts/build-check.mjs). A

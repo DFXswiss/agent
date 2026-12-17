@@ -5953,9 +5953,9 @@ def test_without_the_web_check_step_the_pin_fails() -> None:
         _web_check_step(workflows)
 
 
-# The static checks of the web client and the E2E harness before a merge (#1489). eslint, prettier and tsc of web/
-# and e2e/platform ran only in the heavy suites platform-web and platform-e2e, so prettier findings reached develop
-# and turned release #1434 red (#1482). The required light job `check` now runs them on every run, without a condition.
+# The static checks of the web client and the E2E harness before a merge (#1489). Those of web/ ran only in the heavy
+# suite platform-web, those of e2e/platform in no workflow (only the local `make platform-e2e`), so prettier findings
+# reached develop and turned release #1434 red (#1482). The required light job `check` now runs them on every run.
 
 WEB_STATIC_STEP = "The static checks of the web client and the E2E harness"
 WEB_STATIC_RECIPE = (
