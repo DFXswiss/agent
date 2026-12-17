@@ -88,7 +88,7 @@ def _field_trees() -> list[tuple[str, dict[str, Any]]]:
                     if op in (query.IN, query.NOT_IN)
                     else _leaf(name, op, value=codes[-1])
                 )
-            elif entry.kind == query.TIME:
+            elif entry.kind in (query.TIME, query.DAY):
                 one = _leaf(name, op, value="2026-12-11")
             else:
                 one = _leaf(name, op, value=large.values_of(entry.kind, 1)[0])

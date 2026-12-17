@@ -41,6 +41,7 @@ import psycopg
 from agent_hub.attention.read import readable_workgroups
 from agent_hub.attention.store import with_attention
 from agent_hub.boards import store
+from agent_hub.clock import system_clock
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
@@ -284,18 +285,29 @@ def _view_figures(
     )
 
 
-def _rows(connection: Connection, user: UUID, ids: Sequence[UUID]) -> tuple[list[dict[str, Any]], list[Any]]:
-    """The task rows of `ids` in that order, with their attention, and the per-reader parts beside them."""
+def _rows(
+    connection: Connection, user: UUID, ids: Sequence[UUID], options: reader.Reading | None = None
+) -> tuple[list[dict[str, Any]], list[Any]]:
+    """The task rows of `ids` in that order, with their attention, and the per-reader parts beside them for the
+    reader's options of the request (`agent_hub.tasks.reader.Reading`). Without options the reader's day is the UTC day
+    of the system clock, as for a request that names no `tz`; the board's routes always pass the request's options,
+    other readers of a page of cards (the sprint views of WM-07) keep their call of three arguments."""
+    if options is None:
+        options = reader.reading(None, system_clock())
     if not ids:
         return [], []
+    # the figures of the cards' links read once for the page (`rows.pr_links_join`, as the rank page of the task list)
     found = {
         row[0]: row
         for row in connection.execute(
-            f"SELECT {rows.TASK_COLUMNS} FROM hub.task t WHERE t.id = ANY(%s::uuid[])", (list(ids),)
+            "WITH page AS MATERIALIZED (SELECT DISTINCT unnest(%s::uuid[]) AS id)"
+            f" SELECT {rows.task_columns('pl')} FROM page JOIN hub.task t ON t.id = page.id"
+            f" {rows.pr_links_join('page', 'pl')}",
+            (list(ids),),
         ).fetchall()
     }
     tasks = with_attention(connection, [rows.task_row_json(found[task]) for task in ids])
-    return tasks, reader.readers(connection, user, list(ids))
+    return tasks, reader.readers(connection, user, list(ids), options)
 
 
 def _board(connection: Connection, user: UUID, org: UUID, ref: store.BoardRef) -> tuple[dict[str, Any], list[UUID]]:
@@ -311,15 +323,16 @@ def view(
     *,
     lane: str | None,
     where: Any,
+    options: reader.Reading,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/boards/{board}/view` (module docstring). `where` answers the query's condition for the
-    workgroups the caller reads (called once)."""
+    workgroups the caller reads (called once); `options` are the reader's of the request (`tz`) for `readers`."""
     board, readable = _board(connection, user, org, ref)
     asked = Asked(check_lane(board["swimlane"], lane), where(readable))
     with task_query.bounded(connection, True):
         counts, first, categories, lanes, total, wip = _view_figures(connection, board, org, readable, asked)
     ids = [UUID(task) for _column, task in first]
-    tasks, readers = _rows(connection, user, ids)
+    tasks, readers = _rows(connection, user, ids, options)
     by_id = {task["task_id"]: task for task in tasks}
     per_column: dict[str, list[dict[str, Any]]] = {}
     for column, task in first:
@@ -387,7 +400,7 @@ def encode_cursor(data: dict[str, Any]) -> str:
     return b64u_encode(canonical(data))
 
 
-def _decode(text: str) -> dict[str, Any]:
+def decode_cursor(text: str) -> dict[str, Any]:
     """The object of a cursor of this module; anything else - of any length - is `400 request_invalid` at `/cursor`."""
     try:
         if len(text) > CURSOR_MAX:
@@ -404,7 +417,7 @@ def _card_cursor(connection: Connection, org: UUID, readable: Sequence[UUID], te
     """The rank after which the next page of cards starts: the rank the cursor's task - the last card of the page
     before - holds now. The cursor names that task, never a rank (the rank is hub-internal); a cursor whose task is no
     task of the organization the caller reads is `400 request_invalid` at `/cursor`."""
-    data = _decode(text)
+    data = decode_cursor(text)
     try:
         task = UUID(data.get("id"))
         if set(data) != {"id"} or str(task) != data["id"]:
@@ -421,7 +434,7 @@ def _card_cursor(connection: Connection, org: UUID, readable: Sequence[UUID], te
 
 
 def _lane_cursor(text: str) -> tuple[int, int, str]:
-    data = _decode(text)
+    data = decode_cursor(text)
     empty, count, key = data.get("e"), data.get("n"), data.get("k")
     if (
         empty not in (0, 1)
@@ -444,10 +457,11 @@ def column_cards(
     where: Any,
     cursor: str | None,
     limit: int,
+    options: reader.Reading,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards`: the cards of one live column by rank, a page after
     the card `cursor` names (`_card_cursor`), with `total`, the column's count under the same filters (`404 not_found`
-    for a column the board does not show)."""
+    for a column the board does not show), and `readers` for the reader's options of the request."""
     board, readable = _board(connection, user, org, ref)
     if column not in {found["column_id"] for found in board["columns"] if found["archived_at"] is None}:
         raise HubError("not_found")
@@ -466,7 +480,7 @@ def column_cards(
             (*params, column, *(() if after is None else (after,)), limit + 1),
         ).fetchall()
     shown = found[:limit]
-    tasks, readers = _rows(connection, user, [task for task, _rank in shown])
+    tasks, readers = _rows(connection, user, [task for task, _rank in shown], options)
     more = len(found) > limit
     return {
         "tasks": tasks,

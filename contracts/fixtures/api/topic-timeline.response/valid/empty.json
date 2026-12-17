@@ -1,0 +1,16 @@
+{
+  "rows": [],
+  "readers": [],
+  "links": [],
+  "summary": {
+    "epics_open": 0,
+    "due_in_window": 0,
+    "late_links": 0
+  },
+  "window": {
+    "from": "2026-12-01",
+    "to": "2027-03-01"
+  },
+  "next_cursor": null,
+  "total": 0
+}

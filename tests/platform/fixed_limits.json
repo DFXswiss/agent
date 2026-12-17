@@ -2298,6 +2298,12 @@
   "src/agent_runner/notices/delivery.py": {
    "TEXT_MAX": "size"
   },
+  "src/agent_hub/dates/timeline.py": {
+   "LINKS_MAX": "answer",
+   "PAGE_MAX": "page",
+   "WINDOW_MAX": "time"
+  },
+
   "src/agent_hub/device/ci.py": {
    "PAGE_MAX": "page"
   },
@@ -4531,6 +4537,15 @@
   },
   "contracts/api/device-task-ci.response.json": {
    "/properties/events/maxItems": "page"
+  },
+
+  "contracts/api/topic-timeline.response.json": {
+   "/properties/links/maxItems": "answer",
+   "/properties/readers/maxItems": "page",
+   "/properties/rows/maxItems": "page"
+  },
+  "contracts/audit/task.due.json": {
+   "/properties/notified/maximum": "integer"
   }
  }
 }
