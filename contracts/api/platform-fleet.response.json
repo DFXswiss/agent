@@ -474,6 +474,51 @@
         "active_sessions"
       ],
       "additionalProperties": false
+    },
+    "hardware_total": {
+      "type": "object",
+      "description": "the hardware of the listed devices (after the cap: the rows of this answer): devices the listed devices, cpus the sum of their logical CPUs (capacity.cpus) over the cpus_devices that reported a count above zero, memory_total_mib the sum of their installed RAM (capacity.memory_total_mib) over the memory_devices that reported it; a sum is null while no listed device reported its figure. Sums only, never a share. Absent from an older hub",
+      "properties": {
+        "devices": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "cpus": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the sum of the logical CPUs of the listed devices that reported them"
+        },
+        "cpus_devices": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "memory_total_mib": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/count"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the sum of the installed RAM in MiB of the listed devices that reported it"
+        },
+        "memory_devices": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "devices",
+        "cpus",
+        "cpus_devices",
+        "memory_total_mib",
+        "memory_devices"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [
