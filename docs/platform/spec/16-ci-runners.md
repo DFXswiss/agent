@@ -2895,7 +2895,7 @@ GitHub Actions stays off (D-2 (e)); the DEV and STG hosts of a product repositor
    The checks and the push are those of `agent_runner.ci.publish` (`check_archive`, `Publisher.state`, `Publisher.retag`, `Publisher.publish`).
    The loop of the build rules at the hub, the credential steps of the central executor on the hub's orders, the build VM and the archives over the archive channel are ADR-538 section 4c points 2 to 5: the loop, the executor's steps and the device's build job are built (#1419, [central-executor.md section 10](../runbooks/central-executor.md#10-image-builds-the-loop-at-the-hub-p4-q3-part-b)).
    Their seams read the records of point 1 (`agent_hub.centralbuilds.seams`, `agent_runner.central.buildseams`): the hub reads the branch heads only of the rules the root signed, and orders a step only of an executor that announces `central.builds` and reported its channel.
-   The archive channel's transport (the executor's TLS front of D-538-6) and the CI area's build without a repository are not built, so no executor announces `central.builds` and no image is built yet.
+   The CI area's build without a repository is built (#1461); only the archive channel's transport (the executor's TLS front of D-538-6, task #1589 on agent.dfx.swiss) is not built, so no executor announces `central.builds` and no image is built yet.
 
 Tests:
 - `tests/platform/hub/central/test_build_secrets.py`: the two secrets, the operator's command and the executor's refusals;
