@@ -23,6 +23,7 @@ from agent_platform import (
     credkey,
     creds,
     customfields,
+    dates,
     devicepause,
     deviceretire,
     devices,
@@ -157,4 +158,5 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     watchers.register,
     worklogs.register,
     sprints.register,
+    dates.register,
 )

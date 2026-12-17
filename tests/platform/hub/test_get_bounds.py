@@ -273,6 +273,8 @@ BOUNDS: dict[str, str] = {
     "/v1/tasks/{task}/watchers": "paged",
     # ADR-906 section 9 (WM-16b), agent_hub.worklogs.store: `before` and `limit` (LIST_MAX 200)
     "/v1/tasks/{task}/worklogs": "paged",
+    # ADR-906 section 5 (WM-09), agent_hub.dates.timeline: `cursor` and `limit` (PAGE_MAX 100), at most 1000 links
+    "/v1/orgs/{org}/topics/{topic}/timeline": "paged",
     # ADR-477 section 7: the operator adds entries one by one with their source
     "/v1/orgs/{org}/market-prices": "structural: the platform's market price list (administrative set)",
     # ADR-1010: every person with people=all (agent_hub.costs.read.PEOPLE_MAX), 1000 tasks and models

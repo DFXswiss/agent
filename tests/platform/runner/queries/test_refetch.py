@@ -59,7 +59,29 @@ async def rows_of(k: RKit, task: str) -> dict[str, int]:
 
 
 def refetches(k: RKit) -> list[str]:
-    return [target for target in k.env.hub.targets("/v1/device/pull") if "kinds=" in target]
+    # without the begin of a scope (`heads=true`, ADR-538 section 6a), which reads the state kinds, not the task's
+    return [t for t in k.env.hub.targets("/v1/device/pull") if "kinds=" in t and "heads=true" not in t]
+
+
+def test_an_event_of_the_task_that_fails_its_checks_is_left_out(rig: Rig) -> None:
+    """The hub narrows the read to the task (`task`, ADR-538 section 6a); an event of the task it answers that fails
+    the checks (here the signature of another event) is left out of the read, never kept."""
+
+    async def body(k: RKit) -> None:
+        k.events.prompt(TASK, "one")  # 1
+        k.events.prompt(TASK, "two")  # 2
+        await k.pull()
+        await wipe_reads(k, TASK)
+        events = k.env.world.events[WG]
+        donor = next(sealed for seq, sealed in events if seq == 1)
+        forged = next(i for i, (seq, _sealed) in enumerate(events) if seq == 2)
+        events[forged] = (2, {**events[forged][1], "sig": donor["sig"]})
+        kinds = projection.MESSAGE_KINDS
+        found = await refetch.fetch(k.env.context, org_id=ORG, scope_id=WG, task_id=TASK, kinds=kinds)
+        assert [row.scope_seq for row in found] == [1]
+        assert len(refetches(k)) == 1
+
+    run(rig, body)
 
 
 def test_the_reads_of_a_wiped_task_ask_the_hub_again_and_keep_nothing(rig: Rig) -> None:
@@ -248,13 +270,14 @@ def test_the_hub_is_asked_page_by_page_up_to_the_mark(rig: Rig, monkeypatch: pyt
         k.env.world.pull_page = 1
         found = await refetch.fetch(context, org_id=ORG, scope_id=WG, task_id=TASK, kinds=kinds)
         assert [row.scope_seq for row in found] == [1, 4]
-        assert len(refetches(k)) == 4  # one event a page, up to the mark (the hub leaves out other kinds)
+        # one event a page, up to the mark (the hub leaves out other tasks, `task`, and other kinds)
+        assert len(refetches(k)) == 3
         # the hub still has more after `PAGES_MAX` pages: the read is refused, never answered with a part of the chat
         monkeypatch.setattr(refetch, "PAGES_MAX", 1)
         with pytest.raises(ReadRefused) as refused:
             await refetch.fetch(context, org_id=ORG, scope_id=WG, task_id=TASK, kinds=kinds)
         assert refused.value is device_api.HUB_UNAVAILABLE
-        assert len(refetches(k)) == 5
+        assert len(refetches(k)) == 4
         assert f"runner.queries refetch_cut scope={WG} pages=1\n" in k.env.log()
         monkeypatch.setattr(refetch, "PAGES_MAX", 1000)
         # a hub that answers only what was not asked (another scope, an old position) ends the read
@@ -374,15 +397,15 @@ def test_a_name_of_a_wiped_task_costs_one_request(rig: Rig) -> None:
 
         assert await name(refetch.TITLE) == "Fix the login"
         assert len(refetches(k)) == 1
-        assert refetches(k)[-1].endswith(f"cursor={WG}:1&kinds=task.meta&limit=1")
+        assert refetches(k)[-1].endswith(f"cursor={WG}:1&kinds=task.meta&limit=1&task={TASK}")
         assert await name(refetch.AGENT_NAME) == "Login doctor"
         assert len(refetches(k)) == 2
-        assert refetches(k)[-1].endswith(f"cursor={WG}:3&kinds=task.agent_name&limit=1")
+        assert refetches(k)[-1].endswith(f"cursor={WG}:3&kinds=task.agent_name&limit=1&task={TASK}")
         # a title kept without its position: the whole scope up to the mark
         async with k.env.pool.connection() as conn, conn.transaction():
             await conn.execute("UPDATE runner.read_refetch SET title_seq = 0, agent_name_seq = NULL")
         assert await name(refetch.TITLE) == "Fix the login"
-        assert refetches(k)[-1].endswith(f"cursor={WG}:0&kinds=task.meta&limit={refetch.PAGE_LIMIT}")
+        assert refetches(k)[-1].endswith(f"cursor={WG}:0&kinds=task.meta&limit={refetch.PAGE_LIMIT}&task={TASK}")
         # an agent name the device never kept: none, no request
         before = len(refetches(k))
         assert await name(refetch.AGENT_NAME) is None

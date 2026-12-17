@@ -1,4 +1,5 @@
-// Generates the error catalogs src/core/i18n/errors.{de,en}.json (06-web.md section 2.5, ADR-027 section 4).
+// Generates the error catalogs src/core/i18n/errors.{de,en}.json and the list of their codes errors.codes.json
+// (06-web.md section 2.5, ADR-027 section 4).
 //
 // The list of codes comes only from the closed enums in contracts/enums/; the texts ({title, body, action} per
 // locale) are maintained in scripts/error-texts.json. The script refuses a code without texts in every locale and
@@ -69,14 +70,23 @@ export function buildCatalogs(codes, texts) {
 
 export const render = (catalog) => `${JSON.stringify(catalog, null, 2)}\n`;
 export const catalogFile = (locale, dir = CATALOG_DIR) => join(dir, `errors.${locale}.json`);
+/**
+ * The sorted codes of the catalogs, `errors.codes.json`: the first load knows which codes have texts (the client maps
+ * a hub error onto them) without the texts, which are lazily loaded chunks (06-web.md section 12.2).
+ */
+export const codesFile = (dir = CATALOG_DIR) => join(dir, 'errors.codes.json');
 
-/** Writes (or with `check` compares) the catalogs; returns the stale files. */
+/** Writes (or with `check` compares) the catalogs and the list of their codes; returns the stale files. */
 export function generate({ check = false, enumsDir = ENUMS_DIR, textsFile = TEXTS_FILE, outDir = CATALOG_DIR } = {}) {
-  const catalogs = buildCatalogs(contractCodes(enumsDir), readJson(textsFile));
+  const codes = contractCodes(enumsDir);
+  const catalogs = buildCatalogs(codes, readJson(textsFile));
+  const files = [
+    ...LOCALES.map((locale) => [catalogFile(locale, outDir), catalogs[locale]]),
+    [codesFile(outDir), codes],
+  ];
   const stale = [];
-  for (const locale of LOCALES) {
-    const file = catalogFile(locale, outDir);
-    const text = render(catalogs[locale]);
+  for (const [file, content] of files) {
+    const text = render(content);
     if (readOrNull(file) === text) continue;
     stale.push(file);
     if (!check) writeFileSync(file, text);

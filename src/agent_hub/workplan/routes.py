@@ -1,4 +1,4 @@
-"""Routes of the sprints area (03-api.md section 4.6.13; ADR-906 section 4, work package WM-07). Every route belongs to
+"""Routes of the sprints area (03-api.md section 4.6.14; ADR-906 section 4, work package WM-07). Every route belongs to
 the feature `work_management`: while it is off in the hub's environment the app is built without them
 (`agent_hub.http.routing.served_routes`).
 

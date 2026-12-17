@@ -234,6 +234,18 @@ describe('loading', () => {
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: 'x' }));
     await expect(pullOperationEvents(t.context, row(t))).rejects.toMatchObject({ code: 'unavailable' });
   });
+
+  it('reads nothing in when the operation events arrive after a sign-out', async () => {
+    const t = await taskWorld();
+    const item = { scope_seq: 4, received_at: null, event: {} };
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      // a sign-out while the events are pulled
+      t.store.reset();
+      return { events: [item], next_before: null, head: 9 };
+    });
+    expect(await pullOperationEvents(t.context, row(t))).toBe(1);
+    expect(t.ingested).toEqual([]);
+  });
 });
 
 describe('rounds and sign-out', () => {

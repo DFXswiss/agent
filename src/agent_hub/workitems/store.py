@@ -115,7 +115,10 @@ of this release they hold already (advisory locks are re-entrant), so the trigge
 trigger `task_rank_assign` takes no lock. A write that names none of these fields, and an insert without a topic (a
 captured task of a person request, a task created without one), takes none of the three locks. The writes of types,
 topic offers and boards take only the configuration lock (`CONFIG_LOCK`), the rows of their own objects and the audit
-lock, never 1, 2 or 2b. So the advisory locks of this order never close a circle between two writers of this release
+lock, never 1, 2 or 2b. The dates (ADR-906 section 5) add no lock: their write is a field of the fields route (its
+task's row, 3), and the due-day job (`agent_hub.dates.due`) locks no task row - it inserts the keys of its own table
+`hub.task_due_day` (a second run waits there for the first one's commit) and its notifications, then takes the audit
+lock (4). So the advisory locks of this order never close a circle between two writers of this release
 (`test_lock_order.py` records the order of every path); rows of tasks still can: a spread of ranks
 (`agent_hub.boards.ranks`) locks the rows of neighbours after the moved task's row, and a write that holds such a row
 and waits for the moved one meets the database's deadlock detection. The previous hub code, during a rollout or after

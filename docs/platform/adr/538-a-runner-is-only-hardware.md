@@ -34,6 +34,7 @@ the family `google` stays relay only.
 Amended 2026-12-14 (owner decision 14.12.2026, rule E-83, pull request #1137, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)): the read of the pull requests of the core repositories is no function of the central executor; the hub runs it itself with a read-only GitHub App whose key lies in the hub's service environment;
 no runner device holds or reads anything for it.
 Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): where this decision bounds a declared work VM size by the device's setting, that setting is `WORKVM_MAX_CPUS`, the number of cores, instead of `WORKVM_MAX_SIZE`.
+Amended by [ADR-1452](1452-all-work-symmetric-across-eligible-runners.md) (2026-12-16, rule E-71 as changed): §4c point 4 - a central build goes to the eligible device with the smallest occupancy once it takes the build, then the lowest load, then in turn.
 Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): §1 - a runner device takes orders only to run CI jobs, sessions and VMs; §6 - the branch keeper's round, which §6 keeps on the runner, moves to the hub, and so does every other coordination job.
 Amended 2026-12-15 (pull request #1320, step P4 part 0): section 4b fixes the protocol of the operations that run centrally - the hand-over per session, the items sealed between the guest and the central executors, the results and the pre-checks, and what of the outcome reads and the branch keeper is left to the central executor; the transport of large archives is D-538-6 (section 9).
 The same amendment narrows "sealed to the central executor" of section 1 for the content of one operation, which is never stored at the hub: before P5 it is sealed only to the one executor the hub names, which alone keeps it (section 4b point 2).
@@ -43,6 +44,8 @@ Amended 2026-12-15 (pull request #1320, rule E-88): the outcome reads and the br
 Amended 2026-12-16 (pull request #1396, question Q3 of step P4): section 4c designs the image builds of the CI controller's loop - the loop and the build VM at the hub (rule E-88), every call with a credential at the central executor on the hub's order, and the archives over the archive channel of section 4b point 3.
 The registry token and the App key are central records there, the build rules are signed by the root, and section 8 names the residual risks.
 Amended 2026-12-16 (exception of the owner to rule [E-78](../KONZEPT.md#e-78), approved with the words "do it! jetzt umsetzen!"): new runner devices of the platform are added before P6, with no operator secret file or setting and with `LOGIN_AUTOMATION=off`, and P6 strips them like every other runner device (sections 6 and 7).
+Amended 2026-12-16 (pull request #1448, the login sandbox on the hub host): the owner's words of that day doubt that a login needs a VM of its own and, if one is needed, place it in a separate Lima VM next to the hub host (sections 2 and 9).
+The container per login (a proposal of pull request #1448) and the hold of the hub host's certification until that container mode is built (a decision of pull request #1448 in reply to a review finding) are both open for the owner's confirmation (sections 1, 2, 7 and 8).
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -138,8 +141,9 @@ sentence names devices of an organization itself, that sentence holds.
   §6).
 - **Central executor.**
   A principal of the platform that runs on a host the platform operates – never on a runner
-  device; its host must run the login VMs of section 2 (virtualization, the work image, room for parallel logins);
-  by decision D-538-2 of the owner, changed on 2026-12-16 (section 9), it runs on the hub host, never on a runner device, so the hub host must run these login VMs.
+  device; its host must run the logins of section 2 in a sandbox of their own each: the login VMs (virtualization, the work image, room for parallel logins) on a host that is not itself a VM, a container per login on the hub host;
+  by decision D-538-2 of the owner, changed on 2026-12-16 (section 9), it runs on the hub host, never on a runner device.
+  There no login runs in a nested VM; the owner's words of 2026-12-16 doubt that a login needs a VM of its own, and a container per login is the proposal of pull request #1448, open for the owner's confirmation (section 2, the row of the full login's browser).
   It is the only holder of the
   central platform key (section 5), the only holder of any platform key after the strip (P6), and runs every
   function of section 2.
@@ -157,7 +161,7 @@ sentence names devices of an organization itself, that sentence holds.
   session is placed on it.
   More than one central executor may run; the existing election of the measuring device picks one per owner for the
   periodic work, and any of them answers a request.
-  The decision of 2026-12-16 (D-538-2) names the hub host only; where a second executor would run is open for the owner, and none is installed on another host until then.
+  No second central executor now: by D-538-2 as changed on 2026-12-16 the central executor runs only on the hub host, and a second one would be a new decision of the owner (answered on 2026-12-16 by the orchestrator under the owner's delegation of that day).
 - **"Sealed to the central executor".**
   Before P5 this means sealed to the device key of every certified central
   executor (one recipient entry each, as the wraps of 04-crypto.md §6.3), so a replaced executor loses nothing; from
@@ -235,6 +239,17 @@ sentence names devices of an organization itself, that sentence holds.
   - Central executor: The login VMs move with the login: the central executor keeps `LOGIN_SANDBOX=vm` and starts each login's VM on its own host - one VM per login, holding no key of the central executor, isolated from its home, store and keys as today from the runner's - so the browser a person drives through the screen of ADR-106 never runs as a process on the host that holds the keys;
     `vnc.open {kind: "login"}` is routed to the central executor, which serves the VM's `x11vnc` through the tunnel as the runner does today.
     The scope `login` of the work VMs is removed from runner devices with P6.
+    Amended 2026-12-16 with the owner's words (quoted verbatim): "ich kann nicht glauben dass es für sowas eine eigene vm braucht, und wenn dnn kannst ja ne extra lim vm dafür daneben aufbauen".
+    They decide two things only: the owner doubts that a login needs a VM of its own, and if one is needed, it runs in a separate Lima VM next to the hub host.
+    The rest of this amendment is the proposal of pull request #1448, worked out on the orchestrator's request to propose a lighter way, and open for the owner's confirmation: on the hub host the logins of the central executor do not run in nested VMs inside the hub host's VM.
+    Target: each login runs in its own container on the hub host, which already runs Docker - one container per login, removed with the login, under its own unprivileged user.
+    The container mounts and reaches none of the central executor's keys, the operator's secrets or another login's directory, and has its own network boundary: only the provider's sign-in pages and the login's mailbox, as the outside boundary of the work VMs allows.
+    The token is still created by the login program in the central executor, never in the container.
+    Reason: ADR-100 §3 wants every login in its own browser sandbox, separated from the other logins and, by this section, from the central executor's keys; a container with its own user and no key mounts gives that separation for the minutes of a login.
+    What it does not give compared to a VM is a kernel of its own: the container shares the hub host's kernel, so an escape through the kernel reaches the hub host; that is the remaining difference.
+    If that difference is judged not enough, the login VMs run in a separate Lima VM next to the hub host's VM on the Mac that runs it, reached over the existing internal path and never nested.
+    That is the owner's second option in the words above and needs its own VM definition in the operator's infrastructure records.
+    This is a target: `LOGIN_SANDBOX` has `vm` and `process` today; a container mode is not built yet and is a later step of P4 (section 7).
 
 ### 3. Model access through the central model relay
 
@@ -889,10 +904,13 @@ Until then they stay with the CI controller on the pool device, which takes no b
 
 - Once the executor fetched the head, the hub places the build VM like every VM it hands out: on a runner device of the platform that announced `ci.central_build`, runs the minimum runner version ([E-89](../KONZEPT.md#e-89)) and has room for the cores (`agent_hub.scheduler.load`), never on a central executor or a device of an organization.
 - It names the build in that device's desired state (`central_builds[]`: the build ID, the head's commit SHA, the executor, its channel, the rule's fixed task, the cores, the time limit and the size limit of the rule) - no repository, branch, image or tag.
+- The order also names the fixed task's organization, workgroup and newest main session (added by pull request #1461), so the device checks and ends the build by that organization's credit and bills its CI VM to that session, as a build of ADR-865 §2 belongs to the fixed task and its session.
+- A build whose fixed task the hub no longer holds or that has no main session is not placed (a placed one stops) and ends `error` with the reason `no_owner`, judged again on a new head or a re-signed rule like every `error`.
 - No device with room: the build waits at the hub and is placed once a device has room.
 - The build VM belongs to the rule's fixed task, as in ADR-865 §2 and §3: the hub attributes and bills it to that task's organization with the `ci.job` audit rows of today, and the organization's credit ends a build there as it ends one today; the order to the device names the task, never the repository.
 - The device runs the platform's fixed build command (`agent_runner.ci.build.command`) in a fresh CI VM of scope `ci`, as its CI area runs a build today: no credential enters the VM, base images are pulled anonymously, and the VM writes an OCI archive and nothing else.
 - It applies only the limits of the order and reports to the hub `started`, then `built` with the size and SHA-256 of the archive, or `failed` with its reason (the build's exit, `timeout`, `oversized`).
+- A build the hub no longer orders on the device is cancelled there and its VM deleted; its `ci.job` row ends `failed` with the reason `withdrawn`, its duration and the VM it had, and the device reports nothing more, because the hub moved the placement on already.
 - A build whose device goes offline before it reported `failed` or before the executor confirmed the complete upload of the image archive is `lost`, which the hub decides by its presence rule; the hub then places it again on another device, at most three times per head, and the executor gives the head archive to the new placement.
 - A head is so placed at most four times in all; after the fourth loss it ends `error` with the reason `lost`.
 - A build whose central executor goes offline or is no valid central executor any more, by the hub's presence rule or its certificate, ends `error` with the reason `executor_lost`; unlike every other `error`, the hub judges the same head again at its next poll with another executor, from the step `judge`, so the rule does not stall.
@@ -1179,9 +1197,47 @@ Until then they stay with the CI controller on the pool device, which takes no b
   by hand.
 - **New runner devices before P6** (exception of the owner of 2026-12-16 to rule [E-78](../KONZEPT.md#e-78), approved with the words "do it! jetzt umsetzen!"): new runner devices of the platform are added now, before P6.
   Each has no operator secret file or setting and runs with `LOGIN_AUTOMATION=off`; everything else is as for every runner device ([runner-installation.md](../runbooks/runner-installation.md)).
-  This record does not decide whether the platform-key sync of ADR-470 and the scope keys of the scopes `platform` and `cred` belong to "everything else"; until the owner decides, they stay as today's platform profile installs them.
+  Answered on 2026-12-16 by the orchestrator under the owner's delegation of that day ("beantworte du wenn du kannst"): such a device gets exactly what every runner device gets today, so the platform key of ADR-470 and the scope keys of the scopes `platform` and `cred` only if every existing runner device has them too.
+  It has no operator secret file or setting and runs with `LOGIN_AUTOMATION=off`; nothing wider.
   P6 strips them like every other runner device (section 7).
   The exception covers nothing else.
+
+### 6a. A runner begins its scopes at the present position (added 2026-12-16, pull request #1392)
+
+A runner device is hardware: the hub holds the events, and a device keeps only what its work needs.
+Nothing has to be synced onto a device before it takes work.
+Production 2026-12-16: a new platform device joined ten organizations and began reading a workgroup scope of about 11.8 million events from position 0, at about 250 events per second; the hub placed sessions on it at once, their prompts lay far beyond the device's cursor (`runner.prompts route_waiting`), and three sessions waited in `prompt_delivering` until the device was stopped.
+The rule:
+
+1. **A workgroup scope a device gets for the first time** (no cursor) begins at its present position (`agent_runner.inbox.pull`, `_begin`).
+   The device asks for the events of the state kinds (`BEGIN_KINDS`: `settings.workgroup`, `task.meta`, `task.agent_name`, the whiteboard kinds) together with the scope's present position (`GET /v1/device/pull?heads=true`, both read in one snapshot).
+   It hands them to their consumers through the unchanged checks (E1-E5, L10, the keys) and sets its cursor to the position, kept in `runner.inbox_start`.
+   Those kinds are the latest state per object - a workgroup's settings, which may restrict rights; a task's title and agent name; the live whiteboard entries -, never the event stream of the scope.
+   A begin that fails moves nothing and is tried again; the device then has no cursor for the scope and takes none of its events.
+   A workgroup scope the device gets while a pull runs is left out of that pull and begun by the next one.
+   The position is the hub's (rule E-76): an answer without it (an older hub) is such a failure and never a path of the device's own; at position 0 the device pulls the scope from its start.
+2. **The org scope** holds only state (profiles, the org whiteboard, the skill sources of every epoch, ADR-433 section 1) and is pulled from its start as before.
+3. **What lies below the position is fetched only as something names it** (`Inbox.fetch`, the same checks and consumers, the cursor untouched).
+   - A prompt the hub routes to a session: `prompts.deliver`, exactly that event by its `scope_seq`.
+   - The `operation.params` of a child placed on the device: `subagents.remote`, by the operation as `ref`.
+   - The `operation.result` of an original operation or of an operation the hub attests for a task that moved devices: `operations.results`, by `ref`.
+   - The chat of a task for `get_task_messages`: `queries.refetch`, with the hub's `task` filter, only into memory.
+
+   A fetch that fails is said in the log and never stands for "nothing there": a prompt is not refused, a child's request waits within its bounds, a read answers `unavailable`, a commit is not attributed (fail closed).
+4. **Devices already in operation keep their cursors**: a scope with a cursor is never begun again.
+   Nothing of this rule changes the signature and log checks.
+
+The consumers and what each needs at a session start:
+
+| Consumer | Kinds | Needs | Gets it from |
+|---|---|---|---|
+| `operations.settings` | `settings.workgroup` | the latest valid settings of the workgroup | the begin (state kind) |
+| `skills.settings` | `settings.skills` | the latest skill source of the org and each workgroup | the org scope, pulled from its start |
+| `sessions.profiles` | `org.profile`, `wg.profile`, `member.profile`, `task.meta`, `task.agent_name` | the names of the harness context | the org scope; the begin for `task.meta` and `task.agent_name` |
+| `queries.read` | `prompt`, `session.output`, the whiteboard kinds, `device.profile` | the whiteboards' live entries; a task's chat on demand | the begin (whiteboards), the org scope (`device.profile`), the hub per task (`queries.refetch`) |
+| `prompts.events` | `prompt` | the prompt routed to the session | exactly that event (`prompts.deliver`) |
+| `operations.results` | `operation.result` | the result of an original or an attested operation | by its operation (`operations.results.fetch_named`) |
+| `subagents.remote` | `operation.params`, `session.output`, `session.status` | the request and instructions of a child placed here; the outputs of a remote child | by its operation; outputs and marks come after the child was placed, through the pull |
 
 ### 7. Rollout – the central path first, the runner devices last
 
@@ -1211,6 +1267,10 @@ path is removed only after every running session moved over by itself.
    step of [central-executor.md](../runbooks/central-executor.md); D-538-1 stays open, and by D-538-2 no central
    executor is installed in production before the owner names its host).
    The owner named it on 2026-12-16: the hub host (D-538-2 as changed, section 9).
+   On the hub host the enrolment, the certification and the central certificate wait until the container mode of the logins of P4 is built ([central-executor.md](../runbooks/central-executor.md) §2 to §4): the container mode comes before the first certification of the hub host in production, so the hub host is never certified as a platform device that may receive sessions while it waits.
+   Every central function needs a valid central certificate and no second central executor is allowed (section 1), so until then the measurement, the renewals, the hand-overs of renewals and of minted tokens, the relay and the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) stay on the runner devices.
+   The operator's secrets stay in their files on the runner devices, and no central secret is written before a valid central executor exists.
+   This hold and its order are the decision of pull request #1448 in reply to a review finding, open for the owner's confirmation.
    **The
    program and its role:** the central executor is the runner program, enrolled and certified like a platform
    device, while a valid central certificate names it (`agent_runner.central.role`): the hub sends the certificate,
@@ -1219,6 +1279,7 @@ path is removed only after every running session moved over by itself.
    While it acts it reports no VM capacity and keeps no warm session VM, keeps the login VMs of its own
    logins (`LOGIN_SANDBOX=vm`, the work VMs of scope `login`); `doctor` `hardware_only` answers `central_executor`
    there by the same check.
+   On the hub host each login runs in a container of its own (a target of P4, not built yet, proposed by pull request #1448 and open for the owner's confirmation, section 2), never in a nested VM.
    Every runner of this step announces `central.requests` and `central.measurement` (from P3 an
    installation with `RELAY_URL` and `RELAY_LISTEN` also `central.relay` and `central.secrets`) as a
    capability of the release, which the hub uses only for a device a valid certificate names.
@@ -1325,6 +1386,8 @@ path is removed only after every running session moved over by itself.
    By the orchestrator's decisions of 2026-12-15 under the owner's mandate of that day, reversible by the owner, P4 also contains: the GitHub reads with a credential of Q2 (section 2), the CI controller's loop with its GitHub and registry calls (Q3, an amendment of its own within P4), `rules.set` of the level `personal` (Q4) and the Telegram bridge with `telegram.link` (Q5, variant A).
    For Q5 there was no recommendation; the orchestrator chose variant A under the same mandate, as [KONZEPT part D](../KONZEPT.md#d-offen) records.
    Moving live credentials - the App key and registry token of the CI controller, the bot token of the Telegram bridge - is left out of P4.
+   By the proposal of pull request #1448 of 2026-12-16, open for the owner's confirmation (section 2), P4 also contains the container mode of `LOGIN_SANDBOX` for the logins of the central executor on the hub host; it is not built yet.
+   It comes before the first certification of the hub host in production: until it is built the hub host is neither enrolled nor certified, and every central function, the operations of P4 that the central executor carries out (not those rule E-88 gives the hub) among them, stays on the runner devices (P2 above).
    By rule E-88 ([ADR-1316](1316-hub-work-runs-only-on-the-hub.md)) the outcome reads, the branch keeper's reads and the moved-target check named above go to the hub instead (section 4b points 6 and 7), and so does every item of this list ADR-1316 places on the hub.
 6. **P5 central platform key** (section 5): the release that knows the central family is on the central executors and
    in the operator CLI; the operator certifies its first epoch and wraps it for the central executors only; `CK` are
@@ -1494,8 +1557,9 @@ path is removed only after every running session moved over by itself.
   Whoever controls the hub host therefore reaches the central executor's keys - the central platform key, every `CK` and the keys of every organization with platform access - and with them every credential these keys open: the same reach as a compromised central executor above.
   This changes the threat model of D-538-2 of 2026-12-12, which had ruled the hub host out because a compromised hub host yielded ciphertext only ([KONZEPT §5](../KONZEPT.md#k-5), ADR-003).
   What still separates the hub application from the central executor: separate processes under separate accounts, no shared key, and the central executor's keys and the credentials it opens never enter the hub's process, so the hub application stays blind as a process (section 1).
-  What no longer separates them: the host boundary; root on the hub host, or a process that escapes to it from the hub, from the central executor or from a login VM, reaches both.
+  What no longer separates them: the host boundary; root on the hub host, or a process that escapes to it from the hub, from the central executor or from the sandbox of a login (the container per login proposed in section 2: not built, open for the owner's confirmation; it would share the hub host's kernel), reaches both.
   The zero knowledge towards the hub of [KONZEPT §5](../KONZEPT.md#k-5) holds for the hub application, not against whoever controls the hub host; the decision of 2026-12-16 places the executor there despite that reach.
+  This reach is recorded as an open deviation of its own: the row "[E-62](../KONZEPT.md#e-62) Kompromittierter Hub-Host" of the [open deviations](../KONZEPT.md#d-offen).
 
 ### 9. Open decisions
 
@@ -1525,8 +1589,9 @@ path is removed only after every running session moved over by itself.
   the hub host; (b) a service VM on the hub host, which would need nested virtualization; (c) a host of its own that
   the platform operates, chosen with virtualization.
   The
-  requirement stays: the host must run the login VMs - hardware virtualization for Lima, the work image with its
-  updates, and room for the parallel logins of ADR-100.
+  requirement of 2026-12-12 that the host must run the login VMs - hardware virtualization for Lima, the work image
+  with its updates, and room for the parallel logins of ADR-100 - no longer applies to the hub host: there no login
+  runs nested in the hub host's VM; the owner's words of 2026-12-16 doubt that a login needs a VM of its own and, if one is needed, place it in a separate Lima VM next to the hub host's VM; a container per login is the proposal of pull request #1448, open for the owner's confirmation (section 2, not built yet).
   The two further questions the text of D-538-2 named are not
   part of this decision and stay open as D-538-4 and D-538-5.
 - **D-538-3** Sealed session content (P7, section 4a): (a) the central executor is the session's executing principal
@@ -1617,6 +1682,7 @@ path is removed only after every running session moved over by itself.
   isolated from its keys, and `vnc.open {kind: "login"}` is routed to the central executor (section 2).
 - [ADR-100](100-parallel-subscription-logins.md) §3: the login VMs run on the central executor's host, never on a
   runner device (section 2).
+  On the hub host no login runs in a nested VM; a container of its own per login is the proposal of pull request #1448, open for the owner's confirmation, and a separate Lima VM next to the hub host the owner's option if a VM is needed (target, section 2).
 - [ADR-387](387-tasks-the-system-books-as-completed.md): the central executor reads and reports the pull requests'
   outcome for sessions on platform devices (section 4).
 - [ADR-325](325-dedicated-mac.md) §6a: the operator's MDM connector runs in the central executor; the Mac controller
@@ -1735,7 +1801,7 @@ path is removed only after every running session moved over by itself.
 - Model traffic of every platform session passes the central executor's host, from P4 the workspace transfers and,
   with option (a) of D-538-3, from P7 all session content (prompts, events, checkpoints): its bandwidth and
   availability become a limit of the platform (more than one central executor, section 1).
-  The decision of 2026-12-16 (D-538-2) names the hub host only; where a second executor would run is open for the owner, and none is installed on another host until then.
+  No second central executor now: by D-538-2 as changed on 2026-12-16 the central executor runs only on the hub host, and a second one would be a new decision of the owner (answered on 2026-12-16 by the orchestrator under the owner's delegation of that day).
 - New platform devices need neither Claude Code nor Chromium once P6 is done; until then the existing install steps
   stay for the devices that still run the old path.
   New runner devices added before P6 take these steps under the owner's exception of 2026-12-16 (section 6), with no operator secret file or setting and with `LOGIN_AUTOMATION=off`.

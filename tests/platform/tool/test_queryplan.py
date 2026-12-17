@@ -168,7 +168,7 @@ def test_the_split_vectors_hold_every_kind_of_value_in_every_kind_of_place() -> 
         *(entry.kind for entry in queryplan.FIELDS.values()),
         *(f"cf:{kind}" for kind in queryplan.CUSTOM_OPERATORS),
     }
-    assert len(places) == 14
+    assert len(places) == 15  # with the kind `day` of the dates (WM-09)
     produced = {"string", "number", "date", "duration", "key", "handle", "fn"}  # the keys of a value of the tree
     assert set(VALUE_KINDS.values()) == produced
     plain = [row for row in SPLIT["values"] if ":" not in row["value"] and row["value"] != "list"]
@@ -523,8 +523,9 @@ def test_the_evaluate_vectors_hold_every_pair_of_a_field_and_an_operator() -> No
     type (for `empty` and `not_empty`: a value, a missing one, one of another type). A field or an operator that a
     package adds to the tables fails this test until its vectors exist."""
     pairs = _pairs()
-    # with the five fields of WM-03, the three of the time (WM-16b) and the sprint and the points (WM-07)
-    assert len(pairs) == len(set(pairs)) == 286
+    # with the five fields of WM-03, the three of the time (WM-16b), the two dates (WM-09) and the sprint and the points
+    # (WM-07)
+    assert len(pairs) == len(set(pairs)) == 302
     in_cases = {_pair(leaf) for case in EVALUATE["cases"] for leaf in queryplan._leaves(case["where"])}
     assert [pair for pair in pairs if pair not in in_cases] == []
     held: dict[tuple[str, str], set[str]] = {}
@@ -911,6 +912,26 @@ def test_every_function_of_a_time_has_its_own_row() -> None:
     # a function of a time that a later package entered in the table only
     with pytest.raises(KeyError):
         queryplan._moment_of({"fn": "startOfSprint", "args": []}, reader)
+
+
+def test_an_end_names_the_last_day_of_its_day_or_week() -> None:
+    """A day of the calendar against an end (`ENDS`): the end is the first instant after its day or week, so the day
+    it names is the last one of that day or week, in the reader's zone - never the following day; a start and now name
+    the day they fall on."""
+    assert queryplan.ENDS.issubset(queryplan.MOMENTS)
+    now = datetime(2026, 11, 21, 23, 30, 0, tzinfo=UTC)  # a Saturday in UTC, Sunday 00:30 in Zurich
+    for zone, today, tomorrow, sunday in (
+        (UTC, "2026-11-21", "2026-11-22", "2026-11-22"),
+        (ZoneInfo("Europe/Zurich"), "2026-11-22", "2026-11-23", "2026-11-22"),
+        (ZoneInfo("Pacific/Kiritimati"), "2026-11-22", "2026-11-23", "2026-11-22"),
+    ):
+        reader = queryplan.Reader("u", now, zone)
+        assert queryplan._day_of({"fn": "endOfDay", "args": []}, reader) == today
+        assert queryplan._day_of({"fn": "startOfDay", "args": []}, reader) == today
+        assert queryplan._day_of({"fn": "now", "args": []}, reader) == today
+        assert queryplan._day_of({"fn": "endOfWeek", "args": []}, reader) == sunday
+        assert queryplan._day_of({"fn": "endOfDay", "args": [{"duration": "1d"}]}, reader) == tomorrow
+        assert queryplan._day_of("2026-11-30", reader) == "2026-11-30"
 
 
 def test_a_row_of_another_shape_is_named() -> None:

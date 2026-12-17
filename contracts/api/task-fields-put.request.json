@@ -127,6 +127,28 @@
       ],
       "description": "the remaining time estimate in seconds, null for none (ADR-906 section 9)"
     },
+    "start_date": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/work_day"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the start date, null for none (ADR-906 section 5); never after the due date the task has once the request is applied (400 request_invalid at the pointers of the dates the request names); only while the hub serves work management"
+    },
+    "due_date": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/work_day"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the due date, null for none (ADR-906 section 5); never before the start date; only while the hub serves work management"
+    },
     "sprint_id": {
       "anyOf": [
         {

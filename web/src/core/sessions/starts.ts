@@ -119,10 +119,11 @@ const isTotals = (value: unknown): value is StartTotals =>
   isRecord(value) && isCount(value.sessions) && Array.isArray(value.models) && value.models.every(isModelTotal);
 
 /**
- * The start tree of `org`; the task rows enter the store. A hub must not slip in another org's task or a session of a
- * task it did not list: such rows are left out.
+ * The start tree of `org`; the task rows enter the store (not after a sign-out). A hub must not slip in another org's
+ * task or a session of a task it did not list: such rows are left out.
  */
 export async function loadStarts(context: TasksContext, org: string): Promise<Starts> {
+  const generation = context.store.generation;
   const seen = new Set(Object.values(context.store.getState().tasks.sessions).map((entry) => entry.row.session_id));
   const body = await context.client.request('GET', `/v1/orgs/${encodeURIComponent(org)}/session-starts`);
   const valid =
@@ -138,10 +139,13 @@ export async function loadStarts(context: TasksContext, org: string): Promise<St
   if (!valid) throw new HubError('unavailable', 200);
   const tasks = (body.tasks as StartTask[]).filter((item) => item.task.org_id === org);
   const listed = new Set(tasks.map((item) => item.task.task_id));
-  putTasks(
-    context.store,
-    tasks.map((item) => item.task),
-  );
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation === generation) {
+    putTasks(
+      context.store,
+      tasks.map((item) => item.task),
+    );
+  }
   return {
     generatedAt: body.generated_at as string,
     tasks,

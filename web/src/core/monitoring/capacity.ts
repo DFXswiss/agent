@@ -4,7 +4,8 @@
 // free percent -, `GET /v1/monitoring/runner-usage` who used how much runner capacity in the same window, as measured
 // CPU in core-seconds per person with the total.
 //
-// The hub computes every figure (the product of the devices, the sums, the shares, the means); this module only reads
+// The hub computes every figure (the core-weighted average of the devices, the sums, the shares, the means); this
+// module only reads
 // the answers and lays the points out for the chart, a null value stays a gap. Both routes take the ranges of the chart
 // "Net free over time" of "My subscriptions" by their IDs (`CAPACITY_RANGES`); their length and step are the hub's.
 // Nothing here keeps an answer: the page holds the newest one of its range while it is open (`useCapacity`).
@@ -154,11 +155,31 @@ export interface RunnerTotal {
   readonly meanCores: number | null;
 }
 
+/** A span of the window, Unix ms `[from, to)`, that the hub has not computed yet: its use is in no figure. */
+export interface PendingSpan {
+  readonly from: number;
+  readonly to: number;
+}
+
 export interface RunnerUsage {
   readonly window: HubWindow;
+  /** The span still being computed (the rollup pass lags), null when the figures count the whole window. */
+  readonly pending: PendingSpan | null;
   /** In the hub's order (the most consumed first). */
   readonly people: readonly RunnerPerson[];
   readonly total: RunnerTotal;
+}
+
+function timeOf(value: unknown): number {
+  const parsed = isText(value) ? Date.parse(value) : NaN;
+  return Number.isFinite(parsed) ? parsed : unavailable();
+}
+
+function parsePending(value: unknown): PendingSpan | null {
+  // a hub before the field sends none: it counted the whole window
+  if (value === undefined || value === null) return null;
+  if (!isRecord(value)) return unavailable();
+  return { from: timeOf(value.from), to: timeOf(value.to) };
 }
 
 function parsePerson(item: unknown): RunnerPerson {
@@ -215,7 +236,12 @@ export function parseRunnerUsage(body: unknown): RunnerUsage {
   // the window is read as the capacity's (`parseSeries` asks for `points`, which this answer does not carry)
   if (!isRecord(body) || !Array.isArray(body.people)) return unavailable();
   const { window } = parseSeries({ ...body, points: [] });
-  return { window, people: body.people.map(parsePerson), total: parseTotal(body.total) };
+  return {
+    window,
+    pending: parsePending(body.pending),
+    people: body.people.map(parsePerson),
+    total: parseTotal(body.total),
+  };
 }
 
 /** Reads the free device capacity of `org` over `range`. */

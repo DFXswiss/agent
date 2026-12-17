@@ -33,7 +33,7 @@ from agent_hub.features import WORK_MANAGEMENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.sessions.effects import Effects
-from agent_hub.tasks import days
+from agent_hub.tasks import days, reader
 from agent_hub.tasks import query as task_query
 from agent_hub.tasks.routes import Asked
 from agent_hub.workgroups.routes import path_id
@@ -244,7 +244,6 @@ async def board_view(
     user = _user(principal)
     now = context.clock()
     where = _filter(query, tz, user, now)
-    today = now.astimezone(days.zone_of(tz)).date()
     return await asyncio.to_thread(
         _read,
         context,
@@ -254,8 +253,8 @@ async def board_view(
         store.parse_board(board),
         lane=lane,
         where=where,
+        options=reader.reading(tz, now),
         sprint=sprint,
-        today=today,
     )
 
 
@@ -281,7 +280,8 @@ async def column_cards(
     sprint: str | None = None,
 ) -> dict[str, Any]:
     user = _user(principal)
-    where = _filter(query, tz, user, context.clock())
+    now = context.clock()
+    where = _filter(query, tz, user, now)
     count = parse_count(limit, view.PAGE_DEFAULT, 1, view.PAGE_MAX)
     return await asyncio.to_thread(
         _read,
@@ -295,6 +295,7 @@ async def column_cards(
         where=where,
         cursor=cursor,
         limit=count,
+        options=reader.reading(tz, now),
         sprint=sprint,
     )
 

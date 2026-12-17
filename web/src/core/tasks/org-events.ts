@@ -3,7 +3,8 @@
 // `org_member`), header `ref` = the ID of the thing, `wg` and `task` empty, sealed under the org key – and one reading:
 // the newest verified event of each `ref` describes the thing (`newestByRef`), the older ones are its history.
 //
-// - `writeOrgEvent` seals the body, sends it (`POST /v1/events`) and reads it into the store at once; returns the `ref`.
+// - `writeOrgEvent` seals the body, sends it (`POST /v1/events`) and reads it into the store at once (not after a
+//   sign-out); returns the `ref`.
 //   A change of an existing `ref` (`changeOrgEvent`) never builds on the bounded pull of the store: it reads the
 //   `ref`'s newest event from the hub first (`readRefs`) and refuses while that is unknown – the read failed, or the
 //   newest event is locked.
@@ -98,18 +99,24 @@ export function settled(state: StoreState, scope: string, seq: number): boolean 
  * `ref`'s newest event was met (the last event of the first non-empty page; a page may be empty and still lead further
  * back) or the start is reached (a `ref` without any event is new). The newest event must have verified or be locked:
  * one that did not leaves the `ref` unknown (`definitions_locked`, `label_locked`, `view_locked`; else `locked`).
- * Failures are passed on; a page that leads no further back is `unavailable` (`eventsBefore`).
+ * Failures are passed on; a page that leads no further back is `unavailable` (`eventsBefore`). An answer after a
+ * sign-out enters nothing and is `unauthorized`: nothing may build on the next person's store.
  */
 async function readRef(context: TasksContext, org: string, kind: string, ref: string, toStart: boolean) {
+  const generation = context.store.generation;
   const track = toStart ? tracker(context.store, org, kind, ref) : null;
   let found = false;
   try {
     for (let before: number | null = NEWEST; before !== null && (toStart || !found);) {
       const read = await readEvents(context, org, { kinds: [kind], ref }, before, PAGE_MAX);
+      // an answer after a sign-out writes nothing into the next person's store
+      if (context.store.generation !== generation) fail('unauthorized');
       // the store evicted what this read holds: the ref is not read to the start (`tracker`)
       if (track !== null && !track.held()) break;
       track?.claim(read.nextBefore);
       await context.ingest(org, org, read.events);
+      // a sign-out while the page entered the store: refused as such, not as a lock of the next person's store
+      if (context.store.generation !== generation) fail('unauthorized');
       const newest = found ? undefined : read.events.at(-1);
       if (newest !== undefined) {
         found = true;
@@ -130,20 +137,30 @@ async function readRef(context: TasksContext, org: string, kind: string, ref: st
  * enters the store; null at the start), so when the store evicts one of its events the boundary rises
  * (`slices/events.ts` `raiseBoundaries`) – the read stops before its next claim (`held` false; a raise after the last
  * claim stays in the list as it is) and the kind or `ref` does not count as read to the start until it is read again.
+ * After a sign-out the tracker writes nothing and holds nothing: `setPage` would start from an empty list and mark the
+ * kind or `ref` read to the start in the next person's store.
  */
 function tracker(store: Store, org: string, kind: string, ref?: string) {
+  const generation = store.generation;
   const key = toStartKey(org, kind, ref);
   const query = { kinds: [kind], ...(ref !== undefined && { ref }) };
   let claimed: number | null = NEWEST;
+  // an answer after a sign-out writes nothing into the next person's store
+  const live = () => store.generation === generation;
   setPage(store, key, { status: 'loading', code: null, before: NEWEST, list: { scope: org, query } });
   return {
+    // only called right after `held` was true (no await in between): the store was not reset
     claim(before: number | null) {
       claimed = before;
       setPage(store, key, { before });
     },
-    held: () => store.getState().pages[key]?.before === claimed,
-    ended: () => setPage(store, key, { status: 'ready' }),
-    failed: (error: unknown) => setPage(store, key, { status: 'error', code: sendErrorCode(error) }),
+    held: () => live() && store.getState().pages[key]?.before === claimed,
+    ended: () => {
+      if (live()) setPage(store, key, { status: 'ready' });
+    },
+    failed: (error: unknown) => {
+      if (live()) setPage(store, key, { status: 'error', code: sendErrorCode(error) });
+    },
   };
 }
 
@@ -196,7 +213,8 @@ export function readToStart(state: StoreState, org: string, kind: string, ref?: 
 /**
  * Reads every event of `kind` of the org from the hub into the store, newest first to the start (`tracker`): what must
  * hold for every thing of a kind (a label name is free in the organization) is never decided on the bounded pull.
- * Returns the number of events read. Failures are passed on.
+ * Returns the number of events read. Failures are passed on. After a sign-out nothing enters the store and the read
+ * stops.
  */
 export async function readKindToStart(context: TasksContext, org: string, kind: string): Promise<number> {
   const track = tracker(context.store, org, kind);
@@ -204,7 +222,7 @@ export async function readKindToStart(context: TasksContext, org: string, kind: 
   try {
     for (let before: number | null = NEWEST; before !== null;) {
       const read = await readEvents(context, org, { kinds: [kind] }, before, PAGE_MAX);
-      // the store evicted what this read holds: the kind is not read to the start (`tracker`)
+      // the store evicted what this read holds, or a sign-out reset it: the kind is not read to the start (`tracker`)
       if (!track.held()) break;
       track.claim(read.nextBefore);
       await context.ingest(org, org, read.events);
@@ -324,6 +342,7 @@ async function sendOrgEvent(
   id: string,
 ): Promise<string> {
   const { userId, identity, log, epoch, key } = writable(context, org);
+  const generation = context.store.generation;
   const now = context.now();
   const header = newHeader({
     id: uuid7(now),
@@ -343,6 +362,8 @@ async function sendOrgEvent(
   if (!isRecord(result) || result.scope_id !== org || !Number.isSafeInteger(result.scope_seq)) {
     throw new HubError('unavailable', 200);
   }
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation !== generation) return id;
   await context.ingest(org, org, [{ scope_seq: result.scope_seq as number, received_at: null, event }]);
   return id;
 }

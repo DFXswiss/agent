@@ -90,8 +90,8 @@ export const VIEW_PATTERNS = {
   // the support area of DFX support persons (ADR-096) is reported as `other`: a view type of its own would need the hub;
   // so is the menu entry "Orchestrator" (ADR-320), a passage that opens the hosted orchestrator's task, and so are the
   // pages of the central repository overview (ADR-1035), of the direct messages (ADR-1050), of the milestones
-  // (ADR-1049), the page "Monitors" (ADR-940 P4) and the full list of a task's pull requests at a glance
-  // (TASK-GLANCE) until the hub knows a view type of their own
+  // (ADR-1049), the page "Monitors" (ADR-940 P4), the full list of a task's pull requests at a glance (TASK-GLANCE)
+  // and the full list of a task's children (WM-08) until the hub knows a view type of their own
   other: [
     '/',
     '*',
@@ -119,6 +119,7 @@ export const VIEW_PATTERNS = {
     '/monitors',
     '/monitors/all',
     '/o/:org/t/:task/pulls',
+    '/o/:org/t/:task/children',
     // the public page of the offers and prices (KONZEPT E-84 point 8)
     '/offers',
   ],

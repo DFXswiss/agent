@@ -291,6 +291,25 @@ describe('loadHistory', () => {
     expect(w.ingested.slice(before).flatMap((item) => item.items.map((stored) => stored.scope_seq))).toEqual([7]);
   });
 
+  it('records no load state when a sign-out comes while the reader works on the page', async () => {
+    const w = await boardWorld();
+    const board = orgBoard(w.org);
+    const a = await entryId('s');
+    const first = await boardEvent(w, board, 'whiteboard.entry', a, { level: 'org', text: 'v1' });
+    w.client.on(`GET /v1/whiteboards/${a}/history`, () => ({
+      events: [{ scope_seq: 3, received_at: null, event: first }],
+      next_before: 2,
+    }));
+    w.context.ingest.mockImplementation(async (org: string, scope: string, items: readonly unknown[]) => {
+      w.ingested.push({ org, scope, items } as never);
+      // a sign-out while the reader opens the page
+      w.store.reset();
+    });
+    await expect(loadHistory(w.context, board, a)).resolves.toBeUndefined();
+    expect(w.ingested).toHaveLength(1);
+    expect(w.store.getState().whiteboards.histories).toEqual({});
+  });
+
   it('records a malformed or failed answer', async () => {
     const w = await boardWorld();
     const board = orgBoard(w.org);

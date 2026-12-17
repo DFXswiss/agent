@@ -561,18 +561,6 @@ def create_task(
                 connection, cast(UUID, rights.wg_org(connection, wg_id)), context.config.platform_root_key
             )
         _lock_and_check_fields(connection, org_id, fields_given)
-        # only a person's model filters the placement; a role model is a preference (ADR-1012 section 4)
-        pin, decision = _placed(
-            context,
-            connection,
-            user=user,
-            wg_id=wg_id,
-            requested=requested,
-            now=now,
-            captured=captured,
-            model=model_id is not None,
-            combination=pinned,
-        )
         stored = append_events(
             connection,
             list(events),
@@ -585,6 +573,20 @@ def create_task(
             if not all(item.replayed for item in stored):
                 raise HubError("id_conflict")
             return Outcome(body=_replayed_create(connection, user, task_id, wg_id, events, given=given))
+        # only a person's model filters the placement; a role model is a preference (ADR-1012 section 4). Decided
+        # after `append_events`: the placement counts the occupancy under the audit lock (ADR-1452), which comes last in
+        # the one lock order, after the rows `append_events` locks (`agent_hub.workitems.store.LOCK_ORDER`)
+        pin, decision = _placed(
+            context,
+            connection,
+            user=user,
+            wg_id=wg_id,
+            requested=requested,
+            now=now,
+            captured=captured,
+            model=model_id is not None,
+            combination=pinned,
+        )
         state = IDLE if captured else SCHEDULING
         model_id, by_role = _role_model(
             context,

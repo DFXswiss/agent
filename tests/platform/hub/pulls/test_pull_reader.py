@@ -23,6 +23,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_core.record.connection import parse_connection_string
+from agent_hub import features
 from agent_hub.db.pool import open_pool
 from agent_hub.jobs import check_jobs
 from agent_hub.pulls import core_repos, jobs, metrics, reader, store, sync
@@ -138,7 +139,8 @@ class Scene:
         credentials = AppCredentials(app_id=42, installation_id=77, key=key)
         app = GitHubApp(credentials, transport=github.transport(), clock=self.now, api_url="https://api.github.test")
         self.reader = reader.Reader(app, queue=self.queue)
-        self.context = SimpleNamespace(pool=pool, clock=self.clock, config=SimpleNamespace(github_app=credentials))
+        config = SimpleNamespace(github_app=credentials, features=features.OFF)
+        self.context = SimpleNamespace(pool=pool, clock=self.clock, config=config)
         # the core repository is listed first, so it is the first of the minute
         with writer.transaction():
             sync.write_list(writer, ORG, (CORE, ALIAS), {}, self.clock() - timedelta(seconds=1))

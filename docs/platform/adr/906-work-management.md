@@ -887,7 +887,7 @@ fields, rights per route, audit and read actions, contracts, database tables and
 routes, commands and options, tests.
 
 **Built by WM-07** (amendment of this section and of section 9's kind of a sprint's start and end; the contract is
-03-api.md §4.6.13, the tables 02-data-model.md §2.4.10, the contract changes `contracts/changes/WM-07.md`).
+03-api.md §4.6.14, the tables 02-data-model.md §2.4.11, the contract changes `contracts/changes/WM-07.md`).
 
 - **Sprints** (`hub.sprint`, `agent_hub.workplan.store`).
   A sprint belongs to a stored, live board of mode `scrum`, has the board's next number (1 to 2000) and is `planned`,
@@ -1042,6 +1042,44 @@ Settled by the package WM-09 in its own pull request, the due-day job and the no
 (section 9) included (the page by WM-22): routes and their fields, rights per
 route, audit and read actions, contracts, database tables and indexes, bounds, pages and their routes, commands and
 options, tests.
+
+**Built by WM-09** (amendment of this section; the contract is 03-api.md §4.6.13, the tables 02-data-model.md §2.4.10,
+the contracts `contracts/changes/WM-09.md`).
+What it settled beyond the decision above:
+
+- **The two dates** are `task.start_date` and `task.due_date`, calendar days of the years 1900 to 2999 or null - one
+  bound for the fields route, the contract `work_day`, the CHECKs, the query language and the agent tool
+  (`agent_hub.tasks.days.DAY_MIN`, `DAY_MAX`).
+  "The start is never after the due date" is judged on the task as the request leaves it: a request may move both
+  dates at once; otherwise `400 request_invalid` at the pointers of the dates it names, and the CHECK
+  `task_dates_order` holds it for every writer.
+  A change of either tells the watchers `task.changed`; a cleared date is kept in the history (`task_history_dates`).
+- **Overdue** is `task_reader.overdue`: in no `completed` status and due before the reader's day.
+  The reader's day is the day of the time zone of the request's `tz`, UTC without it (invariant 15).
+  `tz` is a parameter of the reader mechanism (`agent_hub.tasks.reader`: `Reading`, `PARAMETERS`, a required argument
+  of `readers`), so every route that answers `reader` or `readers` takes it, those of later packages included; a field
+  reads the options with `reader.current()` and keeps its signature.
+  A completed task and a task without a due date are never overdue.
+- **The timeline** is `GET /v1/orgs/{org}/topics/{topic}/timeline` (`org:member`): the epics of the topic in the
+  workgroups the caller reads by rank, or with `parent` the children of one epic of the topic (another `parent` is `404`
+  like an unknown one).
+  The span of a row is its own bar where it has a date, else the bar of its direct children; a tree lives in one
+  workgroup (invariant 3), so no span tells of a task the caller cannot read.
+  The dependencies are the `blocks` links between two rows of a page, with `late`; a link to a task outside the page -
+  every link to a task the caller cannot read among them - is neither answered nor counted, so the answer is the same
+  whatever unreadable tasks exist (invariant 2).
+  The summary counts over the epics of the topic the caller reads and their children.
+  The window is at most 731 days, the 91 days from the reader's day without one; rows are not filtered by it.
+  Pages of at most 100 rows (default 50) with an opaque cursor that names the last row, never its rank.
+- **The query** has a sixth kind of value, `day`, for the fields `start` and `due`: a day is compared as it is, a
+  duration or a function of the reader's day by the day of its instant in the request's zone; an instant is refused, as
+  for the client's custom field of type date.
+- **The condition** `due_date_required` joins the catalog of section 1.
+  The hub judges conditions only while the feature is on, which is also when `due_date` can be set.
+- **The due-day job** `dates.due` and the kind `task.due`: section 9, "Built by WM-09".
+- **Not built here, with the owner named by the package list:** the timeline page, the dates on the task page and in
+  "Create", and the sentence of `task.due` (WM-22); the table columns, groups and import columns of the dates (WM-25);
+  the trigger "a due day reached" (WM-14).
 
 ### 6. The query language
 
@@ -2149,6 +2187,27 @@ What it settled beyond the decision above:
   the unit `time` of a board (WM-07, which reads the remaining estimate, else the original one), the reports in time
   (WM-12), the table columns, groups and import columns of the fields (WM-25).
 
+#### Built by WM-09
+
+Work package WM-09 built the notification kind of a due day and the one due-day job beside the dates of section 5
+(its amendment there); the contract is 03-api.md §4.6.13 and §4.9, the table 02-data-model.md §2.4.10.
+
+- **The kind of a due day** is `task.due` (`agent_hub.dates.notification_kinds`, preference key `due`, reference and
+  `detail.day` the due day), to the person the task is assigned to; a task without a person tells nobody.
+  The kind does not collapse.
+- **The one job** `dates.due` (`agent_hub.dates.due`) runs every five minutes: the open tasks whose due date is the
+  current UTC day get one row of `hub.task_due_day` (task, day) each, inserted with `ON CONFLICT DO NOTHING`, and only a
+  row the run inserted tells the assignee and writes the audit row `task.due {day, notified}`.
+- **Once.**
+  The row is the record of "once": two runs at once and a run after a crash tell every task once per due day.
+  It is also the event of the rules of section 8: the trigger "a due day reached" of WM-14 reads the rows in the order
+  of `at`, then `task_id`, and builds no second job.
+- **Bounded.**
+  A step records at most 200 tasks and a run at most 10 steps; what is left is done by the next run.
+- **The day** is the UTC day (invariant 15): only the current one counts, so a due day that passed while the job did
+  not run is not told on a later day.
+  While the feature is off the job does nothing.
+
 ### 10. Navigation and visual design
 
 **Decision.**
@@ -2359,8 +2418,9 @@ of work management").
 - *Where it is used now.*
   The rows and board cards of every task list, the key before the title at every kind of
   place 06-web.md §12.3a names, the key link in prompts, agent output, whiteboard entries and descriptions, and drag
-  and drop in the task list grouped by status - the first and so far only place that moves a task, by its category;
+  and drop in the task list grouped by status - the first place that moves a task, by its category;
   WM-20, WM-21 and WM-22 put the same behaviour on the board, the backlog and the timeline.
+  The task page of WM-08 moves a task with the same behaviour: its status button and the rank arrows of its children.
 - *Settled here because the design left it open.* (1) A place that names a task by its ID only - a notification in
   the center and in a toast, an audit row, a monitoring row, a session of "Who used how much" - has the row of a task
   the store does not hold read (`GET /v1/tasks/{task}` once per task and sign-in, through the client's one throttle,
@@ -2403,6 +2463,54 @@ of work management").
   No new page; no entry of the calm guard's allow-list; the one-place check needs no
   entry, because no new view or page exists.
 - *Design acceptance.* [design-acceptance/WM-06](../design-acceptance/WM-06/README.md).
+- *Exceptions to the invariants:* none.
+
+**Built by WM-08: the task page in two columns** (pull request #1395; the specification is 06-web.md §5.2e).
+
+- *What it is.*
+  The tab "Details" in two columns while the switch is on: the content on the left (description, the children with
+  their progress, custom fields and labels, links, the ticket form, model, monitor, handling, milestones), the status
+  button with the agent's state beside it and the detail column on the right; one column on a phone (status, content,
+  details).
+  The parts are `web/src/ui/screens/task/work/` (`WorkDetails`, `StatusButton`, `DetailColumn` with its
+  sections `DETAIL_SECTIONS`, `fields.tsx` - type, epic and colour, key -, `ParentField`, `TaskChildren`,
+  `ChildrenScreen`, `ChoiceMenu`, `useKeyLookup`, `useFieldWrite`), their reads `web/src/core/work/` (`transitions.ts`,
+  `resolutions.ts`, `children.ts`, `parents.ts`, `offer.ts`).
+  No hub route, table, event kind or command is added; the browser newly calls `GET /v1/tasks/{task}/transitions`,
+  `GET /v1/orgs/{org}/workflows/{workflow}`, `GET /v1/orgs/{org}/resolutions`, `GET /v1/orgs/{org}/topics/{topic}/types`,
+  the task list with `query` (and `order=rank` for the children) and `POST /v1/tasks/rank`, and writes the fields of
+  WM-02 and WM-03 through `PUT /v1/tasks/{task}/fields` (agent-parity.md, rows `task-status`, `task-hierarchy`,
+  `task-rank`).
+- *The one new page* is the full list of a task's children, `/o/:org/t/:task/children`, a route of the feature: the tab
+  shows the first ten children and "Show all {n} children" (calm pages C3 and C4, by the recommendation of D-906-5); it
+  is entered into the one-place check and measured by the volume gate (`e2e/volume/task-children.spec.ts`, the big task
+  of the data set an epic with 500 stories).
+- *Settled here because the design left it open.*
+  1. A move into a default status is named by its category, as the lozenge of WM-06 shows a task in it (`statusLabel`:
+     the stored form of a default status is `status_id` null); the button reads the default statuses of the task's
+     workflow for that, once per workflow, and names a move by its transition's sealed name before anything else.
+  2. A resolution is asked for only where the hub names `resolution_required`; a move into a done status without it
+     takes the built-in resolution.
+  3. The parent picker asks the hub for the tasks one level above in the task's workgroup (built-in and own types of
+     that level, the task itself left out), 50 a page, at most four pages, and searches the titles of what it read
+     (D-906-11, case 1); a number goes to the hub's query, a key to the hub's resolution.
+  4. The type, the status and the colour are keyboard menus and toggle buttons, never a native select or a radio group,
+     whose arrow keys would write on every step.
+  5. The children move up and down by anchor among the shown ones; the list is read again after the hub's answer and
+     when the hub's count of the children changes.
+  6. A key in the link form is resolved through the hub; for a reader without the organization key, and while the
+     switch is off, a key is searched as any text (invariant 16).
+  7. The person, the urgency and the topic keep their one form ("Edit"); the detail column shows them.
+- *The switch* (invariants 10 and 11).
+  Off, and on a hub from before it, the task page renders exactly as before - compared as markup against files written
+  on the base (`web/tests/ui/task-page/off-markup.test.tsx`) - and nothing of this package is read; the route of the
+  full list is the not-found page.
+- *Calm pages* (invariant 13).
+  No entry of the calm guard's allow-list; the full list uses the sub-page shell.
+- *Design acceptance.* [design-acceptance/WM-08](../design-acceptance/WM-08/README.md).
+- *Left to later packages:* watchers, notification preferences, time and estimates in the detail column (WM-17), the
+  offer of a rule (WM-15), sprint and points (WM-21), the dates (WM-22) - each a section of `DETAIL_SECTIONS`; the
+  board's cards open this page (WM-20).
 - *Exceptions to the invariants:* none.
 
 ### 11. The feature switch per environment

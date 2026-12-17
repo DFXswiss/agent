@@ -53,6 +53,9 @@ ROW_KEYS = (
     "key",
     # the two estimates and the time spent of a task (ADR-906 section 9, WM-16b), likewise
     "time",
+    # the start and the due date of a task (ADR-906 section 5, WM-09), likewise
+    "start_date",
+    "due_date",
     # the sprint and the story points of a task (ADR-906 section 4, WM-07), likewise
     "sprint_id",
     "points",

@@ -1362,6 +1362,14 @@
       "group": "read"
     },
     {
+      "action": "task.due",
+      "group": "task"
+    },
+    {
+      "action": "read.org.topic.timeline",
+      "group": "read"
+    },
+    {
       "action": "read.me.github_identities",
       "group": "read"
     },

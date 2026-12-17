@@ -2095,19 +2095,19 @@
       "client_order": []
     },
     {
-      "text": "Stra\u00dfe = 1",
+      "text": "Straße = 1",
       "error": {
         "code": "field_unknown",
-        "name": "stra\u00dfe"
+        "name": "straße"
       }
     },
     {
-      "text": "title ~ J\u00f6rg",
+      "text": "title ~ Jörg",
       "resolved": {
         "where": {
           "field": "title",
           "op": "~",
-          "value": "J\u00f6rg"
+          "value": "Jörg"
         },
         "order": []
       },
@@ -2115,7 +2115,7 @@
       "client": {
         "field": "title",
         "op": "~",
-        "value": "J\u00f6rg"
+        "value": "Jörg"
       },
       "client_order": []
     },
@@ -4464,6 +4464,159 @@
       "error": {
         "code": "operator",
         "name": "created"
+      }
+    },
+    {
+      "place": "day",
+      "value": "handle",
+      "text": "due = #12",
+      "error": {
+        "code": "value",
+        "name": "due"
+      }
+    },
+    {
+      "place": "day",
+      "value": "date",
+      "text": "due = 2026-12-11",
+      "taken": true
+    },
+    {
+      "place": "day",
+      "value": "duration",
+      "text": "due = -7d",
+      "taken": true
+    },
+    {
+      "place": "day",
+      "value": "integer",
+      "text": "due = 5",
+      "error": {
+        "code": "value",
+        "name": "due"
+      }
+    },
+    {
+      "place": "day",
+      "value": "decimal",
+      "text": "due = 1.5",
+      "error": {
+        "code": "value",
+        "name": "due"
+      }
+    },
+    {
+      "place": "day",
+      "value": "key",
+      "text": "due = ABC-12",
+      "error": {
+        "code": "value",
+        "name": "due"
+      }
+    },
+    {
+      "place": "day",
+      "value": "word",
+      "text": "due = zzz",
+      "error": {
+        "code": "value",
+        "name": "due"
+      }
+    },
+    {
+      "place": "day",
+      "value": "quoted",
+      "text": "due = \"zz top\"",
+      "error": {
+        "code": "value",
+        "name": "due"
+      }
+    },
+    {
+      "place": "day",
+      "value": "instant",
+      "text": "due = \"2026-12-11T10:00:00.000Z\"",
+      "error": {
+        "code": "value",
+        "name": "due"
+      }
+    },
+    {
+      "place": "day",
+      "value": "id",
+      "text": "due = \"0193a000-0000-7000-8000-0000000000ff\"",
+      "error": {
+        "code": "value",
+        "name": "due"
+      }
+    },
+    {
+      "place": "day",
+      "value": "function_user",
+      "text": "due = currentUser()",
+      "error": {
+        "code": "function_form",
+        "name": "due"
+      }
+    },
+    {
+      "place": "day",
+      "value": "function_time",
+      "text": "due = now()",
+      "taken": true
+    },
+    {
+      "place": "day",
+      "value": "function_list",
+      "text": "due = linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "due"
+      }
+    },
+    {
+      "place": "day",
+      "value": "function_unknown",
+      "text": "due = nope()",
+      "error": {
+        "code": "function_unknown",
+        "name": "nope"
+      }
+    },
+    {
+      "place": "day",
+      "value": "function_args",
+      "text": "due = startOfDay(-1d, -2d)",
+      "error": {
+        "code": "function_args",
+        "name": "startOfDay"
+      }
+    },
+    {
+      "place": "day",
+      "value": "argument:function_time",
+      "text": "due = endOfWeek(now())",
+      "error": {
+        "code": "function_args",
+        "name": "endOfWeek"
+      }
+    },
+    {
+      "place": "day",
+      "value": "list",
+      "text": "due IN (2026-12-11, 2026-12-12)",
+      "error": {
+        "code": "operator",
+        "name": "due"
+      }
+    },
+    {
+      "place": "day",
+      "value": "list:decimal",
+      "text": "due IN (2026-12-11, 1.5)",
+      "error": {
+        "code": "operator",
+        "name": "due"
       }
     },
     {

@@ -15,8 +15,9 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   (`record_version`, the amendment of 2026-12-14 of ADR-818 section 6). The hub
   keeps the observation and the limit it makes (`agent_hub.models.limits.observe`:
   `hub.access_observation`, `hub.access_limit`) and decides again for the sessions on an access that is limited now
-  (not for a deferral, which holds for new placements only). Only the item's own content refuses it: an error of
-  the hub or its database fails the push.
+  (not for a deferral, which holds for new placements only). A refusal of a session that ran on no other access
+  before counts also within the grace after its order (`limits.Observed.before`). Only the item's own content
+  refuses it: an error of the hub or its database fails the push.
 - `access_refused` (ADR-818 section 5; `device:session` and an unknown `seq` as `access_observation`): the runner's
   own check refused the access order `seq` of a session and provisioned nothing. The hub keeps the refusal with the
   runner's reason (`agent_hub.models.limits.refuse`: the access is none on that device for a time) - except a refusal
@@ -298,10 +299,10 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
     org, _wg, _task, session = session_of(item, body.session_id)
     if relayed_elsewhere(item, body.session_id):
         return
-    found = limits.ordered(item.connection, session, body.seq)
+    found = limits.ordered_before(item.connection, session, body.seq)
     if found is None:
         raise HubError("not_found")
-    key, provisioned = found
+    key, provisioned, before = found
     # the device's time, never later than the hub's: a limit never starts or ends by a clock that runs ahead
     at = min(moment(body.at), item.now)
     seen = limits.Observed(
@@ -316,6 +317,7 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
         provisioned,
         body.retry_after,
         body.record_version,
+        before,
     )
     made = limits.observe(item.connection, seen, item.now)
     # a deferral holds for new placements only: the sessions on the access stay

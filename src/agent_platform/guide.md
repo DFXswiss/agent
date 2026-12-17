@@ -692,6 +692,14 @@ agent-platform task log-work --task <task_id> --time "1h 30m" --note "reproduced
 agent-platform task worklogs --task <task_id> [--void <worklog_id>]   # the logs with their notes, or void one
 # a void leaves the remaining estimate unless --remaining <time> sets it in the same step
 agent-platform task estimate --task <task_id>   # the task's time and the hub's sums over its children
+agent-platform task dates --task <task_id> --start 2026-12-01 --due 2026-12-24   # none clears a date
+# answers both dates and whether the task is overdue: due before your day and not completed - your day is the day of
+# --tz (default this machine's zone); the hub refuses a start after the due date (dates_order)
+agent-platform timeline show --org <org_id> --topic <topic_id> [--epic <task_id>]   # the epics, or one epic's children
+# each row: its dates, its span (its own dates, else its children's), the progress of its children and whether it is
+# overdue; the blocks links between two rows of the same page and whether each is late (a link between rows of two
+# pages is in neither page, also with --all); the summary; --from/--to (a window of at most 731 days), --tz,
+# --limit, --cursor <next_cursor>, --all (every page)
 agent-platform task history --task <task_id>    # who changed which field when, old and new value, oldest first
 ```
 
@@ -1585,8 +1593,9 @@ that is not `fresh` is older than 30 seconds, and the hub places no new session 
 `session_limit` (sessions per VM of an older runner, null without a limit).
 Read them; do not work them out from
 `capacity`.
-A new session goes to the eligible device with the lowest `score_pct`, the smallest device ID among equal
-scores.
+A new session goes to the eligible device with the fewest active and reserved work units, counted across every
+organization (per CPU core when every device reports its cores); `score_pct` decides only between devices with the
+same count, and equal devices take turns.
 
 **Credentials and connections**
 
@@ -2362,6 +2371,8 @@ the devices counted per step (`available`) and per device its own free percent (
 hub cut its device list, `device_points` false when more devices are listed than the chart draws lines for, each
 device's `points` then empty); `monitoring --runner-usage` gives per person the measured CPU in core-seconds of sessions and
 work VMs with the mean cores and the share (`people`, most first) and the `total`, null where nothing was measured.
+While the hub's rollup pass lags more than an hour, `pending` names the span (`from`, `to`) it has not computed yet:
+the use of that span is in no figure of the answer; `pending` is null when the figures count the whole range.
 `monitoring --runner-hours` (while the hub has `start_device_capacity` on) gives per UTC hour of the range everybody's
 core-seconds (`hours`), one line per kind (`kinds`: `session`, `workvm`, `ci`) and the people of the start page's bars
 (`people`: all while at most four used capacity, else the three who used most and `people_rest`, with `people_count`);

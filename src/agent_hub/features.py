@@ -123,10 +123,31 @@ AUTO_FIX_CONFLICTS = "auto_fix_conflicts"
 """The hub orders the fix of a confirmed merge conflict of a linked pull request as priority 1 (ADR-1088,
 `agent_hub.autofix`): while it is off no route, field, notification kind or event kind of it exists, and the watch of
 ADR-608 works as before."""
+COORDINATOR_BASE_MERGE = "coordinator_base_merge"
+"""The hub prepares the base merge of a pull request of the working mode `coordinator` (ADR-1469,
+`agent_hub.coordinator.basemerge`): its reader lists the files both sides changed since the merge base of a conflicting
+head, and the conflict job names them with the steps that avoid the known refusals. It acts only for tasks in the mode;
+while it is off the reader reads nothing of it and the conflict job is that of ADR-1417."""
 URGENCY_QUOTA_PAUSE = "urgency_quota_pause"
 """Tasks pause by their urgency while the free subscription quota of their organization is low (ADR-1148): the hold of
 `agent_hub.urgency.rule` over the access order, the hold of a task and the count of "My subscriptions". While it is off
 the hub holds nothing, the next look releases every open hold, and no answer names a hold."""
+COORDINATOR_REVIEW_CARRY = "coordinator_review_carry"
+"""The carry-over of Review 1 and Review 2 in the working mode `coordinator` (ADR-1468, `agent_hub.coordinator.carry`):
+the hub judges whether a new head of a pull request of a task in the mode has the same own diff as the head of its last
+clean review, records the judgement in the mode's driver state, and the machine counts a carried review as the head's.
+While it is off the hub judges nothing and the machine counts no judgement, so it works as ADR-1417 version 1; a
+judgement recorded while it was on stays in the driver state and keeps counting for the merge obligation of the head it
+names (ADR-1153)."""
+COORDINATOR_REVIEW1_SCOPE = "coordinator_review1_scope"
+"""The scope of Review 1 of a later round in the working mode `coordinator` (ADR-1476, `agent_hub.coordinator.scope`):
+the hub writes the interdiff since the last reviewed head, the touched files and the earlier findings into the mode's
+driver state, and the job `review_1` and its fixed prompt name them. While it is off the hub scopes nothing and every
+Review 1 reviews the whole diff, as ADR-1417 version 1; Review 2 always does."""
+COORDINATOR_CHECK_TRIAGE = "coordinator_check_triage"
+"""The coordinator of the working mode `coordinator` triages a red check before it wakes the model (ADR-1467,
+`agent_hub.coordinator.checks`): it leaves out the failures of an older head on the head and has a red run re-run once.
+Read only for a task in the mode; off, the coordinator reads the checks as ADR-1417 does. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -146,8 +167,12 @@ FEATURES = (
     DEVICE_CAPACITY_CHARTS,
     PULLS_STALE_BY_PERSON,
     AUTO_FIX_CONFLICTS,
+    COORDINATOR_BASE_MERGE,
     START_DEVICE_CAPACITY,
     URGENCY_QUOTA_PAUSE,
+    COORDINATOR_REVIEW_CARRY,
+    COORDINATOR_REVIEW1_SCOPE,
+    COORDINATOR_CHECK_TRIAGE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

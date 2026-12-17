@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-sprint-put.request.json",
   "title": "PUT /v1/orgs/{org}/sprints/{sprint} request",
-  "description": "Body of PUT /v1/orgs/{org}/sprints/{sprint} (03-api.md section 4.6.13, ADR-906 section 4): board_id for a new sprint (a stored, live board of mode scrum of the organization), its days (both or neither; an active sprint keeps both): a new planned sprint under the client-chosen UUIDv7, or the days of a stored planned or active one.",
+  "description": "Body of PUT /v1/orgs/{org}/sprints/{sprint} (03-api.md section 4.6.14, ADR-906 section 4): board_id for a new sprint (a stored, live board of mode scrum of the organization), its days (both or neither; an active sprint keeps both): a new planned sprint under the client-chosen UUIDv7, or the days of a stored planned or active one.",
   "type": "object",
   "properties": {
     "board_id": {

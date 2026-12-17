@@ -224,10 +224,10 @@ def test_a_long_cursor_is_never_decoded(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(view, "b64u_decode", decode)
     long = view.encode_cursor({"rank": "1" * 300})
     with pytest.raises(HubError) as refused:
-        view._decode(long)
+        view.decode_cursor(long)
     assert (refused.value.code, seen) == ("request_invalid", [])
     short = view.encode_cursor({"rank": "1"})
-    assert view._decode(short) == {"rank": "1"}
+    assert view.decode_cursor(short) == {"rank": "1"}
     assert seen == [short]
 
 
@@ -240,7 +240,7 @@ def test_a_card_cursor_names_a_readable_card_and_never_a_rank(desk: Desk) -> Non
     first = found["columns"][0]["column_id"]
     tasks = in_topic(desk, topic_id, 2)
     page = ok(get(desk, f"/boards/{board}/columns/{first}/cards", limit="1"))
-    assert view._decode(page["next_cursor"]) == {"id": tasks[0]}
+    assert view.decode_cursor(page["next_cursor"]) == {"id": tasks[0]}
     hidden = capture(desk, actor=desk.scene.admin, wg=second_wg(desk))
     for data in ({"id": tasks[0], "rank": "1"}, {"id": tasks[0].upper()}, {"id": new_id()}, {"id": hidden}):
         answer = get(desk, f"/boards/{board}/columns/{first}/cards", cursor=view.encode_cursor(data))

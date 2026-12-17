@@ -247,6 +247,20 @@ describe('pulls', () => {
       cut: false,
     });
   });
+
+  it('ingests nothing and reads no further page when the hub answers after a sign-out', async () => {
+    const t = await taskWorld();
+    let calls = 0;
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      calls += 1;
+      // a sign-out while the page is read
+      t.store.reset();
+      return { events: [{ scope_seq: 3, event: {} }], next_before: 3, head: 3 };
+    });
+    expect(await pullPages(t.context, t.org, t.wg, { kinds: ['prompt'], pages: 2 })).toEqual({ count: 1, cut: true });
+    expect(calls).toBe(1);
+    expect(t.ingested).toEqual([]);
+  });
 });
 
 describe('directory and titles', () => {

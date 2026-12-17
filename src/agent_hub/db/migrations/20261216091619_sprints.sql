@@ -2,7 +2,7 @@
 -- requires: 20261214072649_boards
 -- requires: 20261214072516_work_logs
 --
--- Every column holds an ID, a code of a closed list, a number, a day or a time (02-data-model.md section 2.4.10); the
+-- Every column holds an ID, a code of a closed list, a number, a day or a time (02-data-model.md section 2.4.11); the
 -- name and the goal of a sprint are the sealed event `sprint.profile` of the organization (`ref` the sprint's ID),
 -- never a column here (ADR-046).
 --

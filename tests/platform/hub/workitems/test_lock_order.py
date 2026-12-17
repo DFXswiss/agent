@@ -20,6 +20,7 @@ import httpx
 import psycopg
 import pytest
 
+from agent_hub.scheduler import occupancy
 from agent_hub.tasks import fields as task_fields_route
 from agent_hub.tasks import service
 from agent_hub.workitems import store
@@ -221,6 +222,7 @@ def _recorded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     spy("audit", task_fields_route, "audit")
     spy("audit", task_fields_route, "hold")  # the task's own row, appended with the request's next append
     spy("audit", store, "_audit")
+    spy("placement", occupancy, "lock")  # the audit lock a placement takes to count the occupancy (ADR-1452)
     return order
 
 
@@ -330,3 +332,14 @@ def test_a_deadlock_of_a_start_or_a_create_beside_the_previous_code_is_a_conflic
     conflict = (409, "conflict", {"reason": "hierarchy"})
     assert refusal(start(desk, subject)) == conflict
     assert refusal(_create(desk, subject)()) == conflict
+
+
+def test_a_new_task_counts_the_occupancy_after_the_rows_of_its_events(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1452: the placement of a new task's main session takes the audit lock to count the occupancy only after
+    `append_events` locked its rows (step 3 before step 4 of `LOCK_ORDER`), never before them."""
+    desk.online(desk.scene.device)
+    order = _recorded(monkeypatch)
+    desk.started()
+    assert order.index("events") < order.index("placement")

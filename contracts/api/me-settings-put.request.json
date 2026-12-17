@@ -59,6 +59,9 @@
         "conflict_fixes": {
           "type": "boolean"
         },
+        "due": {
+          "type": "boolean"
+        },
         "sprint": {
           "type": "boolean"
         }

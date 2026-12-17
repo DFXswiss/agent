@@ -515,11 +515,18 @@ def test_place_and_its_statuses(desk: Desk) -> None:
 
 def test_the_condition_catalog_is_an_extension_point() -> None:
     found = conditions.configure()
-    # the catalog of every area: this area's two, then the hierarchy's `children_done` (ADR-906 section 2, WM-03) and
-    # the points of the sprints area (`points_required`, ADR-906 section 4, WM-07)
+    # the catalog of every area, areas sorted: the dates' `due_date_required` (ADR-906 section 5, WM-09), this area's
+    # two, then the hierarchy's `children_done` (ADR-906 section 2, WM-03) and the points of the sprints area
+    # (`points_required`, ADR-906 section 4, WM-07)
     assert {code: found[code] for code in transition_conditions.CONDITIONS} == transition_conditions.CONDITIONS
-    assert list(found) == ["assignee_required", "resolution_required", "children_done", "points_required"]
-    assert [entry.field for entry in found.values()] == ["assignee_id", "resolution_id", None, "points"]
+    assert list(found) == [
+        "due_date_required",
+        "assignee_required",
+        "resolution_required",
+        "children_done",
+        "points_required",
+    ]
+    assert [entry.field for entry in found.values()] == ["due_date", "assignee_id", "resolution_id", None, "points"]
     conditions._state.clear()
     assert conditions.registered() == found
     for bad in ({"Assignee": found["assignee_required"]}, {1: found["assignee_required"]}, {"points_given": len}):
@@ -587,8 +594,12 @@ def test_a_condition_without_a_field_is_answered_so(desk: Desk) -> None:
 
 def test_the_fields_of_the_workflows_area() -> None:
     found = task_fields.configure()
-    # areas in sorted order: the boards (ADR-906 section 3, WM-05), the tasks, the workflows, the hierarchy (section 2)
-    assert list(found)[:7] == ["rank", "status", "urgency", "assignee_id", "topic_id", "status_id", "resolution_id"]
+    # areas in sorted order: the boards (ADR-906 section 3, WM-05), the dates (section 5, WM-09), the tasks, the
+    # workflows, the hierarchy (section 2)
+    assert list(found)[:9] == [
+        *("rank", "start_date", "due_date", "status", "urgency"),
+        *("assignee_id", "topic_id", "status_id", "resolution_id"),
+    ]
     for name, entry in workflow_fields.FIELDS.items():
         assert found[name] is entry
         assert (entry.feature, entry.after_status, entry.types) == ("work_management", True, (str,))

@@ -24,6 +24,9 @@
   "src/agent_hub/coordinator/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
+  "src/agent_hub/coordinator/checks.py": {
+   "MAX_ATTEMPT": "retry"
+  },
   "src/agent_hub/pulls/core_repos.py": {
    "MAX_FILE_BYTES": "size",
    "MAX_SUITE_CHARS": "size"
@@ -407,6 +410,7 @@
    "MAX_LIST": "page",
    "MAX_LOG_KEEP": "setting",
    "MAX_REFUSAL_HOLD_SECONDS": "time",
+   "MAX_SLOW_REQUEST_MS": "setting",
    "MAX_SUBAGENT_RUNTIME_SECONDS": "time",
    "MAX_SUBAGENT_SETTING": "time",
    "MAX_TOKENS": "size",
@@ -2254,6 +2258,13 @@
    "MAX_APPROVALS": "external",
    "MAX_FILES": "external"
   },
+  "src/agent_hub/coordinator/carry.py": {
+   "MAX_FILES": "external"
+  },
+  "src/agent_hub/coordinator/scope.py": {
+   "FILES_MAX": "size",
+   "FINDINGS_MAX": "answer"
+  },
   "src/agent_hub/automerge/rules/gate.py": {
    "BRANCH_MAX": "size",
    "COMMAND_MAX": "size",
@@ -2307,6 +2318,11 @@
   },
   "src/agent_hub/workplan/view.py": {
    "PAGE_MAX": "page"
+  },
+  "src/agent_hub/dates/timeline.py": {
+   "LINKS_MAX": "answer",
+   "PAGE_MAX": "page",
+   "WINDOW_MAX": "time"
   },
 
   "src/agent_hub/device/ci.py": {
@@ -4595,6 +4611,14 @@
   },
   "contracts/audit/sprint.put.json": {
    "/properties/number/maximum": "open"
+  },
+  "contracts/api/topic-timeline.response.json": {
+   "/properties/links/maxItems": "answer",
+   "/properties/readers/maxItems": "page",
+   "/properties/rows/maxItems": "page"
+  },
+  "contracts/audit/task.due.json": {
+   "/properties/notified/maximum": "integer"
   }
  }
 }

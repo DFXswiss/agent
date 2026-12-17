@@ -191,6 +191,8 @@ AUDIT_ACTIONS = frozenset(
         "task.worklog",
         "task.worklog_void",
         "read.task.worklogs",
+        "task.due",
+        "read.org.topic.timeline",
         "task.model_consent",
         "task.model",
         "task.handling",

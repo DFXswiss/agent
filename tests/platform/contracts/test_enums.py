@@ -317,6 +317,9 @@ WM16A_AUDIT = "task.watch task.unwatch task.mention"
 WM16B_AUDIT = "task.worklog task.worklog_void"
 # ADR-906 section 4 (contracts/changes/WM-07.md): sprints; the reads come from INDEX.json
 WM07_AUDIT = "sprint.put sprint.start sprint.complete sprint.archive sprint.unarchive"
+# ADR-906 section 9 (contracts/changes/WM-09.md): the job dates.due recorded that a task's due day was reached; the read
+# of the timeline comes from INDEX.json.
+WM09_AUDIT = "task.due"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4

@@ -86,7 +86,8 @@ def test_the_loaded_small_device_loses_to_the_large_one_at_38_percent() -> None:
     assert decision.device_id == LARGE  # a new VM there, although the running VM is on the small device
     # the small device has no free slot and no free RAM: strained while the large one has room (ADR-910)
     assert decision.detail == (
-        f"score=38 new_vm=yes pinned=no candidates={LARGE}:38 not_eligible={SMALL}:strained(slots+memory)"
+        f"score=38 new_vm=yes pinned=no candidates={LARGE}:38"
+        f" occupied={LARGE}:0/1 not_eligible={SMALL}:strained(slots+memory)"
     )
 
 
@@ -165,4 +166,4 @@ def test_a_chosen_device_keeps_its_rule() -> None:
     """A device an operator chose is taken while it is eligible among all candidates: its score decides nothing."""
     decision = chosen(device(SMALL, reported(), vm=True), preferred=SMALL)
     assert decision.device_id == SMALL
-    assert decision.detail == f"score=99 new_vm=no pinned=yes candidates={SMALL}:99 not_eligible=-"
+    assert decision.detail == f"score=99 new_vm=no pinned=yes candidates={SMALL}:99 occupied={SMALL}:0/1 not_eligible=-"

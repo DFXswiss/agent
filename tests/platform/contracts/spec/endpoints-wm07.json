@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints added by work package WM-07 of ADR-906 (section 4): sprints, sprint health and the backlog; 03-api.md section 4.6.13. Each belongs to the feature work_management.",
+  "description": "Endpoints added by work package WM-07 of ADR-906 (section 4): sprints, sprint health and the backlog; 03-api.md section 4.6.14. Each belongs to the feature work_management.",
   "rights": [
     "org:member"
   ],
