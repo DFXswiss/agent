@@ -3902,6 +3902,7 @@ all still shown, in these places:
   At the page's full width (the table's frame of about 968 px beside the navigation, for example at 1470 px) the live values stand in sight without scrolling, and only the hardware columns lie beyond the frame's right edge; on a narrower window the frame scrolls sideways with the name first.
   The last row "Total" holds the hub's `hardware_total` (`03-api.md` §4.11): the listed devices, the sum of their logical CPU cores and the sum of their installed RAM in GiB, never a share or a percentage.
   Each sum is shown once at every width (§12.3b): from `md` on below the word "Total", in sight without scrolling, while the row's cells of the CPU cores and the total memory stay empty; on a phone as lines of the total's card.
+  A sum no device reported is no line below the word: its dash stays in its column at every width.
   It stays last in every order, is read again with every refresh of the overview, and on a phone is a card of its own with exactly these three lines.
   While not every listed device reported a figure, the hub's two counts stand below its sum ("reported by 8 of 9 devices", `cpus_devices` or `memory_devices` of `devices`); a sum no device reported is a dash, and an older hub that sends no `hardware_total` shows no total row.
   A click on a column orders the rows (a number with the most first, a second click turns it).

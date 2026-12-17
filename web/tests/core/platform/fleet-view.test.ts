@@ -469,6 +469,8 @@ describe('the short name of a label', () => {
     expect(shortLabel('(dfx09 Mac mini M4)', 'Mac mini M4')).toBe('dfx09');
     expect(shortLabel('(dfx10 · Mac mini M4', 'Mac mini M4')).toBe('dfx10');
     expect(shortLabel('dfx11) Mac mini M4', 'Mac mini M4')).toBe('dfx11');
+    expect(shortLabel('dfx12 (Mac mini M4', 'Mac mini M4')).toBe('dfx12');
+    expect(shortLabel('Mac mini M4) dfx13', 'Mac mini M4')).toBe('dfx13');
     expect(shortLabel('Mac mini M4 - rack (A)', 'Mac mini M4')).toBe('rack (A)');
   });
 });

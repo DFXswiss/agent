@@ -2046,6 +2046,10 @@ describe('platform overview: live values first, short names and the total (after
     expect(within(total()).getByTestId('platform-fleet.total.cores')).toHaveTextContent(/^–$/);
     expect(within(total()).getByTestId('platform-fleet.total.ram')).toHaveTextContent(/^1,376 GiB$/);
     expect(within(total()).getByTestId('platform-fleet.total.glance')).toHaveTextContent(/^1,376 GiB RAM$/);
+    // the dash stays in its column from md on (not below the word), the known sum moves below the word: once each
+    expect(within(total()).getByTestId('platform-fleet.total.cores').className).not.toContain('md:hidden');
+    expect(within(total()).getByTestId('platform-fleet.total.ram').className).toContain('md:hidden');
+    expect(within(total()).queryByTestId('platform-fleet.total.glance.cores')).toBeNull();
   });
 
   it('names a single listed device in the total', async () => {

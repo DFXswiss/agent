@@ -618,8 +618,9 @@ function Reported(props: { readonly reported: number; readonly devices: number; 
   );
 }
 
-/** A sum of the hub's `hardware_total` as a line of the total's card on a phone; from `md` on the sum stands below the
- *  word "Total" instead, so each sum is shown once per width (06-web.md §12.3b). */
+/** A sum of the hub's `hardware_total` as a line of the total's card on a phone; from `md` on a known sum stands below
+ *  the word "Total" instead, so each sum is shown once per width (06-web.md §12.3b). A sum no device reported is not
+ *  below the word: its dash stays in its column at every width. */
 function TotalFigure(props: {
   readonly value: string | null;
   readonly reported: number;
@@ -628,7 +629,11 @@ function TotalFigure(props: {
 }) {
   const { value, reported, devices, testId } = props;
   return (
-    <span className="inline-flex min-w-0 flex-col items-end md:hidden" data-testid={testId} data-reported={reported}>
+    <span
+      className={`inline-flex min-w-0 flex-col items-end${value === null ? '' : ' md:hidden'}`}
+      data-testid={testId}
+      data-reported={reported}
+    >
       <span className="whitespace-nowrap font-semibold tabular-nums">{value ?? '–'}</span>
       {value !== null && <Reported reported={reported} devices={devices} testId={`${testId}.reported`} />}
     </span>

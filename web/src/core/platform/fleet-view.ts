@@ -344,6 +344,8 @@ function withoutHardware(label: string, own: string): string | null {
     if (wrapped !== null) rest = wrapped[1]!;
     if (/^[([{]/.test(rest) && !/[)\]}]/.test(rest)) rest = rest.slice(1);
     if (/[)\]}]$/.test(rest) && !/[([{]/.test(rest)) rest = rest.slice(0, -1);
+    // an opening bracket at the end and a closing one at the start never have a partner there
+    rest = rest.replace(/[([{]$/u, '').replace(/^[)\]}]/u, '');
   } while (rest !== before);
   return rest === '' ? null : rest;
 }
