@@ -87,7 +87,8 @@ export function deviceOrder(
   const active = (a: FleetDevice, b: FleetDevice) =>
     (a.active?.sessions ?? -1) - (b.active?.sessions ?? -1) || (a.active?.vms ?? -1) - (b.active?.vms ?? -1);
   const orders: Readonly<Record<DeviceSort, (a: FleetDevice, b: FleetDevice) => number>> = {
-    name: (a, b) => name(a).localeCompare(name(b), locale),
+    // numeric: the shown names carry numbers ("· no. 2" before "· no. 10")
+    name: (a, b) => name(a).localeCompare(name(b), locale, { numeric: true }),
     state: (a, b) => state(a) - state(b),
     active,
     vms: (a, b) => vmCount(a) - vmCount(b),

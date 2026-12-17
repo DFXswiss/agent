@@ -247,6 +247,22 @@ describe('the name of a device', () => {
     expect([after.get(THIRD)!.number, after.get(DEVICE)!.number, after.get(OTHER)!.number]).toEqual([3, 2, 1]);
   });
 
+  it('orders ten and more devices of one name by their number, no. 2 before no. 10', () => {
+    const many = Array.from({ length: 11 }, (_, index) =>
+      deviceJson({
+        device_id: `01930014-0000-7000-8000-0000000002${String(index).padStart(2, '0')}`,
+        name_hint: 'Mac mini M4',
+      }),
+    );
+    const devices = parseFleet({ ...EMPTY, devices: many }).devices;
+    const shown = deviceNames(devices, new Map());
+    const name = (device: FleetDevice) => `Mac mini M4 · no. ${shown.get(device.device_id)!.number!}`;
+    const sorted = [...devices].sort(deviceOrder('name', name, 'en')).map(name);
+    expect(sorted.slice(0, 3)).toEqual(['Mac mini M4 · no. 1', 'Mac mini M4 · no. 2', 'Mac mini M4 · no. 3']);
+    expect(sorted.at(-1)).toBe('Mac mini M4 · no. 11');
+    expect(sorted.indexOf('Mac mini M4 · no. 2')).toBeLessThan(sorted.indexOf('Mac mini M4 · no. 10'));
+  });
+
   it('numbers the devices the admin reads no name of, also a single one, apart from the named ones', () => {
     const devices = listed([{ name_hint: undefined }, { name_hint: '  ' }, { name_hint: 'Mac mini M4' }]);
     const shown = deviceNames(devices, new Map([[OTHER, '   ']]));
