@@ -16,10 +16,23 @@ newest desired state (`device_step`, reconcile step 75):
 - **upload**: the device sends the image archive to the executor over its archive channel (`seams.upload_image`, kind
   `ci_image`) in a task of its own; a placement counts as uploaded only once that succeeded, and a failed upload is
   sent again by the next pass. The executor confirms the complete upload to the hub.
+- **no longer ordered** (`_forget`): a placement the newest desired state no longer names is cancelled - its build's VM
+  is deleted, its upload stops -, a cancelled build writes its `ci.job` row `ended` with the result `failed`, the
+  reason `withdrawn`, its duration and the VM it had, and its kept outcome is forgotten; every head or image archive
+  in the spool of a build that no ordered placement names and no running task holds is removed, also one left by a
+  daemon before a restart. The files are read and removed in the file pool (`agent_runner.bulkio`), off the loop.
 
-The order names the task, the cores and the limits, never the repository, branch, image or tag. The archive channel's
-reads and writes and the CI area's build without a repository come with the archive channel's transport, the executor's
-TLS front of D-538-6, which is not built (`agent_runner.central.buildseams`); until then the device announces no
+The device's spool is `<home>/central-device-builds` (`SPOOL`), never the central executor's `<home>/central-builds`
+(`agent_runner.central.buildrun`): the pass runs on every device, also on an executor that is ordered no build, and
+its sweep touches only its own directory.
+
+The order names the task with its organization, workgroup and main session, the cores and the limits, never the
+repository, branch, image or tag. The build itself is the CI area's build without a repository (`build`,
+`agent_runner.ci.area.Area.build_head`): its VM belongs to that task and is billed to that session, the organization's
+credit is checked when the VM is asked for and ends the build when it is used up, and the VM gets no credential.
+The seams are wired (`agent_runner.central.buildseams`) and the build is built; only the archive channel's reads and
+writes (`fetch_head`, `upload_image`) are missing: they come with the archive channel's transport, the executor's TLS
+front of D-538-6 (task #1589 on agent.dfx.swiss), which is not built; until then the device announces no
 `ci.central_build`, so the hub places no build on it.
 """
 
@@ -33,18 +46,31 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from agent_runner import bulkio
 from agent_runner.central import buildseams
+from agent_runner.ci.area import IMAGE_TOO_LARGE, Area, Owner
 from agent_runner.credentials import cache
 from agent_runner.orgs.db import session as store_session
 from agent_runner.reconcile.engine import Run
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
+from agent_runner.workvm.service import workvms_for
 
 FEATURE = "ci.central_build"
 ERROR = "error"
 """The reason of a build that failed outside its own command: the head's download or the VM (module docstring)."""
+OVERSIZED = "oversized"
+"""The reason of a build whose image archive is larger than the order's `max_bytes`."""
+WITHDRAWN = "withdrawn"
+"""The `ci.job` reason of a build the hub no longer orders on this device, cancelled by `_forget` (no report: the hub
+already moved the placement on)."""
 REPORTS = "/v1/device/central-builds/reports"
-SPOOL = "central-builds"
+SPOOL = "central-device-builds"
+"""The device's spool below its home, a directory of its own: the central executor keeps its fetched heads and
+received images as `<build_id>.head` and `<build_id>.image` in `central-builds` (`agent_runner.central.buildrun.SPOOL`),
+and this job runs on the executor too, where its sweep must never reach them."""
+ARCHIVES = frozenset({".head", ".image"})
+"""The suffixes of a build's files in the spool: its head archive and its image archive (`_forget`)."""
 
 
 @dataclass(frozen=True)
@@ -57,6 +83,66 @@ class Built:
     sha256: str | None = None
     reason: str | None = None
     workvm_id: str | None = None
+
+
+class Withdrawn(asyncio.CancelledError):
+    """The cancel of a build in its VM (`build`), with the VM the build had, for the `ci.job` row of `carry`."""
+
+    def __init__(self, workvm_id: str | None) -> None:
+        super().__init__()
+        self.workvm_id = workvm_id
+
+
+REASONS = {"failed": "exit", "timed_out": "timeout"}
+"""The report's reason of a build that ended in its VM without its archive, by the check's state; an archive above the
+order's `max_bytes` is `oversized` (`IMAGE_TOO_LARGE`), every other end `error` - also a refused VM (no credit) and the
+credit's cancel. The `ci.job` row of a build `_forget` cancelled ends with `withdrawn` (`WITHDRAWN`), never reported."""
+
+
+def owner_of(order: Mapping[str, Any]) -> Owner:
+    """The owner of a build's VM: the rule's fixed task with its organization, workgroup and main session as the hub's
+    order names them (ADR-538 section 4c point 3)."""
+    return Owner(str(order["org_id"]), str(order["wg_id"]), str(order["task_id"]), str(order["session_id"]))
+
+
+async def build(context: Any, order: Mapping[str, Any], head: Path) -> Built:
+    """The build of an order from its head archive `head` (`seams.run_build`): the CI area's build without a repository
+    (`agent_runner.ci.area.Area.build_head`) in a fresh CI VM of scope `ci` with the order's cores, time limit and size
+    limit; the image archive at `<spool>/<build_id>.image`, where the upload takes it. `error` on a device without work
+    VMs."""
+    workvms = workvms_for(context)
+    if workvms is None:
+        return Built("failed", reason=ERROR)
+    area = Area(workvms, _no_audit, lambda text: _line(context, text))
+    try:
+        found = await area.build_head(
+            owner_of(order),
+            str(order["head"]),
+            cpus=int(order["cpus"]),
+            timeout_seconds=int(order["timeout_seconds"]),
+            max_bytes=int(order["max_bytes"]),
+            head=head,
+            image=head.parent / f"{order['build_id']}.image",
+        )
+    except asyncio.CancelledError as cancelled:  # the VM is deleted (`Area.build_head`); `carry` writes its row
+        raise Withdrawn(next((check.workvm_id for check in area.checks.values()), None)) from cancelled
+    finally:
+        await area.close()  # the throwaway area holds no check any more, also after a cancel
+    if found.image is not None and found.image_target is not None:
+        size, digest = int(found.image["bytes"]), str(found.image["sha256"])
+        return Built("built", found.image_target, size, digest, workvm_id=found.workvm_id)
+    reason = OVERSIZED if found.reason == IMAGE_TOO_LARGE else REASONS.get(found.state, ERROR)
+    return Built("failed", reason=reason, workvm_id=found.workvm_id)
+
+
+async def _no_audit(item: Mapping[str, Any]) -> None:
+    """The area's socket operation `audit` is not used by a central build: its `ci.job` rows are written by `carry`."""
+    del item
+
+
+def _line(context: Any, text: str) -> None:
+    context.log.write(text + "\n")
+    context.log.flush()
 
 
 def target(order: Mapping[str, Any]) -> str:
@@ -131,7 +217,8 @@ def state_of(context: Any) -> State:
 
 async def carry(context: Any, order: Mapping[str, Any], spool: Path, kept: State, clock: Any = time.monotonic) -> None:
     """One build on this device (module docstring, **building**): every failure of the head's download or the build
-    ends it `failed` with the reason `error`, and the outcome is kept for the next passes."""
+    ends it `failed` with the reason `error`, and the outcome is kept for the next passes; a cancel (`_forget`) writes
+    the row `ended` with the reason `withdrawn` before it goes on."""
     build_id = str(order["build_id"])
     await report(context, {"build_id": build_id, "outcome": "started"})
     await audit(context, job_item(order, stage="accepted", built=None, duration_ms=None))
@@ -140,10 +227,15 @@ async def carry(context: Any, order: Mapping[str, Any], spool: Path, kept: State
     try:
         await buildseams.fetch_head(context, order, head)
         built = await buildseams.run_build(context, order, head)
+    except asyncio.CancelledError as cancelled:  # the hub no longer orders it: the row ends, the cancel goes on
+        withdrawn = Built("failed", reason=WITHDRAWN, workvm_id=getattr(cancelled, "workvm_id", None))
+        took = int((clock() - begun) * 1000)
+        await audit(context, job_item(order, stage="ended", built=withdrawn, duration_ms=took))
+        raise
     except Exception:  # every failure is reported, never a silent wait (rule E-76)
         built = Built("failed", reason=ERROR)
     finally:
-        head.unlink(missing_ok=True)
+        await bulkio.run(head.unlink, missing_ok=True)
     if built.outcome == "built":
         body = {"build_id": build_id, "outcome": "built", "size": built.size, "sha256": built.sha256}
     else:
@@ -157,7 +249,7 @@ async def carry(context: Any, order: Mapping[str, Any], spool: Path, kept: State
 async def upload(context: Any, order: Mapping[str, Any], path: Path, kept: State) -> None:
     """The image archive to the executor; once it has it, the placement counts as uploaded and the spool drops it."""
     await buildseams.upload_image(context, order, path)
-    path.unlink(missing_ok=True)
+    await bulkio.run(path.unlink, missing_ok=True)
     kept.uploaded.add((str(order["build_id"]), int(order["placement"])))
 
 
@@ -170,6 +262,30 @@ def _settled(kept: State) -> None:
                 task.exception()  # retrieved: an upload that failed is sent again
 
 
+async def _forget(kept: State, spool: Path, ordered: set[Key]) -> None:
+    """Drop every placement the hub no longer orders on this device (lost and placed elsewhere, `executor_lost`, an
+    ended build): its build or upload is cancelled and awaited (the build's VM goes with it, `Area.build_head`), its
+    kept outcome and upload mark are forgotten. Then every head and image archive in the spool (`<build_id>.head`,
+    `<build_id>.image`) whose build no ordered placement names and no running task holds is removed - also one a
+    daemon before a restart left behind, which this daemon's memory never knew."""
+    gone = {key for key in (*kept.tasks, *kept.outcomes, *kept.uploaded) if key not in ordered}
+    tasks = [kept.tasks.pop(key) for key in sorted(gone) if key in kept.tasks]
+    for task in tasks:
+        task.cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    for key in gone:
+        kept.outcomes.pop(key, None)
+        kept.uploaded.discard(key)
+    held = {build_id for build_id, _placement in (*ordered, *kept.tasks)}
+    for path in await bulkio.run(_left_over, spool, held):
+        await bulkio.run(path.unlink, missing_ok=True)
+
+
+def _left_over(spool: Path, held: set[str]) -> list[Path]:
+    """The head and image archives in the spool of no held build (`_forget`; in the file pool, off the event loop)."""
+    return [path for path in spool.iterdir() if path.suffix in ARCHIVES and path.is_file() and path.stem not in held]
+
+
 async def device_step(run: Run) -> None:
     """The pass (module docstring)."""
     context, desired = run.context, run.desired
@@ -180,6 +296,7 @@ async def device_step(run: Run) -> None:
     spool = Path(context.config.home) / SPOOL
     spool.mkdir(mode=0o700, exist_ok=True)
     _settled(kept)
+    await _forget(kept, spool, {(str(order["build_id"]), int(order["placement"])) for order in orders})
     for order in orders:
         key = (str(order["build_id"]), int(order["placement"]))
         if order["state"] == "building":

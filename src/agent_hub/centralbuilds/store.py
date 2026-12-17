@@ -35,8 +35,9 @@ the attempt (the retries so far), and while a device works on it the device and 
 the newest signed item of every rule, removed ones included, in `central.build_rules` (`executor_section`): the
 executor verifies them and judges a rule's conflict with the other rules against that set, so a removal or a new
 version it was never ordered for still reaches it. The device reads its
-builds in `central_builds` (`device_orders`): the build, the executor and its archive channel, the rule's fixed task,
-the cores, the time limit, the size limit, the head and the placement - no repository, branch, image or tag.
+builds in `central_builds` (`device_orders`): the build, the executor and its archive channel, the rule's fixed task
+with its organization, workgroup and main session (`with_owners`), the cores, the time limit, the size limit, the
+head and the placement - no repository, branch, image or tag.
 
 **Reports** (`step_report`, `device_report`): only from the build's executor (a step) or the build's device; a report
 that does not fit the build's state changes nothing. Every row the hub appends writes the audit row
@@ -68,6 +69,9 @@ DEVICE_FEATURE = "ci.central_build"
 """Announced by a runner device that carries out the builds of `central_builds`."""
 MIB_PER_CORE = 2048
 RULE_REMOVED = "rule_removed"
+NO_OWNER = "no_owner"
+"""A build of a rule whose fixed task the hub no longer holds or that has no main session (`owners`): nobody would bear
+its VM, so it is not placed, or a placed one ends; judged again on a new head or a re-signed rule like every `error`."""
 AUDIT = "central_build.state"
 READ_AUDIT = "central_build.read"
 LOCK = 538_0005
@@ -105,6 +109,12 @@ HOLDS = (
     " AND ((s.kind = 'registry_token' AND s.name = %s) OR (s.kind = 'github_app' AND s.name = %s))"
 )
 TASK_WG = "SELECT wg_id FROM hub.task WHERE id = %s"
+TASK_OWNERS = (
+    "SELECT t.id, t.org_id, t.wg_id, (SELECT s.id FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0"
+    " ORDER BY s.created_at DESC, s.id DESC LIMIT 1) FROM hub.task t WHERE t.id = ANY(%s::uuid[])"
+)
+"""The organization, workgroup and newest main session of the fixed tasks of a device's orders (`with_owners`; the
+primary key of `hub.task`, the sessions of each task)."""
 ANNOUNCED = "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND kind = 'platform' AND %s = ANY(features)"
 
 
@@ -302,8 +312,9 @@ def device_for(
     online_seconds: int,
     placed: Mapping[str, tuple[int, int]] | None = None,
 ) -> str | None:
-    """The device a build is placed on (module docstring, point 4); None while none has room. `placed` are the builds
-    and cores already placed on each device and not ended, which its report may not count yet: they take their room."""
+    """The device a build is placed on (module docstring, point 4); None while none has room. `rule` is the build's own
+    rule version (`_versions_of`): its fixed task's workgroup and its cores. `placed` are the builds and cores already
+    placed on each device and not ended, which its report may not count yet: they take their room."""
     from agent_hub.scheduler import load  # noqa: PLC0415 - the scheduler imports the central area
 
     row = connection.execute(TASK_WG, (rule.field("task"),)).fetchone()
@@ -379,11 +390,6 @@ def _losses(
             builds[rule_id] = changes.add(connection, changed, now)
 
 
-def _cores(rules: Mapping[str, RuleView], build: loop.Build) -> int:
-    view = rules.get(build.rule_id)
-    return 0 if view is None or view.removed else int(view.field("cpus"))
-
-
 def decide(
     connection: Connection, root_key: bytes, heads: Mapping[str, Read], now: datetime, online_seconds: int
 ) -> Changes:
@@ -427,11 +433,27 @@ def _advance(
     changes: Changes,
 ) -> None:
     """Steps 3 and 4 of the module docstring: a waiting build to its executor, a placing one to a device with room."""
+    own = _versions_of(  # the build's own rule version, as its device order names it (`device_orders`), not the newest
+        connection,
+        rules,
+        [
+            build
+            for _rule_id, build in sorted(builds.items())
+            if build.state == loop.PLACING or build.state in loop.ON_DEVICE
+        ],
+    )
     placed: dict[str, tuple[int, int]] = {}
-    for build in builds.values():
+    for rule_id, build in builds.items():
+        version = own.get(rule_id)
         if build.state in loop.ON_DEVICE and build.device is not None:
             count, cores = placed.get(build.device, (0, 0))
-            placed[build.device] = (count + 1, cores + _cores(rules, build))
+            placed[build.device] = (count + 1, cores + (0 if version is None else int(version.field("cpus"))))
+    owned = {rule_id: None if version is None else str(version.field("task")) for rule_id, version in own.items()}
+    held = owners(connection, (task for task in owned.values() if task is not None))
+    for rule_id, task in sorted(owned.items()):
+        build = builds[rule_id]
+        if build.state in loop.ON_DEVICE and task not in held:  # its task lost its owners after the placement
+            builds[rule_id] = changes.add(connection, loop.ended(build, loop.ERROR, NO_OWNER), now)
     for rule_id, build in sorted(builds.items()):
         view = rules.get(rule_id)
         if build.state not in (loop.WAITING, loop.PLACING):
@@ -442,17 +464,36 @@ def _advance(
         if build.state == loop.WAITING:
             others = [other for key, other in builds.items() if key != rule_id]
             started = loop.start(build, executor_for(connection, view, executors), others)
+        elif owned[rule_id] not in held:  # nobody would bear its VM: never placed (`with_owners`)
+            builds[rule_id] = changes.add(connection, loop.ended(build, loop.ERROR, NO_OWNER), now)
+            continue
         else:
-            device = device_for(connection, view, now, online_seconds, placed)
+            version = own[rule_id]
+            assert version is not None  # a version without a task is not held
+            device = device_for(connection, version, now, online_seconds, placed)  # its workgroup and cores
             started = None if device is None else loop.place(build, device)
             if device is not None:
                 count, cores = placed.get(device, (0, 0))
-                placed[device] = (count + 1, cores + int(view.field("cpus")))
+                placed[device] = (count + 1, cores + int(version.field("cpus")))
         if started is not None:
             builds[rule_id] = changes.add(connection, started, now)
 
 
 # -- the orders ------------------------------------------------------------------------------------------------------
+
+
+def _versions_of(
+    connection: Connection, rules: Mapping[str, RuleView], builds: list[loop.Build]
+) -> dict[str, RuleView | None]:
+    """The build's own rule version of each build, by rule ID (`_items_of`, one read for all of them), the one its
+    device order names - its fixed task, workgroup and cores; None when the hub holds no such version (or it is a
+    removal)."""
+    items = _items_of(connection, rules, builds)
+    return {build.rule_id: _version(items.get(build.id)) for build in builds}
+
+
+def _version(item: Mapping[str, Any] | None) -> RuleView | None:
+    return RuleView(item) if item is not None and isinstance(item.get("rule"), Mapping) else None
 
 
 def _items_of(
@@ -550,7 +591,31 @@ def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
                 "state": build.state,
             }
         )
-    return out
+    return with_owners(connection, out)
+
+
+def owners(connection: Connection, tasks: Iterable[str]) -> dict[str, dict[str, str]]:
+    """The organization, workgroup and newest main session of each of the fixed tasks `tasks` (`org_id`, `wg_id`,
+    `session_id`), read in one statement (`TASK_OWNERS`); a task the hub no longer holds, or that has no main session,
+    is left out: nobody would bear a build of it."""
+    wanted = sorted(set(tasks))
+    if not wanted:
+        return {}
+    return {
+        str(row[0]): {"org_id": str(row[1]), "wg_id": str(row[2]), "session_id": str(row[3])}
+        for row in connection.execute(TASK_OWNERS, (wanted,)).fetchall()
+        if row[3] is not None
+    }
+
+
+def with_owners(connection: Connection, orders: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The device's orders with the owners of each rule's fixed task (`owners`): the device checks and ends a build by
+    the credit of that organization, and the build's CI VM is billed to that session and its `ci.job` rows written
+    under that task, as a build of ADR-865 section 2 belongs to the fixed task and its session (ADR-538 section 4c
+    point 3). A build is placed only while its task has owners, and a placed build whose task lost them ends `error`
+    with `no_owner` at the loop's next pass (`_advance`), so an order is left out here only in between."""
+    found = owners(connection, (str(order["task_id"]) for order in orders))
+    return [{**order, **found[order["task_id"]]} for order in orders if order["task_id"] in found]
 
 
 # -- the reports -----------------------------------------------------------------------------------------------------
