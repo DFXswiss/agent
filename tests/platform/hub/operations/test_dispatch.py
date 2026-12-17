@@ -14,6 +14,8 @@ from uuid import uuid4
 
 import pytest
 
+from agent_hub import features
+from agent_hub.features import Switches
 from agent_hub.operations import dispatch
 from agent_hub.operations.device_state import API
 from tests.platform.hub.conftest import contracts_registry
@@ -209,6 +211,77 @@ def test_facts_outside_the_contract_are_refused(ops: Ops, named: dict[str, Any])
     response = ops.register(body(ops, session, named), extensions=NOT_CONTRACT)
     assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
     assert ops.desk.rows("SELECT count(*) FROM hub.operation") == [(0,)]
+
+
+def coordinated(ops: Ops, task: str) -> None:
+    """The task's working mode `coordinator` switched on by a person (ADR-1417)."""
+    assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/coordinator", json={}).status_code == 200
+
+
+def test_a_light_check_is_admitted_only_for_a_task_in_the_coordinator_mode(ops: Ops) -> None:
+    """ADR-1478: the fact `light` of a task without the working mode `coordinator` is refused with its reason, also on
+    a repetition; with the mode on (and the switch, on in the test hub) the same dispatch is decided like any other.
+    A repetition of the refusal reads the mode as it is then: with the mode on, it names `not_own`."""
+    task, session = ops.session()
+    link(ops, task, LINKED, session=session)
+    found = body(ops, session, {**facts(LINKED), "light": True})
+    answer = ops.register(found).json()
+    refusal = {
+        "state": "rejected",
+        "error_code": "rights_denied",
+        "dispatch_pull": {"refused": "light_not_coordinated"},
+    }
+    assert answer == refusal
+    rejected(ops, str(found["operation_id"]), "rights_denied")
+    assert ops.register(found).json() == {**refusal, "replayed": True}
+    # the fact `workflow` comes first
+    changed = ops.register(body(ops, session, {**facts(LINKED, workflow="changed"), "light": True})).json()
+    assert changed["dispatch_pull"] == {"refused": "workflow_changed"}
+    coordinated(ops, task)
+    admitted = decide(ops, session, {**facts(LINKED), "light": True})[1]
+    assert admitted == {"state": "accepted", "dispatch_pull": {"tag": LINKED}}
+    assert ops.register(found).json()["dispatch_pull"] == {"refused": "not_own"}
+    # an own branch is still needed: a light check of another task's pull request is `not_own`
+    assert decide(ops, session, {**facts(OTHER), "light": True})[1]["dispatch_pull"] == {"refused": "not_own"}
+
+
+def test_light_is_true_or_absent(ops: Ops) -> None:
+    _task, session = ops.session()
+    response = ops.register(body(ops, session, {**facts(LINKED), "light": False}), extensions=NOT_CONTRACT)
+    assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+
+
+def test_a_light_check_needs_the_switch_and_reads_the_mode_only_then() -> None:
+    """`light_allowed`: no lookup while the switch `coordinator_light_on_push` is off; one probe of the task's mode row
+    while it is on."""
+    calls: list[str] = []
+
+    class Connection:
+        def __init__(self, row: tuple[int] | None) -> None:
+            self.row = row
+
+        def execute(self, sql: str, _params: object) -> Connection:
+            calls.append(sql)
+            return self
+
+        def fetchone(self) -> tuple[int] | None:
+            return self.row
+
+    on = Switches("dev", frozenset({features.COORDINATOR_LIGHT_ON_PUSH}))
+    task: Any = uuid4()
+    assert not dispatch.light_allowed(Connection((1,)), None, task)
+    assert not dispatch.light_allowed(Connection((1,)), Switches("prd"), task)
+    assert calls == []
+    assert dispatch.light_allowed(Connection((1,)), on, task)
+    assert not dispatch.light_allowed(Connection(None), on, task)
+    assert calls == [dispatch.COORDINATED, dispatch.COORDINATED]
+    light = dispatch.DispatchFacts(epoch=1, tags=[LINKED], workflow=SAME, light=True)
+    refused = dispatch.decide(Connection(None), TYPE, light, wg_id=uuid4(), task_id=task, switches=on)
+    assert refused == dispatch.Decision(code="rights_denied", reason=dispatch.LIGHT)
+    assert dispatch.replayed_refusal(TYPE, light, ("rejected", "rights_denied")) == refused  # nothing allowed: light
+    assert dispatch.replayed_refusal(TYPE, light, ("rejected", "rights_denied"), lambda: True) == dispatch.Decision(
+        code="rights_denied", reason=dispatch.NOT_OWN
+    )
 
 
 def test_other_types_need_no_facts_and_get_no_tag(ops: Ops) -> None:

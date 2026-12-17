@@ -152,12 +152,42 @@ def test_the_allowlist_names_the_workflows_of_the_two_apps() -> None:
         contract_refusal({**APP, "repo": repo, "workflow": workflow}, "")
 
 
+TYPE = "github.workflow_dispatch"
+LIGHT_PAIRS = (
+    ("DFXswiss/agent", "platform-pr-check.yml"),
+    ("DFXswiss/agent", "platform-static.yml"),
+    ("DFXswiss/app", "pr.yml"),
+)
+"""The light checks of the CI gate in the contract (`$defs/light`, ADR-1478)."""
+
+
+def test_the_light_checks_are_entries_and_a_fact_for_the_hub() -> None:
+    """ADR-1478: the light checks of the CI gate pass the contract, the repository in any case, and are the fact
+    `light` (`contract.light`); every other pair is no light check, and a light workflow of another repository is no
+    entry at all."""
+    for repo, workflow in LIGHT_PAIRS:
+        params = {"repo": repo, "workflow": workflow, "ref": "feature", "inputs": {"pr": "7", "head": "a" * 40}}
+        contract.check(TYPE, params)  # the contract admits the pair (the workgroup's repository list is another check)
+        assert contract.light(params)
+        assert contract.light({**params, "repo": repo.upper()})
+    assert not contract.light(APP)
+    assert not contract.light({"repo": "RealUnitCH/app", "workflow": "golden-regenerate.yaml", "ref": "x"})
+    for repo, workflow in (("DFXswiss/agent", "pr.yml"), ("DFXswiss/app", "platform-pr-check.yml")):
+        with pytest.raises(CheckFailed) as refused_here:
+            contract.check(TYPE, {"repo": repo, "workflow": workflow, "ref": "feature"})
+        assert refused_here.value.code == "params_invalid"
+        assert not contract.light({"repo": repo, "workflow": workflow, "ref": "feature"})
+
+
 def test_no_entry_of_the_allowlist_falls_under_the_hard_deny() -> None:
     """Each entry passes the hard deny of the contract (`$defs/workflow`); a future entry that did not would never
     admit anything, as the deny is an assertion of its own (next test)."""
     document = json.loads((SOURCE / CONTRACT).read_text(encoding="utf-8"))
-    entries = document["$defs"]["allowed"]["anyOf"]
-    assert len(entries) == 2
+    allowed = document["$defs"]["allowed"]["anyOf"]
+    # the light checks of the CI gate are one entry of the allowlist that names `$defs/light` (ADR-1478)
+    assert allowed[-1] == {"$ref": "#/$defs/light"}
+    entries = [*allowed[:-1], *document["$defs"]["light"]["anyOf"]]
+    assert len(entries) == 5
     schemas = SchemaSet(SOURCE)
     for entry in entries:
         workflow = entry["properties"]["workflow"]["const"]
@@ -663,6 +693,51 @@ def test_a_dispatch_on_the_head_branch_of_the_task_s_pull_request(
         assert len(repo.workflow_runs) == count
 
     run10(store_dsn, github, tmp_path, body)
+
+
+def test_a_light_check_is_named_to_the_hub_which_decides(
+    store_dsn: str,
+    start_github: Callable[..., GitHub],
+    tmp_path: Path,
+    listed: None,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-1478: a dispatch of a light check of the CI gate carries the fact `light`; the hub (here its emulation)
+    refuses it for a task that is not in the working mode coordinator with the reason's sentence, and admits it for
+    one; every other dispatch names no `light`. The pair of the world's repository stands in for a light check
+    (`contract.light`, which `test_the_light_checks_are_entries_and_a_fact_for_the_hub` covers)."""
+    github = start_github(world=dispatch_world())
+    repo = hello(github)
+    monkeypatch.setattr(
+        dispatch.contract, "light", lambda params: str(params.get("inputs", {}).get("update", "")).startswith("light")
+    )
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        number = ok(await r.run(sid, "github.create_pull_request", PULL), "github.create_pull_request")["number"]
+        links = hub_links(r, number)
+        before = await r.run(sid, "github.workflow_dispatch", {**OWN, "inputs": {"update": "light"}})
+        assert (refused(before), message(before)) == ("rights_denied", dispatch_facts.LIGHT_REFUSED)
+        registration = r.ok.hub.requests[-1]
+        assert registration[dispatch_facts.DATA] == {**tags_of(registration, number), "workflow": "same", "light": True}
+        links.coordinated = True
+        params = {**OWN, "inputs": {"update": "light-coordinated"}}
+        ok(await r.run(sid, "github.workflow_dispatch", params), "github.workflow_dispatch")
+        assert repo.workflow_runs[-1].event == "workflow_dispatch"
+        ok(await r.run(sid, "github.workflow_dispatch", OWN), "github.workflow_dispatch")
+        assert dispatch_facts.LIGHT not in r.ok.hub.requests[-1][dispatch_facts.DATA]
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_the_registration_names_light_only_for_a_light_check() -> None:
+    key = b"k" * 32
+    plain = dispatch_facts.registration(REPO, [3], workgroup_key=key, epoch=2, workflow="same")
+    assert dispatch_facts.LIGHT not in plain
+    light = dispatch_facts.registration(REPO, [3], workgroup_key=key, epoch=2, workflow="same", light=True)
+    assert light == {**plain, "light": True}
+    assert dispatch_facts.parse_refused({"refused": "light_not_coordinated"}) == "light_not_coordinated"
+    assert dispatch_facts.sentence("light_not_coordinated", "main") == dispatch_facts.LIGHT_REFUSED
 
 
 def test_the_workflow_file_of_a_dispatch(

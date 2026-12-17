@@ -232,6 +232,54 @@ def test_a_state_and_a_job_stored_before_the_triage_still_read() -> None:
     assert machine.runs_of(None) == ()
 
 
+LIGHT = ("platform-pr-check.yml", "platform-static.yml")
+
+
+def test_the_first_review_1_job_of_a_head_starts_its_light_checks() -> None:
+    """ADR-1478: with light checks the first `review_1` job of a head names them and the branch; a repeated job and a
+    head without light checks name none."""
+    first = step(facts(light=LIGHT, branch="feature"), State())
+    assert first.order is not None
+    assert (first.order.kind, first.order.light, first.order.branch) == ("review_1", LIGHT, "feature")
+    again = step(facts(light=LIGHT, branch="feature"), delivered(first), machine.REVIEW_WAIT + timedelta(seconds=1))
+    assert again.order is not None
+    assert (again.order.kind, again.order.light, again.order.branch) == ("review_1", (), None)
+    plain = step(facts(), State())
+    assert plain.order is not None
+    assert (plain.order.light, plain.order.branch) == ((), None)
+    review2 = step(facts(light=LIGHT, branch="feature", review1=clean(1)), State())
+    assert review2.order is not None
+    assert (review2.order.kind, review2.order.light) == ("review_2", ())
+
+
+def test_a_light_check_that_goes_red_ends_the_wait_for_the_reviews() -> None:
+    """ADR-1478: a red check of a head with light checks before Review 2 gives the fix job at once - with run 1 while
+    Review 1 has no record (the session ends its review subagent), without once Review 1 passed; the re-run of
+    ADR-1467 comes first where it applies. Without light checks the reviews come first, as before."""
+    reviewing = delivered(step(facts(light=LIGHT, branch="feature"), State()))
+    red = facts(light=LIGHT, branch="feature", ci="failure")
+    fixing = step(red, reviewing, timedelta(minutes=5))
+    assert fixing.order is not None
+    assert (fixing.step, fixing.order.kind, fixing.order.run, fixing.rounds) == ("fixing", "fix_checks", 1, 1)
+    passed = step(replace(red, review1=clean(1)), State())
+    assert passed.order is not None
+    assert (passed.order.kind, passed.order.run) == ("fix_checks", None)
+    rerun = step(replace(red, rerun=((5, 1),)), reviewing, timedelta(minutes=5))
+    assert rerun.order is not None
+    assert rerun.order.kind == "rerun"
+    unlit = step(replace(red, light=()), reviewing, timedelta(minutes=5))
+    assert unlit == reviewing  # without light checks a red check waits for the reviews (ADR-902)
+    finished = step(replace(red, review1=clean(1), review2=clean(2)), State())
+    assert finished.order is not None
+    assert (finished.order.kind, finished.order.run) == ("fix_checks", None)
+
+
+def test_a_job_with_light_checks_survives_its_json() -> None:
+    first = step(facts(light=LIGHT, branch="feature"), State())
+    assert State.of(first.json(NOW)) == first
+    assert first.json(NOW)["order"]["light"] == list(LIGHT)
+
+
 def test_a_conflict_is_resolved_by_the_session_or_left_to_auto_fix() -> None:
     conflict = step(facts(mergeable="conflict"), State())
     assert conflict.order is not None
@@ -307,6 +355,18 @@ def test_every_job_has_the_hub_s_text() -> None:
     ) in rerun
     assert all(line in rerun for line in texts.RERUN_STEPS)
     assert "github.get_job_logs" not in rerun
+    # ADR-1478: the light checks of the head, and the end of a Review 1 that may still run
+    lit = texts.text(_order("review_1", run=1, light=("platform-pr-check.yml",), branch="feature"), REPO, 7)
+    call = (
+        f'{{"repo": "{REPO}", "workflow": "platform-pr-check.yml", "ref": "feature", "inputs": {{"pr": "7", "head":'
+        f' "{HEAD}"}}}}'
+    )
+    assert "0a. Start the light checks of this head now, in parallel with the review (ADR-1478)" in lit
+    assert call in lit
+    assert "0a." not in review1
+    stop = texts.text(_order("fix_checks", run=1), REPO, 7)
+    assert texts.STOP_REVIEW in stop
+    assert texts.STOP_REVIEW not in texts.text(_order("fix_checks"), REPO, 7)
     assert f'github.merge_base with {{"repo": "{REPO}", "number": 7}}' in texts.text(_order("conflict"), REPO, 7)
     closing = texts.text(_order("closing", comments=(101, 102)), REPO, 7)
     comment = texts.closing_comment(_order("closing", comments=(101, 102)), REPO, 7)

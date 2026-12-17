@@ -377,6 +377,11 @@
                 "new"
               ],
               "description": "the workflow file on the pull requests' head against the file of the same path on the repository's default branch (GitHub's blob SHA of both): same, changed, or new (the default branch has none); absent only when tags is empty (the device read nothing more). The hub refuses changed and new with rights_denied (reason workflow_changed, workflow_new) before it matches the tags, and a missing or unknown value with params_invalid once a tag matches"
+            },
+            "light": {
+              "type": "boolean",
+              "const": true,
+              "description": "ADR-1478: present only when the pair of repository and workflow is a light check of the CI gate ($defs/light of contracts/workflow-dispatch.json); the hub admits it only for a task with the working mode coordinator while its switch coordinator_light_on_push is on, and refuses it otherwise with rights_denied (reason light_not_coordinated) after the fact workflow and before it matches the tags"
             }
           },
           "required": [

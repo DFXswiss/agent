@@ -1,0 +1,25 @@
+"""The light checks the coordinator has started on push (ADR-1478): the light workflow set of the CI gate of ADR-902 per
+repository, the hub's copy of `$defs/light` of `contracts/workflow-dispatch.json` (the pairs a session's
+`github.workflow_dispatch` names as light checks; a test keeps both equal). The hub sees the core repositories' pull
+requests in the clear (ADR-1137), so the coordinator's job names the repository, the branch and these workflows.
+
+`workflows_of(repo)`: the light workflows of a repository (its name in any case), none for another one.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from types import MappingProxyType
+
+LIGHT: Mapping[str, tuple[str, ...]] = MappingProxyType(
+    {
+        "dfxswiss/agent": ("platform-pr-check.yml", "platform-static.yml"),
+        "dfxswiss/app": ("pr.yml",),
+    }
+)
+"""The light workflows per repository (lower case), each a file name below `.github/workflows`."""
+
+
+def workflows_of(repo: str) -> tuple[str, ...]:
+    """The light workflows of `repo` (module docstring)."""
+    return LIGHT.get(repo.lower(), ())

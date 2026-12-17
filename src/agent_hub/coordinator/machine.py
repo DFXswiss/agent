@@ -22,6 +22,11 @@ The order of the steps is today's process of the harness rules, moved unchanged 
    red runs the hub may re-run gets the job `rerun` first, once per head (`State.reran`); while the same attempts are
    still red the machine waits up to `RERUN_WAIT`, then - or when the re-run failed again - `fix_checks`.
 
+With the light checks on push of ADR-1478 (`Facts.light`, the switch `coordinator_light_on_push`): the first job
+`review_1` of a head names the dispatch of its light checks, so they run in parallel with Review 1; a red check of the
+head before Review 2 ends the wait for the reviews (`_red`) - while Review 1 has no record yet, its fix job names run 1,
+and the session ends its review subagent, which the hub cannot stop.
+
 Every wait counts from the delivery of the job that started its step (`_began`).
 
 A job that fixes something counts one round; the round after `ROUNDS` asks the person instead. A fix job after which no
@@ -100,6 +105,11 @@ class Facts:
     """The red runs of the head the hub may re-run once (ADR-1467, `store.triage_of`); empty without the triage."""
     stale: int = 0
     """The failures of an older head on this head the hub left out (ADR-1467), for the measurement."""
+    light: tuple[str, ...] = ()
+    """The light workflows the session starts on push, in parallel with Review 1 (ADR-1478, `store.facts`): empty
+    while the switch is off, for a repository without light checks and for a pull request from a fork."""
+    branch: str = ""
+    """The head branch of the pull request, which a dispatch of the light checks names."""
 
     @property
     def labelled(self) -> bool:
@@ -124,6 +134,8 @@ class Order:
     delivered_at: datetime | None = None
     session_id: UUID | None = None
     runs: Runs = ()
+    light: tuple[str, ...] = ()
+    branch: str | None = None
 
     def json(self) -> dict[str, Any]:
         return {
@@ -140,6 +152,8 @@ class Order:
             "delivered_at": None if self.delivered_at is None else format_time(self.delivered_at),
             "session_id": None if self.session_id is None else str(self.session_id),
             "runs": [list(item) for item in self.runs],
+            "light": list(self.light),
+            "branch": self.branch,
         }
 
     @staticmethod
@@ -147,6 +161,8 @@ class Order:
         labels, delivered, session = value["labels"], value["delivered_at"], value["session_id"]
         return Order(
             runs=runs_of(value.get("runs")),  # a job stored before ADR-1467 has none
+            light=tuple(value.get("light") or ()),  # nor before ADR-1478
+            branch=value.get("branch"),
             id=UUID(value["id"]),
             kind=value["kind"],
             head=value["head"],
@@ -253,6 +269,10 @@ def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
     """The steps of the head (module docstring, points 4 to 6)."""
     if facts.mergeable == "conflict":
         return _conflict(facts, state, now, make_id)
+    if facts.light and facts.ci == "failure" and facts.review2 is None:
+        # ADR-1478: a light check that went red on push ends the wait for the reviews of this head; Review 1 may still
+        # run in the session's subagent, which the hub cannot stop (the fix job tells the session to end it)
+        return _red(facts, state, now, make_id, review=facts.review1 is None)
     for run, review in ((1, facts.review1), (2, facts.review2)):
         if review is None or review.result == INVALID:
             return _review(facts, state, run, now, make_id)
@@ -276,7 +296,12 @@ def _review(facts: Facts, state: State, run: int, now: datetime, make_id: MakeId
     """Review run `run` has no valid result for the head (module docstring, point 5)."""
     kind, review = (REVIEW_1, facts.review1) if run == 1 else (REVIEW_2, facts.review2)
     if state.step != kind:
-        return _order(state, now, make_id, kind, tries=1, **_review_facts(facts, run))
+        first = _review_facts(facts, run)
+        if run == 1 and facts.light:
+            # ADR-1478: the first Review 1 job of the head names the dispatch of its light checks, so they run in
+            # parallel with the review; a repeated job names none (the operation's dedupe window is 10 minutes)
+            first = {**first, "light": facts.light, "branch": facts.branch}
+        return _order(state, now, make_id, kind, tries=1, **first)
     began = _began(state)
     fresh_invalid = review is not None and review.at >= began  # an invalid record from before the job is no result
     if not fresh_invalid and now - began <= REVIEW_WAIT:
@@ -310,9 +335,10 @@ def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State
     return _waited(state, now, CHECKS_WAIT, CHECKS_REASON, make_id)
 
 
-def _red(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
+def _red(facts: Facts, state: State, now: datetime, make_id: MakeId, *, review: bool = False) -> State:
     """A check of the head is red (module docstring, point 6): the job `fix_checks` once per head, after the job
-    `rerun` where the hub may re-run the red runs (ADR-1467)."""
+    `rerun` where the hub may re-run the red runs (ADR-1467); `review`: Review 1 of the head may still run (ADR-1478),
+    so the fix job names run 1 and tells the session to end its review subagent."""
     if _fixing(state, FIX_CHECKS):
         return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
     if facts.rerun and not state.reran:
@@ -320,7 +346,7 @@ def _red(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
         return replace(_order(state, now, make_id, RERUN, runs=facts.rerun), reran=facts.rerun)
     if set(facts.rerun) & set(state.reran) and now - _began(state) <= RERUN_WAIT:
         return state  # the re-run has not shown yet: the attempts the job named are still the red ones
-    return _round(state, FIX_CHECKS, now, make_id)
+    return _round(state, FIX_CHECKS, now, make_id, run=1 if review else None)
 
 
 def _fixing(state: State, kind: str, comment_id: int | None = None) -> bool:

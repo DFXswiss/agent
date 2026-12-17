@@ -500,11 +500,18 @@ def _text(value: UUID | None) -> str | None:
 
 
 def _replay(
-    connection: Connection, request: RegistrationRequest, params_event_id: str, session: _Session, now: datetime
+    connection: Connection,
+    request: RegistrationRequest,
+    params_event_id: str,
+    session: _Session,
+    now: datetime,
+    *,
+    switches: Switches = OFF,
 ) -> Outcome:
     """The original decision of a repeated registration, or `409 id_conflict` for other content; an accepted
     `milestone.link_pr` or `milestone.link_task` answers the answer kept with its decision and writes nothing, an
-    accepted `milestone.list` or `milestone.show` reads again (as of now, writing nothing)."""
+    accepted `milestone.list` or `milestone.show` reads again (as of now, writing nothing); `switches` are the hub's
+    features, which the reason of a refused light check of the CI gate reads as of now (`dispatch.replayed_refusal`)."""
     operation = UUID(request.operation_id)
     row = _one(
         connection,
@@ -586,10 +593,20 @@ def _replay(
     if decision[0] == "accepted":
         # one lookup: the link may have gone since (then no tag, and the device has no decision)
         found = dispatch.decide(
-            connection, request.type, request.dispatch_pull, wg_id=session.wg_id, task_id=session.task_id
+            connection,
+            request.type,
+            request.dispatch_pull,
+            wg_id=session.wg_id,
+            task_id=session.task_id,
+            switches=switches,
         )
         body.update(dispatch.answer(found))
-    refused = dispatch.replayed_refusal(request.type, request.dispatch_pull, (str(decision[0]), decision[1]))
+    refused = dispatch.replayed_refusal(
+        request.type,
+        request.dispatch_pull,
+        (str(decision[0]), decision[1]),
+        lambda: dispatch.light_allowed(connection, switches, session.task_id),
+    )
     body.update(dispatch.refused_field(refused))
     notices: list[Notification] = []
     if decision[0] == "accepted" and request.type in milestone_ops.LINKS:
@@ -1097,7 +1114,7 @@ def register(
         ),
     ).fetchone()
     if inserted is None:
-        return _replay(connection, request, stored.id, session, now)
+        return _replay(connection, request, stored.id, session, now, switches=switches)
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
     task = cast(TaskRow, lock_task(connection, session.task_id))
     # ADR-631: the mark is read again under AUDIT_LOCK and the task lock, so no operation slips past a release request
@@ -1108,7 +1125,9 @@ def register(
     )
     parent = Parent(id=UUID(request.session_id), device_id=device, vm_id=session.vm_id, depth=session.depth)
     # H4c (ADR-1259, ADR-1191): one lookup per registration, reused for the refusal and the answer
-    dispatched = dispatch.decide(connection, request.type, request.dispatch_pull, wg_id=task.wg_id, task_id=task.id)
+    dispatched = dispatch.decide(
+        connection, request.type, request.dispatch_pull, wg_id=task.wg_id, task_id=task.id, switches=switches
+    )
     state, error_code, held = _decide(
         connection,
         request,

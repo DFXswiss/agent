@@ -68,6 +68,18 @@ FIX_CHECKS_STEPS = (
     "3. A failure the change did not cause: re-run its run with github.rerun. A red approval gate that waits for the"
     " local CI report of a private repository: post that report of this head.",
 )
+STOP_REVIEW = (
+    "0. Review 1 of this head may still be running in your review subagent: stop waiting for it and end it with"
+    " subagent.stop (the hub cannot stop a session's subagent); post nothing of its result, since your fix makes a new"
+    " head whose Review 1 the hub orders."
+)
+"""The first step of a fix job for a light check that went red while Review 1 ran (ADR-1478)."""
+LIGHT_STEP = (
+    "0a. Start the light checks of this head now, in parallel with the review (ADR-1478): request"
+    " github.workflow_dispatch once with each of {calls}. A refused or failed dispatch does not stop the review: go on"
+    " with step 1."
+)
+"""The step of the first Review 1 job of a head that starts its light checks on push (ADR-1478)."""
 RERUN_STEPS = (
     "2. Change nothing, push nothing and read no logs: the hub reads the result of the re-run and gives a fix job only"
     " when a check of this head fails again.",
@@ -117,11 +129,23 @@ def _steps(order: Order, repo: str, number: int) -> list[str]:
 
 
 def _red(order: Order, repo: str) -> list[str]:
-    """The steps of a red head: `fix_checks`, or `rerun` with the runs it names (ADR-1467)."""
+    """The steps of a red head: `fix_checks` - first ending a Review 1 that may still run (run 1, ADR-1478) - or `rerun`
+    with the runs it names (ADR-1467)."""
     if order.kind == machine.FIX_CHECKS:
-        return list(FIX_CHECKS_STEPS)
+        return [STOP_REVIEW, *FIX_CHECKS_STEPS] if order.run == 1 else list(FIX_CHECKS_STEPS)
     runs = ", ".join(f'{{"repo": "{repo}", "run_id": {run}}} (attempt {attempt})' for run, attempt in order.runs)
     return [f"1. A check of this head failed: re-run its run once with github.rerun, each of: {runs}.", *RERUN_STEPS]
+
+
+def _dispatches(order: Order, repo: str, number: int) -> str:
+    """The parameters of each dispatch of the light checks (ADR-1478): the head branch, and the inputs the light
+    workflows declare - the pull request's number and the head, which their first step checks against the branch's
+    tip."""
+    inputs = f'{{"pr": "{number}", "head": "{order.head}"}}'
+    return ", ".join(
+        f'{{"repo": "{repo}", "workflow": "{workflow}", "ref": "{order.branch}", "inputs": {inputs}}}'
+        for workflow in order.light
+    )
 
 
 def _review(order: Order, repo: str, number: int) -> list[str]:
@@ -134,6 +158,8 @@ def _review(order: Order, repo: str, number: int) -> list[str]:
             " review-scope as your rules say; for the class merge or markdown give the subagent the reduced review"
             " prompt it writes instead of the prompt below."
         )
+        if order.light:
+            steps.append(LIGHT_STEP.format(calls=_dispatches(order, repo, number)))
     else:
         steps.append(f"0. Review 1 of this head reports no defect (comment {order.comments[0]}).")
         if order.labels is not None:

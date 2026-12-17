@@ -278,12 +278,15 @@ class Links:
     registration decides on them as `agent_hub.operations.dispatch.decide` does (ADR-1259 section 3: no facts
     `params_invalid`; the fact `workflow` `changed` or `new` `rights_denied` with its reason; the tags under the
     registration's epoch, the first that matches, no match `rights_denied` `not_own`; a match without the fact `same`
-    `params_invalid`)."""
+    `params_invalid`; ADR-1478: the fact `light` of a task that is not `coordinated` `rights_denied`
+    `light_not_coordinated`, after the fact `workflow` and before the tags)."""
 
     REASONS: ClassVar[dict[str, str]] = {"changed": "workflow_changed", "new": "workflow_new"}
 
     def __init__(self, *numbers: int) -> None:
         self.numbers = set(numbers)
+        self.coordinated = False
+        """The task has the working mode `coordinator` on while the hub's switch is on (ADR-1478)."""
 
     def decide(self, body: dict[str, Any]) -> dict[str, Any] | None:
         if body["type"] != dispatch_facts.TYPE or body["local_check"] != "passed":
@@ -292,8 +295,10 @@ class Links:
         if facts is None:
             return {"state": "rejected", "error_code": "params_invalid"}
         workflow = facts.get(dispatch_facts.WORKFLOW)
-        if workflow in self.REASONS:
-            return self.refused(self.REASONS[workflow])
+        unlit = facts.get(dispatch_facts.LIGHT) is True and not self.coordinated
+        reason = self.REASONS.get(workflow) or ("light_not_coordinated" if unlit else None)
+        if reason is not None:
+            return self.refused(reason)
         mine = set(tags_of(body, *self.numbers)["tags"])
         found = next((item for item in facts["tags"] if item in mine), None)
         if found is None:
