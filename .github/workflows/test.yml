@@ -5,7 +5,8 @@
 # ADR-863: this is a heavy suite and runs only on an explicit manual start, when a person asks for it: `gh workflow run
 # test.yml --ref <branch>`, or Actions -> test -> Run workflow. No pull request event, no label (also not the label
 # `CI`), no ready for review, no Review 1 comment and no push starts it, and none of them starts a gate job either. A
-# manual run always runs the whole suite with its coverage gate.
+# manual run always runs the whole suite with its coverage gate. The one exception: the release gate dispatches it on
+# the newest staging head, once per head (ADR-1065 section 8).
 name: test
 
 on:

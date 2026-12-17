@@ -1262,7 +1262,8 @@ bearing on keys).
   - Status: none
   - Section: –
 - Concept: [E-71](KONZEPT.md#e-71)
-  - Bearing on the key model: One load score per device ([ADR-819](adr/819-one-load-score-per-device.md)): the device reports its CPU use and RAM use in whole percent in clear with its heartbeat, and the hub stores every measurement (`hub.device_load`) and places a new session on the eligible device with the lowest stored score.
+  - Bearing on the key model: One load score per device ([ADR-819](adr/819-one-load-score-per-device.md)): the device reports its CPU use and RAM use in whole percent in clear with its heartbeat, and the hub stores every measurement (`hub.device_load`).
+    The hub places new work on the eligible device with the fewest active and reserved work units, then the lowest stored score ([ADR-1452](adr/1452-all-work-symmetric-across-eligible-runners.md)): the units are counts of rows the hub keeps already, no content and no key.
     Two figures of the hardware, metadata the hub reads like the capacity; no content, no key, no secret and no new key holder.
   - Status: none
   - Section: –

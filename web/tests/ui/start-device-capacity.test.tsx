@@ -90,6 +90,15 @@ describe('the device capacity on the start page', () => {
     // the chart of the monitoring page, open, with its range switch; then the two hourly charts, open
     expect(await within(devices).findByTestId('monitoring.capacity')).toHaveAttribute('data-range', '24h');
     expect(within(devices).queryByTestId('monitoring.capacity.disclosure')).toBeNull();
+    // the total explained as the core-weighted average, and as measured headroom, not schedulable capacity
+    expect(within(devices).getByTestId('monitoring.capacity.intro')).toHaveTextContent(
+      'jedes nach seinen CPU-Kernen gewichtet',
+    );
+    expect(within(devices).getByTestId('monitoring.capacity.headroom')).toHaveTextContent(
+      'Das ist gemessener Spielraum, keine planbare Kapazität',
+    );
+    const capacityChart = await within(within(devices).getByTestId('monitoring.capacity')).findByTestId('uplot');
+    expect(capacityChart).toHaveTextContent('Netto frei im Verlauf: Alle Geräte (nach Kernen gewichtet)');
     const hours = await within(devices).findByTestId('monitoring.hours');
     await within(hours).findByTestId('monitoring.hours.person');
     const drawn = within(hours)

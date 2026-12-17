@@ -145,6 +145,14 @@
         "local": true
       }
     },
+    "coordinator_base_merge": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "start_device_capacity": {
       "environments": {
         "dev": true,

@@ -4,7 +4,9 @@
 - `facts`: what the hub holds of the task's pull request - ADR-1137's central state (`hub.core_pull`, `hub.core_repo`,
   `hub.core_review`, `hub.core_pull_task`) - and of its newest main session (`hub.session`). The task's pull request is
   the highest number among the pull requests it opened (`created`) or names in its title; a task without one, or one
-  whose pull request the hub does not keep (a repository its reader does not list), has no facts.
+  whose pull request the hub does not keep (a repository its reader does not list), has no facts. While the switch
+  `coordinator_base_merge` is on, a conflicting head also has the files both sides changed from its fresh facts
+  (`basemerge.taken`, ADR-1469), or is pending until they are built.
 - `step`: one decision of one task in the caller's transaction: the mode's row of `hub.task_mode` is taken
   `FOR UPDATE SKIP LOCKED` (a row another transaction holds is decided by the next pass, nothing waits), the machine
   decides (`machine.decide`), a changed state is written to `driver_state` and a new step is audited
@@ -38,7 +40,7 @@ from agent_hub.features import COORDINATOR_CHECK_TRIAGE, COORDINATOR_LIGHT_ON_PU
 from agent_hub.modes import store as modes
 from agent_hub.sessions.taskstate import TaskRow
 
-from . import light, machine
+from . import basemerge, light, machine
 
 Connection = psycopg.Connection[Any]
 MODE = "coordinator"
@@ -166,6 +168,7 @@ def facts(
     }
     session, device = connection.execute(_SESSION, (task_id,)).fetchone() or (None, None)
     merge = mergeable if current else "unknown"  # ADR-1137 keeps the last answer
+    prepared = merge == "conflict" and basemerge.enabled(switches)  # ADR-1469: the files of both sides
     found = machine.Facts(
         repo=repo,
         number=number,
@@ -180,6 +183,8 @@ def facts(
         review2=reviews.get(2),
         turn_ended=session in TURN_ENDED,
         fixer=merge == "conflict" and autofix.in_effect(connection, switches, pull_id),
+        overlap=basemerge.taken(cast(dict[str, Any], pull[13])) if prepared and usable else None,
+        overlap_pending=prepared and not usable,
         rerun=rerun,
         stale=stale,
         light=light_workflows,

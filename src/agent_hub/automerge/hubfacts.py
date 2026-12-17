@@ -31,7 +31,9 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   webhook delivery - after `source_read_at`; a reconciliation that changes nothing is none), or the build is older than
   `REBUILD_S` (GitHub's merge commit and the workflow runs, which the reader does not follow; mostly `304`s) - never on
   every pass. The reader builds at most `PER_PASS` of them in each pass, after its own reads
-  (`agent_hub.pulls.reader`), on its loop and budget.
+  (`agent_hub.pulls.reader`), on its loop and budget. The build of a coordinator's pull request whose head GitHub
+  reports as conflicting also lists the files both sides changed, while the switch `coordinator_base_merge` is on
+  (`_CONFLICTED`, `agent_hub.coordinator.basemerge`, ADR-1469); auto-merge decides nothing on that list.
 - **Decided on** (`kept_many`, `facts_of`): the `conditions.Facts` of a link of a core repository for the decision,
   from the row of its pull request only while it is `fresh`: built for exactly the current head
   (`hub.core_pull.head_sha`) without a failure since, at most `MAX_AGE_S` ago, after the reader's newest change of the
@@ -65,6 +67,7 @@ from agent_hub.automerge import declared
 from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules import checks, methods, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
+from agent_hub.coordinator import basemerge
 from agent_hub.coordinator import checks as coordinator_checks
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
@@ -651,6 +654,11 @@ _COORDINATED = (
 """An open task with the working mode `coordinator` opened the pull request or names it in its title (ADR-1417, the
 pull request of `agent_hub.coordinator.store.facts`): the coordinator decides on these facts too, whatever auto-merge's
 setting of a link says; the facts merge nothing by themselves (module docstring, "Due")."""
+_CONFLICTED = (
+    f"(p.mergeable = 'conflict' AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha AND {_COORDINATED})"
+)
+"""GitHub reports a conflict for exactly the current head of a pull request the coordinator serves: its build also lists
+the files both sides changed (`agent_hub.coordinator.basemerge`, ADR-1469)."""
 _DUE = (
     f"SELECT p.repo_id, p.number, r.full_name, GREATEST(p.read_at, p.changed_at), {_COORDINATED} FROM hub.core_pull p"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
@@ -660,6 +668,9 @@ _DUE = (
     " OR f.source_read_at < p.changed_at OR f.built_at < %(stale)s)"
     " ORDER BY f.built_at ASC NULLS FIRST, p.repo_id, p.number LIMIT %(limit)s"
 )
+_DUE_CONFLICTED = _DUE.replace(" FROM hub.core_pull p", f", coalesce({_CONFLICTED}, false) FROM hub.core_pull p", 1)
+"""`_DUE` with whether GitHub reports a conflict for a coordinator's head (`_CONFLICTED`), only while the switch
+`coordinator_base_merge` is on (ADR-1469); off, `_DUE` runs as before."""
 
 
 @dataclass(frozen=True)
@@ -667,19 +678,33 @@ class Due:
     """A pull request whose facts are due (`due`); `source_read_at` the reader's newest time of its row: of the last
     write of the row or of the last change of its checks or review comments (`hub.core_pull.changed_at`);
     `coordinated` the pull request of a task in the working mode `coordinator` (`_COORDINATED`), whose build also reads
-    the triage of its red checks (`build`, ADR-1467)."""
+    the triage of its red checks (`build`, ADR-1467); `conflicted` whether its build also lists the files both sides
+    changed (`_CONFLICTED`, ADR-1469)."""
 
     repo_id: UUID
     number: int
     full_name: str
     source_read_at: datetime
     coordinated: bool = False
+    conflicted: bool = False
 
 
-def due(connection: Connection, now: datetime, limit: int = PER_PASS) -> list[Due]:
-    """The pull requests whose facts are due, the least recently built first (module docstring, "Due")."""
-    rows = connection.execute(_DUE, {"stale": now - timedelta(seconds=REBUILD_S), "limit": limit}).fetchall()
-    return [Due(cast(UUID, row[0]), int(row[1]), str(row[2]), cast(datetime, row[3]), row[4] is True) for row in rows]
+def due(connection: Connection, now: datetime, limit: int = PER_PASS, *, prepared: bool = False) -> list[Due]:
+    """The pull requests whose facts are due, the least recently built first (module docstring, "Due"); `prepared`
+    (the switch `coordinator_base_merge` on) also asks whether each is `conflicted`, else none is."""
+    statement = _DUE_CONFLICTED if prepared else _DUE
+    rows = connection.execute(statement, {"stale": now - timedelta(seconds=REBUILD_S), "limit": limit}).fetchall()
+    return [
+        Due(
+            cast(UUID, row[0]),
+            int(row[1]),
+            str(row[2]),
+            cast(datetime, row[3]),
+            row[4] is True,
+            prepared and bool(row[5]),
+        )
+        for row in rows
+    ]
 
 
 def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, now: datetime) -> None:
@@ -744,7 +769,7 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) -
 
     now = context.clock()
     with transaction(context.pool) as connection:
-        found = due(connection, now)
+        found = due(connection, now, prepared=basemerge.enabled(context.config.features))
     from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the store imports the decision's modules
 
     read = AppRead(app)
@@ -756,6 +781,8 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) -
             built = await build(
                 read, pull.full_name, pull.number, protected=PROTECTED_PATHS, now=now, triage=pull.coordinated
             )
+            if pull.conflicted:  # ADR-1469: the files of both sides, only while the switch is on (`due`)
+                built = await basemerge.with_overlap(read, pull.full_name, built)
         except GitHubAppError as error:
             if is_holding(error):
                 raise

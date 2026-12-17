@@ -578,8 +578,11 @@ def test_failures_leave_the_window(two: Desk) -> None:
 
 def test_a_device_whose_starts_keep_failing_gets_no_new_task(two: Desk) -> None:
     """Three failed starts on one device in the window: the next new task goes to the other device although both
-    report the same score and the failing one has the smaller ID."""
+    report the same score and the failing one has the smaller ID. The failures are put on one device by taking the
+    other offline meanwhile (equal devices take turns, ADR-1452)."""
+    two.offline(two.scene.other_device)
     devices = {failed_start(two)[2] for _ in range(health.FAILING_THRESHOLD)}
+    two.online(two.scene.other_device)
     # the recovery attempts wait for their backoff and are not placed here: every failure is on the same device
     [failing] = devices
     assert counts(two) == {failing: health.FAILING_THRESHOLD}

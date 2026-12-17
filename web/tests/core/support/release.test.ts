@@ -147,6 +147,18 @@ describe('release', () => {
     expect(w.context.refreshLog).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps neither the log nor the keys when the hub answers the release after a sign-out', async () => {
+    const { w, one } = await setup();
+    w.client.on(`POST /v1/orgs/${w.org}/log`, (body) => {
+      // a sign-out while the release is appended
+      w.store.reset();
+      return w.hub.append(w.me.id, body as never);
+    });
+    expect(await grantRelease(w.context, w.org, one, 'read', directory(w))).toBe(1);
+    expect(releaseOf(w.world.state, one)).toBe('read');
+    expect(w.store.getState().orgs.byId[w.org]).toBeUndefined();
+  });
+
   it('releases without wraps while the platform log is not verified', async () => {
     const { w, one } = await setup({ noPlatform: true });
     await grantRelease(w.context, w.org, one, 'read', directory(w));

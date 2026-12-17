@@ -51,6 +51,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from agent_hub.config import GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY, ConfigError
+from agent_hub.http import timing
 
 API_URL = "https://api.github.com"
 API_VERSION = "2022-11-28"
@@ -427,12 +428,15 @@ class GitHubApp:
         url = f"{self._api_url}{path}"
         body = payload if method == "POST" else None
         try:
-            async with (
-                asyncio.timeout(TIMEOUT_SECONDS),
-                httpx.AsyncClient(timeout=TIMEOUT_SECONDS, transport=self._transport, follow_redirects=False) as client,
-                client.stream(method, url, headers=headers, json=body, params=dict(params or {})) as response,
-            ):
-                return response.status_code, response.headers, await _body(response)
+            with timing.outbound_call():  # its time counts as an outbound call of the request or job
+                async with (
+                    asyncio.timeout(TIMEOUT_SECONDS),
+                    httpx.AsyncClient(
+                        timeout=TIMEOUT_SECONDS, transport=self._transport, follow_redirects=False
+                    ) as client,
+                    client.stream(method, url, headers=headers, json=body, params=dict(params or {})) as response,
+                ):
+                    return response.status_code, response.headers, await _body(response)
         except (TimeoutError, httpx.TimeoutException):
             raise GitHubAppError("timeout") from None
         except httpx.TransportError:

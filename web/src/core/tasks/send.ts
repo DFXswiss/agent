@@ -65,6 +65,7 @@ import { pullEvents } from './pull';
 import type { AgentTriple } from './combination';
 import { deriveTitle } from './title';
 import { putTaskReader } from '../work/reader';
+import { readWithZone } from '../work/zone';
 
 /** Prompts are 1–65 536 characters (`contracts/events/prompt.json`). */
 export const PROMPT_MAX = 65536;
@@ -398,6 +399,7 @@ export async function assignFirstCandidate(
 ): Promise<number> {
   const started = context.now();
   const { store } = context;
+  const generation = store.generation;
   // the platform log is verified by the log job: a new org has not run it yet, a newly certified device needs a
   // fresh run – once per assignment
   let refreshed = false;
@@ -453,7 +455,8 @@ export async function assignFirstCandidate(
       if ((await assignedDevices(context, wg)) > 0) return context.now() - started;
       continue;
     }
-    setLog(store, org, built.log);
+    // an answer after a sign-out writes nothing into the next person's store
+    if (store.generation === generation) setLog(store, org, built.log);
     const kem = platform.certification(candidate.platform_seq)!.kem;
     await wrapCredentialKey(context, { userId, identity }, { id: candidate.device_id, kem });
     return context.now() - started;
@@ -512,6 +515,7 @@ export async function sendTask(
   prepared: PreparedTask,
   options: { readonly onAssigning?: () => void } = {},
 ): Promise<SentTask> {
+  const generation = context.store.generation;
   const assignedMs = await ensureDevice(context, prepared.org, prepared.wg, options.onAssigning);
   const answer = await postTask(context, prepared);
   const task = answer.task as TaskRow;
@@ -520,6 +524,9 @@ export async function sendTask(
     throw new HubError('unavailable', 200);
   }
   const estimateMs = Number.isSafeInteger(session.estimate_ms) ? (session.estimate_ms as number) : null;
+  const sent = { task, sessionId: session.session_id, estimateMs, replayed: answer.replayed === true };
+  // an answer after a sign-out writes nothing into the next person's store: no row, no launch, no own event
+  if (context.store.generation !== generation) return sent;
   putTasks(context.store, [task]);
   putLaunch(context.store, task.task_id, {
     sessionId: session.session_id,
@@ -528,7 +535,7 @@ export async function sendTask(
     assignedMs,
   });
   await readOwn(context, prepared.org, prepared.body.events, Array.isArray(answer.events) ? answer.events : []);
-  return { task, sessionId: session.session_id, estimateMs, replayed: answer.replayed === true };
+  return sent;
 }
 
 /**
@@ -538,7 +545,11 @@ export async function sendTask(
  */
 export async function loadTask(context: TasksContext, task: string): Promise<TaskRow> {
   const generation = context.store.generation;
-  const body = await context.client.request('GET', `/v1/tasks/${encodeURIComponent(task)}`);
+  // the reader's zone of `reader.overdue` while the hub has work management on (`core/work/zone.ts`)
+  const path = `/v1/tasks/${encodeURIComponent(task)}`;
+  const body = await readWithZone(context.store.getState(), (tz) =>
+    context.client.request('GET', tz === null ? path : `${path}?${new URLSearchParams({ tz }).toString()}`),
+  );
   if (!isRecord(body) || !isTaskRow(body.task) || !Array.isArray(body.sessions)) throw new HubError('unavailable', 200);
   // an answer after a sign-out writes nothing into the next user's store (KOR-11: reloads run after every reconnect)
   if (context.store.generation !== generation) return body.task;
@@ -582,12 +593,15 @@ export async function prepareFollowUp(
  * countdown follows the session the hub names.
  */
 export async function sendFollowUp(context: TasksContext, task: TaskRow, event: unknown): Promise<string> {
+  const generation = context.store.generation;
   const answer = await context.client.request('POST', `/v1/tasks/${encodeURIComponent(task.task_id)}/prompts`, {
     body: { event },
   });
   if (!isRecord(answer) || typeof answer.session_id !== 'string' || !Number.isSafeInteger(answer.scope_seq)) {
     throw new HubError('unavailable', 200);
   }
+  // an answer after a sign-out writes nothing into the next person's store: no launch, no own event
+  if (context.store.generation !== generation) return answer.session_id;
   putLaunch(context.store, task.task_id, {
     sessionId: answer.session_id,
     localAt: context.now(),

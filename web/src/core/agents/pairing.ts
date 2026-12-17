@@ -244,6 +244,7 @@ export async function confirmPairing(
   gate?: ConfirmGate,
 ): Promise<void> {
   const { store } = context;
+  const generation = store.generation;
   const orgs = () => profileOrgs(store);
   let confirmation: Confirmation | null = null;
   for (let attempt = 1; confirmation === null; attempt += 1) {
@@ -268,6 +269,8 @@ export async function confirmPairing(
     });
   }
   context.prefs?.addConfirmedAgent(prepared.userId, prepared.agent.id, prepared.agent.cert);
+  // an answer after a sign-out writes nothing into the next person's store: no log jobs, no key rotation
+  if (store.generation !== generation) return;
   // an `alongside` batch rotates nothing (ADR-432): there are no new scope keys to keep
   for (const org of confirmation.built.keys()) await context.refreshLog(org);
   const handled = handledFor(store, context.prefs);

@@ -1,6 +1,7 @@
 # ADR-1284: When every device is strained, the least strained one takes the session
 
 Status: Accepted (2026-12-15; order of the task owner).
+Amended by [ADR-1452](1452-all-work-symmetric-across-eligible-runners.md) (2026-12-16): after the strain the order is the occupancy, then the score, then a turn of the devices (decision 2), and a child stays with its parent only while the parent's device is also as little occupied as the best other candidate (decision 3).
 Amends [ADR-910](910-a-strained-device-takes-no-new-session-while-another-has-room.md), [ADR-819](819-one-load-score-per-device.md) section 4, [ADR-953](953-free-memory-as-macos-counts-it-and-the-hub-moves-a-stuck-work-start.md) and [ADR-631](631-a-task-moves-off-a-device-short-of-room.md) (its gate is removed).
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71)

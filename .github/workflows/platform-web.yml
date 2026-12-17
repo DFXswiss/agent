@@ -5,7 +5,8 @@
 # pull request, a label, ready for review, a push or a schedule. Start it with
 # `gh workflow run platform-web.yml --ref <branch>`, or on GitHub Actions -> platform-web -> Run workflow, when a
 # person asks for it; its limit is 9 minutes. The Playwright suite against the real hub with the merged browser
-# coverage gate is platform-web-e2e.yml, also only by hand.
+# coverage gate is platform-web-e2e.yml, also only by hand. The one exception for both: the release gate dispatches
+# them on the newest staging head, once per head (ADR-1065 section 8).
 name: platform-web
 
 on:

@@ -8,7 +8,7 @@
 // task without a main session (a captured task) offers "Start agent": its first prompt, preset with the title, a blank
 // line and the description, editable. Below the fields the custom fields and labels
 // (`TaskCustomFields.tsx`) and the links (`TaskLinks.tsx`) of ADR-455.
-import { useCallback, useId, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useId, useMemo, useState } from 'react';
 import type { Store } from '../../../core/store/store';
 import { checkMove } from '../../../core/tasks/fields';
 import { PROMPT_MAX, sendErrorCode } from '../../../core/tasks/send';
@@ -39,6 +39,8 @@ import { personName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import type { Directory } from '../../../core/tasks/directory';
 import { KeyedText, useKeyScope } from '../../work/KeyText';
+import { useWorkOn } from '../../work/hooks';
+import { StatusButton } from './work/StatusButton';
 import { valueError } from '../tasks/fieldkit';
 import { topicLabel, UrgencyBadge, useTopics } from '../tasks/tickets';
 import { TicketForm, type TicketValues } from '../tasks/TicketForm';
@@ -87,14 +89,24 @@ export function TaskFields({
   row,
   writer,
   directory,
+  content,
 }: {
   readonly row: TaskRow;
   readonly writer: boolean;
   readonly directory: Directory;
+  /**
+   * The panel as the content of the tab "Details" in two columns (work management, WM-08; `work/WorkDetails.tsx`):
+   * the status, the person, the topic and GitHub stand in the detail column instead, and this node - the children of
+   * the task - follows the description. Absent: the panel as before.
+   */
+  readonly content?: ReactNode;
 }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
   const statusId = useId();
+  // work management on: the status is the status button with the hub's moves (ADR-906 section 1; WM-08)
+  const work = useWorkOn();
+  const columns = content !== undefined;
   const topics = useTopics(row.org_id);
   const { wg_id: wg, task_id: taskId } = row;
   const select = useMemo(() => selectMeta(wg, taskId), [wg, taskId]);
@@ -177,26 +189,34 @@ export function TaskFields({
           </button>
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <label htmlFor={statusId} className="text-sm">
-          {t('tickets.field.status')}
-        </label>
-        <select
-          id={statusId}
-          className="min-h-11 rounded border border-gray-300 px-2"
-          value={status}
-          disabled={!writer || busy}
-          onChange={(event) => changeStatus(event.target.value as TaskStatus)}
-          data-testid="task.fields.status"
-        >
-          {STATUSES.map((value) => (
-            <option key={value} value={value}>
-              {t(`tickets.status.${value}`)}
-            </option>
-          ))}
-        </select>
-        <UrgencyBadge row={row} testId="task.fields.urgency" />
-      </div>
+      {columns ? null : work ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm">{t('tickets.field.status')}</span>
+          <StatusButton row={row} writer={writer} />
+          <UrgencyBadge row={row} testId="task.fields.urgency" />
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor={statusId} className="text-sm">
+            {t('tickets.field.status')}
+          </label>
+          <select
+            id={statusId}
+            className="min-h-11 rounded border border-gray-300 px-2"
+            value={status}
+            disabled={!writer || busy}
+            onChange={(event) => changeStatus(event.target.value as TaskStatus)}
+            data-testid="task.fields.status"
+          >
+            {STATUSES.map((value) => (
+              <option key={value} value={value}>
+                {t(`tickets.status.${value}`)}
+              </option>
+            ))}
+          </select>
+          <UrgencyBadge row={row} testId="task.fields.urgency" />
+        </div>
+      )}
       {code?.kind === 'status' && (
         <p className="text-sm text-red-800" role="alert" data-testid="task.fields.status.error" data-code={code.code}>
           {t('tickets.panel.status.failed', { reason: error(code.code).title })}
@@ -204,26 +224,30 @@ export function TaskFields({
       )}
       {editing === null ? (
         <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
-          <Field
-            label={t('tickets.field.person')}
-            value={assignee === null ? t('tickets.person.none') : personName(t, directory, assignee)}
-            testId="task.fields.person"
-          />
-          <Field
-            label={t('tickets.field.topic')}
-            value={topic === null ? t('tickets.topic.none') : topicLabel(t, topics, topic)}
-            testId="task.fields.topic"
-          />
-          <Field
-            label={t('tickets.field.github-org')}
-            value={meta.github_org || none}
-            testId="task.fields.github-org"
-          />
-          <Field
-            label={t('tickets.field.github-repo')}
-            value={meta.github_repo || none}
-            testId="task.fields.github-repo"
-          />
+          {!columns && (
+            <>
+              <Field
+                label={t('tickets.field.person')}
+                value={assignee === null ? t('tickets.person.none') : personName(t, directory, assignee)}
+                testId="task.fields.person"
+              />
+              <Field
+                label={t('tickets.field.topic')}
+                value={topic === null ? t('tickets.topic.none') : topicLabel(t, topics, topic)}
+                testId="task.fields.topic"
+              />
+              <Field
+                label={t('tickets.field.github-org')}
+                value={meta.github_org || none}
+                testId="task.fields.github-org"
+              />
+              <Field
+                label={t('tickets.field.github-repo')}
+                value={meta.github_repo || none}
+                testId="task.fields.github-repo"
+              />
+            </>
+          )}
           <div className="flex flex-col sm:col-span-2">
             <dt className="text-xs text-gray-600">{t('tickets.field.description')}</dt>
             <dd className="whitespace-pre-wrap break-words" data-testid="task.fields.description">
@@ -287,6 +311,8 @@ export function TaskFields({
           })}
         </p>
       )}
+      {/* the tab in two columns: the children of the task follow its description (WM-08) */}
+      {content}
       {/* kept per task and topic: a new topic (or task) starts with no draft, editor or dialog of the old one */}
       <TaskCustomFields key={`${row.task_id}|${row.topic_id ?? ''}`} row={row} writer={writer} />
       <TaskLinks key={row.task_id} row={row} writer={writer} />

@@ -155,7 +155,8 @@ def test_the_overloaded_small_device_takes_no_new_session_while_the_large_ones_h
     decision = placed(small, device(STUDIO, studio(free=10), 45), device(ULTRA, studio(free=43), 30))
     assert decision.device_id == ULTRA
     assert decision.detail == (
-        f"score=30 new_vm=yes pinned=no candidates={ULTRA}:30,{STUDIO}:45 not_eligible={MINI}:strained(queue+slots)"
+        f"score=30 new_vm=yes pinned=no candidates={ULTRA}:30,{STUDIO}:45"
+        f" occupied={ULTRA}:0/1,{STUDIO}:0/1 not_eligible={MINI}:strained(queue+slots)"
     )
 
 
@@ -171,7 +172,10 @@ def test_every_device_strained_the_least_strained_takes_the_session() -> None:
     device with free slots and 2 queued VMs, although its score is lower."""
     decision = placed(device(MINI, mini(), 20, vm=True), device(STUDIO, studio(vms_queued=2), 45))
     assert decision.device_id == STUDIO
-    assert decision.detail == f"score=45 new_vm=yes pinned=no candidates={STUDIO}:45,{MINI}:20 not_eligible=-"
+    assert (
+        decision.detail == f"score=45 new_vm=yes pinned=no candidates={STUDIO}:45,{MINI}:20"
+        f" occupied={STUDIO}:0/1,{MINI}:0/1 not_eligible=-"
+    )
 
 
 def m6_mini(**changes: Any) -> Capacity:
@@ -219,7 +223,10 @@ def test_the_finding_of_2026_12_15_a_full_m6_takes_no_session_while_the_m5_has_r
     assert studio_m5.capacity.strain() == (STRAIN_QUEUE,)
     decision = placed(mac_mini, studio_m5)
     assert decision.device_id == ULTRA
-    assert decision.detail == f"score=60 new_vm=yes pinned=no candidates={ULTRA}:60,{MINI}:15 not_eligible=-"
+    assert (
+        decision.detail == f"score=60 new_vm=yes pinned=no candidates={ULTRA}:60,{MINI}:15"
+        f" occupied={ULTRA}:0/1,{MINI}:0/1 not_eligible=-"
+    )
     idle = placed(mac_mini, device(ULTRA, m5_ultra(vms_queued=0, memory_queued_mib=0), 60))
     assert idle.device_id == ULTRA
     assert idle.detail.endswith(f"not_eligible={MINI}:strained(queue+slots+memory)")
@@ -276,7 +283,10 @@ def test_a_chosen_strained_device_is_left_while_another_one_is_not() -> None:
     both = choose(strained, now=NOW, preferred=STUDIO)
     assert isinstance(both, Placement)
     assert both.device_id == STUDIO
-    assert both.detail == f"score=45 new_vm=yes pinned=yes candidates={STUDIO}:45,{MINI}:10 not_eligible=-"
+    assert (
+        both.detail == f"score=45 new_vm=yes pinned=yes candidates={STUDIO}:45,{MINI}:10"
+        f" occupied={STUDIO}:0/1,{MINI}:0/1 not_eligible=-"
+    )
     left = choose([device(MINI, mini(), 99, vm=True), device(STUDIO, studio(), 45)], now=NOW, preferred=MINI)
     assert isinstance(left, Placement)
     assert left.device_id == STUDIO

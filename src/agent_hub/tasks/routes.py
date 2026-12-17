@@ -37,7 +37,7 @@ import dataclasses
 import functools
 import re
 from dataclasses import dataclass
-from datetime import datetime, tzinfo
+from datetime import UTC, datetime, tzinfo
 from typing import Annotated, Any, Literal, cast
 from uuid import UUID
 
@@ -409,8 +409,11 @@ def _list(
         with task_query.bounded(connection, asked is not None):
             body = read.list_tasks(connection, wg, **options)
             if context.config.features.enabled(WORK_MANAGEMENT):
-                # what depends on the caller stands beside the rows, never in them (`agent_hub.tasks.reader`)
-                body["readers"] = reader.readers(connection, user, [UUID(row["task_id"]) for row in body["tasks"]])
+                # what depends on the caller stands beside the rows, never in them (`agent_hub.tasks.reader`), for
+                # the reader's day of the request's `tz` (UTC without one)
+                day = reader.Reading(UTC if asked is None else asked.zone, options["now"])
+                tasks = [UUID(row["task_id"]) for row in body["tasks"]]
+                body["readers"] = reader.readers(connection, user, tasks, day)
             return body
 
 
@@ -689,7 +692,7 @@ async def task_counts_across(
     return await asyncio.to_thread(work, context, user)
 
 
-def _task(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
+def _task(context: HubContext, user: UUID, task: UUID, tz: str | None = None) -> dict[str, Any]:
     with context.pool.connection() as connection:
         found = connection.execute("SELECT wg_id FROM hub.task WHERE id = %s", (task,)).fetchone()
         if found is None:
@@ -697,16 +700,24 @@ def _task(context: HubContext, user: UUID, task: UUID) -> dict[str, Any]:
         rights.require(connection, user, rights.TASK_READ, wg_id=found[0])
         body = read.get_task(connection, task)
         if context.config.features.enabled(WORK_MANAGEMENT):
-            body["reader"] = reader.readers(connection, user, [task])[0]
+            body["reader"] = reader.readers(connection, user, [task], reader.reading(tz, context.clock()))[0]
         if context.config.features.enabled(URGENCY_QUOTA_PAUSE):
             body["urgency_hold"] = read.urgency_hold(connection, task, context.clock())
         return body
 
 
-@router.get("/v1/tasks/{task}", auth="browser", right="task:read", read_resource="task")
-async def get_task(context: Context, principal: CurrentPrincipal, task: str) -> dict[str, Any]:
+@router.get(
+    "/v1/tasks/{task}", auth="browser", right="task:read", read_resource="task", query_features=reader.PARAMETERS
+)
+async def get_task(
+    context: Context, principal: CurrentPrincipal, task: str, *, tz: str | None = None
+) -> dict[str, Any]:
+    """`tz` (while `work_management` is on): the reader's time zone for the day of `reader` (`agent_hub.tasks.reader`;
+    checked before the task is looked up, so an unknown name is refused alike for every task)."""
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(_task, context, user, path_id(task))
+    if tz is not None:
+        days.zone_of(tz)
+    return await asyncio.to_thread(_task, context, user, path_id(task), tz)
 
 
 @router.post("/v1/tasks/{task}/prompts", auth="browser", right="task:write")

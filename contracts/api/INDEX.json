@@ -7787,6 +7787,26 @@
       "read_resource": null,
       "streaming": false,
       "owner": "WM-05"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/topics/{topic}/timeline",
+      "name": "topic-timeline",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "topic": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/topic-timeline.request.json",
+      "response": "api/topic-timeline.response.json",
+      "read_resource": "org.topic.timeline",
+      "streaming": false,
+      "owner": "WM-09"
     }
   ]
 }
