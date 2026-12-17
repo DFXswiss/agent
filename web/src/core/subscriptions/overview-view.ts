@@ -67,6 +67,14 @@ export interface OverviewCounts {
   readonly asking: number;
 }
 
+/** Whether the figures carry a warning the page already shows in red: no subscription of "DFX Workspace" usable now,
+ *  or one that asks its owner to act (the tone `bad` of "Usable now" and "Action needed"; no threshold of its own). It
+ *  opens the collapsible sections of the subscriptions by themselves (`core/calm/collapse.ts`). */
+export function countsNeedAttention(counts: OverviewCounts): boolean {
+  const { workspace } = counts;
+  return (workspace !== null && workspace.counted > 0 && workspace.usable === 0) || counts.asking > 0;
+}
+
 export function overviewCounts(
   entries: ReadonlyMap<string, Entry>,
   variant: Variant,

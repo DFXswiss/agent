@@ -14,6 +14,7 @@
 // so a link leads to the same chart; the open state is in the address as well (`capacity`, `runners`).
 import '../../../core/i18n/lazy/monitoring';
 import { useMemo } from 'react';
+import { orgSection } from '../../../core/calm/collapse';
 import { logTime } from '../../../core/calm/time';
 import { formatNumber, localTimeZone } from '../../../core/i18n';
 import {
@@ -197,15 +198,27 @@ export function RunnerUsage({ org }: { readonly org: string }) {
   );
 }
 
-/** Both charts, each closed until asked for (module comment). */
-export function CapacityCharts({ org }: { readonly org: string }) {
+/** Both charts, each closed until asked for (module comment) – the net free chart open by itself while the hub reports
+ *  a device with low capacity (`attention`, the page's warning) –, each with its lock. */
+export function CapacityCharts({ org, attention = false }: { readonly org: string; readonly attention?: boolean }) {
   const { t } = useI18n();
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="monitoring.capacity-charts">
-      <Disclosure summary={t('monitoring.capacity.title')} urlKey="capacity" testId="monitoring.capacity.disclosure">
+      <Disclosure
+        summary={t('monitoring.capacity.title')}
+        urlKey="capacity"
+        attention={attention}
+        lockId={orgSection(org, 'monitoring.capacity')}
+        testId="monitoring.capacity.disclosure"
+      >
         <CapacityChart org={org} />
       </Disclosure>
-      <Disclosure summary={t('monitoring.runners.title')} urlKey="runners" testId="monitoring.runners.disclosure">
+      <Disclosure
+        summary={t('monitoring.runners.title')}
+        urlKey="runners"
+        lockId={orgSection(org, 'monitoring.runners')}
+        testId="monitoring.runners.disclosure"
+      >
         <RunnerUsage org={org} />
       </Disclosure>
     </div>

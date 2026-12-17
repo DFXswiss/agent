@@ -9,6 +9,7 @@ import { addAuthenticator } from './helpers/authenticator.ts';
 import { onboard } from './helpers/onboard.ts';
 import { appendPlatform } from './helpers/platform.ts';
 import { PageUser } from './helpers/user.ts';
+import { openSection } from './helpers/collapse.ts';
 
 /** Opens `path` with a reload (the identity is locked again and unlocks with the passkey). */
 async function visit(page: Page, path: string): Promise<void> {
@@ -55,6 +56,9 @@ test('a platform admin sees every device and its VMs, nobody else does', async (
   // the hub sends IDs and values only, never a name
   expect(JSON.stringify(fleet)).not.toMatch(/"(name|label|title)"/);
   // other specs enroll and remove devices in parallel: the list or the empty note, whichever the read found
+  // the devices are a collapsible section, closed while every device is calm (06-web.md section 12.3c)
+  if ((await page.getByTestId('platform-fleet.empty').count()) === 0)
+    await openSection(page, 'platform-fleet.devices.section');
   await expect(page.getByTestId('platform-fleet.devices').or(page.getByTestId('platform-fleet.empty'))).toBeVisible();
   const shown = page.getByTestId('platform-fleet.device');
   if ((await shown.count()) > 0) {

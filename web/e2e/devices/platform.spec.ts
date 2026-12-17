@@ -13,6 +13,7 @@ import { appendPlatform } from '../helpers/platform.ts';
 import { freshUser } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 import { openPage } from '../helpers/nav.ts';
+import { openSection } from '../helpers/collapse.ts';
 
 const device = (page: Page, id: string) => page.locator(`[data-testid="devices.item"][data-device="${id}"]`);
 
@@ -43,6 +44,8 @@ test('a platform device is assigned from the verified candidates; access follows
   await expect(item.getByTestId('devices.item.kind')).toHaveText('Platform device');
   await expect(item.getByTestId('devices.item.online')).toHaveText('Online');
   await expect(item.getByTestId('devices.item.capacity-low')).toBeVisible();
+  // the capacity-low badge opens the measured values by themselves
+  await expect(item.getByTestId('devices.item.values')).toHaveAttribute('data-open', 'true');
   await expect(item.getByTestId('devices.item.capacity')).toContainText(/GiB memory in use/);
   let log = await user.log(ada.org);
   expect(log.state.assigned(ada.device, defaultWg)).toBe(true);
@@ -81,6 +84,8 @@ test('a platform device is assigned from the verified candidates; access follows
   const second = await newDevice({ free: 6, poolReady: 1 });
   const acmeWg = (await user.log(acme)).state.defaultWg;
   await assign(page, acmeWg, second);
+  // a calm card: its measured values open on request
+  await openSection(device(page, second), 'devices.item.values');
   await expect(device(page, second).getByTestId('devices.item.capacity')).toContainText(/GiB memory in use/);
   await expect(device(page, second).getByTestId('devices.item.capacity-low')).toHaveCount(0);
   log = await user.log(acme);

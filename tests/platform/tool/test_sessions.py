@@ -221,6 +221,42 @@ def test_task_overview(tool: Tool, hub: HubFake, account: User) -> None:
     assert private_org(hub, account) == org
 
 
+def test_a_list_filtered_here_reads_every_page(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1517 section 4: `task list --org` with a filter applied here (`--search`, a sealed field such as `--repo`, a
+    custom field) reads every page of each workgroup's list - before, it stopped after `OVERVIEW_PAGES` pages and missed
+    every older task (1,007 of 1,962 read on 2026-12-17); a list without such a filter keeps the bound."""
+    org, wg, _device = assign_device(tool, hub, account)
+    old = new_task(tool, wg, "Take over the orphaned pull request")
+    newer = new_task(tool, wg, "Something else")
+    monkeypatch.setattr(sessions, "OVERVIEW_PAGES", 2)
+    pages = [[hub.tasks[newer]["task"]]] * 3 + [[hub.tasks[old]["task"]]]
+
+    def page(body: Any, request: Any) -> tuple[int, dict[str, Any]]:
+        index = int(request.query.get("before", "0"))
+        following = str(index + 1) if index + 1 < len(pages) else None
+        return 200, {"tasks": pages[index], "next_before": following}
+
+    hub.hooks[("GET", f"/v1/workgroups/{wg}/tasks")] = page
+    code, found = tool.run("task", "list", "--org", org, "--search", "orphaned")
+    assert code == 0, found
+    assert [row["task_id"] for row in found["tasks"]] == [old]
+    assert (found["complete"], found["read"]) == (True, len(pages))
+    cut = tool.run("task", "list", "--org", org)[1]
+    assert (cut["complete"], cut["read"]) == (False, sessions.OVERVIEW_PAGES)
+    assert old not in [row["task_id"] for row in cut["tasks"]]
+
+
+def test_which_lists_are_filtered_here() -> None:
+    plain = sessions.Dashboard(org="o")
+    assert sessions.filtered_here(plain, False, False) is False
+    assert sessions.filtered_here(sessions.Dashboard(org="o", search="  "), False, False) is False
+    assert sessions.filtered_here(sessions.Dashboard(org="o", search="Pull"), False, False) is True
+    assert sessions.filtered_here(plain, True, False) is True  # a sealed field: --github-org, --repo, --label
+    assert sessions.filtered_here(plain, False, True) is True  # a custom field
+
+
 def test_task_overview_mine_is_the_hubs_filter(tool: Tool, hub: HubFake, account: User) -> None:
     """`--mine` is "My tasks" (contracts/changes/MY-TASKS.md): it asks the hub for the tasks the user created or is
     assigned to (`mine=1` on every list and on the counters, naming no person); the tool decides nothing about it."""

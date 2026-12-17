@@ -24,5 +24,11 @@
   "copy-id.copied": "ID kopiert",
   "copy-id.failed": "Die ID liess sich nicht kopieren.",
   "table.sort": "Nach {column} sortieren",
-  "actions.more": "Weitere Aktionen"
+  "actions.more": "Weitere Aktionen",
+  "lock.label": "„{name}“ sperren",
+  "lock.label.plain": "Diesen Bereich sperren",
+  "lock.free": "Sperren, damit dieser Bereich offen oder zu bleibt, wie er jetzt ist",
+  "lock.pinned-open": "Offen gesperrt: bleibt offen, auch ohne Warnung. Zum Zuklappen entsperren.",
+  "lock.pinned-closed": "Zu gesperrt: bleibt zu, auch bei einer Warnung. Zum Aufklappen entsperren.",
+  "lock.unlocked": "Entsperrt: der Bereich klappt wieder von selbst auf und zu."
 }

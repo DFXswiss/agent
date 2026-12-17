@@ -85,18 +85,19 @@ function TaskLine({
 const OTHERS_SHOWN = 10;
 
 /** The responsible part of the lookup (module comment); the other tasks of the view's workgroup `wg` stand in the list
- *  of who worked on it below, so only those of other workgroups are named here (every entry once, 06-web.md 12.3b). */
+ *  of who worked on it below, so only those of other workgroups are named here (every entry once, 06-web.md 12.3b).
+ *  Without a view's workgroup (`wg` null: the deep link of a pull request, PR-DEEP-LINK) every other task is named. */
 export function ResponsibleAnswer({
   org,
   wg,
   found,
 }: {
   readonly org: string;
-  readonly wg: string;
+  readonly wg: string | null;
   readonly found: Responsible;
 }) {
   const { t } = useI18n();
-  const others = found.others.filter((task) => task.wgId !== wg);
+  const others = wg === null ? found.others : found.others.filter((task) => task.wgId !== wg);
   const shown = others.slice(0, OTHERS_SHOWN);
   return (
     <section
@@ -117,7 +118,9 @@ export function ResponsibleAnswer({
       )}
       {others.length > 0 && (
         <>
-          <h4 className="font-medium">{t('pulls.responsible.others')}</h4>
+          <h4 className="font-medium">
+            {t(wg === null ? 'pulls.responsible.others.all' : 'pulls.responsible.others')}
+          </h4>
           <ul className="flex flex-col gap-2">
             {shown.map((task) => (
               <TaskLine key={task.taskId} org={org} task={task} lead={false} />
