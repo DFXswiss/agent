@@ -126,7 +126,7 @@ def test_every_route_stays_below_100_ms_at_the_95th_percentile(
             params = {"org": desk.scene.org, "user": desk.scene.reader.id, "now": now} if "%(" in statement else None
             owner.execute(statement, params)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoint and autovacuum before the first timed call
-    routes ={**ROUTES, LATE: ("/changes", {"since": format_time(now + timedelta(milliseconds=LATE_MS))})}
+    routes = {**ROUTES, LATE: ("/changes", {"since": format_time(now + timedelta(milliseconds=LATE_MS))})}
     summary = call(desk, *ROUTES["summary"], contract=True)
     assert len(summary["repos"]) == REPOS
     counted = sum(1 for n in range(1, PULLS + 1) if n % 7 != 6) - sum(1 for n in range(1, IGNORED + 1) if n % 7 != 6)
