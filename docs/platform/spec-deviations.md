@@ -1086,8 +1086,11 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent: decisions/MON-01.md #5
   - Handling: as built
 - §: §1.2 (device monitoring judges the physical host only), 06-web.md §7.6
-  - As built: The platform overview counts a VM set aside after a failed restart as attention of its device: `deviceNeedsAttention` holds `group_counts.broken > 0`, which sets the order "needs attention first" and the filter "needs attention" (agent: `web/src/core/platform/fleet-view.ts`).
-    A row's red notice of the device names "n VMs set aside" beside unreachable and the capacity-low badge (agent: `web/src/ui/screens/platform-fleet/PlatformFleetScreen.tsx`).
+  - As built: State of `develop` on 2026-12-17; each point below is fixed independently of the others, and the change that fixes one removes it here.
+    The landing page shows the figure "VMs that need attention" (`platform-fleet.figure.attention`, the hub's `summary.memory_alarms`, in red above 0) (agent: `web/src/ui/screens/platform-fleet/PlatformFleetScreen.tsx`).
+    The landing page shows a red warning sentence above the device rows for VMs with a memory alarm (`platform-fleet.alarms.one`, `platform-fleet.alarms.many`) (same file).
+    A row's red notice of the device names "n VMs set aside" beside unreachable and the capacity-low badge (`platform-fleet.broken.one`, `platform-fleet.broken.many`) (same file).
+    The device lists count a VM set aside after a failed restart as attention of its device: `deviceNeedsAttention` holds `group_counts.broken > 0`, which sets the order "needs attention first" and the filter "needs attention" (agent: `web/src/core/platform/fleet-view.ts`).
   - Source: the owner's rule in the order of 2026-12-17 (§1.2)
   - Handling: open defect
 

@@ -197,7 +197,11 @@ A guest, task or process signal is never added up into, nor raised to, any of th
 - a device's state, "needs attention", or its place in an order or filter of devices;
 - the capacity warning, a capacity reason, `memory_use` or the load score of a device.
 
-A page that lists devices and VMs together may show a count of VMs with a guest alarm only as a figure about VMs, labelled as such and apart from the figures of the devices, never as a sentence over the device rows.
+**The device list stays neutral about VMs.**
+The landing view and the full list of devices of "Platform > Devices and VMs" (`/platform/fleet`, `/platform/fleet/all`) show no guest memory alarm and no VM attention anywhere: no banner or warning sentence, no figure such as "VMs that need attention", no red or warning tone for set-aside VMs in a row, also not when the text says it is about VMs.
+This holds for VM lifecycle failures as well: a VM set aside after a failed restart is no warning of the device list.
+The device list keeps neutral VM inventory, counts and navigation: the VMs in total, the active VMs and sessions, a row's number of VMs and its groups in words (for example "1 agent VM · 2 set aside") without a warning tone, and the way to the page of one device.
+A guest alarm, a VM's attention and a set-aside VM are shown only in a context of VMs: the VM groups and VM lines on the page of one device after the drill-down, the VM rows and their charts, and VM monitoring (the VM warning of the organization's monitoring page, `06-web.md` §9.1).
 
 **No inference across the boundary.**
 The host's RAM never judges a guest: the host footprint of a VM says nothing about the memory inside it (§1.1).
@@ -210,7 +214,7 @@ On the page of one device the groups of its VMs, each VM with its own memory lig
 
 **VM lifecycle failures are no host health.**
 A VM start that failed, a VM set aside after a failed restart (`broken`), a VM or work VM that does not answer and work VM steps that keep failing are events of the VM.
-They show at the VM, in the VM inventory (the group "set aside" and its count) and in the VM alerts of §5, which may name the device only as the place where it happened.
+They show at the VM, in the group "set aside" of the page of one device, and in the VM alerts of §5, which may name the device only as the place where it happened; a device list counts them only as neutral inventory.
 They are no device notice, set no device "needs attention" and change no device state or capacity.
 A device that is itself unreachable or offline is a device state; the VMs it can no longer report are then unknown, not failed.
 
@@ -224,7 +228,7 @@ A guest value that is missing stays a matter of that VM ("Memory in the VM not m
 - A work VM of 8 GiB falls below its reserve and its kernel ends a process: the VM's light reads "Memory at the limit" with its alarms, the VM alert `agent-runner-vm-memory` names the VM, and the device that runs it keeps its own values - for example 41 % of its RAM in use, no capacity warning, not "needs attention".
 - A Mac's physical RAM is 92 % in use and the hub names the reason `memory`: the device shows the capacity warning in red, while every VM on it keeps the light its own guest reports, for example "Enough reserve".
 - A session reaches its `MemoryMax` of 4 GiB and the cgroup's OOM killer ends a process: the session alert `agent-runner-session-oom` fires for the session; neither its VM's device nor the device's figures change.
-- A VM start fails and a workgroup VM is set aside after a failed restart: the VM alerts fire and the device page counts the VM in the group "set aside", while the device stays online with its host values and no device notice.
+- A VM start fails and a workgroup VM is set aside after a failed restart: the VM alerts fire and the page of one device shows the VM in its group "set aside", while the device list shows the device online with its host values, no notice, and the VM only in the neutral count of its VMs.
 - The free storage of the volume that holds `$LIMA_HOME` falls low: that is the device's disk; the free disk inside a guest below `VM_DISK_FREE_MIN_MIB` is the VM's alone (ADR-539).
 - The runner reports no macOS memory pressure: the device shows it as not measured, and the memory pressure inside its VMs is never shown in its place.
 
@@ -1014,7 +1018,7 @@ read in the audit, `read.platform.fleet`):
 - the orgs these name, with `private` and the founder of a private org;
 - `summary`: the devices, those online, the VMs and the VMs with a fresh memory alarm of the whole platform, counted
   before any cap.
-  The count of VMs with a memory alarm is a figure about VMs; it is no figure, state or warning of any device (§1.2).
+  The count of VMs with a memory alarm is a figure about VMs; it is no figure, state or warning of any device, and the device list does not show it (§1.2).
 
 The values of a device in this overview are those of its physical host only (§1.2); a VM's guest values and lifecycle events stay with the VM.
 
