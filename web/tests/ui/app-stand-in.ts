@@ -2,7 +2,7 @@
 // gives only the members its part uses, each with the type `AppSession` gives it, so the typecheck flags a stand-in
 // whose member no longer fits; `MEMBERS` names every member of `AppSession`, so a member it gains, drops or renames
 // fails the typecheck here. A member the test did not give throws when the part reads it, with its name, instead of
-// leaving `undefined` behind. Replaces the cast `as never`, which switched all of this off (task #1591).
+// leaving `undefined` behind.
 import type { AppSession } from '../../src/core/account/session';
 
 /**
@@ -51,12 +51,15 @@ const MEMBERS = {
   signOut: true,
 } as const satisfies Record<keyof AppSession, true>;
 
-/** The stand-in of `AppSession` with the members of `parts`; reading any other member throws with its name. */
+/**
+ * The stand-in of `AppSession` with the members of `parts`, each read from `parts` on every access (a getter of
+ * `parts` stays a getter); reading any other member throws with its name.
+ */
 export function appStandIn(parts: AppParts): AppSession {
   const app: Record<string, unknown> = {};
   for (const member of Object.keys(MEMBERS) as (keyof AppSession)[]) {
     if (member in parts) {
-      Object.defineProperty(app, member, { value: parts[member], enumerable: true });
+      Object.defineProperty(app, member, { get: () => parts[member], enumerable: true });
       continue;
     }
     Object.defineProperty(app, member, {
