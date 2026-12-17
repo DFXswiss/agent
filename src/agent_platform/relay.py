@@ -15,9 +15,10 @@ every answer with the pinned hub key (`agent_runner.sync.http.HubClient`); only 
   the response from `{"ok": true, "result": {status, headers, body}}`. A refusal of the guest or the runner
   (`{"ok": false, "error": <code>}`), a broken socket or an answer of the wrong shape is an `httpx.TransportError`,
   which the signed client reports as `hub_unreachable`.
-- `refused_in_session(argv)`: every command but the guest's own (`guest_command`: `pair --session`, `mcp --socket`,
-  `telegram-prompt --session`) and the allow-list `SESSION_ALLOWED` (hub work that prints), and every command with an
-  option that writes or reads a path (`PATH_OPTIONS`).
+- `refused_in_session(argv)`: the commands of the deny-list `SESSION_REFUSED` (the steps that stay with the person and
+  the commands that act on this computer, ADR-1528), but the guest's own (`guest_command`: `pair --session`, `mcp
+  --socket`, `telegram-prompt --session`), and every command with an option that writes or reads a path
+  (`PATH_OPTIONS`); every other command runs, as for the user.
 - `not_in_session_next()`: the `next` of that refusal, naming the commands of both tables.
 """
 
@@ -43,56 +44,54 @@ MAX_LINE = 16 * 1024 * 1024
 """Upper bound of one answer line: an answer body of 8 MiB (the runner's limit) as b64u with its frame."""
 TIMEOUT_S = 60.0
 """The guest waits 40 s for the runner's answer; the tool waits a little longer for the guest's answer."""
-# Commands allowed in session mode (an allow-list, review KOR-57 b no. 4). The main orchestrator in a session only
-# captures tasks and manages other sessions (ADR-320 section 3, the owner's decision of 2026-12-01: "der Orchestrator
-# darf nichts selbst erledigen. er darf ausschliesslich tasks erfassen und andere sessions managen. jegliche andere
-# arbeit ist ihm verboten"): create a task with its title and fields, prompt a task (instructions, answers, approvals,
-# resuming or restarting its session), read a task's state and messages, stop or interrupt a session, close a task,
-# read the mode catalogue and switch a task's working modes (a field of the task, E-49), read a monitor and pause or
-# resume it (ADR-940 section 7). Since the owner's requirement of 2026-12-12 (the orchestrator acts across the
-# organizations its user may act in) it reads its user's organizations and workgroups (`org list`, `wg list`), to
-# capture a task where it belongs. No other organization or workgroup command, no member, device, whiteboard,
-# credential, billing, GitHub, test or community command, no
-# generic `api` call; the hub and the runner admit only the routes of these commands
-# (`agent_hub.agents.scope.ORCHESTRATION_WRITES`; since ADR-908 also the upload of a prompt's attachments, so `task
-# create --attach` and `task prompt --attach` pass on the files the user sent it). Every command whose option writes
-# or reads a path stays refused (`PATH_OPTIONS`).
-SESSION_ALLOWED: tuple[tuple[str, ...], ...] = (
-    ("guide",),
-    ("search",),
-    ("status",),
-    # where a task belongs (the owner's requirement of 2026-12-12, ADR-320 section 3): the organizations and workgroups
-    # of its user, two reads; `task list --org` reads the tasks of any of them
-    ("org", "list"),
-    ("wg", "list"),
-    ("task", "create"),
-    ("task", "capture"),
-    ("task", "start"),
-    ("task", "prompt"),
-    ("task", "queue"),
-    ("task", "show"),
-    ("task", "follow"),
-    ("task", "wait"),
-    ("task", "list"),
-    ("task", "overview"),
-    ("task", "close"),
-    ("session", "show"),
-    ("session", "stop"),
-    ("session", "interrupt"),
-    # the working modes of a task (KOR-75): a read of the catalogue and a field of the tasks it captures, as its person
-    # has them in the web (E-49); the hub judges a switch as for every session agent (ADR-098 section 3)
-    ("modes", "list"),
-    ("task", "mode"),
-    # monitors (ADR-940 section 7): their state is a read, and pausing or resuming one is an orchestration write like
-    # stopping a session (`PUT /v1/tasks/{task}/monitor`); a question or an instruction to a monitor is `task prompt`
-    ("monitor", "list"),
-    ("monitor", "show"),
-    ("task", "pause"),
-    ("task", "resume"),
-    # a question with fixed options for the user's Telegram chat (ADR-993): builds the text the orchestrator writes into
-    # its own answer and calls nobody - the runner's mirror shows it as a poll or as buttons (ADR-706 section 8)
-    ("telegram", "ask"),
-)
+# Commands refused in session mode (ADR-1528, the owner's decision of 2026-12-17: "du musst dowas zwingend können,
+# grundsätzlich musst du alles können was ich kann"). The orchestrator in a session runs every command its user may
+# run, for the user and with the user's rights: the hub judges every request as for every agent of the user
+# (`agent_hub.agents.scope`). This deny-list replaces the allow-list of ADR-320 section 3 (the owner's decision of
+# 2026-12-01). It keeps only two kinds of command, each with its reason: the steps that stay with the person - the
+# passkey, the account's security and the person's approvals (the hub refuses their routes to the hosted
+# orchestrator's agent as well, `ORCHESTRATOR_EXCEPTIONS`) - and the commands that act on the computer the tool runs on
+# (its logins, services, windows and files), which in a session is the guest's account that holds the agent's keys.
+# Every command whose option writes or reads a path stays refused (`PATH_OPTIONS`). An entry is a prefix of the
+# command's words (`command_words`): neither the top level nor a group's parser takes an option with a value, so the
+# words before the leaf's options are exactly the command's path, and an option before the first word other than
+# `BARE` is refused.
+SESSION_REFUSED: dict[tuple[str, ...], str] = {
+    # the agent itself: pairing, registering and recovering an agent (ADR-082 section 6; the guest's `pair --session`
+    # is `guest_command`)
+    ("pair",): "pairs an agent: the session's agent is paired by the guest, never by its model",
+    ("register",): "registers an account or agent: the session's agent never replaces itself",
+    ("recover",): "recovers an account on another computer: the account's security stays with the person",
+    # the passkey and the account's security
+    ("passkey", "add"): "adds a passkey: a WebAuthn ceremony of the person's authenticator",
+    ("passkey", "remove"): "removes a passkey: the account's security stays with the person",
+    ("recovery", "new"): "makes a new recovery code: the account's security stays with the person",
+    ("agents", "confirm"): "confirms a further agent of the account: the account's security stays with the person",
+    ("agents", "revoke"): "revokes an agent of the account: the account's security stays with the person",
+    ("credentials", "rotate"): "rotates the account's credential key: the account's security stays with the person",
+    # the person's approvals
+    ("vault", "confirm"): "the owner's confirmation of a held message: an approval of the person",
+    ("vault", "decide"): "the owner's decision on a held message: an approval of the person",
+    # the person's own laptop (ADR-904 section 4: only the personal agent tool there)
+    ("host", "on"): "switches the bridge of the person's own laptop: only the agent tool on that laptop",
+    ("host", "off"): "switches the bridge of the person's own laptop: only the agent tool on that laptop",
+    ("host", "release"): "releases the bridge of the person's own laptop: only the person or the agent tool there",
+    ("host", "confirm"): "confirms a request on the person's own laptop: an approval of the person there",
+    ("host", "allow"): "allows a request on the person's own laptop: an approval of the person there",
+    ("host", "revoke"): "revokes an allowance on the person's own laptop: only the agent tool on that laptop",
+    ("vnc",): "takes over a screen: only the user's own identity (ADR-106 section 1)",
+    # the computer the tool runs on: in a session the guest's account that holds the agent's keys
+    ("claude",): "the Claude Code login and service of this computer: the session's guest has none of its own",
+    ("program", "login"): "a program login of this computer: the session's guest has none of its own",
+    ("vault", "telegram"): "signs a Telegram account in on this computer with its standard input and error",
+    ("window",): "terminal windows of this computer: a session has none",
+    ("mcp",): "serves the tool on this computer: only the guest runs its server",
+    ("install-connector",): "changes the configuration of a chat program of this computer",
+    ("community", "serve"): "serves the community key from this computer: a long-running service",
+    ("device", "add"): "makes this computer an execution device: a session's guest is no device",
+    ("device", "remove"): "unpairs this computer's device and uninstalls it: a session's guest is no device",
+    ("telegram-prompt",): "the guest's own command for a Telegram text of the user (`guest_command`)",
+}
 PATH_OPTIONS = ("--output", "--config", "--file")
 """Options that make the tool write or read a path of its own account: refused in session mode. `--output` and
 `--config` write (its key store among them); `--file` reads (ADR-908, ADR-835 §2 F1): the tool runs as `agent-orch`,
@@ -146,8 +145,8 @@ def path_option(arg: str) -> bool:
 
 
 def refused_in_session(argv: Sequence[str]) -> bool:
-    """Everything but the guest's commands and `SESSION_ALLOWED` without a path-writing or path-reading option, also an
-    abbreviated one (module docstring)."""
+    """A command of `SESSION_REFUSED` (but the guest's own commands) and every command with a path-writing or
+    path-reading option, also an abbreviated one (module docstring); every other command runs."""
     argv = list(argv)
     if any(path_option(arg) for arg in argv):
         return True
@@ -156,16 +155,19 @@ def refused_in_session(argv: Sequence[str]) -> bool:
     words = command_words(argv)
     if not words:
         return not set(argv) <= BARE
-    return not any(words[: len(allowed)] == list(allowed) for allowed in SESSION_ALLOWED)
+    # the top level takes no option with a value, so anything else before the first word is refused (fail closed)
+    if not set(argv[: argv.index(words[0])]) <= BARE:
+        return True
+    return any(words[: len(refused)] == list(refused) for refused in SESSION_REFUSED)
 
 
 def not_in_session_next() -> str:
     """The `next` of `not_in_session` (`errors.PlatformError.to_json`): the catalogue's text, then the commands of
-    `SESSION_ALLOWED` and the refused `PATH_OPTIONS`, read from the tables, so a command added to them is named at
+    `SESSION_REFUSED` and the refused `PATH_OPTIONS`, read from the tables, so a command added to them is named at
     once."""
-    allowed = ", ".join(" ".join(words) for words in SESSION_ALLOWED)
+    refused = ", ".join(" ".join(words) for words in SESSION_REFUSED)
     options = ", ".join(f"`{option}`" for option in PATH_OPTIONS)
-    return f"{NEXT['not_in_session']} In a session it runs only: {allowed}; never with {options}."
+    return f"{NEXT['not_in_session']} In a session it runs every command but: {refused}; and never with {options}."
 
 
 class _Body(httpx.AsyncByteStream):

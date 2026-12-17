@@ -21,12 +21,16 @@ needs a passkey gesture (adding a passkey), the agent tool opens the page in the
 agents also have their own routes (authentication class `agent`). `tests/platform/hub/agents/test_scope.py` checks
 every registered route against this rule.
 
-The one narrower agent is the agent of a session whose task has the built-in profile `orchestrator`, which only the
-hosted orchestrator's task gets, at its creation (ADR-320 section 3, the owner's decision of 2026-12-01: "der
-Orchestrator darf nichts selbst erledigen. er darf ausschliesslich tasks erfassen und andere sessions managen."): its
-writes are limited to `ORCHESTRATION_WRITES`. The resolver marks it by the profile snapshot of the agent's own task
-(`agent_hub.agents.keys.resolve_agent`), which never changes (`hosted.locked`), so the limit stays with the agent for
-its whole life.
+The agent of a session whose task has the built-in profile `orchestrator`, which only the hosted orchestrator's task
+gets, at its creation, is the user's hosted orchestrator. Since the owner's decision of 2026-12-17 (ADR-1528, in the
+owner's words: "du musst dowas zwingend können, grundsätzlich musst du alles können was ich kann") it may do what its
+user may, for the user and with the user's rights, like every other agent of the user: the gate admits it on every
+route above, apart from `ORCHESTRATOR_EXCEPTIONS`, the steps that stay with the person (the passkey, the account's
+security and the person's approvals), each with its reason. ADR-1528 replaces the limit of ADR-320 section 3 (the
+owner's decision of 2026-12-01, writes only to capture tasks and manage sessions). The resolver marks the agent by the
+profile snapshot of the agent's own task (`agent_hub.agents.keys.resolve_agent`), which never changes
+(`hosted.locked`), so the exceptions stay with the agent for its whole life. Every request of it is audited with the
+agent (`agent_hub.audit.chain.ACTING_AGENT`), as for every agent.
 """
 
 from __future__ import annotations
@@ -52,53 +56,54 @@ EXCEPTIONS: Mapping[tuple[str, str], str] = {
 }
 
 
-ORCHESTRATION_WRITES: frozenset[tuple[str, str]] = frozenset(
-    {
-        ("POST", "/v1/tasks"),
-        ("POST", "/v1/tasks/{task}/prompts"),
-        ("POST", "/v1/tasks/{task}/prompts/{event}/withdraw"),
-        ("POST", "/v1/tasks/{task}/close"),
-        ("POST", "/v1/sessions/{session}/control"),
-        ("PUT", "/v1/tasks/{task}/modes/{mode}"),
-        ("DELETE", "/v1/tasks/{task}/modes/{mode}"),
-        ("PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"),
-        ("POST", "/v1/workgroups/{wg}/attachments/{object}/commit"),
-        ("PUT", "/v1/tasks/{task}/monitor"),
-    }
-)
-"""The only writes of the hosted orchestrator's agent (ADR-320 section 3, the owner's decision of 2026-12-01: it
-captures tasks and manages other sessions, nothing else): create a task with its title and fields, prompt a task (an
-instruction, an answer, an approval, the resume or the new start of its session), withdraw its own waiting prompt,
-close a task, stop or interrupt a session, and the working modes of a task (a field of the task it captures, E-49: what
-its person does in the web). The mode routes then judge as for every session agent (ADR-098 section 3): off is open,
-on only for a mode the agent's own task passes on (`way: inherited`), anything else is `403 mode_needs_instruction`.
-Since ADR-908 (the owner's decision of D-835-2, option F1, and the owner's refinement of 2026-12-10: a picture sent
-over Telegram becomes an attachment of the task the orchestrator creates for it) the two writes of a prompt's
-attachments are admitted as well - upload a sealed chunk and commit the object (ADR-109 §3, `task:write` of the
-workgroup, checked by their handlers as for the user): a prompt it may write may name files, and its tool attaches only
-the files the user sent it (a Telegram file) or that a prompt it can read carries (`--attach`), never a file of its VM
-(`agent_platform.relay.PATH_OPTIONS` refuses `--file` in session mode). The objects count toward the organisation's
-attachment bytes like every other upload.
-Pausing and resuming a monitor (`PUT /v1/tasks/{task}/monitor`, ADR-940 section 7) is an orchestration write like
-stopping a session; the route checks the user's `wg:write` as for every agent. The gate admits the route; the route
-admits only `paused` from the hosted orchestrator's agent (`orchestrator_agent`): the interval and the bounds of the
-same route are a setting of persons (ADR-940 section 6), so any of them is `403 forbidden` with the reason
-`paused_only` (`agent_hub.monitor.routes.admitted`).
-Its reads (`GET`) stay open: reading a task's state and messages needs the logs, keys and rows of its user; the client
-end of a VNC tunnel is closed by its handler to every agent with its own identity (`agent_hub.vnc.routes`). The
-agent's own routes (class `agent`) stay open as for every agent."""
+ORCHESTRATOR_EXCEPTIONS: Mapping[tuple[str, str], str] = {
+    ("POST", "/v1/me/agents"): "confirms a further agent of the account: the account's security stays with the person",
+    ("DELETE", "/v1/me/agents"): "revokes the agents of the account: the account's security stays with the person",
+    ("DELETE", "/v1/me/agents/{agent_id}"): "revokes an agent of the account: the account's security stays with the "
+    "person",
+    ("DELETE", "/v1/passkeys/{credential_id}"): "removes a passkey of the account: the account's security stays with "
+    "the person",
+    ("POST", "/v1/me/approval-passkeys/register/begin"): "adds an approval key of the two-key release of production: "
+    "a WebAuthn ceremony of the person's authenticator",
+    ("POST", "/v1/me/approval-passkeys/register/finish"): "finishes adding an approval key of the release of "
+    "production (the person's authenticator)",
+    ("DELETE", "/v1/me/approval-passkeys/{credential_id}"): "removes an approval key of the release of production: the "
+    "person's approvals stay with the person",
+    ("PUT", "/v1/me/bundles/{slot}"): "replaces a sealed key bundle of the account (its recovery): the account's "
+    "security stays with the person",
+    ("POST", "/v1/me/credentials/rotate"): "rotates the account's credential key: the account's security stays with "
+    "the person",
+    ("PUT", "/v1/vault/items/{id}/confirmations/{operation}"): "the owner's confirmation of a held message or mail: an "
+    "approval of the person",
+    ("POST", "/v1/sessions/{session}/orchestrator"): "makes a session a main orchestrator: the person's passkey "
+    "approval (ADR-082 section 6.4)",
+    ("POST", "/v1/agent-pairings/{pairing_id}/orchestrator-handover"): "hands a session's orchestrator the user's "
+    "identity: the person's passkey approval (ADR-082 section 6.4)",
+    ("PUT", "/v1/me/host"): "switches the bridge of the person's own laptop: only the personal agent tool there "
+    "(ADR-904 section 4)",
+    ("PUT", "/v1/workgroups/{wg}/host"): "releases the bridge of the person's own laptop to a workgroup: only the "
+    "person or the personal agent tool there (ADR-904 section 4)",
+    ("POST", "/v1/me/host/poll"): "takes the requests of the person's laptop bridge: only the laptop's own agent tool "
+    "(ADR-904 section 4)",
+    ("POST", "/v1/me/host/answer"): "answers a request of the person's laptop bridge: only the laptop's own agent tool "
+    "(ADR-904 section 4)",
+}
+"""The writes the hosted orchestrator's agent may not call, beyond `EXCEPTIONS` (ADR-1528 section 3): each one needs the
+person's passkey or authenticator, guards the account's security, or is an approval of the person. Everything else
+its user may call, it calls for the user; the handlers check the user's rights as for every agent."""
 
 
 def orchestrator_agent(principal: Principal) -> bool:
     """Whether `principal` is the hosted orchestrator's agent: an agent the resolver marked `orchestrator`
-    (`agent_hub.agents.keys.resolve_agent`). The gate (`agent_hub.http.pipeline.check_auth`) and a route that narrows
-    its body for that agent ask the same."""
+    (`agent_hub.agents.keys.resolve_agent`). The gate (`agent_hub.http.pipeline.check_auth`) and a route that treats
+    that agent as its user rather than as a session ask the same."""
     return principal.kind == "agent" and principal.attributes.get("orchestrator") is True
 
 
 def orchestration_allowed(method: str, path: str, auth: str) -> bool:
-    """Whether the hosted orchestrator's agent may call `method path` (module docstring of `ORCHESTRATION_WRITES`)."""
-    return method == "GET" or auth == "agent" or (method, path) in ORCHESTRATION_WRITES
+    """Whether the hosted orchestrator's agent may call `method path`: every route but `ORCHESTRATOR_EXCEPTIONS`
+    (ADR-1528); the agent's own routes (class `agent`) always."""
+    return auth == "agent" or (method, path) not in ORCHESTRATOR_EXCEPTIONS
 
 
 def agent_allowed(method: str, path: str, auth: str, state: object, *, orchestrator: bool = False) -> bool:

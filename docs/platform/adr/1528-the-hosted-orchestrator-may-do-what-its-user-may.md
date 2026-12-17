@@ -1,0 +1,77 @@
+# ADR-1528: The hosted orchestrator may do what its user may
+
+Status: Accepted (2026-12-17); replaces the limit of [ADR-320](320-hosted-orchestrator.md) section 3 (writes only to capture tasks and manage sessions) and the pause-only rule of [ADR-940](940-monitor-mode.md) section 7, and amends [ADR-098](098-working-modes.md) section 3 for the hosted orchestrator.
+
+- [KONZEPT](../KONZEPT.md): [E-49](../KONZEPT.md#e-49), [E-76](../KONZEPT.md#e-76)
+- Deviates from DESIGN.md: no
+- Summary: The user's hosted orchestrator does everything its user may do on agent.dfx.swiss, for the user, with the user's rights and audited as made by its agent.
+  Only the steps that need the person's passkey, guard the account's security or are the person's approvals stay with the person, each named below with its reason.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Owner decision of 2026-12-17
+
+The orchestrator told the owner that it could not mark two pull requests and their tasks as urgent.
+The owner's words, verbatim: "bitte diese beiden pr und deren task als hoch dringend klassifizieren", then "dann fix das!".
+The owner widened the order the same evening, verbatim: "du musst dowas zwingend können, grundsätzlich musst du alles können was ich kann".
+The decision text for this ADR, one sentence per line:
+
+- The hosted orchestrator gets parity with its user: every action the user can do on the platform, in the web or with the agent tool, it can do for that user.
+- It acts with the user's rights and is audited as made by its agent.
+- The allow-list becomes a mirror of the user's rights instead of a fixed short list.
+- Only what must stay with a person is kept from it: the steps that need the user's passkey (approvals, releases to production with two key approvals, account security), each named with its reason.
+
+## Context
+
+- ADR-320 section 3 (the owner's decision of 2026-12-01) limited the hosted orchestrator to capturing tasks and managing other sessions, in three places: the agent tool's allow-list `relay.SESSION_ALLOWED`, the hub's `agents.scope.ORCHESTRATION_WRITES` and the runner relay's copy of it (`agent_runner.orchestrator.scope`).
+- So it could not set a task's urgency (`task edit`), find the task of a pull request (`pr show`, `pr list`), switch a working mode on (`mode_needs_instruction`), ignore a repository, read members or change anything else a person changes in the web.
+- Every agent of a user already has every route its user has (ADR-056 section 4); the hosted orchestrator's agent was the one exception.
+- The hub already writes every request of an agent with its agent's ID into the audit (`audit.chain.ACTING_AGENT`).
+- The runner logic inventory already marked the runner's copy of the rule for removal (MI-21): the hub judges every relayed request anyway, and a device decides nothing (E-76).
+
+## Decision
+
+### 1. The hub
+
+- The gate admits the hosted orchestrator's agent on every route it admits every other agent of the user on, apart from `agents.scope.ORCHESTRATOR_EXCEPTIONS` (section 3).
+- The handlers check the user's rights as for every agent: a task the user may not read is `404`, a write the user may not make is `403`, as for the user.
+- Every request is audited with the agent (`agent_id` of the audit row) for the user (`actor_id`).
+- The routes that keep a step from a session ask `modes.choice.session_agent`, which is false for the hosted orchestrator: it switches a working mode on for its user (recorded `tool`, chosen by the user), sets a pull request's auto-merge, sets and ends a merge order where its user is an admin, and switches auto-fix.
+- The agent of a session that is not the hosted orchestrator keeps the rule of ADR-098 section 3 (`mode_needs_instruction`).
+- The monitor route takes every field from it, as from its user (ADR-940 section 7 limited it to pause and resume).
+
+### 2. The runner and the agent tool
+
+- The runner relays every request of the orchestrator's session to the hub unchanged and keeps no copy of the rule (`agent_runner.orchestrator.scope` is removed).
+- The agent tool's allow-list becomes the deny-list `relay.SESSION_REFUSED`: every command runs in a session but those it names, each with its reason.
+- Every command with an option that writes or reads a path stays refused (`PATH_OPTIONS`), because the tool runs as the guest's account that holds the agent's keys.
+- An option before the first command word other than `--help`, `-h` and `--version` is refused, so the deny-list cannot be passed by a shifted command line.
+
+### 3. What stays with the person
+
+The hub refuses these routes to the hosted orchestrator's agent (`ORCHESTRATOR_EXCEPTIONS`), and the tool refuses their commands:
+
+- Adding a passkey or an approval key of the release to production (`passkey add`, the approval passkeys): a WebAuthn ceremony of the person's authenticator.
+- Removing a passkey or an approval key: the account's security and the two-key approval of a release to production stay with the person.
+- Confirming or revoking an agent of the account (`agents confirm`, `agents revoke`): the account's security.
+- A new recovery code, a sealed key bundle or a rotation of the credential key (`recovery new`, `credentials rotate`): the account's security.
+- The owner's confirmation or decision of a held message or mail (`vault confirm`, `vault decide`): an approval of the person.
+- Making a session a main orchestrator and its handover: the person's passkey approval (ADR-082 section 6.4).
+- The bridge of the person's own laptop (`host on`, `off`, `release`, `confirm`, `allow`, `revoke`): only the agent tool on that laptop (ADR-904 section 4).
+
+The tool also refuses the commands that act on the computer the tool runs on, which in a session is the guest's account that holds the agent's keys.
+They are pairing, registering and recovering an agent, the Claude Code login and service, a program login, a Telegram sign-in and terminal windows.
+They are also the MCP server and its installation, the community key server, making this computer a device or removing it, taking over a screen (`vnc`, ADR-106 section 1) and the guest's own command for a Telegram text.
+The release of production itself has no tool yet (CONTRIBUTING.md, two approvals of whitelisted keys); when it gets one, its approval is a step of the person and joins these exceptions.
+
+### 4. What does not change
+
+- The platform's operations of the orchestrator's session (`profiles.model.ORCHESTRATOR_OPERATIONS`) stay as ADR-320 and ADR-912 set them: it does no work itself (no GitHub writes, work VMs, tests or code), it captures that work as tasks.
+- A user's hosted orchestrator stays one per user (ADR-763), its profile stays locked (`hosted.locked`), and its subscriptions stay those of its user's organizations.
+
+## Consequences
+
+- The orchestrator sets the urgency, status, assignee, topic, title, description, labels and fields of a task with `task edit`, finds the task of a pull request with `pr show` and `pr list`, switches `auto_merge` on with `task mode on`, ignores a repository with `repo ignore add` and reads members and workgroups, all on its user's word.
+- The guide and the session rules tell it to do these steps itself instead of telling its user to click.
+- Every such step is in the audit as made by the orchestrator's agent for its user.
+- A runner on an older version still filters the orchestrator's writes until it is updated; the hub needs nothing of the runner for this, so the runner version does not change.

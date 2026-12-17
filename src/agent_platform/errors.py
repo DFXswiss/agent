@@ -104,11 +104,12 @@ NEXT: dict[str, str] = {
     ),
     "not_in_session": (
         "This agent runs as an orchestrator inside a platform session: it reaches the hub only through the "
-        "session's relay and runs no command that pairs, registers, recovers or logs in here. `guide` names the "
-        "commands it runs; `task list --org <org_id>` and `task show --task <task_id>` read the tasks of every "
-        "organization of the account."
+        "session's relay and runs every command its user may run, for the user, but the steps that stay with the "
+        "person (the passkey, the account's security, the person's approvals) and the commands that act on this "
+        "computer. Tell the user which step is the person's and where the person takes it (the web or the agent "
+        "tool on the person's own computer)."
     ),
-    # `PlatformError.to_json` adds the commands of `relay.SESSION_ALLOWED` and the refused `relay.PATH_OPTIONS`
+    # `PlatformError.to_json` adds the commands of `relay.SESSION_REFUSED` and the refused `relay.PATH_OPTIONS`
     "not_orchestrator": (
         "The hub does not name this session as the running hosted orchestrator of this task (another session or "
         "task, none, or an orchestrator that is ended, stopping or closed): nothing was sent to the hub. A "
@@ -817,11 +818,6 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("hub_refused", "monitor_off"): (
         "The task's monitor is off, so it takes no change: either the mode `monitor` is off - switch it on again with "
         "`task mode on --task <task_id> --mode monitor` - or the task is closed - reopen the task first."
-    ),
-    ("hub_refused", "paused_only"): (
-        "The hosted orchestrator only pauses and resumes a monitor (`task pause --task <task_id>` / `task resume "
-        "--task <task_id>`); the interval and the bounds are no setting of the orchestrator (ADR-940 section 6). "
-        "Nothing was changed."
     ),
     ("invalid_argument", "interval_invalid"): (
         "The interval of a monitor is seconds, or a number with s, m or h (for example 300, 90s, 5m, 1h), from 60 "

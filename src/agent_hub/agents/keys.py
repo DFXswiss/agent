@@ -8,12 +8,12 @@ An agent signs every request with its Ed25519 key under the key ID `agent.<32 he
 - otherwise the principal of kind `agent` acting for its user (`principal_id` = user ID, audit actor `user`) with
   `attributes` `agent_id`, `state` (`confirmed` or `active`) and `own_identity` (the agent signs log entries, events,
   wraps and records under its own ID, ADR-082; `agents.identity.actor`) and `orchestrator` (the agent of a session
-  whose task has the built-in profile `orchestrator`, ADR-320: the pipeline admits only its orchestration routes) and
-  the verifier of the agent's key.
+  whose task has the built-in profile `orchestrator`, ADR-320: the pipeline admits it on every route of its user but
+  `agents.scope.ORCHESTRATOR_EXCEPTIONS`, ADR-1528) and the verifier of the agent's key.
 
-The `orchestrator` flag comes from the profile snapshot of the agent's own task, the same marker the runner's relay
-filters by (`agent_runner.orchestrator.scope`). Only the hosted orchestrator's task gets that snapshot, at its
-creation, and it never loses it (`hosted.locked`), so the limit holds for the agent's whole life. Hub migration
+The `orchestrator` flag comes from the profile snapshot of the agent's own task. Only the hosted orchestrator's task
+gets that snapshot, at its creation, and it never loses it (`hosted.locked`), so the exceptions hold for the agent's
+whole life. Hub migration
 `0092_orchestrator_profile_hosted_only` aligned the stored snapshots with this rule: every task created as a hosted
 orchestrator has the built-in `orchestrator`, and every other task or child session with that snapshot has it renamed
 to `orchestrator_assigned`.

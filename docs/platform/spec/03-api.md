@@ -3419,7 +3419,7 @@ derived from the class of every type (`contracts/ops/classes.json`), and `analys
 `orchestrator` (ADR-320 §3, ADR-912: only the read-only lookups of `profiles.model.ORCHESTRATOR_OPERATIONS` - GitHub
 reads, `github.checkout`, `browser.open`, `browser.close`, without the right `browser.input` - besides
 capturing tasks and managing other sessions through its
-agent tool, whose hub writes are limited to `agents/scope.ORCHESTRATION_WRITES`; the hosted orchestrator's task gets it
+agent tool, which calls every route of its user but `agents/scope.ORCHESTRATOR_EXCEPTIONS` (ADR-1528); the hosted orchestrator's task gets it
 at creation and keeps it, and no task with it changes or clears it), and `task_orchestrator` (ADR-1012 §2: the classes
 `read`, `delegate`, `ask`, `review`, `merge` and of `write` and `run` only `profiles.model.COORDINATION_WRITES`'
 coordinating types - never a commit, push, rebase, branch, pull request, test run, work VM, Mac, scan report,

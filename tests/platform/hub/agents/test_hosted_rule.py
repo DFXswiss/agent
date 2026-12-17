@@ -10,9 +10,9 @@ orchestrators made by hand, ADR-432; the Telegram channel of ADR-706 adds no lim
   confirms and claims two more orchestrators of ordinary tasks by hand and holds three active ones.
 - Structurally, no code refuses a hosted orchestrator with `id_conflict` (the refusal is `orchestrator_unavailable`),
   and `hosted.check_new` is called only by the task creation.
-- `agents.scope.ORCHESTRATION_WRITES` is pinned: the Telegram channel adds no write of the hosted orchestrator's agent
-  but the upload of a prompt's attachments (ADR-908, the owner's decision of D-835-2); ADR-940 section 7 adds one,
-  pausing and resuming a monitor.
+- `agents.scope.ORCHESTRATOR_EXCEPTIONS` is pinned (ADR-1528 section 3): the hosted orchestrator's agent calls every
+  route of its user but the passkey, the account's security, the person's approvals and the laptop bridge, and every
+  exception names a route the hub serves.
 """
 
 from __future__ import annotations
@@ -28,11 +28,12 @@ import pytest
 
 import agent_hub
 from agent_hub.agents import store
-from agent_hub.agents.scope import ORCHESTRATION_WRITES, agent_allowed
+from agent_hub.agents.scope import ORCHESTRATOR_EXCEPTIONS, agent_allowed
 from tests.platform.hub.agents.own import confirm_body, submitted
 from tests.platform.hub.agents.support import rows
 from tests.platform.hub.agents.test_hosted import body, create, hosted_scene
 from tests.platform.hub.agents.test_orchestrator import Scene, confirm, hand_over, insert_session, register
+from tests.platform.hub.agents.test_scope import routes
 from tests.platform.hub.conftest import HubDatabase, HubHarness
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import World
@@ -201,29 +202,55 @@ def test_no_id_conflict_refuses_a_hosted_orchestrator() -> None:
     assert callers == {"agent_hub.tasks.service"}
 
 
-def test_the_orchestration_writes_are_pinned() -> None:
-    assert frozenset(ORCHESTRATION_WRITES) == {
-        ("POST", "/v1/tasks"),
-        ("POST", "/v1/tasks/{task}/prompts"),
-        ("POST", "/v1/tasks/{task}/prompts/{event}/withdraw"),
-        ("POST", "/v1/tasks/{task}/close"),
-        ("POST", "/v1/sessions/{session}/control"),
-        ("PUT", "/v1/tasks/{task}/modes/{mode}"),
-        ("DELETE", "/v1/tasks/{task}/modes/{mode}"),
-        ("PUT", "/v1/tasks/{task}/monitor"),  # pause and resume a monitor (ADR-940 section 7)
-        # ADR-908 (the owner's decision of D-835-2, option F1): the upload of a prompt's attachments, for a Telegram
-        # picture or file and for passing it on to the task the orchestrator creates (`--attach`)
-        ("PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"),
-        ("POST", "/v1/workgroups/{wg}/attachments/{object}/commit"),
+def test_the_orchestrator_exceptions_are_pinned() -> None:
+    """ADR-1528 section 3: the only routes the hosted orchestrator's agent may not call beyond every agent's
+    `EXCEPTIONS` - the passkey, the account's security, the person's approvals and the laptop bridge."""
+    assert frozenset(ORCHESTRATOR_EXCEPTIONS) == {
+        ("POST", "/v1/me/agents"),
+        ("DELETE", "/v1/me/agents"),
+        ("DELETE", "/v1/me/agents/{agent_id}"),
+        ("DELETE", "/v1/passkeys/{credential_id}"),
+        ("POST", "/v1/me/approval-passkeys/register/begin"),
+        ("POST", "/v1/me/approval-passkeys/register/finish"),
+        ("DELETE", "/v1/me/approval-passkeys/{credential_id}"),
+        ("PUT", "/v1/me/bundles/{slot}"),
+        ("POST", "/v1/me/credentials/rotate"),
+        ("PUT", "/v1/vault/items/{id}/confirmations/{operation}"),
+        ("POST", "/v1/sessions/{session}/orchestrator"),
+        ("POST", "/v1/agent-pairings/{pairing_id}/orchestrator-handover"),
+        ("PUT", "/v1/me/host"),
+        ("PUT", "/v1/workgroups/{wg}/host"),
+        ("POST", "/v1/me/host/poll"),
+        ("POST", "/v1/me/host/answer"),
     }
-    # the device's routes of a monitor stay closed to it
+    assert all(reason.strip() for reason in ORCHESTRATOR_EXCEPTIONS.values())
+    for method, path in ORCHESTRATOR_EXCEPTIONS:
+        assert not agent_allowed(method, path, "browser", "active", orchestrator=True)
+    # the device's routes stay closed to every agent; its user's routes are open to it
     assert not agent_allowed("PUT", "/v1/device/tasks/{task}/monitor/runs/{run}", "device", "active", orchestrator=True)
-    assert agent_allowed("GET", "/v1/monitors", "browser", "active", orchestrator=True)
-    assert agent_allowed(
-        "PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}", "browser", "active", orchestrator=True
-    )
-    # the Telegram routes: no write of the hosted orchestrator's agent; its read stays open like every read
     assert not agent_allowed("PUT", "/v1/device/telegram/{owner}", "device", "active", orchestrator=True)
-    assert not agent_allowed("PUT", "/v1/me/credentials/{kind}", "browser", "active", orchestrator=True)
-    assert not agent_allowed("POST", "/v1/device-requests", "browser", "active", orchestrator=True)
-    assert agent_allowed("GET", "/v1/me/telegram", "browser", "active", orchestrator=True)
+    for method, path in (
+        ("GET", "/v1/monitors"),
+        ("PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"),
+        ("PUT", "/v1/me/credentials/{kind}"),
+        ("POST", "/v1/device-requests"),
+        ("GET", "/v1/me/telegram"),
+    ):
+        assert agent_allowed(method, path, "browser", "active", orchestrator=True), (method, path)
+
+
+def test_the_orchestrator_passes_every_route_of_its_user_but_the_exceptions(hub: HubHarness) -> None:
+    """ADR-1528: on every registered route the hosted orchestrator's agent is admitted exactly when every other agent of
+    its user is, apart from `ORCHESTRATOR_EXCEPTIONS`; a misspelt exception would refuse nothing, so each names a route
+    the hub serves with the class `browser`."""
+    found = routes(hub)
+    registered = {(method, path): spec.auth for method, path, spec in found}
+    for key in ORCHESTRATOR_EXCEPTIONS:
+        assert registered.get(key) == "browser", key
+    writes = 0
+    for method, path, spec in found:
+        plain = agent_allowed(method, path, spec.auth, "active")
+        hosted = agent_allowed(method, path, spec.auth, "active", orchestrator=True)
+        assert hosted == (plain and (method, path) not in ORCHESTRATOR_EXCEPTIONS), (method, path)
+        writes += hosted and method != "GET"
+    assert writes > 100
