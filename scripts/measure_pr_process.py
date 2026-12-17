@@ -54,6 +54,8 @@ COMPARE_FILES_MAX = 300
 PR_EVENTS = ("workflow_dispatch", "pull_request")
 LONG_LIVED = frozenset({"develop", "staging", "main", "master"})
 """Branches whose runs check no pull request head (the release gate's suites, a person's dispatch on develop)."""
+RED = frozenset({"failure", "timed_out", "startup_failure"})
+"""The conclusions of a red push run of the base branch."""
 RUNS_MAX = 1000
 """GitHub lists at most this many workflow runs of one query (`total_count` may name more)."""
 DEFAULT_REPOS = ("DFXswiss/agent", "DFXswiss/app")
@@ -202,7 +204,7 @@ def parse_review(body: str | None, at: datetime) -> Review | None:
         return None
     ids = {lane.get("id") for lane in lanes if isinstance(lane, dict)}
     files = tuple(dict.fromkeys(_PATH.findall(body[:begin])))
-    return Review(run=2 if ids >= SECOND_RUN else 1, head=head, defects=defects, at=at, files=files)
+    return Review(run=2 if ids == SECOND_RUN else 1, head=head, defects=defects, at=at, files=files)
 
 
 # --- the own diff of a head ---
@@ -323,9 +325,9 @@ def collect_pull(gh: GitHub, repo: str, pr: Mapping[str, Any]) -> Pull:
         if review is not None:
             heads.setdefault(review.head, Head(review.head)).reviews.append(review)
     final = str(pr["head"]["sha"])
-    heads.setdefault(final, Head(final))
-    never = datetime.max.replace(tzinfo=UTC)
-    ordered = sorted(heads.values(), key=lambda head: min((r.at for r in head.reviews), default=never))
+    # the final head is the last round, also when an older head's review came later
+    last = heads.pop(final, Head(final))
+    ordered = [*sorted(heads.values(), key=lambda head: min(review.at for review in head.reviews)), last]
     base = str(pr["base"]["ref"])
     previous: tuple[Head, OwnDiff | None] | None = None
     for head in ordered:
@@ -601,14 +603,18 @@ def light_failures(attempts: Sequence[Attempt]) -> dict[str, Any]:
 
 
 def red_after_review1(pulls: Sequence[Pull], attempts: Sequence[Attempt]) -> dict[str, Any]:
-    """Failed light check attempts on heads whose Review 1 had passed (a clean Review 1 comment of that head)."""
-    clean = {
-        (pull.repo, head.sha)
-        for pull in pulls
-        for head in pull.heads
-        if any(review.run == 1 and review.defects == 0 for review in head.reviews)
-    }
-    rounds = [attempt for attempt in attempts if (attempt.repo, attempt.head) in clean]
+    """Failed light check attempts on a head that started at or after its first clean Review 1 comment."""
+    clean: dict[tuple[str, str], datetime] = {}
+    for pull in pulls:
+        for head in pull.heads:
+            times = [review.at for review in head.reviews if review.run == 1 and review.defects == 0]
+            if times:
+                clean[(pull.repo, head.sha)] = min(times)
+    rounds = [
+        attempt
+        for attempt in attempts
+        if (attempt.repo, attempt.head) in clean and attempt.created >= clean[(attempt.repo, attempt.head)]
+    ]
     return {"rounds": len(rounds), "real": sum(1 for attempt in rounds if attempt.kind == "real")}
 
 
@@ -626,15 +632,17 @@ def guard(pulls: Sequence[Pull]) -> dict[str, Any]:
 
 
 def merge_queue(pulls: Sequence[Pull], pushes: Sequence[PushRun]) -> dict[str, Any]:
-    """Red push runs of the base, and the repairs: a green push run right after a red one of the same check."""
+    """Red push runs of the base, and the repairs: a green push run right after a red one of the same check. Only red
+    (`RED`) and green runs count; a cancelled or skipped run (a newer run replaced it) is no result and is left out."""
     red = repairs = 0
     by_check: dict[tuple[str, str], list[PushRun]] = {}
     for run in pushes:
-        by_check.setdefault((run.repo, run.workflow), []).append(run)
+        if run.conclusion in RED or run.conclusion == "success":
+            by_check.setdefault((run.repo, run.workflow), []).append(run)
     for runs in by_check.values():
         ordered = sorted(runs, key=lambda run: run.created)
-        red += sum(1 for run in ordered if run.conclusion == "failure")
-        repairs += sum(1 for a, b in pairwise(ordered) if a.conclusion == "failure" and b.conclusion == "success")
+        red += sum(1 for run in ordered if run.conclusion in RED)
+        repairs += sum(1 for a, b in pairwise(ordered) if a.conclusion in RED and b.conclusion == "success")
     merged = sum(1 for pull in pulls if pull.merged is not None)
     return {
         "base_red_push_runs": red,

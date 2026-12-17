@@ -209,6 +209,10 @@ def test_parse_review() -> None:
     assert second is not None
     assert (second.run, second.defects) == (2, 2)
     assert second.files == ("src/x.py", "docs/y.md", "CONTRIBUTING.md", "Makefile")
+    both = review_body(A).replace('{"id": "logic-a"}]', '{"id": "logic-a"}, {"id": "conformity-b"}, {"id": "logic-b"}]')
+    four = m.parse_review(both, T0)
+    assert four is not None
+    assert four.run == 1  # a comment with both runs is no second run (docs/a38.md)
 
 
 @pytest.mark.parametrize(
@@ -318,6 +322,25 @@ def test_collect_pull(tmp_path: Path) -> None:
     assert (c.tree, c.patch_id, c.contains_merge, c.interdiff_lines) == ("t2", b.patch_id, False, 0)
     assert (d.tree, d.own_lines, d.patch_id, d.contains_merge, d.interdiff_lines) == (None, None, None, None, None)
     assert len(b.reviews) == 2
+
+
+def test_collect_pull_keeps_the_final_head_last(tmp_path: Path) -> None:
+    """The final head B got its first review at 5 h, the older head A its only review later, at 6 h."""
+    answers = {
+        page(f"/repos/{REPO}/issues/9/comments"): [
+            {"body": review_body(B), "created_at": at(5)},
+            {"body": review_body(A, second=True), "created_at": at(6)},
+        ],
+        url(f"/repos/{REPO}/git/commits/{A}"): {"tree": {"sha": "t1"}},
+        url(f"/repos/{REPO}/git/commits/{B}"): {"tree": {"sha": "t2"}},
+        url(f"/repos/{REPO}/compare/develop...{A}"): compare(("x", "+y")),
+        url(f"/repos/{REPO}/compare/develop...{B}"): compare(("x", "+z")),
+        url(f"/repos/{REPO}/compare/{A}...{B}"): compare(),
+    }
+    gh, _, _ = github(tmp_path, answers)
+    pull = m.collect_pull(gh, REPO, {**PR, "number": 9, "head": {"sha": B}})
+    assert [head.sha for head in pull.heads] == [A, B]
+    assert [review.run for review in pull.heads[-1].reviews] == [1]
 
 
 def test_collect_pull_without_merge_and_incomplete_diffs(tmp_path: Path) -> None:
@@ -680,8 +703,10 @@ def test_light_failures_and_red_after_review1() -> None:
         "real_share": 0.5,
     }
     assert m.light_failures([])["real_share"] is None
-    pulls = [m.Pull(REPO, 1, T0, None, [head(A, review(1, 1, 1)), head(B, review(1, 0, 2)), head(C, review(2, 0, 3))])]
-    assert m.red_after_review1(pulls, attempts) == {"rounds": 2, "real": 1}
+    later = [attempt(B, "real", 3), attempt(B, "flake", 2), attempt(B, "real", 1.5), attempt(A, "real", 5)]
+    heads = [head(A, review(1, 1, 1)), head(B, review(1, 0, 4), review(1, 0, 2)), head(C, review(2, 0, 3))]
+    # on B the clean Review 1 came at 2 h: the attempt that started at 1.5 h was red before it
+    assert m.red_after_review1([m.Pull(REPO, 1, T0, None, heads)], [*attempts, *later]) == {"rounds": 2, "real": 1}
 
 
 def test_guard() -> None:
@@ -698,13 +723,24 @@ def test_merge_queue() -> None:
     def push(hours: float, conclusion: str, workflow: str = "check") -> Any:
         return m.PushRun(REPO, workflow, T0 + timedelta(hours=hours), conclusion)
 
-    pushes = [push(3, "success"), push(1, "failure"), push(2, "failure"), push(4, "failure"), push(5, "success", "x")]
+    pushes = [
+        push(3, "success"),
+        push(1, "failure"),
+        push(2, "timed_out"),
+        push(4, "failure"),
+        push(4.5, "cancelled"),  # replaced by the next run: no result, the repair at 5 h still counts
+        push(4.7, "skipped"),
+        push(5, "success"),
+        push(5, "success", "x"),
+        push(6, "startup_failure", "x"),
+        push(7, "neutral", "x"),
+    ]
     pulls = [m.Pull(REPO, 1, T0, T0, [head(A)]), m.Pull(REPO, 2, T0, None, [head(A)])]
     assert m.merge_queue(pulls, pushes) == {
-        "base_red_push_runs": 3,
-        "base_repairs": 1,
+        "base_red_push_runs": 4,
+        "base_repairs": 2,
         "merged": 1,
-        "repair_share": 1.0,
+        "repair_share": 2.0,
     }
     assert m.merge_queue([], [])["repair_share"] is None
 

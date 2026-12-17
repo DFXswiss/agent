@@ -36,7 +36,8 @@ A new cache directory reads everything again, for example when the pull requests
 
 ## Figures
 
-The rounds of a pull request are the heads its A38 review comments (`<!-- A38-REVIEW:v1 -->`) name, in the order of their first review, and its final head.
+The rounds of a pull request are the heads its A38 review comments (`<!-- A38-REVIEW:v1 -->`) name, in the order of their first review, and its final head, which is always the last round.
+A comment is a Review 2 when its lanes are exactly `conformity-b` and `logic-b`; every other comment is a Review 1.
 Every round after the first is a later head.
 
 - `lead_time`: the median hours from creation to merge of the merged pull requests, and `after_first_review_share`, the part of their summed lead time after the first A38 review comment.
@@ -50,8 +51,9 @@ Every round after the first is a later head.
 - `base_merges`: later heads whose commits since the head before hold a merge commit.
 - `interdiff`: the median changed lines between the own diffs of two consecutive heads against the median own diff, and the blocking Review 2 defects of later heads with the files their text names in backticks, inside or outside the files of the interdiff.
 - A named file is a path with a directory, a root file with a common extension (`CONTRIBUTING.md`, `pyproject.toml`), `Makefile` or `Dockerfile`, optionally followed by a line number.
-- `red_after_review1`: failed attempts on a head that has a Review 1 comment without defects.
+- `red_after_review1`: failed attempts on a head that started at or after the first Review 1 comment without defects of that head.
 - `merge_queue`: red push runs of the base branch, and the repairs (a green push run right after a red one of the same workflow) per merged pull request.
+- A push run is red when it concluded `failure`, `timed_out` or `startup_failure`; a cancelled, skipped or other run is no result and is left out before red and green runs are paired.
 - `guard_review2_final_head`: merged pull requests with a Review 2 comment on their final head, and the share of them whose Review 2 there reported defects.
 - `merge_base_operations` (platform): the operations `github.merge_base` by state and error code.
 - `coordinator_records` (platform): the steps of the audit action `task.mode_driver` of the mode, and the hooks.
