@@ -477,6 +477,15 @@
       ],
       "description": "enums/session-failure-reasons.json"
     },
+    "session_wake_reason": {
+      "type": "string",
+      "enum": [
+        "terminal_wake",
+        "telegram_wake",
+        "platform_wake"
+      ],
+      "description": "the reason of a `resuming` session woken without a prompt of the runner's queue: for a person's terminal (ADR-544), for a Telegram text (ADR-706), or for a monitor run or a platform prompt (ADR-1495 section 7); the session is `idle` once its resumed agent is ready"
+    },
     "move_reason": {
       "type": "string",
       "enum": [

@@ -326,7 +326,7 @@ def test_a_stalled_resume_after_a_finished_turn_takes_nothing_again(desk: Desk) 
 
 def _run_ok(desk: Desk, task: str, session: str, at: datetime) -> None:
     """A monitor run on the session reported `ok` at `at` (what the device's report writes)."""
-    [(device,)] = desk.rows("SELECT device_id FROM hub.session WHERE id = %s", session)
+    device = desk.session(session)["device_id"]  # through the API: a `resuming` with a wake reason fits the contract
     desk.execute(
         "INSERT INTO hub.monitor_run (id, task_id, session_id, device_id, check_version, state, timeout_s, ordered_at,"
         " reported_at) VALUES (%s, %s, %s, %s, 1, 'ok', 60, %s, %s)",
