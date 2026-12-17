@@ -6,6 +6,7 @@ first tests check the real repository; the others prove each rule with a table o
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +31,9 @@ def repo_files() -> dict[str, Any]:
 def test_the_table_matches_every_workflow_file_of_the_repository() -> None:
     files = repo_files()
     assert files
-    assert cw.check_table(TABLE.read_text(encoding="utf-8"), files) == []
+    ci = json.loads((ROOT / ".agent" / "ci.json").read_text(encoding="utf-8"))
+    assert cw.check_table(TABLE.read_text(encoding="utf-8"), files, ci=ci) == []
+    has(cw.check_table(TABLE.read_text(encoding="utf-8"), files), "is no file under .github/workflows and no check")
     assert all(file in files for file in cw.DISABLED)
     assert all(len(entry["digest"]) == 16 for entry in cw.WORKFLOWS.values())
     assert cw.BRANCHES == ("main", "staging", "develop")
@@ -60,6 +63,14 @@ def test_the_recorded_samples_keep_their_provenance() -> None:
     assert set(cw.SAMPLE_COUNTS) == set(cw.SAMPLES)
     assert cw.SAMPLE_COUNTS["platform-runner.yml"] == 0
     assert cw.SAMPLE_COUNTS["platform-web.yml"] == 14
+
+
+def test_the_platform_checks_keep_their_provenance_and_start_nowhere_by_themselves() -> None:
+    assert cw.PLATFORM_CUTOFF == "2026-12-17T23:39:47Z"
+    assert cw.PLATFORM_SAMPLES == {}
+    assert cw.PLATFORM_CI is False
+    for key, entry in cw.PLATFORM_CHECKS.items():
+        assert all(entry[branch] == cw.NONE for branch in cw.BRANCHES), key
 
 
 # A small repository: a push and release workflow, a gate, a manual one, two cancellers calling a skipped workflow, a
@@ -124,14 +135,23 @@ SAMPLES = {
 COUNTS = {"build.yml": 2, "gate.yml": 1, "hand.yaml": 1, "suite.yml": 1, "dynamic/q": 1}
 DYNAMIC = {"dynamic/q": {"name": "Q (GitHub-managed)", "main": "—", "staging": "—", "develop": "PR"}}
 WORKFLOWS = {file: {**cells, "digest": cw.digest_of(FILES[file])} for file, cells in CELLS.items()}
+# Two checks of .agent/ci.json, a light one with a sample and a heavy one without.
+CI = {"checks": [{"name": "lint", "kind": "light"}, {"name": "suite", "kind": "heavy"}]}
+PLATFORM = {"agent/lint": {**NO, "kind": "light"}, "agent/suite": {**NO, "kind": "heavy"}}
+PLATFORM_SAMPLES = {"agent/lint": (("2026-12-01T00:00:00Z", "agent/lint", 30, 5, "develop", 11),)}
 OPTS: dict[str, Any] = {
     "samples": SAMPLES,
     "counts": COUNTS,
     "dynamic": DYNAMIC,
     "workflows": WORKFLOWS,
+    "ci": CI,
+    "platform": PLATFORM,
+    "platform_samples": PLATFORM_SAMPLES,
+    "platform_ci": False,
     **SETTINGS,
 }
 L = "../.github/workflows/"
+C = "../.agent/ci.json"
 ROW = {
     "build": f"| [Build]({L}build.yml) | push + release PR | — | push + PR after Review 1 | 01:00 |",
     "gate": f"| [Gate]({L}gate.yml) | — | — | PR after Review 1 + schedule | 00:02 |",
@@ -143,6 +163,8 @@ ROW = {
     "queue": f"| [Queue]({L}queue.yml) | — | — | merge queue | — |",
     "other": f"| [Other]({L}other.yml) | — | — | — | — |",
     "dyn": "| Q (GitHub-managed) | — | — | PR | 00:01 |",
+    "lint": f"| [agent/lint]({C}) | — | — | — | 00:30 |",
+    "check": f"| [agent/suite]({C}) | — | — | — | — |",
 }
 HEAD = ["| " + " | ".join(cw.HEADER) + " |", "| --- | --- | --- | --- | --- |"]
 
@@ -378,3 +400,71 @@ def test_parse_table_returns_the_rows_of_the_table() -> None:
     assert errors == []
     assert len(rows) == len(ROW)
     assert rows[0][1][4] == "01:00"
+
+
+def test_a_missing_extra_or_duplicate_platform_check_fails() -> None:
+    has(check(md(others("check"))), "missing row for agent/suite")
+    has(check(md([*ROW.values(), ROW["lint"]])), "agent/lint is in two rows")
+    has(check(md([*ROW.values(), f"| [agent/gone]({C}) | — | — | — | — |"])), "agent/gone is no file under")
+    has(check(md(), ci={"checks": CI["checks"][:1]}), "PLATFORM_CHECKS entry agent/suite has no check")
+    extra = {"checks": [*CI["checks"], {"name": "more", "kind": "heavy"}]}
+    has(check(md(), ci=extra), "PLATFORM_CHECKS has no entry for agent/more")
+    has(check(md(), platform={"agent/lint": PLATFORM["agent/lint"]}), "agent/suite is no file under")
+
+
+def test_a_changed_kind_or_an_automatic_cell_of_a_platform_check_fails() -> None:
+    to_heavy = {"checks": [{"name": "lint", "kind": "heavy"}, CI["checks"][1]]}
+    has(check(md(), ci=to_heavy), "agent/lint: kind heavy in .agent/ci.json, light in PLATFORM_CHECKS")
+    no_kind = {"checks": [CI["checks"][0], {"name": "suite"}]}
+    assert check(md(), ci=no_kind) == []
+    to_light = {"checks": [CI["checks"][0], {"name": "suite", "kind": "light"}]}
+    has(check(md(), ci=to_light), "agent/suite: kind light in .agent/ci.json")
+    manual = {**PLATFORM, "agent/suite": {**PLATFORM["agent/suite"], "develop": "manual"}}
+    has(check(md(), platform=manual), 'agent/suite develop: the controller gives "—", the cell "manual"')
+    has(check(replaced("check", "| — | — | — | — |", "| — | — | manual | — |")), "develop of agent/suite must be: —")
+    pushed = {**PLATFORM, "agent/lint": {**PLATFORM["agent/lint"], "staging": "push"}}
+    has(check(md(), platform=pushed), 'agent/lint staging: the controller gives "—"')
+
+
+def test_a_served_repository_gives_its_light_checks_the_review_and_release_starts() -> None:
+    on = {"main": "release PR", "staging": "release PR", "develop": "PR after Review 1"}
+    served = {**PLATFORM, "agent/lint": {**on, "kind": "light"}}
+    lint = f"| [agent/lint]({C}) | release PR | release PR | PR after Review 1 | 00:30 |"
+    table = md([lint, *others("lint")])
+    assert check(table, platform=served, platform_ci=True) == []
+    has(check(md(), platform_ci=True), 'agent/lint develop: the controller gives "PR after Review 1", the cell "—"')
+    has(check(table, platform=served), 'agent/lint main: the controller gives "—", the cell "release PR"')
+    assert cw.platform_labels("light", "develop", on=True) == {"PR after Review 1"}
+    assert cw.platform_labels("light", "main", on=True) == {"release PR"}
+    assert cw.platform_labels("heavy", "develop", on=True) == set()
+    assert cw.platform_labels("light", "develop", on=False) == set()
+
+
+def test_the_runtime_of_a_platform_check_is_the_mean_of_its_samples_or_none() -> None:
+    has(check(replaced("lint", "00:30", "—")), "agent/lint must show 00:30 as measured, not —")
+    has(check(replaced("check", "| — | — | — | — |", "| — | — | — | 00:01 |")), "agent/suite must show — as measured")
+    has(check(md(), platform_samples={}), "agent/lint must show — as measured, not 00:30")
+    sample = PLATFORM_SAMPLES["agent/lint"][0]
+    bad = [
+        (),
+        (("x", "agent/suite", 30, 5, "develop", 11),),
+        ((sample[0], sample[1], 0, 5, "develop", 11),),
+        ((sample[0], sample[1], 30, 0, "develop", 11),),
+        ((sample[0], sample[1], 30, 5, "feature", 11),),
+        ((sample[0], sample[1], 30, 5, "develop", 0),),
+        ((1, sample[1], 30, 5, "develop", 11),),
+        tuple((sample[0], sample[1], 30, 5, "develop", n) for n in range(1, 22)),
+    ]
+    for runs in bad:
+        has(check(md(), platform_samples={"agent/lint": runs}), "invalid platform samples for agent/lint")
+    has(check(md(), platform_samples={"agent/lint": (sample, sample)}), "a status repeats in the platform samples")
+    unknown = {**PLATFORM_SAMPLES, "agent/gone": (("x", "agent/gone", 1, 1, "develop", 1),)}
+    has(check(md(), platform_samples=unknown), "platform samples for agent/gone, which is no check")
+
+
+def test_a_platform_check_is_linked_by_its_status_name_to_the_ci_file() -> None:
+    assert cw.files_of(f"[agent/lint]({C})", {}) == (["agent/lint"], None)
+    assert cw.files_of(f"[Build]({L}build.yml), [agent/lint]({C})", {}) == (["build.yml", "agent/lint"], None)
+    has([str(cw.files_of("[lint](../.agent/ci.json)", {})[1])], "is not")
+    has([str(cw.files_of("[agent/lint](.agent/ci.json)", {})[1])], "link .agent/ci.json is not")
+    has(check(replaced("lint", f"({C})", "(ci.json)")), "link ci.json is not")
