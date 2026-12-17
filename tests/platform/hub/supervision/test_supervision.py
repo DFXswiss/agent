@@ -702,6 +702,28 @@ def test_links_the_task_only_read_or_commented_are_no_work(ops: Ops) -> None:
     assert _rows(ops, task) == []
 
 
+def test_a_repository_read_only_for_the_overview_is_not_supervised(ops: Ops) -> None:
+    """ADR-1516: a repository moved from the core list into the overview setting (`coordinated` false) keeps its task
+    links (E-66), but no coordination of A38 takes it - the guard of ADR-1517 neither: the supervision names only the
+    pull requests of coordinated repositories, and none at all when no coordinated one is left."""
+    scene = _incident(ops)
+    ops.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", scene.repos[APP])
+    _advance(ops, GRACE)
+    _read(ops)  # the reader reconciles a repository of the overview too: its mark alone makes nothing supervised
+    with ops.hub.pool.connection() as connection:
+        found = facts.read(connection, UUID(scene.task), _now(ops))
+    assert found is not None
+    assert [pull.number for pull in found.pulls] == [7026]
+    ops.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", scene.repos[BACKEND])
+    assert _sweep(ops) == 0
+    assert _rows(ops, scene.task) == []
+    ops.desk.execute("UPDATE hub.core_repo SET coordinated = true WHERE id = %s", scene.repos[BACKEND])
+    assert _sweep(ops) == 1
+    [notice] = _notices(ops)
+    assert f"{BACKEND}#7026" in notice["text"]
+    assert f"{APP}#2184" not in notice["text"]
+
+
 def test_the_facts_of_an_unknown_task_and_of_a_task_no_person_wrote_to(ops: Ops) -> None:
     task, _session = ops.session()  # started without a prompt event: no input of a person
     with ops.hub.pool.connection() as connection:

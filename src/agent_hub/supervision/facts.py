@@ -13,7 +13,10 @@
   (`HEAD_ROLES`) at a later time. A link the task only read, commented or reviewed, a link from the title and a
   pull request the task changed only before that input are not taken: an open draft alone is never work. Of those, a
   pull request that is merged or closed, a release pull request and one whose current head is in a conflict GitHub
-  reports for it (the watch of ADR-608 and the fix of ADR-1088 tell that) are left out. The reviews are the newest
+  reports for it (the watch of ADR-608 and the fix of ADR-1088 tell that) are left out, and so is a pull request of a
+  repository that is listed but not coordinated (`hub.core_repo.coordinated` false: the hub reads it only for the
+  overview of ADR-1516, and no coordination of A38 takes it, the guard of ADR-1517 neither; links written while it
+  was a core repository stay, E-66, and must not wake a session for it). The reviews are the newest
   record of each run at the current head (`hub.core_review`), as the coordinator mode reads them.
 - A pull request is read since the turn end when the hub wrote its row since then (`hub.core_pull.read_at`, written
   only when the reader or a webhook rewrites the row) or a reconciliation of its repository that started since then
@@ -76,6 +79,7 @@ _PULLS = (
     " FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE ct.task_id = %s AND ct.role = ANY(%s) AND ct.at > %s AND r.full_name IS NOT NULL AND r.unlisted_at IS NULL"
+    " AND r.coordinated"
     " AND p.state = 'open' AND NOT p.release"
     " AND NOT (p.mergeable = 'conflict' AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha)"
     " ORDER BY p.id"
