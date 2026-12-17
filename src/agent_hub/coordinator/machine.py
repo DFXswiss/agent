@@ -372,11 +372,13 @@ def _review(
 def _review_facts(facts: Facts, run: int, reviews: Mapping[int, Review | None]) -> dict[str, Any]:
     """What the job of review run 2 names: Review 1's comment (and the older head it was carried over from), the labels
     with `ci` while a draft lacks it (ADR-902) and whether the head needs the local CI report of a private repository
-    (ADR-655)."""
+    (ADR-655). After a carried Review 1 no label is named: before a Review 1 comment of the head only a person adds `ci`
+    (ADR-983), and its light checks come from the head's own Review 1 after `LIGHT_WAIT` (module docstring)."""
     if run == 1:
         return {"run": 1}
     review1 = cast(Review, reviews[1])  # run 2 is ordered only after a clean Review 1
-    labels = (*facts.labels, "ci") if facts.draft and not facts.labelled else None
+    wanted = facts.draft and not facts.labelled and review1.carried_from is None
+    labels = (*facts.labels, "ci") if wanted else None
     return {
         "run": 2,
         "comments": (review1.comment_id,),
