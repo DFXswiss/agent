@@ -1652,7 +1652,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("delivered_at", TS),
         ("delivered_by", U),
     ],
-    # the restart prompts and Telegram messages of monitors (ADR-1495, 20261217171500_monitor_message): the hub's fixed
+    # the restart prompts and dead-man messages of monitors (ADR-1495, 20261217171500_monitor_message): the hub's fixed
     # texts with a task number and times only
     "monitor_message": [
         ("id", U),
@@ -1664,7 +1664,6 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("session_id", U),
         ("ordered_at", TS),
         ("outcome", T),
-        ("code", T),
         ("outcome_at", TS),
         ("outcome_by", U),
     ],
@@ -3011,9 +3010,6 @@ PLAINTEXT_ALLOWED = {
     # the refusal of an auto-fix order: an error code of the contract, of the session's operation or the guest
     # (ADR-1088 section 8, migration 20261214082911_pr_auto_fix)
     ("pr_fix", "error_code"),
-    # the refusal of a monitor's Telegram message: a code of the device route's contract (no_bot, no_linked_chat,
-    # token_revoked, send_failed), never a text (ADR-1495, migration 20261217171500_monitor_message)
-    ("monitor_message", "code"),
     ("monitor_run", "result_sealed"),  # the run's result sealed under the workgroup key; the hub never opens it
     ("audit", "result"),  # closed list ok/denied/rejected/duplicate/failed
     ("session", "agent_path"),  # ordinals joined by dots, a subagent's place below its main agent (ADR-095)

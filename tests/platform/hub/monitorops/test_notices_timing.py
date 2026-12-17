@@ -3,7 +3,9 @@
 `hub.monitor_notice` of 200,000 delivered notices of other owners and 20,000 delivered ones of the measured owner, with
 the newest undelivered notice of each of 100 monitor tasks of the measured owner listed (the list's maximum). The
 measured device also carries production's volume of sessions: 200,000 ended main sessions of other tasks and 2,000
-ended ones of the owner's hosted orchestrator, beside 2,000 hosted orchestrators of other users. The section `monitor`
+ended ones of the owner's hosted orchestrator, beside 2,000 hosted orchestrators of other users. A second run adds the
+dead-man messages of ADR-1495 at the same volume (200,000 delivered of other owners, 20,000 delivered and 20 open of
+the measured owner, listed with its notices), and `POST /v1/me/telegram/test` is measured on it. The section `monitor`
 of `GET /v1/device/state` of that device, which read the notices before P4, is measured at the same volume.
 
 Each call is measured as ADR-1191 section 2 says, by the timer around the hub app's whole ASGI stack of the auto-fix
@@ -23,6 +25,7 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.crypto.ids import uuid7
 from agent_hub.device import state as device_state
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.http import limits
@@ -53,7 +56,7 @@ OTHER_HOSTED_SQL = (
     " SELECT t.id, gen_random_uuid(), now(), 1 FROM hub.task t WHERE t.number > 100000 AND t.org_id ="
     " (SELECT org_id FROM hub.session WHERE id = %s)"
 )
-SEEDED = ("monitor_notice", "session", "task", "hosted_orchestrator_task")
+SEEDED = ("monitor_notice", "monitor_message", "session", "task", "hosted_orchestrator_task")
 """The tables of schema `hub` `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 OTHERS, OWN = 200_000, 20_000
 OTHERS_SQL = (
@@ -64,20 +67,56 @@ OWN_SQL = (
     "INSERT INTO hub.monitor_notice (id, task_id, owner_id, event, ordered_at, delivered_at, delivered_by)"
     " SELECT gen_random_uuid(), %s, %s, 'stale', %s - interval '1 day', %s, %s FROM generate_series(1, %s)"
 )
+MESSAGES = 20
+"""Open dead-man messages of the measured owner (ADR-1495), older than its notices: the list's maximum takes the
+oldest 100 of the owner's 120 items, so one prompt mixes both."""
+MESSAGES_SQL = (
+    "INSERT INTO hub.monitor_message (id, task_id, owner_id, channel, event, text, ordered_at, outcome, outcome_at,"
+    " outcome_by) SELECT gen_random_uuid(), %s, COALESCE(%s, gen_random_uuid()), 'orchestrator', 'down',"
+    " 'Monitor #1 läuft seit 10:33 nicht mehr: die Sitzung hängt. Neustart läuft.', %s - interval '1 day', 'delivered',"
+    " %s, %s FROM generate_series(1, %s)"
+)
+"""Delivered dead-man messages of other owners (owner NULL) or of the measured owner."""
 
 
-def _seed(ops: Ops, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> tuple[str, list[str]]:
-    """The module docstring's volume: the owner's hosted orchestrator session and the notices listed for it."""
+def _message(ops: Ops, task: str, at: Any) -> str:
+    """An open dead-man message of the writer about `task` ordered at `at` (as `messages.order_orchestrator` writes
+    it)."""
+    message = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.monitor_message (id, task_id, owner_id, channel, event, text, ordered_at)"
+        " VALUES (%s, %s, %s, 'orchestrator', 'down', %s, %s)",
+        message,
+        task,
+        ops.scene.writer.id,
+        "Monitor #1 läuft seit 10:33 nicht mehr: die Sitzung hängt. Neustart läuft.",
+        at,
+    )
+    return message
+
+
+def _seed(
+    ops: Ops, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch, *, messages: bool = False
+) -> tuple[str, list[str]]:
+    """The module docstring's volume: the owner's hosted orchestrator session and the notices listed for it; with
+    `messages` also the owner's open dead-man messages (listed first, the oldest) and the delivered ones of every
+    owner, at the notices' volume."""
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     now = _now(ops)
     tasks = [_on(ops)[0] for _ in range(TASKS)]
     session = _orchestrator(ops)
-    listed = [
+    early = now - timedelta(hours=1)
+    listed = [_message(ops, tasks[index], early + timedelta(seconds=index)) for index in range(MESSAGES * messages)]
+    listed += [
         _insert(ops, task, "degraded", now - timedelta(seconds=TASKS - index)) for index, task in enumerate(tasks)
     ]
+    listed = listed[:TASKS]  # the list's maximum: the oldest 100
     ops.desk.execute(OTHERS_SQL, tasks[0], now, now, ops.device.id, OTHERS)
     ops.desk.execute(OWN_SQL, tasks[0], ops.scene.writer.id, now, now, ops.device.id, OWN)
+    if messages:
+        ops.desk.execute(MESSAGES_SQL, tasks[0], None, now, now, ops.device.id, OTHERS)
+        ops.desk.execute(MESSAGES_SQL, tasks[0], ops.scene.writer.id, now, now, ops.device.id, OWN)
     # the seed's sessions are copies of a main session of the hub's own (a main session has no agent path)
     owner.execute("ALTER TABLE hub.session DISABLE TRIGGER session_agent_path")
     owner.execute(SESSIONS_SQL, (ENDED_SESSIONS, False, session))
@@ -117,14 +156,16 @@ def _measure(
 
 
 @pytest.mark.timing
+@pytest.mark.parametrize("messages", [False, True], ids=["notices", "with-messages"])
 def test_the_notice_routes_stay_below_100_ms(
-    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, messages: bool
 ) -> None:
-    session, listed = _seed(ops, owner, monkeypatch)
+    """With `messages` the owner's prompt also carries its open dead-man messages (ADR-1495), at the same volume."""
+    session, listed = _seed(ops, owner, monkeypatch, messages=messages)
     quiet(migrated_db, *(f"hub.{table}" for table in SEEDED))
     device = ops.fleet.client(ops.device)
     [notice] = ok(device.get("/v1/device/notices"))["notices"]
-    assert (notice["id"], len(notice["covers"])) == (listed[-1], TASKS)
+    assert (notice["id"], notice["covers"]) == (listed[-1], listed)
     path = f"/v1/device/notices/{notice['id']}"
 
     def post(outcome: str, state: str) -> Callable[[], Any]:
@@ -138,6 +179,11 @@ def test_the_notice_routes_stay_below_100_ms(
         ops.desk.execute(
             "UPDATE hub.monitor_notice SET delivered_at = NULL, delivered_by = NULL WHERE id = ANY(%s::uuid[])", listed
         )
+        ops.desk.execute(
+            "UPDATE hub.monitor_message SET outcome = NULL, outcome_at = NULL, outcome_by = NULL"
+            " WHERE id = ANY(%s::uuid[])",
+            listed,
+        )
 
     routes: dict[str, tuple[Callable[[], Any], Callable[[], Any]]] = {
         "GET /v1/device/notices": (lambda: ok(device.get("/v1/device/notices")), lambda: None),
@@ -145,6 +191,36 @@ def test_the_notice_routes_stay_below_100_ms(
         "POST /v1/device/notices/{id} refused": (post("refused", "open"), lambda: None),
         "POST /v1/device/notices/{id} delivered": (post("delivered", "delivered"), undelivered),
         "POST /v1/device/notices/{id} delivered (repeated)": (post("delivered", "delivered"), lambda: None),
+    }
+    _measure(ops, monkeypatch, routes)
+
+
+@pytest.mark.timing
+def test_the_test_message_route_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`POST /v1/me/telegram/test` (ADR-1495 section 4) of the owner at the volume of `_seed` with messages: a new test
+    message each time (the reset sets the open one delivered, outside the timer), and a repeat while one is open."""
+    _seed(ops, owner, monkeypatch, messages=True)
+    quiet(migrated_db, *(f"hub.{table}" for table in SEEDED))
+    browser = ops.scene.writer.browser
+
+    def order(ordered: bool) -> Callable[[], Any]:
+        def call() -> None:
+            assert ok(browser.post("/v1/me/telegram/test", json={}))["ordered"] is ordered
+
+        return call
+
+    def closed() -> None:
+        ops.desk.execute(
+            "UPDATE hub.monitor_message SET outcome = 'delivered', outcome_at = now(), outcome_by = %s"
+            " WHERE event = 'test' AND outcome IS NULL",
+            ops.device.id,
+        )
+
+    routes: dict[str, tuple[Callable[[], Any], Callable[[], Any]]] = {
+        "POST /v1/me/telegram/test ordered": (order(True), closed),
+        "POST /v1/me/telegram/test open": (order(False), lambda: None),
     }
     _measure(ops, monkeypatch, routes)
 

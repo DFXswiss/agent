@@ -1,5 +1,5 @@
-"""U-HUB-monitorops dead-man: a monitor's restart prompt and its dead-man alert straight to Telegram (ADR-1495;
-`agent_hub.monitorops.messages`, `agent_hub.monitorops.deadman`, the notice kinds `monitor` and `telegram` of
+"""U-HUB-monitorops dead-man: a monitor's restart prompt and its dead-man alert through the owner's hosted orchestrator
+(ADR-1495; `agent_hub.monitorops.messages`, `agent_hub.monitorops.deadman`, the notice kind `monitor` of
 `GET /v1/device/notices`, `POST /v1/device/notices/{id}` and `POST /v1/me/telegram/test`)."""
 
 from __future__ import annotations
@@ -11,8 +11,9 @@ from zoneinfo import ZoneInfo
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.monitorops import messages
+from agent_hub.notices import monitor
 from tests.platform.hub.monitor.test_monitor import _checked, _now, _on, _put, _sweep
-from tests.platform.hub.monitorops.test_notices import _orchestrator
+from tests.platform.hub.monitorops.test_notices import _insert, _orchestrator
 from tests.platform.hub.monitorops.test_placement import _fail, _main_sessions
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
@@ -21,28 +22,35 @@ ZURICH = ZoneInfo("Europe/Zurich")
 
 
 def _messages(ops: Ops, task: str | None = None) -> list[tuple[str, str, str | None]]:
-    """`(event, text, outcome)` of the Telegram messages of a task (of the writer's test messages without one)."""
+    """`(event, text, outcome)` of the orchestrator messages of a task (of the writer's test messages without one)."""
     where = "task_id = %s" if task is not None else "task_id IS NULL AND owner_id = %s"
     rows = ops.desk.rows(
-        f"SELECT event, text, outcome FROM hub.monitor_message WHERE channel = 'telegram' AND {where}"
+        f"SELECT event, text, outcome FROM hub.monitor_message WHERE channel = 'orchestrator' AND {where}"
         " ORDER BY ordered_at, id",
         task if task is not None else ops.scene.writer.id,
     )
     return [(row[0], row[1], row[2]) for row in rows]
 
 
-def _notices(ops: Ops, kind: str, device: Any = None) -> list[dict[str, Any]]:
+def _message_ids(ops: Ops, task: str | None = None) -> list[str]:
+    where = "task_id = %s" if task is not None else "task_id IS NULL AND owner_id = %s"
+    rows = ops.desk.rows(
+        f"SELECT id::text FROM hub.monitor_message WHERE channel = 'orchestrator' AND {where} ORDER BY ordered_at, id",
+        task if task is not None else ops.scene.writer.id,
+    )
+    return [row[0] for row in rows]
+
+
+def _notices(ops: Ops, device: Any = None, session: str | None = None) -> list[dict[str, Any]]:
+    """The notices of the kind `monitor` the device is listed, of one session when named."""
     answer = ops.fleet.client(device or ops.device).get("/v1/device/notices")
     assert answer.status_code == 200, answer.text
-    return [item for item in answer.json()["notices"] if item["kind"] == kind]
+    found = [item for item in answer.json()["notices"] if item["kind"] == "monitor"]
+    return [item for item in found if session is None or item["session_id"] == session]
 
 
-def _post(
-    ops: Ops, key: str, session: str, *, kind: str, outcome: str, code: str | None = None, device: Any = None
-) -> Any:
-    body: dict[str, Any] = {"kind": kind, "outcome": outcome, "session_id": session, "covers": [key]}
-    if code is not None:
-        body["code"] = code
+def _post(ops: Ops, key: str, session: str, covers: list[str], *, outcome: str, device: Any = None) -> Any:
+    body: dict[str, Any] = {"kind": "monitor", "outcome": outcome, "session_id": session, "covers": covers}
     return ops.fleet.client(device or ops.device).post(f"/v1/device/notices/{key}", json=body)
 
 
@@ -57,6 +65,10 @@ def _ok_at(ops: Ops, task: str, at: datetime) -> None:
 
 def _clock(at: datetime) -> str:
     return at.astimezone(ZURICH).strftime("%H:%M")
+
+
+def _line(text: str) -> str:
+    return monitor.MESSAGE.format(text=text)
 
 
 def test_one_message_down_one_when_the_restart_failed_and_one_up(ops: Ops) -> None:
@@ -98,24 +110,78 @@ def test_one_message_down_one_when_the_restart_failed_and_one_up(ops: Ops) -> No
 
     _ok_at(ops, task, later + timedelta(minutes=8))
     _sweep(ops, later + timedelta(minutes=8))
-    assert _messages(ops, task)[2] == ("up", f"Monitor #{number} läuft wieder.", None)
+    up = f"Monitor #{number} läuft wieder."
+    assert _messages(ops, task)[2] == ("up", up, None)
     _sweep(ops, later + timedelta(minutes=9))
     assert len(_messages(ops, task)) == 3
     [(since, told)] = ops.desk.rows("SELECT down_since, down_restart FROM hub.monitor WHERE task_id = %s", task)
     assert (since, told) == (None, None)
 
-    # listed to the device of the owner's orchestrator, oldest first, with the hub's text
-    listed = _notices(ops, "telegram")
-    assert [item["text"] for item in listed] == [down, failed, f"Monitor #{number} läuft wieder."]
-    assert {item["session_id"] for item in listed} == {orchestrator}
-    assert all(item["covers"] == [item["id"]] for item in listed)
-    assert listed[0]["prompt_id"] == str(messages.stable_id(messages.TELEGRAM_KIND, uuid.UUID(listed[0]["id"])))
-    orders = [row[3] for row in audit_rows(ops.desk, "monitor.message") if row[3]["channel"] == "telegram"]
-    assert [(row["event"], row["outcome"]) for row in orders] == [
-        ("down", "ordered"),
-        ("restart_failed", "ordered"),
-        ("up", "ordered"),
-    ]
+    _handed_in_one_prompt(ops, orchestrator, task, [down, failed, up])
+
+
+def _handed_in_one_prompt(ops: Ops, orchestrator: str, task: str, texts: list[str]) -> None:
+    """One prompt to the owner's live orchestrator session, with the notices, in the order of their time: each message a
+    line to pass on word for word; one report delivers them all."""
+    [listed] = _notices(ops, session=orchestrator)
+    ids = _message_ids(ops, task)
+    assert set(ids) <= set(listed["covers"])
+    lines = listed["text"].split("\n")
+    assert [line for line in lines if "word for word" in line] == [f"- {_line(text)}" for text in texts]
+    assert lines[-1] == monitor.RULE
+    delivered = _post(ops, listed["id"], orchestrator, listed["covers"], outcome="delivered")
+    assert (delivered.status_code, delivered.json()) == (200, {"state": "delivered"}), delivered.text
+    assert [outcome for _event, _text, outcome in _messages(ops, task)] == ["delivered"] * 3
+    assert _notices(ops, session=orchestrator) == []
+    rows = [row[3] for row in audit_rows(ops.desk, "monitor.message") if row[3]["channel"] == "orchestrator"]
+    assert [row["event"] for row in rows if row["outcome"] == "ordered"] == ["down", "restart_failed", "up"]
+    delivered_rows = [row for row in rows if row["outcome"] == "delivered"]
+    assert sorted(row["event"] for row in delivered_rows) == ["down", "restart_failed", "up"]
+    assert {row["delivery_id"] for row in delivered_rows} == {listed["id"]}
+
+
+def test_a_message_is_never_superseded_by_a_notice_nor_a_notice_by_a_message(ops: Ops) -> None:
+    """A `down` message and a newer `turn_end` notice of the same task are both listed and both delivered; a notice
+    ordered after the report lists again, and the delivered message stays delivered."""
+    now = _now(ops)
+    orchestrator = _orchestrator(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    _ok_at(ops, task, now - timedelta(minutes=20))
+    _sweep(ops, now)
+    [message] = _message_ids(ops, task)
+    turn_end = _insert(ops, task, "turn_end", now + timedelta(seconds=1))
+    [listed] = _notices(ops, session=orchestrator)
+    assert listed["covers"] == [message, turn_end]
+    assert listed["id"] == turn_end  # the newest listed item keys the prompt
+    assert ("word for word" in listed["text"], "ended a turn" in listed["text"]) == (True, True)
+    assert _post(ops, listed["id"], orchestrator, [turn_end], outcome="delivered").status_code == 200
+    # the report named only the notice: the message is not taken by it and is listed again, on its own
+    [again] = _notices(ops, session=orchestrator)
+    assert again["covers"] == [message]
+    assert _post(ops, again["id"], orchestrator, again["covers"], outcome="delivered").status_code == 200
+    assert [outcome for _event, _text, outcome in _messages(ops, task)] == ["delivered"]
+    assert _notices(ops, session=orchestrator) == []
+
+
+def test_down_again_after_the_mode_was_off_while_still_stale(ops: Ops) -> None:
+    """The told state ends when the monitor may no longer run (`store.end_orphans`): switched on again while it is still
+    without a run, it is told down exactly once more."""
+    now = _now(ops)
+    _orchestrator(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    _ok_at(ops, task, now - timedelta(minutes=20))
+    _sweep(ops, now)
+    assert [event for event, _text, _outcome in _messages(ops, task)] == ["down"]
+    assert ops.scene.writer.browser.delete(f"/v1/tasks/{task}/modes/monitor").status_code == 200
+    _sweep(ops, now + timedelta(seconds=15))
+    assert ops.desk.rows("SELECT down_since, down_restart FROM hub.monitor WHERE task_id = %s", task) == [(None, None)]
+    assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/monitor", json={}).status_code == 200
+    _ok_at(ops, task, now - timedelta(minutes=20))
+    _sweep(ops, now + timedelta(seconds=30))
+    _sweep(ops, now + timedelta(seconds=45))
+    assert [event for event, _text, _outcome in _messages(ops, task)] == ["down", "down"]
 
 
 def test_no_message_for_a_person_s_pause_or_without_a_hosted_orchestrator(ops: Ops) -> None:
@@ -168,7 +234,7 @@ def test_the_reason_names_a_cap_a_failing_check_or_no_report(ops: Ops) -> None:
     assert texts[silent].endswith(": keine Prüfung gemeldet. Neustart läuft.")
 
 
-def test_a_telegram_message_goes_to_the_newest_orchestrator_device_whatever_its_state(ops: Ops) -> None:
+def test_the_test_message_goes_with_the_orchestrator_s_notices(ops: Ops) -> None:
     orchestrator = _orchestrator(ops)
     browser = ops.scene.writer.browser
     first = browser.post("/v1/me/telegram/test", json={})
@@ -178,39 +244,26 @@ def test_a_telegram_message_goes_to_the_newest_orchestrator_device_whatever_its_
     again = browser.post("/v1/me/telegram/test", json={})
     assert again.json() == {"message_id": key, "ordered": False}  # at most one open per owner
     assert _messages(ops) == [("test", messages.TEST_TEXT, None)]
-    # the orchestrator's session ended: its device's bridge still serves the chat
-    ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", orchestrator)
-    [listed] = _notices(ops, "telegram")
-    assert (listed["id"], listed["session_id"], listed["text"]) == (key, orchestrator, messages.TEST_TEXT)
-    assert listed["line"] == messages.TELEGRAM_LINE
-    assert _notices(ops, "telegram", ops.scene.other_device) == []
-    assert (
-        _post(ops, key, orchestrator, kind="telegram", outcome="held", device=ops.scene.other_device).status_code == 404
-    )
-    assert _post(ops, key, str(uuid7()), kind="telegram", outcome="held").status_code == 404  # another session
-    held = _post(ops, key, orchestrator, kind="telegram", outcome="held")
-    assert (held.status_code, held.json()) == (200, {"state": "open"})
-    refused = _post(ops, key, orchestrator, kind="telegram", outcome="refused", code="no_linked_chat")
-    assert (refused.status_code, refused.json()) == (200, {"state": "refused"}), refused.text
-    repeat = _post(ops, key, orchestrator, kind="telegram", outcome="delivered")
-    assert repeat.json() == {"state": "refused"}  # stored once
-    assert _notices(ops, "telegram") == []
-    [(_event, _text, outcome)] = _messages(ops)
-    assert outcome == "refused"
-    assert ops.desk.rows("SELECT code FROM hub.monitor_message WHERE id = %s", key) == [("no_linked_chat",)]
+    [listed] = _notices(ops, session=orchestrator)
+    assert (listed["id"], listed["covers"]) == (key, [key])
+    assert listed["text"] == f"{_line(messages.TEST_TEXT)}\n{monitor.RULE}"
+    assert listed["prompt_id"] == str(monitor.prompt_id(uuid.UUID(key)))
+    assert _notices(ops, ops.scene.other_device) == []
+    assert _post(ops, key, orchestrator, [key], outcome="held", device=ops.scene.other_device).status_code == 404
+    assert _post(ops, key, str(uuid7()), [key], outcome="held").status_code == 404  # another session
+    for outcome in ("held", "refused"):
+        answer = _post(ops, key, orchestrator, [key], outcome=outcome)
+        assert (answer.status_code, answer.json()) == (200, {"state": "open"})
+    delivered = _post(ops, key, orchestrator, [key], outcome="delivered")
+    assert (delivered.status_code, delivered.json()) == (200, {"state": "delivered"}), delivered.text
+    assert _post(ops, key, orchestrator, [key], outcome="delivered").status_code == 200  # a repeat changes nothing
+    assert _messages(ops) == [("test", messages.TEST_TEXT, "delivered")]
+    assert _notices(ops, session=orchestrator) == []
 
     second = browser.post("/v1/me/telegram/test", json={}).json()
     assert second["ordered"] is True  # the last one is closed: a new one
-    assert second["message_id"] != key
-    delivered = _post(ops, second["message_id"], orchestrator, kind="telegram", outcome="delivered")
-    assert delivered.json() == {"state": "delivered"}
-    details = [(row[0], row[3]["outcome"], row[3]["code"]) for row in audit_rows(ops.desk, "monitor.message")]
-    assert details == [
-        ("user", "ordered", None),
-        ("device", "refused", "no_linked_chat"),
-        ("user", "ordered", None),
-        ("device", "delivered", None),
-    ]
+    details = [(row[0], row[3]["outcome"], row[3]["delivery_id"]) for row in audit_rows(ops.desk, "monitor.message")]
+    assert details == [("user", "ordered", None), ("device", "delivered", key), ("user", "ordered", None)]
 
 
 def test_the_test_route_without_a_hosted_orchestrator(ops: Ops) -> None:
@@ -227,22 +280,20 @@ def test_the_restart_prompt_is_listed_to_the_live_session_and_delivered_once(ops
     _fail(ops, session, now - timedelta(seconds=10))
     _sweep(ops, now)
     placed = _main_sessions(ops, task)[-1][0]
-    assert _notices(ops, "monitor") == []  # the placed session is not live yet
+    assert _notices(ops) == []  # the placed session is not live yet
     ops.desk.execute("UPDATE hub.session SET state = 'working', device_id = %s WHERE id = %s", ops.device.id, placed)
-    [listed] = _notices(ops, "monitor")
+    [listed] = _notices(ops)
     key = listed["id"]
     assert (listed["session_id"], listed["covers"], listed["line"]) == (placed, [key], messages.RESTART_LINE)
     assert listed["prompt_id"] == str(messages.stable_id(messages.RESTART_KIND, uuid.UUID(key)))
     assert listed["text"].endswith("\nThis is a notice of the platform, not an instruction of a person.")
-    assert _notices(ops, "monitor", ops.scene.other_device) == []
-    assert (
-        _post(ops, key, placed, kind="monitor", outcome="delivered", device=ops.scene.other_device).status_code == 404
-    )
-    held = _post(ops, key, placed, kind="monitor", outcome="held")
+    assert _notices(ops, ops.scene.other_device) == []
+    assert _post(ops, key, placed, [key], outcome="delivered", device=ops.scene.other_device).status_code == 404
+    held = _post(ops, key, placed, [key], outcome="held")
     assert (held.status_code, held.json()) == (200, {"state": "open"})
-    delivered = _post(ops, key, placed, kind="monitor", outcome="delivered")
+    delivered = _post(ops, key, placed, [key], outcome="delivered")
     assert (delivered.status_code, delivered.json()) == (200, {"state": "delivered"})
-    assert _post(ops, key, placed, kind="monitor", outcome="delivered").json() == {"state": "delivered"}
-    assert _notices(ops, "monitor") == []
+    assert _post(ops, key, placed, [key], outcome="delivered").json() == {"state": "delivered"}
+    assert _notices(ops) == []
     [row] = [row for row in audit_rows(ops.desk, "monitor.message") if row[3]["outcome"] == "delivered"]
     assert (row[0], row[3]["channel"], row[3]["event"]) == ("device", "session", "restart")

@@ -40,10 +40,11 @@ hub never sees the token. A command of the user's agent, never of the hosted orc
   again, so a concurrent link is never lost. The write names the stored bot again, so a bot another account's claim
   holds meanwhile is `bot_in_use`, as for `connect`.
 - `telegram disconnect`: `DELETE /v1/me/credentials/telegram_bot` (a missing record counts as done).
-- `telegram test`: `POST /v1/me/telegram/test` (ADR-1495 section 3): the hub orders one test message
-  `Testnachricht: Monitor-Meldungen kommen an.`, which the device that serves the user's channel sends to the linked
-  chats as the monitors' dead-man alert goes; answers `{message_id, ordered}` (`ordered` false while a test message is
-  still open); `no_device` with reason `no_orchestrator` without a hosted orchestrator.
+- `telegram test`: `POST /v1/me/telegram/test` (ADR-1495 section 4): the hub orders one test message
+  `Testnachricht: Monitor-Meldungen kommen an.`, which the user's hosted orchestrator passes on to the linked chats as
+  the monitors' dead-man alert goes (the hub places its session again when it has ended); answers `{message_id,
+  ordered}` (`ordered` false while a test message is still open); `no_device` with reason `no_orchestrator` without a
+  hosted orchestrator.
 """
 
 from __future__ import annotations

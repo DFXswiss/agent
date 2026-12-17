@@ -155,6 +155,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'monitor.message',
   'monitor.mute',
   'monitor.notice',
+  'monitor.orchestrator',
   'monitor.restart',
   'monitor.run',
   'monitor.state',

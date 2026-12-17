@@ -1,5 +1,5 @@
 {
-  "description": "Endpoints added by ADR-1495 (a monitor heals itself and its dead-man alert goes straight to Telegram): the user orders one test message to the own linked Telegram chats through the path of the alert (03-api.md section 4.8). Metadata only: the hub's fixed text, never a token, a person's Telegram ID or a chat ID.",
+  "description": "Endpoints added by ADR-1495 (a monitor heals itself and its dead-man alert reaches the owner through the hosted orchestrator): the user orders one test message, which the own hosted orchestrator passes on to the own linked Telegram chats through the path of the alert (03-api.md section 4.8). Metadata only: the hub's fixed text, never a token, a person's Telegram ID or a chat ID.",
   "rights": [
     "user"
   ],

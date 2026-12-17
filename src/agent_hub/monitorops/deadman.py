@@ -1,8 +1,9 @@
-"""The dead-man alert of a monitor straight to Telegram (ADR-1495 section 2; job `monitor.sweep`).
+"""The dead-man alert of a monitor to its owner (ADR-1495 section 2; job `monitor.sweep`).
 
-Independent of the monitor's session and of the owner's hosted orchestrator's session and model: the hub decides, and
-the device that serves the owner's Telegram channel sends a fixed text (`agent_hub.monitorops.messages`, channel
-`telegram`).
+Independent of the monitor's session: the hub decides and writes a fixed German text, which the owner's hosted
+orchestrator passes on word for word through its Telegram channel (`agent_hub.monitorops.messages`, channel
+`orchestrator`, handed with the orchestrator's monitor notices of ADR-940 section 7). While the orchestrator's session
+is not live the message waits, and the sweep places that session again (`agent_hub.monitorops.orchestrator`).
 
 - **Down** (`judge`): the monitor's mode is on, its task not closed, its check has a version, a person has not paused
   it, and no run succeeded for longer than `rules.stale_after(interval)` (max(3 x interval, 600 s)), counted from the
@@ -26,9 +27,10 @@ the device that serves the owner's Telegram channel sends a fixed text (`agent_h
   Prüfung schlägt fehl`; otherwise `keine Prüfung gemeldet`. "Neustart gescheitert" when the hub places no further
   session by itself and none still starts or runs (`agent_hub.monitorops.placement.restart_state`).
 - The hub cannot read task titles (sealed, KONZEPT E-62), so a message names the task's number only.
-- A message is ordered only while the owner has a hosted orchestrator, whose device holds the owner's bot
-  (`messages.order_telegram`); without one the in-app notification `monitor.alert` stays the owner's channel. The told
-  state is kept all the same. The stale and recovered notices to the orchestrator stay as they are.
+- A message is ordered only while the owner has a hosted orchestrator (`messages.order_orchestrator`); without one the
+  in-app notification `monitor.alert` stays the owner's channel. The told state is kept all the same, and cleared
+  when the monitor may no longer run (`agent_hub.monitor.store.end_orphans`). The stale and recovered notices to the
+  orchestrator stay as they are.
 
 Every function runs in the caller's transaction.
 """
@@ -45,7 +47,7 @@ import psycopg
 
 from agent_hub.monitor import rules
 from agent_hub.monitor import store as monitors
-from agent_hub.monitorops import messages, placement
+from agent_hub.monitorops import messages, notices, placement
 from agent_hub.sessions.taskstate import TaskRow, lock_task
 
 Connection = psycopg.Connection[Any]
@@ -171,6 +173,6 @@ def _tell(connection: Connection, task: TaskRow, since: datetime | None, restart
 
 
 def _order(connection: Connection, task: TaskRow, event: str, text: str, now: datetime) -> list[UUID]:
-    if messages.order_telegram(connection, task, event, text, now) is None:
+    if messages.order_orchestrator(connection, task, event, text, now) is None:
         return []
-    return messages.telegram_devices(connection, task.owner_id)
+    return notices.owner_devices(connection, task.owner_id)

@@ -976,8 +976,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "monitor_message": (
             "kept",
-            "never deleted; outcome, code, outcome_at and outcome_by are set once by the device that handed or sent the"
-            " message, the order and the outcome audited (monitor.message; 20261217171500_monitor_message,"
+            "never deleted; outcome, outcome_at and outcome_by are set once by the device that handed the message,"
+            " the order and the outcome audited (monitor.message; 20261217171500_monitor_message,"
             " monitorops/messages.py)",
         ),
         "log_query": (

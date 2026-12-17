@@ -1,13 +1,15 @@
-# ADR-1495: A monitor heals itself after a failed session, and its dead-man alert goes straight to Telegram
+# ADR-1495: A monitor heals itself after a failed session, and its dead-man alert reaches the owner through the hosted orchestrator
 
-Status: Proposed (2026-12-17); amends [ADR-940](940-monitor-mode.md) §3 (the placement of a monitor's main session), §7 (the monitor of the monitors and Telegram), §8 (routes) and §9 (records).
+Status: Proposed (2026-12-17); amends [ADR-940](940-monitor-mode.md) §3 (the placement of a monitor's main session), §7 (the monitor of the monitors and the notices to the orchestrator), §8 (routes) and §9 (records).
 
-- [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-62](../KONZEPT.md#e-62), [E-88](../KONZEPT.md#e-88)
+- [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-62](../KONZEPT.md#e-62), [E-78](../KONZEPT.md#e-78), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
 - Summary: The hub places a monitor's main session again after a session that failed, with a backoff and at most three placements per hour, and hands the new session one platform prompt that names the failure and the last successful run.
-  When a monitor has had no successful run for its stale time, the hub orders one plain German message to the owner, and the device that serves the owner's Telegram channel sends it as a fixed text to the linked chats - independent of the monitor's session and of the hosted orchestrator's session and model.
-  One more message tells when the restart failed for good, one when the monitor runs again; nothing repeats while the state is unchanged.
-  `POST /v1/me/telegram/test` sends a test message through the same path.
+  When a monitor has had no successful run for its stale time, the hub orders one plain German message, which the owner's hosted orchestrator passes on to the user word for word through the existing notices of ADR-940 §7 and its Telegram channel.
+  One more message tells when the restart failed for good, one when the monitor runs again; nothing repeats while the state is unchanged, and no message is superseded or dropped.
+  While those notices wait and the orchestrator's newest main session has ended, the hub places that session again (backoff, at most three per hour).
+  `POST /v1/me/telegram/test` orders a test message through the same path.
+  No runner change.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -17,8 +19,8 @@ Status: Proposed (2026-12-17); amends [ADR-940](940-monitor-mode.md) §3 (the pl
   The placement of ADR-940 §3 then placed one new session with the reason `monitor`; when that one failed too, its rule "a session this placement started that `failed` is not placed again" forbade any further placement.
   The monitor ran no check for six hours, until a person wrote to the task.
 - The hub marked the monitor `stale` (audit `monitor.state` at 01:30 and 10:43 UTC) and ordered `hub.monitor_notice` rows, but those are listed only while the owner's hosted orchestrator's newest main session is live.
-  It was not, and nothing restarts it: the last delivered notice was of 2026-12-16 12:50 UTC, and the owner heard nothing on Telegram.
-- Even when delivered, that path needs a model turn of the orchestrator that writes a text the Telegram mirror then sends: the alarm depends on the very kind of session whose failure it is to report.
+  It was not, and nothing placed it again: the last delivered notice was of 2026-12-16 12:50 UTC, and the owner heard nothing on Telegram.
+  The root cause on the Telegram side is that missing placement, not the path itself.
 
 ## Decision
 
@@ -27,19 +29,18 @@ Status: Proposed (2026-12-17); amends [ADR-940](940-monitor-mode.md) §3 (the pl
 - The rule "a session this placement started that `failed` is not placed again" is replaced by a backoff and a cap (`agent_hub.monitorops.placement`):
   - `n` = the main sessions of the task whose first transition reason is `monitor` and that were created within the last hour, `k` = those of them that `failed`.
   - `n >= 3` (`RESTART_CAP`): nothing is placed; the window moves on, so a later hour places again.
-  - After a monitor placement that ended `failed`, the next waits until its end (`hub.session.ended_at`, its creation without one) plus `120 s * 2^(k-1)` (`BACKOFF_BASE_S`).
+  - After a monitor placement that ended `failed`, the next waits until its end (`hub.session.ended_at`, its creation without one) plus `120 s * 2^(k-1)` (`BACKOFF_BASE_S`, `placement.backoff`).
   - A session that failed with any reason (`stalled`, a VM that did not start, a lost device, ...) counts the same.
 - Every other rule stays: no placement after a person's stop (`failover.held`), for a closed task, a mode that is off or a paused monitor, or while the newest main session has not ended.
 - **Restart prompt**: a placement after a main session that `failed` (any one, not only one this placement started) is a restart.
   The hub orders one platform prompt for the new session (`hub.monitor_message`, channel `session`): "The monitor stalled at <time of the failure, UTC>; resume the monitor and check the gap since the last successful run at <last_ok_at or never>."
   It goes through the hub's notices of the kind `monitor` (ADR-1316 P4), which every runner already hands to `session_id`: listed only to the device on which the new session is live, with its own stable `prompt_id`; its `delivered` is stored once.
-  No runner change is needed.
   The sweep tells that device with `notice_now` while the prompt is open.
   A session that ended before it took the prompt never takes it; the row stays (E-66).
 - A restart is audited `monitor.restart` (the new and the failed session, the failure's reason, the attempt within the hour, the prompt).
   A placement after a session that ended normally is no restart and gets no prompt.
 
-### 2. The dead-man alert straight to Telegram (amends ADR-940 §7)
+### 2. The dead-man alert through the hosted orchestrator (amends ADR-940 §7)
 
 - **Down** (`agent_hub.monitorops.deadman`, in the transaction of the monitor's sweep, after the placement): the mode is on, the task not closed, the check has a version, a person has not paused the monitor, and no run succeeded for longer than `rules.stale_after(interval)` (max(3 × interval, 600 s); 15 minutes for #1635).
   That time counts from `last_ok_at`, else from the first published check version (else the monitor's creation), and never from before a person's resume (`cap_since`).
@@ -56,44 +57,64 @@ Status: Proposed (2026-12-17); amends [ADR-940](940-monitor-mode.md) §3 (the pl
   - a check that keeps failing (`degraded`) -> `die Prüfung schlägt fehl`; otherwise `keine Prüfung gemeldet`.
 - **Restart state**: `gescheitert` when the hub places no further session by itself - the newest main session has ended and the cap of the hour is reached or a person stopped it, or the monitor is paused (a paused monitor wants no run, so no session is placed for it) -; else `läuft` (a placed session still starts or runs, or a placement can still come).
 - **Told state** on `hub.monitor` (`down_since`: when the hub told the owner that the monitor is down; `down_restart`: `running` or `failed`), so nothing repeats while unchanged and a restart of the hub changes nothing.
-- **Only with a hosted orchestrator**: the messages are ordered only for an owner who has one (`agent_hub.agents.hosted_rows.ROWS`), whose device holds the owner's bot; without one the in-app notification `monitor.alert` stays the owner's channel.
-  The told state is kept all the same.
+  When the monitor may no longer run (its mode off, its task closed) the sweep clears the told state (`store.end_orphans`): a monitor switched on again while still without a run is told down once more.
+- **Delivery** through the existing path of ADR-940 §7 (`hub.monitor_message`, channel `orchestrator`):
+  - The messages are ordered only for an owner who has a hosted orchestrator (`agent_hub.agents.hosted_rows.ROWS`); without one the in-app notification `monitor.alert` stays the owner's channel.
+    The told state is kept all the same.
+  - `GET /v1/device/notices` lists an owner's open messages with the owner's monitor notices, in one prompt of the kind `monitor` to the orchestrator's newest main session while it is live, in the order of their time (`agent_hub.monitorops.notices.listed`).
+    Each message is one line: `Pass this message to the user word for word, nothing else: «<text>»` (`agent_hub.notices.monitor.MESSAGE`).
+    The orchestrator's answer goes to the owner's linked chats through the mirror of its Telegram channel (ADR-706); the hub never sends a text to Telegram itself.
+  - `POST /v1/device/notices/{id}` with `delivered` for that prompt (the messages' IDs in `covers`; the key may be a notice or a message) sets each listed message `delivered` once, audited `monitor.message`.
+  - **Never superseded**: the messages live in their own table.
+    A newer notice of the task (for example `turn_end`) never takes a message's place, and a message never takes a notice's; each message is handed on its own line, in the same prompt as the others or in a later one, and none is dropped (E-66).
 - **The task's number only**: the hub cannot read task titles (sealed, E-62), so a message names the number, a time and fixed words.
 - The `stale` and `recovered` notices to the orchestrator stay as they are.
 
-### 3. Delivery: the notice kind `telegram` (amends ADR-940 §8)
+### 3. The orchestrator is placed again for waiting notices (amends ADR-940 §7)
 
-- `GET /v1/device/notices` lists the kind `telegram`: an owner's open messages, oldest first, to the device of `hosted.newest_main(owner)` **whatever that session's state** - the Telegram bridge on that device keeps serving the chat after the session ended (ADR-706 §10) -, `session_id` that session, `text` the hub's message, `covers` the message alone.
-- `POST /v1/device/notices/{id}` with `kind` `telegram`: `delivered` (sent to at least one linked chat) sets the outcome once; `refused` with its code (`no_bot`, `no_linked_chat`, `token_revoked`, `send_failed`) is stored and not listed again; `held` (the bot's pause, a device that does not serve the channel now) leaves it listed.
-  Another device or session is `404 not_found`.
-- The runner (`agent_runner.notices.telegram`) sends the text as a fixed text (`agent_runner.telegram.inbound.send_fixed`) to every linked chat of the owner's bot - the owner of the bridge's row (`runner.telegram_poll`) whose session is the notice's session, only while this device serves that row - and respects the bot's pause after a `429`.
-  No model turn takes part.
-- A runner before this change does not know the kind: its parser leaves the notice out, and the message stays listed until the device runs the updated runner.
-  Nothing is lost.
+- Notices and messages are listed only while the newest main session of the owner's hosted orchestrator is live, and before this change nothing placed an ended one again.
+- The monitor sweep (`agent_hub.monitorops.orchestrator`, after the monitors' own transactions) places a new main session of the owner's hosted orchestrator (the one `GET /v1/me/orchestrator` names) when the owner has an undelivered notice or an open orchestrator message and that session has ended (`stopped` or `failed`).
+  It uses the ordinary path (`create_main_session`, the scheduler's decision), with the start reason `monitor_notice`, no prompt and no `triggered_by`.
+  Once it is live, the listing above delivers.
+- Not placed: for a closed orchestrator task; after a session a person stopped (`failover.held`); at the cap of three such placements of the task within the hour; before `120 s * 2^(k-1)` after such a placement that ended `failed` (`k` the failed ones of the hour) - the rules of §1.
+- Each placement is audited `monitor.orchestrator` (the new and the ended session, the ended one's state and reason, the attempt within the hour).
+- The test route (§4) places it the same way at once.
 
 ### 4. The test message
 
-- `POST /v1/me/telegram/test` (`user`, the caller's own channel, audited `monitor.message`) orders one message `Testnachricht: Monitor-Meldungen kommen an.` through the same path (`task_id` NULL).
+- `POST /v1/me/telegram/test` (`user`, the caller's own channel, audited `monitor.message`) orders one message `Testnachricht: Monitor-Meldungen kommen an.` through the same path (`task_id` NULL), tells the device of the caller's live orchestrator session (`notice_now`) and, while that session has ended, places it again as in §3.
   At most one test message per owner is open (a repeat answers the open one and writes nothing); without a hosted orchestrator `409 conflict` (reason `no_orchestrator`).
 - The agent tool adds `agent-platform telegram test` (row in `agent-parity.md`).
 
-### 5. Records (amends ADR-940 §9)
+### 5. No runner change (E-62, E-78, E-88)
+
+- A first draft let the device that serves the owner's Telegram channel send the hub's texts with the bot token, as a new notice kind `telegram`.
+  That would give the runner a new job with a token in plaintext, which the open deviation of ADR-706 / ADR-538 (D-538-3, KONZEPT part D, row "Telegram-Brücke") does not cover and E-62, E-78 and E-88 forbid widening.
+- So the runner is not changed: the restart prompt and the dead-man messages go through the notice kind `monitor`, which every runner of ADR-1316 P4 already hands to a session, and the text reaches Telegram only as the orchestrator's own answer through the existing mirror.
+  `RUNNER_VERSION` and its minimum stay.
+- The price: a message needs a live orchestrator session and its model turn.
+  §3 places the session; a turn that fails leaves the message open and listed (E-66).
+
+### 6. Records (amends ADR-940 §9)
 
 - Hub migration `20261217171500_monitor_message` (requires `20261212065926_monitor_turn_end`; additive, so the previous hub code runs on the new schema):
-  - `hub.monitor_message (id, task_id NULL, owner_id, channel telegram|session, event down|restart_failed|up|test|restart, text, session_id NULL, ordered_at, outcome NULL|delivered|refused, code, outcome_at, outcome_by)`, never deleted, the writer may select, insert and update; at most one open test message per owner (`monitor_message_test_open`).
+  - `hub.monitor_message (id, task_id NULL, owner_id, channel orchestrator|session, event down|restart_failed|up|test|restart, text, session_id NULL, ordered_at, outcome NULL|delivered, outcome_at, outcome_by)`, never deleted, the writer may select, insert and update.
+    At most one open test message per owner (`monitor_message_test_open`); the open orchestrator messages per owner are indexed (`monitor_message_orchestrator_open`).
   - `hub.monitor.down_since`, `hub.monitor.down_restart` (watched columns of the row history).
-- Audit: `monitor.restart`, `monitor.message` (every order and every stored outcome).
+- Audit: `monitor.restart`, `monitor.message` (every order and every delivery), `monitor.orchestrator` (every placement of §3).
 - Plaintext (04-crypto.md §7): the hub's fixed texts with the task's number and times only, never content.
 
 ## Consequences
 
 - A monitor whose session fails comes back by itself within minutes, at most three times an hour; a person no longer has to write to the task.
-- The owner hears of a monitor that stopped within its stale time on Telegram, also when the hosted orchestrator's session does not run and no model is reachable; the alarm needs only the hub and the device that holds the bot.
+- The owner hears of a monitor that stopped within its stale time plus the start of an orchestrator session, also when the orchestrator's session had ended: the hub places it again.
+- The alarm still needs a model turn of the orchestrator; a message that waits for one is never lost, and the next live session takes it.
 - A restart wakes the model of the monitor's session once (the restart prompt); a normal placement still does not.
 - The cap counts every monitor placement of the hour, also the ordinary ones after a session that ended normally; a monitor whose sessions end normally more than three times an hour waits for the window.
+- An owner whose notices wait keeps a hosted orchestrator session running; a person's stop is respected.
 
 ## Alternatives considered
 
-- Keep the orchestrator notice as the only channel and restart the orchestrator's session: the alarm would still depend on a model turn, the failure this ADR answers.
-- A second bot or a mail: a second channel to configure; the owner's bot and the device that holds it already exist (ADR-706).
+- The runner sends the hub's text with the bot token (notice kind `telegram`): independent of a model turn, but a new runner job with a token in plaintext (§5).
+- A second bot or a mail: a second channel to configure; the owner's orchestrator and its Telegram channel already exist (ADR-706).
 - Unlimited restarts without a backoff: a session that fails at once would loop and use VMs and model access without end.

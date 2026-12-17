@@ -10,7 +10,6 @@ from typing import Any
 
 from agent_runner.github import events, keeper
 from agent_runner.modes import drivers
-from agent_runner.notices import telegram
 from agent_runner.prompts import speaker
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
@@ -19,13 +18,9 @@ TARGET = "/v1/device/notices"
 ATTRIBUTE = "hub_notices"
 WAKE_ATTRIBUTE = "hub_notices_wake"
 CAUSES = {"monitor": "monitor", "coordinator": "mode"}
-"""The kinds this device hands to a session, each with the cause of its stored platform prompt (a job of the working
-mode `coordinator` is a mode's prompt, as a driver's wake)."""
-KINDS = frozenset({*CAUSES, telegram.KIND})
-"""Every kind this device takes: those of `CAUSES` and `telegram` (ADR-1495), whose text it sends to the owner's
-Telegram chats instead of a session (`agent_runner.notices.telegram`). A runner before ADR-1495 leaves a notice of the
-kind `telegram` out (`notice_of` answers None), and the hub keeps it listed until an updated runner sends it."""
-DELIVERED, HELD, REFUSED = "delivered", "held", "refused"
+"""The kinds this device hands, each with the cause of its stored platform prompt (a job of the working mode
+`coordinator` is a mode's prompt, as a driver's wake)."""
+DELIVERED, HELD = "delivered", "held"
 TEXT_MAX = 16_384
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 
@@ -97,7 +92,7 @@ def notice_of(value: object) -> Notice | None:
     if not all(isinstance(item, str) and _UUID_RE.fullmatch(item) for item in (ident, session, prompt)):
         return None
     text, line, covers = value.get("text"), value.get("line"), _ids(value.get("covers"))
-    if kind not in KINDS or covers is None:
+    if kind not in CAUSES or covers is None:
         return None
     if not isinstance(text, str) or not text.strip() or len(text) > TEXT_MAX:
         return None
@@ -135,17 +130,6 @@ async def fetch(context: Any) -> list[Notice] | None:
     return found
 
 
-async def handed(context: Any, notice: Notice) -> tuple[str, str | None]:
-    """`(outcome, code)` of one hand-over: a notice of the kind `telegram` is sent to the owner's Telegram chats
-    (`agent_runner.notices.telegram.send`, which also answers `refused` with its code), every other kind goes to its
-    session (`hand`)."""
-    if notice.kind == telegram.KIND:
-        outcome, code = await telegram.send(context, notice.session_id, notice.text)
-        _line(context, f"telegram id={notice.id} outcome={outcome}{'' if code is None else f' code={code}'}")
-        return outcome, code
-    return await hand(context, notice), None
-
-
 async def hand(context: Any, notice: Notice) -> str:
     """Hand the notice to its session (package docstring, "Hand-over"): `delivered`, or `held` while the session cannot
     take it now (the hub lists only sessions this device runs)."""
@@ -160,24 +144,17 @@ def _now() -> float:
     return asyncio.get_running_loop().time()
 
 
-async def report(context: Any, notice: Notice, outcome: str, code: str | None = None) -> None:
-    """`POST /v1/device/notices/{id}` once per outcome (package docstring, "Outcome"), a refusal with its `code`. The
-    outcome counts as told only when the hub took it (`2xx`) or answered that the notice is no longer open (`404
-    not_found`); any other refusal, and a hub that cannot be reached, is told again with a later fetch - after a refusal
-    that names `Retry-After` (`429`, `5xx`) not before the hub's time has passed."""
+async def report(context: Any, notice: Notice, outcome: str) -> None:
+    """`POST /v1/device/notices/{id}` once per outcome (package docstring, "Outcome"). The outcome counts as told only
+    when the hub took it (`2xx`) or answered that the notice is no longer open (`404 not_found`); any other refusal, and
+    a hub that cannot be reached, is told again with a later fetch - after a refusal that names `Retry-After` (`429`,
+    `5xx`) not before the hub's time has passed."""
     sync = runtime(context)
     kept = memory(context)
     key = notice.key
     if sync is None or kept.reported.get(key) == outcome or _now() < kept.not_before.get(key, 0.0):
         return
-    body: dict[str, Any] = {
-        "kind": notice.kind,
-        "outcome": outcome,
-        "session_id": notice.session_id,
-        "covers": list(notice.covers),
-    }
-    if outcome == REFUSED and code is not None:
-        body["code"] = code
+    body = {"kind": notice.kind, "outcome": outcome, "session_id": notice.session_id, "covers": list(notice.covers)}
     try:
         await sync.client.request("POST", f"{TARGET}/{notice.id}", body)
     except HubRefusal as refused:
@@ -210,14 +187,13 @@ async def run_once(context: Any) -> int:
         del kept.not_before[gone]
     for notice in notices:
         try:
-            code = None
             if notice.key in kept.delivered:
                 outcome = DELIVERED
             else:
-                outcome, code = await handed(context, notice)
+                outcome = await hand(context, notice)
                 if outcome == DELIVERED:
                     kept.delivered.add(notice.key)
-            await report(context, notice, outcome, code)
+            await report(context, notice, outcome)
         except Exception as exc:  # this notice only: the next fetch carries it again
             _line(context, f"notice_failed id={notice.id} error={type(exc).__name__}")
     return len(notices)

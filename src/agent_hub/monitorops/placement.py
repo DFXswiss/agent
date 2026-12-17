@@ -81,17 +81,24 @@ def due(monitor: monitors.Monitor, now: datetime) -> bool:
     )
 
 
-def restarts(connection: Connection, task_id: UUID, now: datetime) -> tuple[int, int]:
-    """`(n, k)`: the monitor placements of the task created within `WINDOW` before `now`, and how many of them
-    `failed` (module docstring)."""
+def restarts(connection: Connection, task_id: UUID, now: datetime, *, reason: str = REASON) -> tuple[int, int]:
+    """`(n, k)`: the main sessions of the task created within `WINDOW` before `now` whose first transition reason is
+    `reason` (the monitor placements by default; the orchestrator placements of `agent_hub.monitorops.orchestrator`
+    with theirs), and how many of them `failed` (module docstring)."""
     found = connection.execute(
         "SELECT count(*), count(*) FILTER (WHERE s.state = 'failed') FROM hub.session s WHERE s.task_id = %s"
         " AND s.depth = 0 AND s.created_at > %s AND (SELECT t.reason FROM hub.session_transition t"
         " WHERE t.session_id = s.id AND t.seq = 1) = %s",
-        (task_id, now - WINDOW, REASON),
+        (task_id, now - WINDOW, reason),
     ).fetchone()
     placed, failed = cast(tuple[int, int], found)
     return int(placed), int(failed)
+
+
+def backoff(failed: int) -> timedelta:
+    """The wait after a placement that ended `failed`, with `failed` such placements in the window:
+    `BACKOFF_BASE_S * 2**(failed - 1)`."""
+    return timedelta(seconds=BACKOFF_BASE_S * 2 ** (max(failed, 1) - 1))
 
 
 Newest = tuple[UUID, str, datetime, str | None, datetime, str | None]
@@ -100,7 +107,8 @@ Main = tuple[str, str | None, UUID | None]
 """A row of `newest_main`."""
 
 
-def _newest(connection: Connection, task_id: UUID) -> Newest | None:
+def newest_row(connection: Connection, task_id: UUID) -> Newest | None:
+    """The task's newest main session (`_NEWEST`), None without one."""
     found = connection.execute(_NEWEST, (task_id,)).fetchone()
     return None if found is None else cast(Newest, found)
 
@@ -124,7 +132,7 @@ def restart_state(connection: Connection, task_id: UUID, monitor: monitors.Monit
     `agent_hub.monitorops.deadman`)."""
     if monitor.state == monitors.PAUSED:
         return FAILED
-    newest = _newest(connection, task_id)
+    newest = newest_row(connection, task_id)
     if newest is not None and newest[1] not in ENDED:
         return RUNNING
     if newest is not None and failover.held(connection, newest[0])[0]:
@@ -144,14 +152,13 @@ def place(connection: Connection, task_id: UUID, now: datetime, *, online_second
     ordered = connection.execute(
         "SELECT 1 FROM hub.monitor_run WHERE task_id = %s AND state = 'ordered'", (task_id,)
     ).fetchone()
-    newest = _newest(connection, task_id)
+    newest = newest_row(connection, task_id)
     if ordered is not None or newest is None or newest[1] not in ENDED:
         return False
     session, state, created, reason, ended, state_reason = newest
     placed, failed = restarts(connection, task_id, now)
     restart = state == "failed"
-    backoff = timedelta(seconds=BACKOFF_BASE_S * 2 ** (max(failed, 1) - 1))
-    waits = restart and reason == REASON and now < ended + backoff
+    waits = restart and reason == REASON and now < ended + backoff(failed)
     if waits or placed >= RESTART_CAP or failover.held(connection, session)[0]:
         return False  # the backoff, the cap, or a person stopped it
     at = max(now, created + TICK)

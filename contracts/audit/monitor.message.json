@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/monitor.message.json",
   "title": "audit detail monitor.message",
-  "description": "detail of audit rows with action monitor.message: a message of a monitor's self-heal or dead-man alert (ADR-1495) - the restart prompt of a session the hub placed after a failed one (channel session, event restart) or a Telegram message to the owner's linked chats (channel telegram, events down, restart_failed, up, or test from POST /v1/me/telegram/test) - ordered (actor the hub, or the user of the test), delivered or refused with the device's code (actor the device); target the task, or the user for a test message. Metadata only; every value is flat.",
+  "description": "detail of audit rows with action monitor.message: a message of a monitor's self-heal or dead-man alert (ADR-1495) - the restart prompt of a session the hub placed after a failed one (channel session, event restart) or a German text the owner's hosted orchestrator passes on to the user word for word (channel orchestrator, events down, restart_failed, up, or test from POST /v1/me/telegram/test) - ordered (actor the hub, or the user of the test) or delivered (actor the device; for the channel orchestrator delivery_id names the key of the orchestrator prompt it went with, else null); target the task, or the user for a test message. Metadata only; every value is flat.",
   "type": "object",
   "properties": {
     "notice_id": {
@@ -11,7 +11,7 @@
     "channel": {
       "type": "string",
       "enum": [
-        "telegram",
+        "orchestrator",
         "session"
       ]
     },
@@ -29,15 +29,13 @@
       "type": "string",
       "enum": [
         "ordered",
-        "delivered",
-        "refused"
+        "delivered"
       ]
     },
-    "code": {
+    "delivery_id": {
       "anyOf": [
         {
-          "type": "string",
-          "pattern": "^[a-z0-9_]{1,64}$"
+          "$ref": "../common.json#/$defs/uuid"
         },
         {
           "type": "null"
@@ -50,7 +48,7 @@
     "channel",
     "event",
     "outcome",
-    "code"
+    "delivery_id"
   ],
   "additionalProperties": false
 }

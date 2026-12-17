@@ -1574,6 +1574,10 @@
       "group": "task"
     },
     {
+      "action": "monitor.orchestrator",
+      "group": "task"
+    },
+    {
       "action": "task.mode_driver",
       "group": "task"
     },

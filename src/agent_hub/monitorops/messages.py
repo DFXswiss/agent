@@ -1,28 +1,28 @@
 """The messages of a monitor's self-heal and of its dead-man alert (ADR-1495, amending ADR-940 sections 3, 7, 8 and 9;
 `hub.monitor_message`, hub migration `20261217171500_monitor_message`).
 
-Two channels, both handed through the hub's notices (`GET /v1/device/notices`, `POST /v1/device/notices/{id}`,
-`agent_hub.notices`):
+Two channels, both handed through the hub's notices of the kind `monitor` (`GET /v1/device/notices`,
+`POST /v1/device/notices/{id}`, `agent_hub.notices.monitor`), which every runner of ADR-1316 P4 already hands to
+`session_id` through the wake of working modes, so no runner change is needed (KONZEPT E-62, E-78):
 
 - **`session`**: the one platform prompt of a restart (`order_restart`). When the hub places a monitor's main session
   again after a main session that `failed` (`agent_hub.monitorops.placement`), it orders this prompt for the new
   session: "The monitor stalled at <time>; resume the monitor and check the gap since the last successful run at
-  <time or never>." It goes with the notices of the kind `monitor` (`agent_hub.notices.monitor`), which every runner of
-  ADR-1316 P4 already hands to `session_id` through the wake of working modes, so no runner change is needed: it is
-  listed (`restart_listed`) only to the device on which that session is live, with its own stable `prompt_id`, and
-  its outcome `delivered` sets the row's outcome once (`restart_outcome`); `held` and `refused` change nothing (the
-  prompt stays listed while the session is live). A session that ended before it took the prompt never takes it; the
-  row stays open (rule E-66).
-- **`telegram`**: a plain German text the device that serves the owner's Telegram channel sends to every linked chat of
-  the owner's bot (`order_telegram`, `order_test`), independent of the monitor's session and of the orchestrator's
-  model turn. It is ordered only while the owner has a hosted orchestrator (`ROWS`), whose device holds the owner's
-  bot; it is listed (`telegram_listed`, the notice kind `telegram`) to the device of the newest main session of the
-  owner's hosted orchestrator (`agent_hub.agents.hosted.newest_main`) whatever that session's state - the Telegram
-  bridge on that device keeps serving the chat after the session ended (`agent_hub.telegram.routes`,
-  `agent_runner.telegram.bridge`) - oldest first. The outcome `delivered` (sent to at least one linked chat) and
-  `refused` with its code (`no_linked_chat`, `token_revoked`, `no_bot`, `send_failed`) are stored once and end the
-  listing; `held` leaves it listed for a later fetch (`telegram_outcome`). An old runner does not know the kind and
-  leaves it out (its `notice_of` answers None), so the message waits until the runner is updated.
+  <time or never>." It is listed (`restart_listed`) only to the device on which that session is live, with its own
+  stable `prompt_id`, and its outcome `delivered` sets the row's outcome once (`restart_outcome`); `held` and `refused`
+  change nothing (the prompt stays listed while the session is live). A session that ended before it took the prompt
+  never takes it; the row stays open (rule E-66).
+- **`orchestrator`**: a plain German text the owner's hosted orchestrator is to pass on to the user word for word
+  (`order_orchestrator`, `order_test`; the existing path of ADR-940 section 7, whose Telegram mirror sends the
+  orchestrator's answer to the owner's linked chats, ADR-706). It is ordered only while the owner has a hosted
+  orchestrator (`ROWS`). It goes into the one prompt of the owner's monitor notices
+  (`agent_hub.monitorops.notices.listed` lists it with them, oldest first; `agent_hub.notices.monitor.prompt` writes
+  its line), keyed and reported like them;
+  the report `delivered` sets the outcome of every listed message once (`orchestrator_delivered`). A message is never
+  superseded: neither a newer notice of its task nor a newer message takes its place, each is handed on its own line
+  (in the same prompt as the others or in a later one) and none is dropped (rule E-66). While the orchestrator's newest
+  main session is not live the message waits, and the monitor sweep places that orchestrator's main session again
+  (`agent_hub.monitorops.orchestrator`).
 
 The hub reads no task title (they are sealed, KONZEPT E-62): every text names the task's number, times and fixed words
 only (04-crypto.md section 7). Every order and every outcome is audited `monitor.message` (actor the hub, the device,
@@ -40,33 +40,30 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.agents import hosted
 from agent_hub.agents.hosted_rows import ROWS
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.monitorops.notices import LIVE
-from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit
+from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, audit_row
 
 Connection = psycopg.Connection[Any]
 ACTION = "monitor.message"
-TELEGRAM, SESSION = "telegram", "session"
+ORCHESTRATOR, SESSION = "orchestrator", "session"
 DOWN, RESTART_FAILED, UP, TEST, RESTART = "down", "restart_failed", "up", "test", "restart"
 EVENTS = (DOWN, RESTART_FAILED, UP, TEST, RESTART)
-ORDERED, DELIVERED, REFUSED, HELD = "ordered", "delivered", "refused", "held"
-REFUSED_CODE = "refused"
-"""The stored code of a refusal that named none."""
+ORDERED, DELIVERED = "ordered", "delivered"
+LIVE = ("sandbox_ready", "agent_starting", "prompt_delivering", "working", "idle", "suspended", "resuming")
+"""The states of a session in which its device can take a notice (as `monitor.store`); `agent_hub.monitorops.notices`
+takes them from here, which imports this module."""
 TEST_TEXT = "Testnachricht: Monitor-Meldungen kommen an."
 RESTART_TEXT = (
     "The monitor stalled at {failed}; resume the monitor and check the gap since the last successful run at {last_ok}."
     "\nThis is a notice of the platform, not an instruction of a person."
 )
 RESTART_LINE = "the hub restarted the monitor of this task after its session failed."
-TELEGRAM_LINE = "a monitor message of the platform for the owner's Telegram chats."
 RESTART_KIND = "monitor.restart"
-TELEGRAM_KIND = "monitor.telegram"
 _TASK = "t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason"
 
 
@@ -81,16 +78,23 @@ def stable_id(kind: str, key: UUID) -> UUID:
 
 
 def has_orchestrator(connection: Connection, owner: UUID) -> bool:
-    """Whether the user has a hosted orchestrator (whose device holds the user's bot)."""
+    """Whether the user has a hosted orchestrator."""
     return connection.execute(f"SELECT 1 FROM {ROWS} h WHERE h.user_id = %s", (owner,)).fetchone() is not None
 
 
-def _detail(message: UUID, channel: str, event: str, outcome: str, code: str | None = None) -> dict[str, Any]:
-    return {"notice_id": str(message), "channel": channel, "event": event, "outcome": outcome, "code": code}
+def _detail(message: UUID, channel: str, event: str, outcome: str, delivery: UUID | None = None) -> dict[str, Any]:
+    """The audit detail: the message, its channel and event, the outcome, and with an orchestrator message's
+    `delivered` the key of the prompt it went with (`delivery_id`, as `monitor.notice`)."""
+    return {
+        "notice_id": str(message),
+        "channel": channel,
+        "event": event,
+        "outcome": outcome,
+        "delivery_id": None if delivery is None else str(delivery),
+    }
 
 
-def _audit(
-    connection: Connection,
+def _audit_row(
     actor: Actor,
     task: TaskRow | None,
     owner: UUID,
@@ -98,11 +102,10 @@ def _audit(
     now: datetime,
     detail: dict[str, Any],
     device: UUID | None = None,
-) -> None:
+) -> AuditRow:
     if task is not None:
-        audit(connection, actor, ACTION, task, now, detail=detail, device_id=device)
-        return
-    row = AuditRow(
+        return audit_row(actor, ACTION, task, now, detail=detail, device_id=device)
+    return AuditRow(
         at=now,
         actor_kind=actor.kind,
         actor_id=actor.id,
@@ -113,7 +116,6 @@ def _audit(
         target_id=str(owner),
         detail=detail,
     )
-    append_audit(connection, row)
 
 
 def _insert(
@@ -136,22 +138,22 @@ def _insert(
     return message
 
 
-def order_telegram(connection: Connection, task: TaskRow, event: str, text: str, now: datetime) -> UUID | None:
-    """One Telegram message about the task for its owner while the owner has a hosted orchestrator (module docstring);
-    its ID, None without one. Audited `monitor.message` (`ordered`)."""
+def order_orchestrator(connection: Connection, task: TaskRow, event: str, text: str, now: datetime) -> UUID | None:
+    """One message about the task for its owner's hosted orchestrator to pass on word for word, while the owner has one
+    (module docstring); its ID, None without one. Audited `monitor.message` (`ordered`)."""
     if not has_orchestrator(connection, task.owner_id):
         return None
     message = _insert(
         connection,
         task_id=task.id,
         owner=task.owner_id,
-        channel=TELEGRAM,
+        channel=ORCHESTRATOR,
         event=event,
         text=text,
         session_id=None,
         now=now,
     )
-    _audit(connection, HUB, task, task.owner_id, now=now, detail=_detail(message, TELEGRAM, event, ORDERED))
+    audit(connection, HUB, ACTION, task, now, detail=_detail(message, ORCHESTRATOR, event, ORDERED))
     return message
 
 
@@ -166,10 +168,11 @@ def order_test(connection: Connection, user: UUID, now: datetime) -> tuple[UUID,
         "INSERT INTO hub.monitor_message (id, task_id, owner_id, channel, event, text, session_id, ordered_at)"
         " VALUES (%s, NULL, %s, %s, %s, %s, NULL, %s) ON CONFLICT (owner_id)"
         " WHERE event = 'test' AND outcome IS NULL DO NOTHING",
-        (message, user, TELEGRAM, TEST, TEST_TEXT, now),
+        (message, user, ORCHESTRATOR, TEST, TEST_TEXT, now),
     ).rowcount
     if inserted == 1:
-        _audit(connection, Actor("user", user), None, user, now=now, detail=_detail(message, TELEGRAM, TEST, ORDERED))
+        detail = _detail(message, ORCHESTRATOR, TEST, ORDERED)
+        append_audit(connection, _audit_row(Actor("user", user), None, user, now=now, detail=detail))
         return message, True
     found = connection.execute(
         "SELECT id FROM hub.monitor_message WHERE owner_id = %s AND event = 'test' AND outcome IS NULL", (user,)
@@ -201,7 +204,7 @@ def order_restart(
         session_id=session_id,
         now=now,
     )
-    _audit(connection, HUB, task, task.owner_id, now=now, detail=_detail(message, SESSION, RESTART, ORDERED))
+    audit(connection, HUB, ACTION, task, now, detail=_detail(message, SESSION, RESTART, ORDERED))
     return message
 
 
@@ -279,93 +282,66 @@ def restart_outcome(
     )
     task = TaskRow(*found[5:])
     detail = _detail(key, SESSION, RESTART, DELIVERED)
-    _audit(connection, Actor("device", device), task, found[2], now=now, detail=detail, device=device)
+    append_audit(connection, _audit_row(Actor("device", device), task, found[2], now=now, detail=detail, device=device))
     return {"state": DELIVERED}
 
 
-# --- the channel `telegram` ----------------------------------------------------------------------------------------
+# --- the channel `orchestrator`: handed with the owner's monitor notices --------------------------------------------
 
-_OPEN_OWNERS = (
-    "SELECT DISTINCT owner_id FROM hub.monitor_message WHERE channel = 'telegram' AND outcome IS NULL ORDER BY owner_id"
-)
-"""The owners with an open Telegram message (the partial index `monitor_message_telegram_open`)."""
+OPEN_OWNERS = "SELECT owner_id FROM hub.monitor_message WHERE channel = 'orchestrator' AND outcome IS NULL"
+"""The owners with an open orchestrator message (the partial index `monitor_message_orchestrator_open`)."""
 
 
-def telegram_listed(connection: Connection, device: UUID, limit: int) -> list[dict[str, Any]]:
-    """At most `limit` open Telegram messages of owners whose hosted orchestrator's newest main session runs on the
-    device, whatever its state, oldest first per owner, as notices of the kind `telegram` (module docstring)."""
-    found: list[dict[str, Any]] = []
-    for (owner,) in connection.execute(_OPEN_OWNERS).fetchall():
-        if len(found) >= limit:
-            break
-        newest = hosted.newest_main(connection, owner)
-        if newest is None or newest[1] != device:
-            continue
-        rows = connection.execute(
-            "SELECT id, text FROM hub.monitor_message WHERE owner_id = %s AND channel = 'telegram'"
-            " AND outcome IS NULL ORDER BY ordered_at, id LIMIT %s",
-            (owner, limit - len(found)),
-        ).fetchall()
-        found += [
-            {
-                "id": str(message),
-                "session_id": str(newest[0]),
-                "prompt_id": str(stable_id(TELEGRAM_KIND, message)),
-                "text": text,
-                "line": TELEGRAM_LINE,
-                "covers": [str(message)],
-            }
-            for message, text in rows
-        ]
+def orchestrator_open(connection: Connection, owner: UUID, limit: int) -> list[tuple[Any, ...]]:
+    """At most `limit` open orchestrator messages of the owner, oldest first: `(id, task_id, task number, event, text,
+    ordered_at)` (the task's number None for the test message)."""
+    return connection.execute(
+        "SELECT m.id, m.task_id, t.number, m.event, m.text, m.ordered_at FROM hub.monitor_message m"
+        " LEFT JOIN hub.task t ON t.id = m.task_id WHERE m.owner_id = %s AND m.channel = 'orchestrator'"
+        " AND m.outcome IS NULL ORDER BY m.ordered_at, m.id LIMIT %s",
+        (owner, max(limit, 0)),
+    ).fetchall()
+
+
+def orchestrator_owner(connection: Connection, key: UUID) -> UUID | None:
+    """The owner of the orchestrator message `key`, None for any other ID."""
+    found = connection.execute(
+        "SELECT owner_id FROM hub.monitor_message WHERE id = %s AND channel = 'orchestrator'", (key,)
+    ).fetchone()
+    return None if found is None else cast(UUID, found[0])
+
+
+def orchestrator_rows(connection: Connection, ids: list[UUID]) -> list[tuple[Any, ...]]:
+    """The orchestrator messages among `ids`, locked: `(id, owner_id, outcome)`."""
+    return connection.execute(
+        "SELECT id, owner_id, outcome FROM hub.monitor_message WHERE id = ANY(%s::uuid[]) AND channel = 'orchestrator'"
+        " ORDER BY ordered_at, id FOR UPDATE",
+        (ids,),
+    ).fetchall()
+
+
+def orchestrator_delivered(
+    connection: Connection, ids: list[UUID], device: UUID, key: UUID, now: datetime
+) -> list[AuditRow]:
+    """The device handed the open orchestrator messages `ids` (one owner's, locked by `orchestrator_rows`) in the
+    prompt keyed `key`: each one's outcome `delivered` once; the audit rows `monitor.message` to append."""
+    rows = connection.execute(
+        "UPDATE hub.monitor_message m SET outcome = 'delivered', outcome_at = %s, outcome_by = %s"
+        " WHERE m.id = ANY(%s::uuid[]) AND m.outcome IS NULL RETURNING m.id, m.owner_id, m.event, m.task_id",
+        (now, device, ids),
+    ).fetchall()
+    tasks = _tasks(connection, [row[3] for row in rows if row[3] is not None])
+    actor = Actor("device", device)
+    found = []
+    for message, owner, event, task_id in sorted(rows, key=lambda row: str(row[0])):
+        detail = _detail(message, ORCHESTRATOR, event, DELIVERED, key)
+        task = None if task_id is None else tasks.get(task_id)
+        found.append(_audit_row(actor, task, owner, now=now, detail=detail, device=device))
     return found
 
 
-def telegram_devices(connection: Connection, owner: UUID) -> list[UUID]:
-    """The device that is to send the owner's Telegram messages now (none without one)."""
-    newest = hosted.newest_main(connection, owner)
-    return [] if newest is None or newest[1] is None else [newest[1]]
-
-
-def telegram_outcome(
-    connection: Connection,
-    device: UUID,
-    key: UUID,
-    outcome: str,
-    *,
-    session: UUID,
-    covers: list[UUID],
-    now: datetime,
-    code: str | None = None,
-) -> dict[str, Any]:
-    """The device's outcome of the Telegram message `key` (module docstring): `404 not_found` for an unknown message
-    and unless `session` on the calling device is the newest main session of the owner's hosted orchestrator;
-    `delivered` and `refused` (with its code) are stored once and audited, a repeat or another outcome after them
-    changes nothing; `held` changes nothing."""
-    if covers != [key]:
-        raise HubError("request_invalid", detail={"pointers": ["/covers"]})
-    found = connection.execute(
-        "SELECT owner_id, task_id, event, outcome FROM hub.monitor_message WHERE id = %s AND channel = 'telegram'"
-        " FOR UPDATE",
-        (key,),
-    ).fetchone()
-    if found is None or hosted.newest_main(connection, found[0]) != (session, device):
-        raise HubError("not_found")
-    owner, task_id, event, stored = found
-    if stored is not None:
-        unchanged()
-        return {"state": stored}
-    if outcome == HELD:
-        unchanged()
-        return {"state": "open"}
-    kept = None if outcome == DELIVERED else (code or REFUSED_CODE)
-    connection.execute(
-        "UPDATE hub.monitor_message SET outcome = %s, code = %s, outcome_at = %s, outcome_by = %s WHERE id = %s",
-        (outcome, kept, now, device, key),
-    )
-    task = None
-    if task_id is not None:
-        row = connection.execute(f"SELECT {_TASK} FROM hub.task t WHERE t.id = %s", (task_id,)).fetchone()
-        task = None if row is None else TaskRow(*row)
-    detail = _detail(key, TELEGRAM, event, outcome, kept)
-    _audit(connection, Actor("device", device), task, owner, now=now, detail=detail, device=device)
-    return {"state": outcome}
+def _tasks(connection: Connection, ids: list[UUID]) -> dict[UUID, TaskRow]:
+    if not ids:
+        return {}
+    rows = connection.execute(f"SELECT {_TASK} FROM hub.task t WHERE t.id = ANY(%s::uuid[])", (ids,)).fetchall()
+    return {row[0]: TaskRow(*row) for row in rows}

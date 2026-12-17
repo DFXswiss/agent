@@ -4562,6 +4562,9 @@
   "contracts/audit/monitor.restart.json": {
    "/properties/attempt/maximum": "retry"
   },
+  "contracts/audit/monitor.orchestrator.json": {
+   "/properties/attempt/maximum": "retry"
+  },
   "contracts/api/workgroup-merge-orders.response.json": {
    "/properties/orders/maxItems": "page"
   }

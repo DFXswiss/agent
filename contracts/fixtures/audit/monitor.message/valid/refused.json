@@ -1,7 +1,0 @@
-{
-  "notice_id": "0193a1b2-0000-7000-8000-000000000004",
-  "channel": "telegram",
-  "event": "test",
-  "outcome": "refused",
-  "code": "no_linked_chat"
-}

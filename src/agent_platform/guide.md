@@ -2623,13 +2623,15 @@ agent-platform telegram link   # answers the code at once (`--wait` only with `-
 agent-platform telegram link --request <request_id> --wait 60
 agent-platform telegram unlink <telegram_user_id>
 agent-platform telegram disconnect
-agent-platform telegram test   # one test message of the monitors' alerts to the linked chats (ADR-1495)
+agent-platform telegram test   # one test message of the monitors' alerts, through the orchestrator (ADR-1495)
 ```
 
-A monitor that has had no successful run for its stale time is told to the linked chats straight from the hub, without
-any model turn (ADR-1495): `Monitor #<n> läuft seit <HH:MM> nicht mehr: <Grund>. Neustart läuft|gescheitert.`, once
-more when the restart failed for good, and `Monitor #<n> läuft wieder.` when it runs again.
-`telegram test` sends one such message, so the user sees that the path works.
+A monitor that has had no successful run for its stale time is told to the linked chats through the hosted
+orchestrator, which passes the hub's text on word for word (ADR-1495): `Monitor #<n> läuft seit <HH:MM> nicht mehr:
+<Grund>. Neustart läuft|gescheitert.`, once more when the restart failed for good, and `Monitor #<n> läuft wieder.`
+when it runs again.
+While such a message waits and the orchestrator's session has ended, the hub starts it again.
+`telegram test` orders one such message, so the user sees that the path works.
 
 The guest of the orchestrator's session turns a Telegram text into the prompt with one command of its own, which only
 the guest runs and which is not available to you or the model (neither on a command line nor through `run`); the

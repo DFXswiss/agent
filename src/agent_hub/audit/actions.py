@@ -26,6 +26,7 @@ AUDIT_ACTIONS = frozenset(
         "monitor.turn",
         "monitor.restart",
         "monitor.message",
+        "monitor.orchestrator",
         "read.modes",
         "read.task.monitor",
         "read.task.glance",

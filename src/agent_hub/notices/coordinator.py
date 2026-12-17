@@ -64,19 +64,9 @@ def listed(connection: Any, device: UUID, limit: int) -> list[dict[str, Any]]:
 
 
 def outcome(
-    connection: Any,
-    device: UUID,
-    key: UUID,
-    outcome: str,
-    *,
-    session: UUID,
-    covers: list[UUID],
-    now: datetime,
-    code: str | None = None,
+    connection: Any, device: UUID, key: UUID, outcome: str, *, session: UUID, covers: list[UUID], now: datetime
 ) -> dict[str, Any]:
-    """The device's outcome of the job `key` handed to `session` (module docstring); a refusal's `code` changes
-    nothing."""
-    del code
+    """The device's outcome of the job `key` handed to `session` (module docstring)."""
     if covers != [key]:
         raise HubError("request_invalid", detail={"pointers": ["/covers"]})
     row = connection.execute(

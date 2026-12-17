@@ -9,8 +9,7 @@
       "type": "string",
       "enum": [
         "monitor",
-        "coordinator",
-        "telegram"
+        "coordinator"
       ]
     },
     "outcome": {
@@ -35,7 +34,7 @@
     "code": {
       "type": "string",
       "pattern": "^[a-z0-9_]{1,64}$",
-      "description": "the guest's code of a refusal, or for the kind telegram the device's (no_bot, no_linked_chat, token_revoked, send_failed; ADR-1495); only with refused"
+      "description": "the guest's code of a refusal; only with refused"
     }
   },
   "required": [
