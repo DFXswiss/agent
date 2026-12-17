@@ -46,7 +46,11 @@ The task 01a28589 passed on the order as the owner's request, in these words of 
 - Such an additional repository is listed in `hub.core_repo` with `coordinated` false and without branches.
 - A change of the setting writes the list in the transaction of the `PUT` and sends the frame `pulls`: the reader reads a new repository in its next reconciliation, within about a minute, without a code change or a deploy.
 - A repository the setting drops is unlisted (`unlisted_at`); nothing is deleted.
-- Only a coordinated repository takes part in A38 coordination: the device's list of core repositories, the task links by operation and by title (written and read), merge obligations, the stages of merged pull requests, automatic conflict resolution, the auto-merge facts the hub builds and their reasons, the coordinator's facts and carry-over, and the open-pull guard of [ADR-1517](1517-no-open-pull-request-without-a-working-session.md) read `coordinated` rows only.
+- Only a coordinated repository takes part in A38 coordination; these read `coordinated` rows only:
+  - the device's list of core repositories, the task links by operation and by title (written and read) and merge obligations;
+  - the stages of merged pull requests and automatic conflict resolution;
+  - the auto-merge facts the hub builds and their reasons, and the coordinator's facts and carry-over;
+  - the open-pull guard of [ADR-1517](1517-no-open-pull-request-without-a-working-session.md).
 - `tests/platform/hub/pulls/test_coordinated_reads.py` fails on every statement of the hub that takes a listed `hub.core_repo` row without reading `coordinated`, except the reader's own modules, so a coordination reader added later reads it too.
 - For coordination a repository with `coordinated` false is what an unlisted one was before: one moved from `core_repos.json` into the setting keeps its rows and task links (E-66), and no coordination acts on them any more.
 - The reads of ADR-1137 section 7 read `coordinated` rows only as well: the summary, the list, one pull request, the change feed and the ignore list; only the counts of section 3 take the other rows.
