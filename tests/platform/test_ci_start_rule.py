@@ -106,14 +106,16 @@ RELEASE_REPORT_STEP: dict[str, Any] = {
         '  gh api -X POST "repos/$REPO/actions/workflows/platform-release-gate.yml/dispatches" -f ref=main ||\n'
         '    echo "::warning::release gate not dispatched; the run\'s events and its schedule judge the suite"\n'
         "else\n"
-        '  echo "::notice::the release gate of main does not know the release suites yet; not dispatched"\n'
+        '  echo "::notice::not dispatched: the gate of main does not name the release suites or was not read"\n'
         "fi\n"
     ),
 }
 """The one step of a `report <suite>` job: it dispatches the release gate on main (a dispatch with the workflow token
 starts a run, no other event of the run would), but only when main's gate file names the release suites: an older gate
 of main would dispatch each suite's own workflow, which cancels the called suite in its group and runs it again (Review
-2 of #1498, finding 1). A failed read or dispatch is a notice or a warning, never a red check."""
+2 of #1498, finding 1). A failed read or dispatch is a notice or a warning, never a red check. The required
+`pull_request` run of main's older gate is not reached by this step and may still run a suite twice on the release
+that brings the release suites (`.github/workflows/platform-release-suites.yml`, its header)."""
 
 
 def release_suites_jobs() -> dict[str, dict[str, Any]]:
@@ -166,7 +168,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
     f"{WF}{RELEASE_GATE_FILE}": "85954d4b84c211fd92ede8f46ba700c5698d48befd27cb530f55f65a37362306",
-    f"{WF}{RELEASE_SUITES_FILE}": "7b3bb7ddc70021b836e76168fbce07c612bc747797592933b227ad30ed38d9ff",
+    f"{WF}{RELEASE_SUITES_FILE}": "18e8331f18d1bebf4c92a5d96de6060d9cbc0a9f5d98f4a795959698b3da30b6",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -1725,8 +1727,8 @@ esac
     [
         ("SUITES = 'platform-release-suites.yml'", "ok", True, ""),
         ("SUITES = 'platform-release-suites.yml'", "fail", True, "::warning::release gate not dispatched"),
-        ("HEAVY = {'test.yml': 'test'}", "ok", False, "::notice::the release gate of main does not know"),
-        ("fail", "ok", False, "::notice::the release gate of main does not know"),
+        ("HEAVY = {'test.yml': 'test'}", "ok", False, "::notice::not dispatched"),
+        ("fail", "ok", False, "::notice::not dispatched"),
     ],
 )
 def test_the_report_step_dispatches_only_a_gate_of_main_that_knows_the_release_suites(
