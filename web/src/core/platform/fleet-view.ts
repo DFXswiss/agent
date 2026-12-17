@@ -297,7 +297,6 @@ export interface DeviceName {
 // "28 cores", "18-Kerne")
 // a hardware word ends at a space, a bracket or a separator, never inside a word ("dfx-m4" stays whole)
 const BOUNDARY = String.raw`[\s·•|,;:/()[\]{}–—]`;
-const SEPARATOR = String.raw`[\s·•|,;:/()[\]{}–—-]`;
 const AFTER = String.raw`(?=$|${BOUNDARY})`;
 const BEFORE = String.raw`(?<=^|${BOUNDARY})`;
 const LABEL_HARDWARE = [
@@ -306,17 +305,21 @@ const LABEL_HARDWARE = [
   String.raw`\d+(?:[.,]\d+)?\s*(?:[kmgt]i?b)(?:\s+(?:ram|ssd|hdd|disk|platte|speicher|memory|unified\s+memory))?`,
   String.raw`\d+\s*-?\s*(?:cores?|kerne?|cpus?|vcpus?|threads?)(?:\s+(?:cpu|gpu))?`,
 ].map((form) => new RegExp(`${BEFORE}${form}${AFTER}`, 'giu'));
-const LEFT_OVER = new RegExp(String.raw`^${SEPARATOR}+|${SEPARATOR}+$`, 'gu');
+const PLAIN_SEPARATOR = String.raw`[\s·•|,;:/–—-]`;
+const LEFT_OVER_PLAIN = new RegExp(String.raw`^${PLAIN_SEPARATOR}+|${PLAIN_SEPARATOR}+$`, 'gu');
+const WRAPPED = /^[([{]([^()[\]{}]*)[)\]}]$/u;
 const EMPTY_BRACKETS = /[([{][\s·•|,;:/–—-]*[)\]}]/gu;
 const REPEATED_SEPARATORS = /\s*([·•|,;/–—]|\s-\s)\s*(?:(?:[·•|,;/–—]|\s-\s)\s*)+/gu;
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
-/** A label without the hardware it also writes (module comment): the device's own hardware name `hint` in any form, a
- *  Mac's hardware name, a chip and sizes, with the separators they leave; null when nothing else is left (a label that
- *  is only hardware). */
+/** A label without the hardware it also writes (module comment): the device's own hardware name `hint` in any form
+ *  where it is a model of several words, a Mac's hardware name, a chip and sizes, with the separators they leave; null
+ *  when nothing else is left (a label that is only hardware). A hardware name of one word is the host name the runner
+ *  sends for a computer without a model (`agent_runner.hardware`): that is the device's own name, never hardware to
+ *  take away ("dfx02 GPU box" with the hardware name "dfx02" stays whole). */
 export function shortLabel(label: string, hint: string | undefined): string | null {
-  const own = hint?.trim() ?? '';
-  // a hardware name that is a host name ("dfx02" on a computer without a model) may be the very name the label holds
+  const trimmed = hint?.trim() ?? '';
+  const own = /\s/.test(trimmed) ? trimmed : '';
   const withHint = own === '' ? null : withoutHardware(label, own);
   return withHint ?? withoutHardware(label, '');
 }
@@ -331,7 +334,17 @@ function withoutHardware(label: string, own: string): string | null {
     before = rest;
     rest = rest.replace(EMPTY_BRACKETS, ' ');
   } while (rest !== before);
-  rest = rest.replace(REPEATED_SEPARATORS, ' $1 ').replace(/\s+/g, ' ').replace(LEFT_OVER, '').trim();
+  rest = rest.replace(REPEATED_SEPARATORS, ' $1 ').replace(/\s+/g, ' ');
+  // the separators left at either end go, and with them a bracket only where it lost its partner or wraps all that is
+  // left ("(dfx256)"); a pair of brackets inside the name stays ("dfx02 (Zurich office)")
+  do {
+    before = rest;
+    rest = rest.replace(LEFT_OVER_PLAIN, '');
+    const wrapped = WRAPPED.exec(rest);
+    if (wrapped !== null) rest = wrapped[1]!;
+    if (/^[([{]/.test(rest) && !/[)\]}]/.test(rest)) rest = rest.slice(1);
+    if (/[)\]}]$/.test(rest) && !/[([{]/.test(rest)) rest = rest.slice(0, -1);
+  } while (rest !== before);
   return rest === '' ? null : rest;
 }
 

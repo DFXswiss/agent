@@ -1977,9 +1977,14 @@ describe('platform overview: live values first, short names and the total (after
     );
     expect(within(total()).getByTestId('platform-fleet.total.cores')).toHaveTextContent(/^212$/);
     expect(within(total()).getByTestId('platform-fleet.total.ram')).toHaveTextContent(/^1,376 GiB$/);
-    // the sums beside the word from md on, in sight without scrolling to their columns; a phone's card has their lines
+    // each sum once per width (06-web.md §12.3b): from md on below the word, in sight without scrolling, the column
+    // cells then empty; on a phone only the lines of the card
     expect(within(total()).getByTestId('platform-fleet.total.glance').className).toContain('hidden');
     expect(within(total()).getByTestId('platform-fleet.total.glance').className).toContain('md:flex');
+    for (const sum of ['cores', 'ram']) {
+      expect(within(total()).getByTestId(`platform-fleet.total.${sum}`).className).toContain('md:hidden');
+    }
+    expect(within(total()).queryByTestId('platform-fleet.total.glance.cores.reported')).toBeNull();
     // sums only: no share, no bar, no percentage in the row
     expect(within(total()).queryByRole('meter')).toBeNull();
     expect(total().textContent).not.toMatch(/%/);
@@ -2012,7 +2017,9 @@ describe('platform overview: live values first, short names and the total (after
       /^184reported by 8 of 9 devices$/,
     );
     expect(within(total()).getByTestId('platform-fleet.total.ram')).toHaveTextContent(/^–$/);
-    expect(within(total()).getByTestId('platform-fleet.total.glance')).toHaveTextContent(/^184 logical CPU cores$/);
+    expect(within(total()).getByTestId('platform-fleet.total.glance')).toHaveTextContent(
+      /^184 logical CPU coresreported by 8 of 9 devices$/,
+    );
     cleanup();
     // neither sum known: no line of sums beside the word
     await landing((w) =>

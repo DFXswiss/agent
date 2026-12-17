@@ -604,25 +604,33 @@ function LiveBar(props: { readonly share: number | null; readonly label: string;
 const gibOf = (mib: number, number: (value: number) => string): string =>
   `${number(Math.round((mib / 1024) * 10) / 10)} GiB`;
 
-/** A sum of the hub's `hardware_total`; while not every listed device reported its figure, the hub's two counts
- *  beside it as they came ("reported by 8 of 9 devices", rule E-58: no difference of the page's own). */
+/** While not every listed device reported a figure of a sum, the hub's two counts as they came ("reported by 8 of 9
+ *  devices", rule E-58: no difference of the page's own); nothing otherwise. */
+function Reported(props: { readonly reported: number; readonly devices: number; readonly testId: string }) {
+  const { t } = useI18n();
+  const units = useUnits();
+  const { reported, devices, testId } = props;
+  if (reported >= devices) return null;
+  return (
+    <span className="text-xs font-normal text-gray-600" data-testid={testId}>
+      {t('platform-fleet.total.reported', { reported: units.number(reported), devices: units.number(devices) })}
+    </span>
+  );
+}
+
+/** A sum of the hub's `hardware_total` as a line of the total's card on a phone; from `md` on the sum stands below the
+ *  word "Total" instead, so each sum is shown once per width (06-web.md §12.3b). */
 function TotalFigure(props: {
   readonly value: string | null;
   readonly reported: number;
   readonly devices: number;
   readonly testId: string;
 }) {
-  const { t } = useI18n();
-  const units = useUnits();
   const { value, reported, devices, testId } = props;
   return (
-    <span className="inline-flex min-w-0 flex-col items-end" data-testid={testId} data-reported={reported}>
+    <span className="inline-flex min-w-0 flex-col items-end md:hidden" data-testid={testId} data-reported={reported}>
       <span className="whitespace-nowrap font-semibold tabular-nums">{value ?? '–'}</span>
-      {value !== null && reported < devices && (
-        <span className="text-xs font-normal text-gray-600" data-testid={`${testId}.reported`}>
-          {t('platform-fleet.total.reported', { reported: units.number(reported), devices: units.number(devices) })}
-        </span>
-      )}
+      {value !== null && <Reported reported={reported} devices={devices} testId={`${testId}.reported`} />}
     </span>
   );
 }
@@ -637,11 +645,15 @@ function useHardwareFooter(total: HardwareTotal | null): TableFooter | undefined
   if (total === null) return undefined;
   const cores = total.cpus === null ? null : units.number(total.cpus);
   const ram = total.memory_total_mib === null ? null : gibOf(total.memory_total_mib, units.number);
-  // the sums once more beside the word "Total" from `md` on, in sight without scrolling to their columns; a phone's card
-  // has a line of each already
+  // from `md` on the sums stand below the word "Total", in sight without scrolling to their columns, whose cells then stay
+  // empty; a phone's card has a line of each instead (`TotalFigure`)
   const glance = [
-    cores === null ? null : t('platform-fleet.total.cores', { count: cores }),
-    ram === null ? null : t('platform-fleet.total.ram', { value: ram }),
+    cores === null
+      ? null
+      : { id: 'cores', text: t('platform-fleet.total.cores', { count: cores }), reported: total.cpus_devices },
+    ram === null
+      ? null
+      : { id: 'ram', text: t('platform-fleet.total.ram', { value: ram }), reported: total.memory_devices },
   ].filter((part) => part !== null);
   return {
     label: t('platform-fleet.total'),
@@ -658,8 +670,13 @@ function useHardwareFooter(total: HardwareTotal | null): TableFooter | undefined
             // one sum per line, so the name column keeps the width of the names
             <span className="hidden text-sm font-medium md:flex md:flex-col" data-testid="platform-fleet.total.glance">
               {glance.map((part) => (
-                <span key={part} className="whitespace-nowrap">
-                  {part}
+                <span key={part.id} className="flex flex-col" data-testid={`platform-fleet.total.glance.${part.id}`}>
+                  <span className="whitespace-nowrap">{part.text}</span>
+                  <Reported
+                    reported={part.reported}
+                    devices={total.devices}
+                    testId={`platform-fleet.total.glance.${part.id}.reported`}
+                  />
                 </span>
               ))}
             </span>
