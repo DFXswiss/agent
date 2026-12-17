@@ -61,6 +61,7 @@ The owner answered the orchestrator's finding that open draft pull requests of D
 ### 4. The orchestrator reads which task answers for a pull request
 
 - `pr show` and `pr list` run in a session (`agent_platform.relay.SESSION_ALLOWED`): both only read (`GET`), which the hub and the runner already admit for the orchestrator's agent; `pr link`, `unlink`, `fix-conflicts` and `auto-fix` stay refused.
+  Since [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) the session's deny-list `relay.SESSION_REFUSED` replaces that allow-list, and the hosted orchestrator runs every `pr` command its user may run.
 - `task list --org` with a filter the tool applies (`--search`, a sealed field such as `--repo`, a custom field) reads every page of each workgroup's list (`agent_platform.sessions.filtered_here`); a list without one keeps its bound.
 
 ### 5. Amendment by ADR-1490: a head the supervision woke or escalated is the supervision's

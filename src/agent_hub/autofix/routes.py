@@ -6,8 +6,8 @@
   (ADR-1137), so no link is mapped.
 - `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` (`wg:write` on the workgroup of the pull request's
   newest task link; `org:admin` for one no task is linked to yet): a person switches auto-fix of one pull request on
-  or off (`setting.set_setting`); an agent whose pairing belongs to a session (`modes.choice.session_of_agent`) is
-  refused `403 forbidden`.
+  or off (`setting.set_setting`); an agent that acts as a session (`modes.choice.session_agent`) is refused `403
+  forbidden`; the user's hosted orchestrator switches it for its user (ADR-1528).
 - `GET /v1/device/fix-orders` and `POST /v1/device/fix-orders/{id}` (`device:wg`): the hand-over of the hub's orders to
   the device of the responsible task's newest main session (`delivery`).
 
@@ -29,7 +29,7 @@ from agent_hub.errors import HubError
 from agent_hub.features import AUTO_FIX_CONFLICTS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
-from agent_hub.modes.choice import session_of_agent
+from agent_hub.modes.choice import session_agent
 from agent_hub.orgs import rights
 from agent_hub.pulls.routes import NAME_RE, NUMBER_MAX, NUMBER_RE, OWNER_RE
 from agent_hub.sessions.effects import Effects
@@ -86,7 +86,7 @@ async def get_pulls_auto_fix(
 def _set(context: HubContext, principal: Principal, org: UUID, ref: tuple[str, int], value: str) -> dict[str, Any]:
     user = cast(UUID, principal.principal_id)
     with context.pool.connection() as connection, connection.transaction():
-        session = session_of_agent(connection, principal) is not None
+        session = session_agent(connection, principal)
         return setting.set_setting(
             connection,
             user,

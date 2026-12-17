@@ -8,12 +8,14 @@ An agent signs every request with its Ed25519 key under the key ID `agent.<32 he
 - otherwise the principal of kind `agent` acting for its user (`principal_id` = user ID, audit actor `user`) with
   `attributes` `agent_id`, `state` (`confirmed` or `active`) and `own_identity` (the agent signs log entries, events,
   wraps and records under its own ID, ADR-082; `agents.identity.actor`) and `orchestrator` (the agent of a session
-  whose task has the built-in profile `orchestrator`, ADR-320: the pipeline admits only its orchestration routes) and
-  the verifier of the agent's key.
+  whose task has the built-in profile `orchestrator`, ADR-320: the pipeline admits it on every route of its user but
+  `agents.scope.ORCHESTRATOR_EXCEPTIONS`, ADR-1528), `in_session` (the agent's pairing belongs to a platform session -
+  the hosted orchestrator or a main orchestrator made from a session -, which the gate refuses the same exceptions)
+  and the verifier of the agent's key.
 
-The `orchestrator` flag comes from the profile snapshot of the agent's own task, the same marker the runner's relay
-filters by (`agent_runner.orchestrator.scope`). Only the hosted orchestrator's task gets that snapshot, at its
-creation, and it never loses it (`hosted.locked`), so the limit holds for the agent's whole life. Hub migration
+The `orchestrator` flag comes from the profile snapshot of the agent's own task. Only the hosted orchestrator's task
+gets that snapshot, at its creation, and it never loses it (`hosted.locked`), so the exceptions hold for the agent's
+whole life. Hub migration
 `0092_orchestrator_profile_hosted_only` aligned the stored snapshots with this rule: every task created as a hosted
 orchestrator has the built-in `orchestrator`, and every other task or child session with that snapshot has it renamed
 to `orchestrator_assigned`.
@@ -61,13 +63,13 @@ def resolve_agent(context: KeyContext, key_id: str) -> ResolvedKey | None:
         row = connection.execute(
             "SELECT a.state, a.sig_pub, a.user_id, a.expires_at, u.disabled_at IS NOT NULL, a.own_identity,"
             " EXISTS (SELECT 1 FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
-            " WHERE s.id = a.session_id AND t.agent_profile->>'name' = %s)"
+            " WHERE s.id = a.session_id AND t.agent_profile->>'name' = %s), a.session_id IS NOT NULL"
             " FROM hub.agent a LEFT JOIN hub.principal u ON u.id = a.user_id WHERE a.id = %s",
             (ORCHESTRATOR, agent_id),
         ).fetchone()
         if row is None:
             return None
-        state, sig_pub, user_id, expires_at, disabled, own_identity, orchestrator = row
+        state, sig_pub, user_id, expires_at, disabled, own_identity, orchestrator, in_session = row
     if state == "open" or (state == "confirmed" and expires_at <= now):
         return None
     principal = Principal(
@@ -76,7 +78,13 @@ def resolve_agent(context: KeyContext, key_id: str) -> ResolvedKey | None:
         principal_id=user_id,
         actor_kind="user",
         attributes=MappingProxyType(
-            {"agent_id": agent_id, "state": state, "own_identity": own_identity, "orchestrator": orchestrator}
+            {
+                "agent_id": agent_id,
+                "state": state,
+                "own_identity": own_identity,
+                "orchestrator": orchestrator,
+                "in_session": in_session,
+            }
         ),
     )
     refusal = "key_revoked" if state == "revoked" or disabled else None

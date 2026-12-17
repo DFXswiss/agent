@@ -27,7 +27,7 @@ from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import publish
 from tests.platform.hub.autofix.pulls_double import AT, BASE, BASE2, HEAD, HEAD2, PullsDouble
-from tests.platform.hub.automerge.test_decision import session_agent
+from tests.platform.hub.automerge.test_decision import hosted_agent, session_agent
 from tests.platform.hub.conftest import contracts_registry, switched_off
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.contexts.test_pr_watch import KEY, failed, item, report, scene, state, watched
@@ -932,6 +932,20 @@ def test_the_sweep_takes_every_waiting_order_in_turn(checkpoints: Checkpoints, p
 
 
 # ------------------------------------------------------------------------------------------ part D: opt-out
+
+
+def test_the_hosted_orchestrator_switches_auto_fix_for_its_user(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """ADR-1528: the user's hosted orchestrator switches auto-fix of a pull request off and on as its user does, and
+    every change is audited once; an ordinary session's agent stays refused (the test below)."""
+    desk = checkpoints.outbox.desk
+    pull, _task, session = linked(checkpoints, pulls)
+    decide(checkpoints, pull)
+    agent = hosted_agent(checkpoints, session, session_agent(checkpoints, session))
+    status, body = setting(checkpoints, pull, "off", agent)
+    assert (status, body["setting"], body["effective"]) == (200, "off", False)
+    status, body = setting(checkpoints, pull, "on", agent)
+    assert (status, body["setting"], body["effective"]) == (200, "on", True)
+    assert [row[3]["setting"] for row in audit_rows(desk, store.AUDIT_SETTING)] == ["off", "on"]
 
 
 def test_a_person_switches_auto_fix_of_a_pull_request_off_and_on(checkpoints: Checkpoints, pulls: PullsDouble) -> None:

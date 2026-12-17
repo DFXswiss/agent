@@ -14,7 +14,8 @@ export const vmStateKey = (state: string): string =>
   (VM_STATES as readonly string[]).includes(state) ? `monitoring.vm-state.${state}` : 'platform-fleet.vm.state.other';
 
 /** A VM needs attention: it was set aside after a failed restart, or its fresh memory sample raised an alarm (below
- *  the reserve, memory pressure, a process ended for lack of memory: 08-monitoring.md section 1.1). */
+ *  the reserve, memory pressure, a process ended for lack of memory: 08-monitoring.md section 1.1). VM monitoring: it
+ *  opens the VM's group on the device's page and changes nothing of the device (08-monitoring.md section 1.2). */
 export const vmNeedsAttention = (vm: FleetVm): boolean => vm.broken || (vmMemory(vm.latest)?.alarms.length ?? 0) > 0;
 
 /** A group of a device's VMs needs attention: it holds a VM set aside (the hub's count) or a listed VM that does. */
@@ -25,20 +26,19 @@ export const groupNeedsAttention = (entry: VmGroupEntry): boolean =>
 export const vmCount = (device: FleetDevice): number =>
   GROUPS.reduce((sum, group) => sum + device.group_counts[group], 0);
 
-/** A device needs attention: it is offline or not certified, its hub cannot reach it, its capacity is low, or it
- *  holds a VM set aside. */
+/** A device needs attention for its physical host only (08-monitoring.md section 1.2): it is offline or not certified,
+ *  its hub cannot reach it, or the hub flags its capacity as low. A VM set aside after a failed restart and a VM's
+ *  memory alarm are events of that VM: they open its group on the device's page (`groupNeedsAttention`), never the
+ *  device's attention, its place in the order "needs attention first" or the filter "needs attention". */
 export const deviceNeedsAttention = (device: FleetDevice): boolean =>
-  !device.online ||
-  device.state !== 'active' ||
-  device.latest?.reachable === false ||
-  device.capacity_low ||
-  device.group_counts.broken > 0;
+  !device.online || device.state !== 'active' || device.latest?.reachable === false || device.capacity_low;
 
 /** The figures the page opens with (rule E-58: each a value of the hub or a number of its rows, no sum of the page's
  *  own): the hub's counts of the whole platform – the inventory of VMs (`vms`) apart from the work they carry now
- *  (`activeVms`, `activeSessions`) and the paused devices apart from the online ones –, its count of the VMs with a
- *  memory alarm (`summary.memory_alarms`, the figure "VMs that need attention" the page always showed), and the listed
- *  devices the hub flags as low on capacity. A figure an older hub does not send is null ("not known"). */
+ *  (`activeVms`, `activeSessions`) and the paused devices apart from the online ones – and the listed devices the hub
+ *  flags as low on capacity. A figure an older hub does not send is null ("not known"). The hub's count of the VMs
+ *  with a memory alarm (`summary.memory_alarms`) is a figure of VM monitoring: the device lists show it nowhere
+ *  (08-monitoring.md section 1.2, 06-web.md section 7.6); a VM's alarm stands in its line on the device's page. */
 export interface FleetCounts {
   readonly devices: number;
   readonly online: number;
@@ -46,13 +46,12 @@ export interface FleetCounts {
   readonly vms: number;
   readonly activeVms: number | null;
   readonly activeSessions: number | null;
-  readonly alarms: number;
   /** The listed devices whose capacity is low (the hub's flag `capacity_low`). */
   readonly low: number;
 }
 
 export function fleetCounts(fleet: Fleet): FleetCounts {
-  const { devices, online, paused, vms, memory_alarms: alarms } = fleet.summary;
+  const { devices, online, paused, vms } = fleet.summary;
   return {
     devices,
     online,
@@ -60,8 +59,51 @@ export function fleetCounts(fleet: Fleet): FleetCounts {
     vms,
     activeVms: fleet.summary.active_vms,
     activeSessions: fleet.summary.active_sessions,
-    alarms,
     low: fleet.devices.filter((device) => device.capacity_low).length,
+  };
+}
+
+// --- the values of the physical host ---
+//
+// What the page of one device says about its host (08-monitoring.md section 1.2), each from where the runner measures
+// it, never from a VM:
+//
+// - measured on the host: the CPU (`cpu_ratio` of the device sample against the device's `cpus`), the physical RAM in
+//   use (`mem_used_bytes` of `mem_limit_bytes`, as macOS counts it, ADR-953), the volume that holds the VMs
+//   (`disk_used_bytes` of `disk_limit_bytes`) and, only while the sample names no disk (06-web.md section 12.3b: the
+//   same volume once, as the card does with `capacityDetails`), its free disk as the runner reports it in its capacity
+//   (`capacity.disk_free_mib`, `df` of `$LIMA_HOME`);
+// - not measured: the macOS memory pressure and the host's swap – no runner reports them today, so they read "not
+//   measured", never 0 and never a guest's pressure or swap in their place;
+// - the room for VMs, as the hub judges it (CAPACITY-STATE): the RAM really free for VMs (a measurement) apart from the
+//   RAM promised to the VMs and the VMs waiting in the device's queue (reservations, not use).
+//
+// A figure the runner did not report (an older runner) is null: a dash, never estimated.
+
+const MIB = 1024 * 1024;
+
+/** A host value the runner reports none of today (08-monitoring.md section 1.2): shown as "not measured". */
+export const NOT_MEASURED = 'not_measured' as const;
+
+export interface HostValues {
+  /** The free disk of the VM volume in bytes (`capacity.disk_free_mib`); null where the runner reports none, and null
+   *  while the newest sample names the volume's used and total bytes (the page shows the disk once). */
+  readonly diskFreeBytes: number | null;
+  /** The macOS memory pressure of the host: no runner measures it. */
+  readonly pressure: typeof NOT_MEASURED;
+  /** The swap of the host: no runner measures it. */
+  readonly swap: typeof NOT_MEASURED;
+}
+
+/** The host values of a device that its row and figures do not already carry (module comment above). */
+export function hostValues(device: FleetDevice): HostValues {
+  const free = device.capacity.disk_free_mib;
+  const disk = device.latest;
+  const diskShown = disk != null && disk.disk_used_bytes != null && disk.disk_limit_bytes != null;
+  return {
+    diskFreeBytes: diskShown || !Number.isSafeInteger(free) || (free as number) < 0 ? null : (free as number) * MIB,
+    pressure: NOT_MEASURED,
+    swap: NOT_MEASURED,
   };
 }
 
@@ -127,7 +169,6 @@ export interface HardwareTotals {
   readonly diskBytes: number | null;
 }
 
-const MIB = 1024 * 1024;
 /** A reported figure greater than zero; a missing, malformed or zero figure is not known. */
 const positive = (value: unknown): number | null =>
   Number.isSafeInteger(value) && (value as number) > 0 ? (value as number) : null;
@@ -156,18 +197,28 @@ export const DEVICE_SORTS = [
   'vms',
   'cpu',
   'memory',
+  'disk_use',
 ] as const;
 export type DeviceSort = (typeof DEVICE_SORTS)[number];
 
 /** The columns that hold a number: a person orders them with the most first. */
-export const NUMERIC_SORTS: readonly DeviceSort[] = ['cores', 'ram', 'disk', 'active', 'vms', 'cpu', 'memory'];
+export const NUMERIC_SORTS: readonly DeviceSort[] = [
+  'cores',
+  'ram',
+  'disk',
+  'active',
+  'vms',
+  'cpu',
+  'memory',
+  'disk_use',
+];
 
 /** The ascending order of the devices by a column: by name as the page shows it, by the parts of the hardware name
  *  (a device without the part before every other; the chips by their number, "M3" before "M10"), by the hardware's
  *  figures (a device without the figure before every other), by state (the ones that need attention first, then
  *  online before offline, then open before paused), by the hub's active work (its sessions, then its VMs; a device
- *  whose work the hub did not send before every other), by their VMs, and by the hub's shares of CPU and memory (a
- *  device without a share before every other). The model is ordered by what its column shows (`model`, by default the
+ *  whose work the hub did not send before every other), by their VMs, and by the hub's shares of CPU, memory and disk
+ *  (a device without a share before every other). The model is ordered by what its column shows (`model`, by default the
  *  model of the hardware name): the page also shows a whole hardware name there that is not of a Mac's form. */
 export function deviceOrder(
   column: DeviceSort,
@@ -204,6 +255,7 @@ export function deviceOrder(
     vms: (a, b) => vmCount(a) - vmCount(b),
     cpu: (a, b) => share(a.cpu_share) - share(b.cpu_share),
     memory: (a, b) => share(a.latest?.mem_share) - share(b.latest?.mem_share),
+    disk_use: (a, b) => share(a.latest?.disk_share) - share(b.latest?.disk_share),
   };
   return orders[column];
 }
@@ -220,16 +272,86 @@ export function deviceOrder(
 // control of the row. A device enrolled later takes the next number, so the numbers of the others stay; only a device
 // that leaves the list moves the numbers of the ones enrolled after it.
 
+//
+// The name column shows only the device's own name: a label that also writes the hardware ("dfx02 Mac Studio M3
+// Ultra", "Mac Studio M3 Ultra (dfx03)", "dfx256 · Mac mini M4 Pro · 64 GB") reads by what is left without it, "dfx02"
+// (`shortLabel`), since the hardware stands in columns of its own. Only that presentation of the decrypted label
+// changes, never the label: the whole label stays in the name's title, the search and on the device's page. A label
+// that is nothing but hardware (the hardware name an admin's client wrote as the first label) stays whole, and so does
+// the hardware name of a device without a label: then the hardware name is the only name there is, and the number of
+// the device among the devices of that name tells it apart, as before.
+
 /** Where the shown name of a device comes from. */
 export type DeviceNameSource = 'label' | 'hint' | 'none';
 
 export interface DeviceName {
-  /** The label or the hardware name; null when the admin's client knows none. */
+  /** The label without the hardware it also writes (`shortLabel`), else the label or the hardware name whole; null
+   *  when the admin's client knows none. */
   readonly base: string | null;
   readonly source: DeviceNameSource;
   /** The device's number among the listed devices of the same name, the oldest enrolment first; null when its name
    *  alone tells it apart. */
   readonly number: number | null;
+  /** The whole label where `base` shows only a part of it (`shortLabel`); absent otherwise. */
+  readonly full?: string;
+}
+
+// the hardware a label may write beside the device's name: a Mac's hardware name with or without the maker's word and
+// in any case ("Apple Mac Studio M3 Ultra", "mac mini m4"), a chip alone ("M4 Pro"), a size ("96 GB", "2 TB SSD",
+// "28 cores", "18-Kerne")
+// a hardware word ends at a space, a bracket or a separator, never inside a word ("dfx-m4" stays whole)
+const BOUNDARY = String.raw`[\s·•|,;:/()[\]{}–—]`;
+const AFTER = String.raw`(?=$|${BOUNDARY})`;
+const BEFORE = String.raw`(?<=^|${BOUNDARY})`;
+const LABEL_HARDWARE = [
+  String.raw`(?:apple\s+)?(?:mac(?:book)?|imac)(?:\s+(?:studio|mini|pro|air))*(?:\s+m\d+(?:\s+(?:pro|max|ultra))?)?`,
+  String.raw`m\d+(?:\s+(?:pro|max|ultra))?`,
+  String.raw`\d+(?:[.,]\d+)?\s*(?:[kmgt]i?b)(?:\s+(?:ram|ssd|hdd|disk|platte|speicher|memory|unified\s+memory))?`,
+  String.raw`\d+\s*-?\s*(?:cores?|kerne?|cpus?|vcpus?|threads?)(?:\s+(?:cpu|gpu))?`,
+].map((form) => new RegExp(`${BEFORE}${form}${AFTER}`, 'giu'));
+const PLAIN_SEPARATOR = String.raw`[\s·•|,;:/–—-]`;
+const LEFT_OVER_PLAIN = new RegExp(String.raw`^${PLAIN_SEPARATOR}+|${PLAIN_SEPARATOR}+$`, 'gu');
+const WRAPPED = /^[([{]([^()[\]{}]*)[)\]}]$/u;
+const EMPTY_BRACKETS = /[([{][\s·•|,;:/–—-]*[)\]}]/gu;
+const REPEATED_SEPARATORS = /\s*([·•|,;/–—]|\s-\s)\s*(?:(?:[·•|,;/–—]|\s-\s)\s*)+/gu;
+const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** A label without the hardware it also writes (module comment): the device's own hardware name `hint` in any form
+ *  where it is a model of several words, a Mac's hardware name, a chip and sizes, with the separators they leave; null
+ *  when nothing else is left (a label that is only hardware). A hardware name of one word is the host name the runner
+ *  sends for a computer without a model (`agent_runner.hardware`): that is the device's own name, never hardware to
+ *  take away ("dfx02 GPU box" with the hardware name "dfx02" stays whole). */
+export function shortLabel(label: string, hint: string | undefined): string | null {
+  const trimmed = hint?.trim() ?? '';
+  const own = /\s/.test(trimmed) ? trimmed : '';
+  const withHint = own === '' ? null : withoutHardware(label, own);
+  return withHint ?? withoutHardware(label, '');
+}
+
+function withoutHardware(label: string, own: string): string | null {
+  let rest = label;
+  if (own !== '')
+    rest = rest.replace(new RegExp(`${BEFORE}${escaped(own).replace(/\s+/g, '\\s+')}${AFTER}`, 'giu'), ' ');
+  for (const form of LABEL_HARDWARE) rest = rest.replace(form, ' ');
+  let before: string;
+  do {
+    before = rest;
+    rest = rest.replace(EMPTY_BRACKETS, ' ');
+  } while (rest !== before);
+  rest = rest.replace(REPEATED_SEPARATORS, ' $1 ').replace(/\s+/g, ' ');
+  // the separators left at either end go, and with them a bracket only where it lost its partner or wraps all that is
+  // left ("(dfx256)"); a pair of brackets inside the name stays ("dfx02 (Zurich office)")
+  do {
+    before = rest;
+    rest = rest.replace(LEFT_OVER_PLAIN, '');
+    const wrapped = WRAPPED.exec(rest);
+    if (wrapped !== null) rest = wrapped[1]!;
+    if (/^[([{]/.test(rest) && !/[)\]}]/.test(rest)) rest = rest.slice(1);
+    if (/[)\]}]$/.test(rest) && !/[([{]/.test(rest)) rest = rest.slice(0, -1);
+    // an opening bracket at the end and a closing one at the start never have a partner there
+    rest = rest.replace(/[([{]$/u, '').replace(/^[)\]}]/u, '');
+  } while (rest !== before);
+  return rest === '' ? null : rest;
 }
 
 /** The key that groups devices of the same shown name (no name is a group of its own). */
@@ -243,7 +365,12 @@ export function deviceNames(
 ): ReadonlyMap<string, DeviceName> {
   const bases = devices.map((device): Omit<DeviceName, 'number'> => {
     const label = labels.get(device.device_id)?.trim() ?? '';
-    if (label !== '') return { base: label, source: 'label' };
+    if (label !== '') {
+      const short = shortLabel(label, device.name_hint);
+      return short === null || short === label
+        ? { base: label, source: 'label' }
+        : { base: short, source: 'label', full: label };
+    }
     const hint = device.name_hint?.trim() ?? '';
     return hint === '' ? { base: null, source: 'none' } : { base: hint, source: 'hint' };
   });
@@ -253,12 +380,15 @@ export function deviceNames(
   const left = new Map(total);
   return new Map(
     devices.map((device, index) => {
-      const { base, source } = bases[index]!;
+      const { base, source, full } = bases[index]!;
       const key = same(base);
       const number = left.get(key)!;
       left.set(key, number - 1);
       const ambiguous = base === null || total.get(key)! > 1;
-      return [device.device_id, { base, source, number: ambiguous ? number : null }];
+      return [
+        device.device_id,
+        { base, source, number: ambiguous ? number : null, ...(full !== undefined && { full }) },
+      ];
     }),
   );
 }

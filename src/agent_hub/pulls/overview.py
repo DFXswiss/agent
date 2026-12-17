@@ -13,8 +13,9 @@
   per repository of the setting, in its order, the number of pull requests GitHub lists as open, from the reader's
   rows of that organization (`hub.core_pull` with `state` `open`: drafts, every author, every base, with or without a
   task, also the ones a person ignores). The count is null - "not available", never a false zero - while the
-  organization has no listed row of that repository, the row was never read, its newest read failed (`read_error`)
-  or its newest read is older than `STALE_SECONDS`.
+  organization has no listed row of that repository, the row was never read, its newest read failed (`read_error`,
+  or `read_failure`, which a failed reconciliation records and the next successful read clears) or its newest read is
+  older than `STALE_SECONDS`.
 
 Only the organization's own rows count, so a setting of another organization that names the same repository reads
 nothing of the core organization (ADR-1516 section 3).
@@ -46,7 +47,7 @@ ADR-1137 section 3), so a reader that reads keeps every count, and one that stop
 
 COUNTS: LiteralString = (
     "SELECT s.name, CASE WHEN r.id IS NULL OR r.read_at IS NULL OR r.read_error IS NOT NULL"
-    " OR r.read_at < %(now)s - make_interval(secs => %(stale)s) THEN NULL"
+    " OR r.read_failure IS NOT NULL OR r.read_at < %(now)s - make_interval(secs => %(stale)s) THEN NULL"
     " ELSE (SELECT count(*) FROM hub.core_pull p WHERE p.repo_id = r.id AND p.state = 'open') END"
     " FROM hub.core_pull_overview o CROSS JOIN LATERAL unnest(o.repos) WITH ORDINALITY AS s(name, position)"
     " LEFT JOIN hub.core_repo r ON r.org_id = o.org_id AND r.unlisted_at IS NULL AND r.full_name = lower(s.name)"

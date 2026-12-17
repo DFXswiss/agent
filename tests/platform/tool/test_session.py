@@ -381,86 +381,142 @@ def test_pair_session_options_and_session_mode(orch: Tool, hub: HubFake, tool: T
         ["mcp"],
         ["claude", "sync"],
         ["claude", "service", "install"],
-        ["device", "add"],
-        # review KOR-57 b no. 4: an allow-list; no option that writes a path of the tool's account
+        ["claude", "connect"],
+        ["device", "add", "--this-computer"],
+        ["device", "remove", "--this-computer"],
+        # review KOR-57 b no. 4: no option that writes a path of the tool's account
         ["test", "log", "--session", "s", "--output", "/var/lib/agent-orch/state/state.json"],
         ["test", "log", "--output=/tmp/x"],
         ["install-connector", "--config", "/tmp/x"],
+        ["task", "prompt", "--task", "t", "--file", "/var/lib/agent-orch/state/keys"],
+        # the steps that stay with the person (ADR-1528 section 3)
         ["recovery", "new"],
         ["passkey", "add"],
-        ["github", "connect", "--token", "x"],
-        ["community", "serve"],
+        ["passkey", "remove", "--id", "x"],
         ["agents", "confirm"],
-        ["platform", "invite"],
+        ["agents", "revoke", "--id", "x"],
+        ["credentials", "rotate"],
+        ["vault", "confirm"],
+        ["vault", "decide"],
+        ["vault", "telegram"],
+        ["vault", "send", "--id", "x"],
+        ["vault", "vm", "--id", "x"],
+        ["mailbox", "write", "--id", "x"],
+        ["mailbox", "signin", "--id", "x"],
+        ["rules", "sync"],
+        ["device", "profile", "--device", "d"],
+        # options of one command that act on this computer, also abbreviated
+        ["github", "connect", "--from-gh"],
+        ["github", "connect", "--from"],
+        ["github", "connect", "--private-key", "/var/lib/agent-orch/key.pem"],
+        ["github", "connect", "--private-key=/x"],
+        ["github", "connect", "--priv", "/x"],
+        # the person's steps of a subscription login (screen, click, provider passwords), also abbreviated
+        ["subscriptions", "add", "--vnc"],
+        ["subscriptions", "add", "--vn"],
+        ["subscriptions", "login", "--vnc"],
+        ["subscriptions", "check", "--click", "10,20"],
+        ["subscriptions", "check", "--cli=10,20"],
+        ["subscriptions", "mailbox", "--from-kas"],
+        ["subscriptions", "mailbox", "--from-k"],
+        # the person's confirmation of an organization (ADR-082 section 9.1)
+        ["org", "catch-up", "--org", "o", "--trust", "X"],
+        ["org", "catch-up", "--org", "o", "--tru=X"],
+        ["host", "on"],
+        ["host", "release", "--wg", "w"],
+        ["vnc"],
+        ["window", "new"],
+        ["program", "login"],
+        ["community", "serve"],
+        ["telegram-prompt"],
+        # an option before the command is refused: the top level takes none with a value (fail closed)
         ["--limit", "5", "claude", "sync"],
+        ["--limit", "5", "task", "list"],
         ["mcp", "--socket", "/x", "--extra"],
         ["pair", "--session", "--handover", "--wait"],
         ["--trim"],
     ],
 )
-def test_commands_without_sense_in_a_session_are_refused(orch: Tool, argv: list[str]) -> None:
+def test_the_steps_of_the_person_and_of_this_computer_are_refused(orch: Tool, argv: list[str]) -> None:
     code, document = orch.run(*argv)
     assert (code, document) == (1, {"ok": False, "error": "not_in_session", "next": relay.not_in_session_next()})
+    assert connector.tool_run({"args": argv}, orch.env).get("error") in ("not_in_session", "invalid_argument")
 
 
-ORCHESTRATION = [
+PARITY = [
     ["guide"],
     ["search", "task"],
-    ["status"],  # its own connection, a read
+    ["status"],
     ["task", "create", "--wg", "w", "--text", "-"],
     ["task", "capture", "--wg", "w", "--title", "t", "--assignee", "p"],
-    ["task", "start", "--task", "t"],
     ["task", "prompt", "--task", "t", "--text", "Approved."],
-    ["task", "queue", "--task", "t"],
     ["task", "show", "--task", "t"],
-    ["task", "follow", "--task", "t"],
-    ["task", "wait", "--task", "t"],
-    ["task", "list", "--wg", "w"],
-    ["task", "overview"],
     ["task", "close", "--task", "t"],
-    ["session", "show", "--session", "s"],
     ["session", "stop", "--session", "s"],
-    ["session", "interrupt", "--session", "s"],
     ["modes", "list"],
-    ["task", "mode", "on", "--task", "t", "--mode", "test"],
+    ["task", "mode", "on", "--task", "t", "--mode", "auto_merge"],
     ["task", "mode", "off", "--task", "t", "--mode", "test"],
-    ["task", "create", "--wg", "w", "--text", "-", "--monitor", "5m"],
-    ["monitor", "list"],
     ["monitor", "show", "--task", "t"],
     ["task", "pause", "--task", "t"],
-    ["task", "resume", "--task", "t"],
+    ["telegram", "ask", "--question", "q", "--option", "a", "--option", "b"],
+    # ADR-1528: everything the user may do, for the user
+    ["task", "edit", "--task", "t", "--urgency", "high"],
+    ["task", "edit", "--task", "t", "--status", "s", "--assignee", "p", "--title", "register"],
+    ["task", "profile", "--task", "t"],
+    ["pr", "show", "--repo", "o/r", "--number", "1"],
+    ["pr", "list", "--wg", "w"],
+    ["pr", "auto-merge", "--wg", "w"],
+    ["repo", "ignore", "add", "--org", "o"],
+    ["member", "list", "--org", "o"],
+    ["org", "create", "--name", "x"],
+    ["wg", "create", "--org", "o", "--name", "x"],
+    ["wg", "merge-orders", "--wg", "w"],
+    ["device", "list"],
+    ["whiteboard", "add", "--org", "o", "--text", "-"],
+    ["billing"],
+    ["github", "status"],
+    ["github", "connect", "--token", "x"],
+    ["test", "log", "--session", "s"],
+    ["api", "GET", "/v1/me"],
+    ["community", "post"],
+    ["session", "workvm", "--session", "s"],
+    ["credentials", "list"],
+    ["passkey", "list"],
+    ["agents", "list"],
+    ["platform", "invite"],
+    ["vault", "list"],
+    ["host", "status"],
+    ["telegram", "connect"],
+    ["telegram", "unlink", "1"],
+    ["milestone", "list", "--org", "o"],
+    ["--help"],
+    ["--version"],
+    ["task", "--help"],
 ]
-"""ADR-320 section 3: capture tasks and manage other sessions, nothing else; the working modes of a task are a field
-of the tasks it captures (E-49: its person switches them in the web, KOR-75); a monitor's state is a read and pausing
-or resuming it an orchestration write (ADR-940 section 7)."""
+"""ADR-1528 (the owner's decision of 2026-12-17): the orchestrator runs every command its user may run; the hub judges
+the user's rights. A word of a command's option value (`--title register`) is no command word."""
 
 
-@pytest.mark.parametrize("argv", ORCHESTRATION, ids=lambda argv: " ".join(argv[:2]))
-def test_the_orchestration_commands_are_allowed_in_a_session(argv: list[str]) -> None:
+@pytest.mark.parametrize("argv", PARITY, ids=" ".join)
+def test_every_command_of_the_user_runs_in_a_session(argv: list[str]) -> None:
     assert relay.refused_in_session(argv) is False
 
 
-@pytest.mark.parametrize(
-    "argv",
-    [
-        ["member", "list", "--org", "o"],
-        ["device", "list"],
-        ["whiteboard", "show", "--wg", "w"],
-        ["billing"],
-        ["github", "status"],
-        ["test", "log", "--session", "s"],
-        ["api", "GET", "/v1/me"],
-        ["optimize", "--org", "o"],
-        ["community", "post"],
-        ["task", "profile", "--task", "t"],
-        ["task", "edit", "--task", "t"],
-        ["session", "workvm", "--session", "s"],
-        ["credentials", "list"],
-    ],
-)
-def test_every_other_command_is_refused_in_a_session(argv: list[str]) -> None:
-    """ADR-320 section 3: GitHub, members, workgroups, devices, whiteboards, billing, tests and any other work."""
-    assert relay.refused_in_session(argv) is True
+def test_the_deny_list_names_only_commands_of_the_tool() -> None:
+    """Every entry of `relay.SESSION_REFUSED` is a command (or a group) of the parser, with a reason; a misspelt entry
+    would refuse nothing."""
+    parser = cli.build_parser()
+    for words, reason in relay.SESSION_REFUSED.items():
+        assert reason.strip(), words
+        current: Any = parser
+        for word in words:
+            choices = next(
+                action.choices
+                for action in current._actions
+                if getattr(action, "choices", None) and isinstance(action.choices, dict)
+            )
+            assert word in choices, words
+            current = choices[word]
 
 
 def test_refusal_rules() -> None:
@@ -470,6 +526,55 @@ def test_refusal_rules() -> None:
     assert relay.refused_in_session(["mcp", "--socket=/x"]) is False
     assert relay.refused_in_session(["pair", "--session"]) is False
     assert relay.refused_in_session(["--version"]) is False
+    assert relay.refused_in_session(["--bogus"]) is True
+    # a local option of one command refuses nothing elsewhere: `--pr` of another command stays open
+    assert relay.refused_in_session(["milestone", "link-pr", "--pr", "1"]) is False
+    assert relay.refused_in_session(["github", "connect", "--token", "-"]) is False
+    # a subscription login runs without the person's screen, click or provider passwords
+    assert relay.refused_in_session(["subscriptions", "add", "--org", "o"]) is False
+    assert relay.refused_in_session(["subscriptions", "check", "--relay"]) is False
+    assert relay.refused_in_session(["subscriptions", "list"]) is False
+    assert relay.refused_in_session(["org", "catch-up", "--org", "o"]) is False
+
+
+def test_only_optimize_is_a_group_with_value_options() -> None:
+    """The rule of `relay.SESSION_REFUSED`'s comment: the top level and every group parser but `optimize` take no
+    option with a value, and no entry of the deny-list or of `LOCAL_OPTIONS` lies below `optimize`."""
+    parser = cli.build_parser()
+    found: list[str] = []
+
+    def walk(current: Any, path: list[str]) -> None:
+        children = [
+            action.choices
+            for action in current._actions
+            if getattr(action, "choices", None) and isinstance(action.choices, dict)
+        ]
+        if not children:
+            return
+        valued = [a for a in current._actions if a.option_strings and a.nargs != 0]
+        if valued:
+            found.append(" ".join(path))
+        for name, child in children[0].items():
+            walk(child, [*path, name])
+
+    walk(parser, [])
+    assert found == ["optimize"]
+    for words in [*relay.SESSION_REFUSED, *relay.LOCAL_OPTIONS]:
+        assert words[0] != "optimize", words
+
+
+def test_every_local_option_is_an_option_of_its_command() -> None:
+    parser = cli.build_parser()
+    for words, options in relay.LOCAL_OPTIONS.items():
+        current: Any = parser
+        for word in words:
+            current = next(
+                action.choices[word]
+                for action in current._actions
+                if getattr(action, "choices", None) and isinstance(action.choices, dict)
+            )
+        known = {flag for action in current._actions for flag in action.option_strings}
+        assert set(options) <= known, words
 
 
 def test_no_anonymous_request_in_session_mode() -> None:
@@ -491,8 +596,10 @@ def test_the_mcp_run_tool_refuses_pairing_in_a_session(orch: Tool) -> None:
 
 # --- where a task belongs: the user's organizations and workgroups (owner's requirement of 2026-12-12) ----------------
 
-ACROSS_ORGS = [["org", "list"], ["wg", "list", "--org", "o"], ["task", "list", "--org", "o"]]
-STILL_REFUSED = [
+ACROSS_ORGS = [
+    ["org", "list"],
+    ["wg", "list", "--org", "o"],
+    ["task", "list", "--org", "o"],
     ["org", "create", "--session-vm-cpus", "4", "--name", "x"],
     ["wg", "create", "--session-vm-cpus", "4", "--org", "o", "--name", "x"],
     ["member", "list", "--org", "o"],
@@ -501,29 +608,19 @@ STILL_REFUSED = [
 
 
 @pytest.mark.parametrize("argv", ACROSS_ORGS, ids=" ".join)
-def test_the_orchestrator_reads_the_organizations_and_workgroups_of_its_user(orch: Tool, argv: list[str]) -> None:
-    """ADR-320 section 3 as amended: the orchestrator acts across the organizations its user may act in, so it reads
-    them and their workgroups and lists their tasks (`task list --org`)."""
+def test_the_orchestrator_acts_in_the_organizations_and_workgroups_of_its_user(orch: Tool, argv: list[str]) -> None:
+    """ADR-1528: the orchestrator acts across the organizations its user may act in, with every command of its user:
+    it reads them, their workgroups, members and tasks, and creates what its user may create; the hub judges."""
     assert relay.refused_in_session(argv) is False
     assert connector.tool_run({"args": argv}, orch.env).get("error") != "not_in_session"
 
 
-@pytest.mark.parametrize("argv", STILL_REFUSED, ids=" ".join)
-def test_no_other_organization_workgroup_or_member_command_in_a_session(orch: Tool, argv: list[str]) -> None:
-    assert relay.refused_in_session(argv) is True
-    code, document = orch.run(*argv)
-    assert (code, document) == (1, {"ok": False, "error": "not_in_session", "next": relay.not_in_session_next()})
-    assert connector.tool_run({"args": argv}, orch.env)["error"] == "not_in_session"
-
-
-PR_READS = [
+PR_COMMANDS = [
     ["pr", "show", "DFXswiss/agent#1"],
     ["pr", "show", "https://github.com/DFXswiss/agent/pull/1", "--wg", "w", "--fresh"],
     ["pr", "list", "--org", "o"],
     ["pr", "list", "--task", "t", "--all"],
     ["pr", "list", "--wg", "w", "--by-person"],
-]
-PR_WRITES = [
     ["pr", "link", "DFXswiss/agent#1", "--task", "t"],
     ["pr", "unlink", "DFXswiss/agent#1"],
     ["pr", "fix-conflicts", "DFXswiss/agent#1"],
@@ -531,33 +628,28 @@ PR_WRITES = [
 ]
 
 
-@pytest.mark.parametrize("argv", PR_READS, ids=" ".join)
-def test_the_orchestrator_reads_which_task_answers_for_a_pull_request(orch: Tool, argv: list[str]) -> None:
-    """ADR-1517 section 4: the hosted orchestrator maps a pull request to its task with `pr show` and `pr list`, two
-    reads the hub and the runner already admit for its agent (every `GET`)."""
+@pytest.mark.parametrize("argv", PR_COMMANDS, ids=" ".join)
+def test_the_orchestrator_finds_and_changes_the_task_of_a_pull_request(orch: Tool, argv: list[str]) -> None:
+    """ADR-1517 section 4 opened `pr show` and `pr list` (which task answers for a pull request); ADR-1528 opens the
+    pull request's other commands too, as its user has them; the hub judges the user's rights."""
     assert relay.refused_in_session(argv) is False
     assert connector.tool_run({"args": argv}, orch.env).get("error") != "not_in_session"
 
 
-@pytest.mark.parametrize("argv", PR_WRITES, ids=" ".join)
-def test_the_pull_request_writes_stay_refused_in_a_session(orch: Tool, argv: list[str]) -> None:
-    assert relay.refused_in_session(argv) is True
-    assert connector.tool_run({"args": argv}, orch.env)["error"] == "not_in_session"
-
-
-def test_the_refusal_names_every_command_allowed_in_a_session(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The `next` of `not_in_session` is read from `relay.SESSION_ALLOWED` and `relay.PATH_OPTIONS`: a command another
+def test_the_refusal_names_every_command_refused_in_a_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The `next` of `not_in_session` is read from `relay.SESSION_REFUSED` and `relay.PATH_OPTIONS`: a command another
     change adds to the table is named at once, without a second list to keep in step."""
     text = str(PlatformError("not_in_session").to_json()["next"])
     assert text == relay.not_in_session_next()
     assert text.startswith(NEXT["not_in_session"])
-    assert all(" ".join(allowed) in text for allowed in relay.SESSION_ALLOWED)
+    assert all(" ".join(refused) in text for refused in relay.SESSION_REFUSED)
     assert all(f"`{option}`" in text for option in relay.PATH_OPTIONS)
-    assert "task list --org" in text
-    monkeypatch.setattr(relay, "SESSION_ALLOWED", (*relay.SESSION_ALLOWED, ("telegram", "ask")))
+    assert "passkey add" in text
+    assert "`github connect` with `--from-gh`, `--private-key`" in text
+    monkeypatch.setattr(relay, "SESSION_REFUSED", {**relay.SESSION_REFUSED, ("billing",): "a test"})
     monkeypatch.setattr(relay, "PATH_OPTIONS", (*relay.PATH_OPTIONS, "--into"))
     widened = str(PlatformError("not_in_session").to_json()["next"])
-    assert "telegram ask" in widened
+    assert "billing" in widened
     assert "`--into`" in widened
 
 

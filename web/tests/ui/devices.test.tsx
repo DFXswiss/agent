@@ -191,6 +191,14 @@ describe('device list', () => {
     );
   });
 
+  it('names the source of the host values and the unmeasured pressure and swap in German (08-monitoring.md §1.2)', async () => {
+    await import('../../src/core/i18n/lazy/device-card');
+    const i18n = createI18n('de');
+    expect(i18n.t('device-card.host.source')).toMatch(/^Auf dem Host von seinem Runner gemessen:/);
+    expect(i18n.t('device-card.host.pressure')).toBe('Speicherdruck von macOS: nicht gemessen');
+    expect(i18n.t('device-card.host.swap')).toBe('Auslagerung des Hosts: nicht gemessen');
+  });
+
   it('shows labels, kind, presence, version, workgroups and capacity; readers get no controls', async () => {
     const { w, one, pdev } = await deviceWorld({ as: 'bob', private: true });
     label(w, w.others.dev1.id, 'Studio');

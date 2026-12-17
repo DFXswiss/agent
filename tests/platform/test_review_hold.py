@@ -1,6 +1,7 @@
 """scripts/review_hold.py and the triggers of the CI workflows (ADR-863, ADR-889, ADR-902): the heavy suites run only on
-an explicit manual start, the light checks start on a pull request only through the gate `ci after review 1` (no label
-starts them), and every old gate copy stays held. The whole rule is enforced by test_ci_start_rule.py."""
+an explicit manual start or as the release suites of a push to staging (ADR-1065 section 9), the light checks start on
+a pull request only through the gate `ci after review 1` (no label starts them), and every old gate copy stays held.
+The whole rule is enforced by test_ci_start_rule.py."""
 
 from __future__ import annotations
 
@@ -23,7 +24,11 @@ sys.modules["review_hold"] = hold
 SPEC.loader.exec_module(hold)
 
 HEAVY = ("test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml")
-"""The heavy suites: only `workflow_dispatch` starts them."""
+"""The heavy suites: only `workflow_dispatch` starts them, or a call of the release suites on staging."""
+RELEASE_SUITES = "platform-release-suites.yml"
+"""The one caller of the heavy suites (ADR-1065 section 9, addendum of 2026-12-17): started by a push to staging or by
+hand, and each call is skipped on any branch other than staging."""
+RELEASE_SUITES_CONDITION = "github.ref == 'refs/heads/staging'"
 FAST = ("platform-static.yml",)
 """The light check of the change the gate dispatches after Review 1 (besides the required platform-pr-check.yml)."""
 REQUIRED = "platform-pr-check.yml"
@@ -73,7 +78,8 @@ def test_the_old_gate_copies_find_the_file_and_its_output_option() -> None:
 
 @pytest.mark.parametrize("name", HEAVY)
 def test_a_heavy_suite_starts_only_by_hand(name: str) -> None:
-    assert triggers(name) == {"workflow_dispatch": None}
+    # by hand, or called; the only caller is the release suites on staging (test_no_other_workflow_starts_a_heavy_suite)
+    assert triggers(name) == {"workflow_dispatch": None, "workflow_call": None}
     jobs = workflow(name)["jobs"]
     assert not {"scope", "review-1", "docs"} & set(jobs)
     assert "review_hold" not in (WORKFLOWS / name).read_text(encoding="utf-8")
@@ -87,13 +93,24 @@ def test_the_guest_tests_start_only_through_a_manual_run() -> None:
 
 
 def test_no_other_workflow_starts_a_heavy_suite() -> None:
-    """Only the manual run of platform-runner.yml calls the guest tests; no workflow names a heavy suite in `uses`."""
+    """Only platform-runner.yml calls the guest tests, and only the release suites call a heavy suite: once each, on
+    staging only, and the release suites start only on a push to staging or by hand. No other workflow names a heavy
+    suite in `uses`."""
+    called = []
     for path in sorted(WORKFLOWS.glob("*.y*ml")):
         for job_name, job in (workflow(path.name).get("jobs") or {}).items():
             uses = job.get("uses", "")
             if path.name == "platform-runner.yml" and job_name == "guest-linux":
                 continue
+            if path.name == RELEASE_SUITES and "uses" in job:
+                assert job["if"] == RELEASE_SUITES_CONDITION, (path.name, job_name)
+                assert "with" not in job, (path.name, job_name)
+                assert "secrets" not in job, (path.name, job_name)
+                called.append(uses)
+                continue
             assert not any(heavy in uses for heavy in (*HEAVY, "platform-guest-linux.yml")), (path.name, job_name)
+    assert sorted(called) == sorted(f"./.github/workflows/{name}" for name in HEAVY)
+    assert triggers(RELEASE_SUITES) == {"push": {"branches": ["staging"]}, "workflow_dispatch": None}
 
 
 @pytest.mark.parametrize("name", [*FAST, REQUIRED])

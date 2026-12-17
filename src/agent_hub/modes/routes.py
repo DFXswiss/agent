@@ -10,10 +10,12 @@
 
 An unknown mode (or a test mode on a hub without `AGENT_HUB_MODES_TEST`) is `404 not_found`; a mode whose needs are
 off is `409 mode_needs`; a session's agent that does not pass on a mode of its own task is `403
-mode_needs_instruction` (`modes.choice`).
+mode_needs_instruction` (`modes.choice`); the user's hosted orchestrator switches on for its user (way `tool`,
+ADR-1528).
 
 **Switching off** is open to every writer of the workgroup and every agent of one (a session agent included: off
-fails safe), reason `person` (`session` for a session agent).
+fails safe), reason `person` (`session` for a session agent, `modes.choice.session_agent`; the user's hosted
+orchestrator acts for its user, reason `person`, ADR-1528).
 
 **The device route** accepts the outcome only for an operation `task.mode` of this task that the calling device
 registered and that is `accepted` or `executing` (the `executing` transition travels through the outbox and may
@@ -43,7 +45,7 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes import catalog, store
-from agent_hub.modes.choice import announce, choose, offered_mode, session_of_agent
+from agent_hub.modes.choice import announce, choose, offered_mode, session_agent
 from agent_hub.modes.store import Choice
 from agent_hub.orgs import rights
 from agent_hub.sessions.effects import Effects
@@ -121,7 +123,7 @@ async def delete_task_mode(context: Context, principal: CurrentPrincipal, task: 
 
     def work(connection: Any) -> Effects:
         row = task_for_write(connection, user, task_id)
-        reason = store.SESSION if session_of_agent(connection, principal) is not None else store.PERSON
+        reason = store.SESSION if session_agent(connection, principal) else store.PERSON
         effects = Effects()
         if store.switch_off(connection, row, name, actor=Actor("user", user), now=context.clock(), reason=reason):
             announce(connection, effects, row)

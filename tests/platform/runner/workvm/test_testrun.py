@@ -8,6 +8,7 @@ import asyncio
 import hashlib
 import json
 import math
+import os
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,7 +24,7 @@ from agent_runner.github import snapshot
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.store.migrate import migrate
-from agent_runner.workvm import jobs, records, testrun
+from agent_runner.workvm import jobs, records, shell, testrun
 from agent_runner.workvm import testrun as testrun_module
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
 from agent_runner.workvm.manager import WORKSPACE, WorkVms
@@ -1073,6 +1074,64 @@ def test_after_a_restart_a_run_without_readable_output_ends_without_log(world: W
         ("stopped", None) if case == "stopped" else ("running", None) if case == "no_vm" else ("deleted", "restart")
     )
     assert any(line.endswith(f"run_id={RUN_ID} state=error reason=restart") for line in world.logs)
+
+
+BLOCKED_LIMACTL = """#!/bin/sh
+# `limactl shell` of a guest that does not answer the SSH banner: its `ssh` keeps stdout open after the command
+printf '%s\\n' "$*" >> "{starts}"
+sleep 30 & printf '%s\\n' "$!" >> "{orphans}"
+exec sleep 30
+"""
+
+
+def test_after_a_restart_a_run_whose_guest_does_not_answer_ends_and_the_reconciliation_goes_on(
+    world: World, tmp_path: Path
+) -> None:
+    """Seen 2026-12-17: the test runs' reconciliation asked the job list of a run VM whose guest did not answer and
+    hung in the cleanup of that call for hours, before `wait_clear` and the work VM reconciliation. With a real
+    `limactl shell` whose descendant keeps stdout open: the list ends at its time limit, the second ask of the same
+    list starts no second process while the first lingers, the run ends `error` without log and its VM goes."""
+    world.scripts["forever"] = (b"some output", "running", None)
+    starts, orphans = tmp_path / "starts", tmp_path / "orphans"
+    limactl = tmp_path / "blocked-limactl"
+    limactl.write_text(BLOCKED_LIMACTL.format(starts=starts, orphans=orphans), encoding="utf-8")
+    limactl.chmod(0o755)
+
+    async def body(vms: WorkVms) -> tuple[int | None, float, bool]:
+        vm = await left_running(vms)
+        command = shell.SlotCommand((), limactl=str(limactl))
+
+        def shell_for(row: WorkVm) -> Any:
+            real = shell.VmShell(command, row.slot, row.lima_name)
+
+            async def quick(argv: Any, *, stdin: Any, timeout: float, limit: int, out: Any = None) -> ShellResult:
+                # the reconciliation's own limits are 10 s; the bound is what counts here, not its length
+                return await real(argv, stdin=stdin, timeout=min(timeout, 0.3), limit=limit, out=out)
+
+            return quick
+
+        vms.deps.shell_for = shell_for
+        world.events.clear()
+        loop = asyncio.get_running_loop()
+        began = loop.time()
+        found = await runs_for(vms).reconcile()
+        took = loop.time() - began
+        for orphan in orphans.read_text(encoding="utf-8").split():
+            os.kill(int(orphan), 9)
+        deadline = loop.time() + 5.0
+        while shell.lingering(vm.slot, vm.lima_name) and loop.time() < deadline:
+            await asyncio.sleep(0.02)
+        return found, took, not shell.lingering(vm.slot, vm.lima_name)
+
+    found, took, cleared = world.run(body)
+    assert found == 1
+    assert took < 5.0  # the 0.3 s limits, not the 30 s of the descendant
+    assert cleared
+    assert len(starts.read_text(encoding="utf-8").splitlines()) == 1  # the list asked again started nothing
+    (row,) = run_rows(world)
+    assert (row["state"], row["result"]["reason"], row["result"]["log"]) == ("error", "restart", None)
+    (vm,) = vm_rows(world)
+    assert (vm["state"], vm["delete_reason"]) == ("deleted", "restart")
 
 
 def test_after_a_restart_the_runs_wait_for_the_volume_and_keep_their_log(world: World) -> None:

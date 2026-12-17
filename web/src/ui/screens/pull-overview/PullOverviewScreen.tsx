@@ -11,8 +11,8 @@ import { requestErrorCode } from '../../../core/requests/client';
 import {
   loadOverviewSetting,
   type OverviewSetting,
-  parseRepos,
-  refusedEntries,
+  parseLines,
+  refusedLines,
   saveOverviewSetting,
 } from '../../../core/repos/openCounts';
 import { TimeLabel } from '../../calm/TimeLabel';
@@ -109,12 +109,14 @@ export function PullOverviewScreen() {
     setBusy(true);
     setFailed(null);
     setSaved(false);
+    // the lines of the field, so a refusal names the line the person sees, also below blank lines
+    const { repos: entries, lines } = parseLines(value);
     try {
-      read.put(await saveOverviewSetting(app.tasks, org, parseRepos(value)));
+      read.put(await saveOverviewSetting(app.tasks, org, entries));
       setText(null);
       setSaved(true);
     } catch (error) {
-      setFailed({ code: requestErrorCode(error), lines: refusedEntries(error) });
+      setFailed({ code: requestErrorCode(error), lines: refusedLines(error, lines) });
     } finally {
       setBusy(false);
     }

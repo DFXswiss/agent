@@ -17,6 +17,28 @@ Every `limactl` and `sudo` here starts through `agent_runner.spawner` (`posix_sp
 optional output into a file; the file is read and written in the threads of `bulkio` (HOT-49), never in the event
 loop's thread. Output beyond the bound kills the command, and what it wrote before it died is read and dropped up to
 the end of its output, so the call ends with the kill and not with its time limit.
+
+A call ends at its time limit, also when the guest does not answer. asyncio's `Process.wait` returns only once every
+pipe of the child is closed, and a descendant of the command - the `ssh` that `limactl shell` starts, waiting for the
+banner of a guest that does not answer - keeps the write end of stdout open after the command itself was killed: an
+`await process.wait()` after the kill then waits as long as that descendant lives (seen 2026-12-17: every metrics
+round stalled in it, and the test runs' reconciliation hung before `wait_clear` for hours). So a call never waits for
+its process after its end: at its time limit it answers `EXIT_TIMEOUT` at once and hands the process to `spawner.end`
+(SIGTERM, which `sudo` relays to the slot's `limactl`; SIGKILL after a grace; drain and reap in a task of its own); a
+call that is cancelled or fails while reading re-raises at once after `spawner.abandon` (SIGKILL, its pipes closed, no
+task: the event loop may be ending). Only the started process itself is signalled: a descendant of a slot account is
+not the runner's to signal, and the shared SSH multiplexer of an instance (`ssh -o ControlMaster`, a daemon of its own
+session) is never touched.
+
+While `spawner.end` waits for the end of the stdout of a call that timed out, the call lingers (`lingering`). A new
+call with the same argv to the same VM, or any call to a VM with `LINGER_LIMIT` lingering calls, answers
+`EXIT_TIMEOUT` at once without starting a process: the guest has not answered the same question yet, and another
+`limactl shell` would hang so. The lingering calls of one VM are therefore bounded however often a sampler or a
+reconciliation asks - the probes of the monitoring every round, `workvm-job list` of the test runs' reconciliation -
+instead of a new orphan per round. A cancelled call never lingers, so its retry on a guest that answers is never
+refused. A lingering call ends with its descendant: when the guest answers or goes (its instance stopped or deleted,
+the forwarded SSH port closed), and at the latest with its event loop: the registry is kept per loop, so what a loop
+left behind never refuses a call of another one.
 """
 
 from __future__ import annotations
@@ -24,10 +46,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import errno
+import functools
 import os
 import re
 import shutil
 import subprocess
+import weakref
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -51,6 +75,22 @@ WRAPPER = "/usr/local/libexec/agent-runner-workvm-limactl"
 _REFUSED = re.compile(r"partial clone NOT removed: ([a-z_]+)")
 """The closed reason of a refusal of the wrapper's removal (`accounts.wrapper_script`)."""
 CHUNK = 65536
+LINGER_LIMIT = 4
+"""Lingering calls of one VM beyond which every new call to it answers `EXIT_TIMEOUT` at once (module docstring): the
+two probes of the monitoring and a `workvm-job list` fit, a guest that answers none of them gets no more."""
+Held = dict[tuple[int, str], list[tuple[str, ...]]]
+_lingering: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Held] = weakref.WeakKeyDictionary()
+"""Per event loop, the argv of the lingering calls per (slot, Lima name), one entry per call (module docstring)."""
+
+
+def _held() -> Held:
+    return _lingering.setdefault(asyncio.get_running_loop(), {})
+
+
+def lingering(slot: int, lima_name: str) -> tuple[tuple[str, ...], ...]:
+    """The argv of the calls to the VM that still wait for the end of their output, in the running event loop (module
+    docstring)."""
+    return tuple(_held().get((slot, lima_name), ()))
 
 
 @dataclass(frozen=True)
@@ -157,24 +197,30 @@ class VmShell:
         limit: int,
         out: Path | BinaryIO | None = None,
     ) -> ShellResult:
+        key, asked = (self.slot, self.lima_name), tuple(argv)
+        held = _held().get(key, [])
+        if asked in held or len(held) >= LINGER_LIMIT:  # the guest has not answered yet (module docstring)
+            return ShellResult(EXIT_TIMEOUT, b"", False)
         process = await spawner.start(
             self.argv(argv),
             stdin=asyncio.subprocess.PIPE if stdin is not None else asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
+        feeder = asyncio.ensure_future(_feed(process, stdin))
         try:
-            return await asyncio.wait_for(self._talk(process, stdin, limit, out), timeout)
+            return await asyncio.wait_for(self._talk(process, feeder, limit, out), timeout)
         except TimeoutError:
-            with contextlib.suppress(ProcessLookupError):
-                process.kill()
-            await process.wait()
+            _hand_over(key, asked, process, feeder)
             return ShellResult(EXIT_TIMEOUT, b"", False)
+        except BaseException:  # cancelled, or a failure while reading: the process must not stay behind
+            feeder.cancel()
+            spawner.abandon(process)
+            raise
 
     async def _talk(
-        self, process: asyncio.subprocess.Process, stdin: bytes | Path | None, limit: int, out: Path | BinaryIO | None
+        self, process: asyncio.subprocess.Process, feeder: asyncio.Future[None], limit: int, out: Path | BinaryIO | None
     ) -> ShellResult:
-        feeder = asyncio.ensure_future(_feed(process, stdin))
         assert process.stdout is not None
         kept = bytearray()
         size, truncated = 0, False
@@ -217,6 +263,24 @@ async def _feed(process: asyncio.subprocess.Process, stdin: bytes | Path | None)
         process.stdin.close()
     except (BrokenPipeError, ConnectionResetError):
         return
+
+
+def _hand_over(
+    key: tuple[int, str], argv: tuple[str, ...], process: asyncio.subprocess.Process, feeder: asyncio.Future[None]
+) -> None:
+    """End a call that timed out without waiting for its process (module docstring): `spawner.end` ends it, and the
+    call lingers until then."""
+    feeder.cancel()
+    held = _held()
+    held.setdefault(key, []).append(argv)
+    spawner.end(process, functools.partial(_unlinger, held, key, argv))
+
+
+def _unlinger(held: Held, key: tuple[int, str], argv: tuple[str, ...]) -> None:
+    calls = held[key]  # `_hand_over` put the call there before its end began
+    calls.remove(argv)
+    if not calls:
+        del held[key]
 
 
 DISK_NAMES = ("disk", "diffdisk")

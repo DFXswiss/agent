@@ -3,9 +3,9 @@
 The hosted orchestrator has no tool that sends to Telegram (ADR-706 section 8): the mirror of the runner sends every
 answer it writes to the user's linked chats. This command only builds the question block
 (`agent_runner.telegram.questionform`) and checks it; it calls nobody and stores nothing, so it runs in session mode
-too (`relay.SESSION_ALLOWED`). The orchestrator writes the answer it returns (`answer`) verbatim as its answer, or as
-its end: the web chat shows it as written, the mirror shows the block in Telegram as a poll or as buttons, and the
-user's choice comes back as a prompt that names the question and the chosen option.
+too (it is not in `relay.SESSION_REFUSED`). The orchestrator writes the answer it returns (`answer`) verbatim as its
+answer, or as its end: the web chat shows it as written, the mirror shows the block in Telegram as a poll or as
+buttons, and the user's choice comes back as a prompt that names the question and the chosen option.
 
 - `--question TEXT` (or `-` for stdin) and two to `questionform.BUTTONS_MAX` `--option TEXT`: not blank, at most
   `QUESTION_MAX` and `OPTION_MAX` characters, no two options the same (`invalid_argument` with the reason
