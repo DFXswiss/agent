@@ -643,7 +643,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "request_nonce": (
             "not-archived",
-            f"{_DECISION_B}: a request nonce outside the replay window of 600 s (request_nonce.purge and every insert);"
+            f"{_DECISION_B}: a request nonce outside the replay window of 600 s (request_nonce.purge; a use again past"
+            " the window replaces its own row);"
             " the replay check reads only the live table. A nonce is a random value of the signer that guards against"
             " a replay; with its key and time it records only that a key signed a request, which for a read is no"
             f" other trace. Decision B names the nonces; {NARROWED_BY} dropped the copy trigger; request_nonce_removed"

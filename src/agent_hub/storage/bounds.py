@@ -204,7 +204,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "request_nonce": (
             "retention",
-            "request nonces leave the replay window after 600 s (request_nonce.purge and every insert); deleted without"
+            "request nonces leave the replay window after 600 s (request_nonce.purge; a use again past the window"
+            " replaces its own row); deleted without"
             " a copy since decision B of 2026-12-14 (history.NOT_ARCHIVED), request_nonce_removed keeps the rows"
             " archived before (20261215011719_empty_six_archives emptied it on 2026-12-15) until the class"
             " nonce-archive removes them",
