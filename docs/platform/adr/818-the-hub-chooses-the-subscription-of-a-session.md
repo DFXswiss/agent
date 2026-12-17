@@ -395,13 +395,6 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The model picker offers the own subscription as `no_access` while it is refused or needs a login, and a further subscription that needs a login offers nothing (`agent_hub.models.choice`).
   The decision log names the own subscription as the excluded candidate of source `own` with the reason `blocked` or `token`, which `GET /v1/sessions/{session}` shows without a name.
   A child is not preferred onto the subscription its parent runs on: it takes the highest selection figure, as the next amendment says.
-- **Amendment 2026-12-17: a refusal of a first placement counts within the grace.**
-  On 2026-12-16 five review children of one task were placed one after the other on a subscription whose token had expired; each exited about 20 s after its start with 0 tokens.
-  Every refusal of a child fell within the grace of 60 s after its first order, which exists because a request may still carry the access a session ran on before - but a first placement ran on none, so no refusal blocked the subscription and the next child was placed on it again.
-  Now a `401`/`403` within the grace counts when no earlier order of the session named another access with a kind and every earlier order was carried out (`limits.Observed.before`, `limits.ordered_before`); a session that moved keeps the grace, and so does a `429`.
-  The guards around the record's write (`GRACE`, `REACH`), the version a refusal names and the limit of one act per session stay as they are.
-  The block is what its owner sees: "My subscriptions" names the need `provider_refused` of the blocked record and its tile "Needs a decision" counts it, as before.
-  No further notification is sent, because a renewal or the next readable reading ends many blocks by itself.
 - **Amendment 2026-12-16: the highest product of the 5-hour and the week share wins, across every eligible subscription** (the owner's rule; contract note `contracts/changes/ADR-818-own-refused.md`).
   The owner's rule: at every selection of a subscription - a main session, a child session including reviews, a retry, a reselection - always choose the maximum raw remaining 5-hour fraction multiplied by the remaining 7-day fraction across all eligible subscriptions, own, shared and operator.
   No preference for owner, parent, current access or source and no `START_SHARE` penalty may outweigh a higher product.
@@ -415,6 +408,15 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   Every other selection - a start, a child, the end of a wait, a move after a refusal or a used-up access - takes the highest figure; a session whose wait ends no longer keeps the subscription it waited on when another one has the higher figure.
   The decision log and `GET /v1/sessions/{session}` show the selection figure as `free_percent` and `rank` of each eligible candidate, the owner's own subscription as the candidate of source `own`, and `in_flight` is false for every new decision.
   REVIEW.md names "a choice that ignores starts in flight" a defect: the starts in flight are still counted and serialized, but by the owner's rule they no longer outweigh a higher figure, so a burst of starts lands on the subscription with the highest figure until a reading changes it.
+- **Amendment 2026-12-17: a refusal of a first placement counts within the grace.**
+  On 2026-12-16 eight review children of one task started between 16:41 and 16:58 UTC on the owner's own subscription, which had expired at 16:31; the ones the report names exited about 20 s after their start with 0 tokens.
+  All of them started after the measuring device reported the expired token at 16:39, and the last two after a session's `401` blocked the record at 16:55:49, so the amendment of 2026-12-16 above (a refused or login-required own subscription is no access for any session) stops each of these placements.
+  One gap is left: a token that dies before any measuring device reports it and before a session older than the grace is refused.
+  Then only new sessions hit it, each fails within seconds, and every refusal fell within the grace of 60 s after the session's first order, which exists because a request may still carry the access a session ran on before - but a first placement ran on none, so no refusal blocked the record and the next session was placed on it again.
+  Now a `401`/`403` within the grace counts when no earlier order of the session named another access with a kind and every earlier order was carried out (`limits.Observed.before`, `limits.ordered_before`); a session that moved keeps the grace, and so does a `429`.
+  The guards around the record's write (`GRACE`, `REACH`), the version a refusal names and the limit of one act per session stay as they are.
+  The block is what its owner sees: "My subscriptions" names the need `provider_refused` of the blocked record and its tile "Needs a decision" counts it, as before.
+  No further notification is sent, because a renewal or the next readable reading ends many blocks by itself.
 - **When the hub decides again.**
   On a new reading, on an observation or a refusal of the runner, when a release
   changes (ADR-788 §4), when a setting, a consent or a credential changes, and from a periodic job (release times

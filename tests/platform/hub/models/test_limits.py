@@ -331,16 +331,26 @@ def test_the_grace_after_an_order_the_window_of_a_streak_and_a_success(keys: Key
 
 
 def test_a_refusal_of_a_first_placement_counts_within_the_grace(keys: Keys) -> None:
-    """The incident of 2026-12-16 (task #1586): five review children in a row were placed on a subscription whose
-    token had expired; each exited about 20 s after its start with 0 tokens. Their refusals all fell within `GRACE` of
-    their first order and were taken for a request that still carried an access before - but a first placement has
-    none. Now a `401`/`403` of a session that ran on no other access before counts at once: it blocks the record, the
-    next session is placed elsewhere, and "My subscriptions" asks the owner for a login. A session that moved from
-    another access keeps the grace, and so does a `429`."""
+    """ADR-818 amendment of 2026-12-17: a token that dies before a measuring device reports it and before a session
+    older than `GRACE` is refused is hit only by new sessions, each failing within seconds (on 2026-12-16 review
+    children exited about 20 s after their start with 0 tokens). Their refusals fell within `GRACE` of their first
+    order and were taken for a request that still carried an access before - but a first placement has none. Now a
+    `401`/`403` of a session that ran on no other access before counts at once: it blocks the record, the next session
+    is placed elsewhere, and "My subscriptions" asks the owner for a login. A session that moved from another access
+    keeps the grace, and so does a `429`; a record written just before the refusal (a renewal race) is not blocked."""
     writer = keys.bill.scene.writer
     keys.bill.meter.subscribe(writer)
     own = limits.own_key(writer.id)
     pooled = _further(keys, keys.bill.scene.reader.id, 20)
+    _wait(keys, 120)
+    # a renewal race: the record is written 10 s before a first placement's refusal - the request may still have
+    # carried the token the renewal revoked, so the refusal blocks nothing, also within the grace
+    racer, order = _placed(keys)
+    assert order == Order("subscription", "own")
+    keys.execute("UPDATE hub.credential SET updated_at = %s WHERE owner_id = %s AND is_primary", _now(keys), writer.id)
+    _wait(keys, 9)
+    assert _observe(keys, racer, "401") == ("ok", None)
+    assert (_effects(keys, racer), _held(keys, own)) == (["none"], [])
     _wait(keys, 120)  # the records were written long before: no renewal race
     child, order = _placed(keys)
     assert order == Order("subscription", "own")

@@ -20,10 +20,10 @@ of it as `effect`):
 - an order that was never carried out, or an access without a key: nothing (`none`);
 - within `GRACE` after the order was made: nothing (`grace`) - the request may still have carried the access before;
   except a `401`/`403` of a session that ran on no other access before (`Observed.before`: every earlier order of it
-  named this access and was carried out - a first placement above all). Such a refusal is judged at once: on
-  2026-12-16 five review children were placed one after the other on a subscription whose token had expired, each
-  exited about 20 s after its start with 0 tokens, so every refusal of a child fell within `GRACE` of its first order,
-  none blocked the subscription and the next child was placed on it again;
+  named this access and was carried out - a first placement above all). Such a refusal is judged at once: a token
+  that dies before a measuring device reports it and before a session older than `GRACE` is refused is hit only by
+  new sessions, each fails within seconds, and every refusal fell within `GRACE` of the session's first order, so
+  none blocked the record and the next session was placed on it again (ADR-818 amendment of 2026-12-17);
 - `402` of a DFX key: `exhausted` until `at + DFX_KEY`, again at each further one;
 - `model_not_in_plan` of a subscription: `refused_model` for that model until `at + REFUSED_MODEL`, and for a record
   only while its version is the refused one;

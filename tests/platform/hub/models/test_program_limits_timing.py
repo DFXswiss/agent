@@ -417,6 +417,37 @@ def _outbox(keys: Keys, session: str, label: str) -> tuple[dict[str, list[float]
     return figures, changed
 
 
+def _first_placement(keys: Keys, first: str) -> dict[str, list[float]]:
+    """The figures of the ADR-818 amendment of 2026-12-17: the order a refusal names at the newest order of a session
+    with many orders (`limits.ordered_before`, whose `EXISTS` reads every earlier order of the session), and a `401` of
+    a first placement within the grace pushed through the outbox - it now blocks the own subscription, and the hub
+    decides again for the sessions on it. Before each push the session of the push before stops, the limits of the
+    own subscription end and a new session is placed on it, so every push finds the same sessions on the record."""
+    own = limits.own_key(keys.bill.scene.writer.id)
+    figures: dict[str, list[float]] = {}
+    [(newest,)] = keys.rows("SELECT max(seq) FROM hub.access_decision WHERE session_id = %s", first)
+    assert newest > 1
+    with keys.hub.pool.connection() as connection:
+        figures["_ORDERED at the newest order (limits.ordered_before)"] = _slowest(
+            lambda: limits.ordered_before(connection, UUID(first), newest)
+        )
+    placed: list[str] = []
+
+    def place() -> None:
+        if placed:
+            keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", placed[-1])
+        keys.execute(
+            "UPDATE hub.access_limit SET ended_at = %s WHERE access_key = %s AND ended_at IS NULL", _now(keys), own
+        )
+        placed.append(_claude(keys))
+
+    figures["POST /v1/device/outbox (access_observation 401 of a first placement)"] = _slowest_prepared(
+        place, lambda: _ok(_observe(keys, placed[-1], "401"))
+    )
+    assert _blocks(keys, own) == 1
+    return figures
+
+
 def _after_only(keys: Keys, codex: str, own: str, now: datetime) -> dict[str, list[float]]:
     """The figures of this change's own calls: the decision after a stored record of the second program and a reading
     under the family's keys."""
@@ -510,6 +541,7 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
     timed, _pinned_changed = _outbox(keys, codex, "pinned session")
     figures.update(timed)
     if not BEFORE:  # the cases of this change's own calls (module docstring)
+        figures.update(_first_placement(keys, first))
         figures.update(_after_only(keys, codex, own, now))
     # one line per figure, each at the start of a line (pytest's progress may stand before the first print): the slowest
     # call (the figure held to the bound), then every call in milliseconds
