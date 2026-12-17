@@ -7,13 +7,15 @@ without a copy: nothing reads a nonce outside the window (owner's decision B of 
 before, which the replay check never reads.
 
 The transaction of a nonce commits without waiting for the flush of its WAL record (`unflushed`, ADR-1191: the flush
-was the one wait on the disk of every signed read and the first of two of every signed write, 10 ms of a median request
-of 24 ms on a disk whose flush takes 10 ms). The row is visible to every other transaction at its commit as before, so
-a replay is refused as before. Only its durability across a crash of the database server waits: the WAL writer flushes
-it within `wal_writer_delay` (three times that at most), and the synchronous commit of every later transaction that
-writes - the route of a signed write request among them - flushes it first, since the WAL is flushed in order. A nonce
-lost that way belongs to a request that wrote nothing, answered within that moment before the crash; its signed time
-lies outside the time window of 120 s two minutes later.
+was the one wait on the disk of a signed read that writes nothing else - a read whose read-log key already has its
+audit row (`agent_hub.http.readlog`) - and the first of two of every signed write, 10 ms of a median request of 24 ms
+on a disk whose flush takes 10 ms). The row is visible to every other transaction at its commit as before, so a replay
+is refused as before. Only its durability across a crash of the database server waits: the WAL writer flushes it within
+`wal_writer_delay` (three times that at most), and the synchronous commit of every later transaction that writes - the
+route of a signed write request among them - flushes it first, since the WAL is flushed in order. A nonce lost that way
+belongs to a request that wrote nothing, answered within that moment before the crash; the time window accepts its
+signed time only within 120 s of the hub's clock, so it could be replayed at most until 120 s after that signed time,
+at most 240 s after the request was accepted.
 """
 
 from __future__ import annotations
