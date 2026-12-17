@@ -204,9 +204,11 @@ def test_pages(tmp_path: Path) -> None:
 def test_parse_review() -> None:
     first = m.parse_review(review_body(A), T0)
     assert first == m.Review(run=1, head=A, defects=0, at=T0, files=())
-    second = m.parse_review(review_body(B, 2, second=True, files=("src/x.py", "src/x.py", "docs/y.md")), T0)
+    named = ("src/x.py", "src/x.py", "docs/y.md", "CONTRIBUTING.md", "Makefile", "task.mode_driver", "v1.2")
+    second = m.parse_review(review_body(B, 2, second=True, files=named), T0)
     assert second is not None
-    assert (second.run, second.defects, second.files) == (2, 2, ("src/x.py", "docs/y.md"))
+    assert (second.run, second.defects) == (2, 2)
+    assert second.files == ("src/x.py", "docs/y.md", "CONTRIBUTING.md", "Makefile")
 
 
 @pytest.mark.parametrize(
@@ -234,8 +236,9 @@ def test_parse_review_refuses(body: str | None) -> None:
 
 def test_normalised() -> None:
     assert m.normalised({"status": "added", "sha": "s1"}) == ("added:s1",)
-    patch = "@@ -1,2 +1,2 @@\n context\n\n-old  line\n+new line\n--- a\n+++ b"
-    assert m.normalised({"patch": patch}) == ("-oldline", "+newline")
+    # GitHub's patch of a file starts at the hunk header: a line starting with `---` or `+++` is a changed line
+    patch = "@@ -1,3 +1,3 @@\n context\n\n--- requires: x\n-old  line\n+new line\n+++plus"
+    assert m.normalised({"patch": patch}) == ("---requires:x", "-oldline", "+newline", "+++plus")
 
 
 def test_own_diff_and_patch_id() -> None:
@@ -358,9 +361,35 @@ def test_list_pulls_to_the_end(tmp_path: Path) -> None:
 # --- runs ---
 
 
-def test_days() -> None:
-    found = list(m.days(T0, T0 + timedelta(hours=30)))
-    assert found == [(T0, T0 + timedelta(days=1)), (T0 + timedelta(days=1), T0 + timedelta(hours=30))]
+RUNS = f"/repos/{REPO}/actions/runs"
+
+
+def test_list_runs_halves_a_window_with_more_than_github_lists(tmp_path: Path) -> None:
+    whole, first, second = (
+        f"{at(0)}..2026-12-01T23:59:59Z",
+        f"{at(0)}..2026-12-01T11:59:59Z",
+        f"{at(12)}..2026-12-01T23:59:59Z",
+    )
+    gh, _, _ = github(
+        tmp_path,
+        {
+            page(RUNS, created=whole): {"total_count": 1500, "workflow_runs": [{"id": 0}]},
+            page(RUNS, created=first): {"total_count": 2, "workflow_runs": [{"id": 1}, {"id": 2}]},
+            page(RUNS, created=second): {"total_count": 1, "workflow_runs": [{"id": 3}]},
+        },
+    )
+    assert [run["id"] for run in m.list_runs(gh, REPO, T0, T0 + timedelta(days=1))] == [1, 2, 3]
+
+
+def test_list_runs_stops_at_a_second_with_too_many_runs(tmp_path: Path) -> None:
+    gh, _, _ = github(tmp_path, {page(RUNS, created=f"{at(0)}..{at(0)}"): {"total_count": 2000}})
+    with pytest.raises(m.TooManyRuns, match="2000 runs created at 2026-12-01T00:00:00Z"):
+        list(m.list_runs(gh, REPO, T0, T0 + timedelta(seconds=1)))
+
+
+def test_list_runs_without_an_answer(tmp_path: Path) -> None:
+    gh, _, _ = github(tmp_path, {page(RUNS, created=f"{at(0)}..{at(0)}"): http_error(404)})
+    assert list(m.list_runs(gh, REPO, T0, T0 + timedelta(seconds=1))) == []
 
 
 def job(conclusion: str, first: str, seconds: float | None = 10, *, setup: bool = True) -> dict[str, Any]:
@@ -399,43 +428,57 @@ def run(
     }
 
 
+E = "e" * 40
+
+
 def runs_answers() -> dict[str, Any]:
     runs = [
-        run(1, "check", "workflow_dispatch", A, "failure"),  # stale
-        run(2, "check", "workflow_dispatch", B, "success", attempt=3),  # attempts 1 failed (flake), 2 unreadable
-        run(3, "check", "workflow_dispatch", C, "failure"),  # real
+        run(1, "check", "workflow_dispatch", A, "failure", head_branch="f1"),  # stale
+        # attempt 1 failed (a flake: attempt 3 turned green), attempt 2 unreadable
+        run(2, "check", "workflow_dispatch", B, "success", attempt=3, head_branch="f2", run_started_at=at(20)),
+        run(3, "check", "workflow_dispatch", C, "failure", head_branch="f3"),  # real
         run(4, "check", "push", D, "failure", head_branch="develop"),
         run(5, "check", "push", D, "success", head_branch="develop"),
         run(6, "check", "push", D, "success", head_branch="feature"),
         run(7, "check", "push", D, "success", head_branch="develop", status="in_progress"),
-        run(8, "other", "workflow_dispatch", A, "failure"),
+        run(8, "other", "workflow_dispatch", A, "failure", head_branch="f1"),
         run(9, "check", "schedule", A, "failure"),
-        run(10, "check", "pull_request", C, "cancelled"),
+        run(10, "check", "pull_request", C, "cancelled", head_branch="f3"),
+        # run 11 fails, the newer run 12 fails, then a re-run of 11 turns green: both failures are flakes
+        run(11, "check", "workflow_dispatch", E, "success", attempt=2, head_branch="f4", run_started_at=at(13)),
+        run(12, "check", "workflow_dispatch", E, "failure", head_branch="f4"),
+        run(14, "check", "workflow_dispatch", D, "failure", head_branch="develop"),
+        run(15, "check", "workflow_dispatch", D, "failure", head_branch="staging"),
     ]
-    jobs = f"/repos/{REPO}/actions/runs"
     return {
-        page(f"/repos/{REPO}/actions/runs", created=f"{at(0)}..2026-12-01T23:59:59Z"): {"workflow_runs": runs},
-        page(f"{jobs}/8/attempts/1/jobs"): {"jobs": []},
-        url(f"{jobs}/2/attempts/1"): {"conclusion": "failure"},
-        url(f"{jobs}/2/attempts/2"): http_error(404),
-        page(f"{jobs}/1/attempts/1/jobs"): {"jobs": [job("failure", "failure")]},
-        page(f"{jobs}/2/attempts/1/jobs"): {"jobs": [job("failure", "success")]},
-        page(f"{jobs}/3/attempts/1/jobs"): {"jobs": [job("failure", "success")]},
+        page(RUNS, created=f"{at(0)}..2026-12-01T23:59:59Z"): {"total_count": len(runs), "workflow_runs": runs},
+        page(f"{RUNS}/8/attempts/1/jobs"): {"jobs": []},
+        url(f"{RUNS}/2/attempts/1"): {"conclusion": "failure", "run_started_at": at(2)},
+        url(f"{RUNS}/2/attempts/2"): http_error(404),
+        url(f"{RUNS}/11/attempts/1"): {"conclusion": "failure", "run_started_at": at(11)},
+        page(f"{RUNS}/1/attempts/1/jobs"): {"jobs": [job("failure", "failure")]},
+        page(f"{RUNS}/2/attempts/1/jobs"): {"jobs": [job("failure", "success")]},
+        page(f"{RUNS}/3/attempts/1/jobs"): {"jobs": [job("failure", "success")]},
+        page(f"{RUNS}/11/attempts/1/jobs"): {"jobs": []},
+        page(f"{RUNS}/12/attempts/1/jobs"): {"jobs": []},
     }
 
 
 def test_collect_runs(tmp_path: Path) -> None:
     gh, _, _ = github(tmp_path, runs_answers())
     attempts, pushes = m.collect_runs(gh, REPO, T0, T0 + timedelta(days=1), base="develop", light=frozenset({"check"}))
-    assert [(a.head, a.kind) for a in attempts] == [(A, "stale"), (B, "flake"), (C, "real")]
+    assert [(a.head, a.kind) for a in attempts] == [(A, "stale"), (B, "flake"), (C, "real"), (E, "flake"), (E, "flake")]
+    assert [a.created for a in attempts] == [T0 + timedelta(hours=hours) for hours in (1, 2, 3, 11, 12)]
     assert [(p.conclusion, p.workflow) for p in pushes] == [("failure", "check"), ("success", "check")]
     every, _ = m.collect_runs(gh, REPO, T0, T0 + timedelta(days=1), base="develop", light=frozenset())
-    assert len(every) == 4
+    assert len(every) == 6
+    trunk, _ = m.collect_runs(gh, REPO, T0, T0 + timedelta(days=1), base="trunk", light=frozenset({"check"}))
+    assert [(a.head, a.kind) for a in trunk if a.head == D] == []
 
 
 def test_run_attempts_default_attempt(tmp_path: Path) -> None:
     gh, _, _ = github(tmp_path, {})
-    assert m.run_attempts(gh, REPO, {"id": 1, "conclusion": "success"}) == [(1, "success", [])]
+    assert m.run_attempts(gh, REPO, {"id": 1, "conclusion": "success", "created_at": at(0)}) == [("success", T0, [])]
 
 
 def test_classify() -> None:
@@ -768,7 +811,7 @@ def test_main_writes_json_and_the_table(tmp_path: Path, capsys: pytest.CaptureFi
     assert document["pull_requests"] == 1
     assert document["split"] == m.SPLIT_SOURCE
     assert document["groups"]["mode"]["lead_time"]["merged"] == 1
-    assert document["groups"]["all"]["light_failures"]["failed"] == 3
+    assert document["groups"]["all"]["light_failures"]["failed"] == 5
     assert "figure" in capsys.readouterr().err
 
 
@@ -800,6 +843,15 @@ def test_main_stops_at_the_rate_limit(tmp_path: Path, capsys: pytest.CaptureFixt
     gh, _, _ = github(tmp_path, {listing: http_error(429, {"Retry-After": "99999"})})
     assert m.main(["--since", "2026-12-01", "--until", "2026-12-02", "--repo", REPO], gh) == 2
     assert "start again with the same arguments" in capsys.readouterr().err
+
+
+def test_main_stops_at_too_many_runs(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    listing = page(f"/repos/{REPO}/pulls", state="all", sort="created", direction="desc")
+    window = page(RUNS, created=f"{at(0)}..{at(0)}")
+    gh, _, _ = github(tmp_path, {listing: [], window: {"total_count": 5000}})
+    argv = ["--since", "2026-12-01T00:00:00Z", "--until", "2026-12-01T00:00:01Z", "--repo", REPO]
+    assert m.main(argv, gh) == 2
+    assert "measure without the runs (--no-runs)" in capsys.readouterr().err
 
 
 def test_main_default_repos_and_client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

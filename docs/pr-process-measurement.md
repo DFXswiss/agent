@@ -41,12 +41,15 @@ Every round after the first is a later head.
 
 - `lead_time`: the median hours from creation to merge of the merged pull requests, and `after_first_review_share`, the part of their summed lead time after the first A38 review comment.
 - `light_failures`: every failed attempt of a check run on a pull request head, split into `stale`, `flake` and `real`.
+- A run of `workflow_dispatch` or `pull_request` on the base branch, `staging`, `main` or `master` checks no pull request head and is left out.
 - A `stale` attempt failed in the first step after `Set up job` within 45 seconds: the head moved after the gate's check, and the light workflow fails on purpose.
-- A `flake` attempt is followed by a green attempt or run of the same workflow on the same head; every other failed attempt is `real`.
+- A `flake` attempt is followed by a green attempt or run of the same workflow on the same head, by the start of each attempt; every other failed attempt is `real`.
+- GitHub lists at most 1000 runs of one query, so the script halves a window that holds more until each part fits; more than 1000 runs within one second stop the run with exit code 2.
 - `unchanged_own_diff`: later heads with the same tree as the head before (`same_tree`), or another tree with the same patch-id of the own diff against the merge base (`same_patch_id`), and how many of them got a review comment with defects.
-- The patch-id is computed from GitHub's comparison `base...head`: per file the changed lines without positions and white space, as `git patch-id` does; a comparison of 300 files or more has none.
+- The patch-id is computed from GitHub's comparison `base...head`: per file the changed lines without positions and white space, in the manner of `git patch-id`; a comparison of 300 files or more has none.
 - `base_merges`: later heads whose commits since the head before hold a merge commit.
 - `interdiff`: the median changed lines between the own diffs of two consecutive heads against the median own diff, and the blocking Review 2 defects of later heads with the files their text names in backticks, inside or outside the files of the interdiff.
+- A named file is a path with a directory, a root file with a common extension (`CONTRIBUTING.md`, `pyproject.toml`), `Makefile` or `Dockerfile`, optionally followed by a line number.
 - `red_after_review1`: failed attempts on a head that has a Review 1 comment without defects.
 - `merge_queue`: red push runs of the base branch, and the repairs (a green push run right after a red one of the same workflow) per merged pull request.
 - `guard_review2_final_head`: merged pull requests with a Review 2 comment on their final head, and the share of them whose Review 2 there reported defects.

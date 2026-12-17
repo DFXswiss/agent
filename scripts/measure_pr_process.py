@@ -52,6 +52,10 @@ PER_PAGE = 100
 COMPARE_FILES_MAX = 300
 """GitHub lists at most this many files of a comparison; a longer own diff has no patch-id."""
 PR_EVENTS = ("workflow_dispatch", "pull_request")
+LONG_LIVED = frozenset({"develop", "staging", "main", "master"})
+"""Branches whose runs check no pull request head (the release gate's suites, a person's dispatch on develop)."""
+RUNS_MAX = 1000
+"""GitHub lists at most this many workflow runs of one query (`total_count` may name more)."""
 DEFAULT_REPOS = ("DFXswiss/agent", "DFXswiss/app")
 COORDINATOR = "coordinator"
 SPLIT_SOURCE = (
@@ -60,13 +64,22 @@ SPLIT_SOURCE = (
 )
 _SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 _FENCE = re.compile(r"```json\s*\n(.*?)\n```", re.DOTALL)
-_PATH = re.compile(r"`([A-Za-z0-9_.\-]+(?:/[A-Za-z0-9_.\-]+)+)(?::\d+(?:-\d+)?)?`")
+_PATH = re.compile(
+    r"`((?:[\w.\-]+/)+[\w.\-]+"  # a path with a directory
+    r"|[\w.\-]+\.(?:md|py|pyi|ts|tsx|js|mjs|json|yml|yaml|toml|sql|sh|txt|ini|cfg|lock|html|css)"  # a root file
+    r"|Makefile|Dockerfile)(?::\d+(?:-\d+)?)?`"
+)
+"""A file a review's text names in backticks, optionally with a line (`src/x.py:12`, `CONTRIBUTING.md`)."""
 
 Json = Any
 
 
 class RateLimited(RuntimeError):
     """GitHub's rate limit is spent for longer than the run may wait; start again later to resume from the cache."""
+
+
+class TooManyRuns(RuntimeError):
+    """More workflow runs were created within one second than GitHub lists for one query."""
 
 
 def parse_time(text: str) -> datetime:
@@ -221,7 +234,7 @@ def normalised(entry: Mapping[str, Any]) -> tuple[str, ...]:
     return tuple(
         line[0] + "".join(line[1:].split())
         for line in patch.splitlines()
-        if line.startswith(("+", "-")) and not line.startswith(("+++", "---"))
+        if line.startswith(("+", "-"))  # GitHub's patch of a file has no `---`/`+++` header lines
     )
 
 
@@ -342,19 +355,22 @@ def list_pulls(gh: GitHub, repo: str, since: datetime, until: datetime) -> Itera
             yield pr
 
 
-def days(since: datetime, until: datetime) -> Iterator[tuple[datetime, datetime]]:
-    """The period in days (GitHub answers at most 1000 runs per query)."""
-    start = since
-    while start < until:
-        end = min(start + timedelta(days=1), until)
-        yield start, end
-        start = end
-
-
 def list_runs(gh: GitHub, repo: str, since: datetime, until: datetime) -> Iterator[Mapping[str, Any]]:
-    for start, end in days(since, until):
-        window = f"{iso(start)}..{iso(end - timedelta(seconds=1))}"
-        yield from gh.pages(f"/repos/{repo}/actions/runs", {"created": window}, key="workflow_runs")
+    """Every workflow run created in [since, until): a window GitHub counts more than `RUNS_MAX` runs for is halved
+    until each part holds at most that many (GitHub lists no more of one query); a window of one second that still
+    holds more stops the run (`TooManyRuns`), so no run is left out unnoticed."""
+    path = f"/repos/{repo}/actions/runs"
+    window = f"{iso(since)}..{iso(until - timedelta(seconds=1))}"
+    first = gh.get(path, {"created": window, "per_page": PER_PAGE, "page": 1})
+    total = int((first or {}).get("total_count", 0))
+    if total > RUNS_MAX:
+        half = timedelta(seconds=(until - since).total_seconds() // 2)
+        if half < timedelta(seconds=1):
+            raise TooManyRuns(f"{repo}: {total} runs created at {iso(since)}, more than GitHub lists")
+        yield from list_runs(gh, repo, since, since + half)
+        yield from list_runs(gh, repo, since + half, until)
+        return
+    yield from gh.pages(path, {"created": window}, key="workflow_runs")
 
 
 def first_step_failure(jobs: Sequence[Mapping[str, Any]]) -> bool:
@@ -371,38 +387,41 @@ def first_step_failure(jobs: Sequence[Mapping[str, Any]]) -> bool:
     return False
 
 
-def run_attempts(gh: GitHub, repo: str, run: Mapping[str, Any]) -> list[tuple[int, str, list[Json]]]:
-    """Every attempt of a run with its conclusion, and the jobs of each failed one."""
-    found: list[tuple[int, str, list[Json]]] = []
+def run_attempts(gh: GitHub, repo: str, run: Mapping[str, Any]) -> list[tuple[str, datetime, list[Json]]]:
+    """Every attempt of a run with its conclusion, its start (`run_started_at`; the run's creation when GitHub names
+    none) and the jobs of each failed one."""
+    found: list[tuple[str, datetime, list[Json]]] = []
     last = int(run.get("run_attempt") or 1)
     for number in range(1, last + 1):
         answer = run if number == last else gh.get(f"/repos/{repo}/actions/runs/{run['id']}/attempts/{number}")
         conclusion = str((answer or {}).get("conclusion"))
+        started = parse_time((answer or {}).get("run_started_at") or run["created_at"])
         jobs: list[Json] = []
         if conclusion == "failure":
             jobs = list(gh.pages(f"/repos/{repo}/actions/runs/{run['id']}/attempts/{number}/jobs", key="jobs"))
-        found.append((number, conclusion, jobs))
+        found.append((conclusion, started, jobs))
     return found
 
 
 def collect_runs(
     gh: GitHub, repo: str, since: datetime, until: datetime, *, base: str, light: frozenset[str]
 ) -> tuple[list[Attempt], list[PushRun]]:
-    """The failed attempts of light check runs on pull request heads, classified, and the push runs of the base."""
+    """The failed attempts of light check runs on pull request heads, classified, and the push runs of the base. A
+    dispatched run on the base or another long-lived branch (`LONG_LIVED`) checks no pull request head and is left
+    out."""
     failed: list[tuple[str, str, datetime, bool]] = []
     green: dict[tuple[str, str], list[datetime]] = {}
     pushes: list[PushRun] = []
     for run in list_runs(gh, repo, since, until):
-        name, event, created = str(run.get("name")), run.get("event"), parse_time(run["created_at"])
+        name, event, branch = str(run.get("name")), run.get("event"), run.get("head_branch")
         if light and name not in light:
             continue
-        if event == "push" and run.get("head_branch") == base and run.get("status") == "completed":
-            pushes.append(PushRun(repo, name, created, str(run.get("conclusion"))))
+        if event == "push" and branch == base and run.get("status") == "completed":
+            pushes.append(PushRun(repo, name, parse_time(run["created_at"]), str(run.get("conclusion"))))
             continue
-        if event not in PR_EVENTS:
+        if event not in PR_EVENTS or branch == base or branch in LONG_LIVED:
             continue
-        for number, conclusion, jobs in run_attempts(gh, repo, run):
-            moment = created + timedelta(microseconds=number)
+        for conclusion, moment, jobs in run_attempts(gh, repo, run):
             if conclusion == "success":
                 green.setdefault((name, str(run["head_sha"])), []).append(moment)
             elif conclusion == "failure":
@@ -813,6 +832,9 @@ def main(argv: Sequence[str] | None = None, gh: GitHub | None = None) -> int:
         pulls, attempts, pushes = collect(gh, args, since, until)
     except RateLimited as error:
         print(f"stopped: {error}; start again with the same arguments to resume from {args.cache}", file=sys.stderr)
+        return 2
+    except TooManyRuns as error:
+        print(f"stopped: {error}; measure without the runs (--no-runs)", file=sys.stderr)
         return 2
     result = measure(Data(pulls, attempts, pushes, platform), cut, hooks)
     document = {
