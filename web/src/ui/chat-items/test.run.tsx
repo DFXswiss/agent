@@ -27,7 +27,8 @@ import { useI18n } from '../i18n';
 import { EventLog } from '../logs/LogView';
 import { EventTime } from '../task-tabs/chat/EventTime';
 import { OpenJobMemory } from '../screens/monitoring/JobMemory';
-import { type RingKind, WordRing } from '../work/StatusRing';
+import type { RingKind } from '../calm/ring';
+import { StateLabel } from '../calm/StateLabel';
 import { Invalid, ResourcesLine } from './workvm.run';
 import '../../core/i18n/lazy/testrun';
 
@@ -81,9 +82,12 @@ export function TestRunView({
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium text-gray-600">{t(`testrun.kind.${run.kind}`)}</span>
-        <WordRing kind={RING[shown.state]} testId="chat.test.run.state" data={{ 'data-failed': String(failed) }}>
-          {t(`testrun.state.${shown.state}`)}
-        </WordRing>
+        <StateLabel
+          label={t(`testrun.state.${shown.state}`)}
+          ring={RING[shown.state]}
+          testId="chat.test.run.state"
+          data={{ 'data-failed': String(failed) }}
+        />
         {run.exit_code !== null && (
           <span className="text-xs text-gray-600" data-testid="chat.test.run.exit">
             {t('testrun.exit', { code: run.exit_code })}

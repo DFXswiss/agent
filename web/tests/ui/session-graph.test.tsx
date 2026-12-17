@@ -1,0 +1,93 @@
+// U-WEB-session-graph (06-web.md section 5.5, the DFX Work design): the card "Sessions" of the session page shows the
+// path from the main session to the page's session from the rows the store holds, each earlier step a link and the
+// page's session with its state; "Show all" leads to the one place of the whole tree, the task tab "Sessions".
+import { cleanup, screen, within } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+import { flatten, sessionTree } from '../../src/core/sessions/tree';
+import { putSession, type SessionRow } from '../../src/core/store/slices/tasks';
+import { SessionGraph, sessionPath } from '../../src/ui/screens/session/SessionGraph';
+import { sessionRow, taskWorld } from '../core/tasks/world';
+import { mount } from './ticketing-kit';
+
+const TASK = '0190f000-0000-7000-8000-000000000001';
+const MAIN = '0190f000-0000-7000-8000-0000000000a1';
+const CHILD = '0190f000-0000-7000-8000-0000000000a2';
+const GRANDCHILD = '0190f000-0000-7000-8000-0000000000a3';
+const ORPHAN = '0190f000-0000-7000-8000-0000000000a9';
+
+afterEach(cleanup);
+
+async function world() {
+  const t = await taskWorld();
+  const rows = [
+    sessionRow(t, { session_id: MAIN, state: 'idle' }),
+    sessionRow(t, {
+      session_id: CHILD,
+      parent_session_id: MAIN,
+      depth: 1,
+      agent_path: '1',
+      state: 'working',
+      created_at: '2026-11-21T12:01:00.000Z',
+    }),
+    sessionRow(t, {
+      session_id: GRANDCHILD,
+      parent_session_id: CHILD,
+      depth: 2,
+      agent_path: '1.1',
+      state: 'failed',
+      created_at: '2026-11-21T12:02:00.000Z',
+    }),
+    // a session whose parent the store does not hold: no place in the task's tree
+    sessionRow(t, { session_id: ORPHAN, parent_session_id: 'gone', depth: 1, created_at: '2026-11-21T12:03:00.000Z' }),
+  ];
+  for (const row of rows) putSession(t.store, row as unknown as SessionRow, [], Date.now());
+  return t;
+}
+
+const entryOf = (t: Awaited<ReturnType<typeof world>>, id: string) => t.store.getState().tasks.sessions[id]!;
+
+describe('the card "Sessions" of the session page', () => {
+  it('finds the path from the main session down to a session, and none for a session outside the tree', async () => {
+    const t = await world();
+    const nodes = flatten(sessionTree(t.store.getState().tasks.sessions, TASK));
+    expect(sessionPath(nodes, GRANDCHILD).map((node) => node.entry.row.session_id)).toEqual([MAIN, CHILD, GRANDCHILD]);
+    expect(sessionPath(nodes, MAIN).map((node) => node.entry.row.session_id)).toEqual([MAIN]);
+    expect(sessionPath(nodes, ORPHAN)).toEqual([]);
+  });
+
+  it('shows the path with links to the earlier steps and the state of the page session', async () => {
+    const t = await world();
+    mount(t, <SessionGraph entry={entryOf(t, GRANDCHILD)} />);
+    const card = screen.getByTestId('session.graph');
+    expect(within(card).getByRole('heading', { level: 2 })).toHaveTextContent('Sessions');
+    const path = within(card).getByRole('navigation', { name: 'Path to this session' });
+    const steps = within(path).getAllByTestId('session.graph.step');
+    expect(steps.map((step) => step.textContent)).toEqual(['Main session', 'Subagent 1']);
+    expect(steps[0]).toHaveAttribute('href', `/o/${t.org}/s/${MAIN}`);
+    expect(steps[1]).toHaveAttribute('href', `/o/${t.org}/s/${CHILD}`);
+    const current = within(path).getByText('Subagent 1.1');
+    expect(current).toHaveAttribute('aria-current', 'page');
+    expect(within(path).getByTestId('session.state')).toHaveAttribute('data-state', 'failed');
+    // the whole tree has its one place on the task's tab "Sessions"; no count of the client's own
+    expect(within(card).getByTestId('session.graph.all')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=sessions`);
+    expect(within(card).getByTestId('session.graph.all')).toHaveTextContent('Show all');
+    expect(within(card).getByTestId('session.back')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
+    expect(within(card).queryByRole('list', { name: /Sessions of this task/ })).toBeNull();
+  });
+
+  it('shows the main session alone, in German', async () => {
+    const t = await world();
+    mount(t, <SessionGraph entry={entryOf(t, MAIN)} />, 'de');
+    const path = screen.getByRole('navigation', { name: 'Pfad zu dieser Session' });
+    expect(within(path).queryAllByTestId('session.graph.step')).toEqual([]);
+    expect(within(path).getByText('Hauptsession')).toHaveAttribute('aria-current', 'page');
+    expect(screen.getByTestId('session.graph.all')).toHaveTextContent('Alle zeigen');
+  });
+
+  it('keeps the card with its links for a session outside the tree', async () => {
+    const t = await world();
+    mount(t, <SessionGraph entry={entryOf(t, ORPHAN)} />);
+    expect(within(screen.getByTestId('session.graph.path')).queryAllByRole('listitem')).toEqual([]);
+    expect(screen.getByTestId('session.back')).toBeInTheDocument();
+  });
+});

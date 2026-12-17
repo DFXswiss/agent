@@ -282,8 +282,11 @@ describe('the dashboard of ADR-455', () => {
     await waitFor(() => expect(titles()).toHaveLength(2));
     chooseView(OWN);
     await waitFor(() =>
-      expect(screen.getAllByTestId('table.header').map((item) => item.textContent)).toEqual(['Name▲', 'Key']),
+      expect(screen.getAllByTestId('table.header').map((item) => item.textContent)).toEqual(['Name', 'Key']),
     );
+    // the order is the header's arrow and `aria-sort`
+    expect(screen.getAllByTestId('table.header')[0]).toHaveAttribute('aria-sort', 'ascending');
+    expect(screen.getAllByTestId('table.header')[0]!.querySelector('svg')).toHaveAttribute('data-sorted', 'asc');
     // one search: the title column's header shows it, the field above is left out meanwhile
     expect(screen.getByTestId('table.filter.title')).toHaveValue('Rot');
     expect(screen.queryByTestId('calm.filter.search')).toBeNull();
@@ -648,8 +651,9 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.getByTestId('tasks.dashboard')).toHaveAttribute('data-mode', 'table');
     expect(screen.getByTestId('tickets.filter.topic')).toHaveValue(TOPIC);
     await waitFor(() =>
-      expect(screen.getAllByTestId('table.header').map((item) => item.textContent)).toEqual(['Title▲', 'ID']),
+      expect(screen.getAllByTestId('table.header').map((item) => item.textContent)).toEqual(['Title', 'ID']),
     );
+    expect(screen.getAllByTestId('table.header')[0]).toHaveAttribute('aria-sort', 'ascending');
     expect(screen.queryByTestId('views.save')).toBeNull();
     expect(screen.queryByTestId('views.rename')).toBeNull();
     // "Save as" a private copy

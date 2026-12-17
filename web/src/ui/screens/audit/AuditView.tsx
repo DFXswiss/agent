@@ -50,7 +50,7 @@ import { useI18n } from '../../i18n';
 import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
 import { useAppEnv } from '../../shell/context';
 import { useWorkTasksOf } from '../../work/hooks';
-import { WordRing } from '../../work/StatusRing';
+import { StateLabel } from '../../calm/StateLabel';
 import { BUTTON, PRIMARY } from '../members/ActionDialog';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { knownPersonName, NoName, personName } from '../../names/names';
@@ -457,13 +457,12 @@ function Row({ item }: RowProps<AuditItem>) {
         <code className="font-mono text-xs text-gray-600" data-testid="audit.row.action">
           {row.action}
         </code>
-        <WordRing
-          kind={row.result === 'ok' ? 'ok' : 'bad'}
+        <StateLabel
+          label={t(`audit.result.${row.result}`)}
+          tone={row.result === 'ok' ? 'good' : 'bad'}
           testId="audit.row.result"
           data={{ 'data-result': row.result }}
-        >
-          {t(`audit.result.${row.result}`)}
-        </WordRing>
+        />
       </div>
       <div className="flex flex-wrap gap-4 text-sm text-gray-700">
         {target !== null && <span data-testid="audit.row.target">{t('audit.row.target', { name: target })}</span>}

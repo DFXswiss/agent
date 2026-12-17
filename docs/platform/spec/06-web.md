@@ -5055,12 +5055,33 @@ text.
 
 Inter is the sans-serif font and Source Code Pro is the monospace font.
 Both are self-hosted under OFL.
-Buttons and list rows use an 8 px radius; cards use 12 px.
+Buttons and list rows use an 8 px radius; text fields, selects and text areas use 10 px; cards use 12 px.
 The page background is `gray-50`, with white header and
 navigation surfaces.
 The header shows the DFX logo and the word "Agent".
 The desktop navigation follows the DFX
 Work sidebar with medium neutral links and an active entry in `blue-800` on `blue-50` for WCAG AA contrast.
+
+The rules of the DFX Work design for every page of the app (the parts with a look of their own below keep theirs):
+
+- **Spacing.**
+  Padding, margins and gaps take 8, 16, 24 or 32 px.
+  A page has an inset of 16 px below `md`, 24 px from `md` and 32 px beside the full sidebar from `lg`, and 24 px between its blocks from `md`.
+  A negative margin that keeps a 44 px touch target inside the height of its line is no spacing and keeps its value.
+- **Type.**
+  Text is 14 px (the body's size); a page heading is 26 px bold with tight tracking, a section heading 16 px semibold.
+  A text field keeps 16 px on a touch screen, where a smaller field makes the browser zoom.
+  The monospace font is for IDs, times and counts only.
+- **Status.**
+  A state is its word with a 16 px ring in front of it, never a chip, a coloured frame or a dot: the calm block `StateLabel` (`ui/calm/StateLabel.tsx`) draws the ring of its tone or the kind its caller names (`ui/calm/ring.tsx`: idle, waiting, working, passed, done, failed, cancelled).
+  The status mark of a task in the task lists stays the mark of the hub's situation (§5.1a).
+- **Dialogs.**
+  Every dialog is the one sheet of `ui/responsive/Sheet.tsx`: its title in a head with a line below it, an inset of 24 px (16 px below `md`), at most 560 px wide from `md`, radius 12 and a 1 px line without a shadow.
+  Its actions stand at its end, left-aligned, Cancel first and then the primary action (`DialogActions`); there is no Close link in the head.
+- **Tables.**
+  A sortable column has a header button with the arrow of its order (both chevrons while the column does not order the rows, one chevron in the direction while it does) and `aria-sort`; the head stands on the card's surface without a tinted row.
+- **Summary figures.**
+  The figures of an overview (`ui/calm/Overview.tsx`) are tiles: as many in a row as fit at 180 px (140 px below `md`), equal heights, the label above and the number at the foot; on a phone the label and the number share one line.
 
 At application start the DFX loader is centred on `gray-50` until the first application, error, or unsupported page
 replaces it.

@@ -28,7 +28,8 @@ import {
 } from '../../../core/operations/view';
 import { useStore } from '../../hooks/useStore';
 import { OpenLog } from '../../logs/LogView';
-import { type RingKind, WordRing } from '../../work/StatusRing';
+import type { RingKind } from '../../calm/ring';
+import { StateLabel } from '../../calm/StateLabel';
 import { useSummaryText } from '../test.run';
 import { TriggeredBy } from '../../task-tabs/people';
 import { HTTPS_ONLY, LinkedText } from '../../task-tabs/chat/LinkedText';
@@ -97,9 +98,12 @@ export function useTypeLabel(): (type: string) => string {
 export function StateBadge({ state }: { readonly state: string }) {
   const { t } = useI18n();
   return (
-    <WordRing kind={STATE_RING[state] ?? 'idle'} testId="operation.state" data={{ 'data-state': state }}>
-      {t(`operations.state.${state}`)}
-    </WordRing>
+    <StateLabel
+      label={t(`operations.state.${state}`)}
+      ring={STATE_RING[state] ?? 'idle'}
+      code={state}
+      testId="operation.state"
+    />
   );
 }
 

@@ -251,7 +251,7 @@ export function PullName({
         name
       ) : (
         <a
-          className={`-my-4 ${LINK}`}
+          className={`-my-3 ${LINK}`}
           href={url}
           target="_blank"
           rel="noopener noreferrer"

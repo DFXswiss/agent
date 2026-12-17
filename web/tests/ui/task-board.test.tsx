@@ -147,62 +147,53 @@ describe('task board presentation', () => {
       'result',
       'stuck',
     ] as const;
-    // the five states of the design (ring and word) follow the hub's situation and overview: the merge situation, then
-    // the overview the hub names
-    const overviewOf = (situation: (typeof situations)[number]) =>
-      situation === 'working' || situation === 'paused'
-        ? 'working'
-        : situation === 'todo' || situation === 'stuck'
-          ? 'no_agent'
-          : 'waiting';
-    const expected = { merge: 'Waiting for merge', waiting: 'Waiting', working: 'Running', no_agent: 'No agent' };
     const view = render(wrap(<StatusMark row={row} attention={undefined} testId="mark" />));
     expect(screen.getByTestId('mark')).toHaveTextContent('Loading…');
     expect(screen.getByTestId('mark').querySelector('svg')).toBeNull();
     for (const situation of situations) {
-      const overview = overviewOf(situation);
-      view.rerender(
-        wrap(<StatusMark row={row} attention={record(situation, { situation, overview })} testId="mark" />),
-      );
-      const status = situation === 'merge' ? 'merge' : overview;
+      view.rerender(wrap(<StatusMark row={row} attention={record(situation, { situation })} testId="mark" />));
       expect(screen.getByTestId('mark')).toHaveAttribute('data-situation', situation);
-      expect(screen.getByTestId('mark')).toHaveAttribute('data-status', status);
       expect(screen.getByTestId('mark').querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
-      // the ring of the state: the merge mark, else the ring of its kind (waiting, working, idle)
-      const ring = { merge: 'merge', waiting: 'wait', working: 'work', no_agent: 'idle' }[status];
-      expect(screen.getByTestId('mark').querySelector('svg')).toHaveAttribute('data-ring', ring);
-      expect(screen.getByTestId('mark')).toHaveTextContent(expected[status]);
-      const color = status === 'waiting' ? '#eab308' : status === 'no_agent' ? '#8d98aa' : '#1e6ef7';
+      expect(screen.getByTestId('mark')).toHaveTextContent(createI18n('en').t(`attention.overview.${situation}`));
+      const color =
+        situation === 'working'
+          ? '#1e6ef7'
+          : situation === 'paused' || situation === 'todo'
+            ? '#8d98aa'
+            : situation === 'result'
+              ? '#16a34a'
+              : situation === 'stuck'
+                ? '#dc2626'
+                : '#eab308';
       expect(screen.getByTestId('mark').innerHTML).toContain(color);
       const circles = [...screen.getByTestId('mark').querySelectorAll('circle')];
       const dash = circles.find((circle) => circle.hasAttribute('stroke-dasharray'))?.getAttribute('stroke-dasharray');
       expect(dash).toBe(
-        status === 'no_agent'
-          ? '2.4 2.3'
-          : status === 'working'
-            ? '9.42 37.70'
-            : status === 'waiting'
-              ? '18.85 37.70'
-              : undefined,
+        situation === 'paused' || situation === 'todo'
+          ? '2 2'
+          : situation === 'working'
+            ? '9.42 37.7'
+            : situation === 'result' || situation === 'stuck'
+              ? undefined
+              : '18.85 37.7',
       );
+      if (situation === 'stuck') expect(circles[0]).toHaveAttribute('fill', '#dc2626');
     }
     view.rerender(
       wrap(<StatusMark row={row} attention={record('closed', { overview: null, situation: null })} testId="mark" />),
     );
     expect(screen.getByTestId('mark')).toHaveAttribute('data-situation', 'closed');
     expect(screen.getByTestId('mark')).toHaveAttribute('data-state', 'working');
-    expect(screen.getByTestId('mark')).toHaveTextContent('Finished');
+    expect(screen.getByTestId('mark')).toHaveTextContent('Closed');
     // the disc and its check are tokens of the theme (`theme/tokens.ts`): dark on light, light on dark
     expect(screen.getByTestId('mark').querySelector('circle')).toHaveClass('fill-theme-mark-closed');
     expect(screen.getByTestId('mark').querySelector('path')).toHaveClass('stroke-theme-mark-closed-check');
   });
 
-  it('names the state with a word and draws no chip, frame or dot', () => {
-    render(
-      wrap(<StatusMark row={row} attention={record('m', { situation: 'merge', overview: 'waiting' })} testId="mark" />),
-    );
-    const mark = screen.getByTestId('mark');
-    expect(mark.className).not.toMatch(/\b(border|rounded-full|bg-)/);
-    expect(mark.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+  it.each(['stuck', 'result'] as const)('renders the %s situation with a decorative SVG mark', (situation) => {
+    render(wrap(<StatusMark row={row} attention={record(situation, { situation })} testId="mark" />));
+    const mark = screen.getByTestId('mark').querySelector('svg');
+    expect(mark).toBeInTheDocument();
+    expect(mark).toHaveAttribute('aria-hidden', 'true');
   });
 });

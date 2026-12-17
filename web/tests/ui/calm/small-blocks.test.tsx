@@ -33,7 +33,10 @@ describe('StateLabel', () => {
     expect(badge).toHaveAttribute('data-tone', 'busy');
     expect(badge).toHaveAttribute('data-state', 'running');
     expect(badge.className).toContain('text-sm font-medium text-gray-900');
-    expect(badge.querySelector('[aria-hidden="true"]')!.className).toContain('bg-blue-700');
+    // the design's ring in front of the word, never a dot
+    expect(badge.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');
+    expect(badge.querySelector('svg')).toHaveAttribute('data-ring', 'work');
+    expect(badge.querySelector('.rounded-full')).toBeNull();
   });
 
   it('is neutral by default, without a code, under its own test id', () => {
@@ -41,16 +44,45 @@ describe('StateLabel', () => {
     const badge = screen.getByTestId('subs.state');
     expect(badge).toHaveAttribute('data-tone', 'neutral');
     expect(badge).not.toHaveAttribute('data-state');
-    expect(badge.querySelector('[aria-hidden="true"]')!.className).toContain('bg-gray-400');
+    expect(badge.querySelector('svg')).toHaveAttribute('data-ring', 'idle');
   });
 
   it.each([
-    ['good', 'bg-green-600'],
-    ['warn', 'bg-yellow-500'],
-    ['bad', 'bg-red-600'],
-  ] as const)('has the colours of the tone %s', (tone, colour) => {
+    ['good', 'ok', '#16a34a'],
+    ['warn', 'wait', '#eab308'],
+    ['bad', 'bad', '#dc2626'],
+  ] as const)('has the ring of the tone %s', (tone, ring, colour) => {
     mount(<StateLabel label="State" tone={tone} />);
-    expect(screen.getByTestId('calm.state').querySelector('[aria-hidden="true"]')!.className).toContain(colour);
+    const mark = screen.getByTestId('calm.state').querySelector('svg')!;
+    expect(mark).toHaveAttribute('data-ring', ring);
+    expect(mark.innerHTML).toContain(colour);
+  });
+
+  it.each([
+    ['idle', 'stroke-dasharray', '2.4 2.3'],
+    ['wait', 'stroke-dasharray', '18.85 37.70'],
+    ['work', 'stroke-dasharray', '9.42 37.70'],
+    ['cancel', 'd', 'M4 12L12 4'],
+    ['ok', 'd', 'M5.6 8.1l1.7 1.7 3.1-3.3'],
+    ['bad', 'd', 'M5.5 5.5l5 5M10.5 5.5l-5 5'],
+  ] as const)('draws the %s ring a caller names over the tone', (ring, attribute, value) => {
+    mount(<StateLabel label="State" tone="good" ring={ring} data={{ 'data-run': 'r1' }} />);
+    const badge = screen.getByTestId('calm.state');
+    expect(badge).toHaveAttribute('data-run', 'r1');
+    expect(badge.querySelector('svg')).toHaveAttribute('data-ring', ring);
+    expect(badge.querySelector(`[${attribute}="${value}"]`)).not.toBeNull();
+  });
+
+  it('draws "done" as the disc of the theme with its check', () => {
+    mount(<StateLabel label="Stopped" ring="done" />);
+    const mark = screen.getByTestId('calm.state').querySelector('svg')!;
+    expect(mark.querySelector('circle')).toHaveClass('fill-theme-mark-closed');
+    expect(mark.querySelector('path')).toHaveClass('stroke-theme-mark-closed-check');
+  });
+
+  it("passes the caller's data attributes to a lozenge as well", () => {
+    mount(<StateLabel label="Done" fill="completed" data={{ 'data-run': 'r2' }} />);
+    expect(screen.getByTestId('calm.state')).toHaveAttribute('data-run', 'r2');
   });
 });
 

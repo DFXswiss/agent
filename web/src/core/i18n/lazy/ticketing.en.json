@@ -214,8 +214,6 @@
   "table.min-named": "{name} from",
   "table.max-named": "{name} to",
   "table.chosen": "{count} chosen",
-  "table.asc": "▲",
-  "table.desc": "▼",
   "table.narrower": "−",
   "table.wider": "+",
   "table.narrower-named": "Make {name} narrower",

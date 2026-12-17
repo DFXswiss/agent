@@ -7,12 +7,13 @@ import '../../../core/i18n/lazy/vm-memory';
 import type { MetricSample } from '../../../core/monitoring/overview';
 import { formatPsi, type MemoryState, vmMemory } from '../../../core/monitoring/memory';
 import { useI18n } from '../../i18n';
-import { type RingKind, RingMark } from '../../work/StatusRing';
+import { RingMark, TONE_RING } from '../../calm/ring';
+import { TONES } from './cpu';
 import { Metric, orNone } from './parts';
 import { useUnits } from './units';
 
-/** The ring of a light (the design's ring and word: enough reserve passed, tight waiting, at the limit failed). */
-const RINGS: Readonly<Record<MemoryState, RingKind>> = { ok: 'ok', tight: 'wait', full: 'bad' };
+/** The light of a VM's memory has the levels and tones of the CPU state (`cpu.tsx`). */
+const TONE: Readonly<Record<MemoryState, (typeof TONES)[keyof typeof TONES]>> = TONES;
 
 /** The light of a VM's memory with its reasons (nothing while the memory inside the VM was not measured). */
 export function MemoryBadge(props: { readonly sample: MetricSample | null; readonly prefix: string }) {
@@ -28,7 +29,8 @@ export function MemoryBadge(props: { readonly sample: MetricSample | null; reado
       data-alarms={memory.alarms.join(',')}
       role={memory.alarms.length > 0 ? 'status' : undefined}
     >
-      <RingMark kind={RINGS[memory.state]} />
+      {/* the ring of the calm state label; the light keeps its own element for its reasons and its live status */}
+      <RingMark kind={TONE_RING[TONE[memory.state]]} />
       <span>
         {t(`vm-memory.state.${memory.state}`)}
         {reasons !== '' && `: ${reasons}`}

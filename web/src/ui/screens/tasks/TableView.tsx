@@ -1366,12 +1366,6 @@ export function TableView(props: TableViewProps) {
                       data-testid="table.sort"
                     >
                       <span className="truncate">{names.column(column)}</span>
-                      {/* the former text mark of the order stays in the text (aria-sort names the order), the arrow shows it */}
-                      {direction !== null && (
-                        <span aria-hidden="true" className="sr-only">
-                          {t(`ticketing.table.${direction}`)}
-                        </span>
-                      )}
                       <svg
                         viewBox="0 0 16 16"
                         className="h-3 w-3 shrink-0"

@@ -35,7 +35,8 @@ import type { TaskTabProps } from '../../registries/task-tabs';
 import { LoadError } from '../../screens/errors/pages';
 import { OpenJobMemory } from '../../screens/monitoring/JobMemory';
 import { useAppEnv } from '../../shell/context';
-import { type RingKind, WordRing } from '../../work/StatusRing';
+import type { RingKind } from '../../calm/ring';
+import { StateLabel } from '../../calm/StateLabel';
 import { EventTime } from '../chat/EventTime';
 
 /** The ring of a check's state (the design's ring and word). */
@@ -68,9 +69,7 @@ function CheckRow({ run, check }: { readonly run: CiRun; readonly check: CiCheck
     >
       <td className="py-1 pr-2 font-mono text-sm">{check.check}</td>
       <td className="py-1 pr-2 text-sm">
-        <WordRing kind={RING[check.state] ?? 'idle'} testId="ci.check.state">
-          {t(`ci.state.${check.state}`)}
-        </WordRing>
+        <StateLabel label={t(`ci.state.${check.state}`)} ring={RING[check.state] ?? 'idle'} testId="ci.check.state" />
         {reason !== null && (
           <span className="ml-2 text-xs text-gray-600" data-testid="ci.check.reason">
             {reason}
@@ -146,9 +145,7 @@ function RunView({ run, single }: { readonly run: CiRun; readonly single: boolea
         <span className="font-medium" data-testid="ci.run.head">
           {t('ci.run.head', { repo: run.repo, number: run.number, sha: run.sha.slice(0, 12) })}
         </span>
-        <WordRing kind={RING[state] ?? 'idle'} testId="ci.run.state">
-          {t(`ci.run.state.${state}`)}
-        </WordRing>
+        <StateLabel label={t(`ci.run.state.${state}`)} ring={RING[state] ?? 'idle'} testId="ci.run.state" />
         <span className="text-xs text-gray-600">{t('ci.run.queued')}</span>
         <EventTime at={parseTime(run.queued_at)} />
         {!single && (

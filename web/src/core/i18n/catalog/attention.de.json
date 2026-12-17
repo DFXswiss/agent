@@ -154,10 +154,5 @@
   "search.none": "Kein geladener Task passt zur Suche.",
   "sort.hub": "Reihenfolge der Situation",
   "sort.title": "Titel",
-  "list.all": "Alle Tasks dieser Situation",
-  "ring.merge": "Wartet auf Merge",
-  "ring.waiting": "Wartet",
-  "ring.working": "Läuft",
-  "ring.no_agent": "Kein Agent",
-  "ring.done": "Fertig"
+  "list.all": "Alle Tasks dieser Situation"
 }

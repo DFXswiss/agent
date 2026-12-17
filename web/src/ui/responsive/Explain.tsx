@@ -42,7 +42,7 @@ export function Explain({
         aria-haspopup="dialog"
         // a full touch target (44 × 44) around an icon of the size of the text: the negative margin keeps the line as
         // high as the text
-        className="-my-4 -mr-4 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded text-blue-800"
+        className="-my-3 -mr-3 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded text-blue-800"
         onClick={() => setOpen(true)}
         data-testid={testId}
       >

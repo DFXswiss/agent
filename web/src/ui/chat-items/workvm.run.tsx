@@ -18,7 +18,8 @@ import { useI18n } from '../i18n';
 import { EventTime } from '../task-tabs/chat/EventTime';
 import { EventLog } from '../logs/LogView';
 import { OpenJobMemory } from '../screens/monitoring/JobMemory';
-import { type RingKind, WordRing } from '../work/StatusRing';
+import type { RingKind } from '../calm/ring';
+import { StateLabel } from '../calm/StateLabel';
 import '../../core/i18n/lazy/workvm';
 
 /** The ring of a job's state (the design's ring and word); an exit with a code other than 0 has the failed ring. */
@@ -111,13 +112,12 @@ export function RunView({
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium text-gray-600">{t(`workvm.run.kind.${run.kind}`)}</span>
-        <WordRing
-          kind={run.state === 'exited' && failed ? 'bad' : RING[run.state]}
+        <StateLabel
+          label={t(`workvm.run.state.${run.state}`)}
+          ring={run.state === 'exited' && failed ? 'bad' : RING[run.state]}
           testId="chat.workvm.run.state"
           data={{ 'data-failed': String(failed) }}
-        >
-          {t(`workvm.run.state.${run.state}`)}
-        </WordRing>
+        />
         {run.exit_code !== null && (
           <span className="text-xs text-gray-600" data-testid="chat.workvm.run.exit">
             {t('workvm.run.exit', { code: run.exit_code })}
