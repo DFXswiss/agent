@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { act, configure, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { AppSession } from '../../src/core/account/session';
 import type { Held, Hosted, HostedStatus, Progress } from '../../src/core/agents/hosted';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -26,7 +27,12 @@ import { appStandIn } from './app-stand-in';
 
 configure({ asyncUtilTimeout: 10_000 });
 
-const mocks = vi.hoisted(() => ({ startHosted: vi.fn(), loadHosted: vi.fn(), show: vi.fn(), ended: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  startHosted: vi.fn(),
+  loadHosted: vi.fn(),
+  show: vi.fn<AppSession['show']>(),
+  ended: vi.fn(),
+}));
 vi.mock('../../src/core/agents/hosted', async (original) => ({
   ...(await original<typeof import('../../src/core/agents/hosted')>()),
   startHosted: mocks.startHosted,

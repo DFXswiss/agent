@@ -4,6 +4,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
+import type { AppSession } from '../../src/core/account/session';
 import { putEvents } from '../../src/core/store/slices/events';
 import { setProfile } from '../../src/core/store/slices/me';
 import { setActiveOrg } from '../../src/core/store/slices/session';
@@ -16,7 +17,7 @@ import { appStandIn } from './app-stand-in';
 
 function mountPicker(t: TaskWorld, locale: 'en' | 'de' = 'en', path = '/') {
   const activate = vi.fn((org: string) => setActiveOrg(t.store, org));
-  const rememberOrg = vi.fn();
+  const rememberOrg = vi.fn<AppSession['rememberOrg']>();
   const app = appStandIn({ store: t.store, tasks: t.context, activate, rememberOrg });
   const element = <ActiveOrg testId="x.org" />;
   const router = createMemoryRouter(
