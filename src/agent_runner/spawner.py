@@ -18,7 +18,7 @@ CPython 3.11 to 3.13 (`Popen._execute_child`) start through `os.posix_spawn` onl
 
 `end(process)` ends a process of `start` without waiting for it (a descendant may hold its pipes as long as it lives):
 SIGTERM, SIGKILL after a grace, drain and reap in a task of its own. `abandon(process)` ends one for a caller that is
-cancelled: SIGTERM now, SIGKILL and its pipes closed after the grace by a timer of the loop, no task.
+cancelled: SIGTERM and its pipes closed now, SIGKILL after the grace by a timer of the loop, no task.
 
 `run(argv, **options)` (blocking, `subprocess.run`) and `start(argv, **options)` (asyncio,
 `asyncio.create_subprocess_exec`) check these conditions before anything starts and refuse a call that would fall back

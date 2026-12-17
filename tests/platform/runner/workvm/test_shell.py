@@ -425,7 +425,7 @@ def test_a_cancelled_call_whose_command_already_exited(
     limactl: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`limactl` exited, its descendant still writes into stdout: the cancelled call signals nothing and closes the
-    runner's end of the pipe after the grace, so the descendant's next write fails and it ends (EPIPE)."""
+    runner's end of the pipe at once, so the descendant's next write fails and it ends (EPIPE)."""
     monkeypatch.setattr(spawner, "END_GRACE_S", 0.2)
 
     async def body() -> bool:
