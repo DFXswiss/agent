@@ -41,6 +41,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - #1393 found the violation [V21](#v21): the view of a Kanban board at 500,000 tasks in one topic, over the bound on develop alike (the read of #1423).
 - Counted from the section [Routes](#routes) with #1393: 534 rows, 43 held, 27 with a violation, 14 partly measured, 336 not measured, 117 open calls (three of them also measured).
 - Since #1516: the three new routes of the open pull request overview hold as [M41](#m41), [M42](#m42) and [M43](#m43), and its two new pages are not measured.
+- Since #1536: `POST /v1/device/work-start` holds as [M44](#m44).
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
 - The newest entries: #1417 and #1419 [M10](#m10), M11 (now [V18](#v18)) and [M12](#m12), #1415 [M16](#m16) to [M21](#m21), #1437 [M32](#m32) (the violation V15 of #1415, repaired), #1397 [M22](#m22) to [M24](#m24) (their IDs since #1438), #1384 M30 (now V19) and [M31](#m31) (renumbered by #1446 and before by #1440), #1394 [M26](#m26), #1478 the light check of [M31](#m31).
 
@@ -816,6 +817,16 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `PUT /v1/orgs/{org}/pull-overview` (ADR-1516): unchanged, 200 requests, p95 4.3 ms, slowest 8.9 ms; changed for the core organization, so each request writes the row, the audit row and the reader's list of the 8 core entries and 50 setting entries, 200 requests, p95 11.8 ms, slowest 22.1 ms; 0 of 400 over 100 ms.
 - Volume and measurement: as M41.
 
+### M44
+
+- Call: `POST /v1/device/work-start` (WORK-START), the central admission of a VM start, on five paths: the renewal of a live grant, the poll of a waiting ticket, and a new ticket judged in full that ends in a grant on the caller's device, that asks a move where every device announced `capacity.move`, or whose targets are all booked full.
+- On the move path the first two tries asked a release; the rest met the bound of releases per source and round and got the grant.
+- On the last path every other device holds an open release mark (of a task that is not measured) whose booked need leaves it no room; every admission weighs exactly `starts.WEIGHED` (4) targets with their bookings and grants the start where it is (asserted: 80 reads for 20 requests).
+- Volume: 300 devices of the organization, all assigned to the workgroup, online and with a fresh load score; 100,000 tasks, 500,000 ended and 20,000 resting main sessions spread over them; 1,000,000 closed and 200 open waiting tickets in `hub.work_start`; 61 idle main sessions on the caller.
+- 20 requests per path, two runs, the slowest at the hub: renewal 4.8 and 7.1 ms, waiting poll 4.2 and 7.6 ms, admission with grant 44.9 and 56.0 ms, with move 53.6 and 64.6 ms, with every target booked full 53.5 and 51.8 ms; 0 of 200 over 100 ms.
+- Before the repairs of #1536 the admission read the bookings of every candidate of the workgroup (`room.booked_mib`, 301 calls, 76 ms of 133 in a profile): 129.1 ms with grant and 165.9 ms with move, and 187.1 ms with every target booked full, at the same volume.
+- Measured: 2026-12-17 by #1536 at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `test_the_central_admission_answers_within_100_ms_at_production_volume` of `tests/platform/hub/capacity/test_work_start_timing.py` on a work VM with 4 cores.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only before its repair, only on a small scene, or only as a percentile: neither a violation of the current code nor held at a volume like production's.
@@ -1219,7 +1230,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | WEBSOCKET | `/v1/device/terminal/{request}` | device | websocket | open, section 5 |
 | POST | `/v1/device/vault/items/{id}/use` | device | plain | not measured |
 | WEBSOCKET | `/v1/device/vnc/{request}` | device | websocket | open, section 5 |
-| POST | `/v1/device/work-start` | device | plain | not measured |
+| POST | `/v1/device/work-start` | device | plain | holds [M44](#m44) |
 | GET | `/v1/device/workgroups/{wg}/audit` | device | plain | not measured |
 | GET | `/v1/device/workgroups/{wg}/metrics` | device | plain | holds [M21](#m21) |
 | GET | `/v1/device/workgroups/{wg}/operations` | device | plain | not measured |
