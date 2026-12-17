@@ -13,7 +13,7 @@ cover); it replaces and weakens no rule of them or of [ADR-863](863-heavy-suites
   It is defined in `docs/a38.md` (section "Test and review protocol"), on top of the existing rules.
   A feature pull request goes into `develop`; after the defect-free Review 1 comment of its head the light checks run as before and cover every light test the change touches, selected fail-closed.
   The release pull request `develop` -> `staging` runs only the light checks.
-  Before every merge of the release pull request `staging` -> `main`, every heavy suite of the repository (full CI, end-to-end, visual and the others), each started by hand or, in `DFXswiss/agent`, by its release gate (section 8), has passed on exactly its head, together with a release review and the Cloudflare security review of the released range.
+  Before every merge of the release pull request `staging` -> `main`, every heavy suite of the repository (full CI, end-to-end, visual and the others), each started by hand or, in `DFXswiss/agent`, by its release suites (section 9) or release gate (section 8), has passed on exactly its head, together with a release review and the Cloudflare security review of the released range.
   A core repository without `staging` needs neither review for its release pull request `develop` -> `main` (owner decision of 2026-12-15).
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -63,7 +63,7 @@ dependency and lock files, test configuration, shared fixtures), a deleted or re
 errors or cannot read the change list select the whole light suite.
 A touched test that is heavy by the repository's
 definition (it needs a service, a database, a browser or a Docker build) stays a heavy suite: it starts only by hand,
-as before, and runs at the latest in stage 3, where in `DFXswiss/agent` the release gate starts it (section 8).
+as before, and runs at the latest in stage 3, where in `DFXswiss/agent` the push run of the release suites starts it (section 9), with the release gate's start as the fallback (section 8).
 
 ### 3. Stage 2: release pull request `develop` -> `staging`
 
@@ -76,8 +76,8 @@ No review comments and no heavy suite: unchanged.
 Before every merge of the release pull request `staging` -> `main`, on exactly its head:
 
 1. the light checks (unchanged);
-2. every heavy suite of the repository, each started on that head by a person or, in `DFXswiss/agent`, by its release
-   gate (section 8), green;
+2. every heavy suite of the repository, each started on that head by a person or, in `DFXswiss/agent`, by the push run
+   of its release suites (section 9) or, as the fallback, its release gate (section 8), green;
 3. the release review: one review run of the diff between `main` and the head, posted on the release pull request
    without the A38 review marker, naming the head and reporting no defect (posting it without the marker is a proposal
    that waits for the owner's confirmation);
@@ -125,7 +125,7 @@ Each conflict in one line, with the reading that keeps both rules:
 - Release review vs "release pull requests get no review comments" (`CONTRIBUTING.md:24`, `docs/platform/adr/902-no-ci-before-review-1.md:32`): the release review carries no A38 review marker, so it is no Review 1 or Review 2 comment, starts no gate and counts for no guard.
 - Stage 3 vs "a heavy suite that did not run is no missing check" (`CONTRIBUTING.md:25`): that sentence keeps holding for every pull request into `develop`; stage 3 is a condition of the merge into `main` only.
 - Stage 3 vs "a release pull request is outside the A38 scope" (`docs/platform/adr/758-three-environments-each-follows-its-branch.md:80`, `docs/a38.md:80`): that scope is the guard's (its report and review-record gates, `a38.exclude`) and stays; stage 3 is a merge condition the person who merges checks, and no guard judges it.
-- Stage 1 "every touched test runs" vs "a test that needs a database is heavy" (`CONTRIBUTING.md:90`): in this repository and the private API repository the unit tests need PostgreSQL, so they stay heavy, start only by hand and run at the latest in stage 3, where in this repository the release gate starts them (section 8).
+- Stage 1 "every touched test runs" vs "a test that needs a database is heavy" (`CONTRIBUTING.md:90`): in this repository and the private API repository the unit tests need PostgreSQL, so they stay heavy, start only by hand and run at the latest in stage 3, where in this repository the push run of the release suites starts them (section 9), the release gate's start the fallback (section 8).
 
 ### 7. The release gate shows each item (owner decision of 2026-12-14)
 

@@ -113,27 +113,27 @@
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "guest-linux",
-      "reason": "Only the uses: call of the reusable platform-guest-linux.yml (Linux-only guest tests as root) inside the manual run of platform-runner.yml (ADR-863); not part of the author report."
+      "reason": "Only the uses: call of the reusable platform-guest-linux.yml (Linux-only guest tests as root) inside the manual run of platform-runner.yml (ADR-863), on the newest staging head the release suites or the release gate start that run (ADR-1065 sections 9 and 8); not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "combine",
-      "reason": "Combined platform coverage report with the 100 % gate of .coveragerc-platform over the shards and the Linux-only guest tests of a manual run (workflow_dispatch, ADR-863); not part of the author report."
+      "reason": "Combined platform coverage report with the 100 % gate of .coveragerc-platform over the shards and the Linux-only guest tests of a manual run (workflow_dispatch, ADR-863) or, on the newest staging head the release suites or the release gate start that run (ADR-1065 sections 9 and 8); not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "timing",
-      "reason": "The tests of tests/platform marked timing, one at a time in parts of their own beside the shards, so no other worker's load decides a wall-clock bound; only in a manual run (workflow_dispatch, ADR-863), never on a pull request, a label, a push but to staging or a comment (ADR-552); on the newest staging head also in the run of platform-runner the release suites call (ADR-1065 section 9); not part of the author report."
+      "reason": "The tests of tests/platform marked timing, one at a time in parts of their own beside the shards, so no other worker's load decides a wall-clock bound; only in a manual run (workflow_dispatch, ADR-863), never on a pull request, a label, a push but to staging or a comment (ADR-552); on the newest staging head the release suites or the release gate start it (ADR-1065 sections 9 and 8); not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "plan",
-      "reason": "Chooses the platform tests of a manual run (scripts/ci_plan.py over scripts/affected_tests.py; a manual run selects everything): a selection step, no test itself; not part of the author report."
+      "reason": "Chooses the platform tests of a manual run (scripts/ci_plan.py over scripts/affected_tests.py; a manual run and a run on the newest staging head, which the release suites or the release gate start (ADR-1065 sections 9 and 8), select everything): a selection step, no test itself; not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-guest-linux.yml",
       "job": "guest-linux",
-      "reason": "Reusable Linux-only platform guest tests (root, real kernel); triggered only by workflow_call from the manual run of platform-runner.yml and by manual workflow_dispatch, never by a pull_request event (ADR-863)."
+      "reason": "Reusable Linux-only platform guest tests (root, real kernel); triggered only by workflow_call from a run of platform-runner.yml (by hand, or on the newest staging head by the release suites or the release gate, ADR-1065 sections 9 and 8) and by manual workflow_dispatch, never by a pull_request event (ADR-863)."
     },
     {
       "workflow": ".github/workflows/platform-pr-check.yml",
