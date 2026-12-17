@@ -264,15 +264,6 @@ def supervised(connection: Connection, pull: Pull) -> bool:
     return bool(cast(tuple[bool], row)[0])
 
 
-def _notice(connection: Connection, pull: Pull, task: TaskRow, newest: tuple[Any, ...], now: datetime) -> Step:
-    """The notice to a newest main session whose turn has ended; the session the hub started for this head carries
-    its notice already (its `start` order)."""
-    if _ordered(connection, pull, NOTICE, newest[0]) or _ordered(connection, pull, START, newest[0]):
-        return Step("told")
-    _order(connection, pull, task, kind=NOTICE, session=newest[0], now=now)
-    return Step(NOTICE, device=newest[2])
-
-
 def _rule_5(connection: Connection, pull: Pull) -> Step | None:
     """Rule 5 while the switch `pull_supervision` is on (module docstring): `busy` while the supervision holds the
     pull request's lock (it decides a task of this pull request now), `left` for a head it woke or escalated, else
@@ -282,6 +273,15 @@ def _rule_5(connection: Connection, pull: Pull) -> Step | None:
     if supervised(connection, pull):
         return Step("left", why="supervision")
     return None
+
+
+def _notice(connection: Connection, pull: Pull, task: TaskRow, newest: tuple[Any, ...], now: datetime) -> Step:
+    """The notice to a newest main session whose turn has ended; the session the hub started for this head carries
+    its notice already (its `start` order)."""
+    if _ordered(connection, pull, NOTICE, newest[0]) or _ordered(connection, pull, START, newest[0]):
+        return Step("told")
+    _order(connection, pull, task, kind=NOTICE, session=newest[0], now=now)
+    return Step(NOTICE, device=newest[2])
 
 
 def step(
@@ -305,10 +305,9 @@ def step(
     # `tasks.responsible` names only a task of `hub.task`, and the hub never deletes a task (E-66); `_unlocked` returned
     # a task, so the pull request was read and is not None - the casts only narrow the types
     task, pull = cast(TaskRow, lock_task(connection, found)), cast(Pull, pull)
-    if supervision:
-        ruled = _rule_5(connection, pull)
-        if ruled is not None:
-            return ruled
+    held = _rule_5(connection, pull) if supervision else None
+    if held is not None:
+        return held
     held, newest = _held(connection, task, now)
     if held is not None:
         return held
