@@ -24,6 +24,7 @@ import { LINE_MAX, PullLine } from '../../src/ui/screens/home/PullLine';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
 import { WEB_DIR } from '../helpers';
+import { appStandIn } from './app-stand-in';
 
 const FIXTURES = join(WEB_DIR, '../contracts/fixtures/api');
 const shared = JSON.parse(readFileSync(join(FIXTURES, 'workgroup-pr-links.response/valid/outcomes.json'), 'utf8')) as {
@@ -49,7 +50,7 @@ function line(t: TaskWorld, task: TaskRow) {
   });
   render(
     <AppEnvProvider
-      value={{ app: { store: t.store, tasks: t.context } as never, credentials: {} as never, origin: 'x' }}
+      value={{ app: appStandIn({ store: t.store, tasks: t.context }), credentials: {} as never, origin: 'x' }}
     >
       <I18nProvider value={EN}>
         <RouterProvider router={router} />

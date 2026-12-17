@@ -14,6 +14,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import LOG_ORG_ASSIGN, LOG_PLATFORM_JOIN
 from agent_hub.errors import HubError
 from agent_hub.log.entries import sign_log_entry
+from agent_hub.orgs import logs
 from agent_hub.platformjoin import store
 from agent_hub.scheduler import load
 from tests.platform.hub.device.support import Fleet
@@ -343,3 +344,35 @@ def test_a_device_whose_certification_names_another_device_is_not_certified(worl
         connection.execute("UPDATE hub.device SET certified_seq = 0 WHERE id = %s", (other.id,))
         assert store.certified_seq(connection, uuid.UUID(other.id), world.hub.config.platform_root_key) is None
         assert store.certified_seq(connection, uuid.UUID(device.id), world.hub.config.platform_root_key) == seq
+
+
+def test_the_certifications_of_many_devices_take_one_read_of_the_log(
+    world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`certified_seqs` (ADR-1191): the rule of `certified_seq` for many devices, the verified platform log read once
+    for all of them and not at all without a `certified_seq`; a device whose seq names another device's certification,
+    no certification or none at all is left out."""
+    device, seq = ready(world, fleet)
+    other, other_seq = ready(world, fleet)
+    root = world.hub.config.platform_root_key
+    reads: list[int] = []
+    platform_state = logs.platform_state
+
+    def counted(connection: Any, root_key: bytes) -> Any:
+        reads.append(1)
+        return platform_state(connection, root_key)
+
+    monkeypatch.setattr(logs, "platform_state", counted)
+    first, second, third = uuid.UUID(device.id), uuid.UUID(other.id), uuid.uuid4()
+    with world.hub.pool.connection() as connection:
+        assert store.certified_seqs(connection, [], root) == {}
+        assert store.certified_seqs(connection, [(first, None), (second, None)], root) == {}
+        assert reads == []
+        rows = [(first, seq), (second, other_seq), (third, seq), (second, 0)]
+        assert store.certified_seqs(connection, rows, root) == {first: seq, second: other_seq}
+        assert reads == [1]
+        # each device as `certified_seq` judges it alone
+        assert [store.certified_seq(connection, found, root) for found in (first, second)] == [seq, other_seq]
+    monkeypatch.setattr(logs, "platform_state", lambda _connection, _root_key: None)
+    with world.hub.pool.connection() as connection:
+        assert store.certified_seqs(connection, [(first, seq)], root) == {}

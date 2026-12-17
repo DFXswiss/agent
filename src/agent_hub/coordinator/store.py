@@ -22,6 +22,8 @@
 - The triage of ADR-1467 (`checks_of`, `triage_of`): while the switch `coordinator_check_triage` is on
   (`src/agent_hub/features.json`), the checks of the head leave out the failures of an older head on it, and the runs
   the hub may re-run once reach the machine (`Facts.rerun`); off, the facts are read as before.
+- The light checks on push of ADR-1478 (`light_of`): while the switch `coordinator_light_on_push` is on, the light
+  workflows of the repository and the head branch reach the machine (`Facts.light`, `Facts.branch`).
 
 A person's `on` clears the driver state (`agent_hub.modes.store.switch_on`), so the machine starts over; `off` keeps it
 and the machine no longer runs.
@@ -41,6 +43,7 @@ from agent_hub.automerge import hubfacts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.features import (
     COORDINATOR_CHECK_TRIAGE,
+    COORDINATOR_LIGHT_ON_PUSH,
     COORDINATOR_REVIEW1_SCOPE,
     COORDINATOR_REVIEW_CARRY,
     Switches,
@@ -48,7 +51,7 @@ from agent_hub.features import (
 from agent_hub.modes import store as modes
 from agent_hub.sessions.taskstate import TaskRow
 
-from . import basemerge, machine
+from . import basemerge, light, machine
 
 Connection = psycopg.Connection[Any]
 MODE = "coordinator"
@@ -68,7 +71,7 @@ _PULL = (
     " p.repo_id, coalesce(f.checks_read, false), p.author,"
     # the inputs of auto-merge's own test whether its facts may be decided on (`hubfacts.fresh`)
     " f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
-    " r.read_failure FROM hub.core_pull_task ct"
+    " r.read_failure, p.head, p.base FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE ct.task_id = %s AND (ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL"
@@ -98,6 +101,18 @@ def checks_of(found: dict[str, Any] | None, triage: bool = False) -> str:
     if state == "success" and found.get("light_missing") is False:
         return "success"
     return "pending"
+
+
+def light_of(built: dict[str, Any] | None, repo: str, switches: Switches | None) -> tuple[str, ...]:
+    """The light workflows the session starts on push (ADR-1478): those of the repository (`light.workflows_of`) while
+    the switch `coordinator_light_on_push` is on and the hub's last build of the pull request's facts, of any head,
+    says it is no fork's (`fork` false: the head repository does not change with the head); none without a build. The
+    hub's check H4c admits the dispatch only for a task in the mode and an own branch, whatever this says."""
+    if switches is None or not switches.enabled(COORDINATOR_LIGHT_ON_PUSH):
+        return ()
+    if built is None or built.get("fork") is not False:
+        return ()
+    return light.workflows_of(repo)
 
 
 def triage_of(found: dict[str, Any] | None, triage: bool) -> tuple[machine.Runs, int]:
@@ -154,12 +169,13 @@ def facts(
     if pull is None:
         return None
     pull_id, repo, number, state, head, draft, labels, private, mergeable, current, repo_id, read, author = pull[:13]
-    usable = read and hubfacts.fresh((head, *pull[13:]), now)
+    usable = read and hubfacts.fresh((head, *pull[13:22]), now)  # p.head and p.base follow (ADR-1478)
     built = cast(dict[str, Any] | None, pull[14])
     kept = built if usable else None
     triage = switches is not None and switches.enabled(COORDINATOR_CHECK_TRIAGE)
     ci = checks_of(kept, triage)
     rerun, stale = triage_of(kept, triage)
+    light_workflows = light_of(built, repo, switches)
     reviews = {
         row[0]: machine.Review(result=row[1], comment_id=row[2], at=row[3])
         for row in connection.execute(_REVIEWS, (repo_id, number, head)).fetchall()
@@ -201,6 +217,9 @@ def facts(
         overlap_pending=prepared and not usable,
         rerun=rerun,
         stale=stale,
+        light=light_workflows,
+        branch=str(pull[22]),
+        base=str(pull[23]),
     )
     return found, device
 

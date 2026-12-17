@@ -608,9 +608,14 @@ PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 ADR1106_AUDIT = "mac_booking.end mac_booking.book mac_booking.assign"
 """A member books a dedicated Mac for an agent, gives it to another agent or ends it after its minimum period
 (ADR-1106)."""
+ADR1433_AUDIT = "workgroup.merge_order workgroup.merge_order_end"
+"""An admin of the organization sets or ends a merge order of a person (ADR-1433, contracts/changes/ADR-1433.md)."""
 URGENCY_HOLD_AUDIT = "session.urgency_held session.urgency_released"
 """ADR-1148 section 8 (contracts/changes/URGENCY-HOLD.md): the hub held a main session by its task's urgency while
 the free subscription quota of its organization was low, and released it."""
+ADR1517_AUDIT = "pr.unattended"
+"""The guard of open pull requests ordered a notice, a start or gave up on a head, or a device reported its notice
+delivered (ADR-1517, contracts/changes/ADR-1517.md)."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

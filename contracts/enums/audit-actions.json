@@ -478,6 +478,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.unattended",
+      "group": "pr"
+    },
+    {
       "action": "attachment.stored",
       "group": "attachment"
     },
@@ -1262,6 +1266,14 @@
       "group": "settings"
     },
     {
+      "action": "workgroup.merge_order",
+      "group": "settings"
+    },
+    {
+      "action": "workgroup.merge_order_end",
+      "group": "settings"
+    },
+    {
       "action": "workgroup.agent_default",
       "group": "settings"
     },
@@ -1283,6 +1295,10 @@
     },
     {
       "action": "read.workgroup.auto_merge",
+      "group": "read"
+    },
+    {
+      "action": "read.workgroup.merge_orders",
       "group": "read"
     },
     {

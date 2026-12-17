@@ -78,6 +78,8 @@ ALLOWED: dict[tuple[str, str], str] = {
     # of a comment against the pull request's GitHub author, the guard's own rule - no signed author of the platform
     ("agent_hub/automerge/rules/guard_copy.py", "user.get('id') != author_id"): GITHUB_AUTHOR,
     ("agent_hub/automerge/rules/guard_reviews.py", "user.get('id') != author_id"): GITHUB_AUTHOR,
+    # the hub's copy of the visual baseline carry (ADR-1525): the same guard rule for the visual review comment
+    ("agent_hub/automerge/rules/visual_copy.py", "user.get('id') != author_id"): GITHUB_AUTHOR,
     # `user` is the community identity of the caller (the agent's own ID for its agent, `community.routes`)
     ("agent_hub/community/store.py", "author == user"): SIGNER + " (an identical repeat of a stored message)",
     ("agent_hub/community/store.py", "header['author'] != str(user)"): SIGNER,

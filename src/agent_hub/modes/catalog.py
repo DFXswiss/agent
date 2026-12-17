@@ -126,6 +126,8 @@ CATALOG: tuple[Mapping[str, Any], ...] = (
                 "github.push",
                 "github.comment",
                 "human.question",
+                "github.workflow_dispatch",
+                "subagent.stop",
             ],
             "drivers": [],
             "settings": {"type": "object", "properties": {}, "additionalProperties": False},

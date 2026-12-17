@@ -402,6 +402,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("logs_release", "wg_id = ANY(%(wgs)s)"),
     # the auto-merge switch of a workgroup and its merge account (ADR-695 section 10)
     TableRule("auto_merge_release", "wg_id = ANY(%(wgs)s)"),
+    # the merge orders of a person a workgroup keeps (ADR-1433)
+    TableRule("auto_merge_order", "wg_id = ANY(%(wgs)s)"),
     TableRule("log_query", WG_ROWS),
     # the laptop bridge (ADR-904 stage S4a): the switch of the org's users, the releases to its workgroups and the
     # requests of its workgroups' sessions (their sealed answers, which only the workgroup's key holders open)
@@ -575,6 +577,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("pr_fix_setting", ORG_ROWS),
     TableRule("pr_fix", ORG_ROWS),
     TableRule("pr_fix_state", ORG_ROWS),
+    # the orders of the guard of open pull requests (ADR-1517): rows of the org
+    TableRule("core_pull_order", ORG_ROWS),
     # who took part in a pull request (ADR-650): rows of a workgroup, by their task
     TableRule("pr_involvement", WG_ROWS),
     # attachments of prompts (ADR-109): the chunks reference their object

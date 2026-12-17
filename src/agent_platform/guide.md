@@ -1233,6 +1233,7 @@ agent-platform pr auto-fix <owner>/<name>#<n> off       # or on; without it show
 agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or off, inherit; --approvals N, --check NAME, --quiet-minutes M
 agent-platform pr assign --task <task_id> --pr <owner>/<name>#<n> --assignee <user_id>   # or me; --as-task: the task's person again
 agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
+agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<name>   # the hub merges that person's pull requests into develop; --until, --end <id>; without options listed (admins, never a session)
 ```
 
 **Repositories** (ADR-1035 section 8 as ADR-1137 sections 7 and 9 replace its read): the state of the
@@ -1271,6 +1272,8 @@ Since the owner's rule of 2026-12-15 (ADR-1276, corrected by the owner on 2026-1
 that changes nothing in production - tests only, a bug fix with its test, or a feature behind a feature switch that
 stays off on staging and production -, whatever the pull request's setting or the task's working mode `auto_merge`
 (`task create --auto-merge`) say.
+A pull request a person's merge order covers (ADR-1433, `wg merge-orders`) needs no class: the hub merges it on the
+same conditions.
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line
 `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch of
 `src/agent_hub/features.json`.
@@ -2357,6 +2360,7 @@ window) have null figures.
 `group` and `memory_share` (its footprint over its RAM), each device `group_counts`, `cpu_share` and `pause` (null, or
 since when, which operator and why it is closed for new sessions: `device pause`), and a `summary` of the whole
 platform counted before the lists are cut.
+Each device's `active` and the summary's `active_sessions` and `active_vms` count only the work its VMs carry now (a fresh sample, an agent VM with an occupying session or a running work VM); pool, stopped, set-aside and stale VMs count in `group_counts` and `vms` only, and `paused` counts the paused devices.
 
 Claude subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
 there and never comes to a computer of your user.
@@ -2556,6 +2560,9 @@ tool runs only capturing and managing tasks there (anything else is `not_in_sess
 You act across every organization your user may act in: `org list` and `wg list --org <org_id>` show where a task
 belongs, `task create`/`task capture --wg <wg_id>` capture it there, and `task list --org <org_id>`, `task list --wg
 <wg_id>` and `task show --task <task_id>` read the tasks of any of them.
+`task list --org <org_id>` with `--search` or `--repo` reads every task of each workgroup, not only the newest ones.
+`pr show <owner>/<name>#<n>` names the task and the sessions that work on a pull request, and `pr list --org <org_id>`
+lists the open pull requests linked to tasks with their tasks (ADR-1517); both only read.
 The platform tools `list_tasks` and `get_task`
 of the session read only the session's own workgroup: for a task of another workgroup or organization use these
 commands.

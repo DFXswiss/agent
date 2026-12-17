@@ -5,10 +5,13 @@ import { describe, expect, it } from 'vitest';
 import { type FleetDevice, groupsOf, parseFleet } from '../../../src/core/platform/fleet';
 import {
   DEVICE_SORTS,
+  deviceNames,
   deviceNeedsAttention,
   deviceOrder,
   fleetCounts,
   groupNeedsAttention,
+  hardwareOf,
+  hardwareTotals,
   NUMERIC_SORTS,
   VM_STATES,
   vmCount,
@@ -56,7 +59,7 @@ const fleet = parseFleet({
     vmJson('vm-4', { state: 'stopped', broken: true, group: 'broken' }),
   ],
   orgs: [],
-  summary: { devices: 12, online: 11, vms: 40, memory_alarms: 3 },
+  summary: { devices: 12, online: 11, paused: 2, vms: 40, memory_alarms: 3, active_vms: 9, active_sessions: 14 },
 });
 const [first, second, third] = fleet.devices as [FleetDevice, FleetDevice, FleetDevice];
 
@@ -104,13 +107,51 @@ describe('what needs attention', () => {
 });
 
 const EMPTY = { devices: [], vms: [], orgs: [], summary: { devices: 0, online: 0, vms: 0, memory_alarms: 0 } };
+/** The five base counters of a capacity, without any optional figure. */
+const CAPACITY = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 4, vm_slots_free: 4, pool_ready: 1 };
 
 describe('the figures of the page', () => {
   it("are the hub's (rule E-58): its summary, and the listed devices it flags as low on capacity – no sum", () => {
     // three VMs are set aside on the listed devices: they are not added to the hub's count of memory alarms
-    expect(fleetCounts(fleet)).toEqual({ devices: 12, online: 11, vms: 40, alarms: 3, low: 1 });
-    expect(fleetCounts(parseFleet(EMPTY))).toEqual({ devices: 0, online: 0, vms: 0, alarms: 0, low: 0 });
+    expect(fleetCounts(fleet)).toEqual({
+      devices: 12,
+      online: 11,
+      paused: 2,
+      vms: 40,
+      activeVms: 9,
+      activeSessions: 14,
+      alarms: 3,
+      low: 1,
+    });
+    // an older hub counts no paused devices and no active work: not known, never zero
+    expect(fleetCounts(parseFleet(EMPTY))).toEqual({
+      devices: 0,
+      online: 0,
+      paused: null,
+      vms: 0,
+      activeVms: null,
+      activeSessions: null,
+      alarms: 0,
+      low: 0,
+    });
     expect(fleet.devices.map(vmCount)).toEqual([4, 2, 0]);
+  });
+
+  it('keep the inventory apart from the work: stopped, pool and set aside VMs are counted in the VMs only', () => {
+    // the owner's case: a device with 1 busy agent VM, 5 in the reserve, 3 stopped and 2 set aside
+    const counted = parseFleet({
+      ...EMPTY,
+      devices: [
+        deviceJson({
+          group_counts: { ...NO_GROUPS, agent: 1, pool: 5, stopped: 3, broken: 2 },
+          active: { sessions: 2, vms: 1 },
+        }),
+      ],
+      summary: { devices: 1, online: 1, paused: 0, vms: 11, memory_alarms: 0, active_vms: 1, active_sessions: 2 },
+    });
+    expect(vmCount(counted.devices[0]!)).toBe(11);
+    expect(counted.devices[0]!.active).toEqual({ sessions: 2, vms: 1 });
+    expect(fleetCounts(counted)).toMatchObject({ vms: 11, activeVms: 1, activeSessions: 2 });
   });
 });
 
@@ -133,7 +174,237 @@ describe('the orders of the devices', () => {
   });
 
   it('names the columns that hold a number', () => {
-    expect(DEVICE_SORTS).toEqual(['name', 'state', 'vms', 'cpu', 'memory']);
-    expect(NUMERIC_SORTS).toEqual(['vms', 'cpu', 'memory']);
+    expect(DEVICE_SORTS).toEqual([
+      'name',
+      'type',
+      'model',
+      'chip',
+      'variant',
+      'cores',
+      'ram',
+      'disk',
+      'state',
+      'active',
+      'vms',
+      'cpu',
+      'memory',
+    ]);
+    expect(NUMERIC_SORTS).toEqual(['cores', 'ram', 'disk', 'active', 'vms', 'cpu', 'memory']);
+  });
+
+  it('orders by the parts of the hardware name and by its figures, a device without them first', () => {
+    const FOURTH = '01930014-0000-7000-8000-000000000017';
+    const listed = parseFleet({
+      ...EMPTY,
+      devices: [
+        deviceJson({ name_hint: 'Mac Studio M3 Ultra', capacity: { ...CAPACITY, cpus: 28, memory_total_mib: 98_304 } }),
+        deviceJson({
+          device_id: OTHER,
+          name_hint: 'MacBook Pro M10 Max',
+          capacity: { ...CAPACITY, cpus: 14, memory_total_mib: 36_864 },
+          latest: sample('2026-12-01T10:00:00.000Z', { disk_limit_bytes: 2000 * GIB }),
+        }),
+        deviceJson({ device_id: THIRD, name_hint: 'Mac mini M4', capacity: { ...CAPACITY, cpus: 10 } }),
+        // a name that is no Mac's and no figures at all
+        deviceJson({ device_id: FOURTH, name_hint: 'dfx-builder', capacity: CAPACITY, latest: null }),
+      ],
+    }).devices;
+    const sorted = (column: (typeof DEVICE_SORTS)[number]) =>
+      [...listed].sort(deviceOrder(column, () => '', 'en')).map((device) => device.device_id);
+    expect(sorted('type')).toEqual([FOURTH, DEVICE, THIRD, OTHER]);
+    expect(sorted('model')).toEqual([FOURTH, THIRD, OTHER, DEVICE]);
+    // the model as its column shows it: here the whole name of the fourth device, which is no Mac's
+    const shownModel = (device: FleetDevice) =>
+      device.device_id === FOURTH ? 'dfx-builder' : (hardwareOf(device.name_hint)?.model ?? '');
+    expect(
+      [...listed].sort(deviceOrder('model', () => '', 'en', shownModel)).map((device) => device.device_id),
+    ).toEqual([FOURTH, THIRD, OTHER, DEVICE]);
+    const raw = (device: FleetDevice) => (device.device_id === FOURTH ? 'Q-box' : shownModel(device));
+    expect([...listed].sort(deviceOrder('model', () => '', 'en', raw)).map((device) => device.device_id)).toEqual([
+      THIRD,
+      OTHER,
+      FOURTH,
+      DEVICE,
+    ]);
+    // the chips by their number: M3 before M4 before M10
+    expect(sorted('chip')).toEqual([FOURTH, DEVICE, THIRD, OTHER]);
+    // the base chip has no variant
+    expect(sorted('variant').slice(0, 2).sort()).toEqual([FOURTH, THIRD].sort());
+    expect(sorted('variant').slice(2)).toEqual([OTHER, DEVICE]);
+    expect(sorted('cores')).toEqual([FOURTH, THIRD, OTHER, DEVICE]);
+    // a device that reported no RAM before every other
+    expect(sorted('ram')[0]).toBe(THIRD);
+    expect(sorted('ram').slice(2)).toEqual([OTHER, DEVICE]);
+    expect(sorted('disk')).toEqual([FOURTH, DEVICE, THIRD, OTHER]);
+  });
+
+  it('orders by the active work – sessions, then VMs, a device without the hub’s figure first – and a paused device after an open one', () => {
+    const pause = { at: '2026-12-16T08:00:00.000Z', by: DEVICE, reason: 'maintenance' };
+    const listed = parseFleet({
+      ...EMPTY,
+      devices: [
+        deviceJson({ active: { sessions: 2, vms: 2 }, pause }),
+        deviceJson({ device_id: OTHER, active: { sessions: 2, vms: 1 } }),
+        deviceJson({ device_id: THIRD }),
+      ],
+    }).devices;
+    const sorted = (column: (typeof DEVICE_SORTS)[number]) =>
+      [...listed].sort(deviceOrder(column, () => '', 'en')).map((device) => device.device_id);
+    expect(sorted('active')).toEqual([THIRD, OTHER, DEVICE]);
+    // all three are fine and online: the open ones before the paused one
+    expect(sorted('state')).toEqual([OTHER, THIRD, DEVICE]);
+    // two devices of an older hub, without the figure: equal to each other, both before every device with one, in
+    // both directions of the comparison
+    const FOURTH = '01930014-0000-7000-8000-000000000017';
+    const older = parseFleet({
+      ...EMPTY,
+      devices: [
+        deviceJson({ device_id: THIRD }),
+        deviceJson({ device_id: OTHER, active: { sessions: 0, vms: 0 } }),
+        deviceJson({ device_id: FOURTH }),
+      ],
+    }).devices;
+    const compare = deviceOrder('active', () => '', 'en');
+    expect(compare(older[0]!, older[2]!)).toBe(0);
+    expect(compare(older[2]!, older[0]!)).toBe(0);
+    expect(compare(older[0]!, older[1]!)).toBeLessThan(0);
+    expect(compare(older[1]!, older[2]!)).toBeGreaterThan(0);
+    expect([...older].sort(compare).map((device) => device.device_id)).toEqual([THIRD, FOURTH, OTHER]);
+  });
+});
+
+describe('the name of a device', () => {
+  const ids = [DEVICE, OTHER, THIRD, '01930014-0000-7000-8000-000000010014'];
+  // in the hub's order: the newest enrolment first
+  const listed = (extra: Record<string, unknown>[]) =>
+    parseFleet({ ...EMPTY, devices: extra.map((item, index) => deviceJson({ device_id: ids[index], ...item })) })
+      .devices;
+  const shownText = (shown: ReadonlyMap<string, unknown>) => JSON.stringify([...shown.values()]);
+
+  it('is the label the admin decrypts, alone while no other listed device shows the same', () => {
+    const devices = listed([{}, { name_hint: 'Mac mini M4' }]);
+    const shown = deviceNames(devices, new Map([[DEVICE, ' Office studio ']]));
+    expect(shown.get(DEVICE)).toEqual({ base: 'Office studio', source: 'label', number: null });
+    expect(shown.get(OTHER)).toEqual({ base: 'Mac mini M4', source: 'hint', number: null });
+  });
+
+  it('numbers the devices of a repeated hardware name or label in the order of their enrolment, never by an ID', () => {
+    // the owner's case: several devices of one model read the same hardware name
+    const devices = listed([{ name_hint: 'Mac mini M4' }, { name_hint: 'mac mini m4 ' }, {}, {}]);
+    const labels = new Map([
+      [THIRD, 'Rack A'],
+      [ids[3]!, 'rack a'],
+    ]);
+    const shown = deviceNames(devices, labels);
+    // the oldest enrolment (the last of the hub's order) is no. 1, without regard to case and spaces
+    expect([...shown.values()].map((name) => [name.source, name.number])).toEqual([
+      ['hint', 2],
+      ['hint', 1],
+      ['label', 2],
+      ['label', 1],
+    ]);
+    // no part of an ID (calm pages C9)
+    for (const id of ids) expect(shownText(shown)).not.toContain(id.slice(-4));
+    // a label that changes so that it no longer repeats loses its number, and its twin with it
+    const renamed = deviceNames(devices, new Map([...labels, [ids[3]!, 'Rack B']]));
+    expect([renamed.get(THIRD)!.number, renamed.get(ids[3]!)]).toEqual([
+      null,
+      { base: 'Rack B', source: 'label', number: null },
+    ]);
+  });
+
+  it('keeps the numbers of the devices when a newer one of the same name is enrolled', () => {
+    const before = deviceNames(listed([{ name_hint: 'Mac mini M4' }, { name_hint: 'Mac mini M4' }]), new Map());
+    expect([before.get(DEVICE)!.number, before.get(OTHER)!.number]).toEqual([2, 1]);
+    const newer = parseFleet({
+      ...EMPTY,
+      devices: [
+        deviceJson({ device_id: THIRD, name_hint: 'Mac mini M4' }),
+        deviceJson({ device_id: DEVICE, name_hint: 'Mac mini M4' }),
+        deviceJson({ device_id: OTHER, name_hint: 'Mac mini M4' }),
+      ],
+    }).devices;
+    const after = deviceNames(newer, new Map());
+    expect([after.get(THIRD)!.number, after.get(DEVICE)!.number, after.get(OTHER)!.number]).toEqual([3, 2, 1]);
+  });
+
+  it('orders ten and more devices of one name by their number, no. 2 before no. 10', () => {
+    const many = Array.from({ length: 11 }, (_, index) =>
+      deviceJson({
+        device_id: `01930014-0000-7000-8000-0000000002${String(index).padStart(2, '0')}`,
+        name_hint: 'Mac mini M4',
+      }),
+    );
+    const devices = parseFleet({ ...EMPTY, devices: many }).devices;
+    const shown = deviceNames(devices, new Map());
+    const name = (device: FleetDevice) => `Mac mini M4 · no. ${shown.get(device.device_id)!.number!}`;
+    const sorted = [...devices].sort(deviceOrder('name', name, 'en')).map(name);
+    expect(sorted.slice(0, 3)).toEqual(['Mac mini M4 · no. 1', 'Mac mini M4 · no. 2', 'Mac mini M4 · no. 3']);
+    expect(sorted.at(-1)).toBe('Mac mini M4 · no. 11');
+    expect(sorted.indexOf('Mac mini M4 · no. 2')).toBeLessThan(sorted.indexOf('Mac mini M4 · no. 10'));
+  });
+
+  it('numbers the devices the admin reads no name of, also a single one, apart from the named ones', () => {
+    const devices = listed([{ name_hint: undefined }, { name_hint: '  ' }, { name_hint: 'Mac mini M4' }]);
+    const shown = deviceNames(devices, new Map([[OTHER, '   ']]));
+    expect(shown.get(DEVICE)).toEqual({ base: null, source: 'none', number: 2 });
+    expect(shown.get(OTHER)).toEqual({ base: null, source: 'none', number: 1 });
+    expect(shown.get(THIRD)).toEqual({ base: 'Mac mini M4', source: 'hint', number: null });
+    expect(deviceNames(listed([{ name_hint: undefined }]), new Map()).get(DEVICE)!.number).toBe(1);
+  });
+});
+
+describe('the hardware of a device', () => {
+  it('splits the name a Mac reports into type, model, chip and variant', () => {
+    // the owner's example: dfx05 | Mac | Studio | M3 | Ultra
+    expect(hardwareOf('Mac Studio M3 Ultra')).toEqual({ type: 'Mac', model: 'Studio', chip: 'M3', variant: 'Ultra' });
+    expect(hardwareOf('MacBook Pro M4 Max')).toEqual({ type: 'MacBook', model: 'Pro', chip: 'M4', variant: 'Max' });
+    expect(hardwareOf('Mac mini M4 Pro')).toEqual({ type: 'Mac', model: 'mini', chip: 'M4', variant: 'Pro' });
+    // a base chip has no variant, an iMac no model, a model of two words stays whole
+    expect(hardwareOf('Mac mini M4')).toEqual({ type: 'Mac', model: 'mini', chip: 'M4', variant: null });
+    expect(hardwareOf('iMac M3')).toEqual({ type: 'iMac', model: null, chip: 'M3', variant: null });
+    expect(hardwareOf(' MacBook  Air 15 M2 ')).toEqual({ type: 'MacBook', model: 'Air 15', chip: 'M2', variant: null });
+    expect(hardwareOf('Mac Pro M2 Ultra')).toEqual({ type: 'Mac', model: 'Pro', chip: 'M2', variant: 'Ultra' });
+    // an Intel Mac reports its model alone: no chip, no variant – nothing guessed
+    expect(hardwareOf('Mac mini')).toEqual({ type: 'Mac', model: 'mini', chip: null, variant: null });
+    expect(hardwareOf('MacBook Pro')).toEqual({ type: 'MacBook', model: 'Pro', chip: null, variant: null });
+  });
+
+  it('leaves every other name whole: a Linux model, a host name, a virtual Mac, extra words, none', () => {
+    for (const name of [
+      'Dell PowerEdge R640',
+      'dfx05',
+      'Apple Virtual Machine 1 M1 (Virtual)',
+      'Mac Studio M3 Ultra (2025)',
+      'Mac Studio M3 Turbo',
+      'Mac Studio M3Ultra',
+      'Macintosh',
+      // a host name in another case is no name the profiler writes
+      'imac',
+      'macbook',
+      'mac mini M4',
+      'Mac Studio M3 ultra',
+      '   ',
+      '',
+      undefined,
+    ])
+      expect(hardwareOf(name)).toBeNull();
+  });
+
+  it('takes the figures the device reported, never a missing, malformed or zero one', () => {
+    const device = (capacity: Record<string, unknown>, latest: unknown = sample('2026-12-01T10:00:00.000Z')) =>
+      parseFleet({ ...EMPTY, devices: [deviceJson({ capacity: { ...CAPACITY, ...capacity }, latest })] }).devices[0]!;
+    expect(hardwareTotals(device({ cpus: 28, memory_total_mib: 98_304 }))).toEqual({
+      cores: 28,
+      memoryBytes: 96 * GIB,
+      diskBytes: 100 * GIB,
+    });
+    expect(hardwareTotals(device({}, null))).toEqual({ cores: null, memoryBytes: null, diskBytes: null });
+    expect(
+      hardwareTotals(
+        device({ cpus: 0, memory_total_mib: 1.5 }, sample('2026-12-01T10:00:00.000Z', { disk_limit_bytes: null })),
+      ),
+    ).toEqual({ cores: null, memoryBytes: null, diskBytes: null });
+    expect(hardwareTotals(device({ cpus: '8', memory_total_mib: -1 })).cores).toBeNull();
   });
 });

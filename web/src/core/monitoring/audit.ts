@@ -199,6 +199,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'pr.involved',
   'pr.linked',
   'pr.outcome',
+  'pr.unattended',
   'pr.unlinked',
   'prompt.withdraw',
   'pull_ignore.add',
@@ -404,6 +405,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.workgroup.device_candidates',
   'read.workgroup.logs',
   'read.workgroup.mac_booking',
+  'read.workgroup.merge_orders',
   'read.workgroup.placement',
   'read.workgroup.pr_involvement',
   'read.workgroup.pr_link',
@@ -516,6 +518,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'workflow.unarchive',
   'workgroup.agent_default',
   'workgroup.auto_merge',
+  'workgroup.merge_order',
+  'workgroup.merge_order_end',
   'wrap.put',
 ];
 

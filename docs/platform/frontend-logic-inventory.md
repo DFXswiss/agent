@@ -226,6 +226,7 @@ end tracks them.
   - Hub data: `/v1/platform/fleet`
   - CLI twin: no
   - Target: `group`, `group_counts`, `cpu_share`, `summary`
+  - Also served: the active work (`active`, `summary.active_vms`, `summary.active_sessions`) and the paused devices (`summary.paused`)
 
 ### M7 Invitations
 

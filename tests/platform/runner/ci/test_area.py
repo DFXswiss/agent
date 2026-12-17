@@ -1949,6 +1949,10 @@ async def _metered(workvms: WorkVms) -> list[Any]:
         return await work_vms(SimpleNamespace(config=SimpleNamespace(vm_class="M6")), conn)
 
 
+async def _unexpected_poll(_body: Mapping[str, Any]) -> str:
+    raise AssertionError("The signed build order has already placed this VM")
+
+
 def _central(
     world: World, spool: Path, order: Mapping[str, Any], monkeypatch: pytest.MonkeyPatch, held: list[Any] | None = None
 ) -> Any:
@@ -1960,6 +1964,8 @@ def _central(
     async def main(workvms: WorkVms) -> Any:
         if held is not None:
             held.append(workvms)
+
+        workvms.deps.start_request = _unexpected_poll
         monkeypatch.setattr(central_build, "workvms_for", lambda found: workvms)
         built = await buildseams.run_build(context, order, head)
         return built, context.log.getvalue(), await _metered(workvms)
@@ -2063,6 +2069,7 @@ def test_a_cancelled_central_build_deletes_its_vm_and_leaves_no_image(
     withdrawn: list[str | None] = []
 
     async def main(workvms: WorkVms) -> list[Any]:
+        workvms.deps.start_request = _unexpected_poll
         monkeypatch.setattr(central_build, "workvms_for", lambda found: workvms)
         running = asyncio.ensure_future(central_build.build(SimpleNamespace(log=io.StringIO()), central_order(), head))
         await copying.wait()

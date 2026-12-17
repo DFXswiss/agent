@@ -153,6 +153,12 @@ The session does not decide the next step; it ends its turn after each job.
 - A red head whose red runs the hub may re-run gets the job `rerun` once before `fix_checks` (ADR-1467 §2 and §3); the job counts no round.
 - The owner's decision of 2026-12-17 and the measurement are in ADR-1467.
 
+## Addendum 2026-12-17: light checks on push (ADR-1478)
+
+- Behind the switch `coordinator_light_on_push`, the first job `review_1` of a head names the dispatch of its light checks with `github.workflow_dispatch`, so they run in parallel with Review 1 ([ADR-1478](1478-coordinator-light-checks-on-push.md) §1).
+- A red check of such a head before Review 2 ends the wait for the reviews: `rerun` (ADR-1467) or `fix_checks`, which tells the session to end a Review 1 still running (ADR-1478 §2).
+- The mode's operations gain `github.workflow_dispatch` and `subagent.stop`.
+
 ## Later
 
 One line each, for separate tasks after the comparison with established systems:

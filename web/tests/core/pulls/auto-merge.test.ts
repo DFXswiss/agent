@@ -137,6 +137,13 @@ describe('the link’s auto_merge', () => {
       expect(parseAutoMerge({ ...waiting, class_reason: wrong }), String(wrong)).toBeNull();
     }
     expect(isAutoMergeField({ ...waiting, class_reason: 'no_class' })).toBe(true);
+    // the person's merge order that covers the link (ADR-1433): kept as it is, anything else is out of form
+    const order = '0193002d-0000-7000-8000-000000000071';
+    expect(parseAutoMerge({ ...MERGE, merge_order: order })!.mergeOrder).toBe(order);
+    expect(parseAutoMerge(MERGE)!.mergeOrder).toBeUndefined();
+    for (const wrong of ['x', null, 7]) {
+      expect(parseAutoMerge({ ...MERGE, merge_order: wrong }), String(wrong)).toBeNull();
+    }
   });
 
   it('keeps it on the opened link and refuses a row with a malformed one', async () => {

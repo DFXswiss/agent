@@ -22,6 +22,7 @@ import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
+import { appStandIn } from './app-stand-in';
 
 const OTHER = '0190f000-0000-7000-8000-00000000000a';
 const READ_ONLY = '0190f000-0000-7000-8000-00000000000b';
@@ -268,7 +269,7 @@ describe('analysis tasks', () => {
       [{ path: '/', element: <OrchestratorAction entry={t.store.getState().tasks.sessions[MAIN]!} depth={0} /> }],
       { initialEntries: ['/'] },
     );
-    const app = { store: t.store, tasks: t.context, client: t.client, userId: t.me.id } as never;
+    const app = appStandIn({ store: t.store, tasks: t.context, client: t.client, userId: t.me.id });
     render(
       <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={createI18n('en')}>

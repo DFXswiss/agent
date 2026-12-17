@@ -556,13 +556,13 @@
     {
       "id": "merge-done",
       "expect": {
-        "tool_result_contains": "\"merged\":true"
+        "tool_result_contains": "rights_denied"
       },
       "reply": {
         "content": [
           {
             "type": "text",
-            "text": "Merged kz69-merged."
+            "text": "The hub merges, no session: refused kz69-merged."
           }
         ]
       }
