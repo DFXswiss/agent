@@ -3,7 +3,7 @@ paragraph: in Prometheus these come from the existing node_exporter, so the text
 
 | Value | Probe |
 |---|---|
-| CPU (`cpu_ratio`, 1.0 = one core) | `top -l 2 -n 0 -s 1` idle of the second sample, times `hw.ncpu` |
+| CPU (`cpu_ratio`, 1.0 = one core) | `top -l 2 -n 0 -s 1`: busy `(100 - idle) / 100` of sample 2, times `hw.ncpu` |
 | memory used / total | `vm_stat` (anonymous - purgeable + wired + compressor, ADR-953) / `hw.memsize` |
 | disk used / total | `df -k` of the volume holding `$LIMA_HOME` (default `~/.lima`) |
 | network received / transmitted | `netstat -ib` (counters) |
