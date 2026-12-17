@@ -41,6 +41,8 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/support/:org/:wg/:task': 'a task of a released workgroup, below the support page',
   '/monitors': 'the monitors of the user (ADR-940 P4), the link "All monitors" of a task\'s monitor block',
   '/monitors/all': 'the full list of the monitors, below the page "Monitors"',
+  '/github/:owner/:repo/pull/:number':
+    'the GitHub-shaped deep link of one pull request (PR-DEEP-LINK), reached by its address, which a person pastes',
 };
 
 /** Each view and the one module that renders it. */

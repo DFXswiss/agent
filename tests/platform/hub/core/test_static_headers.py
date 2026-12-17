@@ -289,8 +289,10 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # offers and prices (06-web.md section 2.4b, KONZEPT E-84 point 8); every responsible person of the old pull
     # requests of the default and of a workgroup (PR-STALE-BY-PERSON); the merged pull requests with reviews or fixes
     # pending of the default and of a workgroup (ADR-1153 decision 8); and the task's pull requests on their own
-    # sub-page of the task at a glance (#1245: a deep link was answered 404)
-    assert len(SPA_ROUTES) == 95
+    # sub-page of the task at a glance (#1245: a deep link was answered 404); and the GitHub-shaped deep link of one
+    # pull request (PR-DEEP-LINK, 06-web.md section 5.6b)
+    assert len(SPA_ROUTES) == 96
+    assert "/github/{owner}/{repo}/pull/{number}" in SPA_ROUTES
     assert {"/o/{org}/repos/{owner}/{name}", "/o/{org}/repos/{former}", "/o/{org}/t/{task}/pulls"} <= set(SPA_ROUTES)
     assert {"/o/{org}/pulls/obligations", "/o/{org}/w/{wg}/pulls/obligations"} <= set(SPA_ROUTES)
     assert "/subscriptions/limits/{subscription}" in SPA_ROUTES
@@ -372,6 +374,45 @@ def test_spa_routes_are_the_routes_of_the_web_client() -> None:
     routes = web_routes()
     assert {"/", "/o/{}", "/o/{}/tasks", "/security"} <= routes
     assert {route_pattern(path) for path in SPA_ROUTES} == routes
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        # the example of PR-DEEP-LINK, as GitHub spells it and as a person may type it
+        "/github/DFXswiss/agent/pull/1526",
+        "/github/dfxswiss/AGENT/pull/1526",
+        # a trailing slash and a case variant of the static segments: the route of `SPA_ROUTES` matches neither, the
+        # catch-all serves them with 200 (`DEEP_LINK`)
+        "/github/DFXswiss/agent/pull/1526/",
+        "/GitHub/DFXswiss/agent/PULL/1526",
+        # a malformed number still loads the page: the web client says that it is no pull request address
+        "/github/DFXswiss/agent/pull/abc",
+    ],
+)
+def test_the_deep_link_of_a_pull_request_serves_the_page(web: HubHarness, path: str) -> None:
+    response = web.anon.get(path)
+    assert response.status_code == 200
+    assert response.content == INDEX_HTML
+    assert response.headers["cache-control"] == "no-cache"
+    assert response.headers["content-type"] == "text/html; charset=utf-8"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/github",
+        "/github/DFXswiss/agent",
+        "/github/DFXswiss/agent/pull",
+        "/github/DFXswiss/agent/pull/1526/files",
+        "/github/DFXswiss/agent/issues/1526",
+        "/github/DFXswiss/agent/pull/1526//",
+    ],
+)
+def test_other_github_paths_serve_the_page_with_404(web: HubHarness, path: str) -> None:
+    response = web.anon.get(path)
+    assert response.status_code == 404
+    assert response.content == INDEX_HTML
 
 
 @pytest.mark.parametrize("path", ["/o", "/unknown", "/o/1/t/2/extra", "/assets", "/favicon.ico"])

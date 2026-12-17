@@ -3,11 +3,12 @@
 `npm run build` writes `index.html` and the content-hashed `assets/` into the static directory
 (`AGENT_HUB_STATIC_DIR`, default the package's `static/`). `/assets/<file>` is served with
 `Cache-Control: public, max-age=31536000, immutable`; `index.html` with `Cache-Control: no-cache` for every SPA route
-of 06-web.md section 2.4 (status 200) and, for any other path outside `/v1/` and `/assets/`, with status 404 so the
-client shows its not-found screen. Unknown API and asset paths get the JSON `404 not_found`; without a build the page
-is `503 unavailable`. `GET /build-manifest.json` delivers the build manifest unchanged and revalidated (`no-cache`):
-the security page hashes its exact bytes into the build hash (06-web.md sections 10.3 and 10.5); without a build it is
-the JSON `404 not_found`. `GET /agents.md` delivers the guide for AI agents of the build (its one source
+of 06-web.md section 2.4 (status 200, also every spelling of the deep link of a pull request, `DEEP_LINK`) and, for
+any other path outside `/v1/` and `/assets/`, with status 404 so the client shows its not-found screen. Unknown API
+and asset paths get the JSON `404 not_found`; without a build the page is `503 unavailable`.
+`GET /build-manifest.json` delivers the build manifest unchanged and revalidated (`no-cache`): the security page
+hashes its exact bytes into the build hash (06-web.md sections 10.3 and 10.5); without a build it is the JSON
+`404 not_found`. `GET /agents.md` delivers the guide for AI agents of the build (its one source
 `src/agent_platform/guide.md`, written into the build by the web client; ADR-056, ADR-492) as `text/markdown`,
 revalidated; without it the JSON `404 not_found`. The installable app (06-web.md section 10.6):
 `GET /manifest.webmanifest` (the web app manifest, `application/manifest+json`) and `GET /sw.js` (the push-only
@@ -138,7 +139,13 @@ SPA_ROUTES = (
     "/security",
     # the public page of the offers and prices (rule E-84 point 8), linked from the landing page
     "/offers",
+    # the GitHub-shaped deep link of one pull request (PR-DEEP-LINK): the path of its address on github.com
+    "/github/{owner}/{repo}/pull/{number}",
 )
+DEEP_LINK = re.compile(r"/github/[^/]+/[^/]+/pull/[^/]+/?", re.IGNORECASE)
+"""Every spelling of the deep link of a pull request the web client opens: its route matches the static segments
+without case and with or without a trailing slash, so the page of such an address loads with 200 like its route of
+`SPA_ROUTES`; whether the owner, name and number form a pull request the web client decides."""
 
 router = HubRouter()
 
@@ -226,7 +233,9 @@ for _path in SPA_ROUTES:
 
 @router.get("/{rest:path}", auth="anon", right="anon", include_in_schema=False)
 async def not_found_page(rest: str, context: Context) -> Response:
-    """The catch-all: JSON 404 below `/v1/` and `/assets/`, else the page with 404. Registered last by the app."""
+    """The catch-all: JSON 404 below `/v1/` and `/assets/`, the page with 200 for a spelling of the deep link of a pull
+    request that its route of `SPA_ROUTES` does not match (`DEEP_LINK`), else the page with 404. Registered last by
+    the app."""
     if f"/{rest}".startswith((API_PREFIX, "/assets/")):
         raise HubError("not_found")
-    return page(context, 404)
+    return page(context, 200 if DEEP_LINK.fullmatch(f"/{rest}") is not None else 404)
