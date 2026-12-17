@@ -10,9 +10,11 @@ from collections.abc import Iterator
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
+from uuid import UUID
 
 import pytest
 
+from agent_hub.glance import read as glance_read
 from agent_hub.pulls import overview
 from agent_hub.stream import publish
 from tests.platform.hub.contexts.support import NOT_CONTRACT
@@ -219,6 +221,36 @@ def test_the_core_organizations_setting_reaches_the_readers_list_at_once(
     assert desk.fleet.rows(
         "SELECT coordinated, unlisted_at IS NULL FROM hub.core_repo WHERE full_name = 'example-org/extra'"
     ) == [(False, False)]
+
+
+def test_a_title_names_no_task_in_a_repository_read_only_for_the_overview(desk: Desk, seed: Seed) -> None:
+    """Review 1 of #1516: the title match of the reads (`tasks.responsible_join`, `tasks.none_where`) and the task's
+    own list of pull requests (`glance.read.pulls_of`) take a pull request of a coordinated repository only."""
+    task = seed.task(desk.scene.wg, str(desk.scene.writer.id))
+    title = f"{task[:8]} - the task's change"
+    core = seed.repo("example-org/core", read_at=seed.now)
+    extra = seed.repo("example-org/extra", read_at=seed.now, coordinated=False)
+    seed.pull(core, 1, title=title)
+    seed.pull(extra, 1, title=title)
+    pulls = f"/v1/orgs/{desk.scene.org}/pulls"
+
+    def listed(**params: str) -> dict[str, Any]:
+        response = desk.scene.reader.browser.get(pulls, params=params)
+        assert response.status_code == 200, response.text
+        return {item["repo"]: item["task"] for item in response.json()["pulls"]}
+
+    found = listed()
+    assert found["example-org/core"]["id"] == task
+    assert found["example-org/core"]["via"] == "title"
+    assert found["example-org/extra"] is None
+    assert set(listed(task="none")) == {"example-org/extra"}
+    one = desk.scene.reader.browser.get(f"{pulls}/example-org/extra/1")
+    assert one.status_code == 200, one.text
+    assert one.json()["task"] is None
+    with desk.hub.pool.connection() as connection:
+        own, total = glance_read.pulls_of(connection, UUID(task), UUID(str(desk.scene.org)))
+    assert [(item["repo"], item["number"]) for item in own] == [("example-org/core", 1)]
+    assert total == 1
 
 
 def test_another_organizations_setting_lists_nothing_for_the_reader(desk: Desk, seed: Seed) -> None:
