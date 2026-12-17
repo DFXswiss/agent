@@ -503,6 +503,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "pr_fix_state": ("entity", "one per pull request the hub decided auto-fix of (ADR-1088)"),
         "auto_merge_release": ("entity", "one per workgroup with an auto-merge switch (ADR-695)"),
+        "auto_merge_order": ("entity", "the merge orders a person set for a workgroup, at most 50 open (ADR-1433)"),
         "pr_involvement": (
             "entity",
             "one per succeeded operation that touched a pull request, or per request of a person",

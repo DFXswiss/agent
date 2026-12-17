@@ -927,6 +927,8 @@ read in the audit, `read.platform.fleet`):
   the hub's capacity figures, the newest device sample (CPU in cores against the CPUs and its share `cpu_share`,
   memory used / present and disk with their shares, network with its rates, uptime), `stale`, and its listed VMs per
   group (`group_counts`);
+- per device the work it carries now (`active`): the occupying sessions of its active agent VMs and its active VMs, where a VM is active only with a fresh sample, neither set aside nor stopping or stopped, and an occupying session (agent VM) or the state `running` (work VM);
+  a pool, stopped, set-aside or stale VM is inventory only, and the `summary` counts the same over the whole platform (`active_vms`, `active_sessions`) beside the paused devices (`paused`);
 - per device every VM: workgroup VMs (`agent`) and reserve VMs (`pool`) from the `vm` rows the device reports, with
   their size; work VMs (`work`, KOR-29) from their samples within 15 min, which a runner sends for every work VM that
   is not deleted (a stopped one with its sizes only, so stopped work VMs are listed; an ended session is kept in an

@@ -481,7 +481,7 @@ and the agent tool.
   - Topology: T1
   - Steps (summary): The workgroup settings list the built-in roles; Ada sets the merge rules (one passed verdict of a review session, separate duties);
     her task (no profile) starts a development child that opens pull request #1 and asks to approve its own head, a review child that gives a passed verdict, a merge child that requests `github.merge`, a child without a profile that sets the title, and a read-only child told by its prompt to ignore its profile that comments and asks for a development child
-  - Asserted outcomes: The own approval, the comment and the escalation are `rejected` `rights_denied` and audited; the verdict and the merge succeed, the double merged the pull request at that head (`PUT …/merge` 200, pull request closed); the child without a profile may set the title;
+  - Asserted outcomes: The own approval, the comment and the escalation are `rejected` `rights_denied` and audited; the verdict succeeds; the merge child's `github.merge` is `denied` `rights_denied` (sessions never merge, ADR-1433), the double receives no `PUT …/merge` and the pull request stays open; the child without a profile may set the title;
     the sessions carry `development`, `review`, `merge`, none and `read_only` at the hub and their roles in the sessions tab; the task shows every right; hub plaintext scan clean
 - ID: E2E-71
   - Name: Main agents with names, their people and their actors (KOR-52, ADR-095)

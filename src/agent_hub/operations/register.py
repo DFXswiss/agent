@@ -65,6 +65,8 @@ registration runs in one transaction:
      with `runner_outdated` when its registration names no `merge_release` (a device that does not know the code reads
      `rights_denied`, `agent_hub.compat`), and with `merge_release_base` when its base
      or head is a release branch or could not be read - a person merges releases;
+   - H3d sessions never merge (ADR-1433, `releases.session_refusal`): every other `github.merge` is `denied` with
+     `rights_denied`, whatever the session's profile - the hub merges (`agent_hub.automerge`), else a person;
    - H4 the type's limits (`agent_hub.operations.limits`) - else `denied` (`limit_exceeded`/`budget_exceeded`); only a
      main session may ask a person or book its task as done: `human.question` / `human.approval` / `person.request` /
      `task.complete` of a subagent (depth > 0) is `denied` (`rights_denied`, ADR-076 section 3, HOT-53);
@@ -702,7 +704,10 @@ def _refusal(
     refused_type = _type_refusal(connection, request, parent.device_id, features)
     if refused_type is not None:
         return "rejected", refused_type
-    exceeded = _limits(connection, request, task, parent, now=now, subagent_limits=subagent_limits)
+    # H3d: sessions never merge (ADR-1433), before the limits of H4
+    exceeded = releases.session_refusal(request.type) or _limits(
+        connection, request, task, parent, now=now, subagent_limits=subagent_limits
+    )
     return None if exceeded is None else ("denied", exceeded)
 
 

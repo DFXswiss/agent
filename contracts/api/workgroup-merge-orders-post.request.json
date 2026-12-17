@@ -1,0 +1,35 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-merge-orders-post.request.json",
+  "title": "POST /v1/workgroups/{wg}/merge-orders request",
+  "description": "Body of POST /v1/workgroups/{wg}/merge-orders (03-api.md section 4.5, ADR-1433): an admin of the organization orders the hub to merge every pull request of the tasks of person_id (an active member) in repo (owner/name, any case) into base (default develop, never staging or main), opened before until (absent or null: no end). The same open order again changes nothing.",
+  "type": "object",
+  "properties": {
+    "person_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "repo": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+    },
+    "base": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._/-]{1,255}$"
+    },
+    "until": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "person_id",
+    "repo"
+  ],
+  "additionalProperties": false
+}

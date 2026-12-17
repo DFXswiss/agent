@@ -240,10 +240,24 @@ def test_platform_fleet_prints_the_figures_of_the_shared_fixture(tool: Tool, hub
     answer = json.loads(FLEET.read_text())
     hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request: (200, answer)
     shown = tool.run("platform", "fleet")[1]
-    assert shown["summary"] == answer["summary"] == {"devices": 3, "online": 2, "vms": 7, "memory_alarms": 1}
+    assert (
+        shown["summary"]
+        == answer["summary"]
+        == {
+            "devices": 3,
+            "online": 2,
+            "paused": 0,
+            "vms": 7,
+            "memory_alarms": 1,
+            "active_vms": 1,
+            "active_sessions": 2,
+        }
+    )
     assert [vm["group"] for vm in shown["vms"]] == ["agent", "pool", "stopped", "broken", "work"]
     device = shown["devices"][0]
     assert (device["cpu_share"], device["group_counts"]) == (0.25, answer["devices"][0]["group_counts"])
+    # the work the device carries now, apart from its inventory, as the hub counted it
+    assert device["active"] == {"sessions": 2, "vms": 1}
     assert shown["devices"] == answer["devices"]
     # a VM's footprint over its RAM and the shares of its sample, the hub's as they came
     vm = shown["vms"][0]

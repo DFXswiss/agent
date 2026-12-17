@@ -166,15 +166,14 @@ and the pull request through the API, check out no code of it and build or test 
    head dispatch twice, and the light group keeps the newer run.
 3. **Cancel on a new commit without a runner.**
    `ci-cancel.yml` ([ADR-957](957-fewer-ci-runs-per-head.md): one run
-   per push instead of one per target) runs on a push to every branch but the merge queue's `gh-readonly-queue/**` ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md)) and on the close of a pull request.
+   per push instead of one per target) runs on a push to every branch but exactly `develop`, `staging`, `main` and the merge queue's `gh-readonly-queue/**` ([ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md)), on no tag, and on the close of a pull request.
    It has one
    job per light workflow and per heavy suite (`test.yml`, `platform-runner.yml`, `platform-web.yml`,
    `platform-web-e2e.yml`, which a person may start on a branch), each with exactly the target's group on that branch
    as its job-level group and `cancel-in-progress: true`, keyed by the pushed ref or, for a close, by the head branch of
    a pull request from a branch of this repository other than develop, staging and main (the close of a release, fork
    or other pull request whose head is develop, staging or main is keyed by its own `refs/pull/<n>/merge`, built from its
-   number, since `github.ref` of a pull request closed by its merge is its base branch); a light workflow's job gives a
-   push to develop, staging or main a group of its own (`<name>-none-<run id>`).
+   number, since `github.ref` of a pull request closed by its merge is its base branch).
    Each job is named `cancel older runs
    (<target>)`, never a required check name, and only calls `ci-cancel-nothing.yml`, whose one job is skipped by
    `if: false`.
@@ -198,9 +197,10 @@ and the pull request through the API, check out no code of it and build or test 
    `pull_request` runs, the canceller of its close included, so closing such a pull request cancels nothing.
    Such
    markers must not be used on a branch of this repository.
-   On a push to develop, staging or main no canceller job cancels anything: every canceller job, light or heavy, gives
-   it a group of its own (`<name>-none-<run id>`), because the push runs of these branches are the light checks
-   themselves and a heavy suite a person started there runs to its end and reports on the commit it started on.
+   A push to develop, staging or main starts no canceller run (its trigger leaves out exactly these three branches
+   and `gh-readonly-queue/**`), so it shows no cancel check and cancels nothing
+   through a canceller, because the push runs of these branches are the light checks themselves and a heavy suite a
+   person started there runs to its end and reports on the commit it started on.
    The newer light push run of such a branch still replaces the older one in its own group
    (`<name>-refs/heads/<branch>`, `cancel-in-progress: true`), as a newer manual run of a heavy suite replaces the
    older one on the same branch.
