@@ -99,6 +99,7 @@ Each of these is a defect:
 Exception by the owner's order of 2026-12-14 ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61), [ADR-1189](docs/platform/adr/1189-start-page-net-free.md) section 7): while the feature switch `start_net_free` is on, the figure "Net free (DFX Workspace)" and the chart "Net free over time" of "My subscriptions" also stand on the start page `/o/:org`, from the same components; that is no defect.
 Exception by the owner's order of 2026-12-15 ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61), [ADR-1291](docs/platform/adr/1291-device-capacity-on-the-start-page.md) section 6): while the feature switch `start_device_capacity` is on, the device charts of the monitoring page also stand on that start page.
 These are the chart "Net free over time" of the devices and the hourly charts of the used device capacity, from the same components; that is no defect.
+Exception by the order the task of #1516 passed on as the owner's ([ADR-1516](docs/platform/adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 4): the page `/o/:org/open-pulls` shows GitHub's open pull requests of the repositories of the organization's setting beside the count "Open" of the repositories page; that is no defect.
 
 A change that only reorganizes placement changes no function, behavior, data, design, colors or typography.
 
@@ -125,6 +126,7 @@ For a change of the web client each of these is a defect:
   section 8 point 6, `C2_ACCEPTED` of `web/e2e/volume/calm.ts`); that is no defect.
 - A list on a landing page shows more than 10 items, or shows 10 of more without the link "Show all {n}" (C3), or a
   landing page does not open with its summary of at most six figures (C14).
+  Exception by the order the task of #1516 passed on as the owner's ([ADR-1516](docs/platform/adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 4): the page `/o/:org/open-pulls` is only the table of every repository of its setting, at most 50, without a summary (`C3_ACCEPTED` of `web/e2e/volume/calm.ts`); that is no defect.
 - A full list is not on a sub-page of its own: it has no route below its landing page, no back link, no search or
   sort, does not use the shared `WindowedList`, or loses its state on reload (C4).
 - Filters are not in the pattern: more than three visible controls, hidden filters without the one "More filters"

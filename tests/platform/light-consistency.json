@@ -112,6 +112,7 @@
     "tests/core/work/types.test.ts",
     "tests/scripts/calm-allow.test.ts",
     "tests/scripts/calm-c2.test.ts",
+    "tests/scripts/calm-c3.test.ts",
     "tests/scripts/list-markup.test.ts",
     "tests/scripts/page-budget.test.ts",
     "tests/scripts/volume-completeness.test.ts"

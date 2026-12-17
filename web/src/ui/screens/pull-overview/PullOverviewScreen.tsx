@@ -29,7 +29,9 @@ type Read =
   | { readonly status: 'error'; readonly code: string };
 
 /** The organization's setting (read when the page opens, again with `reload`). */
-function useSetting(org: string): Read & { readonly reload: () => void; readonly put: (value: OverviewSetting) => void } {
+function useSetting(
+  org: string,
+): Read & { readonly reload: () => void; readonly put: (value: OverviewSetting) => void } {
   const { app } = useAppEnv();
   const [read, setRead] = useState<{ readonly org: string; readonly value: Read } | null>(null);
   const [round, setRound] = useState(0);

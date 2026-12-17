@@ -6,12 +6,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
-import {
-  loadOpenCounts,
-  loadOverviewSetting,
-  parseRepos,
-  refusedEntries,
-} from '../../src/core/repos/openCounts';
+import { loadOpenCounts, loadOverviewSetting, parseRepos, refusedEntries } from '../../src/core/repos/openCounts';
 import { frames } from '../../src/core/store/slices/repos';
 import { navEntries } from '../../src/ui/nav';
 import { screenRoutes } from '../../src/ui/router';
@@ -62,10 +57,11 @@ describe('the page "Open pull requests"', () => {
     expect(rows[1]).toHaveTextContent('0');
     expect(within(rows[2]!).getByTestId('open-pulls.absent')).toHaveTextContent('–');
     expect(table).toHaveAttribute('aria-label', 'Open pull requests per repository');
-    expect(within(table).getAllByRole('columnheader').map((cell) => cell.textContent)).toEqual([
-      'Repository',
-      'Open PRs',
-    ]);
+    expect(
+      within(table)
+        .getAllByRole('columnheader')
+        .map((cell) => cell.textContent),
+    ).toEqual(['Repository', 'Open PRs']);
     // nothing but the table: no heading, figure, note, control or link
     const page = screen.getByTestId('open-pulls');
     expect(page.children).toHaveLength(1);
@@ -97,8 +93,7 @@ describe('the page "Open pull request overview"', () => {
     t.client.on(`GET /v1/orgs/${t.org}/pull-overview`, options.read ?? (() => ({ repos: [], set_at: null })));
     t.client.on(
       `PUT /v1/orgs/${t.org}/pull-overview`,
-      options.save ??
-        ((body) => ({ repos: (body as { repos: string[] }).repos, set_at: '2026-12-17T20:00:00.000Z' })),
+      options.save ?? ((body) => ({ repos: (body as { repos: string[] }).repos, set_at: '2026-12-17T20:00:00.000Z' })),
     );
     mount(
       t,
