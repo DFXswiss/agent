@@ -14,6 +14,7 @@ import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { setGithub } from '../../src/core/store/slices/github';
 import { type OperationRow, putOperations } from '../../src/core/store/slices/operations';
 import { putQueue } from '../../src/core/store/slices/queue';
+import { setActiveOrg } from '../../src/core/store/slices/session';
 import { putSession, putTasks } from '../../src/core/store/slices/tasks';
 import { FoldedLines } from '../../src/ui/claude-items/parts/common';
 import { CLIP_CHARS } from '../../src/ui/lists/Clipped';
@@ -43,6 +44,8 @@ async function tab(
     sessions?: Record<string, unknown>[];
     member?: boolean;
     noSession?: boolean;
+    /** The task page at the orchestrator's address `/orchestrator` while this org is selected (ADR-763 §3a). */
+    hostedWhile?: string;
   } = {},
 ) {
   const t = await taskWorld({ member: options.member ?? false });
@@ -59,7 +62,16 @@ async function tab(
   t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
   t.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({ operations: [], next_before: null }));
   t.client.on('GET /v1/me/credentials', () => ({ credentials: [] }));
-  mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=terminal`);
+  if (options.hostedWhile === undefined) {
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=terminal`);
+  } else {
+    setActiveOrg(t.store, options.hostedWhile);
+    mount(
+      t,
+      [{ path: '/orchestrator', element: <TaskScreen taskId={TASK} back="/app" /> }],
+      '/orchestrator?tab=terminal',
+    );
+  }
   await screen.findByTestId('task.terminal');
   return t;
 }
@@ -672,6 +684,14 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
     expect(within(states[2]!).getByTestId('browser.record.open')).toBeInTheDocument();
     expect(within(states[3]!).queryByTestId('browser.watch')).toBeNull();
     expect(protocol().getByTestId('chat.workvm.invalid')).toBeInTheDocument();
+  });
+
+  it("leads into the task's org on the orchestrator page while another org is selected (ADR-763 §3a)", async () => {
+    // the real task page at `/orchestrator`: its task's org comes from the page, not from the address or the selection
+    const t = await tab({ hostedWhile: '0190f000-0000-7000-8000-0000000000dd' });
+    put(t, event(t, 'browser.state', browserState({ actions: 1 })));
+    const watch = await screen.findByTestId('browser.watch');
+    expect(watch).toHaveAttribute('href', `/o/${t.org}/s/${MAIN}?tab=browser`);
   });
 });
 

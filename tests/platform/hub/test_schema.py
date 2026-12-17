@@ -2558,6 +2558,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("boot_sig", B),
         ("at", TS),
     ],
+    # the addresses of the central executors' archive channels, routing metadata (ADR-538 section 4b point 3,
+    # migration 20261216122457_central_channel)
+    "central_channel": [("id", BI), ("executor_id", U), ("url", T), ("reported_at", TS)],
     # the central model relay: the boot keys runners reported and the grants of the central executors (ADR-538
     # section 3a, migration 20261212130513_relay_grants), and the operator's secrets sealed to the executors (section
     # 5, migration 20261212130514_central_secrets)
@@ -2569,6 +2572,18 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("boot_key", B),
         ("sealed", B),
         ("created_at", TS),
+    ],
+    # the root-signed build rules of the image builds (ADR-538 section 4c,
+    # migration 20261216102453_central_build_records)
+    "build_rule": [
+        ("id", U),
+        ("version", INT),
+        ("label", T),
+        ("removed", BOOL),
+        ("rule", J),
+        ("created_at", TS),
+        ("sig", B),
+        ("stored_at", TS),
     ],
     "central_secret": [
         ("id", U),
@@ -2940,8 +2955,11 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "minted_handover": ("id",),  # ADR-538 section 6, step P4 (20261215193222_minted_handover)
     "central_route": ("id",),  # ADR-538 section 4b, step P4 (20261216020141_central_transfer)
     "central_transfer": ("id",),  # ADR-538 section 4b, step P4 (20261216020141_central_transfer)
+    "central_channel": ("id",),  # ADR-538 section 4b, step P4 (20261216122457_central_channel)
     # every version of a secret per recipient, all kept (ADR-538 section 5; 20261212130514_central_secrets)
     "central_secret": ("id", "version", "device_id"),
+    # every version of a build rule, all kept (ADR-538 section 4c; 20261216102453_central_build_records)
+    "build_rule": ("id", "version"),
     # every state of a build, all kept (ADR-538 section 4c; 20261216134418_central_builds)
     "central_build": ("id", "seq"),
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
@@ -3008,6 +3026,10 @@ PLAINTEXT_ALLOWED = {
     # the core repository row of a merge obligation (ADR-1153, migration 20261214132141_merge_obligation), an ID of
     # `core_repo` and never a name
     ("merge_obligation", "repo_id"),
+    # the address of a central executor's archive channel, routing metadata the executor reports from its setting
+    # `ARCHIVE_URL` - an operator's host, never a user's content (ADR-538 section 4b point 3, migration
+    # 20261216122457_central_channel)
+    ("central_channel", "url"),
 }
 
 
@@ -3949,6 +3971,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "central_secret",
             "central_route",
             "central_transfer",
+            "central_channel",
+            "build_rule",
             "central_build",
             "central_build_read",
         ):
@@ -3956,8 +3980,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # migration 20261210111730_central_executor); the same for the boot keys and grants of the central model
             # relay (section 3a, migration 20261212130513_relay_grants), every version of a central secret (section
             # 5, migration 20261212130514_central_secrets), the routes and the record of the transfer relay
-            # (section 4b, migration 20261216020141_central_transfer) and the states of the central image builds and
-            # the reads of their branches (section 4c, migration 20261216134418_central_builds)
+            # (section 4b, migration 20261216020141_central_transfer), the archive channel addresses (section 4b,
+            # migration 20261216122457_central_channel) and the states of the central image builds and the reads of
+            # their branches (section 4c, migration 20261216134418_central_builds)
             assert granted == {"SELECT", "INSERT"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)

@@ -19,6 +19,10 @@ export interface SessionState {
    * with work management switched off never names one. */
   readonly theme: ThemeChoice | null;
   readonly activeOrg: string | null;
+  /** The org whose live channel runs (`AppSession`): the active org, or the org a page of no organization shows
+   * without making it active (the hosted orchestrator, `AppSession.show`); null without a channel. The frames of the
+   * channel belong to this org (`frameOrg`). */
+  readonly liveOrg: string | null;
   /** The last sign-in returned no usable PRF output (`prf_missing`). */
   readonly prfMissing: boolean;
 }
@@ -31,7 +35,7 @@ declare module '../store' {
 
 export const slice: Slice<'session'> = {
   name: 'session',
-  initial: () => ({ phase: 'starting', locale: null, theme: null, activeOrg: null, prfMissing: false }),
+  initial: () => ({ phase: 'starting', locale: null, theme: null, activeOrg: null, liveOrg: null, prfMissing: false }),
 };
 
 function patch(store: Store, values: Partial<SessionState>): void {
@@ -55,6 +59,15 @@ export function setTheme(store: Store, theme: ThemeChoice | null): void {
 
 export function setActiveOrg(store: Store, org: string | null): void {
   patch(store, { activeOrg: org });
+}
+
+export function setLiveOrg(store: Store, org: string | null): void {
+  patch(store, { liveOrg: org });
+}
+
+/** The org the frames of the live channel belong to: the org of the channel, else the active org. */
+export function frameOrg(state: { readonly session: SessionState }): string | null {
+  return state.session.liveOrg ?? state.session.activeOrg;
 }
 
 export function setPrfMissing(store: Store, missing: boolean): void {

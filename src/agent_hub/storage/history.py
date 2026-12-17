@@ -889,6 +889,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted or changed: the writer may only insert, a new version of a secret adds rows"
             " (20261212130514_central_secrets, central/secrets.py)",
         ),
+        "build_rule": (
+            "kept",
+            "never deleted or changed: the writer may only insert, a new version of a rule adds a row"
+            " (20261216102453_central_build_records, central/build_rules.py)",
+        ),
         "relay_key": (
             "kept",
             "never deleted or changed: the writer may only insert, a new boot key adds a row"
@@ -920,6 +925,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted or changed: the writer may only insert, every value that came, value taken and re-delivery"
             " asked adds a row (20261216020141_central_transfer, central/transfers.py)",
+        ),
+        "central_channel": (
+            "kept",
+            "never deleted or changed: the writer may only insert, every address a central executor reports adds a row"
+            " (20261216122457_central_channel, central/channel.py)",
         ),
         "job_memory": (
             "kept",

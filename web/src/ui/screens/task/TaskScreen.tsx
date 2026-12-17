@@ -72,6 +72,7 @@ import { useDeviceNames } from '../devices/labels';
 import { placementText } from '../../task-tabs/sessions/SessionsTab';
 import { TaskCombination } from '../../combination/TaskCombination';
 import { otherProgram } from '../../../core/tasks/combination';
+import { TaskOrg } from '../../task-org';
 import '../../../core/i18n/lazy/operations';
 import '../../../core/i18n/lazy/tasks';
 
@@ -166,11 +167,14 @@ function TaskMenu({ task }: { readonly task: TaskRow }) {
  */
 function ProtocolPage({
   row,
+  back,
   heading,
   tabs,
   children,
 }: {
   readonly row: TaskRow;
+  /** Where "Back" leads (absent: the task's workgroup). */
+  readonly back: string | undefined;
   readonly heading: ReactNode;
   readonly tabs: ReactNode;
   readonly children: ReactNode;
@@ -204,7 +208,7 @@ function ProtocolPage({
       {full && <OwnLook />}
       <header className="flex min-w-0 items-center gap-3 border-b border-white/10 px-2 text-xs">
         <Link
-          to={`/o/${encodeURIComponent(row.org_id)}/w/${encodeURIComponent(row.wg_id)}`}
+          to={back ?? `/o/${encodeURIComponent(row.org_id)}/w/${encodeURIComponent(row.wg_id)}`}
           className="flex min-h-11 shrink-0 items-center px-1 text-gray-300 hover:text-white"
           data-testid="task.back"
         >
@@ -230,7 +234,7 @@ function ProtocolPage({
   );
 }
 
-function TaskView({ row }: { readonly row: TaskRow }) {
+function TaskView({ row, back }: { readonly row: TaskRow; readonly back: string | undefined }) {
   const { t } = useI18n();
   const location = useLocation();
   const title = useTitle(row);
@@ -292,6 +296,7 @@ function TaskView({ row }: { readonly row: TaskRow }) {
     return (
       <ProtocolPage
         row={row}
+        back={back}
         heading={heading}
         tabs={<Tabs tabs={tabs} label={t('task.tabs.label')} testId="task.tabs" tone="dark" activeId={selected} />}
       >
@@ -415,8 +420,14 @@ export function TaskRuntime({ row }: { readonly row: TaskRow }) {
   );
 }
 
-export function TaskScreen() {
-  const { task } = useParams() as { readonly task: string };
+/**
+ * The task page. Its task is the route's `task`, or `taskId` where a page of no organization shows a task (the hosted
+ * orchestrator at `/orchestrator`, ADR-763); `back` is then where "Back" of "Claude Code" leads instead of the task's
+ * workgroup, so that page never leads into the task's organization by itself.
+ */
+export function TaskScreen({ taskId, back }: { readonly taskId?: string; readonly back?: string } = {}) {
+  const params = useParams() as { readonly task?: string };
+  const task = taskId ?? params.task!;
   const { app } = useAppEnv();
   const { t } = useI18n();
   const row = useStore((state) => state.tasks.tasks[task] ?? null, app.store);
@@ -425,7 +436,13 @@ export function TaskScreen() {
     void loadChat(app.tasks, task);
   }, [app, task]);
   // one view per task: a link to another task starts with nothing of this one (drafts, editors, dialogs, links)
-  if (row !== null) return <TaskView key={row.task_id} row={row} />;
+  // the parts of the page work in the task's org, whatever org the address names or the user selected (`task-org.ts`)
+  if (row !== null)
+    return (
+      <TaskOrg.Provider value={row.org_id}>
+        <TaskView key={row.task_id} row={row} back={back} />
+      </TaskOrg.Provider>
+    );
   if (load?.status === 'error') {
     return <LoadError code={load.code!} testId="task.error" retry={() => void loadChat(app.tasks, task)} />;
   }

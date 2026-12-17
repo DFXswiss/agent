@@ -16,7 +16,10 @@ the record of its own operation would show. The tables of the executor's routing
 well: `DEVICES` further certified platform devices (a few hundred, enrolled and certified in the platform log),
 `EXECUTORS` online central executors of the workgroup in all, and `MEMBERSHIP_ENTRIES` rows of `hub.membership_entry`
 over `ORGS` other organizations, some of them naming the executors as subject, which the self-join check of the
-candidates statement reads. Then every route runs `RUNS` times on new operations of the scene, each
+candidates statement reads, and `CHANNELS` addresses of the executors' archive channels (`hub.central_channel`). The
+desired state of the executor and of the session's device (`GET /v1/device/state`, the section `central` api 3 with
+its lists `checks`, `redeliveries` and `transfers`) and the outbox item `central_channel` (`POST /v1/device/outbox`)
+are measured with the routes. Then every route runs `RUNS` times on new operations of the scene, each
 measured as ADR-1191 section 2 says, at the hub: from the request handed to the application (the outermost ASGI
 layer, `HubTime`) to the last byte of the answer handed to the transport. The bound is asserted for every single
 request, never a percentile; a failure names each request over the bound with its time and the route's max, p50 and
@@ -37,9 +40,12 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from psycopg import sql
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from agent_hub.central import store, transfers
+from agent_hub.central import channel, device_state, store, transfers
+from agent_hub.central.transfer import KEEP
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.operations.test_central_transfers import (
     ANSWER,
@@ -51,6 +57,8 @@ from tests.platform.hub.operations.test_central_transfers import (
     Scene,
 )
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.outbox.support import item as outbox_item
+from tests.platform.hub.quiet import quiet
 
 OPERATIONS = int(os.environ.get("AGENT_HUB_TRANSFER_VOLUME_OPERATIONS", "1000000"))
 TASKS = 620
@@ -66,7 +74,26 @@ ORGS = 1_000
 RUNS = 100
 BOUND_S = 0.100
 REGISTER = "/v1/device/operations"
-PATHS = frozenset({ROUTE, CHECKS, ANSWER, PEEK, TAKE, REDELIVER, REGISTER})
+STATE = "/v1/device/state"
+OUTBOX = "/v1/device/outbox"
+CHANNELS = 10_000
+"""Rows of `hub.central_channel` seeded over the executors (ADR-538 section 4b point 3): one executor reports its
+address once per change of its setting and daemon start, so this is far above what production holds."""
+PATHS = frozenset({ROUTE, CHECKS, ANSWER, PEEK, TAKE, REDELIVER, REGISTER, STATE, OUTBOX})
+SEEDED = (
+    "hub.task",
+    "hub.session",
+    "hub.operation",
+    "hub.central_route",
+    "hub.central_transfer",
+    "hub.membership_entry",
+    "hub.device",
+    "hub.org_member",
+    "hub.wg_device",
+    "hub.central_channel",
+)
+"""The tables `seed` (with `seed_sessions`) and `seed_routing` fill, quieted before the measurement
+(`tests/platform/hub/quiet.py`)."""
 V7 = (
     "(substr(md5(random()::text), 1, 12) || '7' || substr(md5(random()::text), 1, 3) || '8'"
     " || substr(md5(random()::text), 1, 15))::uuid"
@@ -141,18 +168,21 @@ def seed_sessions(ops: Ops, session: str) -> list[str]:
 
 def seed(ops: Ops, scene: Scene, session: str) -> None:
     """`OPERATIONS` ended operations routed to the executor, spread round-robin over `SESSIONS` sessions of `TASKS`
-    tasks (the scene's own among them), with their routes and records."""
+    tasks (the scene's own among them), with their routes and records, one per second back from the hub's own clock
+    (the clock every list reads its window against), so only the newest of them fall inside the relay's 30 minutes
+    (`transfer.KEEP`), as in production."""
     sessions = seed_sessions(ops, session)
     ops.desk.execute(
         "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
         " created_at, decided_at, finished_at, executor_id)"
         f" SELECT {V7}, s.org_id, s.wg_id, s.task_id, s.id, s.device_id, s.owner_id, 'github.commit', 'succeeded',"
-        " now() - make_interval(secs => n), now() - make_interval(secs => n), now() - make_interval(secs => n), %s"
-        " FROM generate_series(1, %s) n"
+        " c.at - make_interval(secs => n), c.at - make_interval(secs => n), c.at - make_interval(secs => n), %s"
+        " FROM generate_series(1, %s) n CROSS JOIN (SELECT %s::timestamptz AS at) c"
         " JOIN (SELECT k - 1 AS k, x.id FROM unnest(%s::uuid[]) WITH ORDINALITY AS x(id, k)) m ON m.k = n %% %s"
         " JOIN hub.session s ON s.id = m.id",
         scene.executor.id,
         OPERATIONS,
+        ops.hub.clock(),
         sessions,
         len(sessions),
     )
@@ -197,6 +227,15 @@ def seed_routing(ops: Ops, scene: Scene) -> list[Actor]:
     )
     for table in ("membership_entry", "device", "org_member", "wg_device"):
         ops.desk.execute(f"ANALYZE hub.{table}")
+    ops.desk.execute(
+        "INSERT INTO hub.central_channel (executor_id, url, reported_at)"
+        " SELECT (%s::uuid[])[1 + n %% %s], 'https://archive-' || n || '.example/archive/v1',"
+        " now() - make_interval(secs => n) FROM generate_series(1, %s) AS n",
+        executors,
+        len(executors),
+        CHANNELS,
+    )
+    ops.desk.execute("ANALYZE hub.central_channel")
     return found
 
 
@@ -218,8 +257,67 @@ def plan(ops: Ops, query: str, *params: object) -> str:
     return text
 
 
+def generic_plan(ops: Ops, query: str, *params: object) -> str:
+    """The plan of `query` as a prepared statement plans it once it keeps a generic plan (`plan_cache_mode`
+    `force_generic_plan`), run with `params`; on one connection of the hub's pool, which it leaves as it found it."""
+    text = query
+    for number in range(1, query.count("%s") + 1):
+        text = text.replace("%s", f"${number}", 1)
+    with ops.desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("SET LOCAL plan_cache_mode = force_generic_plan")
+        connection.execute(f"PREPARE generic_probe AS {text}")
+        try:  # `EXECUTE` takes no bind parameters: the values go in as quoted literals
+            values = sql.SQL(", ").join(sql.Literal(value) for value in params)
+            command = sql.SQL("EXPLAIN (ANALYZE, BUFFERS) EXECUTE generic_probe({})").format(values)
+            rows = connection.execute(command).fetchall()
+        finally:
+            connection.execute("DEALLOCATE generic_probe")
+    found = "\n".join(str(row[0]) for row in rows)
+    print(f"generic plan:\n{found}")
+    return found
+
+
+def execution_ms(text: str) -> float:
+    """The `Execution Time` of an `EXPLAIN ANALYZE` plan, in milliseconds."""
+    [line] = [line for line in text.splitlines() if line.startswith("Execution Time:")]
+    return float(line.split()[2])
+
+
+def assert_bounded_lists(ops: Ops, device: UUID) -> None:
+    """The lists of the session's device are bounded on their own, in the plan of a single run and in the generic plan
+    a prepared statement takes after its first runs: `transfers` also when every seeded value lies inside the window (a
+    million open pre-check answers and a million results the device took - the walk stops at the page), and `routed`
+    of a device whose million routed operations ended, each half on its own index."""
+    every = (device, ops.hub.clock() - 1000 * KEEP, device_state.PAGE)
+    for text in (plan(ops, device_state.TRANSFERS, *every), generic_plan(ops, device_state.TRANSFERS, *every)):
+        assert "Seq Scan on central_transfer" not in text, text
+        assert "Anti Join" not in text, text
+        assert execution_ms(text) < BOUND_S * 1000, text
+    now = ops.hub.clock()
+    since, until = now - device_state.ROUTED_WINDOW, now + device_state.ROUTED_WINDOW
+    routed = (device, device_state.PAGE, device, since, until, device_state.PAGE)
+    for text in (plan(ops, device_state.ROUTED, *routed), generic_plan(ops, device_state.ROUTED, *routed)):
+        assert "operation_routed_open" in text, text
+        assert "operation_routed_finished" in text, text
+        assert execution_ms(text) < BOUND_S * 1000, text
+
+
+def register_each_kind(scene: Scene, hub_time: HubTime, session: str, operation: str) -> None:
+    """The registrations of a round, each measured under its kind: the hand-over of `operation`, a hand-over
+    without a route and a registration without a hand-over."""
+    hub_time.label = "handover"
+    assert scene.register(session, operation)["executor_id"] == scene.executor.id
+    hub_time.label = "lost"
+    assert scene.register(session, new_id())["error_code"] == store.LOST
+    hub_time.label = "none"
+    assert "executor_id" not in scene.register(session, new_id(), handed=False)
+    hub_time.label = ""
+
+
 @pytest.mark.timing
-def test_the_protocol_holds_the_bound_at_production_volume(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_protocol_holds_the_bound_at_production_volume(
+    ops: Ops, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
     scene = Scene(ops)  # real platform devices, a real central certificate: nothing of the routing is replaced
     session = scene.session()
     seed(ops, scene, session)
@@ -231,12 +329,24 @@ def test_the_protocol_holds_the_bound_at_production_volume(ops: Ops, monkeypatch
     ):
         assert "Seq Scan" not in text, text
     executors = seed_routing(ops, scene)
+    # the statements of `central` api 3 and of the channel (ADR-538 section 4b), on the seeded record
+    since = ops.hub.clock() - KEEP
+    for text in (
+        plan(ops, device_state.CHECKS, UUID(scene.executor.id), since, device_state.PAGE),
+        plan(ops, device_state.REDELIVERIES, UUID(scene.executor.id), since, device_state.PAGE),
+        plan(ops, device_state.TRANSFERS, UUID(scene.device.id), since, device_state.PAGE),
+        plan(ops, channel.NEWEST, UUID(executors[0].id)),
+    ):
+        assert "Seq Scan on central_transfer" not in text, text
+        assert "Seq Scan on central_channel" not in text, text
+    assert_bounded_lists(ops, UUID(scene.device.id))
     scene.executor = executors[0]  # the one the routing names
     assert ops.desk.rows("SELECT count(*) >= %s FROM hub.membership_entry", MEMBERSHIP_ENTRIES) == [(True,)]
     assert ops.desk.rows("SELECT count(*) >= %s FROM hub.device WHERE kind = 'platform'", DEVICES) == [(True,)]
     # the statement of `store.candidates`, which lost its `LIMIT 1`: it returns at most the present executors
     text = plan(ops, store.candidates_sql(), UUID(ops.scene.wg), [actor.id for actor in executors])
     assert "Seq Scan on membership_entry" not in text, text
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
 
     hub_time = HubTime(ops.hub.app.middleware_stack)
     monkeypatch.setattr(ops.hub.app, "middleware_stack", hub_time)
@@ -252,19 +362,19 @@ def test_the_protocol_holds_the_bound_at_production_volume(ops: Ops, monkeypatch
         assert scene.answer(operation, "check", **scene.sealed()).status_code == 200
         scene.peek(scene.device, operation, "check")
         scene.take(scene.device, operation, "check")
-        hub_time.label = "handover"
-        assert scene.register(session, operation)["executor_id"] == scene.executor.id  # the hand-over
-        hub_time.label = "lost"
-        assert scene.register(session, new_id())["error_code"] == store.LOST  # a hand-over without a route
-        hub_time.label = "none"
-        assert "executor_id" not in scene.register(session, new_id(), handed=False)  # no hand-over
-        hub_time.label = ""
+        register_each_kind(scene, hub_time, session, operation)
         assert scene.answer(operation, "result", **scene.sealed()).status_code == 200
         scene.peek(scene.device, operation, "result")
         scene.take(scene.device, operation, "result")
         scene.expire(operation)
         assert scene.redeliver(scene.device, operation).status_code == 200
         assert scene.peek(scene.device, operation, "result") == {"pending": True}
+        # the outbox item `central_channel` and the section `central` api 3 of both parties
+        seq = ops.outbox.position(scene.executor) + 1
+        body = {"url": f"https://archive.example/archive/{seq}", "at": ops.outbox.now(-0.01)}
+        assert ops.outbox.statuses(outbox_item(seq, "central_channel", body), device=scene.executor)[0][1] == "ok"
+        for device in (scene.executor, scene.device):
+            assert ops.fleet.client(device).get(STATE).json()["central"]["api"] == device_state.API
     found = {path: figures(path, seconds) for path, seconds in sorted(hub_time.seconds.items())}
     assert {path.split(" (")[0] for path in found} == PATHS
     assert {path for path in found if path.startswith(f"{REGISTER} (")} == {

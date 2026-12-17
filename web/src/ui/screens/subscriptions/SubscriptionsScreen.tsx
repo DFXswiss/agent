@@ -54,7 +54,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { leastFreeFirst, overviewCounts, waiting } from '../../../core/subscriptions/overview-view';
-import { LOGIN_PARAM, loginPath, opening } from '../../../core/subscriptions/subscriptions';
+import { LOGIN_PARAM, opening, startLoginPath } from '../../../core/subscriptions/subscriptions';
 import {
   DEFAULT_HISTORY_RANGE,
   type Entry,
@@ -111,9 +111,10 @@ function useSubscriptionsPage(rangeId: string | null) {
   const [round, setRound] = useState(0);
   const onLogin = useCallback<OnLogin>(
     (row) => {
-      // the own subscription and the second agent program's login log in on "Model access" (`loginPath`)
+      // the own subscription and the second agent program's login log in on "Model access" (`startLoginPath`: the own
+      // subscription's login opens there at once)
       if (row.primary || row.source === 'program') {
-        void navigate(loginPath(row));
+        void navigate(startLoginPath(row));
       } else {
         setLoginKey(row.key);
         setRound((value) => value + 1);
@@ -140,10 +141,10 @@ function useSubscriptionsPage(rangeId: string | null) {
   const login =
     rows?.find((row) => row.key === loginKey && row.source === 'record' && !row.primary && !opening(row)) ?? null;
   // the own subscription logs in in its credentials on "Model access": a link to it (the hub's notification names its
-  // ID) goes there
+  // ID) goes there and opens its login at once ("Log in again")
   const own = rows?.find((row) => row.key === loginKey && row.source === 'record' && row.primary) ?? null;
   useEffect(() => {
-    if (own !== null) void navigate(loginPath(own));
+    if (own !== null) void navigate(startLoginPath(own));
   }, [own, navigate]);
   return {
     locked,

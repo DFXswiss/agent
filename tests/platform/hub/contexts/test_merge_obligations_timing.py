@@ -347,6 +347,7 @@ def test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_1
     first = each_time(lambda: post(next(fresh)), BATCHES)
     assert max(first) <= BOUND_MS, f"a first report took {max(first):.1f} ms (every report: {first})"
     repeated = each_time(lambda: post(pages[-1]), AGAIN)
+    print(f"reports with review facts, ms: first {first}, repeated {repeated}")  # the figures of a pull request's text
     assert max(repeated) <= BOUND_MS, f"a repeated report took {max(repeated):.1f} ms (every report: {repeated})"
 
 
@@ -460,3 +461,89 @@ def test_a_page_whose_tasks_complete_answers_within_100_ms(
         found[(tasks, reviews)] = [post(next(remaining), reviews) for _ in range(COMPLETING_PAGES)]
     slow = {case: times for case, times in found.items() if max(times) > BOUND_MS}
     assert not slow, f"pages over {BOUND_MS} ms (tasks per page, reviews): {slow}"
+
+
+WATCHED = """
+UPDATE hub.pr_link SET outcome = 'merged', outcome_at = now() - interval '1 hour', outcome_seen_at = now()
+  WHERE wg_id = %(wg)s::uuid AND tag = ANY(%(tags)s::text[]);
+INSERT INTO hub.merge_review (wg_id, epoch, tag, seq, at, review1, review2)
+SELECT %(wg)s::uuid, 1, t, 1, now(), NULL, NULL FROM unnest(%(tags)s::text[]) t
+"""
+"""What the hub booked from the conflict watch before the devices reported (`completion.settle_watched`, HOT-53 of
+2026-12-16): each link `merged` at the hub's time of the read and the first, unread row of its review facts."""
+
+
+@pytest.mark.timing
+def test_a_page_that_brings_githubs_time_of_watched_merges_answers_within_100_ms(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any]
+) -> None:
+    """A page of `MAX_ITEMS` merged items whose every merge the hub booked from the watch before (`WATCHED`): each item
+    replaces the hub's time with GitHub's (`completion._record`), brings the review facts of a base without A38 reviews
+    and completes its task - for 5, 25 and 50 tasks per page, in a workgroup of production's volume (`VOLUME`) and with
+    each task's own history (`OWN`). One page of 50 tasks is sent first as the warm-up and not measured; every other
+    page is measured once, and every one of them must hold the bound."""
+    scene = checkpoints.scene
+    sizes = [COMPLETING[-1]] + [tasks for tasks in COMPLETING for _ in range(COMPLETING_PAGES)]
+    own = [checkpoints.outbox.session() for _ in range(sum(sizes))]
+    seed_volume(checkpoints, owner)
+    own_history(checkpoints, owner, own)
+    pages: list[list[tuple[str, str, str]]] = []  # per page its items: session, tag, task
+    start, number = 0, 0
+    for size in sizes:
+        page: list[tuple[str, str, str]] = []
+        for index in range(completion.MAX_ITEMS):
+            task, session = own[start + index % size]
+            page.append((session, f"w{number:041d}A", task))
+            number += 1
+        pages.append(page)
+        start += size
+    links = [item for page in pages for item in page]
+    owner.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at) SELECT %s, 1, t, k, s, now()"
+        " FROM unnest(%s::text[], %s::uuid[], %s::uuid[]) AS u(t, k, s)",
+        (scene.wg, [link[1] for link in links], [link[2] for link in links], [link[0] for link in links]),
+    )
+    params = {"wg": scene.wg, "tags": [link[1] for link in links]}
+    for statement in WATCHED.split(";\n"):
+        if statement.strip():
+            owner.execute(statement, params)
+    owner.execute(
+        "ANALYZE hub.task, hub.session, hub.session_transition, hub.operation, hub.event, hub.audit,"
+        " hub.task_attention, hub.task_transition, hub.pr_link, hub.scope_head, hub.merge_review"
+    )
+    client = checkpoints.client()
+
+    def post(page: list[tuple[str, str, str]]) -> float:
+        """One report whose every item brings GitHub's time and whose every task completes; its time in ms."""
+        body = {
+            "items": [
+                {
+                    "session_id": session,
+                    "epoch": 1,
+                    "tag": tag,
+                    "outcome": "merged",
+                    "at": MERGED_AT,
+                    "reviews": {"review1": "none", "review2": "none"},
+                }
+                for session, tag, _task in page
+            ]
+        }
+        response, took = timed(lambda: client.post("/v1/device/pr-outcomes", json=body, extensions=NOT_CONTRACT))
+        assert response.status_code == 200, response.text
+        states = {item["task"]["task_id"]: item["task"]["state"] for item in response.json()["items"]}
+        assert states == dict.fromkeys({task for _session, _tag, task in page}, "completed")
+        return took
+
+    post(pages[0])  # the warm-up, not measured
+    kept = owner.execute(
+        "SELECT count(*) FROM hub.pr_link WHERE wg_id = %s AND tag = ANY(%s) AND outcome_at = %s",
+        (scene.wg, [tag for _session, tag, _task in pages[0]], MERGED_AT),
+    ).fetchone()
+    assert kept == (completion.MAX_ITEMS,)  # GitHub's time replaced the hub's
+    found: dict[int, list[float]] = {}
+    remaining = iter(pages[1:])
+    for tasks in COMPLETING:
+        found[tasks] = [post(next(remaining)) for _ in range(COMPLETING_PAGES)]
+    print(f"watched merges, ms per page by tasks per page: {found}")  # the figures of the pull request's text
+    slow = {case: times for case, times in found.items() if max(times) > BOUND_MS}
+    assert not slow, f"pages over {BOUND_MS} ms (tasks per page): {slow}"

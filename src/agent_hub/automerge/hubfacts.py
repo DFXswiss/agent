@@ -58,6 +58,7 @@ from uuid import UUID
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.automerge import declared
 from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules import checks, methods, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
@@ -187,9 +188,9 @@ def _rules() -> Any:
     return {name: importlib.import_module(f"agent_hub.automerge.rules.{name}") for name in RULE_MODULES}
 
 
-async def changed_paths(read: Any, repo: str, number: int, changed: object) -> list[str] | None:
-    """Every path the pull request changes and the old path of a rename; None when GitHub's list may be cut or does
-    not read (`automerge.changed_paths`, `_paths`)."""
+async def changed_files(read: Any, repo: str, number: int, changed: object) -> list[dict[str, Any]] | None:
+    """GitHub's list of the files the pull request changes, each entry as an object; None when the list may be cut or
+    does not read (`automerge.changed_paths`, `_paths`)."""
     try:
         files = await read.items(f"/repos/{repo}/pulls/{number}/files", max_pages=FILE_PAGES)
     except GitHubAppError as error:
@@ -197,9 +198,15 @@ async def changed_paths(read: Any, repo: str, number: int, changed: object) -> l
         return None
     if len(files) >= MAX_FILES or not isinstance(changed, int) or len(files) < changed:
         return None
+    return [_obj(raw) for raw in files]
+
+
+def paths_of(files: list[dict[str, Any]] | None) -> list[str] | None:
+    """Every path of `changed_files` and the old path of a rename; None for a list that may be cut or does not read."""
+    if files is None:
+        return None
     found: list[str] = []
-    for raw in files:
-        item = _obj(raw)
+    for item in files:
         found += [name for name in (item.get("filename"), item.get("previous_filename")) if isinstance(name, str)]
     return found
 
@@ -437,17 +444,36 @@ async def merge_methods(read: Any, repo: str, base_ref: str) -> list[str]:
         return []
 
 
-async def change_class(read: Any, repo: str, default: str, changed: list[str] | None) -> str:
-    """The class of the head (`automerge.classes_of`, `change_class`): none for a missing file or one out of form."""
+async def classes_of(read: Any, repo: str, default: str) -> dict[str, paths.ChangeClass]:
+    """The classes of the trusted `.github/auto-merge.json` of the default branch (`automerge.classes_of`): none for a
+    missing file or one out of form."""
     try:
         text = await read.file(repo, CLASSES_PATH, default)
-        found = {} if text is None else paths.parse_classes(text)
+        return {} if text is None else paths.parse_classes(text)
     except GitHubAppError as error:
         _swallow(error)
-        found = {}
+        return {}
     except ValueError:
-        found = {}
-    return paths.change_class(changed, found)
+        return {}
+
+
+async def head_class(
+    read: Any, repo: str, pull: Mapping[str, Any], head: str, default: str, *,
+    files: list[dict[str, Any]] | None, migration_files: object, bodies: tuple[str | None, str | None],
+) -> tuple[str, str | None]:  # fmt: skip
+    """The class of the head and why a declared class does not hold (ADR-1276, correction of 2026-12-16): the class
+    the paths alone decide (`tests`, `markdown`; `automerge.change_class`), else the class the pull request's text
+    declares and the counted Review 1 and Review 2 comments of the head (`bodies`) confirm, with the hub's mechanical
+    checks (`declared.check`: `bugfix`, `feature_off`), else `none`. The hub judges no kind of change."""
+    classes = await classes_of(read, repo, default)
+    found = paths.change_class(paths_of(files), classes)
+    if found != paths.NO_CLASS:
+        return found, None
+    changed = None if files is None else declared.changed_of(files)
+    confirmed = (declared.confirmation(bodies[0]), declared.confirmation(bodies[1]))
+    return await declared.check(
+        read, repo, pull, head, changed=changed, classes=classes, migration_files=migration_files, confirmed=confirmed
+    )
 
 
 def _listed(section: object, key: str, absent: tuple[str, ...]) -> tuple[str, ...]:
@@ -488,7 +514,8 @@ async def build(read: Any, repo: str, number: int, *, protected: Sequence[str], 
         raise Unbuilt("pull_invalid")
     if not isinstance(default, str) or not default:
         raise Unbuilt("pull_invalid")
-    changed = await changed_paths(read, repo, number, pull.get("changed_files"))
+    files = await changed_files(read, repo, number, pull.get("changed_files"))
+    changed = paths_of(files)
     try:
         config = await rules["guard_config"].trusted(read, repo, default)
     except ValueError:
@@ -531,13 +558,16 @@ async def build(read: Any, repo: str, number: int, *, protected: Sequence[str], 
     wording = await rules["text"].keeps(read, repo, number, pull)
     facts["protected"] = changed is None or paths.matches(changed, (*protected, *_listed(section, PROTECTED_KEY, ())))
     facts["head_at"] = await head_time(read, repo, head, _obj(pull.get("head")).get("ref"), now)
-    facts["change_class"] = await change_class(read, repo, default, changed)
+    migration_files = await rules["migrations"].files(read, repo, base_ref, changed)
+    facts["change_class"], facts["class_check"] = await head_class(
+        read, repo, pull, head, default, files=files, migration_files=migration_files, bodies=guarded.bodies
+    )
     facts.update(
         {
             "head_release": _head_release(pull, repo),
             "review1": guarded.review1,
             "guard_source": guard_source,
-            "migration_files": await rules["migrations"].files(read, repo, base_ref, changed),
+            "migration_files": migration_files,
             "wording": wording,
             "merge_methods": await merge_methods(read, repo, base_ref),
             "light_missing": light_missing,

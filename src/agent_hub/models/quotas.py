@@ -182,9 +182,9 @@ def own_release(
     while it is usable); `family` counts the week of that model family (ADR-641 section 6). The limit the hub keeps
     centrally for it (`agent_hub.models.limits`, ADR-818 section 6: a streak of `429` answers of its sessions, a
     `401`/`403` that blocks it) counts like the one its measuring device reported: the later release of both.
-    Without `blocked` a block of the record does not count: that is the question of a new start, which is tried on a
-    record its provider refused as before ADR-818 (`agent_hub.models.access.own_step`) - "My subscriptions" shows
-    the block."""
+    Without `blocked` a block of the record does not count: the release besides the block, which the decision and the
+    model picker read next to the block itself (`agent_hub.models.access.own_step`, `own_refusal`) - "My
+    subscriptions" shows the block."""
     limit = connection.execute("SELECT until FROM hub.quota_limit WHERE owner_id = %s", (user,)).fetchone()
     until = None if limit is None else limit[0]
     found = [subscription_state(windows, now, limited=limit is not None, until=until, fable=fable, family=family)]

@@ -42,12 +42,14 @@ from agent_hub.orgs.logs import platform_state
 from agent_hub.scheduler import settings
 from agent_hub.subscriptions import history, store, summary
 from agent_hub.subscriptions import verdict as verdict_rule
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_program_limits import FAMILY, _pinned
 from tests.platform.hub.models.test_program_limits_timing import (
     _RECORD,
     BEFORE,
     BOUND,
+    SEEDED,
     _plan,
     _slowest,
     clone,
@@ -55,6 +57,7 @@ from tests.platform.hub.models.test_program_limits_timing import (
 )
 from tests.platform.hub.models.test_subscription_summary import PRIMARY, _record
 from tests.platform.hub.models.test_subscription_summary_program import PROGRAM, _program_record
+from tests.platform.hub.quiet import quiet
 from tests.platform.hub.usage.support import window
 
 CREDENTIALS = 100_000
@@ -164,9 +167,11 @@ def _get(actor: Any, path: str, **params: str) -> Any:
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms_at_production_volume(
-    keys: Keys, owner: psycopg.Connection[Any]
+    keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     _estate(keys, owner)
+    # the seed's checkpoints and autovacuum before the first timed call
+    quiet(migrated_db, *SEEDED, "hub.subscription_quota", "hub.subscription_sample")
     writer = keys.bill.meter.scene.writer
     start = bucket_start(keys.hub.clock())
     course = {
@@ -207,8 +212,13 @@ def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms
     if not BEFORE:  # this change's own statements (module docstring)
         figures.update(_after_only(keys))
     # one line per timed call, each at the start of a line (pytest's progress may stand before the first print)
-    print("".join(f"\nE-87 {name}: {seconds * 1000:.1f} ms" for name, seconds in figures.items()))
-    assert all(seconds < BOUND for seconds in figures.values()), figures
+    print(
+        "".join(
+            f"\nE-87 {name}: {max(found) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in found]}"
+            for name, found in figures.items()
+        )
+    )
+    assert all(max(found) < BOUND for found in figures.values()), figures
 
 
 def _scans_credential(node: dict[str, Any]) -> bool:
@@ -230,7 +240,7 @@ def _samples(keys: Keys) -> int:
     return int(count)
 
 
-def _pushes(keys: Keys) -> dict[str, float]:
+def _pushes(keys: Keys) -> dict[str, list[float]]:
     """`POST /v1/device/outbox` with a `quota` item with `family` from the device that polls the writer, `TRIES` times
     each form - windows, and `unavailable` - through the hub's application; each item a newer reading (`fetched_at`
     one millisecond later, all within the last minute). With this change each push also writes the record's sample
@@ -264,7 +274,7 @@ def _pushes(keys: Keys) -> dict[str, float]:
     return figures
 
 
-def _after_only(keys: Keys) -> dict[str, float]:
+def _after_only(keys: Keys) -> dict[str, list[float]]:
     """The figures of this change's own statements: the joined read of the records and readings, the hub's verdict of
     the second program's record (`verdict_rule.verdicts`, the rule of the first program's records) and the rows, which
     read both."""

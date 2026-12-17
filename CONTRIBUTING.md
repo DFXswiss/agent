@@ -171,6 +171,7 @@ The review does not change files.
   The gate dispatches nothing for a pull request whose head is a long-lived branch (`develop`, `staging` or `main`, compared without case);
   such a back-merge pull request gets a notice and nothing, since its dispatch would run on that branch's ref, join the group of its push runs and outlive the pull request's close. (4) heavy suites never start automatically, only by hand (see "Heavy test suites (manual start only)" below);
   (5) a newer commit cancels everything of the older one at once (the canceller `ci-cancel.yml`, one run per push whose jobs only call a skipped job and take no runner, ADR-957), and closing a pull request ends its runs the same way; a heavy suite a person started by hand on develop, staging or main runs to its end; the deploy workflows keep their serialization.
+  The one exception to (4) and (5) is staging: the release gate starts every heavy suite on the newest staging head itself, once per head, and that run replaces a run of an older staging head in the suite's group, also one a person started there ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8).
   A concurrency group holds one running and one pending run: a newly queued run of the group replaces the pending one, and `cancel-in-progress: false` protects only the run in progress.
   So in the groups with `cancel-in-progress: false` (the guard, `auto-release-pr`) a run in progress is never cancelled, a newer run replaces a waiting one of the same group, and the newest run decides; the deploy workflows (`agent-core-dev`, `agent-core-prd`) keep their serialization as it is, which today is no concurrency group at all.
   The canceller of a close keys a pull request whose head is `develop`, `staging` or `main` or a fork's branch by its own `refs/pull/<n>/merge`, built from its number, also when it was merged and `github.ref` is its base branch, so it never cancels the push runs of a long-lived branch.
@@ -228,10 +229,12 @@ The review does not change files.
   A skipped check run is no success; a skipped workflow run checked nothing, so an older run of that workflow on the head that did work decides, and a workflow whose only runs are skipped did not pass.
   Every other head is refused with `rights_denied` and `checks_rule=<code>`: `light_failed`, `light_pending`, `light_missing` or `light_unreadable`.
   A release pull request's light checks are the push runs of its head commit (ADR-957), and they count as such.
-  The release pull request `staging` -> `main` needs more before its merge: every heavy suite, started by hand, green on its head, a release review and the Cloudflare security review ([A38 test and review protocol](docs/a38.md#test-and-review-protocol), [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md)).
+  The release pull request `staging` -> `main` needs more before its merge: every heavy suite, started by the release gate, green on its head, a release review and the Cloudflare security review ([A38 test and review protocol](docs/a38.md#test-and-review-protocol), [ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md)).
   Its release gate (`.github/workflows/platform-release-gate.yml`) shows one status per heavy suite (`release gate / <suite>`), one per record (`release gate / release review`, `release gate / Cloudflare security review`) and the overall `release gate`, which `main` requires: a suite not started or still running is `pending`, never `failure`.
-  The release pull request is opened by the release automation, whose events start no workflow, so a person first closes and reopens it;
-  the gate's required run then cancels itself while the gate is `pending`, and once the suites ended and the records are posted a person re-runs that run, which ends green only when `release gate` is `success`.
+  The release automation opens the release pull request with the workflow token, whose events start no workflow, so a person first closes and reopens it; the required runs then end green and the status `release gate` holds the merge.
+  The gate starts every heavy suite that has no run at the newest staging head itself, once per head, on GitHub Actions ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8, overriding the manual start for that head).
+  The gate's required run of the release pull request judges like every other run and ends green; only a run that breaks ends red, and the status `release gate`, accepted only from the source GitHub Actions, holds the merge.
+  No run of the gate is cancelled: a run that finds a newer judging run ends green as superseded, so the newest commit shows no cancelled check.
 - **A merge never waives Review 2 or any fix** (owner decision of 2026-12-14, [ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), in the owner's words: „dir ist schon klar dass ein merge nicht bedeutet auf review 2 und allfällige fixes zu verzichten?“
   Before a merge, the Review 1 and Review 2 comments name exactly the head that is merged, and Review 2 reports zero defects.
   A review of an older head counts only where the A38 rule keeps it: every file changed after it ends with `.md` (point 2 of "Ready for review").
@@ -249,12 +252,18 @@ The review does not change files.
   The obligation is met only when those review comments exist and, after a Review 2 defect, the fix pull request is merged.
   Until then the task is not done, and the link is shown as "merged, review pending" or "merged, fix pending": on the web page "Pull requests" of the workgroup, whose sub-page "Merged, reviews or fixes pending" lists every such link, in `agent-platform pr list --obligations` and in `pr show` of the pull request.
 - **Auto-merge only for changes that alter nothing in production** (owner's rule of 2026-12-15, [ADR-1276](docs/platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md)), in the owner's words: „Auto-Merge ist nur für Tests, Funktionen hinter einem deaktivierten PRD-Schalter oder Bugfixes.“
-  The platform merges a pull request automatically only when its head is in a class of the trusted `.github/auto-merge.json`, whatever the pull request's setting, the task's mode or the workgroup switch say; `off` on the pull request always wins.
+  The owner's correction of 2026-12-16 ([ADR-1276](docs/platform/adr/1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md#correction-of-2026-12-16-bug-fixes-and-switched-features-merge-too)), in the owner's words: „ich habe nicht gesagt nur test pr automatisch, bug fixes und features hinter einem feature schalter soll er auch direkt mergen“.
+  The platform merges a pull request automatically only when its head is in a class, whatever the pull request's setting, the task's mode or the workgroup switch say; `off` on the pull request always wins.
   It holds in every workgroup of the organization, and it narrows **Auto-merge** below: a finished pull request in no class is not merged by the hub, and a person merges it.
-  - The class the hub merges is `tests`: every changed file is a test file of the class (the acceptance and measurement records of the class `markdown` count as tests); the paths alone decide.
-  - A feature behind a switch that is off for `prd` and a bug fix are classes of the rule that the hub does not decide on its own facts (ADR-1276 section 3, rule E-88): a person merges such a pull request.
-  - Everything else - a feature that is on in production, a migration, CI, deploy or dependency changes, a refactoring, a mix - is merged by a person as well, also with auto-merge switched on.
-  - The pull request then shows "Auto-merge: waiting - not_eligible: no_class" on the platform; the task's session is not told of it (ADR-1276 section 4).
+  - `tests`: every changed file is a test file of the class of the trusted `.github/auto-merge.json` (the acceptance and measurement records of the class `markdown` count as tests); the paths alone decide.
+  - The hub never judges the kind of a change (the owner, 2026-12-16: „der hub hat keine inteligenz, der kann nicht die art von einem pr erkennen“).
+    The authoring session declares the class in the pull request's text (inside `<details>`), and Review 1 and Review 2 each confirm it at the head with one line `Auto-merge class confirmed: <class>` or report a wrong class as a defect.
+  - `bugfix`: declared with one line `Auto-merge class: bugfix`; the hub checks only that the change holds a test of the class `tests` and a change beside it, and touches no CI, deploy, image, dependency, lock, migration, contract or switch file.
+    That the test fails without the fix is judged by both reviews.
+  - `feature_off`: declared with `Auto-merge class: feature_off` and one line `Feature flag: <name>` per switch of `src/agent_hub/features.json`; the hub checks only that each named switch exists, that no value of `stg` or `prd` changes against the merge base, that each named switch is off there, and that no CI, deploy, image, dependency, lock or migration file changes.
+    That the feature is completely behind its switch is judged by both reviews.
+  - Everything else - a change that switches a feature on (or off) for staging or production, a migration, CI, deploy or dependency changes, a refactoring, a mix - is merged by a person, also with auto-merge switched on.
+  - The pull request then shows "Auto-merge: waiting - not_eligible: <reason>" on the platform (`no_class`, or why the declared class does not hold); the task's session is not told of it (ADR-1276 section 4).
   - The hub reads the class itself for every pull request, also one set `on` or of a task with the mode (ADR-1316 P5, ADR-1276 addendum of 2026-12-16); `not_eligible: not_asked` stays only for facts the hub kept without a class.
 - **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), "Owner decision of 2026-12-14: merge by default"; [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
   the owner's words: "du musst sicherstellen dass das vom agent hub gemacht wird, wenn du es machen musst ist es ein bug!"
@@ -266,7 +275,7 @@ The review does not change files.
   The hub merges with the method the base's rulesets and settings allow (a merge commit, else a squash; here a squash), and when a finished head in a class has no run of its light checks it has the CI gate of ADR-902 started once for that head (a head in no class waits `not_eligible` first, so the hub neither marks it ready nor starts its light checks).
   It tells the task's session when it merged, when GitHub refused the merge, and why a finished head cannot be merged, except a head in no class, which it shows and audits only (ADR-1276 section 4).
   A finished pull request in a class (**Auto-merge only for changes that alter nothing in production** above) that a person has to merge by hand is a bug of the hub.
-  The hub records the class of each head in the audit, and after it merged a head in a class the merge account posts one comment that names the class and the head.
+  The hub records the class of each head in the audit, and after it merged a head in the class `markdown` or `tests` the merge account posts one comment that names the class and the head.
   A new test that holds the register of a rule's exceptions (an allowlist, an exemption list) or pins CI, workflow, release or gate configuration is added to the `except` list of the tests class in `.github/auto-merge.json` in the same pull request, so that such a change is never tests-only.
   A person still merges the release pull requests, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
   A person may set a pull request's auto-merge `off` (the opt-out) or stop the workgroup's auto-merge (the emergency stop); an agent never merges and never switches auto-merge on, and it may switch it off.
@@ -388,6 +397,7 @@ A pull request whose floor value is above `fail_under` raises `fail_under` to it
 Tests marked `timing` assert wall-clock bounds.
 Coverage tracing slows the measured code, so CI runs them in a separate step without it.
 The platform suite runs them in the job `timing` of `platform-runner`, one at a time (`-n 0`) and never next to the four workers of a shard; their calls run without the tracer there (`tests/platform/conftest.py`).
+A hub test that seeds a volume calls `quiet` of `tests/platform/hub/quiet.py` after its seed and before its first timed call (`VACUUM (ANALYZE)` of the seeded tables, a wait for autovacuum, `CHECKPOINT`), so the server's checkpoints and autovacuum of the seed do not fall into the measurement.
 Run the same measurement locally with:
 
 ```sh
@@ -427,6 +437,7 @@ The release build checks of the web client (`make platform-web-check`: reproduci
 A dispatch on develop, staging or main always runs them, since on develop that comparison would compare the tip with itself.
 Every heavy suite runs only on an explicit manual start, on any branch: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch; a newer commit of a feature branch cancels it.
 On develop, staging or main a newer commit cancels no heavy suite: the suite runs to its end and reports on the commit it started on, and the new head needs its own run.
+The one exception is staging: the release gate starts every heavy suite on the newest staging head, and that run replaces a run of an older staging head in the suite's group ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8).
 No pull request event, label, ready for review, Review 1 comment, push or schedule starts one, and an agent starts one only when a person asks for it.
 `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
 

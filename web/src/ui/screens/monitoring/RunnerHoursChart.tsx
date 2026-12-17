@@ -84,7 +84,8 @@ function HoursBars({
         )}
         totals={{ label: t('monitoring.hours.total'), values: totals }}
         format={coreHours}
-        formatAxis={(value) => formatCompact(value / HOUR, locale)}
+        // every label of the value axis names its unit (core hours, as the intro says), so it reads without the table
+        formatAxis={(value) => t('monitoring.runners.core-hours', { value: formatCompact(value / HOUR, locale) })}
         // the time of an hour's start without seconds, the date in front when it is not today (ADR-796)
         formatTime={(seconds) => logTime(seconds * 1000, { locale, timeZone: localTimeZone(), now: Date.now() })}
         formatTick={units.tick}

@@ -45,6 +45,11 @@ situations of the display.
   `outcome` `merged`, `closed` or `open` and GitHub's time `at`.
   The hub stores the outcome with the link
   (`pr_link.outcome`, `outcome_at`, `outcome_seen_at`).
+  While that device has not reported it, the hub books a merge the conflict watch read (ADR-608), at the hub's time of
+  that read, and the device's later report brings GitHub's time; a closed pull request waits for its device.
+  A merged pull request booked so keeps its task open until the device reported the review facts (ADR-1153).
+  Every minute the job `contexts.pulls_done` applies the rule below again to the tasks it may book, so a task closes
+  also when no report arrives after its agent went idle.
 - **The rule** (`agent_hub.tasks.completion`): a task is booked as completed when it is open, it opened at least one
   pull request and every one of them is merged or closed, no agent works on it and nobody is asked (its attention
   record is `done` or `blocked`, no session runs or starts), and nobody reopened it since its last outcome arrived.
@@ -54,6 +59,8 @@ situations of the display.
   epoch, tag, outcome, at}` - the reason, the number of its pull requests and, by the tag, the link to the last one that
   ended with GitHub's time (the web client opens the sealed body of the link to name it, "PR #N gemergt am …"; the audit
   detail is flat, 02-data-model.md §2.9, so it names one link).
+  When the last outcome is one the hub booked from the conflict watch before its device reported it, `at` is the hub's
+  time of the watch's read.
   The task row names who booked it: `completed_by`
   `system`; a person's close is `user`, the agent's own report (section 3) `agent`.
 - **Written to again, open again.**
