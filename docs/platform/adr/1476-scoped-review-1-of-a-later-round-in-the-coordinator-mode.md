@@ -31,7 +31,7 @@ The decision, as the task's order states it: from round 2 on, Review 1 gets its 
 - The last reviewed head is the head of the newest clean Review 1 comment of the pull request's author on another head of the pull request (`agent_hub.coordinator.carry.candidates`).
 - The hub computes the scope in its pull reader's pass, after the carry-over of ADR-1468, at most every 30 seconds and five tasks at a time (`agent_hub.coordinator.scope.judge_due`).
 - It reads three comparisons with its read-only App: the interdiff (`compare/{reviewed}...{head}`) and the own diff of each head against the base branch (`compare/{base}...{sha}`, which names its merge base).
-- The touched files are the files of the interdiff that the pull request's own diff changes (a name or a former name of a rename).
+- The touched files are the files of the interdiff that the pull request's own diff changes at the new head or changed at the reviewed head (a name or a former name of a rename), so a file the new head reverted to the base is touched too.
 - What came in only with a merge of the moved base is no change of the pull request: the scope names both merge bases and leaves such files out, as ADR-1193 separates a merge of the base.
 - The open findings are the review comments with defects on other heads since the reviewed Review 1, newest first, at most 20: a Review 2 that found defects, or a record a person posted.
 - A Review 1 run posts only clean records; its findings went to the session in the review job and are fixed in the head the scope reviews.

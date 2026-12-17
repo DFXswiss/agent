@@ -53,12 +53,12 @@ def compare(github: GitHub, range_: str, files: Any, *, merge_base: str | None =
     github.queue(f"{PREFIX}/compare/{range_}", ok(data, link=link))
 
 
-def comparisons(github: GitHub, interdiff: Any, own: Any, **interdiff_options: Any) -> None:
+def comparisons(github: GitHub, interdiff: Any, own: Any, reviewed_own: Any = None, **interdiff_options: Any) -> None:
     """The three comparisons of a scope: the interdiff, the own diff of the head (on the moved merge base) and of the
-    reviewed head."""
+    reviewed head (`src/a.py` unless named)."""
     compare(github, f"{OLD}...{HEAD}", interdiff, **interdiff_options)
     compare(github, f"{BASE}...{HEAD}", own, merge_base=MOVED)
-    compare(github, f"{BASE}...{OLD}", [changed_file()])
+    compare(github, f"{BASE}...{OLD}", [changed_file()] if reviewed_own is None else reviewed_own)
 
 
 def due(*found: int) -> scope.Due:
@@ -70,15 +70,17 @@ def judge(app: GitHubApp, item: scope.Due) -> machine.Scope | None:
 
 
 def test_the_scope_names_the_touched_files_of_the_pull_request(app: GitHubApp, github: GitHub) -> None:
-    """The touched files are the interdiff's files that the own diff changes (also under a former name): a file that
-    changed only with the merge of the moved base is none; the counts and both merge bases are named."""
+    """The touched files are the interdiff's files that the own diff changes at the head or changed at the reviewed head
+    (also under a former name), so a file the head reverted to the base is one: a file that changed only with the merge
+    of the moved base is none; the counts and both merge bases are named."""
     interdiff = [
         changed_file(name="src/a.py", changes=7),
         changed_file(name="src/base_only.py", changes=50),  # came in with the base only
         changed_file(name="src/new_name.py", previous_filename="src/old_name.py", status="renamed", changes=0),
+        changed_file(name="tests/test_fix.py", changes=9),  # the head reverted the reviewed head's change of it
     ]
     own = [changed_file(name="src/a.py", changes=20), changed_file(name="src/old_name.py", changes=3)]
-    comparisons(github, interdiff, own)
+    comparisons(github, interdiff, own, [changed_file(), changed_file(name="tests/test_fix.py")])
     found = judge(app, due(52, 41))
     assert found == machine.Scope(
         "scoped",
@@ -87,8 +89,8 @@ def test_the_scope_names_the_touched_files_of_the_pull_request(app: GitHubApp, g
         AT,
         base_from=MB,
         base_to=MOVED,
-        files=("src/a.py", "src/new_name.py"),
-        interdiff_lines=7,
+        files=("src/a.py", "src/new_name.py", "tests/test_fix.py"),
+        interdiff_lines=16,
         own_lines=23,
         findings=(52, 41),
     )
@@ -102,13 +104,14 @@ def test_a_wide_cut_or_unread_change_keeps_the_whole_diff(
     comparisons(github, [changed_file()], [changed_file()])
     assert judge(app, due()) == machine.Scope("full", OLD, 301, AT, reason="wide")
     monkeypatch.setattr(scope, "FILES_MAX", 100)
-    for interdiff, own, options in (
-        ([changed_file()], [changed_file()], {"link": CUT}),  # the interdiff may be cut
-        ([changed_file()] * carry.MAX_FILES, [changed_file()], {}),
-        ([{"status": "modified"}], [changed_file()], {}),  # a file without a name
-        ([changed_file()], {"src/a.py": 1}, {}),  # the own diff out of form
+    for interdiff, own, reviewed_own, options in (
+        ([changed_file()], [changed_file()], None, {"link": CUT}),  # the interdiff may be cut
+        ([changed_file()] * carry.MAX_FILES, [changed_file()], None, {}),
+        ([{"status": "modified"}], [changed_file()], None, {}),  # a file without a name
+        ([changed_file()], {"src/a.py": 1}, None, {}),  # the own diff out of form
+        ([changed_file()], [changed_file()], [changed_file()] * carry.MAX_FILES, {}),  # the reviewed head's may be cut
     ):
-        comparisons(github, interdiff, own, **options)
+        comparisons(github, interdiff, own, reviewed_own, **options)
         assert judge(app, due()) == machine.Scope("full", OLD, 301, AT, reason="cut"), interdiff
     github.queue(f"{PREFIX}/compare/{OLD}...{HEAD}", ok([]))  # an answer out of form
     compare(github, f"{BASE}...{HEAD}", [])

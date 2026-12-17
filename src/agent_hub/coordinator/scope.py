@@ -15,8 +15,9 @@ reviewed head, the touched files and the open findings; Review 2 stays a full re
 - **Judged** (`judge`), with the hub's read-only App (ADR-1137): three comparisons, read without the ETag cache
   (`GitHubApp.rest` `keep` false, E-67) - the interdiff (`compare/{reviewed}...{head}`) and the own diff of each head
   against the base branch (`compare/{base}...{sha}`, which names its merge base). The touched files are the files of
-  the interdiff that the pull request's own diff changes (a name or a former name of a rename): what came in only with
-  a merge of the moved base is no change of the pull request (ADR-1193). `scoped` names them with the changed lines of
+  the interdiff that the pull request's own diff changes at the head or changed at the reviewed head (a name or a
+  former name of a rename), so a file the new head reverted to the base is touched too; what came in only with a
+  merge of the moved base is no change of the pull request (ADR-1193). `scoped` names them with the changed lines of
   the interdiff in them and of the whole own diff, the merge bases and the findings; `full` - Review 1 reviews the
   whole diff as before - when a comparison may be cut (`carry.MAX_FILES` files, a next page) or out of form
   (`cut`), when more than `FILES_MAX` files are touched (`wide`), or when a read failed (`unread`). A read the budget
@@ -128,11 +129,22 @@ def _changes(item: Mapping[str, Any]) -> int:
 
 
 def scoped(
-    item: Due, interdiff: Sequence[Mapping[str, Any]], own: Sequence[Mapping[str, Any]], bases: tuple[Any, Any], at: Any
+    item: Due,
+    interdiff: Sequence[Mapping[str, Any]],
+    owns: tuple[Sequence[Mapping[str, Any]], Sequence[Mapping[str, Any]]],
+    bases: tuple[Any, Any],
+    at: Any,
 ) -> Scope:
-    """The scope of the comparisons (module docstring, "Judged"): the touched files, the changed lines, the merge
-    bases."""
-    names = {str(entry[key]) for entry in own for key in ("filename", "previous_filename") if entry.get(key)}
+    """The scope of the comparisons (module docstring, "Judged"): the touched files - of the own diff of the head or of
+    the reviewed head (`owns`), so a file the new head reverted to the base is touched too -, the changed lines and the
+    merge bases."""
+    own, reviewed_own = owns
+    names = {
+        str(entry[key])
+        for entry in (*own, *reviewed_own)
+        for key in ("filename", "previous_filename")
+        if entry.get(key)
+    }
     touched = [entry for entry in interdiff if entry["filename"] in names or entry.get("previous_filename") in names]
     files = tuple(sorted({str(entry["filename"]) for entry in touched}))
     reviewed = item.reviewed
@@ -166,10 +178,10 @@ async def judge(app: GitHubApp, item: Due, now: datetime) -> Scope | None:
         if is_holding(error):
             raise
         return None if error.code in carry.TRANSIENT else replace(full, reason=UNREAD)
-    files, own = _files(interdiff), _files(mine)
-    if files is None or own is None:
+    files, own, reviewed_own = _files(interdiff), _files(mine), _files(theirs)
+    if files is None or own is None or reviewed_own is None:
         return replace(full, reason=CUT)
-    return scoped(item, files, own, (_merge_base(theirs), _merge_base(mine)), now)
+    return scoped(item, files, (own, reviewed_own), (_merge_base(theirs), _merge_base(mine)), now)
 
 
 def keep(connection: Connection, task_id: UUID, head: str, found: Scope, now: datetime) -> bool:
