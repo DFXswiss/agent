@@ -144,3 +144,11 @@ At most one such request per source device and round, never in a round in which 
 - Equal devices never favour one device ID.
 - A device that joins or comes back takes the new work first until it is level, and idle work moves to it within the bounds of section 6.
 - The load score decides only between devices with equal occupancy; a device with many idle sessions counts as occupied although its CPU is low.
+
+## Amendment of 2026-12-17 for reservations
+
+An open release reserves a unit on its destination while the source still runs the session.
+Automatic placements count that unit until the release closes or the session ends.
+Idle balancing uses its own net change, counting the incoming unit once and subtracting an occupying source.
+A move refreshes the order under the placement lock, then checks RAM bookings.
+Two moves can therefore spread even when the first destination has enough RAM for both.

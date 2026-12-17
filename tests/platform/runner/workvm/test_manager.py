@@ -443,9 +443,12 @@ def test_a_waiting_request_names_its_turn_or_the_missing_slot() -> None:
     waiter = Waiter("00000000000000ab")
     manager_module.WorkVms._log_wait(vms, waiter, False, 3.0)
     manager_module.WorkVms._log_wait(vms, waiter, True, 31.0)
+    waiter.reason = manager_module.DISK
+    manager_module.WorkVms._log_wait(vms, waiter, True, 61.0)
     assert lines == [
         "runner.workvm admission_wait ticket=00000000000000ab kind=work waited_s=3 reason=queue",
         "runner.workvm admission_wait ticket=00000000000000ab kind=work waited_s=31 reason=slot",
+        "runner.workvm admission_wait ticket=00000000000000ab kind=work waited_s=61 reason=disk",
     ]
 
 

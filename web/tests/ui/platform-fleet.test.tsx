@@ -825,7 +825,7 @@ describe('platform overview: one device', () => {
     const [m6, other] = devices() as [HTMLElement, HTMLElement];
     const badge = within(m6).getByTestId('platform-fleet.device.capacity-low');
     // the fleet has no queue line: its badge gives the number
-    expect(badge).toHaveTextContent(/^VMs waiting for memory: 2$/);
+    expect(badge).toHaveTextContent(/^VM starts queued: 2$/);
     expect(badge).toHaveAttribute('data-tone', 'amber');
     expect(within(m6).getByTestId('platform-fleet.device.broken')).toHaveTextContent('3 VMs set aside');
     const red = within(other).getByTestId('platform-fleet.device.capacity-low');
@@ -838,9 +838,7 @@ describe('platform overview: one device', () => {
     expect(figure('attention')).toHaveTextContent('VMs that need attention0');
     void view.router.navigate(`/platform/fleet/${DEVICE}`);
     const device = await screen.findByTestId('platform-fleet.device');
-    expect(within(device).getByTestId('platform-fleet.device.capacity-low')).toHaveTextContent(
-      /^VMs waiting for memory: 2$/,
-    );
+    expect(within(device).getByTestId('platform-fleet.device.capacity-low')).toHaveTextContent(/^VM starts queued: 2$/);
     // the hub counts VMs set aside it did not list: the group needs attention and is open
     expect(within(group('broken')).getByTestId('platform-fleet.group.vms')).toHaveAttribute('data-open', 'true');
     expect(within(group('broken')).getByTestId('platform-fleet.group.none')).toBeVisible();

@@ -1936,6 +1936,8 @@ class WorkVms:
         refusal = self.deps.admission.refusals.get(waiter.kind)
         if not turn:  # also while a cut decision of its task holds it (`_held`): it takes no turn then
             reason, numbers = "held" if held else "queue", {}
+        elif waiter.reason in (DISK, SLOT):
+            reason, numbers = waiter.reason, {}
         elif refusal is not None:
             reason, numbers = str(refusal.reason), dict(refusal.numbers)
         else:

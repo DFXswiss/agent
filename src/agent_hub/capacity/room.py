@@ -26,8 +26,8 @@ without a fresh load score is not eligible and so never has room, whatever its R
 the former order of the devices (the CPU over its bound with the starts in flight, the headroom step) are gone.
 
 Both writers of a mark compute the candidates and their room first (`plan`, no lock), and only then, under the global
-audit lock, re-read the bookings and take the first candidate that still has room (`pick`): no round and no hub
-process counts the same room twice.
+audit lock, refresh the occupancy and bookings and take the first candidate that still has room (`pick`): no round and
+no hub process counts the same room twice.
 """
 
 from __future__ import annotations
@@ -45,7 +45,7 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.features import CAPACITY_MOVE, announced, outdated_devices
 from agent_hub.monitoring.read import SESSION_GRACE, STALE_SECONDS
 from agent_hub.monitoring.vm_queue import queues
-from agent_hub.scheduler import load
+from agent_hub.scheduler import load, occupancy
 from agent_hub.scheduler.core import Candidate, Capacity, Fit, Placement, judge
 
 Connection = psycopg.Connection[Any]
@@ -343,9 +343,15 @@ def pick(connection: Connection, chosen: Plan, now: datetime, *, prefer: str | N
     with the model and the release jobs (`agent_hub.capacity.rebalance`, `agent_hub.capacity.stuck`) ask no release."""
     if load.task_model(connection, chosen.task_id) != chosen.model:
         return None
-    pairs = list(zip(chosen.candidates, chosen.judged, strict=True))
-    pairs.sort(key=lambda pair: pair[0].device_id != prefer)
-    for placement, item in pairs:
+    # Recheck the order under the placement lock. A concurrent release can reserve
+    # the lightest device even when its remaining RAM covers both requests.
+    targets = {entry.device_id: entry for entry in chosen.candidates}
+    units = occupancy.counts(connection, list(targets))
+    current = [replace(item, occupancy=units[item.device_id]) for item in chosen.judged]
+    ranked = eligible(current, now)
+    ranked.sort(key=lambda pair: pair[0].device_id != prefer)
+    for item, _fit in ranked:
+        placement = targets[item.device_id]
         booked = booked_mib(connection, placement.device_id, now, without=chosen.task_id)
         if has_room(item, chosen.need_mib, booked):
             return placement
