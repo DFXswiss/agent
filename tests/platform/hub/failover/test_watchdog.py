@@ -326,7 +326,7 @@ def test_a_stalled_resume_after_a_finished_turn_takes_nothing_again(desk: Desk) 
 
 def _run_ok(desk: Desk, task: str, session: str, at: datetime) -> None:
     """A monitor run on the session reported `ok` at `at` (what the device's report writes)."""
-    device = desk.session(session)["device_id"]
+    [(device,)] = desk.rows("SELECT device_id FROM hub.session WHERE id = %s", session)
     desk.execute(
         "INSERT INTO hub.monitor_run (id, task_id, session_id, device_id, check_version, state, timeout_s, ordered_at,"
         " reported_at) VALUES (%s, %s, %s, %s, 1, 'ok', 60, %s, %s)",
@@ -361,6 +361,55 @@ def test_a_resuming_monitor_session_whose_runs_report_ok_is_not_stalled(desk: De
         assert watchdog.monitor_runs(connection, UUID(first), since, desk.hub.clock())
     # its runs stop reporting `ok` for `MAX_SECONDS['resuming']`: judged as before, the real stall is ended
     desk.hub.clock.advance(watchdog.MAX_SECONDS["resuming"])
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def _resuming_monitor(desk: Desk, reason: str | None) -> tuple[str, str, datetime]:
+    """A monitor task whose main session was resumed with `reason`; `(task, session, since)`."""
+    task, first = desk.started()
+    device = placed_on(desk, first)
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle", "suspended", device=device)
+    desk.transition(first, "resuming", reason, device=device)
+    assert desk.scene.writer.browser.put(f"/v1/tasks/{task}/modes/monitor", json={}).status_code == 200
+    [(since,)] = desk.rows("SELECT max(received_at) FROM hub.session_transition WHERE session_id = %s", first)
+    return task, first, since
+
+
+def _runs_until(desk: Desk, task: str, session: str, seconds: int) -> None:
+    """Advance the hub's clock by `seconds`, a monitor run on the session reported `ok` every 5 minutes on the way."""
+    for _ in range(seconds // 300):
+        desk.hub.clock.advance(300)
+        _run_ok(desk, task, session, desk.hub.clock())
+
+
+def test_a_resume_of_a_fixed_runner_with_ok_runs_is_a_real_stall(desk: Desk) -> None:
+    """Review 1 at 2025b4a: a run needs only the VM, not the agent. A fixed runner names its resume (`platform_wake`)
+    and makes the session `idle` once its agent is ready, so a `resuming` that does not end is a real stall: it is
+    ended after `MAX_SECONDS['resuming']` although its monitor's runs report `ok`, and the next attempt heals it."""
+    task, first, _since = _resuming_monitor(desk, "platform_wake")
+    _runs_until(desk, task, first, watchdog.MAX_SECONDS["resuming"])
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_the_guard_of_an_older_runner_ends_after_3600_s(desk: Desk) -> None:
+    """A resume without a reason (a runner before the fix) whose runs report `ok` survives `MAX_SECONDS['resuming']`,
+    but the guard is bounded: `GUARD_FACTOR` x `MAX_SECONDS['resuming']` (3600 s) after the resume began the session
+    is ended `stalled` although its runs still report `ok` - an agent that hangs is never kept alive without limit."""
+    limit = watchdog.MAX_SECONDS["resuming"]
+    task, first, since = _resuming_monitor(desk, None)
+    _runs_until(desk, task, first, limit)
+    keep_online(desk)
+    assert run(desk) == 0
+    _runs_until(desk, task, first, (watchdog.GUARD_FACTOR - 1) * limit - 300)
+    keep_online(desk)
+    assert run(desk) == 0
+    assert mains(desk, task)[0][1] == "resuming"
+    _runs_until(desk, task, first, 300)  # 3600 s after the resume began, the runs still `ok`
+    assert desk.hub.clock() >= since + timedelta(seconds=watchdog.GUARD_FACTOR * limit)
     keep_online(desk)
     assert run(desk) == 1
     assert mains(desk, task)[0][1:3] == ("failed", "stalled")

@@ -3,7 +3,7 @@
 Status: Accepted (2026-12-01)
 Changed 2026-12-02 by [ADR-484](484-cloud-task-window.md): the local session of ADR-308 is removed, so neither the automatic attempt nor the watchdog excludes it any more.
 Amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-72](../KONZEPT.md#e-72)): no person acts in a turn any more.
-Amended by [ADR-1495](1495-monitor-self-heal-deadman.md) (section 7): the watchdog of section 2 does not end a `resuming` monitor session whose runs on it report `ok`.
+Amended by [ADR-1495](1495-monitor-self-heal-deadman.md) (section 7): the watchdog of section 2 keeps a `resuming` monitor session of an older runner whose runs on it report `ok` for at most 60 min.
 A continuation (section 3, the Summary's last sentence) still keeps the person of the interrupted turn and whether that turn was typed, for the audit only (`credentials.acting.continue_turn`); its access follows the task, so a continuation without a person keeps the same access, and `acting.NO_ACTOR` is removed.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-05](../KONZEPT.md#e-05), [E-02](../KONZEPT.md#e-02)
@@ -150,7 +150,8 @@ What existed (and is reused, not duplicated):
 - Not watched: a session marked interrupted and a session whose device is not online – a device that
   is away is the device failure's (ADR-087), which moves or keeps its sessions.
 - Not stalled: a main session in `prompt_delivering` without a prompt of the queue to deliver waits in its terminal for the person ([ADR-544](544-window-ssh-tmux-attach.md), `at_terminal`).
-  Nor, since [ADR-1495](1495-monitor-self-heal-deadman.md) section 7, a `resuming` main session of an active monitor while a run of that monitor on that session was reported `ok` after the resume began and within the last 20 min (`monitor_runs`): its VM demonstrably runs, and once its runs stop reporting `ok` that long, or the mode is off, it is judged as before.
+  Nor, since [ADR-1495](1495-monitor-self-heal-deadman.md) section 7 and only for the resume of a runner before that fix (a `resuming` without a reason), a `resuming` main session of an active monitor while a run of that monitor on that session was reported `ok` after the resume began and within the last 20 min, for at most 60 min after the resume began (`monitor_runs`).
+  A named resume, one past 60 min, runs that stop reporting `ok` and a mode that is off are a real stall, which is ended and then started again by section 1.
 - A start, resume or delivery beyond its maximum: the hub ends the session `failed` with the new reason **`stalled`**
   (actor the hub), sends its device the hint `reconcile` (the runner no longer finds the session in its desired state
   and stops it), and §1 starts the next attempt.

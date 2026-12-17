@@ -23,10 +23,12 @@ every hub process) ends a session that stays longer:
 - **Not stalled:** a main session in `prompt_delivering` without a prompt of the queue to deliver - it started without
   a first prompt (`POST /v1/tasks` with `start`, KONZEPT E-56) and its Claude Code waits in its terminal for the person
   of the window, however long that takes (`at_terminal`).
-- **Not stalled either:** a `resuming` main session of an active monitor whose run on that very session was reported
-  `ok` after the resume began and within the last `MAX_SECONDS['resuming']` (`monitor_runs`, ADR-1495 section 7): its
-  VM demonstrably runs. A runner before that fix resumed such a session for a monitor run without a wake reason and
-  left it `resuming`. Once its runs stop reporting `ok` that long, the session is judged as before.
+- **Not stalled yet:** a `resuming` main session of an active monitor whose `resuming` carries no reason (a runner
+  before ADR-1495 section 7, which resumed it for a monitor run without a wake reason and left it `resuming`) while a
+  run on that very session was reported `ok` after the resume began and within the last `MAX_SECONDS['resuming']`, at
+  most `GUARD_FACTOR` x `MAX_SECONDS['resuming']` (3600 s) after the resume began (`monitor_runs`). A resume a fixed
+  runner names (`platform_wake`) that does not end, a resume past the bound and one whose runs stop reporting `ok`
+  are judged as before: a real stall is ended and the next attempt heals it.
 - **A stop that does not end** (`stopping`): the hub ends the session `stopped` with the reason `stalled`; nothing is
   started again (a person or a closing task asked for the stop); the hint `reconcile` goes to its device. A session
   the device ends for a move (`stopping` with `device_short`, or one with an open release mark, ADR-631 section 3 step
@@ -169,22 +171,31 @@ def delivering_since(since: datetime, waited: datetime | None) -> datetime:
     return since if waited is None or waited < since else waited
 
 
+GUARD_FACTOR = 3
+"""The guard of `monitor_runs` holds a `resuming` session at most this many times `MAX_SECONDS['resuming']` after its
+resume began (3600 s): a run needs only the VM, not the agent, so ok runs never prove the agent ready."""
 RUNS_OK_SQL = (
-    "SELECT EXISTS (SELECT 1 FROM hub.monitor_run r JOIN hub.task t ON t.id = r.task_id WHERE r.session_id = %s"
-    f" AND r.state = 'ok' AND r.reported_at > %s AND r.reported_at > %s AND {monitors.ACTIVE})"
+    "SELECT (SELECT t.state = 'resuming' AND t.reason IS NULL FROM hub.session_transition t WHERE t.session_id = %s"
+    " ORDER BY t.seq DESC LIMIT 1) AND EXISTS (SELECT 1 FROM hub.monitor_run r JOIN hub.task t ON t.id = r.task_id"
+    f" WHERE r.session_id = %s AND r.state = 'ok' AND r.reported_at > %s AND r.reported_at > %s AND {monitors.ACTIVE})"
 )
-"""A monitor run on the session reported `ok` after its resume began and within the last `MAX_SECONDS['resuming']`,
-while its task's monitor may run (`monitor_runs`)."""
+"""The session's newest transition is a `resuming` without a reason (a runner before ADR-1495 section 7), and a monitor
+run on the session reported `ok` after its resume began and within the last `MAX_SECONDS['resuming']`, while its task's
+monitor may run (`monitor_runs`)."""
 
 
 def monitor_runs(connection: Connection, session_id: UUID, since: datetime, now: datetime) -> bool:
-    """A `resuming` main session whose VM demonstrably runs (ADR-1495 section 7): a run of its task's active monitor on
-    this very session was reported `ok` after the resume began (`since`) and within the last `MAX_SECONDS['resuming']`.
-    A runner before the fix left such a session `resuming` although its agent was ready (`prompts.wake.wake_vm` resumed
-    it without a wake reason); it is not ended for that. Once its runs stop reporting `ok` for that long, it is judged
-    again - a real stall is never hidden."""
+    """A `resuming` main session of a runner before the fix whose VM demonstrably runs (ADR-1495 section 7): its newest
+    transition is the `resuming` without a reason that such a runner's `prompts.wake.wake_vm` sent - it left the session
+    `resuming` although its agent was ready -, a run of its task's active monitor on this very session was reported
+    `ok` after the resume began (`since`) and within the last `MAX_SECONDS['resuming']`, and the resume began less than
+    `GUARD_FACTOR` x `MAX_SECONDS['resuming']` ago. A fixed runner names its resume (`platform_wake`, or another wake
+    reason), so its `resuming` that does not end is a real stall and is ended as any other; so is every resume past the
+    bound, since a run needs only the VM, not the agent - the automatic next attempt then heals it."""
+    if since <= now - timedelta(seconds=GUARD_FACTOR * MAX_SECONDS[RESUMING]):
+        return False
     recent = now - timedelta(seconds=MAX_SECONDS[RESUMING])
-    found = connection.execute(RUNS_OK_SQL, (session_id, since, recent)).fetchone()
+    found = connection.execute(RUNS_OK_SQL, (session_id, session_id, since, recent)).fetchone()
     return found is not None and bool(found[0])
 
 

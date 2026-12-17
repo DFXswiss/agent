@@ -1,6 +1,7 @@
 # ADR-1495: A monitor heals itself after a failed session, and its dead-man alert reaches the owner through the hosted orchestrator
 
-Status: Proposed (2026-12-17); amends [ADR-940](940-monitor-mode.md) §3 (the placement of a monitor's main session), §7 (the monitor of the monitors and the notices to the orchestrator), §8 (routes) and §9 (records), and [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) §2 (the watchdog's exception for a `resuming` monitor session whose runs report `ok`, §7 below).
+Status: Proposed (2026-12-17); amends [ADR-940](940-monitor-mode.md) §3 (the placement of a monitor's main session), §7 (the monitor of the monitors and the notices to the orchestrator), §8 (routes) and §9 (records).
+It also amends [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) §2: the watchdog's bounded exception for a `resuming` monitor session of an older runner whose runs report `ok` (§7 below).
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-62](../KONZEPT.md#e-62), [E-78](../KONZEPT.md#e-78), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -9,7 +10,7 @@ Status: Proposed (2026-12-17); amends [ADR-940](940-monitor-mode.md) §3 (the pl
   One more message tells when the restart failed for good, one when the monitor runs again; nothing repeats while the state is unchanged, and no message is superseded or dropped.
   While those notices wait and the orchestrator's newest main session has ended, the hub places that session again (backoff, at most three per hour).
   `POST /v1/me/telegram/test` orders a test message through the same path.
-  The cause of the `failed (stalled)` endings is fixed in the runner (§7): a session resumed for a monitor run or a platform prompt (`wake_vm`) is `idle` once its agent is ready instead of staying `resuming` until the watchdog failed it; the hub's watchdog no longer fails a `resuming` monitor session whose runs on it report `ok`.
+  The cause of the `failed (stalled)` endings is fixed in the runner (§7): a session resumed for a monitor run or a platform prompt (`wake_vm`) is `idle` once its agent is ready instead of staying `resuming` until the watchdog failed it; for a runner before that fix, the hub's watchdog keeps a `resuming` monitor session whose runs on it report `ok` for at most 3600 s.
   No new runner job, no runner version change.
 
 (Numbered after its pull request, `adr/README.md`.)
@@ -129,8 +130,10 @@ Status: Proposed (2026-12-17); amends [ADR-940](940-monitor-mode.md) §3 (the pl
   Test: `tests/platform/runner/prompts/test_terminal.py::test_a_session_resumed_by_wake_vm_is_idle_once_its_agent_is_ready` (the real resume through the guest double and the real journal; without the fix the session stays `resuming` after the ready report).
 - **Runner version** (E-89): not raised.
   The hub needs nothing an older runner does not carry out: it accepts the reason, and its guard below covers an older runner's monitor sessions until the runner is updated; an older runner keeps the former behaviour for the wakes of `pings.wake` and `modes.drivers`.
-- **Hub guard** (`agent_hub.failover.watchdog.monitor_runs`): the watchdog does not fail a `resuming` main session of an active monitor while a run of that monitor on that very session was reported `ok` after the resume began and within the last `MAX_SECONDS['resuming']`: its VM demonstrably runs.
-  When its runs stop reporting `ok` for that long, or the monitor's mode is off, the session is judged as before, so a real stall is never hidden.
+- **Hub guard** (`agent_hub.failover.watchdog.monitor_runs`), only for the resumes of older runners: the watchdog does not fail a `resuming` main session of an active monitor whose newest transition is a `resuming` without a reason (a runner before this fix).
+  It holds only while a run of that monitor on that very session was reported `ok` after the resume began and within the last `MAX_SECONDS['resuming']`, and at most `GUARD_FACTOR` x `MAX_SECONDS['resuming']` (3600 s) after the resume began.
+  A run needs only the VM, not the agent, so ok runs never prove the agent ready: the guard is bounded, and a fixed runner's resume carries `platform_wake`, so a `resuming` of it that does not end is a real stall.
+  A real stall - a named resume past 1200 s, a resume past 3600 s, runs that stop reporting `ok` for 1200 s, or the monitor's mode off - is failed `stalled` as before, and the automatic next attempt (ADR-371 section 1) and the monitor's placement (§1) heal it.
 
 ## Consequences
 
