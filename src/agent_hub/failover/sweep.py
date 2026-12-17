@@ -13,7 +13,8 @@ once right after a retirement (signal `device.retired`, `agent_hub.scheduler.sig
    successor (`agent_hub.sessions.failover`).
 2. **Each task with a live session on a failed device**, in task ID order, in a transaction of its own: the global
    audit lock first (as `operations.expire`), then the task row, the failed devices' rows and the task's live sessions,
-   each `FOR UPDATE SKIP LOCKED` - a task, device or session another writer holds (a connecting device, a user's
+   each `SKIP LOCKED` (the device rows `FOR UPDATE`, the task and session rows `FOR NO KEY UPDATE`,
+   `taskstate.ROW_LOCK`) - a task, device or session another writer holds (a connecting device, a user's
    `control`) is taken at the next sweep, so the sweep never waits in a lock cycle and never moves a session of a
    device that is just connecting.
    - **Interrupt:** every active session there (start chain, `working`, `resuming`, `stopping`) without mark gets

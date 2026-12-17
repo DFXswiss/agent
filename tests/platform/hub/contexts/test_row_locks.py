@@ -9,6 +9,7 @@ the next writer; no writer updates a column a foreign key could reference)."""
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 from typing import Any
@@ -28,12 +29,47 @@ EXEMPT = frozenset({"boards/ranks.py"})
 """A board move writes `rank`, a key of the task (`task_rank_unique`): its update takes the row `FOR UPDATE` whatever it
 locked before, so it locks `FOR UPDATE` from the start (its lock order: the organization's rank lock, the rows, the
 audit lock - it never holds the audit lock while it waits for a row)."""
+_SUFFIX = 'suffix = " FOR UPDATE" if lock else ""'
+SEEN: dict[tuple[str, str], str] = {
+    ("auth/passkeys_manage.py", _SUFFIX): "passkey",
+    ("boards/store.py", 'held = _row(connection, board, " FOR UPDATE")'): "board",
+    ("boards/store.py", 'stored = {row[0]: row for row in _columns(connection, board, " FOR UPDATE")}'): "board_column",
+    (
+        "credentials/records.py",
+        'connection.execute(f"SELECT 1 FROM {table} WHERE id = %s FOR UPDATE", (owner,))',
+    ): "org",
+    ("credentials/records.py", _SUFFIX): "credential",
+    (
+        "macbooking/store.py",
+        'return _booking(connection.execute(query + (" FOR UPDATE" if lock else ""), (wg_id,)).fetchone())',
+    ): "mac_booking",
+    ("model_credentials/store.py", _SUFFIX): "central_credential",
+    ("orgs/logs.py", 'suffix = " FOR UPDATE" if lock else " FOR SHARE" if share else ""'): "org",
+    ("requests/store.py", _SUFFIX): "device_request",
+    ("vault/store.py", _SUFFIX): "vault_item",
+    (
+        "workflows/store.py",
+        'stored_statuses = {row[0]: row for row in _statuses(connection, workflow, " FOR UPDATE")}',
+    ): "workflow_status",
+    (
+        "workflows/store.py",
+        'stored_transitions = {row[0]: row for row in _transitions(connection, workflow, " FOR UPDATE")}',
+    ): "workflow_transition",
+    ("workflows/store.py", 'before = topic_workflow(connection, topic, " FOR UPDATE")'): "topic_workflow",
+    ("workitems/store.py", 'rows = _topic_rows(connection, topic, " FOR UPDATE")'): "topic_type",
+    ("workplan/store.py", 'held = find(connection, sprint, " FOR UPDATE")'): "sprint",
+    ("workplan/store.py", 'held = of_org(connection, org, sprint, " FOR UPDATE")'): "sprint",
+    ("workplan/store.py", 'target = find(connection, to, " FOR UPDATE")'): "sprint",
+}
+"""Lock clauses whose table the scan cannot see in their statement - a lock passed to a helper or put after a table
+named at run time (`credentials.records.lock_owner`: `hub.org` or `hub.principal`) - each with the table the helper
+reads; any other clause without a table fails the scan, so a new form is looked at once."""
 _LOCK = re.compile(r"\bFOR UPDATE\b(?: OF ([\w, ]+?))?(?= SKIP| NOWAIT|\)|\"|$)")
 _TABLE = re.compile(
     r"\bhub\.(\w+)(?:\s+(?:AS\s+)?(?!WHERE|ON|JOIN|SET|ORDER|LEFT|USING|FOR|GROUP|LIMIT)([a-z]\w{0,3})\b)?"
 )
 _CODE = re.compile(r"^\s*(?:f?\"|\+ |.*\bexecute\(|.*= f?\"|.*\(f?\")")
-"""A line of code that holds (part of) an SQL text, not prose of a docstring or a comment."""
+"""A line that continues an SQL text upwards (a string literal, a concatenation, the call that starts it)."""
 
 
 @pytest.fixture
@@ -41,73 +77,141 @@ def ops(checkpoints: Checkpoints, fleet: Fleet) -> Ops:
     return Ops(checkpoints.outbox, fleet)
 
 
+def _text(node: ast.AST, constants: dict[str, str]) -> str | None:
+    """The SQL text of a constant's value: a string, the literal parts of an f-string, a sum of them, a constant."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        parts = [part.value for part in node.values if isinstance(part, ast.Constant)]
+        return " ".join(part for part in parts if isinstance(part, str))
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _text(node.left, constants), _text(node.right, constants)
+        return None if left is None or right is None else left + right
+    if isinstance(node, ast.Name):
+        return constants.get(node.id)
+    return None
+
+
+def _module(source: str) -> tuple[dict[str, str], set[int]]:
+    """The module's string constants by name (their SQL text) and the lines of its docstrings (prose, never SQL)."""
+    tree = ast.parse(source)
+    constants: dict[str, str] = {}
+    for statement in tree.body:
+        target = statement.targets[0] if isinstance(statement, ast.Assign) and len(statement.targets) == 1 else None
+        if isinstance(statement, ast.AnnAssign):
+            target = statement.target
+        value = getattr(statement, "value", None)
+        if isinstance(target, ast.Name) and value is not None and (text := _text(value, constants)) is not None:
+            constants[target.id] = text
+    prose: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            prose.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
+    return constants, prose
+
+
 def _statement(lines: list[str], index: int) -> str:
-    """The SQL text a lock clause ends: the code lines from the one that starts the statement to the clause's line."""
+    """The code a lock clause's line ends: the lines from the one that starts the statement to the clause's line."""
     start = index
     while start > 0 and index - start < 15 and _CODE.match(lines[start - 1]) and "execute(" not in lines[start]:
         start -= 1
     return " ".join(line.strip() for line in lines[start : index + 1])
 
 
-def _locked(statement: str, clause: re.Match[str]) -> set[str]:
-    """The tables a lock clause locks: those of its `OF` list, else every table of the statement."""
+_GROUP = re.compile(r"\([^()]*\)")
+UNKNOWN = "?"
+"""The table of a lock clause the scan cannot resolve (no table before it, or an `OF` name it does not find)."""
+
+
+def _locked(head: str, of: str | None) -> set[str]:
+    """The tables a lock clause locks, read from the SQL before it (`head`): those of its `OF` list, else every table
+    there; `UNKNOWN` for what it cannot resolve. A closed parenthesis is left out (a subquery, `EXISTS (SELECT ...)`):
+    `FOR UPDATE` locks only the rows of the statement's own `FROM`."""
+    while (shorter := _GROUP.sub(" ", head)) != head:
+        head = shorter
     aliases: dict[str, str] = {}
-    for table, alias in _TABLE.findall(statement[: clause.start()]):
+    for table, alias in _TABLE.findall(head):
         aliases[table] = table
         if alias:
             aliases[alias] = table
-    if clause.group(1) is None:
-        return set(aliases.values())
-    return {aliases.get(name.strip(), name.strip()) for name in clause.group(1).split(",")}
+    if of is None:
+        return set(aliases.values()) or {UNKNOWN}
+    return {aliases.get(name.strip(), UNKNOWN) for name in of.split(",")}
 
 
 def offenders(root: Path = SOURCE, exempt: frozenset[str] = EXEMPT) -> list[str]:
-    """Every `file:line` of the hub's code (but `exempt`) whose statement locks a row of `GUARDED` `FOR UPDATE`."""
+    """Every `file:line` of the hub's code (but `exempt`) whose statement locks a row of `GUARDED` `FOR UPDATE`, or
+    whose locked table the scan cannot tell (not listed in `SEEN`). Every code line counts, not docstrings and
+    comments; module constants a statement names are read as their SQL (`_TASK + " FOR UPDATE"`)."""
     found: list[str] = []
     for path in sorted(root.rglob("*.py")):
-        if path.relative_to(root).as_posix() in exempt:
+        name = path.relative_to(root).as_posix()
+        if name in exempt:
             continue
-        lines = path.read_text(encoding="utf-8").splitlines()
+        source = path.read_text(encoding="utf-8")
+        if "FOR UPDATE" not in source:
+            continue
+        constants, prose = _module(source)
+        lines = source.splitlines()
         for index, line in enumerate(lines):
-            if not _CODE.match(line):
+            stripped = line.strip()
+            if index + 1 in prose or stripped.startswith("#"):
                 continue
-            for clause in _LOCK.finditer(line):
+            code = stripped.split("  # ")[0]
+            for clause in _LOCK.finditer(code):
                 statement = _statement(lines, index)
-                offset = len(statement) - len(line.strip()) + line.strip().find(clause.group(0))
-                if _locked(statement, _LOCK.search(statement, max(offset, 0)) or clause) & GUARDED:
-                    found.append(f"{path.relative_to(root)}:{index + 1}")
+                head = statement[: len(statement) - len(stripped)] + code[: clause.start()]
+                named = [constants[word] for word in re.findall(r"\b\w+\b", head) if word in constants]
+                tables = _locked(" ".join([*named, head]), clause.group(1))
+                if (name, stripped) in SEEN:
+                    tables = {SEEN[(name, stripped)]}
+                if tables & (GUARDED | {UNKNOWN}):
+                    found.append(f"{name}:{index + 1}")
     return found
 
 
 def test_no_statement_locks_a_task_or_a_session_for_update() -> None:
     assert taskstate.ROW_LOCK == "FOR NO KEY UPDATE"
     assert offenders() == []
-    assert offenders(exempt=frozenset()) == ["boards/ranks.py:371", "boards/ranks.py:512"]  # the scan sees them
+    seen = offenders(exempt=frozenset())  # the scan sees the board move's two locks
+    assert len(seen) == 2
+    assert all(entry.startswith("boards/ranks.py:") for entry in seen)
 
 
 def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
     """The scan itself: it names a `FOR UPDATE` of a task or a session in each form the hub writes, and none of the
     weaker locks or of another table."""
     (tmp_path / "bad.py").write_text(
+        '_TASK = "SELECT id, state FROM hub.task WHERE id = %s"\n'
         "def a(c):\n"
         '    c.execute("SELECT id FROM hub.task WHERE id = ANY(%s) ORDER BY id FOR UPDATE", (x,))\n'
         "    c.execute(\n"
         '        "SELECT s.id FROM hub.session s JOIN hub.task t ON t.id = s.task_id"\n'
         '        " WHERE s.id = %s FOR UPDATE OF s SKIP LOCKED",\n'
         "    )\n"
-        '    c.execute("SELECT 1 FROM hub.dfx_key_cost c JOIN hub.session s ON s.id = c.session_id FOR UPDATE")\n',
+        '    c.execute("SELECT 1 FROM hub.dfx_key_cost c JOIN hub.session s ON s.id = c.session_id FOR UPDATE")\n'
+        '    task = c.execute(_TASK + " FOR UPDATE SKIP LOCKED", (x,)).fetchone()\n'
+        '    rows = helper(c, x, " FOR UPDATE")\n'
+        '    c.execute(f"SELECT 1 FROM {table} q WHERE q.id = %s FOR UPDATE OF q", (x,))\n',
         encoding="utf-8",
     )
     (tmp_path / "good.py").write_text(
+        '_LINK = "SELECT 1 FROM hub.pr_link WHERE tag = %s"\n'
         "def b(c):\n"
         '    c.execute("SELECT id FROM hub.task WHERE id = %s FOR NO KEY UPDATE", (x,))\n'
         '    c.execute("SELECT 1 FROM hub.agent a JOIN hub.session s ON s.id = a.session_id FOR UPDATE OF a")\n'
         '    c.execute("SELECT 1 FROM hub.pr_link WHERE tag = %s FOR UPDATE", (x,))\n'
+        '    c.execute(_LINK + " FOR UPDATE", (x,))\n'
+        '    c.execute("SELECT w.id FROM hub.monitor_wake w WHERE EXISTS (SELECT 1 FROM hub.session s"\n'
+        '              " WHERE s.id = w.session_id AND s.state = ANY(%s)) FOR UPDATE", (x,))\n'
         '    c.execute("SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE", (x,))\n'
-        '    """A docstring that says the rows are held FOR UPDATE of hub.task."""\n',
+        '    """A docstring that says the rows are held FOR UPDATE of hub.task."""\n'
+        "    # a comment that says hub.task is held FOR UPDATE\n",
         encoding="utf-8",
     )
-    assert offenders(tmp_path) == ["bad.py:2", "bad.py:5", "bad.py:7"]
+    # bad.py: plain, `OF` an alias over lines, a join without `OF`, a module constant, a lock passed to a helper (no
+    # table to see) and an `OF` name the scan cannot resolve
+    assert offenders(tmp_path) == ["bad.py:3", "bad.py:6", "bad.py:8", "bad.py:9", "bad.py:10", "bad.py:11"]
 
 
 _KEYS = (

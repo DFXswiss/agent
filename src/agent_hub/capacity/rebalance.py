@@ -16,7 +16,8 @@
     `move_after_turn`) is not asked again (`refused_cut`): it moves after its end, and the round neither holds its
     prompts nor refuses its operations nor counts it against `REBALANCE_PER_ROUND`.
   Both compute the candidates and their room first, without a lock (`room.plan`), then take the audit lock and the
-  task and session rows `FOR UPDATE SKIP LOCKED` (as `failover.sweep`: the job never waits on a row) and re-read
+  task and session rows `FOR NO KEY UPDATE SKIP LOCKED` (`taskstate.ROW_LOCK`; as `failover.sweep`: the job never
+  waits on a row) and re-read
   occupancy and bookings (`room.pick`). A task's need counts only the fresh samples of its work VMs on its own device
   (`room.need_mib`, `room.FRESH_SAMPLE`), so a long unused task is not held back, and blocks no other move, by work
   VMs torn down long ago or by CI VMs of another device.
@@ -57,7 +58,7 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import marks, room
 from agent_hub.db.pool import transaction
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import TaskRow
+from agent_hub.sessions.taskstate import ROW_LOCK, TaskRow
 
 Connection = psycopg.Connection[Any]
 INTERVAL_SECONDS = 15.0
@@ -108,7 +109,7 @@ def _locked(connection: Connection, device: room.Device, pair: tuple[UUID, UUID]
     the queue rule of ADR-953 set, `marks.QUEUE_FLAG_SQL`: its own after-turn path moves it); None otherwise."""
     task_id, session_id = pair
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-    task = connection.execute(_TASK + " FOR UPDATE SKIP LOCKED", (task_id,)).fetchone()
+    task = connection.execute(_TASK + f" {ROW_LOCK} SKIP LOCKED", (task_id,)).fetchone()
     session = connection.execute(
         f"SELECT s.state, s.device_id, {marks.OPEN_SQL}, t.moved_at, t.move_after_turn, {marks.QUEUE_FLAG_SQL}"
         " FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s FOR NO KEY UPDATE OF s SKIP LOCKED",

@@ -11,10 +11,11 @@ per-task prompt lock (`agent_hub.tasks.service.add_prompt`, an advisory lock onl
 take, each before any other lock: also the withdrawal of a prompt and the conflict watch's report), then events
 (`append_events`: org rows, scope heads), then the task row (`lock_task`), then its session rows, then audit rows.
 Every row lock of a task or a session is `FOR NO KEY UPDATE` (`ROW_LOCK`), never `FOR UPDATE`: no writer changes a
-key of these rows, and the weaker lock never blocks the `FOR KEY SHARE` of a foreign key's check. An insert that names
+key of these rows (but a board move, `agent_hub.boards.ranks`, whose update of `rank` takes `FOR UPDATE` anyway), and
+the weaker lock never blocks the `FOR KEY SHARE` of a foreign key's check. An insert that names
 a task or a session (an event, an operation, an involvement row) holds that share until its commit and takes the audit
 lock after it, so with `FOR UPDATE` a writer that held the audit lock first and then locked the row waited for the
-insert while the insert waited for it (`tests/platform/hub/sessions/test_row_locks.py` keeps the rule).
+insert while the insert waited for it (`tests/platform/hub/contexts/test_row_locks.py` keeps the rule).
 Both `refresh_task` and `close_task` end with the refresh of the task's attention record (`agent_hub.attention.store`,
 ADR-076), which takes the audit lock before the attention row. A task that `refresh_task` leaves `idle` is then booked
 as done when its agent reported so in the turn that ended (`agent_hub.tasks.completion.agent_done`, HOT-53); that
