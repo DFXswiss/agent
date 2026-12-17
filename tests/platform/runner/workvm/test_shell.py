@@ -278,7 +278,7 @@ def test_a_descendant_holding_stdout_does_not_hold_the_call(
     assert seen["reaped"]  # the command itself ended (SIGTERM) and was reaped
     assert seen["descendant_alive"]  # never signalled by the runner
     assert seen["cleared"]
-    assert not shell._ends
+    assert not spawner._ends
 
 
 def test_the_lingering_calls_of_a_vm_are_bounded(
@@ -311,7 +311,7 @@ def test_the_lingering_calls_of_a_vm_are_bounded(
 def test_a_command_that_ignores_sigterm_is_killed(
     limactl: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(shell, "END_GRACE_S", 0.2)
+    monkeypatch.setattr(spawner, "END_GRACE_S", 0.2)
 
     async def body() -> tuple[ShellResult, bool, bool]:
         result = await vm(limactl)(["stubborn"], stdin=None, timeout=0.3, limit=100)
@@ -345,14 +345,14 @@ def test_a_cancelled_end_kills_the_command_and_closes_its_pipes(
     """The end of a call is cancelled with the event loop (a stopping daemon): it kills the command if it still runs
     (`stubborn`, within its grace) or only closes the pipes the descendant holds (`orphan`), and the call lingers no
     more."""
-    monkeypatch.setattr(shell, "END_GRACE_S", 30.0)
+    monkeypatch.setattr(spawner, "END_GRACE_S", 30.0)
 
     async def body() -> tuple[bool, bool, bool]:
         await vm(limactl)([mode], stdin=None, timeout=0.3, limit=100)
         command = pids(tmp_path)[0][0]
         if mode == "orphan":
             assert await until(lambda: not alive(command))  # SIGTERM ended it; its descendant holds stdout
-        [end] = shell._ends
+        [end] = spawner._ends
         end.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await end
@@ -360,7 +360,7 @@ def test_a_cancelled_end_kills_the_command_and_closes_its_pipes(
         for line in pids(tmp_path):
             for pid in line[1:]:
                 os.kill(pid, 9)
-        return killed, not shell.lingering(0, "wvm-0a1b2c3d"), not shell._ends
+        return killed, not shell.lingering(0, "wvm-0a1b2c3d"), not spawner._ends
 
     assert asyncio.run(body()) == (True, True, True)
 

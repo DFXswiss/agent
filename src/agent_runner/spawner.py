@@ -16,6 +16,9 @@ CPython 3.11 to 3.13 (`Popen._execute_child`) start through `os.posix_spawn` onl
   `STDOUT` for `stdin` or `stdout`, `stderr=STDOUT` without a `stdout` of its own, or a pipe that lands on 0-2 because
   the parent has one of them closed).
 
+`end(process)` ends a process of `start` without waiting for it (a descendant may hold its pipes as long as it lives):
+SIGTERM, SIGKILL after a grace, drain and reap in a task of its own.
+
 `run(argv, **options)` (blocking, `subprocess.run`) and `start(argv, **options)` (asyncio,
 `asyncio.create_subprocess_exec`) check these conditions before anything starts and refuse a call that would fall back
 to `fork` with `SpawnRefused` (code `spawn_refused`, name: the option or the reason), never forking silently. They
@@ -41,13 +44,14 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import contextlib
 import errno
 import functools
 import os
 import shutil
 import subprocess
 import threading
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 FD_DIR = "/dev/fd"
@@ -189,3 +193,66 @@ async def start(argv: Sequence[str], **options: Any) -> asyncio.subprocess.Proce
         prepare_pool(), functools.partial(prepare, command, options, START_OPTIONS)
     )
     return await asyncio.create_subprocess_exec(*command, executable=program, close_fds=False, **options)
+
+
+END_GRACE_S = 1.0
+"""How long `end` waits for a process after SIGTERM before SIGKILL, and after SIGKILL for its exit."""
+_EXIT_POLL_S = 0.01
+_ends: set[asyncio.Task[None]] = set()
+"""The running ends of `end` (asyncio keeps only weak references to tasks)."""
+
+
+def end(process: asyncio.subprocess.Process, done: Callable[[], None] | None = None) -> None:
+    """End a process of `start` without waiting for it: the caller goes on at once.
+
+    asyncio's `Process.wait` returns only once the process has exited and every pipe of it is closed. A descendant
+    that inherited stdout - the `ssh` of `limactl shell` waiting for the banner of a guest that does not answer -
+    keeps that pipe open after the process itself was killed, and an `await process.wait()` after the kill waits as
+    long as the descendant lives (seen 2026-12-17: the metrics rounds and the test runs' reconciliation of a device hung
+    in it for hours). Here stdin is closed and the process gets SIGTERM now (`sudo` relays it to its command); a task
+    of its own sends SIGKILL when it has not exited after `END_GRACE_S`, reads and drops stdout up to its end and
+    reaps it. Only this process is signalled, through its `Popen`: never a process group, never a PID found otherwise,
+    so a descendant of another account and a shared SSH multiplexer (a daemon of its own session) are never touched.
+    That task cancelled (also before it ran, when the event loop ends) or failed, the process is killed if it still
+    runs and the runner's ends of its pipes are closed. `done` is called once the end is over, whichever way."""
+    if process.stdin is not None:
+        process.stdin.close()
+    if process.returncode is None:
+        with contextlib.suppress(ProcessLookupError):
+            process.terminate()
+    task = asyncio.get_running_loop().create_task(_finish(process))
+    _ends.add(task)
+    task.add_done_callback(functools.partial(_ended, process, done))
+
+
+def _ended(process: asyncio.subprocess.Process, done: Callable[[], None] | None, task: asyncio.Task[None]) -> None:
+    _ends.discard(task)
+    if task.cancelled() or task.exception() is not None:
+        if process.returncode is None:
+            with contextlib.suppress(ProcessLookupError):
+                process.kill()
+        process._transport.close()  # type: ignore[attr-defined]  # asyncio's own: the runner's ends of the pipes
+    if done is not None:
+        done()
+
+
+async def _finish(process: asyncio.subprocess.Process) -> None:
+    if not await _exited(process, END_GRACE_S):
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+        await _exited(process, END_GRACE_S)
+    if process.stdout is not None:
+        while await process.stdout.read(65536):
+            pass
+    await process.wait()
+
+
+async def _exited(process: asyncio.subprocess.Process, within: float) -> bool:
+    """Whether the process itself exited within `within` seconds: its exit status, not the end of its pipes."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + within
+    while process.returncode is None:
+        if loop.time() >= deadline:
+            return False
+        await asyncio.sleep(_EXIT_POLL_S)
+    return True
