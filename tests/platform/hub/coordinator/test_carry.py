@@ -115,16 +115,19 @@ AT = datetime.fromtimestamp(NOW).astimezone()
 # ------------------------------------------------------------------------------------------------- the patch-id
 
 
-def test_the_patch_id_ignores_where_a_hunk_lies_and_whitespace() -> None:
-    """The normalisation of `git patch-id --stable` (module docstring, "The patch-id"): a base that moved the hunk
-    and whitespace inside a line change nothing; another line, another status or another name does, the file order
-    does not."""
+def test_the_patch_id_ignores_where_a_hunk_lies_but_not_whitespace() -> None:
+    """`git patch-id --stable --verbatim` (module docstring, "The patch-id"): a base that moved the hunk changes
+    nothing; another line, an indentation (it can change what code does), another status or another name does, the file
+    order does not."""
     one = carry.patch_id([changed_file(patch("x = 1", "y = 2", start=3)), changed_file(name="src/b.py")])
-    moved = carry.patch_id([changed_file(name="src/b.py"), changed_file(patch("x=1", "y  =  2", start=40))])
+    moved = carry.patch_id([changed_file(name="src/b.py"), changed_file(patch("x = 1", "y = 2", start=40))])
     assert one is not None
     assert one == moved
     assert len(one) == 64
     assert carry.patch_id([changed_file(patch("x = 1", "y = 3", start=3)), changed_file(name="src/b.py")]) != one
+    outside = carry.patch_id([changed_file(patch("if ready:", "    run()", "cleanup()"))])
+    inside = carry.patch_id([changed_file(patch("if ready:", "    run()", "    cleanup()"))])
+    assert outside != inside
     assert carry.patch_id([changed_file(status="added")]) != carry.patch_id([changed_file()])
     renamed = {"filename": "src/c.py", "previous_filename": "src/a.py", "status": "renamed", "changes": 0}
     assert carry.patch_id([renamed]) is not None  # a rename without a change has no patch
@@ -323,7 +326,8 @@ def test_the_candidates_are_the_author_s_newest_clean_reviews_of_another_head(op
         found = carry.candidates(connection, UUID(repo), NUMBER, HEAD, "dev-one")
         assert found == {1: carry.Candidate(1, 301, OLD)}
         assert carry.candidates(connection, UUID(repo), NUMBER, OLD, "dev-one") == {}  # its own head is no other
-        [item] = carry.due(connection)
+        [item], after = carry.due(connection)
+        assert after == store.FIRST  # fewer than a pass's tasks: the next pass starts at the first
     assert (str(item.task_id), item.repo, item.base, item.head, item.runs) == (
         task,
         REPO,
@@ -333,7 +337,10 @@ def test_the_candidates_are_the_author_s_newest_clean_reviews_of_another_head(op
     )
     _reviewed(ops, repo, 1, "no_defect", comment=305, head=HEAD, at=now, author="dev-four")  # a comment of the head
     with ops.hub.pool.connection() as connection:
-        assert carry.due(connection) == []  # its own review wins: nothing to judge
+        assert carry.due(connection) == ([], store.FIRST)  # its own review wins: nothing to judge
+        # a pass that looked at as many tasks as it takes goes on after the last one, also when none was due, so the
+        # tasks behind tasks with nothing to judge are judged too
+        assert carry.due(connection, 1) == ([], UUID(task))
 
 
 def test_a_pass_judges_keeps_and_the_machine_counts_the_carry(
@@ -408,6 +415,20 @@ def test_the_facts_name_the_candidates_and_whether_the_light_checks_ran(ops: Ops
         off = store.facts(connection, UUID(task), Switches("local"), now)
         assert off is not None
         assert off[0].carriable == frozenset()
+    # a repository the reader does not read gets no judgement: a new head does not wait for one
+    for reader in (
+        "reader = 'throttled', reconcile_seconds = NULL, reader_reset_at = now()",
+        "reader = 'ok', reconcile_seconds = 60, reader_reset_at = NULL, read_error = 'forbidden'",
+        "read_error = NULL, private = true",  # a private repository carries nothing (its suite needs a comment)
+    ):
+        ops.desk.execute(f"UPDATE hub.core_repo SET {reader} WHERE id = %s", repo)
+        with ops.hub.pool.connection() as connection:
+            unread = store.facts(connection, UUID(task), ON, now)
+            assert unread is not None
+            assert unread[0].carriable == frozenset(), reader
+    with ops.hub.pool.connection() as connection:
+        assert carry.due(connection) == ([], store.FIRST)  # the private repository is not judged
+    ops.desk.execute("UPDATE hub.core_repo SET private = false WHERE id = %s", repo)
     _checks(ops, repo, "pending", built=now)
     with ops.hub.pool.connection() as connection:
         ran = store.facts(connection, UUID(task), None, now)

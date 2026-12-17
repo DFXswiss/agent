@@ -241,6 +241,9 @@ def test_a_carried_review_counts_as_the_head_s_and_its_jobs_name_it() -> None:
     own = step(facts(review1=clean(1), light_ran=True), observed(judged(1)))
     assert own.order is not None
     assert (own.order.comments, own.order.carried) == ((101,), (None, None))  # the head's own comment wins
+    private = step(facts(private=True, light_ran=True), observed(judged(1), judged(2)))
+    assert private.order is not None
+    assert private.order.kind == "review_1"  # a private repository's suite needs a Review 1 comment of the head
     for outcome in (machine.CHANGED, machine.UNPROVEN):
         given = step(facts(carriable=frozenset({1})), observed(judged(1, outcome)))
         assert given.order is not None
@@ -356,6 +359,12 @@ def test_the_texts_name_a_carried_review() -> None:
     A38 record with its head and still restates no review result (`review_unmarked`)."""
     review2 = texts.text(_order("review_2", run=2, comments=(201,), carried=(OTHER, None)), REPO, 7)
     assert f"0. Review 1 of head {OTHER[:12]} (comment 201) carries over to this head" in review2
+    assert "0a." not in review2
+    labelled = texts.text(
+        _order("review_2", run=2, comments=(201,), carried=(OTHER, None), labels=("ci",), report=True), REPO, 7
+    )
+    assert '0a. Set the labels of the draft to ["ci"]' in labelled  # the light checks still need the label
+    assert "0b. Run the full suite of this head" in labelled
     order = _order("closing", comments=(201, 102), carried=(OTHER, None))
     comment = texts.closing_comment(order, REPO, 7)
     assert comment.splitlines()[0] == (

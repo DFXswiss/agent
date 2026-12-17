@@ -119,13 +119,14 @@ def _review(order: Order, repo: str, number: int) -> list[str]:
             " review-scope as your rules say; for the class merge or markdown give the subagent the reduced review"
             " prompt it writes instead of the prompt below."
         )
-    elif order.carried[0] is not None:
-        steps.append(
-            f"0. Review 1 of head {_short(order.carried[0])} (comment {order.comments[0]}) carries over to this head:"
-            " the hub proved its own diff unchanged (ADR-1468)."
-        )
     else:
-        steps.append(f"0. Review 1 of this head reports no defect (comment {order.comments[0]}).")
+        if order.carried[0] is not None:
+            steps.append(
+                f"0. Review 1 of head {_short(order.carried[0])} (comment {order.comments[0]}) carries over to this"
+                " head: the hub proved its own diff unchanged (ADR-1468)."
+            )
+        else:
+            steps.append(f"0. Review 1 of this head reports no defect (comment {order.comments[0]}).")
         if order.labels is not None:
             labels = ", ".join(f'"{label}"' for label in order.labels)
             steps.append(

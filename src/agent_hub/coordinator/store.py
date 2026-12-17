@@ -5,8 +5,9 @@
   `hub.core_review`, `hub.core_pull_task`) - and of its newest main session (`hub.session`). The task's pull request is
   the highest number among the pull requests it opened (`created`) or names in its title; a task without one, or one
   whose pull request the hub does not keep (a repository its reader does not list), has no facts. While the switch
-  `coordinator_review_carry` is on, the facts name the runs an older clean review could carry over to the head
-  (`carry.candidates`), and always whether the light checks have a run on the head (ADR-1468).
+  `coordinator_review_carry` is on and the hub's reader reads the public repository (no judgement comes otherwise), the
+  facts name the runs an older clean review could carry over to the head (`carry.candidates`), and always whether the
+  light checks have a run on the head (ADR-1468).
 - `step`: one decision of one task in the caller's transaction: the mode's row of `hub.task_mode` is taken
   `FOR UPDATE SKIP LOCKED` (a row another transaction holds is decided by the next pass, nothing waits), the machine
   decides (`machine.decide`), a changed state is written to `driver_state` and a new step is audited
@@ -131,7 +132,9 @@ def facts(
         for row in connection.execute(_REVIEWS, (repo_id, number, head)).fetchall()
     }
     carriable: frozenset[int] = frozenset()
-    if switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY):
+    # a judgement can come: the reader reads the repository, and it is public (a private one carries nothing)
+    reads = pull[19] == "ok" and pull[20] is None and not private
+    if reads and switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY):
         from . import carry  # noqa: PLC0415 - the carry-over reads this module
 
         carriable = frozenset(carry.candidates(connection, repo_id, number, head, author))

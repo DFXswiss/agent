@@ -31,7 +31,8 @@ comment of the older head whose own diff the hub proved the same (`Review.carrie
 older clean review of a run could carry (`Facts.carriable`), a newly observed head waits at most `CARRY_WAIT` for the
 judgement before the run's job is given. A carried Review 1 starts no light checks of the head (ADR-902 dispatches them
 on a Review 1 comment of the head): when they have no run `LIGHT_WAIT` after the judgement (`Facts.light_ran`), the head
-gets its own Review 1 (`State.own_review1`). A review comment of the head always wins over a carried one.
+gets its own Review 1 (`State.own_review1`). A review comment of the head always wins over a carried one. A private
+repository carries nothing: its full suite and local CI report wait for a Review 1 comment of the head (ADR-655).
 """
 
 from __future__ import annotations
@@ -322,10 +323,13 @@ def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
 
 def _carried(facts: Facts, state: State, run: int) -> Review | None:
     """The review of run `run` the head counts (module docstring, "Carry-over"): its own comment, else the hub's
-    judgement `carried` of the run - for Review 1 only while the head needs no own Review 1 -, else None."""
+    judgement `carried` of the run - for Review 1 only while the head needs no own Review 1, and never in a private
+    repository, whose full suite and local CI report need review comments of the head (ADR-655) -, else None."""
     own = facts.review1 if run == 1 else facts.review2
     judged = state.judged(run)
-    if own is not None or judged is None or judged.outcome != CARRIED or (run == 1 and state.own_review1):
+    if own is not None or judged is None or judged.outcome != CARRIED or facts.private:
+        return own
+    if run == 1 and state.own_review1:
         return own
     return Review(NO_DEFECT, judged.comment_id, judged.at, carried_from=judged.head)
 

@@ -128,7 +128,7 @@ David May, an owner of this repository, decided on 2026-12-17 after the analysis
 
 - A carry-over record written by the hub counts as Review 1 / Review 2 of a new head when the hub proves the task's own diff did not change: the identical tree (also a message-only change), or the identical patch-id of the own diff against the merge base after a base move.
 - The record names the new head and carries the evidence: the older reviewed head, its review comment, and the tree SHA or the patch-id.
-- The hub writes such records only for tasks in the working mode `coordinator`, while its switch `coordinator_review_carry` is on (ADR-1468 sections 1 and 2).
+- The hub writes such records only for tasks in the working mode `coordinator` in a public repository, while its switch `coordinator_review_carry` is on (ADR-1468 sections 1, 2 and 4).
 - A carried Review 2 counts only where the older head's Review 2 reports the integer defects 0 and, where the base names `review2_model`, names that model on every pass lane (decision 3).
 - The full suite still runs on the new head, and its light checks must pass there (decision 10).
 - Heads whose conflict resolution changed the own diff keep the reduced review of ADR-1193.

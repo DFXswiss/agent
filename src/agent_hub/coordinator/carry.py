@@ -17,17 +17,18 @@ Review 2 of a new head when the hub proves that the task's own diff did not chan
   where the approval policy names the model of Review 2 for the base, that model on every pass lane (ADR-1153) - else
   `unproven`. A read the budget holds ends the pass (`HOLDING`); a transient failure (`TRANSIENT`) records nothing, so
   the next pass reads again; any other failure is `unproven`.
-- **The patch-id** (`patch_id`): the normalisation of `git patch-id --stable` on GitHub's patches - each file's hunks
-  without their line numbers and every line without whitespace, the files in the order of their names, hashed with
-  SHA-256 together with each file's status and names. Two heads with the same patch-id show a reviewer the same diff;
-  a change of the base inside a hunk's context changes it.
+- **The patch-id** (`patch_id`): `git patch-id --stable --verbatim` on GitHub's patches - each file's hunks without
+  their line numbers, every line with its whitespace (an indentation can change what code does), the files in the
+  order of their names, hashed with SHA-256 together with each file's status and names. Two heads with the same
+  patch-id show a reviewer the same diff; a change of the base inside a hunk's context changes it.
 - **Kept** (`keep`): the judgement of each run in the mode's driver state of the task (`machine.State.carry`), only
   while the state is still at the judged head; the history of `hub.task_mode` keeps every earlier state (E-66). The hub
   keeps no code (E-67): tree SHAs, patch-ids, head SHAs and comment IDs only; a comparison is read without the ETag
   cache (`GitHubApp.rest` `keep` false), so its patches leave the process with the judgement.
 - **Due** (`due`, `judge_due`): in the reader's pass, on its loop and budget, at most every `PASS_SECONDS` and
   `PER_PASS` tasks at a time, while the switch is on: the tasks with the mode on whose state is at the pull request's
-  current head and lacks a judgement of a run that has a candidate and no review comment of the head.
+  current head and lacks a judgement of a run that has a candidate and no review comment of the head. Each pass goes
+  on after the last task the pass before looked at, so every task is looked at in turn.
 - **Counted** (`covered`): a merge obligation of ADR-1153 counts a carried run as the review of the merged head
   (`agent_hub.tasks.obligations`).
 """
@@ -76,16 +77,16 @@ _OWN = "SELECT DISTINCT run FROM hub.core_review WHERE repo_id = %s AND number =
 _DUE = (
     "SELECT tm.task_id, tm.driver_state, x.full_name, x.repo_id, x.number, x.head_sha, x.base, x.author"
     " FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id JOIN LATERAL (SELECT r.full_name, p.repo_id,"
-    " p.number, p.head_sha, p.base, p.author, p.state FROM hub.core_pull_task ct JOIN hub.core_pull p"
-    " ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
+    " p.number, p.head_sha, p.base, p.author, p.state, coalesce(r.private, true) AS private FROM hub.core_pull_task ct"
+    " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE ct.task_id = tm.task_id AND (ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL"
     " AND r.unlisted_at IS NULL ORDER BY p.number DESC, p.read_at DESC LIMIT 1) x ON true"
-    " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND x.state = 'open'"
+    " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND x.state = 'open' AND NOT x.private"
     " AND tm.driver_state->>'head' = x.head_sha AND tm.driver_state->>'step' NOT IN ('done', 'closed')"
     " AND jsonb_array_length(coalesce(tm.driver_state->'carry', '[]'::jsonb)) < 2"
     " AND tm.task_id > %s ORDER BY tm.task_id LIMIT %s"
 )
-"""The tasks of `due` (the pull request of `store.facts`), in turn by their IDs from the one after the last judged."""
+"""The tasks of `due` (the pull request of `store.facts`), in turn by their IDs after the last one looked at."""
 _CARRIED = (
     "SELECT tm.driver_state->'carry' FROM hub.core_pull p JOIN hub.core_pull_task ct ON ct.repo_id = p.repo_id"
     " AND ct.number = p.number JOIN hub.task_mode tm ON tm.task_id = ct.task_id AND tm.mode = %s"
@@ -128,7 +129,7 @@ def patch_id(files: object) -> str | None:
             patch = ""
         if not isinstance(patch, str):
             return None
-        lines = ("@@" if _HUNK.match(line) else "".join(line.split()) for line in patch.split("\n"))
+        lines = ("@@" if _HUNK.match(line) else line for line in patch.split("\n"))
         text = "\0".join((status, previous or "", name, *lines))
         parts.append((name, hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()))
     joined = "\n".join(f"{name}\0{digest}" for name, digest in sorted(parts))
@@ -148,10 +149,12 @@ class Due:
     runs: tuple[Candidate, ...]
 
 
-def due(connection: Connection, limit: int = PER_PASS, after: UUID = store.FIRST) -> list[Due]:
-    """At most `limit` tasks that are due (module docstring, "Due"), from the one after `after` on."""
+def due(connection: Connection, limit: int = PER_PASS, after: UUID = store.FIRST) -> tuple[list[Due], UUID]:
+    """The due tasks among at most `limit` tasks with the mode from the one after `after` on (module docstring, "Due"),
+    and where the next pass goes on: after the last task looked at when `limit` were looked at, else from the first."""
     found: list[Due] = []
-    for row in connection.execute(_DUE, (store.MODE, after, limit)).fetchall():
+    rows = connection.execute(_DUE, (store.MODE, after, limit)).fetchall()
+    for row in rows:
         task_id, state, repo, repo_id, number, head, base, author = row
         judged = State.of(state)
         own = {int(run[0]) for run in connection.execute(_OWN, (repo_id, number, head)).fetchall()}
@@ -162,7 +165,7 @@ def due(connection: Connection, limit: int = PER_PASS, after: UUID = store.FIRST
         )
         if runs:
             found.append(Due(cast(UUID, task_id), str(repo), cast(UUID, repo_id), int(number), str(base), head, runs))
-    return found
+    return found, cast(UUID, rows[-1][0]) if len(rows) == limit else store.FIRST
 
 
 class Reads:
@@ -270,7 +273,7 @@ def keep(connection: Connection, task_id: UUID, head: str, judged: Sequence[Carr
 _last: list[float | None] = [None]
 """The time of this process's last pass (`judge_due`); a new process judges at its first pass."""
 _after: list[UUID] = [store.FIRST]
-"""The last task of the pass before: the next pass goes on after it, so every task is judged in turn."""
+"""Where the next pass goes on (`due`), so every task is looked at in turn, also behind tasks with nothing to judge."""
 
 
 async def judge_due(context: Any, app: GitHubApp) -> int:
@@ -283,8 +286,7 @@ async def judge_due(context: Any, app: GitHubApp) -> int:
         return 0
     _last[0] = now.timestamp()
     with transaction(context.pool) as connection:
-        found = due(connection, PER_PASS, _after[0])
-    _after[0] = found[-1].task_id if len(found) == PER_PASS else store.FIRST
+        found, _after[0] = due(connection, PER_PASS, _after[0])
     kept = 0
     for item in found:
         judged = await judge(app, item, now)
