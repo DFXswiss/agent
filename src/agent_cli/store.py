@@ -113,7 +113,8 @@ class StoreConnectionError(StoreError):
     silently retry or swallow the latter."""
 
 
-def _wrap_pg_errors(fn: Callable[..., Any]) -> Callable[..., Any]:
+@contextmanager
+def _translated_pg_errors() -> Iterator[None]:
     """A lost/reset postgres connection raises psycopg.OperationalError or
     psycopg.InterfaceError - plain Exception subclasses, not caught by callers
     (e.g. cmd_sync's reconnect loop) that only handle StoreConnectionError.
@@ -122,15 +123,21 @@ def _wrap_pg_errors(fn: Callable[..., Any]) -> Callable[..., Any]:
     genuine data/query problem, not a connection issue - it becomes a plain
     StoreError so it still fails loud with a clean message instead of an uncaught
     traceback, but is never mistaken for something safe to retry."""
+    try:
+        yield
+    except (psycopg.OperationalError, psycopg.InterfaceError) as exc:
+        raise StoreConnectionError(f"postgres error: {exc}") from exc
+    except psycopg.Error as exc:
+        raise StoreError(f"postgres error: {exc}") from exc
+
+
+def _wrap_pg_errors(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Run ``fn`` under :func:`_translated_pg_errors`."""
 
     @functools.wraps(fn)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
-        try:
+        with _translated_pg_errors():
             return fn(*args, **kwargs)
-        except (psycopg.OperationalError, psycopg.InterfaceError) as exc:
-            raise StoreConnectionError(f"postgres error: {exc}") from exc
-        except psycopg.Error as exc:
-            raise StoreError(f"postgres error: {exc}") from exc
 
     return wrapper
 
@@ -389,6 +396,21 @@ class Store:
         self._maybe_wake(event)
         self._maybe_work(event)
         return event
+
+    @contextmanager
+    def apply_batch(self) -> Iterator[None]:
+        """Apply a whole pulled or restored batch all-or-nothing.
+
+        The origin_seq gap check and the foreign row-ownership check can only run
+        against live state while each item is applied. Holding the store lock and
+        one outer transaction around the whole batch turns the per-item
+        transactions of ``apply_remote``/``apply_replica_row`` into savepoints, so
+        any error - a StoreError, a ``die`` or anything else - rolls back every
+        ledger insert, row change, wake and origin cursor of the batch together.
+        A wake's notification is only sent when the batch commits. An error at
+        commit is translated like every other postgres error of the store."""
+        with self._lock, _translated_pg_errors(), self.conn.transaction():
+            yield
 
     @_wrap_pg_errors
     def apply_remote(self, event: dict[str, Any], *, wake: bool = True) -> None:
