@@ -13,8 +13,12 @@ Each call is measured as ADR-1191 section 2 says, by a timer around the hub app'
 the answer's last byte, so the signature and rights check, the worker thread, the read log and audit, every statement
 and the encoding are inside; the test client's own work is not. The bound is the rule's own (ADR-1191 section 1): every
 one of the `CALLS` measured calls of each route, its maximum, stays below 100 ms. The 99th percentile and the median are
-printed only as an aid for reports. `WARM` calls of each route first, then a full collection of the garbage of the
-seeding (`gc.collect`), the same timer for every call.
+printed only as an aid for reports. After the seed and before the first timed call, `quiet`
+(tests/platform/hub/quiet.py) works off the seed's checkpoints and the autovacuum of the three seeded tables, as the
+other volume tests of the hub do: without it a timed call's `COMMIT` waited for its WAL flush while the server wrote the
+300,000 seeded rows back, and single calls took 120 to 300 ms against a median of about 7 ms (release 0fe63cb, run
+50103289851). `WARM` calls of each route first, then a full collection of the garbage of the seeding (`gc.collect`), the
+same timer for every call.
 
 What a call needs beforehand - the fresh proof of a sign-in passkey (`POST /v1/me/recovery/begin` and its assertion),
 the begin of a registration and the authenticator's `create`, or an approval passkey to retire - is made before each
@@ -41,7 +45,8 @@ from agent_hub.crypto.recovery import recovery_id, sign_proof
 from agent_hub.http import limits
 from tests.platform.hub.auth.authenticator import Account, FakeBrowser, seed_invite
 from tests.platform.hub.auth.test_passkeys_manage import assertion, proof_begin
-from tests.platform.hub.conftest import SignedClient
+from tests.platform.hub.conftest import HubDatabase, SignedClient
+from tests.platform.hub.quiet import quiet
 
 CALLS = 200
 WARM = 20
@@ -65,6 +70,8 @@ SELECT decode(md5('m' || i) || md5('n' || i), 'hex'), %(user)s, '\\x04'::bytea |
   %(now)s FROM generate_series(1, %(active)s) AS i;
 ANALYZE hub.passkey, hub.approval_passkey, hub.ceremony
 """
+SEEDED = ("hub.passkey", "hub.approval_passkey", "hub.ceremony")
+"""The tables `VOLUME` fills, worked off by `quiet` before the first timed call."""
 POINT = b"\x04" + bytes.fromhex("ab" * 64)
 NO_CONTRACT = {"contract": False}
 """The measured registrations add a key per call, so `excludeCredentials` grows beyond what the contracts allow in
@@ -221,7 +228,7 @@ class Scene:
 
 
 def prepare(
-    browser: FakeBrowser, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+    browser: FakeBrowser, owner: psycopg.Connection[Any], database: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> tuple[Bench, Scene]:
     """Seed the volume, sign the measured user in and put the timer around the app (module docstring)."""
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
@@ -235,6 +242,7 @@ def prepare(
     for statement in VOLUME.split(";"):
         if statement.strip():
             owner.execute(statement, values if "%(" in statement else None)
+    quiet(database, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call (module docstring)
     assert len(ok(client.get(BASE))["approval_passkeys"]) == ACTIVE
     timer = Timer(hub.app.middleware_stack)
     monkeypatch.setattr(hub.app, "middleware_stack", timer)
@@ -272,9 +280,9 @@ def figures(durations: list[float]) -> tuple[float, float, float]:
 
 @pytest.mark.timing
 def test_every_route_of_the_approval_passkeys_stays_below_100_ms(
-    browser: FakeBrowser, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+    browser: FakeBrowser, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bench, _scene = prepare(browser, owner, monkeypatch)
+    bench, _scene = prepare(browser, owner, migrated_db, monkeypatch)
     # the list first, with the measured user's 19 active approval passkeys; the registrations lift the quota after it
     measured = {"GET /v1/me/approval-passkeys": bench.measure("GET /v1/me/approval-passkeys")}
     monkeypatch.setattr(approval_passkeys, "PER_USER", 1_000_000)
