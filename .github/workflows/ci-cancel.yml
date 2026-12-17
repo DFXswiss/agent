@@ -23,11 +23,15 @@
 # The groups stay one per target and never shared between targets: a heavy suite a person started is cancelled only by
 # a newer commit of its feature branch or the close of that branch's pull request, or by a newer manual run of the same
 # suite on that branch (develop, staging and main included), never by the start of another suite or of a light check.
+#
+# The merge queue's branches (`gh-readonly-queue/**`, ADR-1471) start no canceller: GitHub creates such a branch for
+# each queue entry and runs the required light check there by `merge_group`, in the group of that branch's ref; a
+# canceller of the branch's push would join that group and could cancel the queue's run.
 name: ci cancel
 
 on:
   push:
-    branches: ["**"]
+    branches: ["**", "!gh-readonly-queue/**"]
   pull_request:
     types: [closed]
 

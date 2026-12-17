@@ -25,6 +25,14 @@
 # and blocks it. A newer commit on a branch cancels a dispatched run at once (the job `platform-pr-check` of
 # ci-cancel.yml, the same group). No label starts it.
 #
+# The merge queue of develop (ADR-1471): where the base's ruleset requires a merge queue with the required check
+# `check`, GitHub starts this workflow by `merge_group` for each pull request it takes into the queue, on the queue's
+# own branch `gh-readonly-queue/develop/pr-<n>-<sha>` that holds the merge result of develop with that pull request;
+# the queue merges only when `check` passed there. That pull request already had its Review 1 and its light checks on
+# its head, so this run is no CI before Review 1. The first step fails a merge group of any other base. Its group is the
+# queue branch's own ref, which no canceller joins (ci-cancel.yml ignores the queue branches). Without such a ruleset
+# GitHub never sends `merge_group`, and nothing here changes.
+#
 # The limit of ADR-902: a pull request's own changes to workflow files take effect before Review 1. A commit that adds
 # or changes a workflow with a pull_request or push trigger starts it on a runner before any review, and a run
 # dispatched in the race runs the workflow file of the new tip, so the fail-closed first step holds only while that tip
@@ -44,30 +52,33 @@ on:
         type: string
   push:
     branches: [develop, staging, main]
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
 
 concurrency:
   # One group per branch (a dispatched run and the canceller of a push share it): a newer commit cancels the run of the
-  # older one at once.
+  # older one at once. A merge group's ref is its own queue branch, so each queue entry has a group of its own.
   group: platform-pr-check-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   check:
-    # No CI before Review 1 (ADR-902): a push to develop, staging or main, or the dispatch of the gate (or a person). A
-    # dispatch whose head is no longer the branch's tip runs and fails in its first step (fail closed: a skipped job
-    # would count as passed); that costs seconds of a runner, only in that race.
+    # No CI before Review 1 (ADR-902): a push to develop, staging or main, or the dispatch of the gate (or a person), or
+    # a merge group of the merge queue (ADR-1471). A dispatch whose head is no longer the branch's tip, and a merge
+    # group of another base, runs and fails in its first step (fail closed: a skipped job would count as passed); that
+    # costs seconds of a runner, only in that case.
     if: >-
       (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' ||
       github.ref == 'refs/heads/main')) ||
-      github.event_name == 'workflow_dispatch'
+      github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
       - name: The event, branch and head are the ones this job may run for
-        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'merge_group'
         env:
           EVENT: ${{ github.event_name }}
           HEAD_INPUT: ${{ inputs.head }}
@@ -87,6 +98,15 @@ jobs:
                 echo "::error title=ci after review 1::${REF} is no long-lived branch (names compare with case)"
                 exit 1
               fi
+              ;;
+            merge_group)
+              case "$REF" in
+                refs/heads/gh-readonly-queue/develop/*) ;;
+                *)
+                  echo "::error title=ci after review 1::${REF} is no merge group of develop (names compare with case)"
+                  exit 1
+                  ;;
+              esac
               ;;
             *)
               echo "::error title=ci after review 1::unexpected event ${EVENT}"
@@ -127,9 +147,10 @@ jobs:
       # develop, where the gate's pull requests merge (then the merge result has develop's bytes there, which the push
       # run of develop checks). It fails closed: a fetch or a comparison that does not succeed runs them (`git diff
       # --quiet` skips only on exit 0; 1, differs, and above 1, an error, run them), a push run of develop, staging or
-      # main always runs them, and a dispatch on develop, staging or main always runs them (on develop the comparison
-      # would compare the tip with itself). bash compares the ref with case, as the first step does: a dispatch on a
-      # branch `Develop` passes the first step (it checks only the head) and is compared like any feature branch.
+      # main and a merge group run (the merge result of the queue, ADR-1471) always run them, and a dispatch on
+      # develop, staging or main always runs them (on develop the comparison would compare the tip with itself). bash
+      # compares the ref with case, as the first step does: a dispatch on a branch `Develop` passes the first step (it
+      # checks only the head) and is compared like any feature branch.
       - name: The release build checks of the web client
         env:
           EVENT: ${{ github.event_name }}

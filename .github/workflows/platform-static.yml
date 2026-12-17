@@ -53,16 +53,19 @@ jobs:
   static:
     # No CI before Review 1 (ADR-902): a push to develop, staging or main, or the dispatch of the gate (or a person). A
     # dispatch whose head is no longer the branch's tip runs and fails in its first step (fail closed: a skipped job
-    # would count as passed); that costs seconds of a runner, only in that race.
+    # would count as passed); that costs seconds of a runner, only in that race. The condition and the first step are
+    # the ones of every light job, `merge_group` included (ADR-1471); this workflow has no `merge_group` trigger: its
+    # check `static` is no required check (the gate starts it only for its paths), the merge queue waits only for
+    # required checks, and the push run of develop checks the merged commit.
     if: >-
       (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' ||
       github.ref == 'refs/heads/main')) ||
-      github.event_name == 'workflow_dispatch'
+      github.event_name == 'workflow_dispatch' || github.event_name == 'merge_group'
     runs-on: ubuntu-latest
     timeout-minutes: 9
     steps:
       - name: The event, branch and head are the ones this job may run for
-        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push' || github.event_name == 'merge_group'
         env:
           EVENT: ${{ github.event_name }}
           HEAD_INPUT: ${{ inputs.head }}
@@ -82,6 +85,15 @@ jobs:
                 echo "::error title=ci after review 1::${REF} is no long-lived branch (names compare with case)"
                 exit 1
               fi
+              ;;
+            merge_group)
+              case "$REF" in
+                refs/heads/gh-readonly-queue/develop/*) ;;
+                *)
+                  echo "::error title=ci after review 1::${REF} is no merge group of develop (names compare with case)"
+                  exit 1
+                  ;;
+              esac
               ;;
             *)
               echo "::error title=ci after review 1::unexpected event ${EVENT}"
