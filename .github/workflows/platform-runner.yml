@@ -8,7 +8,8 @@
 # workflow run platform-runner.yml --ref <branch>`, or Actions -> platform-runner -> Run workflow. No pull request
 # event, no label (also not the label `ci`), no ready for review, no Review 1 comment and no push starts it, and none of
 # them starts a gate job either. The one exception: on the newest staging head, once per head, the release suites
-# (platform-release-suites.yml) call it on the push to staging, or the release gate dispatches it (ADR-1065 section 8).
+# (platform-release-suites.yml) call it on the push to staging (ADR-1065 section 9), or the release gate dispatches it
+# (ADR-1065 section 8).
 # No job waits for a build job: each shard builds the OPAQUE binding (native/opaque) itself from a cached wheel.
 #
 # A manual run is no pull request event, so `plan` (scripts/ci_plan.py over scripts/affected_tests.py) selects
@@ -17,7 +18,7 @@ name: platform-runner
 
 on:
   workflow_dispatch:
-  # the release suites (platform-release-suites.yml) call it on a push to staging (ADR-1065 section 8)
+  # the release suites (platform-release-suites.yml) call it on a push to staging (ADR-1065 section 9)
   workflow_call:
 
 permissions:
@@ -287,9 +288,19 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install "coverage>=7.10.7"
+      # only this suite's own artifacts: in a run of the release suites (platform-release-suites.yml) every called suite
+      # shares the run's artifacts, and test.yml's `coverage-legacy-<n>` carry `.coverage.shard<n>` as well
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: coverage-*
+          pattern: coverage-runner-*
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-timing-*
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-guest-linux
           merge-multiple: true
       - run: coverage combine --rcfile=.coveragerc-platform .
       # the whole gate (COVER empty on a manual run); every module the gate names must be in the data of this run

@@ -87,7 +87,7 @@ RELEASE_GATE_FILE = "platform-release-gate.yml"
 of the head through the API and posts the commit statuses `release gate / <item>` and `release gate`, the one main's
 ruleset requires."""
 RELEASE_SUITES_FILE = "platform-release-suites.yml"
-"""ADR-1065 section 8, addendum of 2026-12-17: the heavy suites of the newest staging head as called workflows of one
+"""ADR-1065 section 9, addendum of 2026-12-17: the heavy suites of the newest staging head as called workflows of one
 push run of staging, so every job of every suite shows in the Checks of the release pull request staging -> main (a run
 the workflow token dispatched shows in no pull request's Checks and starts no `workflow_run` event). Its triggers are a
 push to staging and a dispatch; its jobs are exactly one call per heavy suite, skipped on any other branch, and one
@@ -158,7 +158,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
     f"{WF}{RELEASE_GATE_FILE}": "1de0f6de130653ae1b552fbd73397961ee1e4e59c76cf8093988a4332343b869",
-    f"{WF}{RELEASE_SUITES_FILE}": "02760fea97ecc42110986c4f5220e67edf6f1ce6e51f0291ddbfc56449fa87f7",
+    f"{WF}{RELEASE_SUITES_FILE}": "f7cd69a793458dd7c4de104f89ae5a1d1307e9d5c539fdbbb4d88e74bd6bbe47",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }

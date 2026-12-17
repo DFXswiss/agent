@@ -6,13 +6,13 @@
 # `gh workflow run platform-web.yml --ref <branch>`, or on GitHub Actions -> platform-web -> Run workflow, when a
 # person asks for it; its limit is 9 minutes. The Playwright suite against the real hub with the merged browser
 # coverage gate is platform-web-e2e.yml, also only by hand. The one exception for both: on the newest staging head,
-# once per head, the release suites (platform-release-suites.yml) call them on the push to staging, or the release gate
-# dispatches them (ADR-1065 section 8).
+# once per head, the release suites (platform-release-suites.yml) call them on the push to staging (ADR-1065
+# section 9), or the release gate dispatches them (ADR-1065 section 8).
 name: platform-web
 
 on:
   workflow_dispatch:
-  # the release suites (platform-release-suites.yml) call it on a push to staging (ADR-1065 section 8)
+  # the release suites (platform-release-suites.yml) call it on a push to staging (ADR-1065 section 9)
   workflow_call:
 
 permissions:

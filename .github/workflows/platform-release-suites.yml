@@ -1,4 +1,4 @@
-# The heavy suites of the newest staging head as the jobs of one run (ADR-1065 section 8, addendum of 2026-12-17): a
+# The heavy suites of the newest staging head as the jobs of one run (ADR-1065 section 9, addendum of 2026-12-17): a
 # push to staging - the merge of the release pull request develop -> staging - starts this workflow on exactly the
 # pushed commit, and each heavy suite (test, platform-runner with platform-guest-linux, platform-web, platform-web-e2e)
 # runs inside it as a called workflow. GitHub shows the push runs of a head commit in the Checks of the pull request

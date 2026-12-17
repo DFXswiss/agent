@@ -6,13 +6,13 @@
 # test.yml --ref <branch>`, or Actions -> test -> Run workflow. No pull request event, no label (also not the label
 # `CI`), no ready for review, no Review 1 comment and no push starts it, and none of them starts a gate job either. A
 # manual run always runs the whole suite with its coverage gate. The one exception: on the newest staging head, once
-# per head, the release suites (platform-release-suites.yml) call it on the push to staging, or the release gate
-# dispatches it (ADR-1065 section 8).
+# per head, the release suites (platform-release-suites.yml) call it on the push to staging (ADR-1065 section 9), or
+# the release gate dispatches it (ADR-1065 section 8).
 name: test
 
 on:
   workflow_dispatch:
-  # the release suites (platform-release-suites.yml) call it on a push to staging (ADR-1065 section 8)
+  # the release suites (platform-release-suites.yml) call it on a push to staging (ADR-1065 section 9)
   workflow_call:
 
 permissions:

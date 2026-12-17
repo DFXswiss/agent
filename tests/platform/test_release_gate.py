@@ -1616,6 +1616,70 @@ def test_the_gate_covers_every_light_workflow() -> None:
     assert set(script_constant("LIGHT")) == light
 
 
+ARTIFACT_OWNERS = {"platform-guest-linux.yml": "platform-runner.yml"}
+"""A workflow a heavy suite calls uploads into that suite's artifacts."""
+
+
+def _artifact_steps(data: dict[Any, Any], action: str) -> list[dict[str, Any]]:
+    return [
+        step.get("with") or {}
+        for job in data["jobs"].values()
+        for step in job.get("steps") or []
+        if str(step.get("uses") or "").startswith(f"actions/{action}@")
+    ]
+
+
+def _template(value: str) -> str:
+    """An artifact name with its `${{ ... }}` parts as one shard number would fill them."""
+    out, rest = "", value
+    while "${{" in rest:
+        before, _, after = rest.partition("${{")
+        out, rest = out + before + "1", after.partition("}}")[2]
+    return out + rest
+
+
+def artifact_collisions(all_workflows: dict[str, dict[Any, Any]]) -> list[str]:
+    """Every download of a heavy suite that would also take an artifact another heavy suite uploads: in a run of the
+    release suites all called suites share the run's artifacts (Review 1 of #1498, finding 1)."""
+    import fnmatch  # noqa: PLC0415
+
+    uploads: dict[str, set[str]] = {}
+    for name in (*HEAVY, *ARTIFACT_OWNERS):
+        owner = ARTIFACT_OWNERS.get(name, name)
+        names = {
+            _template(str(entry.get("name") or "artifact"))
+            for entry in _artifact_steps(all_workflows[name], "upload-artifact")
+        }
+        uploads.setdefault(owner, set()).update(names)
+    found: list[str] = []
+    for name in HEAVY:
+        for entry in _artifact_steps(all_workflows[name], "download-artifact"):
+            wanted = str(entry.get("pattern") or entry.get("name") or "*")
+            for other, names in uploads.items():
+                if other != name:
+                    found += [
+                        f"{name}: {wanted} takes {artifact} of {other}"
+                        for artifact in sorted(names)
+                        if fnmatch.fnmatchcase(artifact, wanted)
+                    ]
+    return found
+
+
+def test_no_heavy_suite_downloads_another_suite_s_artifacts() -> None:
+    assert artifact_collisions(workflows()) == []
+
+
+def test_a_download_of_every_coverage_artifact_is_a_collision() -> None:
+    """The pattern platform-runner's `combine` had before: it takes test.yml's `coverage-legacy-<n>` in a run of the
+    release suites, whose `.coverage.shard<n>` overwrite the platform shards' files."""
+    all_workflows = workflows()
+    for step in all_workflows["platform-runner.yml"]["jobs"]["combine"]["steps"]:
+        if str(step.get("uses") or "").startswith("actions/download-artifact@"):
+            step["with"]["pattern"] = "coverage-*"
+    found = artifact_collisions(all_workflows)
+    assert "platform-runner.yml: coverage-* takes coverage-legacy-1 of test.yml" in found
+
+
 def test_the_gate_starts_only_the_heavy_suites_on_staging_and_checks_out_nothing() -> None:
     data = workflows()["platform-release-gate.yml"]
     [job] = data["jobs"].values()
