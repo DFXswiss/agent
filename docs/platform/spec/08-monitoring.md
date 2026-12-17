@@ -216,8 +216,14 @@ On the page of one device the groups of its VMs, each VM with its own memory lig
 A VM start that failed, a VM set aside after a failed restart (`broken`), a VM or work VM that does not answer and work VM steps that keep failing are events of the VM.
 They show at the VM, in the group "set aside" of the page of one device, and in the VM alerts of §5, which may name the device only as the place where it happened; a device list counts them only as neutral inventory.
 They are no device notice, set no device "needs attention" and change no device state or capacity.
-The one place where they count per device is placement: the hub counts the failed starts of a device's sessions and work VMs and takes a device whose starts keep failing out of the candidates for new work (`03-api.md` §4.6.2 point 8), with the alert `agent-hub-device-start-failing` (§5).
-That count is a placement signal of the scheduler and an alert of VM lifecycle located at the device; it is no host value, no capacity reason, no device state and no notice or attention of a device view.
+Four alerts of §5 count them per device, each a VM lifecycle alert counted at the device:
+- `agent-runner-vm-start-failed` (failed VM and work VM starts, `sum by (server)`);
+- `agent-runner-workvm-steps-failing` (failed work VM steps, `sum by (server)`);
+- `agent-runner-vm-broken` (VMs set aside, `agent_runner_device_vms_broken` by `server`);
+- `agent-hub-device-start-failing` (the hub's count of a device's failed starts of sessions and work VMs, `max by (server, device)`), with which the scheduler takes a device whose starts keep failing out of the candidates for new work (`03-api.md` §4.6.2 point 8).
+
+The last is also a placement signal of the scheduler.
+None of the four is a host value, a capacity reason, a device state, or a notice or attention of a device view; the device in their labels names only the place where the VMs failed.
 A device that is itself unreachable or offline is a device state; the VMs it can no longer report are then unknown, not failed.
 
 **Missing data.**
@@ -701,7 +707,19 @@ never pushed there; `PROJECT.md`):
   - Target path in the infrastructure repo: `fleet-host-memory-absent` selector + own zero fallback
   - Content: for a new runner device
 
-Alert rules (all `severity` + `component="agent-platform"`):
+Alert rules (all `severity` + `component="agent-platform"`).
+Where each rule counts under §1.2:
+- Device alerts (the host and its runner's link to the hub): `agent-runner-textfile-absent`, `agent-runner-textfile-stale`, `agent-runner-capacity-low`, `agent-runner-sync-fatal`, `agent-runner-hub-disconnected`, `agent-runner-hub-unreachable`.
+- Runner alerts at the device (the runner process, its store, queues, volumes and accounts; no host value and no device state of a device view):
+  - the process: `agent-runner-self-check-failed`, `agent-runner-threads-high`, `agent-runner-memory-high`, `agent-runner-loop-stalls`;
+  - its store, queues and reads: `agent-runner-store-pool-timeouts`, `agent-runner-admission-wait`, `agent-runner-reads-slow`, `agent-runner-outbox-rejected`, `agent-runner-task-wipe-failed`;
+  - its work VM boundary and volume: `agent-runner-workvm-boundary`, `agent-runner-workvm-volume`;
+  - its accounts: `agent-runner-github-identity-foreign`, `agent-runner-github-quota-low`, `agent-runner-subscription-unmeasurable`.
+- VM and session alerts (the device in their labels is only the place):
+  - inside a VM or session: `agent-runner-vm-probe-failed`, `agent-runner-vm-memory`, `agent-runner-vm-disk-low`, `agent-runner-guest-memory-high`, `agent-runner-guest-memory-growing`, `agent-runner-session-oom`, `agent-runner-agent-start-timeout`;
+  - the VM lifecycle alerts counted at the device of §1.2: `agent-runner-vm-start-failed`, `agent-runner-workvm-steps-failing`, `agent-runner-vm-broken`, `agent-hub-device-start-failing`.
+- Hub alerts (no device): every other `agent-hub-*` rule.
+
 
 - Rule: `agent-runner-textfile-absent`
   - Expression (sketch): `count_over_time(agent_runner_textfile_timestamp_seconds{server=…}[10m]) < 20 or label_replace(vector(0),…)` (pushed metrics go stale, `up` is useless – existing guest-memory pattern)
