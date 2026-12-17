@@ -67,6 +67,15 @@
     background-color: rgb(var(--theme-surface));
   }
 
+  /* Section 12.3a (the DFX Work design): a text field, a select and a text area have a radius of 10 px – cards 12 px,
+     buttons and rows 8 px. The element in the selector outranks a single radius class on purpose; the page "Claude
+     Code" keeps its square fields (its own rule below has the higher rank). */
+  input:not([type='checkbox'], [type='radio'], [type='range'], [type='file'], [type='color']),
+  select:not([data-radius]),
+  textarea:not([data-radius]) {
+    border-radius: 10px;
+  }
+
   /* Section 12.3: the keyboard focus is always visible. */
   :focus-visible {
     outline: 2px solid rgb(var(--theme-focus));

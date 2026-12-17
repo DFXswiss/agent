@@ -132,16 +132,16 @@ function AnalysisDialog({ org, scope, workgroups, initial, name, onClose }: Anal
           </div>
         )}
         <div className="flex flex-wrap gap-2">
+          <button type="button" className={BUTTON} onClick={onClose} disabled={sending} data-testid="analysis.cancel">
+            {t('analysis.cancel')}
+          </button>
           <button
             type="submit"
-            className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
+            className="min-h-11 rounded bg-blue-700 px-4 font-semibold text-white disabled:opacity-50"
             disabled={sending}
             data-testid="analysis.start"
           >
             {sending ? t('analysis.starting') : t('analysis.start')}
-          </button>
-          <button type="button" className={BUTTON} onClick={onClose} disabled={sending} data-testid="analysis.cancel">
-            {t('analysis.cancel')}
           </button>
         </div>
       </form>

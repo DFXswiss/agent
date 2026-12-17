@@ -89,17 +89,6 @@ function AdoptDialog({
         </p>
       )}
       <div className="flex flex-wrap gap-2">
-        {status.kind !== 'done' && (
-          <button
-            type="button"
-            className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
-            onClick={save}
-            disabled={saving}
-            data-testid="analysis.adopt.save"
-          >
-            {saving ? t('analysis.adopt.saving') : t('analysis.adopt.save')}
-          </button>
-        )}
         <button
           type="button"
           className={BUTTON}
@@ -109,6 +98,17 @@ function AdoptDialog({
         >
           {t('analysis.cancel')}
         </button>
+        {status.kind !== 'done' && (
+          <button
+            type="button"
+            className="min-h-11 rounded bg-blue-700 px-4 font-semibold text-white disabled:opacity-50"
+            onClick={save}
+            disabled={saving}
+            data-testid="analysis.adopt.save"
+          >
+            {saving ? t('analysis.adopt.saving') : t('analysis.adopt.save')}
+          </button>
+        )}
       </div>
     </Sheet>
   );

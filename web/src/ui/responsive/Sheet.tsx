@@ -1,6 +1,9 @@
-// A modal dialog that is a full-screen sheet below `md` and a centred card from `md` (06-web.md sections 12.1 and
-// 12.3): labelled by its title, keyboard operable, focus trapped inside while open, Escape closes it unless it is busy;
-// focus moves to the first control on open and back to the opener on close.
+// The one dialog of the web client (06-web.md sections 12.1, 12.3 and 12.3a, "Dialogs"): a full-screen sheet below
+// `md` and a centred card from `md` (at most 560 px wide, radius 12, a 1 px line, no shadow). Its head holds only the
+// title, with a line below it; head and body have an inset of 24 px (16 px below `md`). The body's actions are
+// `DialogActions`: Cancel first, then the primary action, left-aligned; there is no Close link. Labelled by its title,
+// keyboard operable, focus trapped inside while open, Escape closes it unless it is busy; focus moves to the first
+// control on open and back to the opener on close.
 import { type ReactNode, useId, useRef } from 'react';
 import { trapKey, useInitialFocus } from '../a11y/focus';
 
@@ -24,15 +27,26 @@ export function Sheet({ title, testId, busy = false, onClose, children }: SheetP
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
-        className="flex h-full w-full flex-col gap-4 overflow-y-auto bg-white p-4 md:h-auto md:max-h-full md:max-w-lg md:rounded md:p-6"
+        className="flex h-full w-full flex-col overflow-y-auto bg-white [overflow-wrap:anywhere] md:h-auto md:max-h-[calc(100dvh-48px)] md:max-w-[560px] md:rounded-lg md:border md:border-gray-200"
         onKeyDown={(event) => trapKey(event, box.current!, () => (busy ? undefined : onClose()))}
         data-testid={testId}
       >
-        <h2 id={titleId} className="text-lg font-semibold">
-          {title}
-        </h2>
-        {children}
+        <div className="border-b border-gray-200 p-4 md:p-6" data-testid={`${testId}.head`}>
+          <h2 id={titleId} className="text-lg font-semibold">
+            {title}
+          </h2>
+        </div>
+        <div className="flex flex-col gap-6 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">{children}</div>
       </div>
+    </div>
+  );
+}
+
+/** The actions at the end of a dialog: Cancel first, then the primary action, left-aligned (the design's one order). */
+export function DialogActions({ children, testId }: { readonly children: ReactNode; readonly testId?: string }) {
+  return (
+    <div className="flex flex-wrap items-center justify-start gap-2" data-testid={testId}>
+      {children}
     </div>
   );
 }

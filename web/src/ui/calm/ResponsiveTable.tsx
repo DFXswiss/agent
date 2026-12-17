@@ -78,7 +78,7 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
                 role="columnheader"
                 scope="col"
                 {...(sorted !== null && { 'aria-sort': ARIA_SORT[sorted] })}
-                className={`border-b border-gray-200 px-3 py-2 text-xs font-medium text-gray-600 ${
+                className={`border-b border-gray-200 px-4 py-2 text-xs font-medium text-gray-600 ${
                   column.align === 'end' ? 'text-right' : 'text-left'
                 } ${HEAD[column.priority ?? 1]}`}
                 data-column={column.id}
@@ -93,9 +93,23 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
                     data-column={column.id}
                   >
                     {column.header}
-                    <svg viewBox="0 0 20 20" className="h-3 w-3 shrink-0" aria-hidden="true" focusable="false">
-                      <path d="M10 3l4 5H6z" fill="currentColor" opacity={sorted === 'asc' ? 1 : 0.3} />
-                      <path d="M10 17l4-5H6z" fill="currentColor" opacity={sorted === 'desc' ? 1 : 0.3} />
+                    {/* the design's arrow: both chevrons while the column does not order the rows, one chevron in the
+                        direction of the order while it does */}
+                    <svg
+                      viewBox="0 0 16 16"
+                      className="h-3 w-3 shrink-0"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.5"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                      focusable="false"
+                      data-sorted={sorted ?? 'none'}
+                    >
+                      <path
+                        d={sorted === null ? 'M5 6l3-3 3 3M5 10l3 3 3-3' : sorted === 'desc' ? 'M4 6l4 4 4-4' : 'M4 10l4-4 4 4'}
+                      />
                     </svg>
                   </button>
                 ) : (
@@ -113,7 +127,7 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
             <tr
               key={getKey(row)}
               role="row"
-              className={`flex min-w-0 flex-col rounded-lg border border-gray-200 bg-white px-3 py-1 md:table-row md:rounded-none md:border-0 md:p-0 ${className}`}
+              className={`flex min-w-0 flex-col rounded-lg border border-gray-200 bg-white px-4 py-2 md:table-row md:rounded-none md:border-0 md:p-0 ${className}`}
               data-calm-item=""
               data-testid={`${testId}.row`}
               {...data}
@@ -122,7 +136,7 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
                 <td
                   key={column.id}
                   role="cell"
-                  className={`min-w-0 align-middle [overflow-wrap:anywhere] md:border-b md:border-gray-100 md:px-3 md:py-2 ${
+                  className={`min-w-0 align-middle [overflow-wrap:anywhere] md:border-b md:border-gray-100 md:px-4 md:py-2 ${
                     column.align === 'end' ? 'md:text-right' : ''
                   } ${CELL[column.priority ?? 1]}`}
                   data-testid={`${testId}.cell`}
