@@ -13,6 +13,7 @@ import { joinWithCode } from './helpers/members.ts';
 import { onboard } from './helpers/onboard.ts';
 import { PageUser } from './helpers/user.ts';
 import { openPage } from './helpers/nav.ts';
+import { openSection } from './helpers/collapse.ts';
 
 const device = (page: Page, id: string) => page.locator(`[data-testid="devices.item"][data-device="${id}"]`);
 
@@ -67,6 +68,7 @@ test('an org device enrolls live, is renamed, assigned, unassigned and unpaired 
   const item = device(page, enrolled.deviceId);
   await expect(item.getByTestId('devices.item.online')).toHaveText('Online');
   await expect(item.getByTestId('devices.item.version')).toHaveText('Version 0.1.0');
+  await openSection(item, 'devices.item.values');
   await expect(item.getByTestId('devices.item.capacity')).toContainText('8 of 64 GiB memory in use');
 
   // rename

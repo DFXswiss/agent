@@ -634,6 +634,11 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
 - Table: `pr_fix_state` **(new, ADR-1088)**
   - Columns: `pull_id` uuid PK (a `core_pull` ID, no foreign key), `org_id`, `version` bigint (the `read_at` of the `core_pull` row decided on, in microseconds), `decided_at`
   - Notes: the lock row every writer of `pr_fix` takes first, after the pull request's advisory lock (ADR-1088 §4); `decided_at` moves with every decision and orders the sweep (§11); a row a writer created before any decision has version 0 and the epoch (never decided).
+- Table: `core_pull_order` **(new, ADR-1517)**
+  - Columns: `id` uuid PK, `org_id`, `repo_id` → `core_repo`, `number`, `head_sha` (40 or 64 lower-case hex), `task_id`, `kind` (`notice`, `start`, `gave_up`), `session_id` NULL (set exactly when `kind` is not `gave_up`), `ordered_at`, `delivered_at` NULL, `delivered_by` NULL (both or neither, never on `gave_up`)
+  - Keys: UNIQUE (`repo_id`, `number`, `head_sha`, `kind`, `session_id`) with a null session as the zero UUID (`core_pull_order_once`), index (`session_id`, `ordered_at`) WHERE `delivered_at` IS NULL
+  - Notes: the orders of the guard of open pull requests (ADR-1517, hub migration `20261217203000_core_pull_orders`, `agent_hub.openpulls.store`): a notice to the responsible task's newest main session, a new main session of the task, or once per head the record that a session the hub started ended again.
+    The device of the session reports a notice delivered (`agent_hub.notices.pull`); never deleted (E-66), every overwrite is kept by `hub.keep_row()`.
 
 #### 2.4.3 Shared sessions (KOR-46, ADR-083)
 

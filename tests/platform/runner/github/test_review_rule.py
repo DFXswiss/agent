@@ -191,7 +191,7 @@ def test_the_readers_give_both_reviews_and_skip_no_comment_as_a_guards(monkeypat
     found = review_rule.read_sync(object(), REPO, 1, HEAD, model=FABLE)
     assert (found.review1, found.review2, found.first) == ("ok", "clean", FIRST)
     covering = next(kwargs for name, kwargs in seen if name == "covering")
-    assert covering == {"base_sha": OLD, "author_id": 3, "guard_user_id": review_rule.NO_GUARD}
+    assert covering == {"base_sha": OLD, "author_id": 3, "guard_user_id": review_rule.NO_GUARD, "visual": set()}
     chosen = next(kwargs for name, kwargs in seen if name == "second")
     assert chosen["covered_at"] == {HEAD: "2026-12-11T09:00:00Z"}
     assert (chosen["guard_user_id"], chosen["head"]) == (0, HEAD)
