@@ -12,7 +12,8 @@ Amended by [ADR-957](957-fewer-ci-runs-per-head.md) (section
 the runs it reads, one canceller run per push).
 Extended by [ADR-1065](1065-a38-test-and-review-protocol.md), which changes none of its rules: the light checks after
 Review 1 cover the light tests a change touches, and every heavy suite, still started by hand, is a condition of the
-merge of the release pull request `staging` -> `main`
+merge of the release pull request `staging` -> `main`.
+Amended narrowly by [ADR-1478](1478-coordinator-light-checks-on-push.md) (the owner's decision it records with its date): the light checks of a task in the working mode `coordinator` start on push, in parallel with Review 1, behind the switch `coordinator_light_on_push`; section "Addendum: light checks on push for tasks in the working mode coordinator".
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -21,6 +22,7 @@ merge of the release pull request `staging` -> `main`
   Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; a newer commit cancels everything of the older one at once without a runner, apart from the four cases of section 1 point 3 (a conflicted close, a conflicted release pull request, a skip instruction, a push to a branch created before this rule);
   a heavy suite a person started by hand on develop, staging or main runs to its end; the deploy workflows keep their serialization.
   Only the bot-opened release pull requests keep their light checks without a Review 1 comment.
+  ADR-1478 amends this summary narrowly: a task in the working mode `coordinator` starts the light checks of its own branch on push, in parallel with Review 1, without the label `ci` (section "Addendum: light checks on push for tasks in the working mode coordinator").
   In GitHub Actions the gate is the workflow `ci after review 1`, which dispatches the light workflows for the verified head; in the CI controller every check of a head is held until that head's Review 1 comment exists.
   Two limits hold for every claim of this rule.
   First, a pull request's own changes to workflow files take effect before Review 1.
@@ -47,6 +49,7 @@ review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v
 pull request through the API, check out no code of it and build or test nothing.
 The only exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main`, head repository
 = the repository), which by the repository's rule get no review comments; they keep only light checks automatically.
+ADR-1478 amends this narrowly with a second exception (section "Addendum: light checks on push for tasks in the working mode coordinator").
 
 Combined with ADR-889: draft or not, no CI until the Review 1 comment for the head; then only light checks
 automatically (a draft additionally needs the label `ci`); heavy suites only by manual start; a newer commit cancels
@@ -438,3 +441,21 @@ By the owner's words quoted in [ADR-1065](1065-a38-test-and-review-protocol.md) 
 This overrides the rule "heavy suites only by hand" of the summary and the Decision for that head only; no pull request into `develop` gets a heavy suite without a person's start.
 It also overrides section 1 point 3 and the summary ("a heavy suite a person started by hand on develop, staging or main runs to its end") for staging: the gate's run of a suite on a newer staging head replaces a run of an older staging head in the suite's group, also one a person started there, while develop and main keep the rule that a newer commit cancels no heavy suite.
 The release gate has no concurrency group any more: a run that finds a newer judging run ends green as superseded, so no cancelled check run stays on the newest commit.
+
+## Addendum: light checks on push for tasks in the working mode coordinator
+
+David May, an owner of this repository, decided it in the owner's words "macht das alles sinn? falls ja dann go" (the date is in ADR-1478).
+The decision text, one sentence per line:
+
+- "ADR-902 loosened, narrowly: light checks run on push, in parallel with Review 1, only for tasks in the mode coordinator and only for the task's own branches (no forks of strangers)."
+- "When a light check goes red, the hub stops the running Review 1 and bundles the failure into the fix job."
+- "Heavy suites stay after Review 1 (ADR-655)."
+
+[ADR-1478](1478-coordinator-light-checks-on-push.md) carries it out:
+
+- While the switch `coordinator_light_on_push` is on (`src/agent_hub/features.json`), the session of a task in the working mode `coordinator` starts the light workflows of its own pull request's branch with `github.workflow_dispatch` on the hub's Review 1 job, before any Review 1 comment.
+- The hub admits such a dispatch only for a task in the mode and only on the head branch of an open pull request of the task in the repository itself (check H4c), so no pull request from a fork gets one, and every other session's light dispatch is refused.
+- The light workflows' fail-closed first step stays: a dispatch runs only for the head that is the branch's tip.
+- The gate `ci after review 1` and its pinned script are unchanged; after the Review 1 comment it dispatches the light workflows of the head as before.
+- Heavy suites start only after Review 1, by hand (ADR-655, ADR-863).
+- Every task without the mode keeps this ADR unchanged.

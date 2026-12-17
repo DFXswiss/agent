@@ -2256,6 +2256,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    A newer head of the pull request ends every check of the older head in the
    same poll (`superseded`, step 6).
 5. **Run** (`area.py`, op `check`).
+   The narrow exception of [ADR-1478](../adr/1478-coordinator-light-checks-on-push.md) concerns only the GitHub Actions light workflows a task in the working mode `coordinator` dispatches on push; the controller's checks stay held as follows.
    A check, light or heavy, starts only once the defect-free Review 1 comment of its head exists ([ADR-902](../adr/902-no-ci-before-review-1.md), "No CI before Review 1": the label `ci` does not lift that, a new head needs its own comment; a release rule's head is not held;
    this replaces "a light check needs none" of ADR-889 and the queuing of step 4a only decides which checks wait) ([E-59](../KONZEPT.md#e-59), [ADR-655](../adr/655-full-suite-after-review-1.md);
    target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a, rule [E-62](../KONZEPT.md#e-62), last steps of P7: the central executor, which runs `github.comment` from P4, gives the controller the `review` answer): the controller asks the runner's `review` (repository, head SHA;

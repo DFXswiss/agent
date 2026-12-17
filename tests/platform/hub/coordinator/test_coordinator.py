@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import json
+import re
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -14,10 +16,11 @@ from psycopg.types.json import Jsonb
 from agent_hub import features
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.automerge import hubfacts
-from agent_hub.coordinator import jobs, machine, store, texts
+from agent_hub.coordinator import jobs, light, machine, store, texts
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.contracts.harness import CONTRACTS
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -364,6 +367,53 @@ def test_the_triage_is_read_only_with_its_switch() -> None:
     assert store.triage_of(found, False) == ((), 0)
     assert store.triage_of(None, True) == ((), 0)
     assert store.triage_of({"checks": "success"}, True) == ((), 0)
+
+
+def test_the_light_checks_are_those_of_the_repository_for_an_own_branch_with_the_switch() -> None:
+    """ADR-1478 (`store.light_of`): the repository's light workflows while the switch is on and the last build of the
+    facts, of any head, says no fork; none without a build, for a fork, with the switch off or another repository."""
+    on = features.Switches("dev", frozenset({features.COORDINATOR_LIGHT_ON_PUSH}))
+    own = {"fork": False}
+    assert store.light_of(own, "DFXswiss/agent", on) == ("platform-pr-check.yml", "platform-static.yml")
+    assert store.light_of(own, "dfxswiss/APP", on) == ("pr.yml",)
+    assert store.light_of(own, REPO, on) == ()
+    assert store.light_of({"fork": True}, "DFXswiss/agent", on) == ()
+    assert store.light_of({}, "DFXswiss/agent", on) == ()
+    assert store.light_of(None, "DFXswiss/agent", on) == ()
+    assert store.light_of(own, "DFXswiss/agent", features.Switches("prd")) == ()
+    assert store.light_of(own, "DFXswiss/agent", None) == ()
+
+
+def test_the_hub_s_light_checks_are_those_of_the_operation_s_contract() -> None:
+    """`agent_hub.coordinator.light.LIGHT` is the hub's copy of `$defs/light` of `contracts/workflow-dispatch.json`:
+    the same pairs, the repository by its pattern in any case."""
+    document = json.loads((CONTRACTS / "workflow-dispatch.json").read_text(encoding="utf-8"))
+    pairs: dict[str, list[str]] = {}
+    for entry in document["$defs"]["light"]["anyOf"]:
+        pattern = entry["properties"]["repo"]["pattern"]
+        repo = re.sub(r"\[(.)(.)\]", lambda found: found.group(2), pattern.strip("^$"))
+        pairs.setdefault(repo, []).append(entry["properties"]["workflow"]["const"])
+    assert {repo: tuple(found) for repo, found in pairs.items()} == dict(light.LIGHT)
+    assert light.workflows_of("DFXSWISS/Agent") == light.LIGHT["dfxswiss/agent"]
+    # every workflow that takes `base` is a light workflow of its repository
+    assert all(workflow in light.LIGHT[repo] for repo, workflow in light.WITH_BASE)
+    assert light.takes_base("DFXswiss/App", "pr.yml")
+    assert not light.takes_base("DFXswiss/agent", "platform-pr-check.yml")
+
+
+def test_a_coordinated_pull_request_names_its_branch(ops: Ops) -> None:
+    now = _now(ops)
+    task, _session = _on(ops)
+    repo = _pull(ops, task)
+    _checks(ops, repo, "pending", built=now, triage=None)
+    ops.desk.execute(
+        "UPDATE hub.core_pull_facts SET facts = facts || '{\"fork\": false}'::jsonb WHERE repo_id = %s", repo
+    )
+    with ops.hub.pool.connection() as connection:
+        found = store.facts(connection, UUID(task), ops.hub.app.state.hub.config.features, now)
+    assert found is not None
+    # the invented repository has no light checks
+    assert (found[0].branch, found[0].base, found[0].light) == ("feature", "develop", ())
 
 
 def test_a_stale_failure_wakes_nobody_and_a_red_run_is_re_run_once(ops: Ops) -> None:
