@@ -525,6 +525,9 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/tasks/TaskItem.tsx',
     'src/ui/screens/task/glance/TaskGlance.tsx',
   ],
+  // the whole session tree of a task: "Show all" of the card "Sessions" on the session page leads to its one place,
+  // the task's tab "Sessions" (the DFX Work design)
+  '?tab=sessions': ['src/ui/screens/session/SessionGraph.tsx'],
   // the charges total of a task (`charges.ts`): on the tab "Details", or as "Cost so far" in the head with the glance
   '?tab=charges': ['src/ui/task-tabs/details/charges.ts'],
   // the drill-down of the cost monitoring: person -> tasks -> the task's consumption (ADR-1010 section 7)

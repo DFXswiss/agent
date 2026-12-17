@@ -5073,8 +5073,10 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
   A text field keeps 16 px on a touch screen, where a smaller field makes the browser zoom.
   The monospace font is for IDs, times and counts only.
 - **Status.**
-  A state is its word with a 16 px ring in front of it, never a chip, a coloured frame or a dot: the calm block `StateLabel` (`ui/calm/StateLabel.tsx`) draws the ring of its tone or the kind its caller names (`ui/calm/ring.tsx`: idle, waiting, working, passed, done, failed, cancelled).
+  A state in words is the calm block `StateLabel` (`ui/calm/StateLabel.tsx`): its word with a 16 px ring in front of it instead of a chip or a dot, the ring of its tone or the kind its caller names (`ui/calm/ring.tsx`: idle, waiting, working, passed, done, failed, cancelled).
   The status mark of a task in the task lists stays the mark of the hub's situation (§5.1a).
+  These parts keep a look of their own for a state: the lozenge of work management (`StateLabel` with `fill`, below) and the state marks of the task at a glance (`ui/screens/task/glance/marks.tsx`).
+  So do the model-family badges of "Who started whom" (`ui/screens/starts/StartsScreen.tsx`), the capacity badge of a device (`ui/screens/devices/CapacityBadge.tsx`) and the role badges of people (`ui/profiles/RoleBadge.tsx`).
 - **Dialogs.**
   Every dialog is the one sheet of `ui/responsive/Sheet.tsx`: its title in a head with a line below it, an inset of 24 px (16 px below `md`), at most 560 px wide from `md`, radius 12 and a 1 px line without a shadow.
   Its actions stand at its end, left-aligned, Cancel first and then the primary action (`DialogActions`); there is no Close link in the head.
