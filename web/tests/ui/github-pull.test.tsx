@@ -4,7 +4,8 @@
 // several links over workgroups, a pull request nobody linked (the same words as one the user cannot read), a malformed
 // address, the lines of what could not be searched and "Try again" – against the core task world with sealed link
 // bodies. The volume spec opens the route against the hub (`e2e/volume/github-pull.spec.ts`).
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { describe, expect, it } from 'vitest';
 import { prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../../src/core/crypto/context';
 import { epochKey, WG } from '../../src/core/log/state';
@@ -97,6 +98,19 @@ async function linkIn(t: TaskWorld, wg: string, task: string, ref: PullRef, extr
 }
 
 type Link = Awaited<ReturnType<typeof linkIn>>;
+
+/** A verified title of `task` in `wg` as the event reader stores it. */
+const titled = (t: TaskWorld, wg: string, task: string, text: string, seq: number): EventEntry => ({
+  org: t.org,
+  scopeId: wg,
+  scopeSeq: seq,
+  receivedAt: null,
+  event: {},
+  status: 'verified',
+  code: null,
+  header: { id: `title-${seq}`, kind: 'task.meta', task, author: t.me.id, ts: '2026-12-01T10:00:00.000Z' },
+  body: { title: text },
+});
 
 /** The hub's one read answering the given links at their places. */
 function oneRead(t: TaskWorld, links: readonly (readonly [string, Link])[]) {
@@ -265,6 +279,46 @@ describe('the overview of one pull request', () => {
     // and back to the overview
     fireEvent.click(screen.getByTestId('deeplink.all.back'));
     await waitFor(() => expect(router.state.location.pathname).toBe(PATH));
+  });
+
+  it('searches the sub-page by the task title and keeps the search text in the fragment', async () => {
+    const t = await taskWorld();
+    profile(t);
+    const [one] = await workgroups(t, 1);
+    base(t, [t.wg, one!], [TASK, OTHER]);
+    putEvents(t.store, t.wg, [titled(t, t.wg, TASK, 'Release notes', 1)]);
+    putEvents(t.store, one!, [titled(t, one!, OTHER, 'Payment fix', 2)]);
+    oneRead(t, [
+      [t.wg, await linkIn(t, t.wg, TASK, EXAMPLE)],
+      [one!, await linkIn(t, one!, OTHER, EXAMPLE, { created_at: '2026-12-03T10:00:00.000Z' })],
+    ]);
+    const { router } = mount(t, SCREEN, `${PATH}/all`);
+    const page = await screen.findByTestId('deeplink.all');
+    await waitFor(() => expect(within(page).getAllByTestId('deeplink.hit')).toHaveLength(2));
+    const search = screen.getByTestId('calm.filter.search');
+    expect(search).toHaveAccessibleName('Search organization, workgroup or task');
+    fireEvent.change(search, { target: { value: 'payment' } });
+    await waitFor(() =>
+      expect(
+        within(page)
+          .getAllByTestId('deeplink.hit')
+          .map((hit) => hit.dataset.task),
+      ).toEqual([OTHER]),
+    );
+    const hash = router.state.location.hash;
+    expect(hash).toContain('q=payment');
+    // a fresh load of the same address (a reload) shows the same search
+    cleanup();
+    mount(t, SCREEN, `${PATH}/all${hash}`);
+    const again = await screen.findByTestId('deeplink.all');
+    await waitFor(() =>
+      expect(
+        within(again)
+          .getAllByTestId('deeplink.hit')
+          .map((hit) => hit.dataset.task),
+      ).toEqual([OTHER]),
+    );
+    expect(screen.getByTestId('calm.filter.search')).toHaveValue('payment');
   });
 
   it('says on the sub-page what could not be searched, and that nothing is linked', async () => {

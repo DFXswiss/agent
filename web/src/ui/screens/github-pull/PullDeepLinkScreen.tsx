@@ -20,7 +20,9 @@
 //   has it); nothing is read.
 //
 // Nothing is kept across loads: every visit, reload and "Try again" reads anew.
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import type { StoreState } from '../../../core/store/store';
+import { selectDirectory, selectTitle } from '../../../core/tasks/directory';
 import { Link, useParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { formatNumber } from '../../../core/i18n';
@@ -273,7 +275,39 @@ function Landing({
   );
 }
 
-/** The sub-page of every link in the shared sub-page shell. */
+const NO_HITS: readonly DeepLinkHit[] = [];
+
+/** What the search of the sub-page matches per link (by `hitKey`): the names its row shows - the organization, the
+ *  workgroup and the task's title as the store holds them (`Place`, `PullRow`) - and the task's number. Read as one
+ *  text from the store, so the selector's answer stays equal while no name changes. */
+function useHitTexts(hits: readonly DeepLinkHit[]): ReadonlyMap<string, string> {
+  const { app } = useAppEnv();
+  const select = useCallback(
+    (state: StoreState): string =>
+      hits
+        .map((hit) => {
+          const directory = selectDirectory(hit.org)(state);
+          const row = state.tasks.tasks[hit.link.taskId];
+          const title = row === undefined ? null : selectTitle(row.wg_id, row.task_id, row.title_event_id)(state);
+          return [
+            directory.orgName ?? '',
+            directory.workgroups.get(hit.link.wg) ?? '',
+            title?.status === 'verified' ? title.text : '',
+            row?.number === undefined ? '' : `#${row.number}`,
+          ].join(' ');
+        })
+        // a name never holds NUL: the one separator a title cannot break
+        .join('\u0000'),
+    [hits],
+  );
+  const joined = useStore(select, app.store);
+  return useMemo(() => {
+    const lines = joined.split('\u0000');
+    return new Map(hits.map((hit, index) => [hitKey(hit), lines[index] ?? '']));
+  }, [hits, joined]);
+}
+
+/** The sub-page of every link in the shared sub-page shell, with a search over the names its rows show. */
 function AllLinks({ pull, status }: { readonly pull: PullRef; readonly status: Status }) {
   const { t } = useI18n();
   const sorts = useMemo<readonly SortDef<DeepLinkHit>[]>(
@@ -285,14 +319,20 @@ function AllLinks({ pull, status }: { readonly pull: PullRef; readonly status: S
   );
   const name = pullLabel(pull);
   const found = status.kind === 'ready' ? status.found : null;
+  const hits = found?.hits ?? NO_HITS;
+  const texts = useHitTexts(hits);
+  const text = useCallback((hit: DeepLinkHit) => texts.get(hitKey(hit)) ?? '', [texts]);
   return (
     <FullListPage<DeepLinkHit>
       title={t('pulls.deeplink.all.title', { name })}
       back={{ to: deepLinkPath(pull), label: t('pulls.deeplink.all.back', { name }) }}
       listId="pulls.deeplink"
-      items={found?.hits ?? []}
+      items={hits}
       getKey={hitKey}
       Row={Hit}
+      text={text}
+      searchLabel={t('pulls.deeplink.all.search')}
+      searchPlaceholder={t('pulls.deeplink.all.search')}
       sorts={sorts}
       ready={found !== null}
       testId="deeplink.all"

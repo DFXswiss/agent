@@ -323,6 +323,7 @@
   "deeplink.invalid.text": "A pull request address has the form /github/<owner>/<repository>/pull/<number>, like its address on GitHub.",
   "deeplink.all.title": "Every linked task of pull request {name}",
   "deeplink.all.back": "Pull request {name}",
+  "deeplink.all.search": "Search organization, workgroup or task",
   "deeplink.all.sort.newest": "Newest first",
   "deeplink.all.sort.oldest": "Oldest first",
   "deeplink.all.empty": "No task of the organizations and workgroups you read is linked to this pull request.",
