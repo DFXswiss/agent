@@ -130,6 +130,8 @@ set in the image from its build argument, never in the environment file of a hos
 `unknown`.
 A hub from before `COMMIT` refuses it like any unknown name, so an environment's image build sets it only
 once the environment's branch contains it (`../runbooks/platform-release.md` §0.1).
+`SLOW_REQUEST_MS` (1 to 600000, default 1000): a request that takes longer writes the log line `hub.slow`, and an event loop that does not answer for longer writes `hub.stall` (`08-monitoring.md` §3.1).
+A hub from before `SLOW_REQUEST_MS` refuses it like any unknown name, so an environment sets it only once its branch contains it.
 Any other `AGENT_HUB_*` name is refused (`AGENT_HUB_TEST_*` belongs to the test suites).
 
 **Runner downloads (ADR-074 §7).**
@@ -4159,7 +4161,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `builds?` for a central executor that announced `central.builds` (ADR-538 §4c point 2, `agent_hub.centralbuilds.store.executor_orders`): its running image builds `[{build_id,rule,head,state,step,attempt,device,placement,size,sha256}]`.
     In it `rule` is the rule's item of the build's version as the root signed it, `step` the step the build orders (`judge`, `fetch`, `publish`, null while the device builds) and `attempt` the retries so far.
     `build_rules?` next to `builds`: the newest signed item of every build rule, removed ones included (`executor_section`, at most 1000), which the executor verifies and judges a rule's conflict with the other rules against.
-  - `central_builds?` (ADR-538 §4c point 3, `agent_hub.centralbuilds.store.device_orders`): for a platform device that announced `ci.central_build`, the builds placed on it that it builds or uploads, `[{build_id,executor,channel,task_id,cpus,timeout_seconds,max_bytes,head,placement,state}]` - no repository, branch, image or tag; absent for every other device.
+  - `central_builds?` (ADR-538 §4c point 3, `agent_hub.centralbuilds.store.device_orders`): for a platform device that announced `ci.central_build`, the builds placed on it that it builds or uploads, `[{build_id,executor,channel,task_id,org_id,wg_id,session_id,cpus,timeout_seconds,max_bytes,head,placement,state}]` - no repository, branch, image or tag; absent for every other device.
+    `org_id`, `wg_id` and `session_id` are the fixed task's organization, workgroup and newest main session (`store.with_owners`): the device checks and ends the build by that organization's credit and bills the CI VM to that session; a build whose task the hub no longer holds or that has no main session is not placed (a placed one stops) and ends `error` with `no_owner`.
     ADR-538 §4b (step P4, `agent_hub.central.device_state`): `api` 3, with `limits.api` 6, adds the fields below, each list at most `PAGE` (500) entries, oldest first, and a runner before it ignores them, so it keeps the behaviour of `api` 2.
     Every entry of `operations` names `handover` (the registration's mark), `boot_key` and `boot_sig` (null without `handover`; 04-crypto.md §4.15f);
     `checks` for a central executor the open pre-check requests the hub named it for (`[{operation_id,session_id,device_id,type,at}]`);
@@ -4188,7 +4191,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     at most `limit` events and at most 4 MiB of stored event bytes over all scopes (always at least one event; a scope that leaves events behind ends the page, `more` true; HOT-29);
     per scope only events sealed with an epoch at or above the first epoch the device held by the hub's verified log (the epochs whose holders include it, 05-runner.md §2.3), lowered to the epochs of the keys of an invitation package it accepted and to the oldest epoch of a wrap stored for it - the older ones are never returned, so the cursor moves past them with the first page,
     except `settings.skills` of the org scope, which comes of every epoch (ADR-433 §1); a pull with cursors and without `kinds` records the scopes it drained (`device_presence.inbox_drained`, `02-data-model.md` §2.1; kept, but the placement no longer reads it, ADR-819 §4).
-    A kind of a feature that is off in the hub's environment is no kind here either: `kinds` that names it is `400 request_invalid` `/kinds`, exactly as for a name that is no kind (ADR-906 §11)
+    A kind of a feature that is off in the hub's environment is no kind here either: `kinds` that names it is `400 request_invalid` `/kinds`, exactly as for a name that is no kind (ADR-906 §11).
+    `&task=` and `&ref=` (UUIDv7) narrow every scope to the events of one task or with one header `ref`, `&heads=true` adds `heads: {<scope_id>: <scope_seq>}`, the present position of every requested scope read in the same snapshot (ADR-538 §6a: a device begins a new workgroup scope at its present position and fetches older events only as named); a pull with either filter records no drained scopes
 - Endpoint: `GET /v1/device/vnc/{request}` (WebSocket)
   - Right: device_addressed: the device of an active `vnc.open` root
   - Request → Response: the device's end of a VNC tunnel (ADR-106 §3, §4.10): `{"type":"paired"}` once the owner's client joined, then binary records relayed unchanged
@@ -4666,6 +4670,7 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
     A `401`/`403` of a further subscription that names another version than the record's current one blocks nothing and is no act of the session (an older one: a token a later write replaced; a newer one: a version the hub does not hold yet).
     One that names the current version blocks nothing while the record was written within 180 s before the refusal or after it, and later blocks that version, which the record's next version ends.
     A `401`/`403` without a version, of a subscription record written within 60 s before the refusal or after it, blocks nothing (the request may still have carried the token its renewal revoked).
+    The 60 s of grace after the order do not hold for a `401`/`403` of a session whose earlier orders named no other access and were all carried out, a first placement above all (`limits.Observed.before`, ADR-818 §6 amendment 2026-12-17).
     A success is taken from the `usage` item of a session (output tokens).
     The block of a record of the organization ends by itself (`ended_at`, `ended_by`) at a readable `quota` reading of the record, or at a `usage` item with output tokens and `at` of a session whose order in effect at `at` named the record, that comes after the block and after the record's current version was written.
     After such an end the record is on probation until a `usage` item with output tokens of a request made after the end, at most for 24 hours: one session at a time is placed on it, a further one 600 s after the newest such placement.

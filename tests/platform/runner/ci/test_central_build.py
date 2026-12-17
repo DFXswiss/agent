@@ -1,6 +1,6 @@
 """The runner device's job of a central image build (ADR-538 section 4c point 3; `agent_runner.ci.central_build`):
 the reports, the `ci.job` rows billed to the rule's task, the build in its own task and the upload, with the archive
-channel and the CI area's build driven through their seams."""
+channel and the build driven through their seams (the build itself: `test_area.py`, central image builds)."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_runner.central import buildseams
+from agent_runner.central import buildrun, buildseams
 from agent_runner.ci import central_build
 from agent_runner.credentials import cache
 from agent_runner.reconcile.engine import Run
@@ -55,13 +55,18 @@ def audited(monkeypatch: pytest.MonkeyPatch) -> list[Mapping[str, Any]]:
 
 
 def test_the_seams_of_the_device_wait_for_the_archive_channel(tmp_path: Path) -> None:
+    """The build itself is built (`test_area.py`, central image builds); the channel comes with task #1589."""
     for call in (
         buildseams.fetch_head(None, ORDER, tmp_path / "h"),
         buildseams.upload_image(None, ORDER, tmp_path / "i"),
-        buildseams.run_build(None, ORDER, tmp_path / "h"),
     ):
         with pytest.raises(buildseams.Missing):
             asyncio.run(call)
+
+
+def test_the_area_of_a_central_build_writes_no_audit_row_of_its_own() -> None:
+    """The `ci.job` rows of a central build come from `carry`; the area's own `audit` operation writes nothing."""
+    assert asyncio.run(central_build._no_audit({"action": "ci.job"})) is None
 
 
 def test_the_job_item_names_the_task_never_the_repository() -> None:
@@ -137,6 +142,57 @@ def test_every_failure_of_a_build_is_reported_failed(
     assert not (tmp_path / f"{BUILD_ID}.head").exists()
 
 
+@pytest.mark.parametrize(("stopped", "workvm_id"), [("fetch_head", None), ("run_build", "wvm-0123abcd")])
+def test_a_build_the_hub_no_longer_orders_ends_its_job_row_withdrawn(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    hub: Hub,
+    audited: list[Mapping[str, Any]],
+    *,
+    stopped: str,
+    workvm_id: str | None,
+) -> None:
+    """`_forget` cancels the build while its head is fetched (no VM yet) or while it runs in its VM: the `ci.job` row
+    ends `failed` with the reason `withdrawn`, the duration and the VM the build had, before the cancel goes on; the
+    hub gets no report (it moved the placement on already) and the head leaves the spool."""
+    begun = asyncio.Event()
+
+    async def fetch(context: Any, order: Mapping[str, Any], target: Path) -> None:
+        target.write_bytes(b"head")
+        if stopped == "fetch_head":
+            begun.set()
+            await asyncio.Event().wait()
+
+    async def build(context: Any, order: Mapping[str, Any], head: Path) -> central_build.Built:
+        begun.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError as cancelled:
+            raise central_build.Withdrawn("wvm-0123abcd") from cancelled
+        raise AssertionError("never ends")
+
+    monkeypatch.setattr(buildseams, "fetch_head", fetch)
+    monkeypatch.setattr(buildseams, "run_build", build)
+    ticks = iter([1.0, 4.25])
+
+    async def main() -> None:
+        running = asyncio.ensure_future(
+            central_build.carry(None, ORDER, tmp_path, central_build.State(), clock=lambda: next(ticks))
+        )
+        await begun.wait()
+        running.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await running
+
+    asyncio.run(main())
+    assert hub.posted == [{"build_id": BUILD_ID, "outcome": "started"}]
+    assert [row["detail"]["stage"] for row in audited] == ["accepted", "ended"]
+    ended = audited[-1]
+    assert (ended["result"], ended["detail"]["result"], ended["detail"]["reason"]) == ("failed", "failed", "withdrawn")
+    assert (ended["detail"]["duration_ms"], ended["detail"]["workvm_id"]) == (3250, workvm_id)
+    assert not (tmp_path / f"{BUILD_ID}.head").exists()
+
+
 async def _missing(*args: Any) -> Any:
     raise buildseams.Missing("archive_channel")
 
@@ -183,6 +239,7 @@ def test_the_passes_of_a_build_and_its_upload(tmp_path: Path, monkeypatch: pytes
         uploading = {"central_builds": [{**ORDER, "state": "upload"}]}
         for _ in range(4):
             await one(uploading)
+        assert central_build.state_of(context).uploaded == {(BUILD_ID, 2)}
         await one({})
 
     asyncio.run(passes())
@@ -191,9 +248,104 @@ def test_the_passes_of_a_build_and_its_upload(tmp_path: Path, monkeypatch: pytes
     assert uploads == [True, True]  # failed once, sent again once, then done
     assert not archive.exists()  # the executor has it
     kept = central_build.state_of(context)
-    assert kept.uploaded == {(BUILD_ID, 2)}
+    assert kept.uploaded == set()  # the hub orders it no more: forgotten
     assert kept.outcomes == {}
     assert kept.tasks == {}
+
+
+def test_a_fresh_daemon_removes_the_archives_an_earlier_one_left_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hub: Hub
+) -> None:
+    """After a restart the daemon's memory knows no placement, yet the spool may hold a head of a killed build or an
+    image archive of up to 64 GiB: every one whose build the hub no longer orders goes, an ordered build's stays, and a
+    file of another kind is left alone."""
+
+    async def slow(context: Any, order: Mapping[str, Any], path: Path, kept: central_build.State) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(central_build, "upload", slow)
+    context = SimpleNamespace(config=SimpleNamespace(home=tmp_path))
+    spool = tmp_path / central_build.SPOOL
+    spool.mkdir(mode=0o700)
+    left = ["01a27e33-0000-7000-8000-0000000000b7.head", "01a27e33-0000-7000-8000-0000000000b8.image"]
+    for name in (*left, f"{BUILD_ID}.image", "notes.txt"):
+        (spool / name).write_bytes(b"x")
+    (spool / "01a27e33-0000-7000-8000-0000000000b9.image").mkdir()  # no file: left alone
+
+    async def one() -> None:
+        uploading = {"central_builds": [{**ORDER, "state": "upload"}]}
+        await central_build.device_step(cast(Run, SimpleNamespace(context=context, desired=uploading)))
+        for task in central_build.state_of(context).tasks.values():
+            task.cancel()
+        await asyncio.sleep(0)
+
+    asyncio.run(one())
+    assert sorted(path.name for path in spool.iterdir()) == sorted(
+        [f"{BUILD_ID}.image", "notes.txt", "01a27e33-0000-7000-8000-0000000000b9.image"]
+    )
+
+
+def test_the_executors_spool_survives_the_pass_on_the_central_executor(tmp_path: Path, hub: Hub) -> None:
+    """The pass runs on the central executor too, whose desired state orders it steps but no build: its fetched heads,
+    received images and partial uploads stay, because the device's spool is a directory of its own."""
+    assert central_build.SPOOL != buildrun.SPOOL
+    context = SimpleNamespace(config=SimpleNamespace(home=tmp_path))
+    executor_spool = tmp_path / buildrun.SPOOL
+    executor_spool.mkdir(mode=0o700)
+    kept = [f"{BUILD_ID}.head", f"{BUILD_ID}.image", "01a27e33-0000-7000-8000-0000000000b3.image.part"]
+    for name in kept:
+        (executor_spool / name).write_bytes(b"x")
+    executor = {"central": {"builds": [{"build_id": BUILD_ID, "step": "publish"}], "build_rules": []}}
+
+    async def passes() -> None:
+        for desired in (executor, {**executor, "central_builds": []}):
+            await central_build.device_step(cast(Run, SimpleNamespace(context=context, desired=desired)))
+
+    asyncio.run(passes())
+    assert sorted(path.name for path in executor_spool.iterdir()) == sorted(kept)
+    assert list((tmp_path / central_build.SPOOL).iterdir()) == []
+
+
+def test_a_placement_the_hub_no_longer_orders_is_cancelled_and_its_files_go(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hub: Hub
+) -> None:
+    """Lost and placed elsewhere, or `executor_lost`: the build stops (its VM goes with it), its kept outcome is
+    forgotten and its archives leave the spool; another placement's files of a build still ordered stay."""
+    cancelled: list[str] = []
+
+    async def slow(context: Any, order: Mapping[str, Any], spool: Path, kept: central_build.State) -> None:
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.append(str(order["build_id"]))
+            raise
+
+    monkeypatch.setattr(central_build, "carry", slow)
+    context = SimpleNamespace(config=SimpleNamespace(home=tmp_path))
+    spool = tmp_path / central_build.SPOOL
+    other = "01a27e33-0000-7000-8000-0000000000b2"
+
+    async def passes() -> central_build.State:
+        async def one(desired: Any) -> None:
+            await central_build.device_step(cast(Run, SimpleNamespace(context=context, desired=desired)))
+            await asyncio.sleep(0)
+
+        kept = central_build.state_of(context)
+        await one({"central_builds": [ORDER, {**ORDER, "build_id": other, "state": "upload"}]})
+        for name in (f"{BUILD_ID}.head", f"{BUILD_ID}.image", f"{other}.image"):
+            (spool / name).write_bytes(b"x")
+        kept.outcomes[(other, 2)] = {"build_id": other, "outcome": "built"}
+        kept.uploaded.add((other, 1))  # an earlier placement of the build still ordered
+        await one({"central_builds": [{**ORDER, "build_id": other, "state": "upload"}]})
+        return kept
+
+    kept = asyncio.run(passes())
+    assert cancelled == [BUILD_ID]
+    assert not (spool / f"{BUILD_ID}.head").exists()
+    assert not (spool / f"{BUILD_ID}.image").exists()
+    assert (spool / f"{other}.image").exists()  # its placement 2 is still ordered
+    assert (BUILD_ID, 2) not in kept.tasks
+    assert kept.uploaded == set()  # placement 1 of the other build is no longer ordered
 
 
 def test_a_pass_while_a_build_or_its_upload_still_runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
