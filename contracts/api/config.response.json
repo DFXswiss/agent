@@ -229,7 +229,7 @@
         },
         "coordinator_base_merge": {
           "type": "boolean",
-          "description": "ADR-1469: the hub prepares the base merge of a pull request of the working mode coordinator (the files both sides changed, named in the conflict job); no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+          "description": "ADR-1469 (contracts/changes/ADR-1469.md): the hub prepares the base merge of a pull request of the working mode coordinator (the files both sides changed, named in the conflict job); no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         },
         "start_device_capacity": {
           "type": "boolean",
