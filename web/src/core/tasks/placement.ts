@@ -147,16 +147,19 @@ export async function setWorkgroupPlacement(
   return placementOf(answer.placement);
 }
 
-/** `PUT /v1/tasks/{task}/placement`; the answered task row enters the store. */
+/** `PUT /v1/tasks/{task}/placement`; the answered task row enters the store (not after a sign-out). */
 export async function setTaskPlacement(
   context: Pick<TasksContext, 'client' | 'store'>,
   task: string,
   placement: Placement | null,
 ): Promise<TaskRow> {
+  const generation = context.store.generation;
   const answer = await context.client.request('PUT', `/v1/tasks/${encodeURIComponent(task)}/placement`, {
     body: placementBody(placement),
   });
   if (!isRecord(answer) || !isTaskRow(answer.task)) throw new HubError('unavailable', 200);
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation !== generation) return answer.task;
   putTasks(context.store, [answer.task]);
   return answer.task;
 }

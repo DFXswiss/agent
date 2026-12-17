@@ -237,13 +237,14 @@ export function conditionsBody(conditions: AutoMergeConditions): Record<string, 
   };
 }
 
-/** Sets the link's auto-merge (module comment); the hub's answer is stored and returned. */
+/** Sets the link's auto-merge (module comment); the hub's answer is stored (not after a sign-out) and returned. */
 export async function setAutoMerge(
   context: TasksContext,
   link: PullLink,
   setting: AutoMergeSetting,
   conditions: AutoMergeConditions,
 ): Promise<AutoMerge> {
+  const generation = context.store.generation;
   const answer = await context.client.request(
     'PUT',
     `/v1/workgroups/${encodeURIComponent(link.wg)}/pr-links/${link.epoch}/${encodeURIComponent(link.tag)}/auto-merge`,
@@ -251,6 +252,8 @@ export async function setAutoMerge(
   );
   const parsed = parseAutoMerge(answer);
   if (parsed === null) throw new HubError('unavailable', 200);
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation !== generation) return parsed;
   setLinkAutoMerge(context.store, link, parsed);
   return parsed;
 }

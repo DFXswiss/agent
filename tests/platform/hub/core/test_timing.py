@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
 import threading
 import time
 import uuid
@@ -20,21 +21,22 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
+import httpx
 import psycopg
 import pytest
 from fastapi import WebSocket
 from fastapi.responses import JSONResponse, StreamingResponse
 from psycopg import sql
 from psycopg.adapt import PyFormat
-from psycopg_pool import ConnectionPool
+from psycopg_pool import ConnectionPool, PoolTimeout
 from starlette.types import Message, Receive, Scope, Send
 from starlette.websockets import WebSocketDisconnect
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub import cli
 from agent_hub.audit import recorder
-from agent_hub.config import HubConfig
-from agent_hub.db.pool import POOL_OWNER, SESSION, configure
+from agent_hub.config import HubConfig, LokiLogin
+from agent_hub.db.pool import POOL_OWNER, SESSION, configure, open_pool
 from agent_hub.device import signals as device_signals
 from agent_hub.errors import HubError
 from agent_hub.hostbridge import routes as hostbridge_routes
@@ -45,12 +47,14 @@ from agent_hub.http.readlog import ReadLog
 from agent_hub.http.routing import HubRouter, make_spec, route_spec
 from agent_hub.invites import signals as invite_signals
 from agent_hub.jobs import Job, JobRunner
+from agent_hub.loki import client as loki_client
 from agent_hub.modes import signals as modes_signals
 from agent_hub.notifications import signals as notification_signals
 from agent_hub.push import sender as push_sender
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
+from agent_hub.stream import bus as bus_module
 from agent_hub.stream.bus import Bus, encode
 from agent_hub.stream.publish import Audience, Published
 from agent_hub.stream.service import StreamService
@@ -523,6 +527,242 @@ def test_a_client_that_leaves_after_its_body_is_recorded_with_the_answer(
     assert (fields(line)["status"], fields(line)["ms"], fields(line)["budget"]) == ("200", "500.0", "over")
     [found] = figures.snapshot().routes
     assert (found.count, found.over, found.seconds) == (1, 1, 0.5)
+
+
+# --- slow requests and where their time went -------------------------------------------------------------------------
+
+
+def slow_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [record.getMessage() for record in caplog.records if record.getMessage().startswith("hub.slow ")]
+
+
+@pytest.fixture
+def slow_bound(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The bound of a slow request as the process had it, restored after the test."""
+    monkeypatch.setattr(timing, "SLOW_SECONDS", timing.SLOW_SECONDS)
+
+
+def test_a_slow_request_writes_where_its_time_went(
+    timed: HubHarness, lines: pytest.LogCaptureFixture, slow_bound: None
+) -> None:
+    """Below the bound no line `hub.slow`; above it one, with its statements and its wait for the pool (the pool's check
+    of the lent connection is part of it), named by the route's template. A long poll holds on purpose: no such line."""
+    timing.configure(slow_seconds=60.0)
+    assert timed.anon.get(f"/v1/test/timing/item/{PATH_ID}").status_code == 200
+    assert slow_lines(lines) == []
+    timing.configure(slow_seconds=1e-9)
+    assert timed.anon.get(f"/v1/test/timing/item/{PATH_ID}").status_code == 200
+    assert timed.anon.post("/v1/test/timing/poll").status_code == 200
+    [line] = slow_lines(lines)
+    found = fields(line)
+    assert (found["method"], found["route"], found["kind"], found["status"]) == ("GET", TEMPLATE, "plain", "200")
+    assert int(found["statements"]) >= 2
+    assert float(found["ms"]) >= float(found["db_ms"]) > 0
+    assert float(found["pool_wait_ms"]) > 0
+    assert (found["outbound_ms"], found["outbound"]) == ("0.0", "0")
+    assert float(found["thread_wait_ms"]) == 0.0  # the test client's loop has no timed executor
+    assert int(found["in_flight"]) >= 1
+    assert PATH_ID not in line
+    assert SECRET not in line
+
+
+def test_the_waits_of_a_slow_request_add_up(
+    figures: timing.Timings, lines: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, slow_bound: None
+) -> None:
+    """A deterministic clock: each wait counts under the request whose context it runs in."""
+    now = [0.0]
+    monkeypatch.setattr(timing, "time", SimpleNamespace(perf_counter=lambda: now[0]))
+    clock = timing.begin({"type": "http", "method": "POST"}, 0.0)
+    timing.route_found("/v1/test/timing/{item}", "plain")
+    timing.pool_waited(0.25)
+    timing.waited(clock.owner, "thread", 0.125)
+    with timing.outbound_call():
+        now[0] = 0.5
+    now[0] = 2.0
+    clock.started(503)
+    clock.sent()
+    clock.finish()
+    [line] = slow_lines(lines)
+    assert line == (
+        "hub.slow method=POST route=/v1/test/timing/{item} kind=plain status=503 ms=2000.0 db_ms=0.0 statements=0"
+        " pool_wait_ms=250.0 thread_wait_ms=125.0 outbound_ms=500.0 outbound=1 in_flight=1"
+    )
+    # a stream counts at its response start, so a slow start writes the line too
+    lines.clear()
+    stream = timing.begin({"type": "http", "method": "GET"}, 2.0)
+    timing.route_found("/v1/test/timing/stream", "stream")
+    now[0] = 3.5
+    stream.started(200)
+    stream.finish()
+    assert fields(slow_lines(lines)[0])["kind"] == "stream"
+
+
+def test_the_bound_of_a_slow_request_is_above_zero(slow_bound: None) -> None:
+    timing.configure(slow_seconds=0.25)
+    assert timing.SLOW_SECONDS == 0.25
+    for wrong in (0.0, -1.0, float("nan")):
+        with pytest.raises(ValueError, match="above 0"):
+            timing.configure(slow_seconds=wrong)
+    assert timing.SLOW_SECONDS == 0.25
+
+
+def test_a_wait_outside_a_request_and_a_failing_wait(figures: timing.Timings, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A wait without an owner counts nowhere; an unknown wait and a failing context are counted as failures of the
+    measurement and never stop the work."""
+    timing.pool_waited(1.0)
+    timing.waited(None, "pool", 1.0)
+    with timing.outbound_call():
+        pass
+    assert figures.failures == 0
+    owner = timing.Owner("GET", "/v1/x")
+    with pytest.raises(ValueError, match="a wait is one of"):
+        owner.waited("lunch", 1.0)
+    timing.waited(owner, "lunch", 1.0)
+    assert figures.failures == 1
+    monkeypatch.setattr(timing, "CURRENT", Broken())
+    timing.pool_waited(1.0)
+    ran = []
+    with timing.outbound_call():
+        ran.append(True)
+    assert (ran, figures.failures) == ([True], 3)
+    assert (owner.pool_wait_seconds, owner.thread_wait_seconds, owner.outbound_seconds) == (0.0, 0.0, 0.0)
+
+
+def test_the_requests_in_flight(figures: timing.Timings) -> None:
+    """The oldest request that is no long poll; a request leaves at its line, or at its end without one."""
+    assert timing.in_flight(10.0) == timing.InFlight(0, 0.0, "")
+    poll = timing.begin({"type": "http", "method": "POST"}, 1.0)
+    timing.route_found("/v1/test/poll", "long_poll")
+    assert timing.in_flight(10.0) == timing.InFlight(1, 0.0, "")
+    first = timing.begin({"type": "http", "method": "GET"}, 2.0)
+    timing.route_found("/v1/test/{item}", "plain")
+    second = timing.begin({"type": "websocket"}, 3.0)
+    assert timing.in_flight(10.0) == timing.InFlight(3, 8.0, "GET /v1/test/{item}")
+    assert timing.in_flight(1.0) == timing.InFlight(3, 0.0, "GET /v1/test/{item}")  # never negative
+    second.started(101)  # recorded at its accept: an open WebSocket is no longer waiting
+    assert timing.in_flight(10.0).count == 2
+    second.finish()
+    first.finish()
+    poll.finish()
+    assert timing.in_flight(10.0) == timing.InFlight(0, 0.0, "")
+
+
+def test_a_failing_record_of_the_requests_in_flight_never_breaks_a_request(
+    figures: timing.Timings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(timing, "_IN_FLIGHT_LOCK", Broken())
+    clock = timing.begin({"type": "http", "method": "GET"}, 0.0)
+    assert not clock.recorded
+    # its lines are written; entering, counting for the slow line and leaving (at its line and at its end) fail, counted
+    clock.finish()
+    assert figures.failures == 4
+    assert clock.owner.answered  # what still runs in its context is named apart all the same
+    assert timing.CURRENT.get() is None
+
+
+def test_the_executor_counts_the_wait_for_a_thread(figures: timing.Timings) -> None:
+    """Work handed over in a request's context counts its wait for a thread under that request; the executor tells
+    how many threads work and how much waits."""
+    executor = timing.TimedExecutor(1)
+    assert executor.max_workers == 1
+    release = threading.Event()
+    owner = timing.Owner("GET", "/v1/test/{item}")
+    token = timing.CURRENT.set(owner)
+    try:
+        blocking = executor.submit(release.wait, 10)
+        queued = executor.submit(lambda value: value * 2, 21)
+    finally:
+        timing.CURRENT.reset(token)
+    deadline = time.monotonic() + 5
+    while executor.busy != 1 and time.monotonic() < deadline:
+        time.sleep(0.001)
+    assert (executor.busy, executor.queued) == (1, 1)
+    time.sleep(0.05)
+    release.set()
+    assert blocking.result(5) is True
+    assert queued.result(5) == 42
+    executor.shutdown(wait=True)
+    assert (executor.busy, executor.queued) == (0, 0)
+    assert owner.thread_wait_seconds >= 0.05
+    with pytest.raises(RuntimeError):
+        executor.submit(int)
+    assert executor.queued == 0
+
+
+def test_work_cancelled_while_it_waits_for_a_thread_waits_no_more(figures: timing.Timings) -> None:
+    """A request's work cancelled in the queue (its task cancelled, a client gone) never runs: it leaves the count of
+    the waiting work at once, so the watch reports no queue that is not there."""
+    executor = timing.TimedExecutor(1)
+    release = threading.Event()
+    ran: list[bool] = []
+
+    async def run() -> None:
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(executor)
+        blocking = asyncio.ensure_future(asyncio.to_thread(release.wait, 10))
+        waiting = asyncio.ensure_future(asyncio.to_thread(ran.append, True))
+        await asyncio.sleep(0.05)
+        assert (executor.busy, executor.queued) == (1, 1)
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        assert executor.queued == 0
+        release.set()
+        assert await blocking is True
+
+    asyncio.run(run())
+    assert (executor.busy, executor.queued, ran) == (0, 0, [])
+    executor = timing.TimedExecutor(1)
+    release.clear()
+    executor.submit(release.wait, 10)
+    executor.submit(ran.append, True)
+    executor.shutdown(wait=False, cancel_futures=True)
+    release.set()
+    executor.shutdown(wait=True)
+    assert (executor.busy, executor.queued, ran) == (0, 0, [])
+
+
+def test_the_executor_serves_asyncio_and_survives_a_failing_context(
+    figures: timing.Timings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def run() -> tuple[int, timing.Owner]:
+        asyncio.get_running_loop().set_default_executor(timing.TimedExecutor(2))
+        with timing.attributed("test.executor") as owner:
+            return await asyncio.to_thread(lambda: 7), owner
+
+    value, owner = asyncio.run(run())
+    assert value == 7
+    assert owner.thread_wait_seconds > 0
+    executor = timing.TimedExecutor(1)
+    monkeypatch.setattr(timing, "CURRENT", Broken())
+    assert executor.submit(lambda: 8).result(5) == 8
+    executor.shutdown(wait=True)
+    assert figures.failures == 1
+    assert timing.default_workers() == min(32, (os.cpu_count() or 1) + 4)
+
+
+def test_the_pool_counts_a_wait_that_fails(migrated_db: HubDatabase, figures: timing.Timings) -> None:
+    """A borrower that waits in vain for the one connection of a full pool counts that wait too."""
+    pool = open_pool(parse_connection_string(migrated_db.writer_url), min_size=1, max_size=1)
+    try:
+        with pool.connection(), timing.attributed("test.pool") as owner, pytest.raises(PoolTimeout):
+            pool.getconn(timeout=0.05)
+        assert owner.pool_wait_seconds >= 0.05
+    finally:
+        pool.close()
+
+
+def test_a_call_to_the_log_store_is_an_outbound_call(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(loki_client, "transport", httpx.MockTransport(lambda request: httpx.Response(200, json={})))
+
+    async def run() -> tuple[int, timing.Owner]:
+        with timing.attributed("test.outbound") as owner:
+            status, _body = await loki_client.fetch(LokiLogin("https://logs.example", "agent-hub", SECRET), {"q": "x"})
+            return status, owner
+
+    status, owner = asyncio.run(run())
+    assert (status, owner.outbound_calls) == (200, 1)
+    assert owner.outbound_seconds > 0
 
 
 # --- the measurement never breaks the work ---------------------------------------------------------------------------
@@ -1054,7 +1294,7 @@ def test_the_live_bus_threads_have_their_owners(
         bus.stop()
     owners = {item.shape.text: item.owner for item in figures.snapshot().statements}
     assert owners["SELECT %s::text AS bus"] == "thread live_bus.listen"
-    assert owners["SELECT pg_notify(%s, %s)"] == "thread live_bus.send"
+    assert owners[timing.shape_of(bus_module.NOTIFY_ALL).text] == "thread live_bus.send"
 
 
 def test_the_read_log_writer_has_its_owner(

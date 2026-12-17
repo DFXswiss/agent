@@ -280,3 +280,23 @@ It reads Prometheus, so it spans hub restarts.
 - From Prometheus: `sum by (owner, statement) (increase(agent_hub_statements_over_budget_total[1h])) > 0`, joined with `agent_hub_statement_info` on `statement` for the text.
 
 The fields, statuses, owners and what is and is not timed are defined in `agent_hub.http.timing` (module docstring) and pinned by `tests/platform/hub/core/test_timing.py`.
+
+### 7.1 When the hub answers slowly: where the time went
+
+The lines of [08-monitoring.md §3.1](../spec/08-monitoring.md#31-durations-of-hub-requests-and-statements) are written on the hub's standard error, so the container's log and the log egress carry them.
+None of them holds a request's content, a path ID, a token, a client address or a query's values.
+
+- `hub.slow`: one line per request over `AGENT_HUB_SLOW_REQUEST_MS` (default 1000 ms), with its statements' time (`db_ms`), its wait for a pool connection (`pool_wait_ms`), its wait for a worker thread (`thread_wait_ms`) and its outbound calls (`outbound_ms`).
+  Example: `hub.slow method=GET route=/v1/health kind=plain status=200 ms=2731.4 db_ms=1.2 statements=2 pool_wait_ms=2702.9 thread_wait_ms=15.0 outbound_ms=0.0 outbound=0 in_flight=41`.
+- `hub.stall` and `hub.stall_end`: the event loop did not answer for longer than the same bound; `stack` names the code the loop's thread was in.
+  While the loop is blocked no request ends, so no `hub.request` or `hub.slow` line is written in that time: `hub.stall` is then the only trace.
+- `hub.load`: every 10 s while a borrower waits for the pool, work waits for a worker thread, a request has waited longer than the bound or the loop is late, with the counts of the pool, the threads and the database's sessions (`db_lock_waits` for lock waits).
+  Example: `hub.load reason=pool_waiting,threads_queued in_flight=41 oldest_ms=2900.0 oldest="POST /v1/device/outbox" threads_busy=8 threads_queued=23 threads=8 pool_size=10 pool_available=0 pool_waiting=7 pool_max=10 http_connections=63 loop_lag_ms=3.1 db_active=10 db_idle_in_transaction=0 db_lock_waits=6 db_oldest_transaction_ms=2810.2`.
+- `hub.load reason=heartbeat`: at the start and every 5 minutes otherwise.
+  A window without even this line means the process wrote nothing at all; requests that clients gave up on in that window never reached the application.
+
+Reading them for a period in which the health check failed:
+
+- From the container's log: `docker logs --since <start> --until <end> <hub container> 2>&1 | grep -E 'hub\.(slow|stall|load) '`.
+- From the log store: the hub's stream with the line filter `|~ "hub\\.(slow|stall|load) "`, for example through `loki.query` (ADR-775).
+- Which one decides: many `pool_wait_ms` and `reason=pool_waiting` point to an exhausted pool, `thread_wait_ms` and `threads_queued` to exhausted worker threads, `db_lock_waits` and a large `db_oldest_transaction_ms` to a lock held by a long transaction, `hub.stall` to work on the event loop itself, and only heartbeats while clients failed to a hop in front of the hub.

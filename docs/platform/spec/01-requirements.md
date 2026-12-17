@@ -611,8 +611,8 @@ A requirement is done only when all listed tests pass in the hermetic suite (and
 - ID: R-7.8
   - Ref: [§7 b6](../KONZEPT.md#k-7-b6) (optional)
   - Requirement: Capacity-based task distribution.
-  - Decision / interpretation: **Decided, basic version in v1**: deterministic scheduler; free capacity is a yes-or-no check of the eligibility (room for the session), and among the eligible devices the lowest stored load score wins, the smallest device ID among equal scores (rule E-71).
-    ADR-013, ADR-819.
+  - Decision / interpretation: **Decided, basic version in v1**: deterministic scheduler; free capacity is a yes-or-no check of the eligibility (room for the session), and among the eligible devices the smallest occupancy once it takes the work wins, then the lowest stored load score, then the devices in turn (rule E-71 as changed on 2026-12-16).
+    ADR-013, ADR-819, ADR-1452.
   - Comp: HUB
   - Spec: 03 §4.6.2
   - Tests: E2E-38
@@ -1670,8 +1670,9 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: [ADR-796](../adr/796-calm-pages.md), work packages in [calm-pages-work-packages.md](../calm-pages-work-packages.md)
 - ID: E-71
   - Ref: [E-71](../KONZEPT.md#e-71)
-  - Rule (short): Every device gets one load score in percent every 15 seconds, made of the CPU use and the RAM use of the whole device; every measurement is stored; a new session always goes to the device with the lowest score.
-    Nothing else orders the devices: no levels, thresholds, steps or surcharges.
+  - Rule (short): Every device gets one load score in percent every 15 seconds, made of the CPU use and the RAM use of the whole device; every measurement is stored.
+    Changed on 2026-12-16 ([ADR-1452](../adr/1452-all-work-symmetric-across-eligible-runners.md)): all work is distributed symmetrically across the eligible devices - new work goes to the device with the fewest active and reserved work units, the load score decides between equal occupancies, and equal devices take turns; idle work moves towards clearly less occupied devices.
+    No levels, thresholds, steps or surcharges order the devices.
     Whether a device can take the session at all (online, assigned, keys, room for the VM, paid) is a yes-or-no question before the order.
     The hub alone decides; the device measures and reports.
   - Status: gebaut

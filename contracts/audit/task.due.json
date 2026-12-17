@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/task.due.json",
+  "title": "audit detail task.due",
+  "description": "detail of audit rows with action task.due (ADR-906 section 9; contracts/changes/WM-09.md): the job dates.due of the hub recorded that the task's due day was reached - day, the UTC day - and wrote notified notifications task.due (0: the task has no person, or that person does not read the task now or switched the preference due off). One row per task and day, as the row of hub.task_due_day it names.",
+  "type": "object",
+  "properties": {
+    "day": {
+      "$ref": "../common.json#/$defs/work_day"
+    },
+    "notified": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1
+    }
+  },
+  "required": [
+    "day",
+    "notified"
+  ],
+  "additionalProperties": false
+}

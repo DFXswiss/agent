@@ -2,7 +2,9 @@
 // support, the persistence and the stored session (a reload is `locked`, or `unlocked` by the device key of a browser
 // that stays signed in, rule E-40), then the app
 // with its router – or the blocking error page / the unsupported-browser page. Once the hub is known, the long-task
-// early warning starts (ADR-086 section 5), signed in or not; its code is a lazy chunk (not in the first load).
+// early warning starts (ADR-086 section 5), signed in or not; its code is a lazy chunk (not in the first load). The
+// error texts of the locale are a lazy chunk as well, loaded next to the configuration check, so the error page and the
+// app show them from their first page.
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Credentials } from '../../core/account/ceremony';
@@ -10,7 +12,7 @@ import { Prefs, type PrefStorage } from '../../core/account/prefs';
 import { AppSession, exclusiveOf } from '../../core/account/session';
 import { checkConfig, type ConfigResult } from '../../core/config/check';
 import type { LiveShare } from '../../core/net/shared';
-import { createI18n, pickLocale } from '../../core/i18n';
+import { createI18n, loadErrorTexts, pickLocale } from '../../core/i18n';
 import { Persist } from '../../core/persist';
 import { appStore, type Store } from '../../core/store';
 import { setConfig } from '../../core/store/slices/config';
@@ -74,7 +76,7 @@ export async function boot(input: BootInput): Promise<ConfigResult> {
       </StrictMode>,
     );
   page(<BootLoader />);
-  const result = await checkConfig({ fetch, rootKey, origin });
+  const [result] = await Promise.all([checkConfig({ fetch, rootKey, origin }), loadErrorTexts(i18n.locale)]);
   if (!result.ok) {
     page(<ErrorPage code={result.code} />);
     return result;
@@ -100,6 +102,8 @@ export async function boot(input: BootInput): Promise<ConfigResult> {
     share: input.share ?? null,
   });
   await app.restore();
+  // the locale of the person's setting may differ from the browser's (App)
+  await loadErrorTexts(pickLocale(store.getState().session.locale, languages));
   root.render(
     <StrictMode>
       <App env={{ app, credentials: input.credentials, origin }} languages={languages} />

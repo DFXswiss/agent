@@ -250,7 +250,9 @@ def test_a_device_that_fails_one_point_is_no_candidate_whatever_its_score(
     decision = pick([failing, other])
     assert isinstance(decision, Placement), name
     assert decision.device_id == B
-    assert decision.detail == f"score=99 new_vm=yes pinned=no candidates={B}:99 not_eligible={A}:{word}"
+    assert (
+        decision.detail == f"score=99 new_vm=yes pinned=no candidates={B}:99 occupied={B}:0/1 not_eligible={A}:{word}"
+    )
     # alone it takes no session: there is no last resort
     assert isinstance(pick([failing]), NoPlacement)
 
@@ -367,7 +369,10 @@ def test_a_chosen_device_is_taken_while_eligible_and_its_score_decides_nothing()
     decision = pick([dev(A, load=100), dev(B, load=1)], preferred=A)
     assert decision == Placement(A, 8000)
     assert isinstance(decision, Placement)
-    assert decision.detail == f"score=100 new_vm=yes pinned=yes candidates={A}:100,{B}:1 not_eligible=-"
+    assert (
+        decision.detail
+        == f"score=100 new_vm=yes pinned=yes candidates={A}:100,{B}:1 occupied={A}:0/1,{B}:0/1 not_eligible=-"
+    )
 
 
 def test_a_chosen_device_that_cannot_take_the_session_is_left_for_another() -> None:
@@ -376,7 +381,8 @@ def test_a_chosen_device_that_cannot_take_the_session_is_left_for_another() -> N
     assert decision == Placement(B, 8000)
     assert isinstance(decision, Placement)
     assert decision.detail == (
-        f"score=40 new_vm=yes pinned=no preferred={A}:offline candidates={B}:40,{C}:60 not_eligible={A}:offline"
+        f"score=40 new_vm=yes pinned=no preferred={A}:offline candidates={B}:40,{C}:60"
+        f" occupied={B}:0/1,{C}:0/1 not_eligible={A}:offline"
     )
     # a chosen device that is no candidate at all: the choice as without one, nothing named
     assert pick([dev(B, load=40)], preferred=A) == pick([dev(B, load=40)])
@@ -549,11 +555,12 @@ def test_the_placement_names_the_scores_of_all_candidates() -> None:
     assert isinstance(decision, Placement)
     assert decision.device_id == C
     assert decision.detail == (
-        f"score=12 new_vm=yes pinned=no candidates={C}:12,{B}:72,{A}:97 not_eligible={D}:none,{E}:stale(45),{F}:offline"
+        f"score=12 new_vm=yes pinned=no candidates={C}:12,{B}:72,{A}:97"
+        f" occupied={C}:0/1,{B}:0/1,{A}:0/1 not_eligible={D}:none,{E}:stale(45),{F}:offline"
     )
     alone = pick([dev(A, load=64, vm="running")])
     assert isinstance(alone, Placement)
-    assert alone.detail == f"score=64 new_vm=no pinned=no candidates={A}:64 not_eligible=-"
+    assert alone.detail == f"score=64 new_vm=no pinned=no candidates={A}:64 occupied={A}:0/1 not_eligible=-"
     # the text is no part of the decision
     assert alone == Placement(A, 2500)
     assert NoPlacement("load_unknown", detail="x") == NoPlacement("load_unknown")
@@ -853,7 +860,9 @@ def test_a_device_that_does_not_run_the_tasks_model_is_no_candidate() -> None:
     decision = choose([outdated(A, load=1), dev(B, load=90)], now=NOW)
     assert decision == Placement(B, 8000)
     assert isinstance(decision, Placement)
-    assert decision.detail == f"score=90 new_vm=yes pinned=no candidates={B}:90 not_eligible={A}:outdated"
+    assert (
+        decision.detail == f"score=90 new_vm=yes pinned=no candidates={B}:90 occupied={B}:0/1 not_eligible={A}:outdated"
+    )
     found = judge([outdated(A), outdated(B, online=False), outdated(C, keys=False), outdated(D, unpaid=True)], NOW)
     assert found.eligible == ()
     assert [(item.device_id, reason) for item, reason in found.not_eligible] == [
@@ -896,7 +905,8 @@ def test_a_chosen_device_that_does_not_run_the_model_is_left_for_one_that_does()
     assert decision == Placement(B, 8000)
     assert isinstance(decision, Placement)
     assert decision.detail == (
-        f"score=90 new_vm=yes pinned=no preferred={A}:outdated candidates={B}:90 not_eligible={A}:outdated"
+        f"score=90 new_vm=yes pinned=no preferred={A}:outdated candidates={B}:90"
+        f" occupied={B}:0/1 not_eligible={A}:outdated"
     )
     assert choose([outdated(A)], now=NOW, preferred=A) == NoPlacement(DEVICE_OUTDATED)
     assert choose([outdated(A, online=False), outdated(B)], now=NOW, preferred=A) == NoPlacement(DEVICE_OUTDATED)

@@ -34,7 +34,7 @@ Every event is returned exactly as stored: the canonical header text, `ct` and `
 from __future__ import annotations
 
 import json
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -94,6 +94,15 @@ def head(connection: Connection, scope_id: UUID) -> int:
     """The current `scope_seq` of a scope (0 without events)."""
     row = connection.execute("SELECT seq FROM hub.scope_head WHERE scope_id = %s", (scope_id,)).fetchone()
     return 0 if row is None else int(row[0])
+
+
+def heads(connection: Connection, scope_ids: Sequence[UUID]) -> dict[UUID, int]:
+    """The current `scope_seq` of each scope of `scope_ids` (0 without events), in one statement (`head` of many)."""
+    rows = connection.execute(
+        "SELECT scope_id, seq FROM hub.scope_head WHERE scope_id = ANY(%s)", (list(scope_ids),)
+    ).fetchall()
+    found = {row[0]: int(row[1]) for row in rows}
+    return {scope_id: found.get(scope_id, 0) for scope_id in scope_ids}
 
 
 def stored_json(row: tuple[Any, ...]) -> dict[str, Any]:

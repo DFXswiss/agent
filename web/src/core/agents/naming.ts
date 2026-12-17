@@ -184,11 +184,14 @@ export async function renameAgent(context: TasksContext, task: TaskRow, input: s
   const name = input === null ? null : checkName(input);
   if (input !== null && name === null) throw new SendError('params_invalid');
   if (!canRename(context.store.getState(), task.org_id, task.wg_id)) throw new SendError('forbidden');
+  const generation = context.store.generation;
   const event = await sealWg(context, task.org_id, task.wg_id, task.task_id, AGENT_NAME_KIND, { name });
   const answer = await context.client.request('POST', '/v1/events', { body: { events: [{ event }] } });
   const result = isRecord(answer) && Array.isArray(answer.results) ? answer.results[0] : null;
   if (!isRecord(result) || result.scope_id !== task.wg_id || !Number.isSafeInteger(result.scope_seq)) {
     throw new HubError('unavailable', 200);
   }
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation !== generation) return;
   await context.ingest(task.org_id, task.wg_id, [{ scope_seq: result.scope_seq as number, received_at: null, event }]);
 }

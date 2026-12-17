@@ -2,8 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-get.request.json",
   "title": "GET /v1/tasks/{task} request",
-  "description": "query parameters",
+  "description": "query parameters: tz (while the feature work_management is on) - the reader's time zone of reader.overdue",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "tz": {
+      "$ref": "../common.json#/$defs/reader_tz"
+    }
+  },
   "additionalProperties": false
 }

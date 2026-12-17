@@ -53,6 +53,9 @@ ROW_KEYS = (
     "key",
     # the two estimates and the time spent of a task (ADR-906 section 9, WM-16b), likewise
     "time",
+    # the start and the due date of a task (ADR-906 section 5, WM-09), likewise
+    "start_date",
+    "due_date",
 )
 ATTENTION_KEYS = ("overview", "situation")
 

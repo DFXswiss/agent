@@ -25,6 +25,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 
 from agent_hub.config import ConfigError, load_config
+from agent_hub.http import timing
 from agent_hub.pulls import github_app
 from agent_hub.pulls.github_app import (
     AppCredentials,
@@ -336,6 +337,17 @@ def test_the_app_jwt_is_rs256_for_nine_minutes(app_credentials: AppCredentials, 
         padding.PKCS1v15(),
         hashes.SHA256(),
     )
+
+
+def test_each_call_to_github_is_an_outbound_call_of_its_owner(app: GitHubApp, github: GitHub) -> None:
+    """The token exchange and the query count as two outbound calls of the request or job that made them
+    (`outbound_ms` of a slow request's line), also a call that fails."""
+    github.token()
+    github.queue("/graphql", ok(rate()), httpx.ConnectError("down"))
+    with timing.attributed("test.outbound") as owner:
+        query(app)
+        assert failure(app).code == "unreachable"
+    assert owner.outbound_calls == 3
 
 
 def test_the_token_is_taken_once_and_kept_in_memory(

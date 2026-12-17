@@ -44,10 +44,11 @@ def _capacity(context: HubContext, user: UUID, org: str | None, range_id: str | 
 
 
 def _runner_usage(context: HubContext, user: UUID, org: str | None, range_id: str | None) -> dict[str, Any]:
+    now = context.clock()
     org_id = capacity.parse_org(org)
-    window = capacity.parse_window(range_id, context.clock())
+    window = capacity.parse_window(range_id, now)
     with context.pool.connection() as connection:
-        return capacity.runner_usage(connection, org_id, user, window)
+        return capacity.runner_usage(connection, org_id, user, window, now)
 
 
 def _overview(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:

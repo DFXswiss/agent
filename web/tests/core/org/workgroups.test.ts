@@ -205,4 +205,15 @@ describe('archive and rename', () => {
       code: 'forbidden',
     });
   });
+
+  it('reads nothing in when the hub answers the rename after a sign-out', async () => {
+    const { w, one } = await setup();
+    w.client.on('POST /v1/events', () => {
+      // a sign-out while the name is sent
+      w.store.reset();
+      return { results: [{ id: 'x', scope_id: w.org, scope_seq: 100, replayed: false }] };
+    });
+    await expect(renameWorkgroup(w.context, w.org, one, 'Renamed')).resolves.toBeUndefined();
+    expect(w.ingested).toEqual([]);
+  });
 });

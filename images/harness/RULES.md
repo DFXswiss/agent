@@ -729,6 +729,7 @@ repository keeps its tests in the work VMs, because GitHub's runners cost minute
   In
   DFXswiss/agent nothing is held, and no re-run or label starts a heavy suite there; only a person's manual start
   does.
+  The one exception there is the release gate on the newest head of `staging` (ADR-1065 section 8 of DFXswiss/agent).
   Before the Review 1 comment of a head, DFXswiss/agent starts no check of it at all (ADR-902); posting that
   comment starts its light checks, so a head without checks before it is no failure.
 - An artefact only a workflow of the repository produces (visual baselines, goldens) comes from that workflow, started
@@ -800,6 +801,8 @@ A new head needs a new Review 1 comment before its next full run.
   So an agent sets `ci` on a draft only after that comment, and the platform then dispatches the gate for the head (ADR-1145).
   Heavy suites never start automatically - only by hand (`workflow_dispatch`, or the platform command
   `/agent-ci run <head sha> [<check> ...]` as a pull request comment).
+  The one exception is the release gate of DFXswiss/agent, which starts the heavy suites on the newest head of
+  `staging` itself, once per head (ADR-1065 section 8 of DFXswiss/agent).
   A newer commit cancels the CI of the older one.
   Only the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from the repository's own
   branch) keep their light checks without a Review 1 comment.
@@ -1137,7 +1140,7 @@ the reviews, the CI, the conflicts, the closing comment and Ready - and you writ
    Then end your turn; never start the reviews, wait for checks or decide what comes next yourself.
 2. The platform then gives you one job at a time as a prompt of the platform (not a person) that starts with
    `Platform job` and names the pull request, the head and the job's steps: start a review run, fix review findings,
-   fix red checks, resolve a conflict, post the closing comment, or ask the person.
+   re-run a red check once, fix red checks, resolve a conflict, post the closing comment, or ask the person.
    Do exactly that job on the same pull request and its branch, then end your turn: the hub reads the result itself.
 3. Never merge, close or replace the pull request, and never open a second one for the same change.
 4. You may switch the mode off (`task.mode` with `on: false`) when the person asks for it; then the sections above
