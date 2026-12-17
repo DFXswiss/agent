@@ -32,8 +32,8 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1395: `GET /v1/me/github-identities` holds as [M25](#m25).
 - Routes: 525 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
 - Measured per request: 42 rows - 14 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 28 held (section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 holds, its figures of a wrong scene set aside).
-- Partly measured: 6 rows.
-- Not measured: 356 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Partly measured: 12 rows (since #1505: the six rows of [P5](#p5)).
+- Not measured: 350 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
 - The newest entries: #1417 and #1419 [M10](#m10) to [M12](#m12), #1415 [M16](#m16) to [M21](#m21), #1437 [M32](#m32) (the violation V15 of #1415, repaired), #1397 [M22](#m22) to [M24](#m24) (their IDs since #1438), #1384 [M30](#m30) and [M31](#m31) (renumbered by #1446; #1440 had renumbered them as well, and its IDs are gone), #1394 [M26](#m26).
 
@@ -594,6 +594,14 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - By the decision of 2026-12-16 in task 01a27f02 ("If the head is not slower than the base within noise, the outliers are the VM"), these single requests are the contention of the shared work VM and no violation.
 - Partly measured because a request over 100 ms was seen on a shared VM: a run on a dedicated machine would make it held.
 
+### P5
+
+- Calls: the four routes of the approval passkeys, `POST /v1/passkeys/register/finish` (a further passkey, a first registration, a recovery) and `DELETE /v1/me/registration`, over 100,000 sign-in passkeys, 100,000 approval passkeys and 100,000 used ceremonies of other users (`tests/platform/hub/auth/test_approval_passkeys_timing.py`).
+- On staging run 50103289851 (heavy suite, GitHub's runners) single requests went over 100 ms: approval passkey finish 296.8 ms (p99 25.0, median 7.0), first registration 236.4 ms, recovery 120.5 ms; the other routes held with a p99 three to four times their median.
+- Measured 2026-12-17 for #1505 on one 4-core work VM with PostgreSQL 16, 200 requests per route after 20 warm ones, base 250e7d1 and the head of #1505 (which only adds `quiet` after the seed): every request of every route below 12 ms on both, the slowest of each route 2.7 to 11.3 ms at the head.
+- What made the requests on the runners slow is not proven: the seed was not quieted before the measurement, and the run's logs show `COMMIT` statements of 156.9 and 214.9 ms in another timing test; the work VM reproduced neither.
+- Partly measured because a request over 100 ms was seen on a shared runner and the work VM showed none: a run of the quieted test on GitHub's runners decides whether the calls hold.
+
 ## Findings
 
 These are listed as the owner asked; they are no calls of their own.
@@ -948,10 +956,10 @@ Its figures with that change are [M30](#m30).
 | GET | `/v1/me/agents` | browser | plain | not measured |
 | POST | `/v1/me/agents` | browser | plain | open, section 5 |
 | DELETE | `/v1/me/agents/{agent_id}` | browser | plain | not measured |
-| GET | `/v1/me/approval-passkeys` | browser | plain | not measured |
-| POST | `/v1/me/approval-passkeys/register/begin` | browser | plain | not measured |
-| POST | `/v1/me/approval-passkeys/register/finish` | browser | plain | not measured |
-| DELETE | `/v1/me/approval-passkeys/{credential_id}` | browser | plain | not measured |
+| GET | `/v1/me/approval-passkeys` | browser | plain | partly measured [P5](#p5) |
+| POST | `/v1/me/approval-passkeys/register/begin` | browser | plain | partly measured [P5](#p5) |
+| POST | `/v1/me/approval-passkeys/register/finish` | browser | plain | partly measured [P5](#p5) |
+| DELETE | `/v1/me/approval-passkeys/{credential_id}` | browser | plain | partly measured [P5](#p5) |
 | GET | `/v1/me/attention/summary` | browser | plain | violation [V14](#v14) |
 | GET | `/v1/me/audit` | browser | plain | not measured |
 | GET | `/v1/me/bundles/recovery` | browser | plain | not measured |
@@ -980,7 +988,7 @@ Its figures with that change are [M30](#m30).
 | DELETE | `/v1/me/push-subscriptions/{id}` | browser | plain | not measured |
 | GET | `/v1/me/quotas` | browser | plain | not measured |
 | POST | `/v1/me/recovery/begin` | browser | plain | not measured |
-| DELETE | `/v1/me/registration` | browser | plain | not measured |
+| DELETE | `/v1/me/registration` | browser | plain | partly measured [P5](#p5) |
 | PUT | `/v1/me/settings` | browser | plain | not measured |
 | GET | `/v1/me/subscriptions` | browser | plain | violation [V10](#v10) |
 | GET | `/v1/me/subscriptions/summary` | browser | plain | violation [V11](#v11) |
@@ -1089,7 +1097,7 @@ Its figures with that change are [M30](#m30).
 | POST | `/v1/passkeys/login/begin` | anon | plain | not measured |
 | POST | `/v1/passkeys/login/finish` | anon | plain | not measured |
 | POST | `/v1/passkeys/register/begin` | anon_or_browser | plain | not measured |
-| POST | `/v1/passkeys/register/finish` | anon_or_browser | plain | not measured |
+| POST | `/v1/passkeys/register/finish` | anon_or_browser | plain | partly measured [P5](#p5) |
 | DELETE | `/v1/passkeys/{credential_id}` | browser | plain | not measured |
 | DELETE | `/v1/personal-rules/{id}` | browser | plain | not measured |
 | GET | `/v1/personal-rules/{id}` | browser | plain | not measured |

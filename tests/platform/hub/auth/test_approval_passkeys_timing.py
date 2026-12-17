@@ -67,9 +67,10 @@ SELECT decode(md5('m' || i) || md5('n' || i), 'hex'), %(user)s, '\\x04'::bytea |
 ANALYZE hub.passkey, hub.approval_passkey, hub.ceremony
 """
 SEEDED = ("hub.passkey", "hub.approval_passkey", "hub.ceremony")
-"""The tables `VOLUME` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`): without it the
-server's checkpoint and autovacuum of the 300,000 seeded rows fell into the measured calls (single calls of 120 to 297
-ms in run 50103289851, where the same routes' median was 7 ms)."""
+"""The tables `VOLUME` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING "Tests
+marked `timing`"), so the server's checkpoint and autovacuum of the 300,000 seeded rows cannot fall into a measured call
+(run 50103289851 had single calls of 120 to 297 ms where the same routes' median was 7 ms; the seed is one possible
+cause, `docs/platform/hub-call-inventory.md` P5)."""
 POINT = b"\x04" + bytes.fromhex("ab" * 64)
 NO_CONTRACT = {"contract": False}
 """The measured registrations add a key per call, so `excludeCredentials` grows beyond what the contracts allow in
