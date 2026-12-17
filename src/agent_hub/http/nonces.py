@@ -17,7 +17,7 @@ so the nonce is on the disk before that answer leaves. The nonce of a request th
 or unchanged write) reaches the disk with the next flush of the log writer, at most three times `wal_writer_delay`
 later (600 ms by default). Only a crash of the database inside that span forgets it; the request's time window of 120
 s (`agent_hub.auth.gate.TIME_WINDOW_SECONDS`) still bounds a replay of such a request, and a replay needs the signed
-request itself, which only the hub received.
+request itself, which only the hub and its TLS reverse proxy received.
 """
 
 from __future__ import annotations
