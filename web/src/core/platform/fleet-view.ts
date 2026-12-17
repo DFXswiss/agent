@@ -94,9 +94,10 @@ export interface Hardware {
   readonly variant: string | null;
 }
 
-const MAC_TYPES = /^(?:Mac|MacBook|iMac)$/i;
+// exactly as the profiler writes them: a host name such as "imac" or "macbook" is no hardware name of a Mac
+const MAC_TYPES = /^(?:Mac|MacBook|iMac)$/;
 const CHIP = /^M\d+$/;
-const VARIANTS = /^(?:Pro|Max|Ultra)$/i;
+const VARIANTS = /^(?:Pro|Max|Ultra)$/;
 
 /** The parts of a hardware name in the form a Mac reports it (module comment): `<type> [<model>] [<chip>
  *  [<variant>]]`. Null for every other name – a Linux model, a host name, a name with words after the variant –, which
@@ -166,11 +167,13 @@ export const NUMERIC_SORTS: readonly DeviceSort[] = ['cores', 'ram', 'disk', 'ac
  *  figures (a device without the figure before every other), by state (the ones that need attention first, then
  *  online before offline, then open before paused), by the hub's active work (its sessions, then its VMs; a device
  *  whose work the hub did not send before every other), by their VMs, and by the hub's shares of CPU and memory (a
- *  device without a share before every other). */
+ *  device without a share before every other). The model is ordered by what its column shows (`model`, by default the
+ *  model of the hardware name): the page also shows a whole hardware name there that is not of a Mac's form. */
 export function deviceOrder(
   column: DeviceSort,
   name: (device: FleetDevice) => string,
   locale: string,
+  model: (device: FleetDevice) => string = (device) => hardwareOf(device.name_hint)?.model ?? '',
 ): (a: FleetDevice, b: FleetDevice) => number {
   const share = (value: number | null | undefined) => value ?? -1;
   const state = (device: FleetDevice) =>
@@ -190,7 +193,7 @@ export function deviceOrder(
     // numeric: the shown names carry numbers ("· no. 2" before "· no. 10")
     name: (a, b) => text(name(a), name(b)),
     type: part('type'),
-    model: part('model'),
+    model: (a, b) => text(model(a), model(b)),
     chip: part('chip'),
     variant: part('variant'),
     cores: figure('cores'),

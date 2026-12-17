@@ -1484,7 +1484,7 @@ describe('platform overview: devices of one model and their work', () => {
       'Variante',
       'CPU-Kerne (logisch)',
       'RAM gesamt',
-      'Speicher gesamt',
+      'Platte gesamt',
       'Zustand',
       'Aktive Arbeit',
       'Alle VMs',
@@ -1669,7 +1669,13 @@ describe('platform overview: the hardware of every device', () => {
     expect(order().slice(-2)).toEqual([DEVICE, OTHER_DEVICE]);
     sortBy('chip');
     expect(order().slice(0, 2)).toEqual([OTHER_DEVICE, DEVICE]);
-    for (const column of ['type', 'model', 'variant']) {
+    // the model by what its column shows: the whole Linux model sorts among the Mac models
+    await waitFor(() =>
+      expect(within(row(THIRD)).getByTestId('platform-fleet.device.model')).toHaveAttribute('data-raw'),
+    );
+    sortBy('model');
+    expect(order()).toEqual([FOURTH, FIFTH, THIRD, OTHER_DEVICE, DEVICE]);
+    for (const column of ['type', 'variant']) {
       sortBy(column);
       expect(header(column)).toHaveAttribute('aria-sort', 'ascending');
     }
@@ -1716,10 +1722,10 @@ describe('platform overview: the hardware of every device', () => {
     mount(w, at, '/platform/fleet/all', {}, 'de');
     await waitFor(() => expect(devices()).toHaveLength(5));
     expect(within(row(OTHER_DEVICE)).getByTestId('platform-fleet.device.hardware-line')).toHaveTextContent(
-      /^Typ: MacBook · Modell: Pro · Chip: M4 · Variante: Max · CPU-Kerne \(logisch\): 14 · RAM gesamt: 36 GiB · Speicher gesamt: 100 GiB$/,
+      /^Typ: MacBook · Modell: Pro · Chip: M4 · Variante: Max · CPU-Kerne \(logisch\): 14 · RAM gesamt: 36 GiB · Platte gesamt: 100 GiB$/,
     );
     expect(
-      within(screen.getByTestId('platform-fleet.all.sort')).getByRole('option', { name: 'grösster Speicher' }),
+      within(screen.getByTestId('platform-fleet.all.sort')).getByRole('option', { name: 'grösste Platte' }),
     ).toBeInTheDocument();
   });
 });

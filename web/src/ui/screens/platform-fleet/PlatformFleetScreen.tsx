@@ -522,6 +522,21 @@ function HardwareFigure(props: { readonly value: number | null; readonly format:
   return <span className="whitespace-nowrap">{orNone(props.value, props.format)}</span>;
 }
 
+/** The model a row shows (`HardwarePart`): the model of the hardware name, else a whole name that is not of a Mac's
+ *  form, else nothing. */
+const shownModel = (item: DeviceItem): string => item.hardware?.model ?? item.rawHardware ?? '';
+
+/** The ascending order of the rows by a column (`deviceOrder`), by the name and the model as the rows show them. */
+function itemOrder(column: DeviceSort, items: readonly DeviceItem[], locale: string) {
+  const byDevice = new Map(items.map((item) => [item.device, item]));
+  return deviceOrder(
+    column,
+    (device) => byDevice.get(device)!.name,
+    locale,
+    (device) => shownModel(byDevice.get(device)!),
+  );
+}
+
 /** The catalog keys of the hardware columns, in their order. */
 const HARDWARE_HEADERS = {
   type: 'platform-fleet.col.type',
@@ -567,8 +582,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
   const [sort, setSort] = useState<TableSort | null>(null);
   const rows = useMemo(() => {
     if (sort === null) return items;
-    const shown = new Map(items.map((item) => [item.device, item.name]));
-    const compare = deviceOrder(sort.column as DeviceSort, (device) => shown.get(device)!, locale);
+    const compare = itemOrder(sort.column as DeviceSort, items, locale);
     const turn = sort.direction === 'asc' ? 1 : -1;
     return [...items].sort((a, b) => turn * compare(a.device, b.device));
   }, [items, sort, locale]);
@@ -935,8 +949,7 @@ export function PlatformFleetAllScreen() {
       { id: 'newest', label: t('platform-fleet.sort.newest'), compare: () => 0 },
       // then the choices: the devices that need attention first, and the columns – a number with the most first
       ...(['state', ...DEVICE_SORTS.filter((column) => column !== 'state')] as const).map((column) => {
-        const shown = new Map(items.map((item) => [item.device, item.name]));
-        const compare = deviceOrder(column, (device) => shown.get(device)!, locale);
+        const compare = itemOrder(column, items, locale);
         const turn = NUMERIC_SORTS.includes(column) ? -1 : 1;
         return {
           id: column,

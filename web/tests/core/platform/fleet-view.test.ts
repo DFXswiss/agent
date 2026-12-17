@@ -213,6 +213,19 @@ describe('the orders of the devices', () => {
       [...listed].sort(deviceOrder(column, () => '', 'en')).map((device) => device.device_id);
     expect(sorted('type')).toEqual([FOURTH, DEVICE, THIRD, OTHER]);
     expect(sorted('model')).toEqual([FOURTH, THIRD, OTHER, DEVICE]);
+    // the model as its column shows it: here the whole name of the fourth device, which is no Mac's
+    const shownModel = (device: FleetDevice) =>
+      device.device_id === FOURTH ? 'dfx-builder' : (hardwareOf(device.name_hint)?.model ?? '');
+    expect(
+      [...listed].sort(deviceOrder('model', () => '', 'en', shownModel)).map((device) => device.device_id),
+    ).toEqual([FOURTH, THIRD, OTHER, DEVICE]);
+    const raw = (device: FleetDevice) => (device.device_id === FOURTH ? 'Q-box' : shownModel(device));
+    expect([...listed].sort(deviceOrder('model', () => '', 'en', raw)).map((device) => device.device_id)).toEqual([
+      THIRD,
+      OTHER,
+      FOURTH,
+      DEVICE,
+    ]);
     // the chips by their number: M3 before M4 before M10
     expect(sorted('chip')).toEqual([FOURTH, DEVICE, THIRD, OTHER]);
     // the base chip has no variant
@@ -366,6 +379,11 @@ describe('the hardware of a device', () => {
       'Mac Studio M3 Turbo',
       'Mac Studio M3Ultra',
       'Macintosh',
+      // a host name in another case is no name the profiler writes
+      'imac',
+      'macbook',
+      'mac mini M4',
+      'Mac Studio M3 ultra',
       '   ',
       '',
       undefined,
