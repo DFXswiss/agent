@@ -474,6 +474,8 @@ export async function readTaskFields(context: TasksContext, task: FieldsTarget):
     // an answer after a sign-out writes nothing into the next person's store
     if (context.store.generation !== generation) throw new SendError('unauthorized');
     await context.ingest(task.org_id, task.wg_id, read.events);
+    // a sign-out while the page entered the store: nothing is judged or built on the next person's store
+    if (context.store.generation !== generation) throw new SendError('unauthorized');
     found = read.events.length > 0;
     // the newest event read must have verified (or be locked): one that did not leaves the current set unknown, and
     // nothing is built on an older one or on none (`fields_locked`)
@@ -482,8 +484,6 @@ export async function readTaskFields(context: TasksContext, task: FieldsTarget):
     }
     before = found ? null : read.nextBefore;
   }
-  // a sign-out while the last page entered the store
-  if (context.store.generation !== generation) throw new SendError('unauthorized');
   // read to the start without any: the task has no set (known as empty, `knownTaskFields`)
   if (!found) {
     const list = taskFieldsList(task);

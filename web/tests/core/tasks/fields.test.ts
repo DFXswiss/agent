@@ -976,6 +976,19 @@ describe('reading the set of a task before an edit', () => {
     expect(t.store.getState().pages).toBe(pages);
   });
 
+  it('refuses with unauthorized, not as locked, when a sign-out comes while a page with a set enters the store', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({
+      events: [{ scope_seq: 8, received_at: null, event: { header: { id: 'x' } } }],
+      next_before: null,
+    }));
+    t.context.ingest.mockImplementationOnce(async () => {
+      // a sign-out while the page enters the store: its newest event is not settled in the next person's store
+      t.store.reset();
+    });
+    expect(await rejects(readTaskFields(t.context, row(t, { task_id: T2 })))).toBe('unauthorized');
+  });
+
   it('runs the edits of one task one at a time, each on a fresh read, and applies only label changes', async () => {
     const t = await taskWorld();
     const task = row(t, { task_id: T1 });

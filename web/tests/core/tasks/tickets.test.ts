@@ -368,6 +368,23 @@ describe('edit', () => {
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
   });
 
+  it('refuses with unauthorized, not as locked, when a sign-out comes while a page with a task.meta enters the store', async () => {
+    const t = await taskWorld();
+    const task = row(t);
+    t.client
+      .on(`GET /v1/scopes/${t.wg}/events`, () => ({
+        events: [{ scope_seq: 8, received_at: null, event: { header: { id: 'x' } } }],
+        next_before: null,
+      }))
+      .on('POST /v1/events', () => ({ results: [{ id: 'm', scope_id: t.wg, scope_seq: 12 }] }));
+    t.context.ingest.mockImplementationOnce(async () => {
+      // a sign-out while the page enters the store: its newest event is not settled in the next person's store
+      t.store.reset();
+    });
+    expect(await rejects(readMeta(t.context, task))).toBe('unauthorized');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
   it("reads the task's own task.meta until every field is named, then writes over the fields it read", async () => {
     const t = await taskWorld();
     const task = row(t);
