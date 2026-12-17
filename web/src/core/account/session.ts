@@ -241,7 +241,7 @@ export class AppSession {
     }
     if (identity === null) return;
     try {
-      await this.#unlock(identity);
+      if (!(await this.#unlock(identity))) return;
     } catch (caught) {
       // another identity than the registered one can never unlock either
       if (caught instanceof CryptoError && caught.code === 'decrypt_failed') await forget();
@@ -294,8 +294,11 @@ export class AppSession {
 
   /** `GET /v1/me` into the store (profile, locale, orgs); returns the body. */
   async loadMe(): Promise<Readonly<Record<string, unknown>>> {
+    const generation = this.store.generation;
     const me = await this.client.request('GET', '/v1/me');
     if (!isRecord(me) || me.user_id !== this.userId) fail('header_invalid');
+    // an answer after a sign-out writes nothing into the next person's store
+    if (this.store.generation !== generation) return me;
     setProfile(this.store, me);
     setLocale(this.store, settingsLocale(me));
     setTheme(this.store, settingsTheme(me));
@@ -308,8 +311,7 @@ export class AppSession {
    * `unlocked`.
    */
   async unlock(identity: Identity): Promise<void> {
-    await this.#unlock(identity);
-    await this.#stayOnBrowser(identity);
+    if (await this.#unlock(identity)) await this.#stayOnBrowser(identity);
   }
 
   /**
@@ -390,20 +392,33 @@ export class AppSession {
     // signed out (or in again) while the hub answered: nothing of the old session is stored again
     if (this.#session?.keyId !== stored.keyId) return;
     await persist.saveSession(renewed);
+    // signed out (or in again) while the entry was written: the old session neither comes back into memory nor stays
+    // stored (a new sign-in's entry is left as it is)
+    if (this.#session?.keyId !== stored.keyId) {
+      const left = await persist.loadSession().catch(() => null);
+      if (left?.keyId === stored.keyId) await persist.clearSession().catch(() => undefined);
+      return;
+    }
     this.#take(renewed);
     sessionRenewed(this.store);
   }
 
-  async #unlock(identity: Identity): Promise<void> {
+  /** The unlock itself; false when a sign-out came in between (then nothing of it is in the store). */
+  async #unlock(identity: Identity): Promise<boolean> {
+    const generation = this.store.generation;
     const me = await this.loadMe();
     if (!sameIdentity(identity, me.identity)) fail('decrypt_failed');
+    // an answer after a sign-out writes nothing into the next person's store: no identity, no phase `unlocked`
+    if (this.store.generation !== generation) return false;
     setIdentity(this.store, identity);
     const runner = this.#jobs();
     const orgs = meOrgs(me);
     for (const org of orgs) ensureOrg(this.store, org.org_id);
     await Promise.all(orgs.map((org) => runner.trigger('login', org.org_id)));
+    if (this.store.generation !== generation) return false;
     setPhase(this.store, 'unlocked');
     this.#startInterval();
+    return true;
   }
 
   /**
@@ -644,12 +659,16 @@ export class AppSession {
 
   /** What the task flows need (`core/tasks`): store, client, the log job and the event reader of this session. */
   get tasks(): TasksContext {
+    const generation = this.store.generation;
+    // a late caller after a sign-out writes nothing into the next person's store: no new runner, no jobs, no events
+    const current = () => this.store.generation === generation;
     return {
       store: this.store,
       client: this.client,
       now: this.#now,
-      refreshLog: (org) => this.#jobs().trigger('log', org),
+      refreshLog: (org) => (current() ? this.#jobs().trigger('log', org) : Promise.resolve(false)),
       ingest: (org, scopeId, items) => {
+        if (!current()) return Promise.resolve();
         this.#jobs();
         return this.#reader!.ingest(org, scopeId, items);
       },
@@ -666,7 +685,10 @@ export class AppSession {
       model_id: typeof settings.model_id === 'string' ? settings.model_id : null,
       locale,
     };
+    const generation = this.store.generation;
     const saved = await this.client.request('PUT', '/v1/me/settings', { body });
+    // an answer after a sign-out writes nothing into the next person's store
+    if (this.store.generation !== generation) return;
     setProfile(this.store, { ...profile, settings: isRecord(saved) ? saved : body });
     setLocale(this.store, locale);
   }
@@ -683,8 +705,11 @@ export class AppSession {
       locale,
       theme,
     };
+    const generation = this.store.generation;
     const saved = await this.client.request('PUT', '/v1/me/settings', { body });
     if (!isRecord(saved) || saved.theme !== theme) throw new HubError('unavailable', 200);
+    // an answer after a sign-out writes nothing into the next person's store
+    if (this.store.generation !== generation) return;
     setProfile(this.store, { ...profile, settings: saved });
     setLocale(this.store, locale);
     setTheme(this.store, theme);

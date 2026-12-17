@@ -249,6 +249,18 @@ describe('renameAgent', () => {
     expect(await rejects(renameAgent(t.context, row, 'x'))).toBe('log_fork');
   });
 
+  it('reads nothing into the store when the person signed out while the hub took the name', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t) as TaskRow;
+    t.client.on('POST /v1/events', () => {
+      t.store.reset();
+      return answer(t)();
+    });
+    await expect(renameAgent(t.context, row, 'Login doctor')).resolves.toBeUndefined();
+    expect(t.client.of('POST /v1/events')).toHaveLength(1);
+    expect(t.ingested).toHaveLength(0);
+  });
+
   it('is offered to writers of the workgroup only', async () => {
     const t = await taskWorld();
     expect(canRename(t.store.getState(), t.org, t.wg)).toBe(true);

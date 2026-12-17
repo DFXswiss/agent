@@ -448,6 +448,18 @@ describe('ensureOwnName', () => {
     expect(w.ingested.flatMap((item) => item.items)).toHaveLength(0);
   });
 
+  it('reads nothing into the store when the person signed out while the hub took the name', async () => {
+    const { w } = await setup();
+    elsewhere(w);
+    w.client.on('POST /v1/events', () => {
+      w.store.reset();
+      return { results: [{ scope_id: w.org, scope_seq: 100 }] };
+    });
+    expect(await ensureOwnName(w.context, w.org, [w.org, 'other'])).toBe('written');
+    expect(w.client.of('POST /v1/events')).toHaveLength(1);
+    expect(w.ingested.flatMap((item) => item.items)).toHaveLength(0);
+  });
+
   it('runs once per user, org and store after a success, and again after a failure', async () => {
     const { w } = await setup();
     elsewhere(w);
