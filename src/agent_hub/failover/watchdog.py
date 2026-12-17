@@ -25,10 +25,11 @@ every hub process) ends a session that stays longer:
   of the window, however long that takes (`at_terminal`).
 - **Not stalled yet:** a `resuming` main session of an active monitor whose `resuming` carries no reason (a runner
   before ADR-1495 section 7, which resumed it for a monitor run without a wake reason and left it `resuming`) while a
-  run on that very session was reported `ok` after the resume began and within the last `MAX_SECONDS['resuming']`, at
-  most `GUARD_FACTOR` x `MAX_SECONDS['resuming']` (3600 s) after the resume began (`monitor_runs`). A resume a fixed
-  runner names (`platform_wake`) that does not end, a resume past the bound and one whose runs stop reporting `ok`
-  are judged as before: a real stall is ended and the next attempt heals it.
+  run on that very session was reported `ok` after the resume began and within the last `MAX_SECONDS['resuming']` and
+  no prompt routed to the session is still undelivered, at most `GUARD_FACTOR` x `MAX_SECONDS['resuming']` (3600 s)
+  after the resume began (`monitor_runs`). A resume a fixed runner names (`platform_wake`) that does not end, a resume
+  for an undelivered prompt (which a fixed runner also starts without a reason), a resume past the bound and one whose
+  runs stop reporting `ok` are judged as before: a real stall is ended and the next attempt heals it.
 - **A stop that does not end** (`stopping`): the hub ends the session `stopped` with the reason `stalled`; nothing is
   started again (a person or a closing task asked for the stop); the hint `reconcile` goes to its device. A session
   the device ends for a move (`stopping` with `device_short`, or one with an open release mark, ADR-631 section 3 step
@@ -184,24 +185,31 @@ run on the session reported `ok` after its resume began and within the last `MAX
 monitor may run (`monitor_runs`)."""
 
 
-def monitor_runs(connection: Connection, session_id: UUID, since: datetime, now: datetime) -> bool:
+def monitor_runs(connection: Connection, task_id: UUID, session_id: UUID, since: datetime, now: datetime) -> bool:
     """A `resuming` main session of a runner before the fix whose VM demonstrably runs (ADR-1495 section 7): its newest
     transition is the `resuming` without a reason that such a runner's `prompts.wake.wake_vm` sent - it left the session
-    `resuming` although its agent was ready -, a run of its task's active monitor on this very session was reported
-    `ok` after the resume began (`since`) and within the last `MAX_SECONDS['resuming']`, and the resume began less than
-    `GUARD_FACTOR` x `MAX_SECONDS['resuming']` ago. A fixed runner names its resume (`platform_wake`, or another wake
-    reason), so its `resuming` that does not end is a real stall and is ended as any other; so is every resume past the
-    bound, since a run needs only the VM, not the agent - the automatic next attempt then heals it."""
+    `resuming` although its agent was ready -, no prompt of the queue routed to the session is still undelivered, a run
+    of its task's active monitor on this very session was reported `ok` after the resume began (`since`) and within the
+    last `MAX_SECONDS['resuming']`, and the resume began less than `GUARD_FACTOR` x `MAX_SECONDS['resuming']` ago.
+
+    A fixed runner names its resume for a wake (`platform_wake`, or another wake reason), so its `resuming` that does
+    not end is a real stall and is ended as any other. A fixed runner also resumes without a reason for a prompt of the
+    queue (a person's prompt to a suspended session); that resume waits for the prompt's delivery, so a session that
+    holds an undelivered prompt is never guarded (`undelivered_since`) - an older runner's `wake_vm` resume for a
+    monitor run carries none and stays covered. Every resume past the bound is ended as well, since a run needs only
+    the VM, not the agent - the automatic next attempt then heals it."""
     if since <= now - timedelta(seconds=GUARD_FACTOR * MAX_SECONDS[RESUMING]):
         return False
     recent = now - timedelta(seconds=MAX_SECONDS[RESUMING])
     found = connection.execute(RUNS_OK_SQL, (session_id, session_id, since, recent)).fetchone()
-    return found is not None and bool(found[0])
+    if found is None or not found[0]:
+        return False
+    return undelivered_since(connection, task_id, session_id) is None
 
 
 def _due(connection: Connection, task: TaskRow, found: Watched, now: datetime) -> bool:
     """The locked session is still to be ended now (module docstring)."""
-    if found.state == RESUMING and found.depth == 0 and monitor_runs(connection, found.id, found.since, now):
+    if found.state == RESUMING and found.depth == 0 and monitor_runs(connection, task.id, found.id, found.since, now):
         return False
     if found.state in WAITING:
         if found.holds:  # a quota or credit pause began since the candidates were read
@@ -272,7 +280,7 @@ def run(context: Any) -> int:
             due = lost_prompt(waits[session_id], since, now)
         elif state == RESUMING and depth == 0 and overdue(state, since, now):
             with transaction(context.pool) as connection:
-                due = not monitor_runs(connection, session_id, since, now)
+                due = not monitor_runs(connection, task_id, session_id, since, now)
         else:
             waited = waits.get(session_id)
             due = overdue(state, delivering_since(since, waited), now) and not at_terminal(state, depth, waited)

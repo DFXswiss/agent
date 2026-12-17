@@ -358,7 +358,7 @@ def test_a_resuming_monitor_session_whose_runs_report_ok_is_not_stalled(desk: De
     assert run(desk) == 0
     assert mains(desk, task)[0][1] == "resuming"
     with desk.hub.pool.connection() as connection:
-        assert watchdog.monitor_runs(connection, UUID(first), since, desk.hub.clock())
+        assert watchdog.monitor_runs(connection, UUID(task), UUID(first), since, desk.hub.clock())
     # its runs stop reporting `ok` for `MAX_SECONDS['resuming']`: judged as before, the real stall is ended
     desk.hub.clock.advance(watchdog.MAX_SECONDS["resuming"])
     keep_online(desk)
@@ -410,6 +410,22 @@ def test_the_guard_of_an_older_runner_ends_after_3600_s(desk: Desk) -> None:
     assert mains(desk, task)[0][1] == "resuming"
     _runs_until(desk, task, first, 300)  # 3600 s after the resume began, the runs still `ok`
     assert desk.hub.clock() >= since + timedelta(seconds=watchdog.GUARD_FACTOR * limit)
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_a_resume_for_a_queued_prompt_with_ok_runs_is_a_real_stall(desk: Desk) -> None:
+    """Review 2: a fixed runner resumes a suspended session without a reason for a prompt of the queue (a person's
+    prompt), and that resume waits for the prompt's delivery. A session that holds an undelivered prompt is not guarded:
+    resumed without a reason, its monitor's runs reporting `ok` every 5 minutes, it is ended `stalled` after
+    `MAX_SECONDS['resuming']`, not only after 3600 s."""
+    task, first, _follow = waiting_with_a_prompt(desk, "suspended")
+    assert desk.scene.writer.browser.put(f"/v1/tasks/{task}/modes/monitor", json={}).status_code == 200
+    desk.transition(first, "resuming", None, device=placed_on(desk, first))
+    with desk.hub.pool.connection() as connection:
+        assert watchdog.undelivered_since(connection, UUID(task), UUID(first)) is not None
+    _runs_until(desk, task, first, watchdog.MAX_SECONDS["resuming"])
     keep_online(desk)
     assert run(desk) == 1
     assert mains(desk, task)[0][1:3] == ("failed", "stalled")

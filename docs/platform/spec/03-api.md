@@ -1834,8 +1834,8 @@ The code `device_failed` names both triggers: the device failed (below), or it r
   `stalled` by the hub, `reconcile` to the device, then the automatic next attempt; `stopping` beyond 10 min ends
   `stopped` with `stalled`.
   A main session in `prompt_delivering` without a prompt of the queue to deliver waits in its terminal (ADR-544) and is never stalled (`at_terminal`).
-  A `resuming` main session of an active monitor whose `resuming` carries no reason (a runner before ADR-1495 section 7) is not ended while a run of that monitor on that session was reported `ok` after the resume began and within the last 20 min, for at most 60 min after the resume began (`monitor_runs`).
-  A named resume (`platform_wake`), one past 60 min, runs that stop reporting `ok` and a mode that is off are a real stall, ended as above and started again by the next attempt.
+  A `resuming` main session of an active monitor whose `resuming` carries no reason (a runner before ADR-1495 section 7) is not ended while a run of that monitor on that session was reported `ok` after the resume began and within the last 20 min and no prompt routed to the session is still undelivered, for at most 60 min after the resume began (`monitor_runs`).
+  A named resume (`platform_wake`), a resume for an undelivered prompt (a fixed runner resumes for a prompt of the queue without a reason), one past 60 min, runs that stop reporting `ok` and a mode that is off are a real stall, ended as above and started again by the next attempt.
   A main session `idle` or `suspended` that holds a prompt undelivered for 5 min (prompt and
   state both that old; not a model-quota wait or a credit or budget stop) is ended the same way, and the attempt takes
   the prompt at once, without the wait.

@@ -10,7 +10,9 @@
   lock (`Deliverer.lock`). The resume carries the reason `records.PLATFORM_WAKE`: no prompt of the runner's queue
   follows it (a monitor run brings none, a wake brings a prompt of the platform), so the journal makes the session
   `idle` once its resumed agent is ready (`records.WAKE_REASONS`, `sessions.journal`) - before, it stayed `resuming`
-  until the hub's watchdog failed it `stalled` (ADR-1495 section 7).
+  until the hub's watchdog failed it `stalled` (ADR-1495 section 7). It resumes through `Resumer.wake`: a resume that
+  must be tried again (`retry`) before its request went to a guest (`unsent`) puts the session back to `suspended`,
+  where the next round of its caller resumes it again, instead of leaving it `resuming` until the watchdog.
 """
 
 from __future__ import annotations
@@ -43,7 +45,7 @@ async def wake_vm(deliverer: Any, session_id: str) -> Any:
         found = await records.get(conn, session_id)
     if found is None or found.state in records.FINAL:
         return None
-    if found.state == "suspended" and await deliverer.resumer.resume(found, reason=records.PLATFORM_WAKE) != RESUMED:
+    if found.state == "suspended" and await deliverer.resumer.wake(found, reason=records.PLATFORM_WAKE) != RESUMED:
         return None
     async with env.transaction() as conn:
         current = await records.get(conn, session_id)

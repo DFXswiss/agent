@@ -134,12 +134,19 @@ It also amends [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) §2: th
   The journal makes the session `idle` once its resumed agent is ready; a platform prompt the guest types then begins its turn (`idle` -> `working`), a refused or lost one leaves the session `idle`, where `pings.wake` hands it over again, and the idle rule suspends it later as any idle session.
   The `resuming` transition names `platform_wake` to the hub, which accepts every reason of the form (ADR-706 did the same for `telegram_wake`).
   Test: `tests/platform/runner/prompts/test_terminal.py::test_a_session_resumed_by_wake_vm_is_idle_once_its_agent_is_ready` (the real resume through the guest double and the real journal; without the fix the session stays `resuming` after the ready report).
-- **Runner version** (E-89): not raised.
-  The hub needs nothing an older runner does not carry out: it accepts the reason, and its guard below covers an older runner's monitor sessions until the runner is updated; an older runner keeps the former behaviour for the wakes of `pings.wake` and `modes.drivers`.
+- **A resume that reached no guest** (runner, a bug fix of the same path): `wake_vm` resumed through `Resumer.resume`, so a resume that answered `retry` before its request went to a guest (`unsent`) left the session `resuming` after moving it from `suspended`.
+  `pings.wake` never retried it (its candidates are `idle` or `suspended`), and the session waited 1200 s for the hub's watchdog.
+  `wake_vm` now resumes through `Resumer.wake` with the reason `platform_wake`, which puts such a session back to `suspended` (`_suspended_again`), as it already did for a person's terminal; a resume whose request went out keeps `resuming` for the guest's ready report.
+  Test: `test_terminal.py::test_a_wake_vm_resume_that_reached_no_guest_goes_back_to_suspended` (fails without the fix).
+- **Runner version** (E-89): not raised for either runner fix.
+  The hub needs nothing an older runner does not carry out: it accepts the reason, and its guard below covers an older runner's monitor sessions until the runner is updated; an older runner keeps the former behaviour for the wakes of `pings.wake` and `modes.drivers` and for a resume that reached no guest.
+  Neither fix depends on the hub.
 - **Hub guard** (`agent_hub.failover.watchdog.monitor_runs`), only for the resumes of older runners: the watchdog does not fail a `resuming` main session of an active monitor whose newest transition is a `resuming` without a reason (a runner before this fix).
-  It holds only while a run of that monitor on that very session was reported `ok` after the resume began and within the last `MAX_SECONDS['resuming']`, and at most `GUARD_FACTOR` x `MAX_SECONDS['resuming']` (3600 s) after the resume began.
-  A run needs only the VM, not the agent, so ok runs never prove the agent ready: the guard is bounded, and a fixed runner's resume carries `platform_wake`, so a `resuming` of it that does not end is a real stall.
-  A real stall - a named resume past 1200 s, a resume past 3600 s, runs that stop reporting `ok` for 1200 s, or the monitor's mode off - is failed `stalled` as before, and the automatic next attempt (ADR-371 section 1) and the monitor's placement (§1) heal it.
+  It holds only while a run of that monitor on that very session was reported `ok` after the resume began and within the last `MAX_SECONDS['resuming']`, while no prompt of the queue routed to the session is still undelivered (`watchdog.undelivered_since`), and at most `GUARD_FACTOR` x `MAX_SECONDS['resuming']` (3600 s) after the resume began.
+  A fixed runner also resumes without a reason, for a prompt of the queue (a person's prompt to a suspended session); that resume waits for the prompt's delivery, so a session holding an undelivered prompt is never guarded, while an older runner's `wake_vm` resume for a monitor run carries none and stays covered.
+  A run needs only the VM, not the agent, so ok runs never prove the agent ready: the guard is bounded, and a fixed runner's wake carries `platform_wake`, so a `resuming` of it that does not end is a real stall.
+  A real stall - a named resume past 1200 s, a resume for an undelivered prompt past 1200 s, a resume past 3600 s, runs that stop reporting `ok` for 1200 s, or the monitor's mode off - is failed `stalled` as before, and the automatic next attempt (ADR-371 section 1) and the monitor's placement (§1) heal it.
+  Test: `tests/platform/hub/failover/test_watchdog.py::test_a_resume_for_a_queued_prompt_with_ok_runs_is_a_real_stall` (a person's prompt routed to the suspended monitor session, `resuming` without a reason, `ok` runs every 5 minutes: failed `stalled` at 1200 s; fails without the fix).
 
 ## Consequences
 

@@ -397,6 +397,8 @@ class Deliverer:
         self.reasons.append(reason)
         return self.outcome
 
+    wake = resume  # `prompts.wake.wake_vm` resumes through `Resumer.wake`
+
     async def advance(self, session_id: str) -> None:
         self.advanced.append(session_id)
         if self.hands:

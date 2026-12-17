@@ -151,6 +151,7 @@ What existed (and is reused, not duplicated):
   is away is the device failure's (ADR-087), which moves or keeps its sessions.
 - Not stalled: a main session in `prompt_delivering` without a prompt of the queue to deliver waits in its terminal for the person ([ADR-544](544-window-ssh-tmux-attach.md), `at_terminal`).
   Nor, since [ADR-1495](1495-monitor-self-heal-deadman.md) section 7 and only for the resume of a runner before that fix (a `resuming` without a reason), a `resuming` main session of an active monitor while a run of that monitor on that session was reported `ok` after the resume began and within the last 20 min, for at most 60 min after the resume began (`monitor_runs`).
+  The guard never holds while a prompt routed to the session is still undelivered: a fixed runner resumes for such a prompt without a reason too.
   A named resume, one past 60 min, runs that stop reporting `ok` and a mode that is off are a real stall, which is ended and then started again by section 1.
 - A start, resume or delivery beyond its maximum: the hub ends the session `failed` with the new reason **`stalled`**
   (actor the hub), sends its device the hint `reconcile` (the runner no longer finds the session in its desired state

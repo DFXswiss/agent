@@ -97,6 +97,8 @@ class Deliverer:
         self.reasons.append(reason)
         return self.outcome
 
+    wake = resume  # `prompts.wake.wake_vm` resumes through `Resumer.wake`
+
 
 @pytest.fixture
 def held(monkeypatch: pytest.MonkeyPatch) -> set[str]:

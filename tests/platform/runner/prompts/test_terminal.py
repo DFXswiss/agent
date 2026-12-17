@@ -145,6 +145,34 @@ def test_a_session_resumed_by_wake_vm_is_idle_once_its_agent_is_ready(rig: Rig) 
     run(rig, body)
 
 
+def test_a_wake_vm_resume_that_reached_no_guest_goes_back_to_suspended(rig: Rig) -> None:
+    """Review 2: `wake_vm`'s resume answers `retry` before its request went to a guest (`unsent`) after it moved the
+    session from `suspended` to `resuming`. As for a terminal's wake (`Resumer.wake`), the session goes back to
+    `suspended`, so the next round of `pings.wake` (whose candidates are `idle` or `suspended`) resumes it again,
+    instead of leaving it `resuming` for 1200 s until the hub's watchdog. A resume whose create went out keeps
+    `resuming`."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        pk.guest.fail["health"] = GuestUnreachable("health")
+        async with pk.deliverer.lock(sid):
+            assert await prompts_wake.wake_vm(pk.deliverer, sid) is None
+        stored = await pk.session(sid)
+        assert (stored.state, stored.resume_reason) == ("suspended", None)
+        assert await pk.kit.transitions(sid) == [("resuming", PLATFORM_WAKE), ("suspended", None)]
+        assert pk.deliverer.resumer.unsent == {sid}
+        del pk.guest.fail["health"]
+        pk.guest.fail["create_session"] = GuestUnreachable("sessions")
+        async with pk.deliverer.lock(sid):
+            assert await prompts_wake.wake_vm(pk.deliverer, sid) is None
+        stored = await pk.session(sid)
+        assert (stored.state, stored.resume_reason) == ("resuming", PLATFORM_WAKE)  # the guest may have taken it
+        del pk.guest.fail["create_session"]
+
+    run(rig, body)
+
+
 def test_a_session_with_an_attached_terminal_is_not_suspended(rig: Rig) -> None:
     async def body(env: Any) -> None:
         pk = await setup(env, idle_seconds=60)
