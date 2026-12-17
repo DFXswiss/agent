@@ -466,8 +466,34 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - #1478 adds to check H4c one lookup of the task's mode row for a light check (ADR-1478, `agent_hub.operations.dispatch.COORDINATED`), measured with `tests/platform/hub/operations/test_dispatch_volume.py` at 1,000,000 links, 200 requests of each kind.
 - The light statement: median 0.04 to 0.16 ms, p99 0.09 to 0.34 ms, slowest 0.52 ms, on an index of `hub.task_mode`, in three runs.
 - A light dispatch refused for a task without the mode: median 7.5 to 18.7 ms, p99 12.6 to 26.7 ms; accepted with the mode: median 7.5 to 20.5 ms, p99 9.5 to 26.7 ms, slowest 31.0 ms; its repetition (once the mode is on, with one more probe of the links): median 3.6 to 9.5 ms, p99 4.5 to 14.7 ms, slowest 18.5 ms.
-- One request of 600 refused light dispatches took 149.3 ms (that run's p99 15.1 ms; the other runs' slowest 95.1 and 13.9 ms), in a run whose `github.comment` without check H4c took up to 202 ms and in the next run up to 385 ms: the jitter of the work VM and the route's own defect without H4c that the test's docstring names, not a cost of the light check.
+- One request of 600 refused light dispatches took 149.3 ms (that run's p99 15.1 ms; the other runs' slowest 95.1 and 13.9 ms), in a run whose `github.comment` without check H4c took up to 202 ms and in the next run up to 385 ms.
 - Measured: 2026-12-17 by #1478 on a work VM with 4 cores; the figures of the build host follow when it runs the test.
+- Settled on 2026-12-17 by an interleaved measurement as #1417 measured M10: VM noise and the route's own slow mode without H4c, not a cost of the light check; the head is not slower than its base.
+- Method: one work VM with 4 cores and PostgreSQL 16, base c08943d (the merge base of #1478, the head of #1467) and head 545d6da in two clones, six rounds base, head, base, head and so on, one test process per side and round on the scene of `test_dispatch_volume.py` (1,000,000 links).
+- Each process registered 100 requests of each case in the same order, timed at the hub as `HubTime` takes them, every request's time kept: the unchanged `github.comment` (the control), a dispatch accepted, refused (`not_own`) and repeated, then the light cases refused (no mode), accepted (mode on) and repeated, so 600 requests per case and side.
+- The base has no field `light` and no light rule, so its light cases send the same registration without `light` (what a device sent before #1478), in the same place and after the same switch of the mode; it accepts them.
+- Criterion: a case counts as slower on the head only when the head's total p50 or p95 exceeds the base's by more than the range of that figure over the base's six rounds and the head is above the base in at least five of the six rounds.
+- Verdict: no case meets it; the largest excess of a total p50 or p95 is +0.26 ms (light repetition, p95) against a base range of 0.75 ms, and the control differs by -1.78 ms (p50) against a range of 8.75 ms.
+- Requests of 100 ms or more: base 11 of 4,200 (10 of them `github.comment`, one dispatch refused at 182.5 ms), head 6 of 4,200 (all `github.comment`, slowest 135.5 ms); the refused light dispatch's slowest on the head was 13.0 ms of 600.
+- In some processes a whole case ran at a median of 71 to 84 ms instead of 10 to 11 ms: `github.comment` in every process of both sides, the plain accepted dispatch on the base in every round and on the head in rounds 2 to 6, and on the base in round 1 the refused dispatch, the light refused and the light accepted case; that mode is the route's own and predates H4c, its cause not examined here.
+- Per round p50 / p95 / p99 / slowest in ms:
+
+| Case | Side | Round 1 | Round 2 | Round 3 | Round 4 | Round 5 | Round 6 | Total |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| `github.comment` (control) | base | 84.0 / 90.7 / 111.6 / 123.3 | 78.3 / 82.9 / 98.6 / 104.5 | 75.9 / 82.3 / 98.3 / 101.6 | 76.2 / 81.8 / 101.5 / 188.1 | 77.8 / 85.2 / 106.2 / 110.8 | 75.2 / 79.1 / 94.9 / 104.5 | 77.4 / 87.5 / 104.5 / 188.1 |
+| `github.comment` (control) | head | 77.8 / 84.9 / 93.1 / 101.3 | 75.8 / 79.2 / 98.8 / 99.4 | 76.1 / 81.1 / 106.3 / 135.5 | 76.0 / 82.4 / 96.8 / 106.5 | 72.6 / 77.1 / 96.9 / 99.4 | 75.0 / 78.5 / 96.9 / 105.5 | 75.6 / 82.4 / 99.4 / 135.5 |
+| dispatch accepted | base | 79.5 / 82.7 / 84.9 / 89.3 | 76.2 / 80.2 / 81.9 / 82.3 | 74.5 / 80.6 / 82.2 / 82.3 | 76.4 / 80.8 / 83.3 / 84.6 | 71.0 / 76.5 / 79.0 / 82.0 | 74.9 / 78.9 / 81.0 / 81.4 | 75.6 / 81.1 / 83.3 / 89.3 |
+| dispatch accepted | head | 10.8 / 12.1 / 12.2 / 12.4 | 75.3 / 79.6 / 82.8 / 83.1 | 75.7 / 82.4 / 83.1 / 84.1 | 76.3 / 79.6 / 81.4 / 84.1 | 72.8 / 77.1 / 79.0 / 81.7 | 73.4 / 79.0 / 81.8 / 82.5 | 74.0 / 79.6 / 82.7 / 84.1 |
+| dispatch refused | base | 77.7 / 81.5 / 93.5 / 182.5 | 10.7 / 11.6 / 12.4 / 12.5 | 9.7 / 10.4 / 11.6 / 11.6 | 10.7 / 11.7 / 12.2 / 12.3 | 11.1 / 12.7 / 12.9 / 14.3 | 10.4 / 11.6 / 12.2 / 12.3 | 10.8 / 78.4 / 81.5 / 182.5 |
+| dispatch refused | head | 11.1 / 12.0 / 13.1 / 13.2 | 10.2 / 11.3 / 11.6 / 11.7 | 9.8 / 11.5 / 11.8 / 11.9 | 10.5 / 11.8 / 12.0 / 12.7 | 9.8 / 10.6 / 11.0 / 11.5 | 9.6 / 10.5 / 11.2 / 12.0 | 10.1 / 11.7 / 12.0 / 13.2 |
+| dispatch repetition | base | 4.6 / 5.5 / 6.7 / 7.8 | 5.2 / 5.9 / 6.4 / 6.7 | 4.7 / 5.4 / 5.7 / 6.2 | 5.0 / 5.6 / 5.7 / 7.4 | 5.3 / 6.0 / 6.5 / 6.9 | 5.6 / 6.5 / 6.9 / 8.0 | 5.1 / 6.0 / 6.7 / 8.0 |
+| dispatch repetition | head | 5.1 / 6.4 / 6.7 / 8.0 | 4.9 / 5.9 / 7.0 / 7.2 | 4.6 / 5.8 / 6.1 / 6.8 | 4.8 / 5.5 / 6.1 / 6.7 | 4.8 / 5.3 / 5.7 / 7.3 | 5.3 / 6.1 / 6.6 / 7.2 | 4.9 / 6.0 / 6.7 / 8.0 |
+| light refused (base: without `light`) | base | 77.8 / 80.4 / 82.1 / 82.6 | 10.6 / 11.7 / 11.9 / 12.3 | 9.8 / 10.9 / 11.6 / 11.8 | 11.3 / 12.6 / 12.9 / 12.9 | 10.8 / 11.6 / 11.8 / 11.9 | 10.3 / 11.9 / 12.6 / 12.6 | 10.8 / 79.1 / 80.3 / 82.6 |
+| light refused | head | 10.8 / 12.0 / 12.3 / 12.5 | 10.3 / 12.0 / 12.6 / 12.6 | 9.9 / 11.1 / 12.0 / 12.1 | 10.3 / 11.2 / 11.7 / 13.0 | 9.8 / 10.4 / 10.5 / 10.5 | 10.6 / 11.7 / 12.2 / 12.7 | 10.2 / 11.8 / 12.4 / 13.0 |
+| light accepted (base: without `light`) | base | 76.6 / 78.9 / 80.5 / 80.7 | 10.5 / 11.7 / 13.0 / 13.4 | 9.7 / 10.5 / 11.2 / 11.2 | 10.1 / 11.5 / 11.7 / 11.8 | 10.7 / 11.6 / 12.3 / 12.3 | 10.2 / 11.4 / 11.8 / 12.0 | 10.4 / 77.3 / 78.9 / 80.7 |
+| light accepted | head | 10.6 / 11.9 / 12.3 / 12.6 | 11.1 / 12.5 / 12.8 / 13.5 | 9.9 / 10.6 / 11.3 / 11.5 | 10.5 / 11.3 / 12.1 / 12.2 | 10.0 / 10.9 / 11.7 / 12.4 | 10.7 / 11.8 / 12.2 / 12.6 | 10.4 / 12.0 / 12.5 / 13.5 |
+| light repetition (base: without `light`) | base | 5.1 / 6.1 / 7.0 / 8.0 | 4.9 / 5.9 / 6.3 / 6.4 | 4.7 / 5.5 / 5.8 / 5.8 | 5.0 / 5.8 / 5.9 / 6.1 | 5.0 / 5.7 / 6.1 / 6.4 | 4.8 / 5.4 / 5.7 / 5.7 | 4.9 / 5.7 / 6.3 / 8.0 |
+| light repetition | head | 5.8 / 6.3 / 6.7 / 7.1 | 5.0 / 5.6 / 5.8 / 5.9 | 4.8 / 5.6 / 5.8 / 5.9 | 5.1 / 5.9 / 6.0 / 6.1 | 4.7 / 5.0 / 5.1 / 5.9 | 5.0 / 5.8 / 6.0 / 6.3 | 5.0 / 6.0 / 6.3 / 7.1 |
 
 ### M28
 
