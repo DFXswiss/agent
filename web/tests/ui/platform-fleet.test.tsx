@@ -2000,7 +2000,7 @@ describe('platform overview: device monitoring judges the physical host only (08
     expect(within(device).getByTestId('platform-fleet.device.cpu')).toHaveTextContent('1.5 of 24 cores (6.3%)');
     expect(within(device).getByTestId('platform-fleet.device.memory')).toHaveTextContent('6.0 GiB of 8.0 GiB (75%)');
     expect(within(device).getByTestId('platform-fleet.device.disk-free')).toHaveTextContent(
-      /^Free storage \(VM volume\)90 GiB$/,
+      /^Free disk \(VM volume\)90 GiB$/,
     );
     expect(within(device).getByTestId('platform-fleet.device.pressure')).toHaveTextContent(
       /^macOS memory pressureNot measured$/,
@@ -2011,11 +2011,11 @@ describe('platform overview: device monitoring judges the physical host only (08
     // the room for VMs: a measurement apart from two reservations, a named region of its own
     const room = screen.getByRole('region', { name: 'Room for VMs' });
     expect(within(room).getByTestId('platform-fleet.device.room.free')).toHaveTextContent(
-      /^RAM really free for VMs \(measured\)12 GiB$/,
+      /^Memory really free for VMs \(measured\)12 GiB$/,
     );
     expect(within(room).getByText('12 GiB')).toHaveAttribute('data-kind', 'measured');
     expect(within(room).getByTestId('platform-fleet.device.room.promised')).toHaveTextContent(
-      /^RAM promised to VMs \(reserved\)16 GiB of 24 GiB$/,
+      /^Memory promised to VMs \(reserved\)16 GiB of 24 GiB$/,
     );
     expect(within(room).getByTestId('platform-fleet.device.room.queued')).toHaveTextContent(
       /^VMs waiting \(reserved\)2 with 16 GiB$/,
@@ -2070,7 +2070,7 @@ describe('platform overview: device monitoring judges the physical host only (08
     openDeviceValues();
     expect(within(device).getByTestId('platform-fleet.device.age')).toHaveAttribute('data-stale', 'true');
     expect(within(device).getByTestId('platform-fleet.device.disk-free')).toHaveTextContent(
-      /^Free storage \(VM volume\)–$/,
+      /^Free disk \(VM volume\)–$/,
     );
     expect(within(device).getByTestId('platform-fleet.device.pressure')).toHaveTextContent(/Not measured$/);
     expect(within(device).getByTestId('platform-fleet.device.swap')).toHaveTextContent(/Not measured$/);
@@ -2128,14 +2128,14 @@ describe('platform overview: device monitoring judges the physical host only (08
       /^Swap des HostsNicht gemessen$/,
     );
     expect(within(device).getByTestId('platform-fleet.device.disk-free')).toHaveTextContent(
-      /^Freier Speicher \(VM-Volume\)90 GiB$/,
+      /^Freier Speicherplatz \(VM-Volume\)90 GiB$/,
     );
     const room = screen.getByRole('region', { name: 'Platz für VMs' });
     expect(within(room).getByTestId('platform-fleet.device.room.free')).toHaveTextContent(
-      /^RAM wirklich frei für VMs \(gemessen\)12 GiB$/,
+      /^Arbeitsspeicher wirklich frei für VMs \(gemessen\)12 GiB$/,
     );
     expect(within(room).getByTestId('platform-fleet.device.room.promised')).toHaveTextContent(
-      /^RAM den VMs zugesagt \(reserviert\)16 GiB von 24 GiB$/,
+      /^Arbeitsspeicher den VMs zugesagt \(reserviert\)16 GiB von 24 GiB$/,
     );
   });
 });

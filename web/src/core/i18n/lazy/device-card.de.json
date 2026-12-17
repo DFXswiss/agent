@@ -10,7 +10,7 @@
   "runner-below.unknown": "Runner unter der Mindestversion (läuft ein älterer Runner, braucht {expected}) – bekommt keine neuen Aufträge",
   "vms": "VMs Ihrer Workgroups ({count})",
   "values": "Messwerte",
-  "host.source": "Auf dem Host von seinem Runner gemessen: Auslastung, RAM, Platte, Netzwerk und Laufzeit des physischen Geräts. Die VMs unten haben ihre eigenen Werte.",
+  "host.source": "Auf dem Host von seinem Runner gemessen: Auslastung, RAM, Speicherplatz, Netzwerk und Laufzeit des physischen Geräts. Die VMs unten haben ihre eigenen Werte.",
   "host.pressure": "Speicherdruck von macOS: nicht gemessen",
   "host.swap": "Swap des Hosts: nicht gemessen",
   "sessions-of": "Sessions ({count} von {limit})",
