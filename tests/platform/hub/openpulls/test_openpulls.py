@@ -351,6 +351,27 @@ def test_a_task_another_writer_holds_is_decided_by_the_next_pass(ops: Ops) -> No
     assert _sweep(ops, now + LATER) == {"notice": 1}
 
 
+def test_a_full_pass_goes_on_after_its_last_pull_request(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With more open pull requests than `SWEEP_LIMIT`, a full pass leaves the position after its last one and the next
+    pass decides the rest; a shorter pass reached the end, and the next starts at the first again."""
+    now = _now(ops)
+    task, session = ops.session()
+    first = _pull(ops, task)
+    second = _pull(ops, task, name="invented-org/second-core")
+    _session(ops, session, "idle", now)
+    monkeypatch.setattr(jobs, "SWEEP_LIMIT", 1)
+    ordered = sorted([first, second], key=UUID)
+    assert _sweep(ops, now + LATER) == {"notice": 1}
+    assert [row[0] for row in _orders(ops, ordered[0])] == ["notice"]
+    assert _orders(ops, ordered[1]) == []
+    assert jobs._after[0] == (UUID(ordered[0]), NUMBER)
+    assert _sweep(ops, now + LATER) == {"notice": 1}  # the next pass goes on with the second
+    assert [row[0] for row in _orders(ops, ordered[1])] == ["notice"]
+    assert _sweep(ops, now + LATER) == {}  # after the last one: nothing, and the position starts over
+    assert jobs._after[0] == store.FIRST
+    assert _sweep(ops, now + LATER) == {"told": 1}
+
+
 def test_a_failing_decision_ends_only_its_own_pull_request(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
     now = _now(ops)
     task, session = ops.session()

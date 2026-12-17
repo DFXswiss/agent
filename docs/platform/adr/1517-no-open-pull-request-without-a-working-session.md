@@ -28,7 +28,11 @@ The owner answered the orchestrator's finding that open draft pull requests of D
 
 ### 1. Who answers for a pull request
 
-- Every open pull request of a listed core repository with a responsible task: the newest link of `hub.core_pull_task` by the task's own working operation (created, adopted, pushed, rebased, resolved conflicts, asked) or by the task's ID in the title.
+- Every open pull request of a listed core repository with a responsible task, by the rule of ADR-1137 §6 that the read routes answer (`agent_hub.pulls.tasks.responsible`), the first that applies:
+  1. the task of the newest `created` link while it is open;
+  2. else the newest open task with a link in a working role (adopted, pushed, rebased, resolved conflicts, asked);
+  3. else the closed task of the newest `created` link;
+  4. else the task its title names.
 - A link by a read, a comment or a review names no responsible task: a reviewer is not the author.
 
 ### 2. The rule (`agent_hub.openpulls.store`, job `openpulls.sweep` every minute)

@@ -250,7 +250,8 @@ def step(
         return found
     if not _prompt_lock(connection, found) or not watch._task_free(connection, found, "UPDATE"):
         return Step("busy")
-    # the row exists (`_unlocked`) and the hub never deletes a task (E-66); `_unlocked` returned a task, so a pull
+    # the task's row exists (`_unlocked`) and the hub never deletes a task (E-66); `_unlocked` returned a task, so the
+    # pull request was read and is not None - the casts only narrow the types
     task, pull = cast(TaskRow, lock_task(connection, found)), cast(Pull, pull)
     held, newest = _held(connection, task, now)
     if held is not None:
