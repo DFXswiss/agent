@@ -143,8 +143,10 @@ def _flow(found: Mapping[str, tuple[str, ...]], full_name: str, alias: str | Non
 
 _REPOS = (
     "SELECT id, org_id, full_name, alias FROM hub.core_repo"
-    " WHERE unlisted_at IS NULL AND full_name IS NOT NULL AND read_error IS NULL"
+    " WHERE unlisted_at IS NULL AND full_name IS NOT NULL AND read_error IS NULL AND coordinated"
 )
+"""The repositories whose stages are checked: the listed core repositories (a repository the hub reads only for the
+overview of ADR-1516 has no flow and is left out)."""
 _DUE = (
     "SELECT p.repo_id, p.number, p.base, p.merged_at FROM hub.core_pull p"
     " CROSS JOIN LATERAL (SELECT count(s.id) AS checked,"
