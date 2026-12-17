@@ -113,12 +113,12 @@
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "guest-linux",
-      "reason": "Only the uses: call of the reusable platform-guest-linux.yml (Linux-only guest tests as root) inside the manual run of platform-runner.yml (ADR-863), on the newest staging head the release suites or the release gate start that run (ADR-1065 sections 9 and 8); not part of the author report."
+      "reason": "Only the uses: call of the reusable platform-guest-linux.yml (Linux-only guest tests as root) inside a run of platform-runner.yml: a manual run (ADR-863) or, on the newest staging head, the run the release suites or the release gate start (ADR-1065 sections 9 and 8); not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "combine",
-      "reason": "Combined platform coverage report with the 100 % gate of .coveragerc-platform over the shards and the Linux-only guest tests of a manual run (workflow_dispatch, ADR-863) or, on the newest staging head the release suites or the release gate start that run (ADR-1065 sections 9 and 8); not part of the author report."
+      "reason": "Combined platform coverage report with the 100 % gate of .coveragerc-platform over the shards and the Linux-only guest tests of a manual run (workflow_dispatch, ADR-863) or of the run on the newest staging head that the release suites or the release gate start (ADR-1065 sections 9 and 8); not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
