@@ -24,6 +24,13 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 ## Coverage
 
+- Routes: 524 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
+- Measured per request: 39 rows - 13 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 26 held (section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 holds, its figures of a wrong scene set aside; since #1437: the violation V15 of #1415 became M32).
+- Measured per request: 40 rows - 14 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 26 held (section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 holds, its figures of a wrong scene set aside).
+- Partly measured: 6 rows.
+- Not measured: 357 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Since #1395: `GET /v1/me/github-identities` holds as [M25](#m25).
+- Since #1433: the three merge-order routes `/v1/workgroups/{wg}/merge-orders` hold as [M34](#m34) to [M36](#m36).
 - Routes: 525 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
 - Measured per request: 44 rows - 14 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 30 held (one of them also an open call; section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; since #1437: the violation V15 of #1415 became M32; since #1447: M7 became the violation [V16](#v16)).
 - Partly measured: 6 rows.
@@ -580,6 +587,23 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The pull without kinds before #1392 (base 1ae552d) and with it: the middle of the scope median 9.9 and 13.3 ms, slowest 54.6 and 65.2 ms; near the head 8.7 and 10.6 ms, slowest 27.1 and 29.6 ms.
 - Alternating runs at 1,000,000 events, 100 requests each, before / with / before / with: the middle 11.7 / 12.7 / 9.2 / 9.3 ms and near the head 10.8 / 10.6 / 8.6 / 8.3 ms, so the difference above is the drift of the machine, not the change.
 - Measured: 2026-12-16 by #1392 on a work VM with 16 cores and PostgreSQL 16; the events are copies of one stored event with their own position, kind, task and `ref`; the plan of the begin's statement reads the primary key or `event_kind_ref`, 0.3 ms.
+
+### M34
+
+- Call: `GET /v1/workgroups/{wg}/merge-orders` (the 49 open orders and the newest 100 of 1,951 ended ones, `cut`): 200 requests, median 4.5 ms, p99 9.4 ms, slowest 10.5 ms; 0 of 200 over 100 ms.
+- Volume: the core pull requests' timing scene (50 repositories with 1,000 pull requests each, about 303,000 task links) and 100,000 merge orders, 98,000 of other workgroups, 1,951 ended and 49 open ones of the measured workgroup (production holds a handful).
+- Measured: 2026-12-16 by #1433 at the hub, from the request handed to the application to the last byte, in the test `tests/platform/hub/automerge/test_merge_orders_timing.py` on a work VM with 4 cores.
+- The same test measured the pr-watch report and assignment of a candidate link, which read the covering order with every link (`orders.COVERING`): `POST /v1/device/pr-watch` slowest 12.6 ms, `GET /v1/device/pr-watch` slowest 7.3 ms.
+
+### M35
+
+- Call: `POST /v1/workgroups/{wg}/merge-orders`: a new order (with its audit row) 200 requests, median 5.7 ms, p99 7.3 ms, slowest 7.5 ms; the same open order again 200 requests, median 3.9 ms, slowest 6.2 ms; 0 over 100 ms.
+- Volume and measurement: as M34.
+
+### M36
+
+- Call: `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (with its audit row): 200 requests, median 5.4 ms, p99 9.1 ms, slowest 9.2 ms; 0 of 200 over 100 ms.
+- Volume and measurement: as M34.
 
 ## Partly measured
 
@@ -1231,6 +1255,9 @@ Its figures with that change are [M30](#m30).
 | POST | `/v1/workgroups/{wg}/mac-booking` | browser | plain | not measured |
 | POST | `/v1/workgroups/{wg}/mac-booking/end` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/mac-booking/holder` | browser | plain | not measured |
+| GET | `/v1/workgroups/{wg}/merge-orders` | browser | plain | holds [M34](#m34) |
+| POST | `/v1/workgroups/{wg}/merge-orders` | browser | plain | holds [M35](#m35) |
+| POST | `/v1/workgroups/{wg}/merge-orders/{order}/end` | browser | plain | holds [M36](#m36) |
 | GET | `/v1/workgroups/{wg}/placement` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/placement` | browser | plain | not measured |
 | POST | `/v1/workgroups/{wg}/pr-involvement` | browser | plain | not measured |
