@@ -187,8 +187,8 @@ def test_a_new_version_ends_a_streak_mark_and_keeps_what_is_not_its_own(keys: Ke
     with keys.hub.pool.connection() as connection, connection.transaction():
         assert limits.renewed(connection, writer, now) == [UUID(blocker)]
     assert _marks(keys, OWN(writer)) == [
-        ("exhausted", None, now, limits.ENDED_BY_VERSION),
         ("exhausted", None, None, None),  # it ended by its time: nothing to end
+        ("exhausted", None, now, limits.ENDED_BY_VERSION),
         ("blocked", None, now, None),  # a block keeps its end without a cause (`refusals.end_of` names `version`)
     ]
     assert _marks(keys, OWN(writer, "openai")) == [("exhausted", None, None, None)]
@@ -198,7 +198,7 @@ def test_a_new_version_ends_a_streak_mark_and_keeps_what_is_not_its_own(keys: Ke
     with keys.hub.pool.connection() as connection, connection.transaction():
         assert limits.renewed(connection, writer, later, "openai") == []
     assert _marks(keys, OWN(writer, "openai")) == [("exhausted", None, later, limits.ENDED_BY_VERSION)]
-    assert [row[2] for row in _marks(keys, OWN(writer))] == [now, None, now]
+    assert [row[2] for row in _marks(keys, OWN(writer))] == [None, now, now]
 
 
 def test_a_login_of_the_same_account_keeps_the_marks(keys: Keys) -> None:
