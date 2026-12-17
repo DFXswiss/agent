@@ -19,9 +19,11 @@ import pytest
 from agent_hub.crypto.encoding import format_time
 from agent_hub.http import limits
 from agent_hub.pulls import read
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.timing_links import LINKS, NO_TASK_EVERY, job_summary
+from tests.platform.hub.quiet import quiet
 
 REPOS, PULLS, CALLS = 50, 1000, 200
 CHANGES, IGNORED = 10, 10
@@ -60,9 +62,21 @@ WHERE r.org_id = %(org)s;
 INSERT INTO hub.core_pull_ignore (id, org_id, user_id, core_pull_id, created_at)
 SELECT {V7}, %(org)s, %(user)s, p.id, %(now)s FROM hub.core_pull p WHERE p.org_id = %(org)s AND p.number <= {IGNORED};
 {LINKS}
-ANALYZE hub.core_repo, hub.core_branch, hub.core_pull, hub.core_check, hub.core_pull_change, hub.core_pull_task,
-  hub.core_pull_ignore;
 """
+SEEDED = (
+    "hub.core_repo",
+    "hub.core_branch",
+    "hub.core_pull",
+    "hub.core_check",
+    "hub.core_pull_change",
+    "hub.task",
+    "hub.core_pull_task",
+    "hub.core_pull_ignore",
+)
+"""The tables `SEED` writes (with `timing_links`): `quiet` vacuums and analyzes them as the server's superuser, waits
+for autovacuum and takes a checkpoint before the first timed call. ADR-1191 section 2 measures the hub's own work per
+request; the seed's write-back and autovacuum are no work of the routes (single calls of 76 to 86 ms beside a median of
+about 40 ms came from them, #1497). The bound, the calls and every measured route stay as they were."""
 ROUTES: dict[str, tuple[str, dict[str, str]]] = {
     "summary": ("/summary", {}),
     "pulls": ("", {}),
@@ -101,7 +115,7 @@ def p95(desk: Desk, path: str, params: dict[str, str], kept: list[float] | None 
 
 @pytest.mark.timing
 def test_every_route_stays_below_100_ms_at_the_95th_percentile(
-    desk: Desk, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # The test measures the reads, not the rate limit: its 1,006 calls of one browser session within the fixed test
     # clock are more than the 600 a session may make per minute (`agent_hub.http.limits`), so that limit is raised.
@@ -111,6 +125,7 @@ def test_every_route_stays_below_100_ms_at_the_95th_percentile(
         if statement.strip():
             params = {"org": desk.scene.org, "user": desk.scene.reader.id, "now": now} if "%(" in statement else None
             owner.execute(statement, params)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoint and autovacuum before the first timed call
     routes = {**ROUTES, LATE: ("/changes", {"since": format_time(now + timedelta(milliseconds=LATE_MS))})}
     summary = call(desk, *ROUTES["summary"], contract=True)
     assert len(summary["repos"]) == REPOS
