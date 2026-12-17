@@ -95,7 +95,10 @@ export function ActionDialog(props: ActionDialogProps) {
           {errorText(code)}
         </div>
       )}
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={BUTTON} disabled={busy} onClick={onClose} data-testid={`${testId}.cancel`}>
+          {t('members.cancel')}
+        </button>
         <button
           type="button"
           className={danger ? DANGER : PRIMARY}
@@ -104,9 +107,6 @@ export function ActionDialog(props: ActionDialogProps) {
           data-testid={`${testId}.confirm`}
         >
           {confirmLabel}
-        </button>
-        <button type="button" className={BUTTON} disabled={busy} onClick={onClose} data-testid={`${testId}.cancel`}>
-          {t('members.cancel')}
         </button>
       </div>
     </Dialog>

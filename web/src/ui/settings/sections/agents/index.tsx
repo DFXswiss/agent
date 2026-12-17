@@ -236,6 +236,9 @@ export function AgentsSection() {
             </p>
           )}
           <div className="flex flex-wrap gap-2">
+            <button type="button" className={BUTTON} onClick={close} disabled={busy} data-testid="agents.dialog.cancel">
+              {t('agents.dialog.cancel')}
+            </button>
             <button
               type="button"
               className={DANGER}
@@ -244,9 +247,6 @@ export function AgentsSection() {
               data-testid="agents.dialog.confirm"
             >
               {target === 'all' ? t('agents.disconnect-all') : t('agents.disconnect')}
-            </button>
-            <button type="button" className={BUTTON} onClick={close} disabled={busy} data-testid="agents.dialog.cancel">
-              {t('agents.dialog.cancel')}
             </button>
           </div>
         </Dialog>

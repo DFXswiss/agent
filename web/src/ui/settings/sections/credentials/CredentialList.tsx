@@ -252,21 +252,21 @@ export function CredentialList({
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              className="min-h-11 rounded bg-red-700 px-4 text-white"
-              onClick={() => void confirm(deleting)}
-              disabled={busy}
-              data-testid="credentials.delete.confirm"
-            >
-              {t('credentials.list.delete')}
-            </button>
-            <button
-              type="button"
               className={BUTTON}
               onClick={() => setDeleting(null)}
               disabled={busy}
               data-testid="credentials.delete.cancel"
             >
               {t('credentials.cancel')}
+            </button>
+            <button
+              type="button"
+              className="min-h-11 rounded bg-red-700 px-4 font-semibold text-white"
+              onClick={() => void confirm(deleting)}
+              disabled={busy}
+              data-testid="credentials.delete.confirm"
+            >
+              {t('credentials.list.delete')}
             </button>
           </div>
         </Dialog>

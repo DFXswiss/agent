@@ -302,21 +302,21 @@ export function CompanyAccountsScreen() {
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              className="min-h-11 rounded bg-red-700 px-4 text-white"
-              disabled={busy}
-              onClick={() => void act(() => removeIdentity(app.tasks, open.identity.id))}
-              data-testid="company-github.remove.confirm"
-            >
-              {t('identities.remove')}
-            </button>
-            <button
-              type="button"
               className={BUTTON}
               disabled={busy}
               onClick={() => setOpen(null)}
               data-testid="company-github.remove.cancel"
             >
               {t('github.cancel')}
+            </button>
+            <button
+              type="button"
+              className="min-h-11 rounded bg-red-700 px-4 font-semibold text-white"
+              disabled={busy}
+              onClick={() => void act(() => removeIdentity(app.tasks, open.identity.id))}
+              data-testid="company-github.remove.confirm"
+            >
+              {t('identities.remove')}
             </button>
           </div>
         </Dialog>

@@ -72,21 +72,21 @@ function Org({ org }: { readonly org: string }) {
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              className={PRIMARY}
-              onClick={() => void confirm()}
-              disabled={busy}
-              data-testid="agents.unconfirmed.dialog.confirm"
-            >
-              {t('agents.unconfirmed.dialog.confirm', { name })}
-            </button>
-            <button
-              type="button"
               className={BUTTON}
               onClick={close}
               disabled={busy}
               data-testid="agents.unconfirmed.dialog.cancel"
             >
               {t('agents.dialog.cancel')}
+            </button>
+            <button
+              type="button"
+              className={PRIMARY}
+              onClick={() => void confirm()}
+              disabled={busy}
+              data-testid="agents.unconfirmed.dialog.confirm"
+            >
+              {t('agents.unconfirmed.dialog.confirm', { name })}
             </button>
           </div>
         </Dialog>

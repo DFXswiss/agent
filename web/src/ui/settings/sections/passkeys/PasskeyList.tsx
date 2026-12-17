@@ -117,24 +117,24 @@ export function PasskeyList() {
           <p>
             {removing.credentialId === app.credentialId ? t('passkeys.remove.body-current') : t('passkeys.remove.body')}
           </p>
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              className="min-h-11 rounded bg-red-800 px-4 text-white disabled:opacity-60"
-              onClick={() => void remove(removing)}
-              disabled={busy}
-              data-testid="passkeys.remove.confirm"
-            >
-              {t('passkeys.remove.confirm')}
-            </button>
-            <button
-              type="button"
-              className="min-h-11 rounded border border-gray-400 px-4"
+              className="min-h-11 rounded border border-gray-400 px-4 font-medium"
               onClick={() => setRemoving(null)}
               disabled={busy}
               data-testid="passkeys.remove.cancel"
             >
               {t('passkeys.remove.cancel')}
+            </button>
+            <button
+              type="button"
+              className="min-h-11 rounded bg-red-800 px-4 font-semibold text-white disabled:opacity-60"
+              onClick={() => void remove(removing)}
+              disabled={busy}
+              data-testid="passkeys.remove.confirm"
+            >
+              {t('passkeys.remove.confirm')}
             </button>
           </div>
         </Dialog>

@@ -248,21 +248,21 @@ export function GithubAccounts({ primaryConnected }: { readonly primaryConnected
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              className="min-h-11 rounded bg-red-700 px-4 text-white"
-              disabled={busy}
-              onClick={() => void act(() => removeIdentity(app.tasks, open.identity.id))}
-              data-testid="github.accounts.remove.confirm"
-            >
-              {t('github.disconnect')}
-            </button>
-            <button
-              type="button"
               className={BUTTON}
               disabled={busy}
               onClick={() => setOpen(null)}
               data-testid="github.accounts.remove.cancel"
             >
               {t('github.cancel')}
+            </button>
+            <button
+              type="button"
+              className="min-h-11 rounded bg-red-700 px-4 font-semibold text-white"
+              disabled={busy}
+              onClick={() => void act(() => removeIdentity(app.tasks, open.identity.id))}
+              data-testid="github.accounts.remove.confirm"
+            >
+              {t('github.disconnect')}
             </button>
           </div>
         </Dialog>

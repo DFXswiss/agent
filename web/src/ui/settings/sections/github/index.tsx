@@ -177,21 +177,21 @@ export function GithubSection() {
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              className="min-h-11 rounded bg-red-700 px-4 text-white"
-              onClick={() => void disconnect()}
-              disabled={busy}
-              data-testid="github.disconnect.confirm"
-            >
-              {t('github.disconnect')}
-            </button>
-            <button
-              type="button"
               className={BUTTON}
               onClick={() => setConfirming(false)}
               disabled={busy}
               data-testid="github.disconnect.cancel"
             >
               {t('github.cancel')}
+            </button>
+            <button
+              type="button"
+              className="min-h-11 rounded bg-red-700 px-4 font-semibold text-white"
+              onClick={() => void disconnect()}
+              disabled={busy}
+              data-testid="github.disconnect.confirm"
+            >
+              {t('github.disconnect')}
             </button>
           </div>
         </Dialog>
