@@ -12,8 +12,8 @@ the account naming and the end of the own key's used-up mark; the outbox's `429`
 record's write as well (`_renewed_since`, in the figure of the first program's session), and its `quota` item that
 the usage endpoint refused decides again for a session waiting on it (`_unavailable`).
 
-The volume (`volume`, shared with the route timing tests of the logins, `tests/platform/hub/credentials/login_timing.py`)
-is an estimate of production's: no production row was read.
+The volume (`volume`, shared with the route timing tests of the logins,
+`tests/platform/hub/credentials/login_timing.py`) is an estimate of production's: no production row was read.
 
 The "before" figures of ADR-1191 section 6 are taken by these same tests on the source of the base branch of the
 change that measures: a worktree of that base with this file and the timing files the change adds or changes copied
@@ -530,7 +530,8 @@ def _new_login(keys: Keys, session: str, now: datetime) -> dict[str, list[float]
     mark), which the routes that store an own subscription run in the transaction of the write: the read whether the
     upload is a login of the same account (`accounts.same`) and the end of the `exhausted` marks of the own key
     (`occasions.new_version`, `_RENEWED_MARKS`) among the 250 ended ones of its history (`_HISTORY`) - each call finds
-    one mark to end. The whole routes are measured in `tests/platform/hub/credentials/test_own_login_store_timing.py`."""
+    one mark to end. The whole routes are measured in
+    `tests/platform/hub/credentials/test_own_login_store_timing.py`."""
     writer = keys.bill.scene.writer.id
     own = limits.own_key(writer)
     figures: dict[str, list[float]] = {}

@@ -30,6 +30,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Partly measured: 6 rows.
 - Not measured: 357 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Since #1395: `GET /v1/me/github-identities` holds as [M25](#m25).
+- Since #1496: `PUT /v1/me/credentials/{kind}` holds as [M34](#m34) and `PUT /v1/device/credentials/{owner}/{kind}` as [M35](#m35), two more rows held and two fewer not measured.
 - Routes: 525 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
 - Measured per request: 42 rows - 14 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 28 held (section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 holds, its figures of a wrong scene set aside).
 - Partly measured: 6 rows.
@@ -137,6 +138,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Their reads are per-task and per-session index probes, `org_device` per organization and a range over the device's VMs, so what runs 8 to 11 show for this call rests on that limit and does not cover the VM range at production's rows.
 - Measured: 2026-12-16 by #1382, the volume test runs above; runs 1 to 7 measured a session of the measured device, since #1382's sixth round the test measures a session of its own on another device.
 - Not known: whether the requests over 100 ms of run 1, on a machine slow overall, are the code or the machine; a run on a dedicated runner decides.
+- Since #1496 an `access_observation` `429` of an owner's own subscription also reads the time of the record's write, and a `quota` item of the own subscription that the usage endpoint refused decides again for a session waiting on it.
+- Their figures in `tests/platform/hub/models/test_program_limits_timing.py` (its volume of 300,000 sessions, 2,000,000 decisions, 500,000 limits, 2,000,000 observations; 20 pushes each, the slowest), base 250e7d1 and head of #1496 on the same 4-core work VM: the `429` 29.4 and 30.7 ms (medians about 9.6 and 10.0 ms); the refused reading 24.2 and 26.7 ms (medians about 20 and 23 ms).
+- On a second, slower work VM, base and the final head of #1496: the `429` 35.3 and 42.9 ms (medians about 13.5 and 14.5 ms); the refused reading 31.0 and 36.5 ms (medians about 28 and 31 ms).
+- Measured: 2026-12-17 by #1496; 0 of 160 pushes over 100 ms.
 - Repair: none yet.
 - #1403 measured a `quota` item with `family` (the second agent program's own login) warm at the volume named in [V11](#v11), the slowest of 20 single requests per run, three runs per source, work VM with 4 cores and 8 GiB on an Apple silicon host.
 - On the base of #1403 (f0949e4): with windows 82.3, 61.0 and 64.7 ms, with `unavailable` 46.4, 45.0 and 37.9 ms.
@@ -562,6 +567,25 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Alternating runs at 1,000,000 events, 100 requests each, before / with / before / with: the middle 11.7 / 12.7 / 9.2 / 9.3 ms and near the head 10.8 / 10.6 / 8.6 / 8.3 ms, so the difference above is the drift of the machine, not the change.
 - Measured: 2026-12-16 by #1392 on a work VM with 16 cores and PostgreSQL 16; the events are copies of one stored event with their own position, kind, task and `ref`; the plan of the begin's statement reads the primary key or `event_kind_ref`, 0.3 ms.
 
+### M34
+
+- Call: `PUT /v1/me/credentials/{kind}`: the next version of the owner's own subscription with an `account_ref`, through the hub's application from the request to the last byte, 20 calls per case, the slowest named.
+- Since #1496 the route reads whether the upload is a login of the same account and, for another account, ends the used-up marks of the own key before the write's audit rows; the decision after the commit decides again for the owner's two live sessions.
+- Volume: the sessions, decisions, limits and observations of `tests/platform/hub/models/test_program_limits_timing.py`, the requests, records and notices of `tests/platform/hub/credentials/login_timing.py` and a naming of the account of every record (`hub.subscription_account`).
+- A login of another account (a mark ended), base 250e7d1 / head of #1496: 40.7 and 37.8 / 31.8, 28.9 and 37.5 ms.
+- The same login again (the mark kept): 30.5 and 21.1 / 43.7, 32.4 and 42.4 ms.
+- The first base run, on a cold cache right after the checkout, took 142.4 and 396.5 ms; the four runs after it on the same VM, base and head in turn, stayed under 45 ms.
+- The second program's own subscription by the owner (`openai_subscription`, a block ended, `tests/platform/hub/credentials/test_program_login_store_timing.py`): base 23.8 ms, head 25.4 ms.
+- Measured: 2026-12-17 by #1496 on a 4-core work VM with PostgreSQL 16, `tests/platform/hub/credentials/test_own_login_store_timing.py`.
+
+### M35
+
+- Call: `PUT /v1/device/credentials/{owner}/{kind}`: the next version of the owner's second program's subscription by the device answering the owner's `program.login`, a block of the family's key ended, through the hub's application, 20 calls, the slowest named.
+- Since #1496 the route ends the used-up marks of the own key before the write's audit rows, unless the write is a renewal of the stored login.
+- Volume: as [M34](#m34) without the namings.
+- Base 250e7d1: 17.5 ms; head of #1496: 17.0 ms.
+- Measured: 2026-12-17 by #1496 on a 4-core work VM with PostgreSQL 16, `tests/platform/hub/credentials/test_program_login_store_timing.py`.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only before its repair, only on a small scene, or only as a percentile: neither a violation of the current code nor held at a volume like production's.
@@ -849,7 +873,7 @@ Its figures with that change are [M30](#m30).
 | POST | `/v1/device/contexts/{object}/commit` | device | plain | not measured |
 | GET | `/v1/device/core-repos` | device | plain | not measured |
 | GET | `/v1/device/credentials/{owner}/{kind}` | device | plain | not measured |
-| PUT | `/v1/device/credentials/{owner}/{kind}` | device | plain | not measured |
+| PUT | `/v1/device/credentials/{owner}/{kind}` | device | plain | holds [M35](#m35) |
 | POST | `/v1/device/enroll` | device_enroll | plain | not measured |
 | GET | `/v1/device/fix-orders` | device | plain | not measured |
 | POST | `/v1/device/fix-orders/{id}` | device | plain | not measured |
@@ -960,7 +984,7 @@ Its figures with that change are [M30](#m30).
 | POST | `/v1/me/credentials/rotate` | browser | plain | open, section 5 |
 | DELETE | `/v1/me/credentials/{kind}` | browser | plain | not measured |
 | GET | `/v1/me/credentials/{kind}` | browser | plain | not measured |
-| PUT | `/v1/me/credentials/{kind}` | browser | plain | not measured |
+| PUT | `/v1/me/credentials/{kind}` | browser | plain | holds [M34](#m34) |
 | GET | `/v1/me/devices` | browser | plain | not measured |
 | GET | `/v1/me/github-identities` | browser | plain | holds [M25](#m25) |
 | GET | `/v1/me/host` | browser | plain | holds [M8](#m8) |

@@ -3,8 +3,9 @@ mark. The limits of an own subscription are kept per owner, not per record versi
 block, so an `exhausted` mark - from a provider's `retry_after` of up to 8 days, or from a streak - kept every session
 of the owner waiting until the former login's release, also after the owner stored a login of another account with
 free quota; a setup token's quota is never read, so no reading ended it either. Now a new version ends the marks
-(`limits.renewed_marks` in the record's write, `ended_by` `version`) unless the hub can tell it is a login of the same account, the waiting
-sessions are decided again at once and run on the new login, and a late `429` of the former login marks nothing."""
+(`limits.renewed_marks` in the record's write, `ended_by` `version`) unless the hub can tell it is a login of the
+same account, the waiting sessions are decided again at once and run on the new login, and a late `429` of the former
+login marks nothing."""
 
 from __future__ import annotations
 

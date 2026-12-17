@@ -18,6 +18,7 @@
   "hub/contexts/test_pr_who.py": 3.8,
   "hub/contexts/test_pr_who_timing.py": 4.9,
   "hub/coordinator/test_coordinator_timing.py": 37.4,
+  "hub/credentials/test_own_login_store_timing.py": 129.2,
   "hub/credentials/test_program_login_decide_timing.py": 115.3,
   "hub/credentials/test_program_login_store_timing.py": 121.6,
   "hub/credentials/test_program_login_timing.py": 34.8,
