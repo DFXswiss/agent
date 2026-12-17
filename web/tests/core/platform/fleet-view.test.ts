@@ -2,6 +2,7 @@
 // state, what makes a VM, a group or a device need attention, the figures the page opens with (the hub's counts) and
 // the orders of the devices.
 import { describe, expect, it } from 'vitest';
+import { createI18n } from '../../../src/core/i18n';
 import { type FleetDevice, groupsOf, parseFleet } from '../../../src/core/platform/fleet';
 import {
   DEVICE_SORTS,
@@ -138,10 +139,10 @@ describe('what needs attention', () => {
 });
 
 describe('the values of the host', () => {
-  const device = (capacity: Record<string, unknown>) =>
-    parseFleet({ ...EMPTY, devices: [deviceJson({ capacity: { ...CAPACITY, ...capacity } })] }).devices[0]!;
+  const device = (capacity: Record<string, unknown>, extra: Record<string, unknown> = { latest: null }) =>
+    parseFleet({ ...EMPTY, devices: [deviceJson({ capacity: { ...CAPACITY, ...capacity }, ...extra })] }).devices[0]!;
 
-  it('take the free storage the runner reports and name pressure and swap as not measured', () => {
+  it('take the free disk the runner reports and name pressure and swap as not measured', () => {
     expect(hostValues(device({ disk_free_mib: 2048 }))).toEqual({
       diskFreeBytes: 2 * GIB,
       pressure: NOT_MEASURED,
@@ -149,8 +150,20 @@ describe('the values of the host', () => {
     });
   });
 
-  it('show nothing an older runner did not report, and never a guest value in its place', () => {
-    // a device whose VMs report pressure and swap inside them: the host still reads "not measured"
+  it('give the free disk only while the sample names no disk: the page shows the volume once (06-web.md §12.3b)', () => {
+    const sampled = { latest: sample('2026-12-01T10:00:00.000Z') };
+    expect(hostValues(device({ disk_free_mib: 2048 }, sampled)).diskFreeBytes).toBeNull();
+    const noDisk = { latest: sample('2026-12-01T10:00:00.000Z', { disk_used_bytes: null, disk_limit_bytes: null }) };
+    expect(hostValues(device({ disk_free_mib: 2048 }, noDisk)).diskFreeBytes).toBe(2 * GIB);
+  });
+
+  it('says "last report" in German', async () => {
+    await import('../../../src/core/i18n/lazy/platform-fleet');
+    expect(createI18n('de').t('platform-fleet.host.last-report')).toBe('(letzte Meldung)');
+    expect(createI18n('en').t('platform-fleet.host.last-report')).toBe('(last report)');
+  });
+
+  it('show nothing an older runner did not report', () => {
     expect(hostValues(device({}))).toEqual({ diskFreeBytes: null, pressure: NOT_MEASURED, swap: NOT_MEASURED });
   });
 });

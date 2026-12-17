@@ -1085,6 +1085,12 @@ ADRs exist in both repositories and are cited by number only.
   - As built: Severity `critical` for textfile-absent, sync-fatal and hub-disconnected; `warning` for textfile-stale, capacity-low, vm-probe-failed and session-oom (agent: `deploy/monitoring/alerting/agent-platform.yaml`).
   - Source: agent: decisions/MON-01.md #5
   - Handling: as built
+- §: §1.2 (a device view names each value with its source), 06-web.md §7.3 and §7.6
+  - As built: When the host's `vm_stat` reading fails, the runner still sends `memory_measured_free_mib`, then derived from the memory promised to VMs and what idle work VMs give back, not measured (agent: `src/agent_runner/vm/capacity.py:217-235`, `vm/lifecycle.py:443`).
+    The heartbeat carries no flag for this case, so the device card and the region "Room for VMs" of the page of one device label the figure measured (agent: `web/src/ui/screens/devices/Capacity.tsx`, `web/src/ui/screens/platform-fleet/PlatformFleetScreen.tsx`).
+  - Source: Review 1 and Review 2 of agent pull request #1533
+  - Handling: open defect
+
 ## ADRs
 
 - §: ADR-027 §4 (runner and hub registration points)

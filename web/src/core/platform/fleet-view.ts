@@ -70,7 +70,8 @@ export function fleetCounts(fleet: Fleet): FleetCounts {
 //
 // - measured on the host: the CPU (`cpu_ratio` of the device sample against the device's `cpus`), the physical RAM in
 //   use (`mem_used_bytes` of `mem_limit_bytes`, as macOS counts it, ADR-953), the volume that holds the VMs
-//   (`disk_used_bytes` of `disk_limit_bytes`) and its free storage as the runner reports it in its capacity
+//   (`disk_used_bytes` of `disk_limit_bytes`) and, only while the sample names no disk (06-web.md section 12.3b: the
+//   same volume once, as the card does with `capacityDetails`), its free disk as the runner reports it in its capacity
 //   (`capacity.disk_free_mib`, `df` of `$LIMA_HOME`);
 // - not measured: the macOS memory pressure and the host's swap – no runner reports them today, so they read "not
 //   measured", never 0 and never a guest's pressure or swap in their place;
@@ -85,7 +86,8 @@ const MIB = 1024 * 1024;
 export const NOT_MEASURED = 'not_measured' as const;
 
 export interface HostValues {
-  /** The free storage of the VM volume in bytes (`capacity.disk_free_mib`); null where the runner reports none. */
+  /** The free disk of the VM volume in bytes (`capacity.disk_free_mib`); null where the runner reports none, and null
+   *  while the newest sample names the volume's used and total bytes (the page shows the disk once). */
   readonly diskFreeBytes: number | null;
   /** The macOS memory pressure of the host: no runner measures it. */
   readonly pressure: typeof NOT_MEASURED;
@@ -96,8 +98,10 @@ export interface HostValues {
 /** The host values of a device that its row and figures do not already carry (module comment above). */
 export function hostValues(device: FleetDevice): HostValues {
   const free = device.capacity.disk_free_mib;
+  const disk = device.latest;
+  const diskShown = disk != null && disk.disk_used_bytes != null && disk.disk_limit_bytes != null;
   return {
-    diskFreeBytes: Number.isSafeInteger(free) && (free as number) >= 0 ? (free as number) * MIB : null,
+    diskFreeBytes: diskShown || !Number.isSafeInteger(free) || (free as number) < 0 ? null : (free as number) * MIB,
     pressure: NOT_MEASURED,
     swap: NOT_MEASURED,
   };

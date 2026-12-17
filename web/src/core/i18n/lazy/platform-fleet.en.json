@@ -96,6 +96,7 @@
   "host.disk-free": "Free disk (VM volume)",
   "host.pressure": "macOS memory pressure",
   "host.swap": "Swap of the host",
+  "host.last-report": "(last report)",
   "host.not-measured": "Not measured",
   "room.title": "Room for VMs",
   "room.offline": "The device is offline: this is its last report.",

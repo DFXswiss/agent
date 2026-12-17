@@ -721,6 +721,7 @@ Where each rule counts under §1.2:
   - the VM lifecycle alerts counted at the device of §1.2: `agent-runner-vm-start-failed`, `agent-runner-workvm-steps-failing`, `agent-runner-workvm-unresponsive`, `agent-runner-vm-broken`, `agent-hub-device-start-failing`.
 - Hub alerts (no device): every other `agent-hub-*` rule.
 
+The rules:
 
 - Rule: `agent-runner-textfile-absent`
   - Expression (sketch): `count_over_time(agent_runner_textfile_timestamp_seconds{server=…}[10m]) < 20 or label_replace(vector(0),…)` (pushed metrics go stale, `up` is useless – existing guest-memory pattern)

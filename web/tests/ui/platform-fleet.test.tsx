@@ -2261,11 +2261,18 @@ describe('platform overview: device monitoring judges the physical host only (08
     mount(w, at, `/platform/fleet/${DEVICE}`);
     const device = await screen.findByTestId('platform-fleet.device');
     openDeviceValues();
-    expect(within(device).getByTestId('platform-fleet.device.cpu')).toHaveTextContent('1.5 of 24 cores (6.3%)');
-    expect(within(device).getByTestId('platform-fleet.device.memory')).toHaveTextContent('6.0 GiB of 8.0 GiB (75%)');
-    expect(within(device).getByTestId('platform-fleet.device.disk-free')).toHaveTextContent(
-      /^Free disk \(VM volume\)90 GiB$/,
+    // a fresh sample of an online host: current values, nothing greyed
+    expect(within(device).getByTestId('platform-fleet.device.cpu')).toHaveTextContent(
+      /^CPU1\.5 of 24 cores \(6\.3%\)$/,
     );
+    expect(within(device).getByTestId('platform-fleet.device.memory')).toHaveTextContent(
+      /^Memory6\.0 GiB of 8\.0 GiB \(75%\)$/,
+    );
+    expect(within(device).getByTestId('platform-fleet.device.disk')).toHaveTextContent('10 GiB of 100 GiB (10%)');
+    for (const value of within(device).getAllByTestId('platform-fleet.host-value'))
+      expect(value).toHaveAttribute('data-stale', 'false');
+    // the sample names the disk: the runner's free disk of the same volume is not shown a second time (§12.3b)
+    expect(within(device).queryByTestId('platform-fleet.device.disk-free')).toBeNull();
     expect(within(device).getByTestId('platform-fleet.device.pressure')).toHaveTextContent(
       /^macOS memory pressureNot measured$/,
     );
@@ -2320,22 +2327,55 @@ describe('platform overview: device monitoring judges the physical host only (08
     const old = new Date(Date.now() - 3_600_000).toISOString();
     w.client.on(GET, () => ({
       devices: [
-        // an older runner: no free storage, no room figures; its newest sample is an hour old
-        deviceJson({ latest: sample(old), stale: true }),
-        // offline, with the room of its last report
+        // an older runner: no free disk, no room figures; its newest sample is an hour old
+        // ... and it reported the device unreachable then
+        deviceJson({ latest: sample(old, { reachable: false }), stale: true }),
+        // offline, with the room and the free disk of its last report
         deviceJson({ device_id: OTHER_DEVICE, online: false, latest: null, stale: true, capacity: ROOM }),
       ],
       vms: [],
       orgs: [],
       summary: { ...EMPTY_SUMMARY, devices: 2, online: 1 },
     }));
+    mount(w, at, '/platform/fleet');
+    // the devices section opens by itself (a device needs attention for its host); the stale sample's bars and its
+    // notice "Unreachable" are greyed as the last report, never shown as current
+    await waitFor(() => expect(devices().length).toBe(2));
+    const row = devices().find((item) => item.dataset.device === DEVICE)!;
+    const unreachable = within(row).getByTestId('platform-fleet.device.unreachable');
+    expect(unreachable).toHaveTextContent(/^Unreachable\(last report\)$/);
+    expect(within(unreachable).getByTestId('platform-fleet.host-value')).not.toHaveClass('text-red-800');
+    const bars = within(row).getAllByTestId('platform-fleet.host-value');
+    expect(bars.length).toBeGreaterThan(1);
+    for (const bar of bars) {
+      expect(bar).toHaveAttribute('data-stale', 'true');
+      expect(bar).toHaveTextContent('(last report)');
+      // greyed by colour, never by opacity: the words keep their contrast (06-web.md §12.3)
+      expect(bar).toHaveClass('text-gray-600');
+      expect(bar.className).not.toMatch(/opacity/);
+    }
+    cleanup();
     const view = mount(w, at, `/platform/fleet/${DEVICE}`);
     const device = await screen.findByTestId('platform-fleet.device');
     openDeviceValues();
     expect(within(device).getByTestId('platform-fleet.device.age')).toHaveAttribute('data-stale', 'true');
-    expect(within(device).getByTestId('platform-fleet.device.disk-free')).toHaveTextContent(
-      /^Free disk \(VM volume\)–$/,
-    );
+    // every host value of the hour-old sample: greyed, "last report"
+    for (const id of [
+      'platform-fleet.device.cpu',
+      'platform-fleet.device.memory',
+      'platform-fleet.device.disk',
+      'platform-fleet.device.uptime',
+      'platform-fleet.device.network',
+      'platform-fleet.device.reachable',
+    ]) {
+      expect(within(device).getByTestId(id)).toHaveTextContent(/\(last report\)$/);
+      expect(within(within(device).getByTestId(id)).getByTestId('platform-fleet.host-value')).toHaveAttribute(
+        'data-stale',
+        'true',
+      );
+    }
+    // the runner reports no free disk: no line for it, the disk of the sample stands
+    expect(within(device).queryByTestId('platform-fleet.device.disk-free')).toBeNull();
     expect(within(device).getByTestId('platform-fleet.device.pressure')).toHaveTextContent(/Not measured$/);
     expect(within(device).getByTestId('platform-fleet.device.swap')).toHaveTextContent(/Not measured$/);
     expect(screen.queryByTestId('platform-fleet.device.room')).toBeNull();
@@ -2344,12 +2384,47 @@ describe('platform overview: device monitoring judges the physical host only (08
       expect(screen.getByTestId('platform-fleet.device')).toHaveAttribute('data-device', OTHER_DEVICE),
     );
     openDeviceValues();
-    // no sample at all: dashes, never zero
+    // no sample at all: dashes, never zero, and nothing marked as a last report
     expect(screen.getByTestId('platform-fleet.device.memory')).toHaveTextContent(/^Memory– of –$/);
+    // the free disk of an offline device's last heartbeat: greyed as its last report, never as current
+    const free = screen.getByTestId('platform-fleet.device.disk-free');
+    expect(free).toHaveTextContent(/^Free disk \(VM volume\)90 GiB\(last report\)$/);
+    expect(within(free).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'true');
     expect(screen.getByTestId('platform-fleet.device.room.offline')).toHaveTextContent(
       'The device is offline: this is its last report.',
     );
     expect(screen.getByTestId('platform-fleet.device.age')).toHaveTextContent('No data');
+  });
+
+  it('adds no "last report" to a value the old sample does not carry, and greys the free disk of an offline device', async () => {
+    const w = await adminWorld();
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    w.client.on(GET, () => ({
+      devices: [
+        deviceJson({
+          online: false,
+          stale: true,
+          // the runner sent no disk with this sample (`device.py`: no `df` answer)
+          latest: sample(old, { disk_used_bytes: null, disk_limit_bytes: null, disk_share: null }),
+          capacity: ROOM,
+        }),
+      ],
+      vms: [],
+      orgs: [],
+      summary: { ...EMPTY_SUMMARY, devices: 1, online: 0 },
+    }));
+    mount(w, at, `/platform/fleet/${DEVICE}`);
+    const device = await screen.findByTestId('platform-fleet.device');
+    openDeviceValues();
+    const disk = within(device).getByTestId('platform-fleet.device.disk');
+    expect(disk).toHaveTextContent(/^Disk– of –$/);
+    expect(within(disk).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'false');
+    // the sample names no disk: the free disk of the last heartbeat stands, greyed as the device is offline
+    expect(within(device).getByTestId('platform-fleet.device.disk-free')).toHaveTextContent(
+      /^Free disk \(VM volume\)90 GiB\(last report\)$/,
+    );
+    // the values the old sample does carry are greyed
+    expect(within(device).getByTestId('platform-fleet.device.memory')).toHaveTextContent(/\(last report\)$/);
   });
 
   it('opens no device-only section for guest signals alone, only the VM groups', async () => {
@@ -2389,11 +2464,10 @@ describe('platform overview: device monitoring judges the physical host only (08
       /^Speicherdruck von macOSNicht gemessen$/,
     );
     expect(within(device).getByTestId('platform-fleet.device.swap')).toHaveTextContent(
-      /^Swap des HostsNicht gemessen$/,
+      /^Auslagerung des HostsNicht gemessen$/,
     );
-    expect(within(device).getByTestId('platform-fleet.device.disk-free')).toHaveTextContent(
-      /^Freier Speicherplatz \(VM-Volume\)90 GiB$/,
-    );
+    // the sample names the disk: the free disk is not shown a second time
+    expect(within(device).queryByTestId('platform-fleet.device.disk-free')).toBeNull();
     const room = screen.getByRole('region', { name: 'Platz für VMs' });
     expect(within(room).getByTestId('platform-fleet.device.room.free')).toHaveTextContent(
       /^Arbeitsspeicher wirklich frei für VMs \(gemessen\)12 GiB$/,

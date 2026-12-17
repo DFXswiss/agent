@@ -196,7 +196,7 @@ describe('device list', () => {
     const i18n = createI18n('de');
     expect(i18n.t('device-card.host.source')).toMatch(/^Auf dem Host von seinem Runner gemessen:/);
     expect(i18n.t('device-card.host.pressure')).toBe('Speicherdruck von macOS: nicht gemessen');
-    expect(i18n.t('device-card.host.swap')).toBe('Swap des Hosts: nicht gemessen');
+    expect(i18n.t('device-card.host.swap')).toBe('Auslagerung des Hosts: nicht gemessen');
   });
 
   it('shows labels, kind, presence, version, workgroups and capacity; readers get no controls', async () => {

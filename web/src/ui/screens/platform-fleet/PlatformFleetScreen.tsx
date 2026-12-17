@@ -49,7 +49,7 @@ import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'rea
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { SEARCH_KEY, searchMatches } from '../../../core/calm/query';
-import { netRates } from '../../../core/monitoring/overview';
+import { freshness, netRates } from '../../../core/monitoring/overview';
 import { actionErrorCode } from '../../../core/org/batch';
 import { DEVICE_PROFILE, memoryFigures } from '../../../core/org/devices';
 import {
@@ -116,6 +116,7 @@ import { LoadFigure } from '../devices/LoadFigure';
 import { NotAvailable } from '../errors/pages';
 import { ActionDialog, BUTTON, DANGER } from '../members/ActionDialog';
 import { MemoryBadge, MemoryInside } from '../monitoring/memory';
+import { useSecond } from '../monitoring/clock';
 import { Age, Metric, orNone } from '../monitoring/parts';
 import { type Units, useUnits } from '../monitoring/units';
 import { usePlatformAdmin, usePlatformOperator } from './usePlatformAdmin';
@@ -289,36 +290,87 @@ function usedOf(
   return part === null ? text : t('platform-fleet.share', { value: text, percent: units.percent(part) });
 }
 
-function Network({ item, testId }: { readonly item: FleetDevice | FleetVm; readonly testId: string }) {
+/** The network of a device or VM; of a device (`host`) a host value, greyed as the last report while it is no longer
+ *  current (`HostValue`). */
+function Network(props: {
+  readonly item: FleetDevice | FleetVm;
+  readonly testId: string;
+  readonly host?: FleetDevice;
+}) {
+  const { item, testId, host } = props;
   const { t } = useI18n();
   const units = useUnits();
   const rates = netRates(item);
   const latest = item.latest;
+  const rx = latest?.net_rx_bytes ?? null;
+  const tx = latest?.net_tx_bytes ?? null;
+  const text =
+    rates === null
+      ? t('monitoring.network.total', { rx: orNone(rx, units.bytes), tx: orNone(tx, units.bytes) })
+      : t('monitoring.network.rate', { rx: units.rate(rates.rx), tx: units.rate(rates.tx) });
   return (
     <Metric label={t('monitoring.network')} testId={testId}>
-      {rates === null
-        ? t('monitoring.network.total', {
-            rx: orNone(latest?.net_rx_bytes ?? null, units.bytes),
-            tx: orNone(latest?.net_tx_bytes ?? null, units.bytes),
-          })
-        : t('monitoring.network.rate', { rx: units.rate(rates.rx), tx: units.rate(rates.tx) })}
+      {host === undefined ? (
+        text
+      ) : (
+        <HostValue device={host} shown={rates !== null || rx !== null || tx !== null}>
+          {text}
+        </HostValue>
+      )}
     </Metric>
   );
 }
 
-/** A share as a bar, a dash where the hub gives none. One colour: the page has no level of its own (rule E-58) – what
- *  is tight the hub says with `capacity_low`, shown as the notice of the device. */
+/** A share of the host as a bar, a dash where the hub gives none. One colour: the page has no level of its own (rule
+ *  E-58) – what is tight the hub says with `capacity_low`, shown as the notice of the device. A share of a sample that
+ *  is no longer current is greyed as the last report (`HostValue`). */
 function ShareBar({
+  device,
   share,
   label,
   testId,
 }: {
+  readonly device: FleetDevice;
   readonly share: number | null;
   readonly label: string;
   readonly testId: string;
 }) {
   if (share === null) return <span data-testid={testId}>–</span>;
-  return <UsageBar share={share} label={label} tone="neutral" testId={testId} />;
+  return (
+    <HostValue device={device} shown>
+      <UsageBar share={share} label={label} tone="neutral" testId={testId} />
+    </HostValue>
+  );
+}
+
+/** A value of the host that may no longer be current (08-monitoring.md section 1.2, "Missing data"): greyed with the
+ *  words "last report" while the device is offline or, for a value of its sample (`sampled`), while the sample is past
+ *  the hub's `stale_at` (§6) – never an older value shown as current. Nothing is added to a value the device never
+ *  reported (`shown` false: a dash stays a dash). The only part of a row that counts the second. */
+function HostValue(props: {
+  readonly device: FleetDevice;
+  readonly shown: boolean;
+  readonly sampled?: boolean;
+  /** The colour of the value while it is current (a red notice); greyed like every value once it is old. */
+  readonly current?: string;
+  readonly children: ReactNode;
+}) {
+  const { device, shown, sampled = true, current = '', children } = props;
+  const { t } = useI18n();
+  const now = useSecond();
+  const old = shown && (!device.online || (sampled && freshness(device, now).stale));
+  return (
+    <span
+      // greyed like the stale values of the monitoring pages: the text colour and a grey bar fill, no opacity, so the
+      // words keep their contrast (06-web.md section 12.3)
+      className={`flex min-w-0 grow flex-wrap items-center gap-x-2 ${old ? 'text-gray-600 [&_[role=meter]>span]:!bg-gray-400' : current}`}
+      data-testid="platform-fleet.host-value"
+      data-stale={String(old)}
+    >
+      {children}
+      {old && <span className="text-xs">{t('platform-fleet.host.last-report')}</span>}
+    </span>
+  );
 }
 
 const DEVICE_STATES: readonly string[] = ['pending_certification', 'active', 'decertified'];
@@ -365,8 +417,11 @@ function DeviceWarnings({ device }: { readonly device: FleetDevice }) {
       data-testid="platform-fleet.device.warnings"
     >
       {reachable === false && (
-        <span className="text-red-800" data-testid="platform-fleet.device.unreachable">
-          {t('monitoring.unreachable')}
+        // a value of the sample: red while current, greyed as the last report once the sample is old
+        <span data-testid="platform-fleet.device.unreachable">
+          <HostValue device={device} shown current="text-red-800">
+            {t('monitoring.unreachable')}
+          </HostValue>
         </span>
       )}
       {device.capacity_low && (
@@ -592,7 +647,12 @@ function HardwareLine({ item }: { readonly item: DeviceItem }) {
 
 /** A live share of the device table in a cell of fixed width, so the bars of CPU, memory and disk stay side by side in
  *  sight however wide the hardware columns after them are. */
-function LiveBar(props: { readonly share: number | null; readonly label: string; readonly testId: string }) {
+function LiveBar(props: {
+  readonly device: FleetDevice;
+  readonly share: number | null;
+  readonly label: string;
+  readonly testId: string;
+}) {
   return (
     <span className="flex w-32 min-w-0">
       <ShareBar {...props} />
@@ -786,6 +846,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       header: t('monitoring.cpu'),
       cell: (item) => (
         <LiveBar
+          device={item.device}
           share={item.device.cpu_share}
           label={t('platform-fleet.bar.cpu', { name: item.name })}
           testId="platform-fleet.device.cpu"
@@ -799,6 +860,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       header: t('monitoring.memory'),
       cell: (item) => (
         <LiveBar
+          device={item.device}
           share={item.device.latest?.mem_share ?? null}
           label={t('platform-fleet.bar.memory', { name: item.name })}
           testId="platform-fleet.device.memory"
@@ -812,6 +874,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       header: t('monitoring.disk'),
       cell: (item) => (
         <LiveBar
+          device={item.device}
           share={item.device.latest?.disk_share ?? null}
           label={t('platform-fleet.bar.disk', { name: item.name })}
           testId="platform-fleet.device.disk-use"
@@ -1041,6 +1104,7 @@ function DeviceLine({ item }: RowProps<DeviceItem>) {
       <span className="flex min-w-0 items-center gap-2 text-sm text-gray-700">
         {t('monitoring.cpu')}
         <ShareBar
+          device={device}
           share={device.cpu_share}
           label={t('platform-fleet.bar.cpu', { name: item.name })}
           testId="platform-fleet.device.cpu"
@@ -1049,6 +1113,7 @@ function DeviceLine({ item }: RowProps<DeviceItem>) {
       <span className="flex min-w-0 items-center gap-2 text-sm text-gray-700">
         {t('monitoring.memory')}
         <ShareBar
+          device={device}
           share={device.latest?.mem_share ?? null}
           label={t('platform-fleet.bar.memory', { name: item.name })}
           testId="platform-fleet.device.memory"
@@ -1057,6 +1122,7 @@ function DeviceLine({ item }: RowProps<DeviceItem>) {
       <span className="flex min-w-0 items-center gap-2 text-sm text-gray-700">
         {t('monitoring.disk')}
         <ShareBar
+          device={device}
           share={device.latest?.disk_share ?? null}
           label={t('platform-fleet.bar.disk', { name: item.name })}
           testId="platform-fleet.device.disk-use"
@@ -1342,18 +1408,23 @@ function Group(props: {
 
 const DEVICE_KEYS = [SEARCH_KEY, 'state'];
 
-/** The host values beside CPU, memory and disk (`hostValues`, 08-monitoring.md section 1.2): the free storage of the
- *  VM volume the runner reports (a dash where it reports none), and the macOS memory pressure and the host's swap as
- *  not measured – never a value of a VM in their place. */
+/** The host values beside CPU, memory and disk (`hostValues`, 08-monitoring.md section 1.2): the free disk of the VM
+ *  volume the runner reports, only while the sample names no disk (the volume shows once), and the macOS memory
+ *  pressure and the host's swap as not measured – never a value of a VM in their place. */
 function HostOnly({ device }: { readonly device: FleetDevice }) {
   const { t } = useI18n();
   const units = useUnits();
   const host = hostValues(device);
   return (
     <>
-      <Metric label={t('platform-fleet.host.disk-free')} testId="platform-fleet.device.disk-free">
-        {orNone(host.diskFreeBytes, units.bytes)}
-      </Metric>
+      {host.diskFreeBytes !== null && (
+        <Metric label={t('platform-fleet.host.disk-free')} testId="platform-fleet.device.disk-free">
+          {/* a figure of the runner's last heartbeat, not of the sample: old only while the device is offline */}
+          <HostValue device={device} shown sampled={false}>
+            {units.bytes(host.diskFreeBytes)}
+          </HostValue>
+        </Metric>
+      )}
       <Metric label={t('platform-fleet.host.pressure')} testId="platform-fleet.device.pressure">
         <span className="text-gray-600" data-measured="false">
           {t('platform-fleet.host.not-measured')}
@@ -1504,8 +1575,11 @@ function DeviceDetail({
           </span>
           <DeviceState device={device} />
           {reachable !== null && (
+            // the reachability of the newest sample: greyed as the last report like the other host values
             <span className="text-sm" data-testid="platform-fleet.device.reachable" data-reachable={String(reachable)}>
-              {t(reachable ? 'monitoring.reachable' : 'monitoring.unreachable')}
+              <HostValue device={device} shown>
+                {t(reachable ? 'monitoring.reachable' : 'monitoring.unreachable')}
+              </HostValue>
             </span>
           )}
           {device.capacity_low && (
@@ -1565,7 +1639,9 @@ function DeviceDetail({
               {device.agent_version}
             </Metric>
             <Metric label={t('monitoring.uptime')} testId="platform-fleet.device.uptime">
-              {orNone(latest?.uptime_seconds ?? null, units.duration)}
+              <HostValue device={device} shown={latest?.uptime_seconds != null}>
+                {orNone(latest?.uptime_seconds ?? null, units.duration)}
+              </HostValue>
             </Metric>
             <Metric label={t('platform-fleet.last-seen')} testId="platform-fleet.device.last-seen">
               {device.last_seen_at === null ? (
@@ -1575,28 +1651,34 @@ function DeviceDetail({
               )}
             </Metric>
             <Metric label={t('monitoring.cpu')} testId="platform-fleet.device.cpu">
-              {cpu === null ? cpuText : t('platform-fleet.share', { value: cpuText, percent: units.percent(cpu) })}
+              <HostValue device={device} shown={latest?.cpu_ratio != null}>
+                {cpu === null ? cpuText : t('platform-fleet.share', { value: cpuText, percent: units.percent(cpu) })}
+              </HostValue>
             </Metric>
             <Metric label={t('monitoring.memory')} testId="platform-fleet.device.memory">
-              {usedOf(
-                units,
-                t,
-                latest?.mem_used_bytes ?? null,
-                latest?.mem_limit_bytes ?? null,
-                latest?.mem_share ?? null,
-              )}
+              <HostValue device={device} shown={latest?.mem_used_bytes != null || latest?.mem_limit_bytes != null}>
+                {usedOf(
+                  units,
+                  t,
+                  latest?.mem_used_bytes ?? null,
+                  latest?.mem_limit_bytes ?? null,
+                  latest?.mem_share ?? null,
+                )}
+              </HostValue>
             </Metric>
             <Metric label={t('monitoring.disk')} testId="platform-fleet.device.disk">
-              {usedOf(
-                units,
-                t,
-                latest?.disk_used_bytes ?? null,
-                latest?.disk_limit_bytes ?? null,
-                latest?.disk_share ?? null,
-              )}
+              <HostValue device={device} shown={latest?.disk_used_bytes != null || latest?.disk_limit_bytes != null}>
+                {usedOf(
+                  units,
+                  t,
+                  latest?.disk_used_bytes ?? null,
+                  latest?.disk_limit_bytes ?? null,
+                  latest?.disk_share ?? null,
+                )}
+              </HostValue>
             </Metric>
             <HostOnly device={device} />
-            <Network item={device} testId="platform-fleet.device.network" />
+            <Network item={device} host={device} testId="platform-fleet.device.network" />
             <Metric
               label={t(device.owner_org === null ? 'platform-fleet.orgs' : 'platform-fleet.owner')}
               testId="platform-fleet.device.orgs"
