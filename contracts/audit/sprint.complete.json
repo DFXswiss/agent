@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/sprint.complete.json",
+  "title": "audit detail sprint.complete",
+  "description": "detail of audit rows with action sprint.complete: a member completed a sprint (ADR-906 section 4); the target is the sprint; board_id its board, to_sprint_id the planned sprint the open tasks the member may write went to (null: the backlog). Each moved task has its own row task.fields with cause sprint_complete; no number of moved tasks is named here, so the row tells no reader of a task the reader cannot read. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "board_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "to_sprint_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "board_id",
+    "to_sprint_id"
+  ],
+  "additionalProperties": false
+}

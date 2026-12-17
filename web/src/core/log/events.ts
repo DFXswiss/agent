@@ -121,6 +121,8 @@ export const KIND_RULES: readonly KindRule[] = [
   rule('view.profile', 'org', [USER], ORG_MEMBER, { wg: 'empty', task: 'empty', ref: 'set' }),
   // a saved filter: the text of a query under a name (ADR-906 section 6)
   rule('filter.profile', 'org', [USER], ORG_MEMBER, { wg: 'empty', task: 'empty', ref: 'set' }),
+  // the name and goal of a sprint (ADR-906 section 4): planning is every member's
+  rule('sprint.profile', 'org', [USER], ORG_MEMBER, { wg: 'empty', task: 'empty', ref: 'set' }),
   // the names of a workflow with its statuses and transitions and of a resolution, an admin's configuration
   // (ADR-906 section 1)
   rule('workflow.profile', 'org', [USER], ORG_ADMIN, { wg: 'empty', task: 'empty', ref: 'set' }),

@@ -405,6 +405,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("remaining_seconds", INT),
         # the rank in the one order of the organization (ADR-906 section 3, migration 20261214072649_boards)
         ("rank", T),
+        # the sprint and the story points (ADR-906 section 4, migration 20261216091619_sprints)
+        ("sprint_id", U),
+        ("points", INT),
         # the start and the due date (ADR-906 section 5, migration 20261216091853_work_dates)
         ("start_date", "date"),
         ("due_date", "date"),
@@ -535,6 +538,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_by", U),
         ("updated_at", TS),
         ("archived_at", TS),
+        # the unit the board counts in (ADR-906 section 4, migration 20261216091619_sprints)
+        ("estimate_unit", T),
     ],
     "board_column": [
         ("id", U),
@@ -553,6 +558,25 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("category", T),
         ("added_at", TS),
         ("ended_at", TS),
+    ],
+    # the sprints of a Scrum board (ADR-906 section 4, migration 20261216091619_sprints): IDs, codes, numbers, UTC days
+    # and times; the name and goal of a sprint are sealed; a planned sprint is archived, a closed one stays (E-66)
+    "sprint": [
+        ("id", U),
+        ("org_id", U),
+        ("board_id", U),
+        ("number", INT),
+        ("state", T),
+        ("start_date", "date"),
+        ("end_date", "date"),
+        ("started_at", TS),
+        ("started_by", U),
+        ("completed_at", TS),
+        ("completed_by", U),
+        ("created_by", U),
+        ("created_at", TS),
+        ("archived_at", TS),
+        ("archived_by", U),
     ],
     # the tasks a person pinned to the top of "Who started whom" (ADR-715, migration 0096_task_pins): IDs and the
     # times; an unpin ends the row, the hub does not delete it (E-66)
@@ -3265,6 +3289,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_status",),
             ("task_subtask_topic",),
             ("task_tree",),
+            ("task_reopen_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a reopened task leaves
+            ("task_tree_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a task's sprint kept valid
             ("task_workflow_status",),
             ("vault_send_subject",),
             ("work_log_kept",),  # ADR-906 section 9, migration 20261214072516_work_logs: a log is only voided
@@ -3995,6 +4021,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "board",
             "board_column",
             "board_column_status",
+            "sprint",
             "milestone",
             "milestone_pr",
             "milestone_task",

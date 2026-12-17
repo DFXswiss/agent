@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-sprint-archive.response.json",
+  "title": "POST /v1/orgs/{org}/sprints/{sprint}/archive response",
+  "description": "The sprint; to_backlog: the number of the tasks the caller reads that the archive moved to the backlog (0 for a restore and a repetition).",
+  "type": "object",
+  "properties": {
+    "sprint": {
+      "$ref": "objects.json#/$defs/sprint"
+    },
+    "to_backlog": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    }
+  },
+  "required": [
+    "sprint",
+    "to_backlog"
+  ],
+  "additionalProperties": false
+}

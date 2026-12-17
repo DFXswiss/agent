@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-sprint.request.json",
+  "title": "GET /v1/orgs/{org}/sprints/{sprint} request",
+  "description": "Query of GET /v1/orgs/{org}/sprints/{sprint} (03-api.md section 4.6.14, ADR-906 section 4): none.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}
