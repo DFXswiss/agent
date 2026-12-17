@@ -1920,6 +1920,10 @@ describe('platform overview: device monitoring judges the physical host only (08
       'href',
       `/platform/fleet/${DEVICE}`,
     );
+    // the list names where its values come from, and its section opens for the host under pressure only
+    expect(screen.getByTestId('platform-fleet.devices.source')).toHaveTextContent(
+      /^Each row shows its physical host: CPU and memory measured on the host by its runner/,
+    );
     // the host under pressure with calm guests keeps its red capacity warning
     const pressed = within(rowOf(OTHER_DEVICE)).getByTestId('platform-fleet.device.capacity-low');
     expect(pressed).toHaveTextContent(/^Capacity low: memory$/);
@@ -2050,12 +2054,33 @@ describe('platform overview: device monitoring judges the physical host only (08
     expect(screen.getByTestId('platform-fleet.device.age')).toHaveTextContent('No data');
   });
 
+  it('opens no device-only section for guest signals alone, only the VM groups', async () => {
+    const w = await adminWorld();
+    // one healthy host: a VM with memory alarms and a VM set aside, nothing wrong with the host itself
+    w.client.on(GET, () => ({ ...world(w), devices: [world(w).devices[0]], vms: world(w).vms.slice(0, 2) }));
+    const view = mount(w, at, '/platform/fleet');
+    // the devices section stays closed: no row is rendered until a person opens it
+    await screen.findByTestId('platform-fleet.devices.section.toggle');
+    expect(devicesToggle()).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryAllByTestId('platform-fleet.device')).toHaveLength(0);
+    void view.router.navigate(`/platform/fleet/${DEVICE}`);
+    await screen.findByTestId('platform-fleet.device');
+    expect(valuesToggle()).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('platform-fleet.device.cpu')).toBeNull();
+    // the VM context opens instead
+    expect(group('agent')).toHaveAttribute('data-attention', 'true');
+    expect(group('broken')).toHaveAttribute('data-attention', 'true');
+  });
+
   it('speaks German on the landing page and on the page of the device', async () => {
     const w = await adminWorld();
     w.client.on(GET, () => world(w));
     const view = mount(w, at, '/platform/fleet', {}, 'de');
     await waitFor(() => expect(devices()).toHaveLength(2));
     expect(screen.getByTestId('platform-fleet.screen').textContent).not.toMatch(/Handlungsbedarf|Aufmerksamkeit/);
+    expect(screen.getByTestId('platform-fleet.devices.source')).toHaveTextContent(
+      /^Jede Zeile zeigt ihren physischen Host: CPU und Arbeitsspeicher auf dem Host von seinem Runner gemessen/,
+    );
     expect(within(rowOf(DEVICE)).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(
       /^1 Agenten-VM · 1 beiseitegestellt$/,
     );

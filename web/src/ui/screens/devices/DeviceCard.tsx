@@ -12,7 +12,9 @@
 // names it. The
 // measured values (the bars, the facts and the capacity details) are a collapsible section with its lock
 // (`calm/Disclosure.tsx`), closed while the card shows no warning and open by itself while it shows one
-// (`cardNeedsAttention`); the name, the states and warnings, the workgroups, the drill-downs and the controls stay in
+// (`cardNeedsAttention`, host signals only: 08-monitoring.md section 1.2); the measured values name their source (the
+// host, measured by its runner) and the macOS memory pressure and the host's swap as not measured (`NotMeasured`, no
+// runner reports them); the name, the states and warnings, the workgroups, the drill-downs and the controls stay in
 // sight. The admin's controls stand on the card; controls the user's verified rights do not allow are not rendered.
 import '../../../core/i18n/lazy/devices';
 import '../../../core/i18n/lazy/device-card';
@@ -169,6 +171,22 @@ function Facts({ card, hub }: { readonly card: CardRow; readonly hub: HubDevice 
   );
 }
 
+/** The host values no runner reports today (08-monitoring.md section 1.2): the macOS memory pressure and the host's swap,
+ *  named as not measured – never 0 and never the pressure or swap inside a VM in their place. */
+function NotMeasured() {
+  const { t } = useI18n();
+  return (
+    <ul className="flex flex-wrap gap-x-3 text-sm text-gray-600" data-testid="devices.item.not-measured">
+      <li data-testid="devices.item.pressure" data-measured="false">
+        {t('device-card.host.pressure')}
+      </li>
+      <li data-testid="devices.item.swap" data-measured="false">
+        {t('device-card.host.swap')}
+      </li>
+    </ul>
+  );
+}
+
 /** KONZEPT E-89: the badge of a device whose runner is below the minimum version, with the running and the expected
  *  version as the hub judged them (`runner_version`; the client judges nothing); none otherwise. */
 function RunnerBelow({ hub }: { readonly hub: HubDevice }) {
@@ -191,7 +209,8 @@ function RunnerBelow({ hub }: { readonly hub: HubDevice }) {
 
 /** Whether the card shows a warning beside the name: the hub cannot reach the device, its synchronisation stopped, its
  *  capacity is low, it is decertified or its runner is below the minimum version (the badges of the card; the client
- *  judges nothing of its own). It opens the measured values by themselves. */
+ *  judges nothing of its own). It opens the measured values by themselves. Host signals only (08-monitoring.md section
+ *  1.2): a VM's memory alarm or a VM set aside never opens the device's own values; they show in the VM rows. */
 export function cardNeedsAttention(card: CardRow): boolean {
   const { row, monitored } = card;
   const hub = row.hub;
@@ -276,10 +295,14 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
           testId="devices.item.values"
         >
           <div className="flex min-w-0 flex-col gap-2">
+            <p className="text-sm text-gray-700" data-testid="devices.item.host-source">
+              {t('device-card.host.source')}
+            </p>
             {hub !== null && <CapacityBars hub={hub} />}
             {monitored !== null && <DiskBar device={monitored} stale={card.stale} />}
             <Facts card={card} hub={hub} />
             {hub !== null && <CapacityDetails hub={hub} diskBar={hasDiskBar(monitored)} />}
+            <NotMeasured />
           </div>
         </Disclosure>
       )}

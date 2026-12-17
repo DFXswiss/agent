@@ -378,6 +378,17 @@ function DeviceWarnings({ device }: { readonly device: FleetDevice }) {
   );
 }
 
+/** Where the values of the device lists come from (08-monitoring.md section 1.2): the state, notice and bars of a row
+ *  are its host's, measured by its runner; a VM's own values are on the page of its device. */
+function HostSource() {
+  const { t } = useI18n();
+  return (
+    <p className="text-sm text-gray-700" data-testid="platform-fleet.devices.source">
+      {t('platform-fleet.devices.source')}
+    </p>
+  );
+}
+
 /** One device of a list with what its row needs. */
 interface DeviceItem {
   readonly device: FleetDevice;
@@ -723,6 +734,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
             lockId="platform.fleet.devices"
             testId="platform-fleet.devices.section"
           >
+            <HostSource />
             <ResponsiveTable
               label={t('platform-fleet.devices')}
               columns={columns}
@@ -1009,6 +1021,7 @@ export function PlatformFleetAllScreen() {
         <>
           <Status page={page} />
           {fleet !== null && <Truncated fleet={fleet} />}
+          {fleet !== null && <HostSource />}
         </>
       }
       empty={

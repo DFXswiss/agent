@@ -82,6 +82,7 @@
   "device.id": "ID of the device",
   "device.title": "Device of the platform",
   "device.gone": "This device is not (or no longer) in the hub's overview.",
+  "devices.source": "Each row shows its physical host: CPU and memory measured on the host by its runner, its state and notice. A VM's own values and alarms are on the page of its device.",
   "host.note": "Values of the physical host, measured by its runner. The VMs below have their own values.",
   "host.disk-free": "Free storage (VM volume)",
   "host.pressure": "macOS memory pressure",

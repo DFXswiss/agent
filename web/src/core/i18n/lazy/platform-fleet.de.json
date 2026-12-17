@@ -82,6 +82,7 @@
   "device.id": "ID des Geräts",
   "device.title": "Gerät der Plattform",
   "device.gone": "Dieses Gerät ist nicht (mehr) in der Übersicht des Hubs.",
+  "devices.source": "Jede Zeile zeigt ihren physischen Host: CPU und Arbeitsspeicher auf dem Host von seinem Runner gemessen, seinen Zustand und Hinweis. Die eigenen Werte und Alarme einer VM stehen auf der Seite ihres Geräts.",
   "host.note": "Werte des physischen Hosts, von seinem Runner gemessen. Die VMs unten haben ihre eigenen Werte.",
   "host.disk-free": "Freier Speicher (VM-Volume)",
   "host.pressure": "Speicherdruck von macOS",
