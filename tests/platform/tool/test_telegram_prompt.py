@@ -548,6 +548,9 @@ def test_session_allowed_is_unchanged() -> None:
         ("task", "pause"),
         ("task", "resume"),
         ("telegram", "ask"),  # ADR-993: builds a question block, calls nobody
+        # added by ADR-1517 section 4, not by the Telegram channel: two reads of which task answers for a pull request
+        ("pr", "show"),
+        ("pr", "list"),
     )
 
 

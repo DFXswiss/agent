@@ -10,12 +10,17 @@
 // words, no computed reserve, E-58), the device's load only as its score with the CPU and the RAM use of the whole
 // device as two bars (`load`, ADR-819; the measured CPU series in the charts), the free disk only while no disk bar
 // names it. The
-// admin's controls stand on the card; controls the user's verified rights do not allow are not rendered.
+// measured values (the bars, the facts and the capacity details) are a collapsible section with its lock
+// (`calm/Disclosure.tsx`), closed while the card shows no warning and open by itself while it shows one
+// (`cardNeedsAttention`); the name, the states and warnings, the workgroups, the drill-downs and the controls stay in
+// sight. The admin's controls stand on the card; controls the user's verified rights do not allow are not rendered.
 import '../../../core/i18n/lazy/devices';
 import '../../../core/i18n/lazy/device-card';
+import { deviceSection } from '../../../core/calm/collapse';
 import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import { type MonitoredDevice, netRates } from '../../../core/monitoring/overview';
 import { capacityDetails, type DeviceRow, type HubDevice, runnerBelow } from '../../../core/org/devices';
+import { Disclosure } from '../../calm/Disclosure';
 import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import type { RowAttributes } from '../../lists/WindowedList';
@@ -184,6 +189,21 @@ function RunnerBelow({ hub }: { readonly hub: HubDevice }) {
   );
 }
 
+/** Whether the card shows a warning beside the name: the hub cannot reach the device, its synchronisation stopped, its
+ *  capacity is low, it is decertified or its runner is below the minimum version (the badges of the card; the client
+ *  judges nothing of its own). It opens the measured values by themselves. */
+export function cardNeedsAttention(card: CardRow): boolean {
+  const { row, monitored } = card;
+  const hub = row.hub;
+  return (
+    monitored?.latest?.reachable === false ||
+    monitored?.latest?.state === 'sync_fatal' ||
+    hub?.capacity_low === true ||
+    row.decertified ||
+    (hub !== null && runnerBelow(hub) !== null)
+  );
+}
+
 /** The card of one device (module comment). */
 export function DeviceCard({ card }: { readonly card: CardRow }) {
   const { row, context, monitored } = card;
@@ -245,10 +265,24 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
           {monitored !== null && <Age item={monitored} testId="devices.item.age" />}
         </div>
       )}
-      {hub !== null && <CapacityBars hub={hub} />}
-      {monitored !== null && <DiskBar device={monitored} stale={card.stale} />}
-      <Facts card={card} hub={hub} />
-      {hub !== null && <CapacityDetails hub={hub} diskBar={hasDiskBar(monitored)} />}
+      {(hub !== null || monitored !== null) && (
+        // the measured values as a collapsible section with its lock, per device (`calm/Disclosure.tsx`): the name,
+        // the states and warnings above stay in sight; closed while the card shows no warning, open by itself while it
+        // shows one
+        <Disclosure
+          summary={t('device-card.values')}
+          attention={cardNeedsAttention(card)}
+          lockId={deviceSection(row.id, 'card.values')}
+          testId="devices.item.values"
+        >
+          <div className="flex min-w-0 flex-col gap-2">
+            {hub !== null && <CapacityBars hub={hub} />}
+            {monitored !== null && <DiskBar device={monitored} stale={card.stale} />}
+            <Facts card={card} hub={hub} />
+            {hub !== null && <CapacityDetails hub={hub} diskBar={hasDiskBar(monitored)} />}
+          </div>
+        </Disclosure>
+      )}
       <Chips
         items={row.explicit}
         wgOf={sameWg}

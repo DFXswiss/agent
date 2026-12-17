@@ -540,6 +540,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # a person's next change, and the hub's orders, which end by their state (autofix/store.py)
         "pr_fix_setting": (Kept(ORG, ("pull_id",)),),
         "pr_fix": (Kept(ORG, ("id",), bumped=("checked_at",)),),
+        # the orders of the guard of open pull requests (ADR-1517, 20261217203000_core_pull_orders): delivered once
+        "core_pull_order": (Kept(ORG, ("id",)),),
         "pr_involvement": (Kept(WG, ("id",)),),
         # the pull requests of the core repositories (ADR-1137 section 4, 20261214110324_core_pulls): the sync job and
         # the reader overwrite the current rows; a re-read that changes nothing but its time and source keeps nothing;
@@ -645,7 +647,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "request_nonce": (
             "not-archived",
-            f"{_DECISION_B}: a request nonce outside the replay window of 600 s (request_nonce.purge and every insert);"
+            f"{_DECISION_B}: a request nonce outside the replay window of 600 s (request_nonce.purge; a use again past"
+            " the window replaces its own row);"
             " the replay check reads only the live table. A nonce is a random value of the signer that guards against"
             " a replay; with its key and time it records only that a key signed a request, which for a read is no"
             f" other trace. Decision B names the nonces; {NARROWED_BY} dropped the copy trigger; request_nonce_removed"

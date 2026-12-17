@@ -779,6 +779,7 @@ class World:
             world.events.append((identity, kind, dict(body)))
 
         return Deps(
+            start_request=None,
             emit=emit,
             db=db,
             settings=self.settings,

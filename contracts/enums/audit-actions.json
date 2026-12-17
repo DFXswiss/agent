@@ -478,6 +478,10 @@
       "group": "pr"
     },
     {
+      "action": "pr.unattended",
+      "group": "pr"
+    },
+    {
       "action": "attachment.stored",
       "group": "attachment"
     },
