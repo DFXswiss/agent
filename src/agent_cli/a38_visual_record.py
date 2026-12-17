@@ -104,11 +104,12 @@ def changes_of(
 
 
 def export_images(repo: Path, entries: list[dict[str, Any]], directory: Path) -> list[str]:
-    """Write the image of each changed baseline at both heads (`<name>.reviewed.png`, `<name>.head.png`)."""
-    directory.mkdir(parents=True, exist_ok=True)
+    """Write the image of each changed baseline at both heads under its own path in `directory`
+    (`<path without .png>.reviewed.png`, `<path without .png>.head.png`): the paths are unique and checked by
+    `changes_of` (no `..`, no hidden or empty segment), and the two endings never meet, so no image replaces another."""
     written: list[str] = []
     for entry in entries:
-        stem = entry["filename"].replace("/", "__").removesuffix(".png")
+        stem = entry["filename"].removesuffix(".png")
         for side, sha in (
             ("reviewed", entry["before_sha"]),
             ("head", ZERO if entry["status"] == "removed" else entry["sha"]),
@@ -116,6 +117,7 @@ def export_images(repo: Path, entries: list[dict[str, Any]], directory: Path) ->
             if sha == ZERO:
                 continue
             target = directory / f"{stem}.{side}.png"
+            target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(_git(repo, "cat-file", "blob", sha))
             written.append(str(target))
     return written

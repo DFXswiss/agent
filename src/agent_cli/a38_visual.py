@@ -13,7 +13,7 @@ auto-merge judge with the same code. `cover` is the decision as a generator: it 
 needs and receives `(status, json)`; a read that failed is `(0, None)`.
 
 The hub may not import `agent_cli`, so everything below the line `# -- verbatim --` is copied unchanged into
-`agent_hub.automerge.rules.visual_copy`; `tests/platform/test_a38_visual.py` requires the two texts to be equal.
+`agent_hub.automerge.rules.visual_copy`; `tests/platform/test_a38_visual_copy.py` requires the two texts to be equal.
 """
 
 # -- verbatim --
