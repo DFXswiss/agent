@@ -476,6 +476,9 @@ The public page at `/offers` ([E-84](../KONZEPT.md#e-84) point 8, [ADR-1085](../
   `{title, body, action}` in both languages; unknown codes render a generic message showing the code.
   A unit
   test enumerates the codes from `contracts/` and fails on a missing entry.
+  The texts of each locale (`core/i18n/errors.<locale>.json`) are a lazily loaded chunk of their own, not part of the first load (§12.2).
+  The start loads the texts of its locale next to the configuration check, and the app those of a locale it switches to; until they are there, and when their chunk cannot be loaded, an error shows the generic message with its code.
+  The first load keeps only the list of the codes (`core/i18n/errors.codes.json`, generated with the catalogs), from which a hub error is mapped onto a known code (§2.6).
 - Numbers, money (USD, 4 decimals below 1 USD) and dates via `Intl` with the active locale.
 
 ### 2.6 Signed requests and the session
@@ -5057,6 +5060,8 @@ slots in catch-up and rotate released workgroups after a person left support –
 together with the packages merged at the same time; the support area, the release dialog and their texts load lazily.
 Raised to 225 KiB by KOR-74 (ADR-099): the settings entry "Mailboxes" and the mailbox fields of the credential
 reader (about 0.2 KiB gzip); the section's view, its core module and its texts (area `mailbox`) load lazily.
+On 2026-12-17 the first load had grown to 225.5 KiB gzip with the start-page and work-management changes of that day, and the release build of `develop` failed the guard.
+The guard stayed at 225 KiB: the error texts of both locales (about 20 KiB gzip) left the first load and became a lazily loaded chunk per locale (§2.5), which brought it to 207.3 KiB.
 The guard runs in every package's gates (`npm run
 build:check`, the build tests and the E2E budget test), so growth of the first load is seen deterministically where it
 is caused, not later as a narrow timing failure.
