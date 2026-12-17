@@ -2,7 +2,8 @@
 
 Status: Accepted (2026-12-16), on the owner's order "alles fixen" after develop turned red; the ruleset step of section 4 is a person's.
 Amends [ADR-902](902-no-ci-before-review-1.md) (the event `merge_group`, refused there, is allowed for `platform-pr-check` alone) and [ADR-957](957-fewer-ci-runs-per-head.md) (`platform-pr-check` also runs on the merge queue, and the canceller leaves the queue's branches alone).
-Amended by [ADR-1471](1471-a-merge-queue-on-develop.md) (section 4: the queue takes one entry at a time without batching, with a check timeout of 15 minutes, and the hub orders no direct merge on a base that requires the queue).
+Amended by [ADR-1471](1471-a-merge-queue-on-develop.md) in sections 4 and 5: the merge that enqueues is the hub's own merge of P6 of ADR-1316, never the device's (step 1), and the queue with its required check is a ruleset of its own, `develop merge queue` (step 2).
+The queue takes one entry at a time without batching, with a check timeout of 15 minutes, and the hub orders no direct merge on a base that requires the queue.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60)
 - Deviates from DESIGN.md: no

@@ -1,7 +1,10 @@
 # ADR-1471: A merge queue on `develop`
 
 Status: Accepted (2026-12-17; the owner decided the merge queue, this ADR prepares the repository, and the owner switches the ruleset on).
-Amends [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md) (section 4: one entry at a time without batching, a check timeout of 15 minutes) and [ADR-695](695-auto-merge-per-task-and-pull-request.md) (the hub orders no direct merge on a base with a merge queue).
+Amends [ADR-695](695-auto-merge-per-task-and-pull-request.md) (the hub orders no direct merge on a base with a merge queue) and [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md) in three points of its sections 4 and 5.
+In section 4 step 1 the merge that enqueues is the hub's own merge of P6 of ADR-1316, never the device's.
+In section 4 step 2 the queue and its required check are a ruleset of their own, which can be disabled without touching the existing ruleset of `develop`.
+In sections 4 and 5 the queue takes one entry at a time without batching, with a check timeout of 15 minutes.
 The workflow side - the trigger `merge_group` of `platform-pr-check`, the light jobs' condition and first step, and the canceller that leaves the queue's branches alone - is ADR-1458's, which reached `develop` first; sections 1 and 2 only restate it.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88), [E-60](../KONZEPT.md#e-60)
@@ -49,8 +52,8 @@ His words: "macht das alles sinn? falls ja dann go".
 
 - GitHub refuses a direct merge call on a base whose ruleset requires a merge queue.
   The device has no other call for the hub's merge, so every attempt would be refused, counted against the head and, after three, would stop the link.
-- `agent_hub.automerge.rules.methods.allowed` therefore reads a rule of type `merge_queue` on the base as "no method": the hub orders no attempt, and the pull request waits with the existing reason `merge_method`, after every other condition.
-  `merge_method` is judged after every other condition, so the hub's other steps for the head stay as they are, and the platform shows the pull request waiting with that reason.
+- `agent_hub.automerge.rules.methods.allowed` therefore reads a rule of type `merge_queue` on the base as "no method": the hub orders no attempt, and the pull request waits with the existing reason `merge_method`.
+  `merge_method` comes after every condition about the head (only a link's own `approvals`, `named_checks` and `quiet_time` come after it), so the hub's other steps for the head stay as they are, and the platform shows the pull request waiting with that reason.
   A person then puts the finished pull request into the queue ("Merge when ready", or `gh pr merge <n> --squash`).
 - No new reason, route, table, migration or runner version: the hub's rules read (`GET /repos/{r}/rules/branches/{base}`) already brings the rule.
 - `github.merge` of a session calls the same merge call on the device; GitHub refuses it on such a base, and the operation reports GitHub's refusal.
@@ -72,7 +75,9 @@ The order:
 2. The owner creates the ruleset below (an action on GitHub that needs the owner's explicit yes).
 3. The next finished pull request goes into the queue with "Merge when ready"; its run of `check` on `gh-readonly-queue/develop/...` shows that the queue works.
 
-The owner creates the ruleset of step 2 only when ADR-1458 section 4 allows it: once the hub enqueues the pull requests it merges by itself, which P6 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) brings after the open decision D-1 (the hub's own GitHub write credential).
+The owner creates the ruleset of step 2 only when ADR-1458 section 4 step 1 holds: once the hub's merge enqueues the pull requests it merges by itself.
+That merge is the hub's own merge of P6 of [ADR-1316](1316-hub-work-runs-only-on-the-hub.md), after the open decision D-1 (the hub's own GitHub write credential), since the device never enqueues (section 3, E-88).
+The queue is a ruleset of its own, not a change of the existing ruleset of `develop` (ID 21100948, which ADR-1458 section 4 step 2 named): disabling it leaves that ruleset as it is.
 Should the ruleset be on earlier, section 3 keeps the hub from merge calls GitHub would refuse, and those pull requests wait for a person's "Merge when ready".
 
 The command, with an admin's `gh` login:
