@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint added by WORK-START (contracts/changes/WORK-START.md): the hub's central admission of work and CI VM starts (03-api.md section 6.1).",
+  "rights": [
+    "device"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/device/work-start",
+      "rights": [
+        "device"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

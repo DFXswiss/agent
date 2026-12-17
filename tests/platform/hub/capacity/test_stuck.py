@@ -562,10 +562,10 @@ def test_a_start_on_a_full_device_moves_as_soon_as_another_device_has_a_free_slo
     assert (detail["outcome"], detail["waited_s"], detail["to_device"]) == ("moving", EARLY, moves.room.id)
 
 
-def test_an_early_move_needs_the_wait_of_the_runner_alarm(moves: Moves) -> None:
+def test_without_a_reported_queue_count_an_early_move_needs_the_runner_alarm(moves: Moves) -> None:
     """A start that waited only a moment behind a clone never moves."""
     task, session = moves.task()
-    moves.desk.online(moves.short, FULL_MINI)
+    moves.desk.online(moves.short, {**FULL_MINI, "vms_queued": 0})
     moves.queue(moves.short, task, waited=stuck.EARLY_QUEUE_SECONDS)
     assert moves.run() == 0
     assert (moves.mark(session).requested_at, waits(moves, task)) == (None, [])
@@ -654,7 +654,7 @@ def test_stuck_starts_of_a_full_device_are_early() -> None:
     entries = [
         {"kind": "work", "task_id": task, "since": format_time(sampled - timedelta(seconds=EARLY))},
         {"kind": "work", "task_id": late, "since": format_time(sampled - timedelta(seconds=STUCK))},
-        {"kind": "work", "task_id": new_id(), "since": format_time(sampled - timedelta(seconds=30))},
+        {"kind": "work", "task_id": new_id(), "since": format_time(sampled + timedelta(seconds=1))},
     ]
     device = room.Device(new_id(), "org", None, Capacity.of(FULL_MINI), (sampled, entries))
     assert [(item.task_id, item.waited_s, item.early) for item in stuck.stuck_starts(device)] == [
@@ -859,3 +859,13 @@ def test_the_wait_of_a_flag_without_its_held_row(moves: Moves) -> None:
     with moves.desk.hub.pool.connection() as connection:
         assert stuck.flag_waited(connection, task, session, moves.now()) is None
         assert stuck.early_flag(connection, task, session, moves.now()) is False
+
+
+def test_first_report_of_work_waiting_with_free_agent_slots_moves_the_turn(moves: Moves) -> None:
+    """dfx02: a work start waits despite three free agent slots and ample measured RAM."""
+    task, session = moves.task(state="working")
+    moves.desk.online(moves.short, {**ROOM, "vm_slots_free": 3, "vms_queued": 11})
+    moves.queue(moves.short, task, waited=0)
+    assert moves.run() == 1
+    mark = moves.mark(session)
+    assert (mark.cut, mark.target) == (True, moves.room.id)

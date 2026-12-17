@@ -2496,3 +2496,13 @@ def test_a_cut_refused_in_an_earlier_turn_does_not_keep_this_turn_from_a_cut(mov
         assert rebalance.refused_cut(connection, task, session) is False
     assert moves.run() == 1
     assert (moves.mark(session).open, moves.mark(session).cut) == (True, True)
+
+
+def test_open_moves_spread_even_when_the_first_target_has_room_for_both(moves: Moves) -> None:
+    second = moves.device()
+    tasks = [moves.task(away=(second,)) for _ in range(2)]
+    moves.desk.online(moves.room, ROOM, load=(1, 1))
+    moves.desk.online(second, ROOM, load=(20, 20))
+    moves.make_short()
+    assert moves.run() == 2
+    assert {moves.mark(session).target for _, session in tasks} == {moves.room.id, second.id}

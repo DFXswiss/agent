@@ -90,6 +90,7 @@ silent or ambiguous.
     without a copy again; this decision deletes no row of `hub.request_nonce_removed`
     (`20261215011719_empty_six_archives` emptied it once on 2026-12-15, DFXswiss/agent#1256, the owner's decision of
     2026-12-15).
+    Amended by DFXswiss/agent#1510 (ADR-1191): an insert deletes no other row any more, only the job `request_nonce.purge` removes the rows older than the window, and a reuse of the same key and nonce past the window replaces its own row, so the replay check answers as before.
 12. **Signed host** is the host line of `AGENT_HUB_PUBLIC_URL`, never the `Host` header (legacy `self.host`).
     The
     target is the raw path and raw query as sent (visible ASCII only).

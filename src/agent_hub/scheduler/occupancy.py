@@ -8,6 +8,7 @@ transaction (`counts`):
 
 - every session placed on the device in a state that takes a place (`OCCUPYING`: `requested` with a device - a
   session placed and not yet started, the *reserved* work - up to `stopping`; a child is a session like any other);
+- each incoming open release on its target until settlement (idle balancing applies its own net adjustment);
 - every central image build placed on the device that has not ended (`BUILD_STATES`, its newest row,
   `agent_hub.centralbuilds`);
 - every run handed to the device that has not ended (`hub.ci_handover`, `booked` or `running`; none is handed since
@@ -87,6 +88,11 @@ COUNTS = (
     "SELECT u.device_id::text, count(*) FROM ("
     " SELECT s.device_id FROM hub.session s WHERE s.device_id = ANY(%(devices)s::uuid[])"
     f" AND s.state IN ({_literals(OCCUPYING)})"
+    " UNION ALL SELECT s.release_target FROM hub.session s WHERE %(incoming)s"
+    " AND s.release_target = ANY(%(devices)s::uuid[]) AND s.release_requested_at IS NOT NULL"
+    " AND s.release_closed_at IS NULL AND s.state NOT IN ('stopped', 'failed')"
+    " UNION ALL SELECT w.target FROM hub.work_start w WHERE w.target = ANY(%(devices)s::uuid[])"
+    " AND w.closed_at IS NULL AND w.expires_at > transaction_timestamp()"
     " UNION ALL SELECT b.device_id FROM hub.central_build b WHERE b.device_id = ANY(%(devices)s::uuid[])"
     f" AND b.state IN ({_literals(BUILD_STATES)})"
     " AND NOT EXISTS (SELECT 1 FROM hub.central_build n WHERE n.id = b.id AND n.seq > b.seq)"
@@ -107,14 +113,17 @@ def lock(connection: Connection) -> None:
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
 
 
-def counts(connection: Connection, device_ids: Sequence[str], *, locked: bool = True) -> dict[str, int]:
+def counts(
+    connection: Connection, device_ids: Sequence[str], *, locked: bool = True, incoming: bool = True
+) -> dict[str, int]:
     """The work units of each device (module docstring), after the placement lock unless `locked` is false (a read
     that places nothing)."""
     if not device_ids:
         return {}
     if locked:
         lock(connection)
-    found = {str(row[0]): int(row[1]) for row in connection.execute(COUNTS, {"devices": list(device_ids)}).fetchall()}
+    params = {"devices": list(device_ids), "incoming": incoming}
+    found = {str(row[0]): int(row[1]) for row in connection.execute(COUNTS, params).fetchall()}
     return {str(device): found.get(str(device), 0) for device in device_ids}
 
 

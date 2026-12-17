@@ -537,7 +537,7 @@ class VmManager:
             raise RunnerError("vm_start_failed", vm_size.CODE) from None
         resume = session_id is None and bond is not None and bond.vm_id is not None
         waited = 0.0
-        with requesting(task_id or dedicated):
+        with requesting(task_id or dedicated, central=task_id is not None or dedicated is not None):
             while True:
                 # no size named: the placement compares no size and ends after the preferred VMs (`Placement.decided`)
                 placement = Placement(cpus=cores, decided=size_named)
@@ -552,6 +552,11 @@ class VmManager:
                         else:
                             row = await self._dedicated(org_id, wg_id, prefer, dedicated, placement)
                     except RunnerError as exc:
+                        if (task_id is not None or dedicated is not None) and exc.code == "capacity_exhausted":
+                            # The hub owns the retry. Do not retain a reservation or sleep on this host.
+                            await self.env.admission.placed(SESSION)
+                            self._placed(wg_id, logged, None, placement, code=exc.code, detail=exc.name)
+                            raise
                         passing = exc.name in PASSING and not isinstance(exc, LastingRefusal)
                         if exc.code != "capacity_exhausted" or not passing or waited >= SLOT_WAIT_S:
                             self._placed(wg_id, logged, None, placement, code=exc.code, detail=exc.name)
