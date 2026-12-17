@@ -231,6 +231,31 @@ def test_the_summary_counts_per_repository_and_in_total(desk: Desk, seed: Seed) 
     assert body["blocked"] == 1
 
 
+def test_the_summary_answers_a_repository_without_open_pull_requests(desk: Desk, seed: Seed) -> None:
+    """A listed repository without any open pull request is answered with zero counts (`read.SUMMARY` joins the grouped
+    counts to the listed repositories), and the caller's ignore rows on pull requests of an unlisted repository and of
+    another organization's repository change no count and no `ignored` of the summary."""
+    estate(desk, seed)
+    before = get(desk, "/summary")
+    empty = seed.repo("dfxswiss/empty")
+    seed.pull(empty, 1, state="merged", merged_by="someone", merged_at=seed.now, closed_at=seed.now)
+    unlisted = seed.repo("dfxswiss/unlisted", unlisted_at=seed.now)
+    other = seed.id()
+    elsewhere = seed.repo("dfxswiss/elsewhere-too", org=other)
+    for repo, org in ((unlisted, desk.scene.org), (elsewhere, other)):
+        pull = seed.pull(repo, 1, org_id=org)
+        ignore = {"id": seed.id(), "org_id": org, "user_id": desk.scene.reader.id, "core_pull_id": pull}
+        seed.insert("core_pull_ignore", {**ignore, "created_at": seed.now})
+    body = get(desk, "/summary")
+    names = [repo["repo"] for repo in body["repos"]]
+    assert names == [*(repo["repo"] for repo in before["repos"]), "dfxswiss/empty"]
+    found = body["repos"][-1]
+    assert found["counts"] == {**dict.fromkeys(read.COUNTS, 0), "open_issues": None}
+    assert (found["ignored"], found["blocked"], found["branches"]) == (0, False, [])
+    unchanged = ("totals", "ignored", "blocked")
+    assert [body[name] for name in unchanged] == [before[name] for name in unchanged]
+
+
 def test_the_list_answers_every_field_and_the_task(desk: Desk, seed: Seed) -> None:
     ids = estate(desk, seed)
     scene = desk.scene
