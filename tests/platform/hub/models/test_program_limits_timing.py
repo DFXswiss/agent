@@ -38,6 +38,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
+from agent_hub.crypto.encoding import format_time
 from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.models import access, limits, occasions
 from agent_hub.scheduler import settings
@@ -502,6 +503,30 @@ def _after_only(keys: Keys, codex: str, own: str, now: datetime) -> dict[str, li
     return figures
 
 
+def _unavailable(keys: Keys, waiting: str) -> dict[str, list[float]]:
+    """`POST /v1/device/outbox` with a `quota` item of the writer's own subscription that the usage endpoint refused
+    (`unavailable`), from the device that polls the writer, while the session `waiting` waits on that subscription:
+    since the ADR-818 amendment of 2026-12-17 the hub decides again for it after the push (on the base it did not).
+    Measured on both sources, the same push each time."""
+    meter, writer = keys.bill.meter, keys.bill.scene.writer
+    assert _current_wait(keys, waiting)
+
+    def push() -> None:
+        meter.desk.online(meter.low)
+        body = {"owner_id": writer.id, "unavailable": True, "fetched_at": format_time(_now(keys))}
+        _ok(meter.status("quota", body, meter.low))
+
+    return {"POST /v1/device/outbox (quota unavailable of the own subscription)": _slowest_prepared(
+        lambda: _wait(keys, 1), push
+    )}
+
+
+def _current_wait(keys: Keys, session: str) -> bool:
+    """The session's current order is a wait."""
+    [(wait,)] = keys.rows("SELECT wait FROM hub.session_access WHERE session_id = %s", session)
+    return wait is not None
+
+
 def _new_login(keys: Keys, session: str, now: datetime) -> dict[str, list[float]]:
     """The figures of the ADR-818 amendment of 2026-12-17 (a new login of an own subscription ends its used-up mark):
     the read of the route that stores the first program's own subscription whether the upload is a login of the
@@ -598,6 +623,8 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
     _wait(keys, 120)
     timed, first_changed = _outbox(keys, first, "first program's session")
     figures.update(timed)
+    # its streak marked the own subscription used up: the session waits on it
+    figures.update(_unavailable(keys, first))
     timed, _pinned_changed = _outbox(keys, codex, "pinned session")
     figures.update(timed)
     if not BEFORE:  # the cases of this change's own calls (module docstring)

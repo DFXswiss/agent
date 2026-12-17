@@ -26,9 +26,9 @@ after the lock of the audit chain):
   upload naming the account the current version was named with, `agent_hub.subscriptions.accounts.same`) - so its
   waiting sessions are decided again at once and run on a new login; a session that kept its order through that
   block gets the audit row `session.model_switched` with the cause `renewed` (HOT-26: the task's quiet line; its
-  runner continues it on the renewed record). A stored own subscription of the second program ends the blocks (and marks, by the
-  same rule) of its family's key alone (`limits.own_key` with the family), never the first program's, and a session pinned to that
-  family that kept its order through the block gets the same row `renewed`;
+  runner continues it on the renewed record). A stored own subscription of the second program ends the blocks (and
+  marks, by the same rule) of its family's key alone (`limits.own_key` with the family), never the first program's,
+  and a session pinned to that family that kept its order through the block gets the same row `renewed`;
 - `read(context, keys, now)` - new readings of some accesses reached the hub: the live sessions without an access
   that such an access may serve (`unserved`). An order without an access is no placement and names no access key,
   so neither a limit nor a reading of an access leads to its session by that key;

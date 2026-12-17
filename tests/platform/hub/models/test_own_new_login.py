@@ -60,8 +60,9 @@ def _placed(keys: Keys) -> str:
     return session
 
 
-def _observe(keys: Keys, session: str, status: str, *, seq: int | None = None, at: datetime | None = None,
-             **fields: Any) -> str:
+def _observe(
+    keys: Keys, session: str, status: str, *, seq: int | None = None, at: datetime | None = None, **fields: Any
+) -> str:
     """Push one observation of the session's order `seq` (default: its current one), made at `at` (default: a second
     later); the effect the hub made of it."""
     found = _current(keys, session)[0] if seq is None else seq
@@ -117,7 +118,8 @@ def _stored(keys: Keys, owner: str, kind: str = SUBSCRIPTION, **options: Any) ->
 def _marks(keys: Keys, key: str) -> list[tuple[Any, ...]]:
     """`(kind, reason, ended_at, ended_by)` of every limit ever kept for an access, oldest first."""
     return keys.rows(
-        "SELECT kind, reason, ended_at, ended_by FROM hub.access_limit WHERE access_key = %s ORDER BY created_at, at, id",
+        "SELECT kind, reason, ended_at, ended_by FROM hub.access_limit WHERE access_key = %s"
+        " ORDER BY created_at, at, id",
         key,
     )
 

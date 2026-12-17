@@ -17,8 +17,16 @@ import pytest
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.models import occasions
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.central.test_renewals import online, polls
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.credentials.test_device import (
+    LOGIN_BODY,
+    PROGRAM_LOGIN,
+    _renew,
+    program_device,
+)
 from tests.platform.hub.credentials.test_device import _device_put as _own_device_put
+from tests.platform.hub.credentials.test_device import _request as _own_request
 from tests.platform.hub.subscriptions.test_records import KIND, _created, _device_put, _put, _record, _request
 
 Call = tuple[str, str, str | None, bool]
@@ -139,6 +147,33 @@ def test_only_a_login_of_the_account_the_record_holds_is_the_same_account(
     newer = desk.record(writer, KIND, version=7, author=device, record_id=record_id)
     assert _own_device_put(desk.client(device), writer, newer, 6, request).status_code == 200
     assert seen[6:] == [False]
+
+
+def test_a_renewal_of_the_stored_login_by_its_device_is_the_same_account(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A device's renewal of the stored login (`renewal: true`, the second program's subscription) is a login of the
+    same account: its occasion keeps the used-up marks (`limits.renewed`); the login that stored it may be any."""
+    seen: list[bool] = []
+
+    def credential(connection: Any, owner: UUID, kind: str, now: Any, **options: Any) -> list[UUID]:
+        seen.append(options["same_account"])
+        return []
+
+    monkeypatch.setattr(occasions, "credential", credential)
+    writer, device = desk.scene.writer, desk.scene.device
+    online(desk, device)
+    program_device(desk, device)
+    first = desk.record(writer, "openai_subscription", author=device, body=PROGRAM_LOGIN)
+    request_id = _own_request(desk, writer, device, "program.login", body=LOGIN_BODY)
+    assert _own_device_put(desk.client(device), writer, first, 0, request_id).json() == {"version": 1}
+    assert polls(desk, device) == [writer.id]
+    body = {**PROGRAM_LOGIN, "token": "t2", "refresh_token": "r2"}
+    renewed = desk.record(
+        writer, "openai_subscription", author=device, version=2, record_id=first["header"]["id"], body=body
+    )
+    assert _renew(desk.client(device), writer, renewed, 1).json() == {"version": 2}
+    assert seen == [False, True]
 
 
 def test_a_further_subscription_is_an_occasion(desk: Desk, calls: list[Call], published: MemoryPublisher) -> None:
