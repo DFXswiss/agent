@@ -4712,6 +4712,23 @@
       "owner": "ADR-1051"
     },
     {
+      "method": "POST",
+      "path": "/v1/device/work-start",
+      "name": "device-work-start",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-work-start.request.json",
+      "response": "api/device-work-start.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WORK-START"
+    },
+    {
       "method": "GET",
       "path": "/v1/platform/github-budgets",
       "name": "platform-github-budgets",

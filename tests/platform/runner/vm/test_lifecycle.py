@@ -938,24 +938,20 @@ def test_a_workgroup_vm_nothing_gives_way_for_is_refused_after_the_look_outside_
     assert harness.run(body) == ["capacity_exhausted", "memory", {"session": 1}, 0]  # the reservation is given back
 
 
-def test_the_admission_refuses_a_workgroup_vm_without_disk_and_keeps_its_place(harness: Harness) -> None:
-    """The device's one admission (05 section 3.8): the disk counts for every kind; a refused session keeps its place
-    (a hold) while the hub places it again."""
+def test_refused_task_returns_to_hub_without_a_device_hold(harness: Harness) -> None:
     harness.add_golden()
     harness.settings = settings(pool_size=0)
 
-    async def body(manager: VmManager) -> Any:
-        manager.env.disk_free_mib = lambda: 1024
+    async def body(manager: VmManager) -> None:
+        slept = short_disk(manager, None)
         with pytest.raises(RunnerError) as caught:
             await manager.ensure_vm(ORG, WG_A, task_id=TASK_OF_START)
-        [entry] = manager.env.admission.report()["entries"]
-        return caught.value.name, dict(await manager.env.admission.waiting()), entry
+        assert caught.value.name == "disk"
+        assert slept == []
+        assert manager.env.admission.report()["entries"] == []
+        assert not await manager.env.admission.waiting()
 
-    found_reason, waiting, entry = harness.run(body)
-    assert (found_reason, waiting) == ("disk", {"session": 1})
-    # the hold names its task, its size and the reason of the refusal in the VM start queue (VM-QUEUE)
-    assert (entry["kind"], entry["task_id"], entry["reason"]) == ("session", TASK_OF_START, "disk")
-    assert (entry["memory_mib"], entry["cpus"]) == (harness.settings.memory_mib, harness.settings.cpus)
+    harness.run(body)
 
 
 def test_a_busy_cpu_never_refuses_the_vm_of_a_session_the_hub_placed(harness: Harness) -> None:

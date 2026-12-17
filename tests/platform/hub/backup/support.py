@@ -530,6 +530,12 @@ class Estate:
                 (new_id(), org, core_repo, self.task, now),
             ),
             (
+                # an order of the guard of open pull requests, delivered (ADR-1517)
+                "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id,"
+                " ordered_at, delivered_at, delivered_by) VALUES (%s, %s, %s, 7, %s, %s, 'notice', %s, %s, %s, %s)",
+                (new_id(), org, core_repo, "1" * 40, self.task, self.session, now, now, new_id()),
+            ),
+            (
                 # the stage the merged pull request reached and the pull request that reverted it (TASK-GLANCE)
                 "INSERT INTO hub.core_pull_stage (id, org_id, repo_id, number, branch, state, via, reached_at,"
                 " carrier_sha, checked_at) VALUES (%s, %s, %s, 7, 'staging', 'reached', 'ancestor', %s, %s, %s)",

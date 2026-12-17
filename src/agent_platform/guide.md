@@ -2560,6 +2560,9 @@ tool runs only capturing and managing tasks there (anything else is `not_in_sess
 You act across every organization your user may act in: `org list` and `wg list --org <org_id>` show where a task
 belongs, `task create`/`task capture --wg <wg_id>` capture it there, and `task list --org <org_id>`, `task list --wg
 <wg_id>` and `task show --task <task_id>` read the tasks of any of them.
+`task list --org <org_id>` with `--search` or `--repo` reads every task of each workgroup, not only the newest ones.
+`pr show <owner>/<name>#<n>` names the task and the sessions that work on a pull request, and `pr list --org <org_id>`
+lists the open pull requests linked to tasks with their tasks (ADR-1517); both only read.
 The platform tools `list_tasks` and `get_task`
 of the session read only the session's own workgroup: for a task of another workgroup or organization use these
 commands.

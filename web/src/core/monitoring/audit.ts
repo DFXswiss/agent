@@ -202,6 +202,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'pr.involved',
   'pr.linked',
   'pr.outcome',
+  'pr.unattended',
   'pr.unlinked',
   'prompt.withdraw',
   'pull_ignore.add',
