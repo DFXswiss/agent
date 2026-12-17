@@ -329,7 +329,7 @@ WORKFLOWS: dict[str, dict[str, str]] = {
     "auto-release-pr.yaml": {**_cells(NONE, "push", "push"), "digest": "e906e27bf403b756"},
     "ci-after-review-1.yml": {**_cells(NONE, NONE, "PR after Review 1"), "digest": "97a687de895b088c"},
     "ci-cancel-nothing.yml": {**OFF, "digest": "a26ebfd9dddd333e"},
-    "ci-cancel.yml": {**OFF, "digest": "7e8d7b702d9f30d7"},
+    "ci-cancel.yml": {**OFF, "digest": "2ea50043d0ce52b6"},
     "platform-guest-linux.yml": {**SUITE, "digest": "b87fcfd2f4a93a24"},
     "platform-pr-check.yml": {**_cells("push", "push", "push + PR after Review 1"), "digest": "ce00e1efb359cf56"},
     "platform-release-gate.yml": {

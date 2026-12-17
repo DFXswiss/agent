@@ -324,7 +324,7 @@ def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> No
         "memory_total_mib": 1376 * 1024,
         "memory_devices": 9,
     }
-    unknown = [{"capacity": {}}, {"capacity": {"cpus": 0, "memory_total_mib": 0}}]
+    unknown: list[dict[str, Any]] = [{"capacity": {}}, {"capacity": {"cpus": 0, "memory_total_mib": 0}}]
     assert fleet.hardware_total([*nine[:2], *unknown]) == {
         "devices": 4,
         "cpus": 56,
