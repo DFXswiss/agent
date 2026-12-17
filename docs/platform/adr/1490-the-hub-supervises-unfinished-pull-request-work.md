@@ -100,18 +100,29 @@ The owner decided on 2026-12-17 (option A), in the owner's words:
 > Preserve independent behavior when disabled and eligibility of new heads.
 
 - Both mechanisms and both switches stay; neither wakes a session twice for one head of a pull request.
-- The guard skips a head the supervision woke or escalated (ADR-1517 §5): while `pull_supervision` is on, a `woken` or `escalated` row of the responsible task that names the pull request's row at exactly its current head leaves the pull request alone at that head, whatever row is the task's newest (`agent_hub.openpulls.store`, rule 5).
+- The skip is per pull request and head, whatever the task.
+  The guard orders for the pull request's responsible task (ADR-1137 §6: the open task of the newest `created` link first), and the supervision wakes the task that moved the head after a person's input; they differ when one task pushes to, rebases or resolves the conflicts of another task's pull request, as in the incident.
+- The guard skips a head the supervision woke or escalated (ADR-1517 §5): while `pull_supervision` is on, a `woken` or `escalated` row of any task that names the pull request's row at exactly its current head leaves the pull request alone at that head, whatever row is that task's newest (`agent_hub.openpulls.store`, rule 5).
+  The supervision names a pull request only for a task with a link that moved its head, and the hub deletes no link (E-66), so rule 5 reads the rows of the tasks of those links (index `core_pull_task_pull`, then `task_supervision_task`); no index over `heads` and no migration are needed.
 - The converse holds as well, because the supervision may wake after the guard: it waits for the reader, for an operation or for a quiet attention record, while the guard waits ten minutes after the turn end.
-  While `open_pull_guard` is on, a head for which the guard ordered a `notice` or a `start` for the task (`hub.core_pull_order`) is the guard's, and the supervision takes no case for it (`Pull.guarded` in `agent_hub.supervision.facts` and `rules.case`).
+  While `open_pull_guard` is on, a head for which the guard ordered a `notice` or a `start` for any task (`hub.core_pull_order`, index `core_pull_order_once`) is the guard's, and the supervision takes no case for it (`Pull.guarded` in `agent_hub.supervision.facts` and `rules.case`).
 - Both skips are per head: a new head is decided again by either, unless the other one already woke, escalated or ordered for that head.
-- With one switch off the other mechanism reads none of its rows and acts as it did alone, whatever rows exist; with both off nothing acts.
+- With one switch off the other mechanism reads none of its rows, takes no lock of a pull request and acts as it did alone, whatever rows exist; with both off nothing acts.
 - Nothing new is written for a skip: the guard's step is `left` with the reason `supervision`, and the supervision's case leaves the head out.
 
 **Locks.**
 - Both decide a task only under the task's row and take it without waiting: the supervision `FOR UPDATE SKIP LOCKED` (`agent_hub.supervision.store.step`), the guard after its tried prompt lock with `watch._task_free` (`FOR UPDATE SKIP LOCKED`), both then `lock_task` on the row they hold.
-- Each reads the other's rows only under that row, and the other writes its wake or order only under it, so of two decisions of the same task at once one skips the task and decides on its next pass after the other committed.
-- Neither ever waits for a task row, so neither can be part of a wait cycle through one; each then waits only for the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`), which it takes after the task row, in the order the attention store and the hub's writers of a task use (the task row, then the audit lock).
-- A writer that holds the audit lock and then locks a task row (the device's conflict report, `watch._task_free`) takes that row without waiting too, and neither sweep takes a repository's claim lock of `20261214231556_core_pull_claimed` or the task's state lock, so no cycle exists with any writer.
+- The task row no longer covers both sides, because the two may decide different tasks for one pull request.
+  So, while both switches are on, each also takes the lock of the pull request before it reads the other's rows, tried and never waited for.
+  It is a transaction-level advisory lock keyed by the pull request's row: `pg_try_advisory_xact_lock(PULL_LOCK, hashtext(core_pull.id))`, `PULL_LOCK` 742181490 in `agent_hub.supervision.facts`.
+  The guard takes it for the pull request it decides (`openpulls.store.step`, else the step is `busy`); the supervision takes it for every open pull request whose head the task ever moved, in the order of their rows (`facts.lock_pulls`, a superset of what `facts.read` can name; else the task is decided on the next pass).
+- Each writes its wake or order in the transaction that holds the lock, so of two decisions of one pull request at once, for the same task or for two, one skips and decides on its next pass after the other committed, and then reads the other's row.
+- The order of the locks: the guard takes the prompt lock (tried), the task row (skipped when held), the pull request's lock (tried), then, when it writes, the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`).
+  Its start of a closed task reopens it, whose trigger of `20261214231556_core_pull_claimed` then takes the task's state lock and the claim locks `core_pull_claimed:<repo_id>` of the task's repositories.
+  The supervision takes the task row (skipped when held), the pull requests' locks (tried), then the audit lock.
+- No cycle can form: a wait cycle needs every member to wait, and the prompt lock, the task row and the pull request's lock are only ever tried or skipped by these two sweeps (no other code takes `PULL_LOCK`), so neither sweep ever waits for one of them and holding one adds no edge to a wait-for graph.
+  The only locks either sweep waits for are the audit lock and, behind it, the state and claim locks the reopen trigger takes in the order every writer takes them (audit lock, task state, claims in the order of their keys).
+  A writer that holds the audit lock and then locks a task row (the device's conflict report, `watch._task_free`) takes that row without waiting too.
 
 ## Consequences
 
