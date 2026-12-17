@@ -36,6 +36,7 @@ The decision text for this ADR, one sentence per line:
 - The registering device reads from the contract whether a request names such a pair and names it to the hub as the fact `light` (`dispatch_pull.light`, `agent_runner.operations.contract.light`); it refuses nothing by it (E-76).
 - The hub's check H4c (`agent_hub.operations.dispatch`) admits a light dispatch only while the switch `coordinator_light_on_push` is on and the task has the working mode `coordinator` on.
 - Every other light dispatch is refused `rights_denied` with the reason `light_not_coordinated`, after the fact `workflow` and before the tags, and the session reads why.
+- A repetition of the registration answers the same reason, although the hub keeps only the code: while a light check may not start for the task, `light_not_coordinated`; once it may, a tag of the task that matches then says the light rule refused it (the tags come after it), and none says `not_own` (`dispatch.replayed_refusal`, one more probe of the links only in that case).
 - Fork safety stays as ADR-1259 built it: the hub admits only the head branch of an open pull request of the task in the repository itself, a fork's branch is never one, and a workflow file the branch changed is refused.
 - The run is held to the checked head, and the light workflow's own first step checks the head against the branch's tip.
 - The coordinator does not cost a turn for it: the first job `review_1` of a head names the dispatches (`agent_hub.coordinator.texts`, step 0a), so the session starts them right before it starts the review subagent.
@@ -50,6 +51,7 @@ The decision text for this ADR, one sentence per line:
 - The machine decides on the checks of the head as before (ADR-1417 §3, with the triage of ADR-1467 where it is on).
 - While the switch gives the head light checks, a red check of the head before Review 2 ends the wait for the reviews: the job `rerun` of ADR-1467 where it applies, else `fix_checks`.
 - While Review 1 has no record yet, the fix job names run 1, and its text tells the session to end its review subagent with `subagent.stop` and post nothing of its result.
+- When Review 1 of the head found defects, the same fix job names its review comment as well, so one push fixes the findings and the failed check (the bundling of the owner's decision).
 - The hub cannot stop a session's subagent: a review that the session does not end runs to its end and reviews a head that the fix replaces; its record names that head and counts for nothing on the new one.
 - A Review 1 that passed before the light check went red is not repeated for that head: the fix makes a new head, which gets both reviews again as today.
 
@@ -73,6 +75,7 @@ The hub's own records count what the measurement script of the phase-2 task read
 - Every state of the machine: the current one in `hub.task_mode.driver_state` (mode `coordinator`) and every earlier one in `hub.row_history` (table `task_mode`).
 - A light check caught in parallel with Review 1: a delivered job of kind `fix_checks` with `run` 1 for its `order.head`.
 - A light failure after Review 1 (the figure of the evidence): a delivered job of kind `fix_checks` without `run` for a head that has a clean Review 1 record in `hub.core_review`.
+- A light failure bundled with the findings of Review 1: a delivered job of kind `fix_checks` with a `comment_id`.
 - Heads that started their light checks on push: a delivered `review_1` job whose `order.light` is not empty; the dispatches themselves are operations `github.workflow_dispatch` of the task (`hub.operation`, audit `operation.*`).
 - Light dispatches refused for a task without the mode: audit `operation.rejected` of type `github.workflow_dispatch` with `rights_denied`.
 - The comparison is per head, with the switch on against off.

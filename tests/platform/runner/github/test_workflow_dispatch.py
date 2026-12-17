@@ -709,7 +709,7 @@ def test_a_light_check_is_named_to_the_hub_which_decides(
     github = start_github(world=dispatch_world())
     repo = hello(github)
     monkeypatch.setattr(
-        dispatch.contract, "light", lambda params: str(params.get("inputs", {}).get("update", "")).startswith("light")
+        contract, "light", lambda params: str(params.get("inputs", {}).get("update", "")).startswith("light")
     )
 
     async def body(r: R10) -> None:

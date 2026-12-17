@@ -88,6 +88,7 @@ A draft whose head is in no class waits `not_eligible`, and the person who merge
 A person's draft hold keeps the pull request draft.
 The write hold below can keep a pull request Ready without a green light run, so a pull request without a green run of its light checks on its head is not merged.
 Only the bot-opened release pull requests keep their light checks without a Review 1 comment.
+[ADR-1478](platform/adr/1478-coordinator-light-checks-on-push.md) amends this narrowly: a task in the working mode `coordinator` starts the light checks of its own branch on push, in parallel with Review 1.
 The second review may run in parallel to the full suite or after it.
 [Full suite after Review 1](a38.md#full-suite-after-review-1) defines the order, what counts as a full suite and how the guard and the platform enforce it; its exceptions include the platform's CI checks of a release rule's release pull request (for example `develop` → `main` from the repository's own branch), which are not held.
 

@@ -74,6 +74,12 @@ STOP_REVIEW = (
     " head whose Review 1 the hub orders."
 )
 """The first step of a fix job for a light check that went red while Review 1 ran (ADR-1478)."""
+FINDINGS_STEP = (
+    "1a. Review 1 of this head found defects as well: its review comment {comment} lists them (github.get_pull_request"
+    ' with "brief": false); fix every one of them in the same push as the failed check.'
+)
+"""The step of a fix job for a light check that went red after Review 1 found defects (ADR-1478): one push fixes
+both."""
 LIGHT_STEP = (
     "0a. Start the light checks of this head now, in parallel with the review (ADR-1478): request"
     " github.workflow_dispatch once with each of {calls}. A refused or failed dispatch does not stop the review: go on"
@@ -129,10 +135,13 @@ def _steps(order: Order, repo: str, number: int) -> list[str]:
 
 
 def _red(order: Order, repo: str) -> list[str]:
-    """The steps of a red head: `fix_checks` - first ending a Review 1 that may still run (run 1, ADR-1478) - or `rerun`
-    with the runs it names (ADR-1467)."""
+    """The steps of a red head: `fix_checks` - first ending a Review 1 that may still run (run 1, ADR-1478), with the
+    findings of a Review 1 with defects (its comment, ADR-1478) - or `rerun` with the runs it names (ADR-1467)."""
     if order.kind == machine.FIX_CHECKS:
-        return [STOP_REVIEW, *FIX_CHECKS_STEPS] if order.run == 1 else list(FIX_CHECKS_STEPS)
+        steps = list(FIX_CHECKS_STEPS)
+        if order.comment_id is not None:
+            steps.insert(1, FINDINGS_STEP.format(comment=order.comment_id))
+        return [STOP_REVIEW, *steps] if order.run == 1 else steps
     runs = ", ".join(f'{{"repo": "{repo}", "run_id": {run}}} (attempt {attempt})' for run, attempt in order.runs)
     return [f"1. A check of this head failed: re-run its run once with github.rerun, each of: {runs}.", *RERUN_STEPS]
 

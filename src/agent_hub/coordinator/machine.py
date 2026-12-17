@@ -276,8 +276,11 @@ def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
         return _conflict(facts, state, now, make_id)
     if facts.light and facts.ci == "failure" and facts.review2 is None:
         # ADR-1478: a light check that went red on push ends the wait for the reviews of this head; Review 1 may still
-        # run in the session's subagent, which the hub cannot stop (the fix job tells the session to end it)
-        return _red(facts, state, now, make_id, review=facts.review1 is None)
+        # run in the session's subagent, which the hub cannot stop (the fix job tells the session to end it); the
+        # findings of a Review 1 with defects go into the same fix job, so one push fixes both
+        review1 = facts.review1
+        findings = review1.comment_id if review1 is not None and review1.result == DEFECTS else None
+        return _red(facts, state, now, make_id, review=review1 is None, comment_id=findings)
     for run, review in ((1, facts.review1), (2, facts.review2)):
         if review is None or review.result == INVALID:
             return _review(facts, state, run, now, make_id)
@@ -340,18 +343,27 @@ def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State
     return _waited(state, now, CHECKS_WAIT, CHECKS_REASON, make_id)
 
 
-def _red(facts: Facts, state: State, now: datetime, make_id: MakeId, *, review: bool = False) -> State:
+def _red(
+    facts: Facts,
+    state: State,
+    now: datetime,
+    make_id: MakeId,
+    *,
+    review: bool = False,
+    comment_id: int | None = None,
+) -> State:
     """A check of the head is red (module docstring, point 6): the job `fix_checks` once per head, after the job
     `rerun` where the hub may re-run the red runs (ADR-1467); `review`: Review 1 of the head may still run (ADR-1478),
-    so the fix job names run 1 and tells the session to end its review subagent."""
-    if _fixing(state, FIX_CHECKS):
+    so the fix job names run 1 and tells the session to end its review subagent; `comment_id`: Review 1 of the head
+    found defects, whose review comment the same fix job names (ADR-1478)."""
+    if _fixing(state, FIX_CHECKS, comment_id):
         return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
     if facts.rerun and not state.reran:
         # ADR-1467: the red runs are re-run once before the model looks at them; no round, nothing is fixed
         return replace(_order(state, now, make_id, RERUN, runs=facts.rerun), reran=facts.rerun)
     if set(facts.rerun) & set(state.reran) and now - _began(state) <= RERUN_WAIT:
         return state  # the re-run has not shown yet: the attempts the job named are still the red ones
-    return _round(state, FIX_CHECKS, now, make_id, run=1 if review else None)
+    return _round(state, FIX_CHECKS, now, make_id, run=1 if review else None, comment_id=comment_id)
 
 
 def _fixing(state: State, kind: str, comment_id: int | None = None) -> bool:

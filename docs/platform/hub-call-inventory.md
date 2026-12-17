@@ -464,10 +464,10 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - With every operation in one task the registration took about 118 ms (the attention's read of its task's operations, `agent_hub.attention.store`, which no production task meets at that size).
 - Measured: 2026-12-16 by #1384 (with #1371's change) with the timing test named in [V1](#v1), on a work VM with 4 cores; the figures of the build host follow when it runs the test.
 - #1478 adds to check H4c one lookup of the task's mode row for a light check (ADR-1478, `agent_hub.operations.dispatch.COORDINATED`), measured with `tests/platform/hub/operations/test_dispatch_volume.py` at 1,000,000 links, 200 requests of each kind.
-- The light statement: median 0.16 ms, p99 0.34 ms, slowest 0.52 ms, on an index of `hub.task_mode`.
-- A light dispatch refused for a task without the mode: median 18.7 ms, p99 26.7 ms, slowest 95.1 ms; accepted with the mode: median 20.5 ms, p99 26.7 ms, slowest 31.0 ms; its repetition: median 9.5 ms, p99 14.7 ms, slowest 18.5 ms; 0 over 100 ms.
-- In the same run a `github.comment` without check H4c took median 62.1 ms, p99 77.9 ms, slowest 202.0 ms: the route's own defect without H4c that the test's docstring names, not a cost of the light check.
-- Measured: 2026-12-17 by #1478 on a work VM with 4 cores.
+- The light statement: median 0.04 to 0.16 ms, p99 0.09 to 0.34 ms, slowest 0.52 ms, on an index of `hub.task_mode`, in three runs.
+- A light dispatch refused for a task without the mode: median 7.5 to 18.7 ms, p99 12.6 to 26.7 ms; accepted with the mode: median 7.5 to 20.5 ms, p99 9.5 to 26.7 ms, slowest 31.0 ms; its repetition (once the mode is on, with one more probe of the links): median 3.6 to 9.5 ms, p99 4.5 to 14.7 ms, slowest 18.5 ms.
+- One request of 600 refused light dispatches took 149.3 ms (that run's p99 15.1 ms; the other runs' slowest 95.1 and 13.9 ms), in a run whose `github.comment` without check H4c took up to 202 ms and in the next run up to 385 ms: the jitter of the work VM and the route's own defect without H4c that the test's docstring names, not a cost of the light check.
+- Measured: 2026-12-17 by #1478 on a work VM with 4 cores; the figures of the build host follow when it runs the test.
 
 ### M28
 

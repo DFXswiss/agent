@@ -279,6 +279,32 @@ def test_a_light_check_that_goes_red_ends_the_wait_for_the_reviews() -> None:
     assert (finished.order.kind, finished.order.run) == ("fix_checks", None)
 
 
+def test_a_red_light_check_and_the_findings_of_review_1_go_into_one_fix_job() -> None:
+    """ADR-1478: Review 1 found defects and a light check of the same head is red - one fix job names both (the review
+    comment in `fix_checks`), once per head and comment; its text names the comment next to the failed check."""
+    red = facts(light=LIGHT, branch="feature", ci="failure", review1=Review(machine.DEFECTS, 9, NOW))
+    fixing = step(red, State())
+    assert fixing.order is not None
+    assert (fixing.step, fixing.order.kind, fixing.order.run, fixing.order.comment_id) == (
+        "fixing",
+        "fix_checks",
+        None,
+        9,
+    )
+    assert step(red, delivered(fixing), timedelta(minutes=5)) == delivered(fixing)  # the same job is not given twice
+    assert State.of(fixing.json(NOW)) == fixing
+    prompt = texts.text(fixing.order, "DFXswiss/agent", 7)
+    assert "review comment 9 lists them" in prompt
+    assert "subagent.stop" not in prompt  # Review 1 has ended: nothing to stop
+    # after a fix job for the findings alone, a light check that goes red gives the job with both
+    findings = step(replace(red, ci="pending"), State())
+    assert findings.order is not None
+    assert (findings.order.kind, findings.order.comment_id) == ("fix_review", 9)
+    both = step(red, delivered(findings), timedelta(minutes=5))
+    assert both.order is not None
+    assert (both.order.kind, both.order.comment_id, both.rounds) == ("fix_checks", 9, 2)
+
+
 def test_a_job_with_light_checks_survives_its_json() -> None:
     first = step(facts(light=LIGHT, branch="feature"), State())
     assert State.of(first.json(NOW)) == first

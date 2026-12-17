@@ -29,7 +29,8 @@ All are `rejected` before anything is forwarded to a device, recorded in the tas
 `operation.rejected` like every refusal; a refusal with `CODE` answers its reason (`dispatch_pull: {refused}`,
 `refused_field`), so the session reads its sentence - also on a repetition, where it follows from the request and the
 stored code alone (`replayed_refusal`): the hub checks the facts `workflow` and `light` before the tags; for `light`
-a repetition reads the task's mode and the switch as they are then. An accepted dispatch carries
+a repetition reads the task's mode and the switch as they are then, and once they allow it, the tags as they are then
+(a matching tag: the light rule refused it, none: `not_own`). An accepted dispatch carries
 the tag the hub matched (`dispatch_pull: {tag}` of the answer), also on a repetition; the device carries out only a
 dispatch whose answer names one of the tags it reported (`agent_runner.github.dispatch_facts`, `decision_missing`
 otherwise).
@@ -178,11 +179,20 @@ def replayed_refusal(
     facts: DispatchFacts | None,
     decision: tuple[str, str | None],
     allowed: Callable[[], bool] = lambda: False,
+    owned: Callable[[DispatchFacts], bool] = lambda _facts: False,
 ) -> Decision | None:
     """The reason of a repeated registration that H4c refused (`rejected` with `CODE`: no other check of a registration
-    that names `dispatch_pull` rejects with that code): the fact `workflow` decides it when it was refused, then the
-    fact `light` while a light check may not start for the task now (`allowed`, `light_allowed` as of the repetition),
-    else no tag matched (the order of `decide`); None for every other type and decision - no lookup."""
+    that names `dispatch_pull` rejects with that code), in the order of `decide`, since the hub keeps the code and not
+    the reason: the fact `workflow` decides it when it was refused; then the fact `light` while a light check may not
+    start for the task now (`allowed`, `light_allowed` as of the repetition); a light check that may start now was
+    refused by the light rule when a tag of the task matches now (`owned`, `matched` as of the repetition: the tags are
+    checked after `light`, so a matching tag was no cause), else no tag matched (`not_own`). None for every other type
+    and decision - no lookup; `owned` is read only for a light check that may start now."""
     if operation_type != TYPE or facts is None or decision != ("rejected", CODE):
         return None
-    return _refused_fact(facts, allowed) or Decision(code=CODE, reason=NOT_OWN)
+    refused = _refused_fact(facts, allowed)
+    if refused is not None:
+        return refused
+    if facts.light and owned(facts):
+        return Decision(code=CODE, reason=LIGHT)
+    return Decision(code=CODE, reason=NOT_OWN)

@@ -606,6 +606,7 @@ def _replay(
         request.dispatch_pull,
         (str(decision[0]), decision[1]),
         lambda: dispatch.light_allowed(connection, switches, session.task_id),
+        lambda facts: dispatch.matched(connection, facts, wg_id=session.wg_id, task_id=session.task_id) is not None,
     )
     body.update(dispatch.refused_field(refused))
     notices: list[Notification] = []
