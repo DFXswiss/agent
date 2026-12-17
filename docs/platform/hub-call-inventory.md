@@ -37,7 +37,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Not measured: 355 rows besides the 120 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Since #1395: `GET /v1/me/github-identities` holds as [M25](#m25).
 - Since #1447: `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16), until then the held entry M7, because its read of a task's children had requests over 100 ms.
-- Since #1507: measured per request 49 rows - 20 with a violation and 29 held.
+- Since #1507: measured per request 52 rows - 20 with a violation and 32 held (the 30 held above left out M34 to M36 of #1433); not measured: 350 rows besides the open calls without a figure.
 - Since #1507: M11 became the violation [V17](#v17) and M30 the violation [V18](#v18) (requests over 100 ms on GitHub's runners), four routes of [C2](#c2) the violation [V19](#v19), and `POST /v1/device/central-transfers/take` holds as [M37](#m37).
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
 - The newest entries: #1417 and #1419 [M10](#m10) to [M12](#m12), #1415 [M16](#m16) to [M21](#m21), #1437 [M32](#m32) (the violation V15 of #1415, repaired), #1397 [M22](#m22) to [M24](#m24) (their IDs since #1438), #1384 M30 (now V18) and [M31](#m31) (renumbered by #1446; #1440 had renumbered them as well, and its IDs are gone), #1394 [M26](#m26), #1478 the light check of [M31](#m31).
