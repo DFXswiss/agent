@@ -593,6 +593,9 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - The head is not slower than the base: its p50 and p95 are equal or lower on every route, its p99 within 1.5 ms; one request of 2,000 at the head (100.9 ms) and one of the coordinator's 1,600 (105.8 ms) went over 100 ms, single requests the base shows just below it (98.4 ms).
 - By the decision of 2026-12-16 in task 01a27f02 ("If the head is not slower than the base within noise, the outliers are the VM"), these single requests are the contention of the shared work VM and no violation.
 - Partly measured because a request over 100 ms was seen on a shared VM: a run on a dedicated machine would make it held.
+- On staging run 50105205581 (heavy suite, GitHub's runners) two of 200 requests of `delivered` took 139.4 and 236.8 ms.
+- #1503 lets the audit guard of a write request (`agent_hub.http.writelog`) probe only the newest row the request appended instead of reading back all of them (100 for a delivered report).
+- Before and after #1503, 200 requests each (`tests/platform/hub/monitorops/test_notices_timing.py`), on one 4-core work VM with PostgreSQL 16, base 250e7d1: `delivered` slowest, p99 and median 16.9, 16.7, 14.3 → 14.1, 13.9, 12.3 ms; the other paths unchanged within 1 ms.
 
 ## Findings
 

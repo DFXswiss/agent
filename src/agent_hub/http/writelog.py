@@ -39,7 +39,7 @@ from psycopg_pool import ConnectionPool
 from agent_hub.audit.chain import AuditRow
 from agent_hub.audit.generic_routes import GENERIC
 from agent_hub.audit.placement import named_ids, target
-from agent_hub.audit.recorder import Recording, committed
+from agent_hub.audit.recorder import Recording, any_committed
 from agent_hub.auth.keys import Principal
 from agent_hub.db.pool import transaction
 from agent_hub.errors import ERROR_STATUSES
@@ -106,11 +106,11 @@ def guard_row(
 
 def _recorded(connection: psycopg.Connection[Any], recorded: Recording, status: int) -> bool:
     """The request's committed rows record its outcome (any row for a success, a row that is not `ok` for a
-    refusal)."""
-    rows = committed(connection, recorded.rows)
+    refusal). A deferred success needs no read; otherwise one read that stops at the first such row (`any_committed`),
+    none when the request noted no such row."""
     if status < 400:
-        return bool(rows) or recorded.deferred
-    return any(row.result != "ok" for row in rows)
+        return recorded.deferred or any_committed(connection, recorded.rows)
+    return any_committed(connection, [row for row in recorded.rows if row.result != "ok"])
 
 
 def settle(
