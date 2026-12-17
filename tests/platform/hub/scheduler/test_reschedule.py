@@ -258,7 +258,11 @@ def test_a_round_spreads_over_the_devices_by_their_occupancy(desk: Desk, caplog:
     caplog.set_level(logging.INFO, logger="agent_hub.scheduler")
     assert reschedule.reschedule(desk.hub.app.state.hub, [UUID(desk.wg)]) == 3
     assert [desk.session(session)["device_id"] for session in sessions] == [cool.id, warm.id, cool.id]
-    placed = [record.getMessage() for record in caplog.records if "scheduler.placed" in record.getMessage()]
+    lines = [record.getMessage() for record in caplog.records if "scheduler.placed" in record.getMessage()]
+    # each names its round (the hub's counter of decisions, ADR-1452), one more than the one before
+    rounds = [int(line.rsplit(" round=", 1)[1]) for line in lines]
+    assert rounds == list(range(rounds[0], rounds[0] + len(rounds)))
+    placed = [line.rsplit(" round=", 1)[0] for line in lines]
     # the third is a pending session of the workgroup with room in the VM the first one needs
     assert placed == [
         f"scheduler.placed session={sessions[0]} device={cool.id} score=50 new_vm=yes pinned=no"

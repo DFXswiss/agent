@@ -1,18 +1,20 @@
-// E2E-38 (07-testing.md section 2.1; 03-api.md section 4.6.2; ADR-013, ADR-819): device assignment and scheduling.
-// Two devices – the run's platform device and a second runner instance with its own home on the runner device, a
-// further certified platform device with the larger device ID – are assigned to the default workgroup by the admin in
-// the device screen's assignment dialog. The deterministic scheduler (ADR-819: the eligible device with the lowest
-// stored load score, the smaller device ID among equal scores; nothing else orders the devices): the first task of
-// the workgroup goes to the device the scores stored at its placement name (`hub.device.load_score`, the copy of the
-// newest row of the history `hub.device_load`), estimate 3000 ms with a ready pool VM. Both runners measure the same
-// host, so no step can give a device a score: a step reads the stored scores while no measurement is due and, where
-// it needs one device in front, waits for scores that put it there. Only devices assigned to a workgroup are
-// candidates – a workgroup with only the second device runs there (3000 ms, pool VM) while the run's platform device
-// has the score that would win. The estimate follows the workgroup's VM on the chosen device and nothing else: the
-// next task of that workgroup runs in its running VM (2500 ms) and, once that VM has stopped (idle intervals of 60 s
-// on that device), in the restarted VM (6500 ms). A running VM attracts nothing: once the run's platform device is
-// assigned to that workgroup too and its score is not higher, the next task goes there into a new VM (3000 ms),
-// although the workgroup's VM runs on the other device. Runs on T1.
+// E2E-38 (07-testing.md section 2.1; 03-api.md section 4.6.2; ADR-013, ADR-819, ADR-1452): device assignment and
+// scheduling. Two devices – the run's platform device and a second runner instance with its own home on the runner
+// device, a further certified platform device with the larger device ID – are assigned to the default workgroup by the
+// admin in the device screen's assignment dialog. The deterministic scheduler (ADR-1452 amending ADR-819): the
+// eligible device with the fewest work units at the placement - its sessions in a state that takes a place, of every
+// organization -, among equal ones the lowest stored load score (`hub.device.load_score`, the copy of the newest row of
+// the history `hub.device_load`), and among equal scores the devices in turn (the sequence `hub.placement_turn`).
+// `allowed` predicts that order from the database as it stood at the placement (the newest transition of every
+// session before it, the newest measurement before it); on a full tie both devices are allowed, since the turn is the
+// hub's own counter. Both runners measure the same host, so no step can give a device a score: a step reads the stored
+// scores while no measurement is due. The first task of the workgroup goes to an allowed device, estimate 3000 ms with a
+// ready pool VM. Only devices assigned to a workgroup are candidates – a workgroup with only the second device runs
+// there (3000 ms, pool VM). The estimate follows the workgroup's VM on the chosen device and nothing else: the next task
+// of that workgroup runs in its running VM (2500 ms) and, once that VM has stopped (idle intervals of 60 s on that
+// device), in the restarted VM (6500 ms). A running VM attracts nothing: once the run's platform device is assigned to
+// that workgroup too, the next task goes to an allowed device by occupancy and score alone - on the platform device into
+// a new VM (3000 ms), although the workgroup's VM runs on the other device. Runs on T1.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
 import {
@@ -68,9 +70,25 @@ interface Stored {
   readonly age: number | null;
 }
 
-/** The order of ADR-819 section 4: the lowest stored score first, the smaller device ID among equal scores. */
-const inFront = (scores: readonly Score[]): string =>
-  [...scores].sort((a, b) => a.score - b.score || (a.id < b.id ? -1 : 1))[0]!.id;
+interface Unit {
+  readonly id: string;
+  readonly units: number;
+  readonly score: number;
+}
+
+/** The order of ADR-1452 amending ADR-819 section 4: the fewest work units first, then the lowest stored score; the
+ * devices left equal take turns by the hub's own counter, so every one of them is allowed. Both runners report the
+ * same cores, so every device weighs the same. */
+const allowedBy = (rows: readonly Unit[]): string[] => {
+  const fewest = Math.min(...rows.map((row) => row.units));
+  const least = rows.filter((row) => row.units === fewest);
+  const lowest = Math.min(...least.map((row) => row.score));
+  return least.filter((row) => row.score === lowest).map((row) => row.id);
+};
+
+/** The session states that take a place on a device (`agent_hub.scheduler.occupancy.OCCUPYING`). */
+const OCCUPYING = `('requested', 'vm_assigning', 'vm_ready', 'sandbox_ready', 'agent_starting', 'prompt_delivering',
+  'working', 'idle', 'resuming', 'stopping')`;
 
 test('@E2E-38 @R-0.3 @R-0.4 @R-3.3 @R-7.8 @R-14.6 @R-P.5 @needs-vm the scheduler places by the lowest stored load score, a running VM attracts nothing and only assigned devices are candidates', async ({
   page,
@@ -122,12 +140,12 @@ test('@E2E-38 @R-0.3 @R-0.4 @R-3.3 @R-7.8 @R-14.6 @R-P.5 @needs-vm the scheduler
     const log = await user.log(org);
     expect(log.state.assigned(own, wg) && log.state.assigned(shared, wg)).toBe(true);
 
-    // The second device has the larger ID (enrolled later): among equal scores the run's platform device is in front.
+    // The second device has the larger ID (enrolled later).
     expect(own > shared).toBe(true);
     const both = `('${uuid(own)}', '${uuid(shared)}')`;
-    // The stored scores of both devices, read while no measurement is due (QUIET_AGE_S); with `front`, read once they
-    // put that device in front. The score on a device is the copy of the newest row of its history (ADR-819 section 3).
-    const settled = async (front?: string): Promise<Score[]> => {
+    // The stored scores of both devices, read while no measurement is due (QUIET_AGE_S). The score on a device is the
+    // copy of the newest row of its history (ADR-819 section 3).
+    const settled = async (): Promise<Score[]> => {
       let rows: Stored[] = [];
       await expect
         .poll(
@@ -139,10 +157,7 @@ test('@E2E-38 @R-0.3 @R-0.4 @R-3.3 @R-7.8 @R-14.6 @R-P.5 @needs-vm the scheduler
                       extract(epoch FROM now() - d.load_measured_at)::float8 AS age
                  FROM hub.device d WHERE d.id IN ${both}`,
             );
-            if (rows.length !== 2 || rows.some((row) => row.score === null || (row.age ?? Infinity) > QUIET_AGE_S)) {
-              return false;
-            }
-            return front === undefined || inFront(rows.map((row) => ({ id: row.id, score: row.score! }))) === front;
+            return rows.length === 2 && rows.every((row) => row.score !== null && (row.age ?? Infinity) <= QUIET_AGE_S);
           },
           { timeout: 240_000, intervals: [250] },
         )
@@ -150,14 +165,23 @@ test('@E2E-38 @R-0.3 @R-0.4 @R-3.3 @R-7.8 @R-14.6 @R-P.5 @needs-vm the scheduler
       expect(rows.map((row) => row.newest)).toEqual(rows.map((row) => row.score));
       return rows.map((row) => ({ id: row.id, score: row.score! }));
     };
-    // The scores the placement of the task's main session used: each device's newest measurement at the hub's time
-    // of that placement (the hub stamps both with its own clock).
-    const scoresAt = (task: string) =>
-      orchestrator.hubQuery<Score>(
-        `SELECT d.id::text, (SELECT l.score FROM hub.device_load l WHERE l.device_id = d.id
-                              AND l.measured_at <= s.created_at ORDER BY l.measured_at DESC LIMIT 1) AS score
-           FROM hub.device d JOIN hub.session s ON s.task_id = '${uuid(task)}' AND s.depth = 0
-          WHERE d.id IN ${both}`,
+    // What the placement of the task's main session saw, at the hub's time of that placement (the hub stamps every
+    // time with its own clock): each device's work units - the other sessions on it whose newest transition before
+    // the placement (none: `requested`) takes a place - and its newest measurement before it; the devices it allowed.
+    const allowed = async (task: string): Promise<string[]> =>
+      allowedBy(
+        await orchestrator.hubQuery<Unit>(
+          `SELECT d.id::text,
+                  (SELECT count(*) FROM hub.session o WHERE o.device_id = d.id AND o.id <> s.id
+                    AND o.created_at < s.created_at
+                    AND COALESCE((SELECT t.state FROM hub.session_transition t WHERE t.session_id = o.id
+                                   AND t.received_at <= s.created_at ORDER BY t.seq DESC LIMIT 1), 'requested')
+                        IN ${OCCUPYING})::int AS units,
+                  (SELECT l.score FROM hub.device_load l WHERE l.device_id = d.id
+                    AND l.measured_at <= s.created_at ORDER BY l.measured_at DESC LIMIT 1) AS score
+             FROM hub.device d JOIN hub.session s ON s.task_id = '${uuid(task)}' AND s.depth = 0
+            WHERE d.id IN ${both}`,
+        ),
       );
     const vmState = async (vm: string | null) =>
       (await orchestrator.hubQuery<{ state: string }>(`SELECT state FROM hub.vm WHERE id = '${vm}'`))[0]?.state;
@@ -172,17 +196,18 @@ test('@E2E-38 @R-0.3 @R-0.4 @R-3.3 @R-7.8 @R-14.6 @R-P.5 @needs-vm the scheduler
       await expect(page.getByTestId('devices.assign')).toHaveCount(0);
     };
 
-    // The lowest stored score decides, the smaller device ID among equal scores; estimate with a ready pool VM (the
+    // The fewest work units decide, then the lowest stored score, then the turn; estimate with a ready pool VM (the
     // workgroup has no VM yet).
     await poolReady(orchestrator, 1);
     await home(page);
     await settled();
     const first = await sendPrompt(page, 'E2E38-FIRST kz38-prompt-a2s4d6: hello');
     await expectAnswerInChat(page, 'Lowest score kz38-answer-f1g3h5.');
-    expect(await sessionOf(first)).toMatchObject({ device_id: inFront(await scoresAt(first)), estimate_ms: 3000 });
+    expect(await sessionOf(first)).toMatchObject({ estimate_ms: 3000 });
+    expect(await allowed(first)).toContain((await sessionOf(first)).device_id);
 
     // Only assigned devices are candidates: a workgroup with only the second device assigned at its creation runs
-    // there, while the stored scores put the run's platform device in front.
+    // there, whatever the order of both devices.
     await navigate(page, `/o/${org}/workgroups`);
     await page.getByTestId('workgroups.create.open').click();
     await page.getByTestId('workgroups.create.name').fill(WG_NAME);
@@ -194,10 +219,9 @@ test('@E2E-38 @R-0.3 @R-0.4 @R-3.3 @R-7.8 @R-14.6 @R-P.5 @needs-vm the scheduler
     await poolReady(orchestrator, 1);
     await home(page);
     await page.getByTestId('home.wg').selectOption({ label: WG_NAME });
-    await settled(shared);
+    await settled();
     const assigned = await sendPrompt(page, 'E2E38-ASSIGNED kz38-prompt-v5b7n9: hello');
     await expectAnswerInChat(page, 'Assigned device kz38-answer-p4q6r8.');
-    expect(inFront(await scoresAt(assigned))).toBe(shared);
     // on the only candidate: no VM of the new workgroup yet, a ready pool VM
     expect(await sessionOf(assigned)).toMatchObject({ device_id: own, estimate_ms: 3000 });
     await expect.poll(async () => (await sessionOf(assigned)).vm_id, { timeout: 60_000 }).not.toBeNull();
@@ -228,21 +252,27 @@ test('@E2E-38 @R-0.3 @R-0.4 @R-3.3 @R-7.8 @R-14.6 @R-P.5 @needs-vm the scheduler
     await expect.poll(async () => (await sessionOf(restarted)).vm_id, { timeout: 60_000 }).toBe(vm);
     expect(await sessionOf(restarted)).toMatchObject({ device_id: own, estimate_ms: 6500 });
 
-    // A running VM attracts nothing: the run's platform device joins the workgroup, and while its stored score is
-    // not higher the next task goes there into a new VM (a ready pool VM), although the workgroup's VM runs on the
-    // second device.
+    // A running VM attracts nothing: the run's platform device joins the workgroup, and the next task goes to a
+    // device the order allows by occupancy and score alone; on the platform device into a new VM (a ready pool VM),
+    // although the workgroup's VM runs on the second device, on the second device into that running VM.
     await assign(shared, created);
     expect((await user.log(org)).state.assigned(shared, created)).toBe(true);
     await home(page);
     await page.getByTestId('home.wg').selectOption({ label: WG_NAME });
-    await settled(shared);
+    await settled();
     expect(await vmState(vm)).toBe('running');
     const moved = await sendPrompt(page, 'E2E38-LOWER-SCORE kz38-prompt-o4p6q8: hello');
     await expectAnswerInChat(page, 'Lower score wins kz38-answer-t8y1u3.');
-    expect(inFront(await scoresAt(moved))).toBe(shared);
-    expect(await sessionOf(moved)).toMatchObject({ device_id: shared, estimate_ms: 3000 });
+    const placed = await sessionOf(moved);
+    expect(await allowed(moved)).toContain(placed.device_id);
     await expect.poll(async () => (await sessionOf(moved)).vm_id, { timeout: 60_000 }).not.toBeNull();
-    expect((await sessionOf(moved)).vm_id).not.toBe(vm);
+    if (placed.device_id === shared) {
+      expect(placed.estimate_ms).toBe(3000);
+      expect((await sessionOf(moved)).vm_id).not.toBe(vm);
+    } else {
+      expect(placed).toMatchObject({ device_id: own, estimate_ms: 2500 });
+      expect((await sessionOf(moved)).vm_id).toBe(vm);
+    }
     await expectNoPlaintext(orchestrator, [
       'kz38-prompt-a2s4d6',
       'kz38-prompt-z8x1c3',

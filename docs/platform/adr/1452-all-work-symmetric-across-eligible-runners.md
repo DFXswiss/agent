@@ -79,7 +79,7 @@ Equal devices weigh the same, so equal work differs by at most one unit between 
 
 There is no fixed preference of a device ID: the round grows by one with every decision and never goes back, also when the fleet returns to an equal state after its work ended.
 So the first place among devices that are equal in every other key passes from one device to the next with every decision, and the unit left over when the work does not divide evenly falls on another device each time.
-The same inputs still give the same device, so a test or a replay of the placement log finds the same choice.
+The same inputs - the candidates and the round - still give the same device, so a test or a replay of the placement log, which names the round (`round=`, section 5), finds the same choice.
 A hash of the work's key was considered and left: keyed on a random task ID it gives a different device for the same scene in every run, and the lock of section 3 already serializes the decisions it would have spread.
 
 ### 3. No herding
@@ -101,6 +101,7 @@ No running work is stopped or moved by the order.
 ### 5. The placement log
 
 `scheduler.placed` names the units and weight of every eligible device in the order of the decision, after `candidates=`: `occupied=<device>:<units>/<weight>,...`.
+After `not_eligible=` it names the decision's round, `round=<n>` (the value of `hub.placement_turn` the decision took), so a tie between equal devices can be replayed from the log.
 
 ### 6. Existing imbalance: balancing moves of idle work
 

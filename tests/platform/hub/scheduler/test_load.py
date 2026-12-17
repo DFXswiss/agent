@@ -6,6 +6,7 @@ no device reports its load (03-api.md section 4.6.2, `agent_hub.scheduler.load`)
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -29,7 +30,15 @@ def stored(desk: Desk) -> dict[str, Load | None]:
 
 
 def placed_lines(caplog: pytest.LogCaptureFixture, word: str = "scheduler.placed") -> list[str]:
-    return [record.getMessage() for record in caplog.records if word in record.getMessage()]
+    """The log lines of `word`, each placement line without its round (`round=<n>`, the hub's counter of decisions,
+    ADR-1452: it depends on every decision before, and `test_symmetric` asserts it); every placement names one."""
+    found = [record.getMessage() for record in caplog.records if word in record.getMessage()]
+    if word == "scheduler.placed":
+        assert all(ROUND.search(line) for line in found)
+    return [ROUND.sub("", line) for line in found]
+
+
+ROUND = re.compile(r" round=[0-9]+$")
 
 
 def devices(desk: Desk) -> tuple[Actor, Actor]:
@@ -190,7 +199,7 @@ def test_a_chosen_device_is_a_preference_whatever_its_score(desk: Desk, caplog: 
     assert chosen == Placement(loaded.id, 3000)
     assert isinstance(chosen, Placement)
     assert (
-        chosen.detail == f"score=100 new_vm=yes pinned=yes candidates={loaded.id}:100,{idle.id}:0"
+        ROUND.sub("", chosen.detail) == f"score=100 new_vm=yes pinned=yes candidates={loaded.id}:100,{idle.id}:0"
         f" occupied={loaded.id}:0/1,{idle.id}:0/1 not_eligible=-"
     )
     desk.hub.clock.advance(31)

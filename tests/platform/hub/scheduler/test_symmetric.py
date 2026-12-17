@@ -12,6 +12,7 @@ pull request).
 
 from __future__ import annotations
 
+import logging
 from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -207,7 +208,21 @@ def test_an_equal_state_that_comes_back_takes_the_next_turn() -> None:
     ] == [A, B, A, B]
 
 
-def test_new_tasks_alternate_over_equal_idle_devices_after_their_work_ended(desk: Desk) -> None:
+def test_the_placement_log_names_the_round_of_a_database_decision() -> None:
+    """Review 2 of #1452: a tie decided by the hub's counter can be replayed from the log - `round=` names it; a
+    decision of no database (no counter) names none."""
+    decision = choose([replace(dev(A), turn=5), replace(dev(B), turn=5)], now=NOW)
+    assert isinstance(decision, Placement)
+    assert decision.detail.endswith(" not_eligible=- round=5")
+    assert decision.device_id == (A if occupancy.turn(occupancy.turns([A, B]), 5, A) == 0 else B)
+    plain = choose([dev(A), dev(B)], now=NOW)
+    assert isinstance(plain, Placement)
+    assert "round=" not in plain.detail
+
+
+def test_new_tasks_alternate_over_equal_idle_devices_after_their_work_ended(
+    desk: Desk, caplog: pytest.LogCaptureFixture
+) -> None:
     """The same on the database (`POST /v1/tasks` through `load.decide`): both devices idle and alike; each task's
     session is placed and then ends, so every decision sees the same equal idle state - and still the devices take
     turns."""
@@ -215,12 +230,21 @@ def test_new_tasks_alternate_over_equal_idle_devices_after_their_work_ended(desk
     desk.online(one)
     desk.online(two)
     placed = []
+    caplog.set_level(logging.INFO, logger="agent_hub.scheduler")
     for _ in range(4):
         _task, session = desk.started()
         placed.append(desk.session(session)["device_id"])
         desk.execute("UPDATE hub.session SET state = 'stopped', ended_at = %s WHERE id = %s", desk.hub.clock(), session)
     assert Counter(placed) == {one.id: 2, two.id: 2}
     assert placed[0] != placed[1]
+    # every placement names its round, and the rounds grow by one per decision
+    rounds = [
+        int(record.getMessage().rsplit(" round=", 1)[1].split()[0])
+        for record in caplog.records
+        if "scheduler.placed" in record.getMessage()
+    ]
+    assert len(rounds) == 4
+    assert rounds == list(range(rounds[0], rounds[0] + 4))
 
 
 def test_the_states_that_count_are_one_list_and_the_index_predicates_name_them() -> None:

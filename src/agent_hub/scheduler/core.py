@@ -635,8 +635,10 @@ def order(
 ) -> list[tuple[int, Candidate, Fit]]:
     """The whole order of the eligible devices (ADR-1452 amending ADR-819 section 4; ADR-1284): with `strain`, the
     least strained device first (`room_key`; equal for every device that is not strained), then the smallest
-    occupancy once it takes the work (`occupancy.after`), then the lowest stored score, then the turn of the round (the
-    eligible devices' total occupancy, `occupancy.turn`), so equal devices take turns."""
+    occupancy once it takes the work (`occupancy.after`), then the lowest stored score, then the turn of the decision's
+    round (`occupancy.turn` with `occupancy.round_of`: the hub's counter the candidates carry, `Candidate.turn` from
+    `occupancy.next_turn`; for candidates of no database decision the sum of their units), so equal devices take
+    turns."""
     rows = list(eligible)
     round_ = occupancy.round_of((row[1].occupancy for row in rows), (row[1].turn for row in rows))
     ranks = occupancy.turns(row[1].device_id for row in rows)
@@ -691,16 +693,20 @@ def _placed(judged: Judged, *, pinned: bool, left: str = "") -> str:
     """The placement log's text for the first eligible candidate of `judged` (ADR-819 section 11): its score, whether
     the session needs a new VM there, whether it is the chosen device (`pinned`), the chosen device that was left with
     the point it failed on (`left`: `preferred=<device>:<reason>`, rule E-78), every eligible device with the score the
-    decision used in the order of the decision, and every other device with the first point it failed on."""
+    decision used in the order of the decision, every other device with the first point it failed on, and - for a
+    decision of the database - its round (`round=`, the hub's counter `occupancy.next_turn`), so a tie between equal
+    devices can be replayed from the log (ADR-1452)."""
     score_pct, _item, fit = judged.eligible[0]
     listed = ",".join(f"{item.device_id}:{value}" for value, item, _fit in judged.eligible)
     occupied = occupancy.text(
         (item.device_id, item.occupancy, judged.weights.get(item.device_id, 1))
         for _value, item, _fit in judged.eligible
     )
+    counter = max((item.turn for _value, item, _fit in judged.eligible), default=-1)
     return (
         f"score={score_pct} new_vm={'yes' if fit.new_vm else 'no'} pinned={'yes' if pinned else 'no'}"
         f"{f' {left}' if left else ''} candidates={listed} {occupied} {_not_eligible(judged)}"
+        f"{f' round={counter}' if counter >= 0 else ''}"
     )
 
 
