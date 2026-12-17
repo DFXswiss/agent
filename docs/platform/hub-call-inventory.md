@@ -659,6 +659,22 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (with its audit row): 200 requests, median 5.4 ms, p99 9.1 ms, slowest 9.2 ms; 0 of 200 over 100 ms.
 - Volume and measurement: as M34.
 
+### M37
+
+- Call: `GET /v1/orgs/{org}/pulls/open-counts` (ADR-1516): 200 requests, p95 9.2 ms, slowest 10.7 ms; 0 of 200 over 100 ms.
+- Volume and measurement: 50 repositories with 1,000 pull requests each (900 open), the setting at its 50 entries, more than production's 8 core repositories with about 280 open pull requests; each request whole through the hub's application (signature, rights, audit, statement, encoding), `tests/platform/hub/pulls/routes/test_pull_overview_timing.py`.
+- Measured: 2026-12-17 by #1516 in a work VM with 4 cores and PostgreSQL 16.
+
+### M38
+
+- Call: `GET /v1/orgs/{org}/pull-overview` (ADR-1516): 200 requests, p95 3.3 ms, slowest 8.5 ms; 0 of 200 over 100 ms.
+- Volume and measurement: as M37.
+
+### M39
+
+- Call: `PUT /v1/orgs/{org}/pull-overview` (ADR-1516): unchanged, 200 requests, p95 4.3 ms, slowest 8.9 ms; changed for the core organization, so each request writes the row, the audit row and the reader's list of the 8 core entries and 50 setting entries, 200 requests, p95 11.8 ms, slowest 22.1 ms; 0 of 400 over 100 ms.
+- Volume and measurement: as M37.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only before its repair, only on a small scene, or only as a percentile: neither a violation of the current code nor held at a volume like production's.
@@ -1162,15 +1178,15 @@ Its figures with that change are [M30](#m30).
 | POST | `/v1/orgs/{org}/milestones/{milestone}/tasks/{link}/end` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/models` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/people/agents` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/pull-overview` | browser | plain | not measured |
-| PUT | `/v1/orgs/{org}/pull-overview` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/pull-overview` | browser | plain | holds [M38](#m38) |
+| PUT | `/v1/orgs/{org}/pull-overview` | browser | plain | holds [M39](#m39) |
 | GET | `/v1/orgs/{org}/pulls` | browser | plain | partly measured [P2](#p2) |
 | GET | `/v1/orgs/{org}/pulls/auto-fix` | browser | plain | violation [V17](#v17) |
 | GET | `/v1/orgs/{org}/pulls/changes` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/pulls/ignores` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/pulls/ignores` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/pulls/ignores/{id}/remove` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/pulls/open-counts` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/pulls/open-counts` | browser | plain | holds [M37](#m37) |
 | GET | `/v1/orgs/{org}/pulls/summary` | browser | plain | partly measured [P2](#p2) |
 | GET | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` | browser | plain | violation [V17](#v17) |
