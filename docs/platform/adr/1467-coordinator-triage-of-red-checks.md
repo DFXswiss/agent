@@ -19,7 +19,9 @@ For this ADR that is: the coordinator discards the failures of stale heads inste
 - The evidence of task #1654 (8.4 days, 303 failed light checks in DFXswiss/agent and DFXswiss/app): 32 % were stale heads that failed on purpose in the light workflow's first step within 45 seconds, 7 % were flakes that a plain re-run turned green, 45 % were real failures.
 - About 420 model wake-ups in 30 days were avoidable this way.
 - The stale failure: the CI gate of ADR-902 checks the Review 1 comment of head H and dispatches the light workflows on the branch.
-- When the branch moved to H' in between, the dispatched run checks out nothing and fails in its first step with the error `ci after review 1` "the branch moved after the gate's check (H -> H')" (`.github/workflows/platform-pr-check.yml`, `platform-static.yml`).
+- When the branch moved to H' in between, the dispatched run checks out nothing and fails in its first step.
+- DFXswiss/agent words that error under the title `ci after review 1` as "the branch moved after the gate's check (H -> H')" (`.github/workflows/platform-pr-check.yml`, `platform-static.yml`).
+- DFXswiss/app words it without a title as "The branch moved after the gate's check (dispatched for H, the branch is at H')" (its `.github/workflows/pr.yml`).
 - Its check run belongs to the commit H', the new head, so a reader of the head's checks sees a red check of H' that says nothing about H'.
 - Until a newer run of the same name exists on H', and while that run is queued or running, the red stale run stays among the head's check runs, and ADR-1417's coordinator gives the job `fix_checks` for it.
 - The hub has no GitHub write credential (ADR-1417 §6, open decision D-1 of ADR-1316): every GitHub write of the process is an operation of the task's session.
@@ -31,8 +33,10 @@ For this ADR that is: the coordinator discards the failures of stale heads inste
 
 - The hub's build of auto-merge's facts (`hubfacts.build`, ADR-1316 P5) adds the fact `triage` for the pull request of a task in the mode (`hubfacts._COORDINATED`, `Due.coordinated`); auto-merge's decision does not read it.
 - For every failed check run of the head the build reads its annotations (`GET /repos/{repo}/check-runs/{id}/annotations`), at most 10 per build, with the reader's read-only App and budget (`agent_hub.coordinator.checks`).
-- A failed run whose annotation under the title `ci after review 1` names "the branch moved after the gate's check (<old> -> <head>)" with `<head>` the current head and `<old>` another commit is `stale`.
-- Another failure of the gate's first step or of ADR-692's hold (titles `ci after review 1`, `review 1`) is `gate`; every other failed run is `plain`; a run whose annotations do not read is `unread`.
+- A failed run whose annotation says, in either form of the section "Context" and compared without case, that the branch moved after the gate's check from another commit `<old>` to the current head is `stale`.
+- Another failure of the gate's first step or of ADR-692's hold is `gate`: the titles `ci after review 1` and `review 1`, or under any title the texts "the branch moved after the gate's check", "Not a release pull request" and "light checks start only after Review 1".
+- Every other failed run is `plain`; a run whose annotations do not read is `unread`.
+- A gate whose first step words a stale head in a third form is not recognised: its runs are `plain`, so the coordinator re-runs them once before `fix_checks`, as without the triage it would give `fix_checks` at once.
 - `triage` holds `stale` (the number of `stale` runs), `red` and `checks` (auto-merge's `red_checks` and `checks` over the same lists without the `stale` runs; `checks` is `failure` where auto-merge's gate rules hold the head) and `rerun` (section 2).
 - The hub keeps only the counts, the states and the run IDs with their attempts, never an annotation's text (E-67).
 - A read that fails for any cause but the budget gives the fail-safe value (`unread`, nothing to re-run), so the coordinator wakes the model as before; a failure of the budget holds the build like every other read.

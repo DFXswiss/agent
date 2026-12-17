@@ -4,12 +4,15 @@ neither wakes the model for a failure that is no failure of the head nor before 
 
 - **Kind of a failed run** (`kind_of`): the hub reads the annotations of every failed check run of the head, at most
   `READS` of them per build (`GET /repos/{repo}/check-runs/{id}/annotations`, a conditional read of the reader's App;
-  annotations are GitHub's, the hub keeps only the kind). A run whose first step says "the branch moved after the gate's
-  check (<old> -> <head>)" under the title `ci after review 1` is `stale`: the CI gate of ADR-902 dispatched it for an
-  older head `<old>`, and it failed on purpose on the commit the branch had moved to, before any checkout
-  (`.github/workflows/platform-pr-check.yml`, `platform-static.yml`). Another failure of the gate's first step or of the
-  hold of ADR-692 (titles `ci after review 1`, `review 1`) is `gate`: it is never re-run. Every other failed run is
-  `plain`; a run whose annotations do not read, or one beyond `READS`, is `unread`.
+  annotations are GitHub's, the hub keeps only the kind). A run whose first step says that the branch moved after the
+  gate's check from an older head `<old>` to this head is `stale`: the CI gate of ADR-902 dispatched it for `<old>`, and
+  it failed on purpose on the commit the branch had moved to, before any checkout. The core repositories word it in
+  two forms (`MOVED`, compared without case): "the branch moved after the gate's check (<old> -> <head>)" under the
+  title `ci after review 1` (DFXswiss/agent: `.github/workflows/platform-pr-check.yml`, `platform-static.yml`) and
+  "The branch moved after the gate's check (dispatched for <old>, the branch is at <head>)" without a title
+  (DFXswiss/app: `.github/workflows/pr.yml`). Another failure of the gate's first step or of the hold of ADR-692 - the
+  titles `ci after review 1` and `review 1`, or a text of `GATE_TEXT` under any title - is `gate`: it is never re-run.
+  Every other failed run is `plain`; a run whose annotations do not read, or one beyond `READS`, is `unread`.
 - **Red** (`red`): auto-merge's `red_checks` over the check runs and statuses of the head and of GitHub's merge commit,
   with the `stale` runs of the head left out.
 - **Checks** (`checks`): auto-merge's `checks` fact over the same lists without the `stale` runs; `build` sets it to
@@ -45,7 +48,18 @@ GATE_TITLE = "ci after review 1"
 """The title of the error of the first step of the light workflows of ADR-902."""
 HOLD_TITLE = "review 1"
 """The title of the error of the hold of ADR-692 (`scripts/review_hold.py`)."""
-MOVED = re.compile(r"the branch moved after the gate's check \(([0-9a-f]{40}) -> ([0-9a-f]{40})\)")
+MOVED = re.compile(
+    r"the branch moved after the gate's check \((?:dispatched for )?([0-9a-f]{40})(?: -> |, the branch is at )"
+    r"([0-9a-f]{40})\)",
+    re.IGNORECASE,
+)
+"""The gate's first step when the branch moved from the head it checked (group 1) to another commit (group 2), in the
+words of DFXswiss/agent and of DFXswiss/app (module docstring)."""
+GATE_TEXT = re.compile(
+    r"the branch moved after the gate's check|not a release pull request|light checks start only after review 1",
+    re.IGNORECASE,
+)
+"""The other texts of the gate's first step, which DFXswiss/app writes without a title."""
 
 
 def failed(run: Mapping[str, Any]) -> bool:
@@ -62,12 +76,12 @@ def kind_of(annotations: object, head: str) -> str:
         if not isinstance(item, dict):
             continue
         title, message = item.get("title"), item.get("message")
-        if title not in (GATE_TITLE, HOLD_TITLE):
-            continue
-        moved = MOVED.search(message) if isinstance(message, str) and title == GATE_TITLE else None
-        if moved is not None and moved.group(2) == head.lower() and moved.group(1) != head.lower():
+        text = message if isinstance(message, str) else ""
+        moved = MOVED.search(text)
+        if moved is not None and moved.group(2).lower() == head.lower() != moved.group(1).lower():
             return STALE
-        kind = GATE
+        if title in (GATE_TITLE, HOLD_TITLE) or GATE_TEXT.search(text) is not None:
+            kind = GATE
     return kind
 
 

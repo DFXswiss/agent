@@ -16,6 +16,15 @@ REPO = "o/r"
 HEAD = "a" * 40
 OLD = "b" * 40
 MOVED = f"the branch moved after the gate's check ({OLD} -> {HEAD}); post Review 1 for the new head"
+APP_MOVED = (
+    f"The branch moved after the gate's check (dispatched for {OLD}, the branch is at {HEAD}); post Review 1 for the"
+    " new head."
+)
+"""DFXswiss/app's first step of its light jobs (`.github/workflows/pr.yml`, `::error::` without a title)."""
+APP_NOT_RELEASE = (
+    "Not a release pull request (head o/r:feature into staging, compared case-sensitively); light checks start only"
+    " after Review 1."
+)
 VERDICTS = frozenset({"agent/approval"})
 
 
@@ -75,14 +84,18 @@ def triage(read: Answers, head_runs: list[dict[str, Any]], **change: Any) -> dic
     ("annotations", "kind"),
     [
         ([{"title": "ci after review 1", "message": MOVED}], "stale"),
-        ([{"title": "other"}, "x", {"title": "ci after review 1", "message": MOVED.upper()}], "gate"),
+        ([{"title": "other"}, "x", {"title": "ci after review 1", "message": MOVED.upper()}], "stale"),
+        # DFXswiss/app words it without a title (.github/workflows/pr.yml)
+        ([{"title": None, "message": APP_MOVED}], "stale"),
+        ([{"title": "", "message": APP_MOVED.replace(OLD, HEAD)}], "gate"),
+        ([{"message": APP_NOT_RELEASE}], "gate"),
         # the gate's run of this very head moved to another commit: no failure of an older head on this head
         ([{"title": "ci after review 1", "message": MOVED.replace(HEAD, "c" * 40)}], "gate"),
         ([{"title": "ci after review 1", "message": f"the branch moved after the gate's check ({HEAD} -> {HEAD})"}],
          "gate"),
         ([{"title": "ci after review 1", "message": None}], "gate"),
-        ([{"title": "review 1", "message": MOVED}], "gate"),  # ADR-692's hold names no move
-        ([{"title": "test failed", "message": MOVED}], "plain"),
+        ([{"title": "review 1", "message": "no Review 1 comment names the head"}], "gate"),
+        ([{"title": "test failed", "message": "assert 1 == 2"}, {"title": None, "message": None}], "plain"),
         ([], "plain"),
         ({"not": "a list"}, "unread"),
         (None, "unread"),
@@ -106,6 +119,8 @@ def test_a_stale_failure_is_left_out_and_counted() -> None:
     found = triage(read, [run_(1)])
     assert found == {"stale": 1, "red": False, "checks": "none", "rerun": []}  # no check of this head ran yet
     assert read.reads == [notes(1)]  # nothing red is left: the workflow runs are not read
+    read.answers[notes(1)] = [{"title": None, "message": APP_MOVED}]  # DFXswiss/app's words
+    assert triage(read, [run_(1)])["stale"] == 1
 
 
 def test_a_stale_failure_beside_a_newer_run_of_the_same_name() -> None:
@@ -133,6 +148,7 @@ def test_a_plain_failure_is_re_run_once_below_the_third_attempt() -> None:
     [
         # a failure of the gate's first step or of ADR-692's hold: never re-run
         ({notes(1): [{"title": "review 1", "message": "no Review 1 comment"}]}, [run_(1)], {}),
+        ({notes(1): [{"title": None, "message": APP_NOT_RELEASE}]}, [run_(1)], {}),
         # annotations that do not read
         ({notes(1): GitHubAppError("unavailable", 502)}, [run_(1)], {}),
         # a run without its check suite, or whose suite has no workflow run, or two, or one still going
