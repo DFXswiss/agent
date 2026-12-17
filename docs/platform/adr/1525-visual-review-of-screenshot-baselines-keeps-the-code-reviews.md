@@ -93,7 +93,8 @@ The steps and the start of the light checks of a carried head are in `docs/pull-
 ## Consequences
 
 - A head that only refreshes screenshot baselines costs one visual review instead of two full code reviews.
-- Each judgement of an adopter's pull request with such a head reads the poster's permission, up to four git trees per directory and side, and every blob of a changed baseline at both heads; without an approved visual review it reads only the head's commit.
+- Each judgement of an adopter's pull request with such a head reads the poster's permission, one git tree per segment of each changed directory and side (four for a file directly in `e2e/screenshots/baseline`), and every blob of a changed baseline at both heads; without an approved visual review it reads only the head's commit.
+- The hub decodes and checks those blobs (at most 100 baselines of at most 10 MiB each) in its auto-merge judgement, a background job of the hub and no API call (E-87).
 - A wrong approval of an image is the visual reviewer's defect, as a missed defect is a code reviewer's.
 
 ## Alternatives considered

@@ -95,7 +95,10 @@ def changes_of(
                 f"{entry.get('previous_filename', entry['filename'])} was no regular file (mode {old_mode})"
             )
         for sha in {entry["sha"], entry["before_sha"]} - {ZERO}:
-            if not a38_visual.png_valid(_git(repo, "cat-file", "blob", sha)):
+            raw = _git(repo, "cat-file", "blob", sha)
+            if len(raw) > a38_visual.MAX_BLOB_BYTES:
+                raise RangeRefused(f"{entry['filename']}: blob {sha} is larger than {a38_visual.MAX_BLOB_BYTES} bytes")
+            if not a38_visual.png_valid(raw):
                 raise RangeRefused(f"{entry['filename']}: blob {sha} is no whole PNG file")
     return list(changes), entries
 

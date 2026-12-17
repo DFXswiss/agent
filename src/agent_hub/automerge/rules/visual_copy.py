@@ -300,16 +300,26 @@ def poster_check(comment: Mapping[str, Any]) -> str | None:
         return None
     if kind == "Bot":
         return "" if login in APP_LOGINS else None
-    if comment.get("author_association") not in TRUSTED_ASSOCIATIONS or not _LOGIN.fullmatch(login):
+    association = comment.get("author_association")
+    if not isinstance(association, str) or association not in TRUSTED_ASSOCIATIONS or not _LOGIN.fullmatch(login):
         return None
     return login
 
 
-def may_write(data: object) -> bool | None:
-    """Whether a permission answer (`GET /repos/{repo}/collaborators/{login}/permission`) gives write access; None for
-    an answer out of form."""
+def may_write(data: object, login: str, user_id: object) -> bool | None:
+    """Whether a permission answer (`GET /repos/{repo}/collaborators/{login}/permission`) gives the poster write
+    access: the rules of the guard's `a38_guard.collaborator_has_write` - `permission` `write`, `maintain` or `admin`,
+    and the answer's `user` is exactly the poster (its integer `id`, the type `User` and the `login`). None for an
+    answer out of form, which the gates take as unreadable (fail closed) where the guard's waiver takes it as no."""
     if not isinstance(data, Mapping) or not isinstance(data.get("permission"), str):
         return None
+    user = data.get("user")
+    if not isinstance(user, Mapping):
+        return None
+    if type(user_id) is not int or user.get("id") != user_id or type(user.get("id")) is not int:
+        return False
+    if user.get("type") != "User" or user.get("login") != login:
+        return False
     return data["permission"] in WRITE_PERMISSIONS
 
 
@@ -331,7 +341,12 @@ def _file_of(entry: object) -> Change | None:
     if set(entry) != keys:
         return None
     path, sha, previous = entry.get("path"), entry.get("sha"), entry.get("previous", "")
-    if status not in STATUSES or not isinstance(path, str) or not isinstance(previous, str):
+    if (
+        not isinstance(status, str)
+        or status not in STATUSES
+        or not isinstance(path, str)
+        or not isinstance(previous, str)
+    ):
         return None
     if not isinstance(sha, str) or not _SHA.fullmatch(sha):
         return None
@@ -363,7 +378,8 @@ def parse_record(body: object) -> dict[str, Any] | None:  # noqa: PLR0911
     head, base, defects, files = record["head"], record["base"], record["defects"], record["files"]
     if not isinstance(head, str) or not _SHA.fullmatch(head) or not isinstance(base, str) or not _SHA.fullmatch(base):
         return None
-    if record["result"] not in {"approved", "rejected"} or type(defects) is not int or defects < 0:
+    result = record["result"]
+    if not isinstance(result, str) or result not in {"approved", "rejected"} or type(defects) is not int or defects < 0:
         return None
     if not isinstance(files, list) or any(_file_of(entry) is None for entry in files):
         return None
@@ -480,7 +496,7 @@ def _poster(repo: str, comment: Mapping[str, Any]) -> Generator[str, tuple[int, 
     status, data = yield f"/repos/{repo}/collaborators/{login}/permission"
     if status == 404:
         return STALE  # no collaborator of the repository
-    allowed = may_write(data) if status == 200 else None
+    allowed = may_write(data, login, comment["user"].get("id")) if status == 200 else None  # a mapping: poster_check
     if allowed is None:
         return UNAVAILABLE
     return COVERED if allowed else STALE

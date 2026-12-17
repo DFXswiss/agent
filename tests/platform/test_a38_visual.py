@@ -114,6 +114,12 @@ def commit(date: str) -> tuple[int, Any]:
 
 
 PERMISSION = f"/repos/{REPO}/collaborators/author/permission"
+POSTER = {"id": AUTHOR, "type": "User", "login": "author"}
+
+
+def permission(level: str = "write", **user: Any) -> tuple[int, Any]:
+    """GitHub's permission answer for the author, `user` replacing fields of the answer's user."""
+    return 200, {"permission": level, "user": POSTER | user}
 
 
 def comment(
@@ -148,7 +154,7 @@ def scene() -> tuple[dict[str, Any], list[dict[str, Any]]]:
         f"/repos/{REPO}/commits/{REVIEWED}": commit(REVIEWED_AT),
         f"/repos/{REPO}/commits/{HEAD}": commit(HEAD_AT),
         f"/repos/{REPO}/contents/REVIEW.md?ref={BASE}": (200, {}),
-        PERMISSION: (200, {"permission": "write"}),
+        PERMISSION: permission(),
     }
     for sha in (SHA_A, SHA_B, SHA_C, OLD_A):
         answers[f"/repos/{REPO}/git/blobs/{sha}"] = blob(sha)
@@ -296,8 +302,13 @@ STALE_CASES: dict[str, Change] = {
     "visual review inside a code review comment": _visual(APPROVED + "\n<!-- A38-REVIEW:v1 -->"),
     "an untrusted author (no association)": _visual(APPROVED, association="NONE"),
     "an untrusted author (first-time contributor)": _visual(APPROVED, association="FIRST_TIME_CONTRIBUTOR"),
-    "a contributor without write access": _set(PERMISSION, (200, {"permission": "read"})),
+    "a contributor without write access": _set(PERMISSION, permission("read")),
     "an author who is no collaborator": _set(PERMISSION, (404, {})),
+    "a permission answer of another user ID": _set(PERMISSION, permission(id=STRANGER)),
+    "a permission answer of another login": _set(PERMISSION, permission(login="stranger")),
+    "a permission answer of a bot": _set(PERMISSION, permission(type="Bot")),
+    "a permission answer whose ID is no integer": _set(PERMISSION, permission(id="11")),
+    "an association out of form": _visual(APPROVED, association=["MEMBER"]),  # type: ignore[arg-type]
     "a bot that is not the platform's App": _visual(APPROVED, kind="Bot", login="github-actions[bot]"),
     "a login out of form": _visual(APPROVED, login="a/../b"),
     "code changed beside the baselines": _files([*compare_files(), PY]),
@@ -378,6 +389,7 @@ UNREAD_CASES: dict[str, Change] = {
     "a head commit time that does not read": _set(f"/repos/{REPO}/commits/{HEAD}", (500, {})),
     "a permission that does not read": _set(PERMISSION, (500, {})),
     "a permission answer out of form": _set(PERMISSION, (200, {"role_name": "write"})),
+    "a permission answer without its user": _set(PERMISSION, (200, {"permission": "write"})),
 }
 
 
@@ -398,11 +410,11 @@ def test_incomplete_evidence_fails_closed(name: str) -> None:
 
 
 @pytest.mark.parametrize("association", ["OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR"])
-@pytest.mark.parametrize("permission", ["admin", "maintain", "write"])
-def test_a_person_with_write_access_may_approve(association: str, permission: str) -> None:
+@pytest.mark.parametrize("level", ["admin", "maintain", "write"])
+def test_a_person_with_write_access_may_approve(association: str, level: str) -> None:
     answers, comments = scene()
     _visual(APPROVED, association=association)(answers, comments)
-    answers[PERMISSION] = (200, {"permission": permission})
+    answers[PERMISSION] = permission(level)
     assert guard_cover(answers, comments) == (COVERED, {REVIEWED})
     assert hub_cover(answers, comments) == (COVERED, {REVIEWED})
 
@@ -738,9 +750,13 @@ def test_the_poster_and_permission_answers(module: ModuleType) -> None:
     assert module.poster_check({"user": None}) is None
     assert module.poster_check({"user": {"login": 5}}) is None
     assert module.poster_check({"user": {"login": "x", "type": "User"}, "author_association": "OWNER"}) == "x"
-    assert module.may_write("x") is None
-    assert module.may_write({"permission": 5}) is None
-    assert module.may_write({"permission": "triage"}) is False
+    assert module.may_write("x", "author", AUTHOR) is None
+    assert module.may_write({"permission": 5}, "author", AUTHOR) is None
+    assert module.may_write({"permission": "write", "user": "x"}, "author", AUTHOR) is None
+    assert module.may_write(permission("triage")[1], "author", AUTHOR) is False
+    assert module.may_write(permission()[1], "author", AUTHOR) is True
+    assert module.may_write(permission()[1], "author", "11") is False
+    assert module.may_write(permission()[1], "other", AUTHOR) is False
 
 
 def _record(**change: Any) -> str:
@@ -777,6 +793,9 @@ OUT_OF_FORM = [
     _record(files=[{"status": "added", "path": 5, "sha": SHA_A}]),
     _record(files=[{"status": "added", "path": "x", "sha": "short"}]),
     _record(extra=1),
+    _record(result=[]),
+    _record(result={}),
+    _record(files=[{"status": [], "path": "x", "sha": SHA_A}]),
     APPROVED.replace("```json\n{", "```json\n{]"),
 ]
 
@@ -981,6 +1000,24 @@ def test_the_command_refuses_what_the_gates_do_not_carry(clone: tuple[Path, str]
             (repo / ROOT / f"x{index}.png").write_bytes(png(f"x{index}".encode()))
     head = head_of(repo) if change not in {"executable"} else git(repo, "rev-parse", "HEAD")
     assert run_cli(repo, reviewed, head, tmp_path)[0] == 2
+
+
+def test_the_command_refuses_a_baseline_larger_than_the_gates_read(
+    clone: tuple[Path, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, reviewed = clone
+    (repo / ROOT / "a.png").write_bytes(png(b"a large one"))
+    head = head_of(repo)
+    monkeypatch.setattr(visual, "MAX_BLOB_BYTES", len(png(b"a")) + 1)
+    assert run_cli(repo, reviewed, head, tmp_path)[0] == 2
+
+
+def test_a_record_with_unhashable_values_is_no_review_and_raises_nothing() -> None:
+    """One such comment of the author must not block every later valid approval: it counts as no visual review."""
+    answers, comments = scene()
+    comments.append(comment(5, _record(result=[]), "2026-12-15T12:00:00Z"))
+    assert guard_cover(answers, comments) == (COVERED, {REVIEWED})
+    assert hub_cover(answers, comments) == (COVERED, {REVIEWED})
 
 
 def test_the_git_entries_of_copies_and_type_changes() -> None:
