@@ -166,6 +166,46 @@
       "reason": "Release gate of stage 3 (ADR-1065): on the release pull request into main, a record comment, a run of a judged workflow on staging, a dispatch on main or its schedule, it starts each heavy suite missing at the newest staging head (section 8), reads the release pull request, its runs and records through the API and posts the statuses release gate / <item> and release gate; checks out nothing, tests nothing of the change."
     },
     {
+      "workflow": ".github/workflows/platform-release-suites.yml",
+      "job": "test",
+      "reason": "Calls test.yml on a push to staging (ADR-1065 section 9), so the heavy suite of the newest staging head runs as jobs that show in the release pull request's Checks; runs on no runner itself and adds no test beyond test.yml."
+    },
+    {
+      "workflow": ".github/workflows/platform-release-suites.yml",
+      "job": "platform-runner",
+      "reason": "Calls platform-runner.yml on a push to staging (ADR-1065 section 9), so the heavy suite of the newest staging head runs as jobs that show in the release pull request's Checks; runs on no runner itself and adds no test beyond platform-runner.yml."
+    },
+    {
+      "workflow": ".github/workflows/platform-release-suites.yml",
+      "job": "platform-web",
+      "reason": "Calls platform-web.yml on a push to staging (ADR-1065 section 9), so the heavy suite of the newest staging head runs as jobs that show in the release pull request's Checks; runs on no runner itself and adds no test beyond platform-web.yml."
+    },
+    {
+      "workflow": ".github/workflows/platform-release-suites.yml",
+      "job": "platform-web-e2e",
+      "reason": "Calls platform-web-e2e.yml on a push to staging (ADR-1065 section 9), so the heavy suite of the newest staging head runs as jobs that show in the release pull request's Checks; runs on no runner itself and adds no test beyond platform-web-e2e.yml."
+    },
+    {
+      "workflow": ".github/workflows/platform-release-suites.yml",
+      "job": "report-test",
+      "reason": "After the suite test of the release suites ended, dispatches the release gate on main so it judges that suite at once (ADR-1065 section 9); reads nothing, checks out nothing, tests nothing."
+    },
+    {
+      "workflow": ".github/workflows/platform-release-suites.yml",
+      "job": "report-platform-runner",
+      "reason": "After the suite platform-runner of the release suites ended, dispatches the release gate on main so it judges that suite at once (ADR-1065 section 9); reads nothing, checks out nothing, tests nothing."
+    },
+    {
+      "workflow": ".github/workflows/platform-release-suites.yml",
+      "job": "report-platform-web",
+      "reason": "After the suite platform-web of the release suites ended, dispatches the release gate on main so it judges that suite at once (ADR-1065 section 9); reads nothing, checks out nothing, tests nothing."
+    },
+    {
+      "workflow": ".github/workflows/platform-release-suites.yml",
+      "job": "report-platform-web-e2e",
+      "reason": "After the suite platform-web-e2e of the release suites ended, dispatches the release gate on main so it judges that suite at once (ADR-1065 section 9); reads nothing, checks out nothing, tests nothing."
+    },
+    {
       "workflow": ".github/workflows/platform-web.yml",
       "job": "web",
       "reason": "Platform web suite (release checks, lint, types, Vitest with its coverage thresholds, build) on a GitHub-hosted runner; 4 to 7 minutes, so a heavy suite under the CI start rule (ADR-889) that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule; on the newest staging head the release gate starts it (ADR-1065 section 8); a GitHub check of this public repository (ADR-552), not part of the author report."

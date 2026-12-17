@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/org.pull_overview.json",
+  "title": "audit detail org.pull_overview",
+  "description": "detail of audit rows with action org.pull_overview: an admin changed the organization's list of repositories of the open pull request overview (target the organization; ADR-1516 section 1); the number of entries before and after, the old list itself is the kept row of hub.row_history. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "before_count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50
+    },
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50
+    }
+  },
+  "required": ["before_count", "count"],
+  "additionalProperties": false
+}

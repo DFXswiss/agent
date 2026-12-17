@@ -378,6 +378,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "board": ("entity", "one per board of a topic, at most 50 per topic (ADR-906 section 3)"),
         "board_column": ("entity", "one per column of a board, at most 50 per board (ADR-906 section 3)"),
         "board_column_status": ("entity", "one per status a column showed; an ended row is kept (ADR-906 section 3)"),
+        "sprint": ("entity", "one per sprint of a board, at most 2000 per board (ADR-906 section 4)"),
         "task_pin": ("entity", "one per pin of a task by a person, an ended pin kept (E-66, ADR-715)"),
         "repo_watch": ("entity", "one per watched repository of an organization, a removed one kept (E-66, ADR-1035)"),
         "repo_snapshot": ("record", "one per change of a watched repository's issues or branch CI (ADR-1035)"),
@@ -397,6 +398,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_pull_change": ("record", "one per change of a core pull request the hub wrote, append-only (E-66)"),
         "core_pull_task": ("record", "one per task link of a core pull request, append-only (E-66, ADR-1137)"),
         "core_pull_ignore": ("entity", "one per core pull request a person ignores, an ended one kept (E-66)"),
+        "core_pull_overview": ("entity", "at most one per org: its repositories of the open pull request overview"),
         "core_pull_stage": ("entity", "one per merged core pull request and later branch of its flow (TASK-GLANCE)"),
         "core_pull_revert": ("record", "one per core pull request and the pull request that reverted it, append-only"),
         "task_watcher": (

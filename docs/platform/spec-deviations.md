@@ -1085,6 +1085,15 @@ ADRs exist in both repositories and are cited by number only.
   - As built: Severity `critical` for textfile-absent, sync-fatal and hub-disconnected; `warning` for textfile-stale, capacity-low, vm-probe-failed and session-oom (agent: `deploy/monitoring/alerting/agent-platform.yaml`).
   - Source: agent: decisions/MON-01.md #5
   - Handling: as built
+- §: §1.2 (device monitoring judges the physical host only), 06-web.md §7.6
+  - As built: State of `develop` on 2026-12-17; each point below is fixed independently of the others, and the change that fixes one removes it here.
+    The landing page shows the figure "VMs that need attention" (`platform-fleet.figure.attention`, the hub's `summary.memory_alarms`, in red above 0) (agent: `web/src/ui/screens/platform-fleet/PlatformFleetScreen.tsx`).
+    The landing page shows a red warning sentence above the device rows for VMs with a memory alarm (`platform-fleet.alarms.one`, `platform-fleet.alarms.many`) (same file).
+    A row's red notice of the device names "n VMs set aside" beside unreachable and the capacity-low badge (`platform-fleet.broken.one`, `platform-fleet.broken.many`) (same file).
+    The device lists count a VM set aside after a failed restart as attention of its device: `deviceNeedsAttention` holds `group_counts.broken > 0`, which sets the order "needs attention first" and the filter "needs attention" (agent: `web/src/core/platform/fleet-view.ts`).
+    No device view (the card of `06-web.md` §7.3, `/platform/fleet` and its sub-pages) names the source of a host value in words, nor shows the macOS memory pressure and the host's swap as not measured; it shows no line for either (agent: `web/src/ui/screens/devices/DeviceCard.tsx`, `PlatformFleetScreen.tsx`).
+  - Source: the owner's rule in the order of 2026-12-17 (§1.2)
+  - Handling: open defect
 
 ## ADRs
 

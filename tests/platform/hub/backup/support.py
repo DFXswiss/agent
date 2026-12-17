@@ -441,6 +441,12 @@ class Estate:
                 (new_id(), board, board_column, org, now),
             ),
             (
+                # a planned sprint of the board (ADR-906 section 4): exported after its board, before the task rows
+                "INSERT INTO hub.sprint (id, org_id, board_id, number, created_by, created_at)"
+                " VALUES (%s, %s, %s, 1, %s, %s)",
+                (new_id(), org, board, writer.id, now),
+            ),
+            (
                 # the writer's pin of the task (ADR-715)
                 "INSERT INTO hub.task_pin (id, user_id, task_id, org_id, pinned_at) VALUES (%s, %s, %s, %s, %s)",
                 (new_id(), writer.id, self.task, org, now),
@@ -805,11 +811,23 @@ class Estate:
                 (wg, org, company, writer.id, now),
             ),
             (
+                # an ended merge order of a person of the workgroup, every column filled (ADR-1433, migration
+                # 20261216200512_auto_merge_orders)
+                "INSERT INTO hub.auto_merge_order (id, org_id, wg_id, person_id, repo, base, until, set_by, set_at,"
+                " ended_by, ended_at) VALUES (%s, %s, %s, %s, 'acme/app', 'develop', %s, %s, %s, %s, %s)",
+                (new_id(), org, wg, writer.id, now + timedelta(days=1), writer.id, now, writer.id, now),
+            ),
+            (
                 # the organization's role models and preselected handling (ADR-1012 section 4)
                 "INSERT INTO hub.org_task_handling (org_id, orchestrator_model, executor_model, session_model,"
                 " default_handling, set_by, set_at) VALUES (%s, 'claude-fable-5-2', 'claude-opus-5-5',"
                 " 'claude-opus-5-5', 'orchestrator', %s, %s)",
                 (org, writer.id, now),
+            ),
+            (
+                # the organization's list of the open pull request overview (ADR-1516 section 1)
+                "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s)",
+                (org, ["example-org/app", "example-org/docs"], writer.id, now),
             ),
             (
                 "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id,"

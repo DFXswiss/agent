@@ -77,6 +77,9 @@ AUDIT_ACTIONS = frozenset(
         "read.org.pull_ignores",
         "pull_ignore.add",
         "pull_ignore.remove",
+        "read.org.pull_open_counts",  # ADR-1516
+        "read.org.pull_overview",  # ADR-1516
+        "org.pull_overview",  # ADR-1516
         "read.platform.github_hooks",
         "read.platform.github_budgets",
         "github_hook.create",
@@ -175,6 +178,17 @@ AUDIT_ACTIONS = frozenset(
         "read.org.board.view",
         "read.org.board.column.cards",
         "read.org.board.lanes",
+        "sprint.put",
+        "sprint.start",
+        "sprint.complete",
+        "sprint.archive",
+        "sprint.unarchive",
+        "sprint.pad",
+        "read.org.board.sprints",
+        "read.org.sprint",
+        "read.org.sprint.health",
+        "read.org.board.backlog",
+        "read.org.board.backlog.tasks",
         "task.pin",
         "task.unpin",
         "task.watch",

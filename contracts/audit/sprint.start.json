@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/sprint.start.json",
+  "title": "audit detail sprint.start",
+  "description": "detail of audit rows with action sprint.start: a member started a sprint (ADR-906 section 4); the target is the sprint; board_id its board, start_date and end_date its days. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "board_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "start_date": {
+      "$ref": "../common.json#/$defs/sprint_day"
+    },
+    "end_date": {
+      "$ref": "../common.json#/$defs/sprint_day"
+    }
+  },
+  "required": [
+    "board_id",
+    "start_date",
+    "end_date"
+  ],
+  "additionalProperties": false
+}

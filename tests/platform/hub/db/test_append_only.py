@@ -467,6 +467,11 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # the sequence moved above a rank of a new task's form written explicitly, before an insert or an update of the rank
     # (ADR-906 section 3, migration 20261214072649_boards; 16 = update)
     expected.append(("task", "task_rank_assign", "O", 1 | 2 | 4 | 16, "task_rank_assign"))
+    # and the sprint of a task kept valid before an update of its sprint, parent, type or topic, also for a write of the
+    # previous hub code and under replication (ADR-906 section 4, migration 20261216091619_sprints; 16 = update)
+    expected.append(("task", "task_tree_sprint", "A", 1 | 2 | 16, "task_tree_sprint"))
+    # and a task reopened in a closed sprint taken out of it after the update, for every writer (the same migration)
+    expected.append(("task", "task_reopen_sprint", "A", 1 | 16, "task_reopen_sprint"))
     # rule E-66: the keep tables are append-only as well (migrations 20261210092540_row_history,
     # 20261210092541_removed_archives); the history of a deleted or overwritten row after the change
     # (`agent_hub.storage.history`, 0 = after) ...

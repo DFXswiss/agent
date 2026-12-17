@@ -405,6 +405,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("remaining_seconds", INT),
         # the rank in the one order of the organization (ADR-906 section 3, migration 20261214072649_boards)
         ("rank", T),
+        # the sprint and the story points (ADR-906 section 4, migration 20261216091619_sprints)
+        ("sprint_id", U),
+        ("points", INT),
         # the start and the due date (ADR-906 section 5, migration 20261216091853_work_dates)
         ("start_date", "date"),
         ("due_date", "date"),
@@ -535,6 +538,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_by", U),
         ("updated_at", TS),
         ("archived_at", TS),
+        # the unit the board counts in (ADR-906 section 4, migration 20261216091619_sprints)
+        ("estimate_unit", T),
     ],
     "board_column": [
         ("id", U),
@@ -553,6 +558,25 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("category", T),
         ("added_at", TS),
         ("ended_at", TS),
+    ],
+    # the sprints of a Scrum board (ADR-906 section 4, migration 20261216091619_sprints): IDs, codes, numbers, UTC days
+    # and times; the name and goal of a sprint are sealed; a planned sprint is archived, a closed one stays (E-66)
+    "sprint": [
+        ("id", U),
+        ("org_id", U),
+        ("board_id", U),
+        ("number", INT),
+        ("state", T),
+        ("start_date", "date"),
+        ("end_date", "date"),
+        ("started_at", TS),
+        ("started_by", U),
+        ("completed_at", TS),
+        ("completed_by", U),
+        ("created_by", U),
+        ("created_at", TS),
+        ("archived_at", TS),
+        ("archived_by", U),
     ],
     # the tasks a person pinned to the top of "Who started whom" (ADR-715, migration 0096_task_pins): IDs and the
     # times; an unpin ends the row, the hub does not delete it (E-66)
@@ -1157,6 +1181,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("head_sha", T),  # 20261215213012_core_pull_facts (ADR-1316 P5): the head of the hub's own facts
         ("class_reason", T),  # 20261216021500_auto_merge_class_reason
     ],
+    # the merge orders of a person (ADR-1433, migration 20261216200512_auto_merge_orders): ended, never deleted
+    "auto_merge_order": [
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("person_id", U),
+        ("repo", T),
+        ("base", T),
+        ("until", TS),
+        ("set_by", U),
+        ("set_at", TS),
+        ("ended_by", U),
+        ("ended_at", TS),
+    ],
     # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull
     # request of the central state, the hub's orders and blocked conflicts, and the newest version decided
     "pr_fix_setting": [("pull_id", U), ("org_id", U), ("setting", T), ("set_by", U), ("set_at", TS)],
@@ -1378,6 +1416,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("read_failure_at", TS),
         ("read_failure_remaining", INT),
         ("read_failure_reset_at", TS),
+        # a repository read only for the open pull request overview takes no part in coordination (ADR-1516 section 2,
+        # migration 20261217195912_pull_overview)
+        ("coordinated", BOOL),
         # the start of the newest completed reconciliation (ADR-1490, migration 20261217214854_core_repo_reconciled)
         ("reconciled_at", TS),
     ],
@@ -1507,6 +1548,14 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("created_at", TS),
         ("removed_at", TS),
         ("removed_by", U),
+    ],
+    # an organization's list of repositories of the open pull request overview (ADR-1516 section 1, migration
+    # 20261217195912_pull_overview)
+    "core_pull_overview": [
+        ("org_id", U),
+        ("repos", A),
+        ("set_by", U),
+        ("set_at", TS),
     ],
     # the stages of a merged core pull request and its revert (TASK-GLANCE, migration
     # 20261214173809_core_pull_stages)
@@ -3071,6 +3120,10 @@ PLAINTEXT_ALLOWED = {
     # the core repository row of a merge obligation (ADR-1153, migration 20261214132141_merge_obligation), an ID of
     # `core_repo` and never a name
     ("merge_obligation", "repo_id"),
+    # the repository a merge order names (ADR-1433, migration 20261216200512_auto_merge_orders): `owner/name` in lower
+    # case, which the hub matches against the core pull requests it reads in the clear (ADR-1137 section 8) - a name,
+    # never a file or a text of the repository
+    ("auto_merge_order", "repo"),
     # the address of a central executor's archive channel, routing metadata the executor reports from its setting
     # `ARCHIVE_URL` - an operator's host, never a user's content (ADR-538 section 4b point 3, migration
     # 20261216122457_central_channel)
@@ -3256,6 +3309,8 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("task_status",),
             ("task_subtask_topic",),
             ("task_tree",),
+            ("task_reopen_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a reopened task leaves
+            ("task_tree_sprint",),  # ADR-906 section 4, migration 20261216091619_sprints: a task's sprint kept valid
             ("task_workflow_status",),
             ("vault_send_subject",),
             ("work_log_kept",),  # ADR-906 section 9, migration 20261214072516_work_logs: a log is only voided
@@ -3886,6 +3941,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "auto_merge_release",
             "pr_link_auto_merge",
             "auto_merge_state",
+            "auto_merge_order",  # ended, never deleted (E-66, migration 20261216200512_auto_merge_orders)
             "core_pull_facts",  # never deleted (E-66, migration 20261215213012_core_pull_facts)
             "pr_fix_setting",
             "pr_fix",
@@ -3988,6 +4044,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "board",
             "board_column",
             "board_column_status",
+            "sprint",
             "milestone",
             "milestone_pr",
             "milestone_task",
@@ -3999,6 +4056,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "core_review",
             "core_pull_ignore",
             "core_pull_stage",
+            "core_pull_overview",
         ):
             # a board and a column are archived, a status leaves a column by an ended row (E-66; ADR-906 section 3,
             # migration 20261214072649_boards);
@@ -4007,7 +4065,8 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # the current rows of the core repositories' pull requests are overwritten, every version kept by
             # hub.keep_row(), an unlisted repository or branch is marked (E-66; ADR-1137 section 4, migration
             # 20261214110324_core_pulls); an ignored core pull request is ended by a mark (migration
-            # 20261214222314_core_pull_ignore);
+            # 20261214222314_core_pull_ignore); the list of the open pull request overview is overwritten by an
+            # admin's change, every version kept by hub.keep_row() (ADR-1516, migration 20261217195912_pull_overview);
             # a handed-over renewal is kept, its confirmation is set once (E-66; ADR-538 section 6, migration
             # 20261211140635_renewal_handover); a handed-over minted token alike (migration
             # 20261215193222_minted_handover);
