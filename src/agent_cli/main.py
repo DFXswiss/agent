@@ -2306,14 +2306,17 @@ def cmd_restore(_: list[str]) -> None:
             events = body.get("events")
         if not isinstance(events, list):
             die("restore response missing own_events")
-        for event in events:
-            store.apply_remote(event, wake=False)
-            store.mark_origin(event["origin_device_id"], int(event["origin_seq"]))
         snapshots = list(body.get("inbox") or []) + list(body.get("pings") or [])
-        for row in snapshots:
-            if not isinstance(row, dict):
-                die("restore snapshot is not an object")
-            store.apply_replica_row(row, wake=False)
+        # One transaction for the whole restore: an origin_seq gap, an ownership
+        # conflict or a malformed item anywhere commits nothing and moves no cursor.
+        with store.apply_batch():
+            for event in events:
+                store.apply_remote(event, wake=False)
+                store.mark_origin(event["origin_device_id"], int(event["origin_seq"]))
+            for row in snapshots:
+                if not isinstance(row, dict):
+                    die("restore snapshot is not an object")
+                store.apply_replica_row(row, wake=False)
         print(f"restored events={len(events)} snapshots={len(snapshots)}")
     finally:
         store.close()
@@ -2434,9 +2437,6 @@ def _sync_once(store: Store) -> None:
         events = pulled.get("events")
         if not isinstance(events, list):
             die("pull response missing events")
-        for event in events:
-            store.apply_remote(event)
-            store.mark_origin(event["origin_device_id"], int(event["origin_seq"]))
         snapshots = (
             list(pulled.get("inbox") or [])
             + list(pulled.get("pings") or [])
@@ -2445,10 +2445,18 @@ def _sync_once(store: Store) -> None:
         for row in snapshots:
             if not isinstance(row, dict):
                 die("pull snapshot is not an object")
-        sessions = [r for r in snapshots if isinstance(r, dict) and r.get("table") == "session"]
-        rest = [r for r in snapshots if not (isinstance(r, dict) and r.get("table") == "session")]
-        for row in sessions + rest:
-            store.apply_replica_row(row)
+        sessions = [r for r in snapshots if r.get("table") == "session"]
+        rest = [r for r in snapshots if r.get("table") != "session"]
+        # One transaction for the whole pulled batch: an origin_seq gap, an
+        # ownership conflict or a malformed item anywhere commits nothing and
+        # moves no cursor, so the next pull asks for the same batch again.
+        # The push above stays committed: the hub already has those events.
+        with store.apply_batch():
+            for event in events:
+                store.apply_remote(event)
+                store.mark_origin(event["origin_device_id"], int(event["origin_seq"]))
+            for row in sessions + rest:
+                store.apply_replica_row(row)
         print(f"sync pushed={len(pending)} pulled={len(events)} snapshots={len(snapshots)}")
     finally:
         hub.close()

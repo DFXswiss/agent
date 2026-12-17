@@ -2265,6 +2265,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Seit 2026-12-15 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Entscheid des Owners, wörtlich: „ja, entfernen, auch für docs“, auf die Frage, ob das Release-Gate aus `DFXswiss/packages` und auch aus `DFXswiss/docs` entfernt wird):
   Ein Kern-Repository ohne `staging` braucht für seinen Release-Pull-Request `develop` → `main` nur dessen eigene Prüfungen, kein Release-Review, kein Cloudflare-Security-Review und kein Release-Gate (Abschnitt 4).
   Für `staging` → `main` ändert sich nichts.
+- **Seit 2026-12-16 [ADR-1065](adr/1065-a38-test-and-review-protocol.md)** (Abschnitt 8, Entscheid des Owners, wörtlich: „das scheint mir ein fehler zu sein“ zu Suiten, die auf einen Start von Hand warten):
+  In `DFXswiss/agent` startet das Release-Gate jede aufwendige Suite auf dem neuesten Head von `staging` selbst, einmal pro Head, auf GitHub Actions.
+  Der Pflichtlauf des Release-Pull-Requests endet grün, und den Merge nach `main` hält allein der Status `release gate`.
 
 <a id="e-60"></a>
 
@@ -2990,13 +2993,19 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Beispielen des Wortlauts eine Zahl wird – der grössere der beiden Werte –, ist eine Auslegung der Umsetzung und
   steht mit den übrigen offenen Punkten in
   [ADR-819](adr/819-one-load-score-per-device.md), Abschnitt „Open decisions for the owner“.
-- **Umsetzung:** umgesetzt – [ADR-819](adr/819-one-load-score-per-device.md).
+- **Geändert am 2026-12-16** (Anweisung des Auftraggebers, über den Agenten des Task-Eigentümers): „all work running on Agent must be distributed symmetrically across all eligible runners“, ergänzt am selben Tag: „existing device imbalance is also important“.
+  Seither bestimmt zuerst die Belegung die Reihenfolge: Eine neue Arbeit bekommt das aufnahmefähige Gerät mit den wenigsten laufenden und reservierten Arbeiten, gezählt über alle Organisationen und, wenn alle Geräte ihre Kerne melden, je Kern.
+  Die Auslastung in Prozent entscheidet nur noch bei gleicher Belegung, und an die Stelle der kleinsten Geräte-ID tritt eine feste Reihum-Folge, sodass gleiche Geräte abwechselnd drankommen.
+  Gleichzeitige Anfragen werden nacheinander gezählt und landen nicht alle auf einem Gerät.
+  Ruhende Sessions ziehen über den Umzug von ADR-631 auf ein deutlich weniger belegtes Gerät, nie eine laufende Runde, eine laufende Arbeits-VM oder gebundene Arbeit.
+  Umsetzung: [ADR-1452](adr/1452-all-work-symmetric-across-eligible-runners.md); der Satz „Nichts anderes bestimmt die Reihenfolge“ oben gilt seither nur noch für die Auslastung unter Geräten gleicher Belegung.
+- **Umsetzung:** umgesetzt – [ADR-819](adr/819-one-load-score-per-device.md), geändert durch [ADR-1452](adr/1452-all-work-symmetric-across-eligible-runners.md) (siehe „Geändert am 2026-12-16“).
   Der Runner misst bei jedem
   regulären Heartbeat (alle 15 Sekunden; ein vorgezogener Heartbeat trägt keine Messung) die echte CPU-Auslastung und die RAM-Auslastung des ganzen Geräts
   (`agent_runner/vm/hostload.py`) und meldet beide; der Hub berechnet daraus eine Auslastung je Gerät, den
   grösseren der beiden Werte (`agent_hub.scheduler.core.score`), speichert jede Messung unveränderlich
   (`hub.device_load`, Migration `20261210092700_device_load`) und gibt eine neue Session dem aufnahmefähigen Gerät mit der
-  niedrigsten gespeicherten Auslastung, bei Gleichstand dem mit der kleinsten Geräte-ID (`core.choose`).
+  niedrigsten gespeicherten Auslastung unter den Geräten mit der kleinsten Belegung, bei Gleichstand reihum (`core.choose`, ADR-1452).
   Ein Gerät
   ohne Messung der letzten 30 Sekunden bekommt keine neue Session.
   Die Reihenfolge von ADR-626 und die eigene
@@ -3477,6 +3486,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Neue Runner-Geräte der Plattform kommen jetzt dazu, vor P6 von [ADR-538](adr/538-a-runner-is-only-hardware.md).
   Der Auftraggeber hat genau das freigegeben, mit den Worten „do it! jetzt umsetzen!“.
   Bedingungen: kein Geheimnis des Betreibers als Datei oder Einstellung („no operator secret file or setting“) und `LOGIN_AUTOMATION=off`; alles Übrige wie bei jedem Runner-Gerät ([runner-installation.md](runbooks/runner-installation.md)).
+  Beantwortet am 2026-12-16 vom Orchestrator in der Vollmacht des Auftraggebers vom selben Tag („beantworte du wenn du kannst“): Ein solches Gerät bekommt genau, was jedes Runner-Gerät heute bekommt, also den Plattform-Schlüssel von ADR-470 und die Scope-Schlüssel `platform` und `cred` nur, wenn jedes bestehende Runner-Gerät sie auch hat.
   P6 entfernt bei ihnen dasselbe wie bei jedem anderen Runner-Gerät ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6 und §7).
   Weiter reicht die Ausnahme nicht.
 
@@ -4560,6 +4570,14 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     [ADR-538](adr/538-a-runner-is-only-hardware.md) ordnet die Brücke, ihr Token und `telegram.link` schon dem zentralen Ausführungsdienst zu (Summary, §1, §4: jede Funktion, die einen Zugang hält oder öffnet, und jede Geräteanfrage dieser Art; seine Listen sind Beispiele); ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4) steht seit dem 2026-12-15 dort (Pull Request #1320).
     P0 gilt auch („nothing new is moved onto a runner device“), und die Abweichung endet spätestens mit P6: der Strip entfernt den Credential-Cache, über den die Brücke den Datensatz liest, und die Scope-Schlüssel `cred` und `platform` von den Runner-Geräten.
     Die Texte der Session, die der Runner dabei liest, deckt ADR-538 §4a mit P7 schon ab: nach P7 liest oder versiegelt der Runner keinen Session-Inhalt mehr, und die Liste in §4a ist eine Bestandsaufnahme, keine Definition (wer sie dann versiegelt, ist D-538-3); dafür braucht es keine Ergänzung
+- Regel / Stelle: [E-62](#e-62) Kompromittierter Hub-Host
+  - Gebauter Stand heute: Seit dem Entscheid D-538-2 vom 2026-12-16 läuft der zentrale Ausführer auf dem Hub-Host, nie auf einem Runner-Gerät ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9); in der Produktion ist noch keiner installiert.
+    Wer den Hub-Host beherrscht, erreicht damit die Schlüssel des zentralen Ausführers – den zentralen Plattform-Schlüssel, jeden `CK` und die Schlüssel jeder Organisation mit Plattform-Zugang – und jede Zugangsdaten-Aufzeichnung, die sie öffnen: dieselbe Reichweite wie ein kompromittierter zentraler Ausführer ([ADR-538](adr/538-a-runner-is-only-hardware.md) §8, „Compromised hub host“).
+    Getrennt bleiben die Hub-Anwendung und der Ausführer als Prozesse unter eigenen Konten ohne gemeinsamen Schlüssel; die Grenze des Hosts trennt sie nicht mehr.
+    Root auf dem Hub-Host oder ein Prozess, der aus dem Hub, aus dem Ausführer oder aus der Sandbox eines Logins (der in [ADR-538](adr/538-a-runner-is-only-hardware.md) §2 vorgeschlagene Container pro Login: nicht gebaut, offen zur Bestätigung des Auftraggebers; er teilte den Kernel des Hub-Hosts) auf den Host ausbricht, erreicht beide.
+    Das Null-Wissen gegenüber dem Hub ([§5](#k-5)) gilt damit für die Hub-Anwendung, nicht gegen den, der den Hub-Host beherrscht.
+  - Schließt: Eine erfasste Ausnahme mit ihrem Grund, kein Paket: der Auftraggeber hat den Ausführer am 2026-12-16 trotz dieser Reichweite dorthin gelegt; ändern kann das nur ein neuer Entscheid des Auftraggebers zu D-538-2.
+    Bis dahin mindern die Härtung des Hub-Hosts und die Entzertifizierung des Ausführers mit den Rotationen von ADR-538 §8 den Schaden
 - Regel / Stelle: [E-66](#e-66) Der Hub löscht nicht – bewusst nicht geänderte Stellen (Stand 2026-12-08; alle übrigen Stellen der Liste vom 2026-12-07 sind umgesetzt, [ADR-111](adr/111-bounded-hub-storage.md) §7)
   - Gebauter Stand heute: **(a) Geheimes Material:** Challenge und `hub_value` einer Zeremonie (die Zeremonie-Zeile bleibt ohne sie; der Export nimmt die Zeremonien der Benutzer der Organisation mit 32 Null-Bytes als Challenge, einem Null-Platzhalter statt eines gesetzten `hub_value` und `expires_at` höchstens zur Exportzeit mit, so dass eine wiederhergestellte Zeremonie nie abschliesst;
     Zeremonien ohne Benutzer gehen mit dem Benutzer oder der Session ihres Pairings oder mit der Organisation ihrer Einladung, die einer Plattform-Einladung in jeden Export, alle übrigen in keinen, siehe (f)); privater Schlüssel von `push_key`;

@@ -10,7 +10,7 @@ import { memberProfile } from './member-profile';
 import { ORG } from '../log/state';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
-import { actorOf, keyRing } from '../org/batch';
+import { actorOf, keyRing, refuse } from '../org/batch';
 import { selectOwnName } from '../org/members';
 import { PROFILE_KINDS } from '../tasks/directory';
 import { pullOnce, type TasksContext } from '../tasks/pull';
@@ -32,21 +32,26 @@ const attempted = new WeakMap<object, Set<string>>();
 
 /**
  * Writes the user's own name into `org` if it has none there (module comment). `orgs`: the user's orgs, the own name
- * is taken from the first other one that has it. Throws the pull's or the hub's error.
+ * is taken from the first other one that has it. Throws the pull's or the hub's error, and `unauthorized` when a
+ * sign-out came while it read (nothing is decided or written on the next person's store).
  */
 export async function ensureOwnName(
   context: TasksContext,
   org: string,
   orgs: readonly string[],
 ): Promise<OwnNameResult> {
+  const generation = context.store.generation;
   const actor = actorOf(context.store, org);
   await pullOnce(context, org, org, { kinds: PROFILE_KINDS });
+  // a sign-out during the pull: nothing is decided or written on the next person's store
+  if (context.store.generation !== generation) refuse('unauthorized');
   if (selectOwnName(org, actor.userId)(context.store.getState()) !== '') return 'present';
   const name = await ownDisplayName(
     context,
     orgs.filter((other) => other !== org),
     actor.userId,
   );
+  if (context.store.generation !== generation) refuse('unauthorized');
   if (name === '') return 'unknown';
   const state = actor.log.state;
   const epoch = state.epoch(ORG, org);
@@ -58,6 +63,8 @@ export async function ensureOwnName(
   if (!isRecord(result) || result.scope_id !== org || !Number.isSafeInteger(result.scope_seq)) {
     throw new HubError('unavailable', 200);
   }
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation !== generation) return 'written';
   await context.ingest(org, org, [{ scope_seq: result.scope_seq as number, received_at: null, event }]);
   return 'written';
 }

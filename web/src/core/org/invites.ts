@@ -106,7 +106,14 @@ function checkExpiry(hours: number): void {
   if (!Number.isInteger(hours) || hours < 1 || hours > 720) refuse('params_invalid');
 }
 
-async function attemptInvite(context: OrgContext, org: string, input: InviteInput, code: Uint8Array, actor: Actor) {
+async function attemptInvite(
+  context: OrgContext,
+  org: string,
+  input: InviteInput,
+  code: Uint8Array,
+  actor: Actor,
+  generation: number,
+) {
   const { request } = input;
   const state = actor.log.state;
   if (!state.isAdmin(actor.userId)) refuse('forbidden');
@@ -146,7 +153,8 @@ async function attemptInvite(context: OrgContext, org: string, input: InviteInpu
   if (!isRecord(answer) || answer.invite_id !== secrets.inviteId || answer.seq !== after.head.seq) {
     throw new HubError('unavailable', 200);
   }
-  setLog(context.store, org, after);
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation === generation) setLog(context.store, org, after);
   const text = formatCode(code);
   return {
     inviteId: secrets.inviteId,
@@ -165,7 +173,8 @@ export async function createInvite(context: OrgContext, org: string, input: Invi
     refuse('params_invalid');
   }
   const code = (input.code ?? generateCode)();
-  return withLogRetry(context, org, (actor) => attemptInvite(context, org, input, code, actor));
+  const generation = context.store.generation;
+  return withLogRetry(context, org, (actor) => attemptInvite(context, org, input, code, actor, generation));
 }
 
 /**
@@ -318,6 +327,7 @@ export function inviteStatuses(state: OrgState, listed: readonly InviteRow[]): I
 
 /** Revokes an open invitation; done if the re-read log no longer has it open. */
 export async function revokeInvite(context: OrgContext, org: string, inviteId: string): Promise<void> {
+  const generation = context.store.generation;
   await withLogRetry(context, org, async (actor) => {
     const state = actor.log.state;
     if (!state.isAdmin(actor.userId)) refuse('forbidden');
@@ -330,6 +340,7 @@ export async function revokeInvite(context: OrgContext, org: string, inviteId: s
     const target = `/v1/orgs/${encodeURIComponent(org)}/invites/${encodeURIComponent(inviteId)}/revoke`;
     const answer = await context.client.request('POST', target, { body: { entry } });
     if (!isRecord(answer) || answer.seq !== after.head.seq) throw new HubError('unavailable', 200);
-    setLog(context.store, org, after);
+    // an answer after a sign-out writes nothing into the next person's store
+    if (context.store.generation === generation) setLog(context.store, org, after);
   });
 }

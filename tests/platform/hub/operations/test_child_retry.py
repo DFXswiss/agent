@@ -49,6 +49,7 @@ def _child(ops: Ops) -> tuple[str, str, str, str]:
     has room for the child, so the placement keeps it there (ADR-1284, `agent_hub.operations.placement.device_for`)."""
     _room(ops, ops.device, 2)
     task, parent = ops.session()
+    ops.occupy(ops.scene.other_device, 2)  # the parent's device is the less occupied (ADR-1452)
     operation, answer = ops.decide(parent, SUBAGENT)
     child = str(answer["child_session_id"])
     ops.scene.sessions[child] = (task, ops.desk.wg)

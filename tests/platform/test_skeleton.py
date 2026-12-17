@@ -45,6 +45,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "costs",
         "credentials",
         "crypto",
+        "dates",
         "db",
         "deploy",
         "device",

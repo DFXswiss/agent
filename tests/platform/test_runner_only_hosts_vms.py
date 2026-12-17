@@ -96,6 +96,7 @@ DEVIATIONS = frozenset(
     {
         "E-62 Ein Runner ist nur Hardware",
         "E-62 Geräte einer Organisation",
+        "E-62 Kompromittierter Hub-Host",
         "E-62 Registry-Token des CI-Controllers",
         "E-62 Telegram-Brücke des gehosteten Orchestrators",
         "E-76 Ein Gerät entscheidet nichts",

@@ -660,6 +660,55 @@ describe('loadHistory', () => {
     }
   });
 
+  it('reads no events into the store and refuses when the hub answers after a sign-out', async () => {
+    const stored = { scope_seq: 3, received_at: null, event: { header: { id: 'x' } } };
+    for (const during of ['audit', 'events']) {
+      const t = await taskWorld();
+      let pages: unknown = null;
+      // a sign-out while the audit rows or the events are read
+      const signOut = () => {
+        t.store.reset();
+        pages = t.store.getState().pages;
+      };
+      t.client
+        .on(`GET /v1/orgs/${t.org}/audit`, () => {
+          if (during === 'audit') signOut();
+          return { rows: [audit(1, 'task.create')], next_before: null };
+        })
+        .on(`GET /v1/scopes/${t.wg}/events`, () => {
+          if (during === 'events') signOut();
+          return { events: [stored], next_before: null, head: 9 };
+        });
+      showHistory(t.store, t.wg, TASK);
+      await expect(loadHistory(t.context, t.org, t.wg, TASK)).rejects.toMatchObject({ code: 'unauthorized' });
+      expect(t.store.getState().pages).toBe(pages);
+      expect(t.ingested).toEqual([]);
+      // a sign-out during the audit read: no event is read at all
+      if (during === 'audit') expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)).toHaveLength(0);
+    }
+  });
+
+  it('refuses and reads no linked task when a sign-out comes while a page of events enters the store', async () => {
+    const t = await taskWorld();
+    const stored = { scope_seq: 3, received_at: null, event: { header: { id: 'x' } } };
+    t.client
+      .on(`GET /v1/orgs/${t.org}/audit`, () => ({
+        rows: [audit(1, 'task.link', { kind: 'blocks', other_task_id: OTHER, direction: 'in' })],
+        next_before: null,
+      }))
+      .on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [stored], next_before: null, head: 9 }))
+      .on(`GET /v1/tasks/${OTHER}`, () => ({ task: null, sessions: [] }));
+    t.context.ingest
+      .mockImplementationOnce(async () => undefined)
+      .mockImplementationOnce(async () => {
+        // a sign-out while the second kind's page enters the store
+        t.store.reset();
+      });
+    await expect(loadHistory(t.context, t.org, t.wg, TASK)).rejects.toMatchObject({ code: 'unauthorized' });
+    expect(t.context.ingest).toHaveBeenCalledTimes(2);
+    expect(t.client.of(`GET /v1/tasks/${OTHER}`)).toHaveLength(0);
+  });
+
   it('keeps a kind as a paged list while it reads and takes the boundary the store raised meanwhile', async () => {
     const t = await taskWorld();
     const metaKey = historyKey(t.wg, TASK, 'task.meta');

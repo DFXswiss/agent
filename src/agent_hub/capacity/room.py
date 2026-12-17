@@ -6,10 +6,11 @@ hub process judges alike.
   ahead, judged by the database, `fresh_queues`) holds a work start (kind `work`) that
   had waited longer than `SLOW_QUEUE_SECONDS` (the runner's alarm bound) when the device sampled it, judged per entry
   (`waited_long`). "Short" is ADR-631's term for moving what a task already has; it is no key of the placement, which
-  orders the devices by their load score alone (ADR-819).
+  orders the devices by their occupancy, then their load score (ADR-1452, ADR-819).
 - A device **has room for a task** when it is one of the scheduler's candidates for the task without the
   task's device (`agent_hub.scheduler.load.elsewhere`, the candidates `failover.sweep.target` judges; each one is
-  tested, in scheduler order: the lowest load score first), it is eligible for the task as the scheduler judges it
+  tested, in scheduler order: the smallest occupancy first, ADR-1452), it is eligible for the task as the scheduler
+  judges it
   (`eligible`, `agent_hub.scheduler.core.judge`: a fresh load score among the points), its capacity warning is off,
   and its free RAM (`has_room`) covers the task's work VMs at their sizes
   (`need_mib`: the newest `mem_limit_bytes` sample of each live work VM of the task that its session's own device took
@@ -130,8 +131,9 @@ def is_short(device: Device, kinds: frozenset[str] = WORK_KINDS) -> bool:
 
 
 def eligible(candidates: Iterable[Candidate], now: datetime) -> list[tuple[Candidate, Fit]]:
-    """The candidates that are eligible at `now` as the scheduler judges them, in its order (the lowest stored load
-    score, then the device ID; `agent_hub.scheduler.core.judge`), each with its fit."""
+    """The candidates that are eligible at `now` as the scheduler judges them, in its order (the smallest occupancy
+    once it takes the work, then the lowest stored load score, then the turn of the round, ADR-1452;
+    `agent_hub.scheduler.core.judge`), each with its fit."""
     return [(item, fit) for _score, item, fit in judge(candidates, now).eligible]
 
 
@@ -298,7 +300,9 @@ def plan(connection: Connection, task: Any, source: Device, now: datetime, onlin
         model=model,
     )
     need = need_mib(connection, task.id, now)
-    ordered = [(item, fit) for item, fit in eligible(found.candidates, now) if has_room(item, need, 0)]
+    # ADR-1452: the targets in the occupancy order, read without a lock (this plan is made before the row locks)
+    counted = load.refreshed(connection, found.candidates, locked=False)
+    ordered = [(item, fit) for item, fit in eligible(counted, now) if has_room(item, need, 0)]
     return Plan(
         str(task.id),
         source.device_id,

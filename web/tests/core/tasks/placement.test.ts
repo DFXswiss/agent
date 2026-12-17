@@ -164,6 +164,18 @@ describe('the placement routes', () => {
     expect(await refusal(setTaskPlacement(t.context, row.task_id, null))).toBe('unavailable');
   });
 
+  it('stores no row when the hub answers after a sign-out', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { state: 'scheduling', state_reason: 'placement_offline' });
+    t.client.on(`PUT /v1/tasks/${row.task_id}/placement`, () => {
+      // a sign-out while the choice is sent
+      t.store.reset();
+      return { task: { ...row, placement: null } };
+    });
+    expect((await setTaskPlacement(t.context, row.task_id, null)).placement).toBeNull();
+    expect(t.store.getState().tasks.tasks[row.task_id]).toBeUndefined();
+  });
+
   it('reads the chosen device of a task and the VM of a session', async () => {
     const t = await taskWorld();
     const row = taskRow(t) as TaskRow;

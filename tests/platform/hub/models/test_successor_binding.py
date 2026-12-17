@@ -111,7 +111,11 @@ def _failed_over(keys: Keys, desk: Desk) -> tuple[str, str, str]:
     fail(desk, keys.device)
     sweep(desk)
     desk.online(keys.device)
+    # the successor goes to the device that came back: the equal issuer is away for that one placement, else the
+    # devices take turns (ADR-1452)
+    desk.offline(keys.issuer)
     desk.transition(lost, "failed", "device_shutdown")
+    keys.online(keys.issuer)
     found = mains(desk, task)
     assert found[1][1:] == ("requested", None, keys.device.id, lost)
     return task, lost, found[1][0]

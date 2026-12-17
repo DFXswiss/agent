@@ -37,6 +37,14 @@ with `interval`, then `Timings.written`); a failed write keeps the maximum for t
 section 5 (`agent_hub.http.open_calls`), so the alarms and the operator's view tell them apart from the other calls;
 they alarm too (08-monitoring.md section 3.1).
 
+**Slow requests.** A request over `SLOW_SECONDS` (`AGENT_HUB_SLOW_REQUEST_MS`, `configure`) writes one more line
+`hub.slow` (WARNING) that says where its time went: its statements (`db_ms`), the wait for a connection of the pool
+(`pool_wait_ms`, `HubPool.getconn` of `agent_hub.db.pool`, the pool's check of the lent connection included), the wait
+of its work for a worker thread (`thread_wait_ms`, `TimedExecutor`, the default executor of the served hub's loop) and
+its outbound calls (`outbound_ms`, `outbound`, `outbound_call`), and how many requests were in flight. A `long_poll`
+holds on purpose and writes no such line. The requests still in flight are kept (`in_flight`) for the watch of the
+served hub (`agent_hub.http.loadwatch`), which names a request that has not answered yet.
+
 **Rules.** No parameter value, path ID, query string, token or client address reaches a line or a figure. An
 exception inside the measurement never reaches the request or the statement: it is counted (`Timings.failures`) and
 logged once per process.
@@ -50,10 +58,12 @@ import functools
 import hashlib
 import json
 import logging
+import os
 import re
 import threading
 import time
 from collections.abc import Callable, Generator, Iterable, Iterator
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextvars import ContextVar, Token
 from dataclasses import dataclass, field
 from typing import Any, Self
@@ -69,6 +79,9 @@ LOGGER = "agent_hub.timing"
 LOG = logging.getLogger(LOGGER)
 BUDGET_SECONDS = 0.1
 """The owner's bound of an answer (100 ms) and of a statement: a duration above it counts as over the budget."""
+DEFAULT_SLOW_SECONDS = 1.0
+SLOW_SECONDS = DEFAULT_SLOW_SECONDS
+"""A request that took longer writes its line `hub.slow` (`configure`, `AGENT_HUB_SLOW_REQUEST_MS`)."""
 BUCKETS = (0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0)
 """The upper bounds (seconds) of the request histogram; a duration above the last one counts only in `+Inf`."""
 UNMATCHED = "(unmatched)"
@@ -138,6 +151,13 @@ class Owner:
     statements: int = 0
     statement_seconds: float = 0.0
     answered: bool = False
+    pool_wait_seconds: float = 0.0
+    """Time spent waiting for a connection of the pool (`pool_waited`)."""
+    thread_wait_seconds: float = 0.0
+    """Time its work waited in the queue of the worker threads (`TimedExecutor`)."""
+    outbound_seconds: float = 0.0
+    """Time of its outbound calls (`outbound_call`)."""
+    outbound_calls: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
 
     @property
@@ -156,6 +176,24 @@ class Owner:
         with self._lock:
             self.statements += 1
             self.statement_seconds += seconds
+
+    def waited(self, what: str, seconds: float) -> None:
+        """Count a wait of this owner: `pool` for a connection, `thread` for a worker thread, `outbound` for one
+        outbound call."""
+        with self._lock:
+            if what == "pool":
+                self.pool_wait_seconds += seconds
+            elif what == "thread":
+                self.thread_wait_seconds += seconds
+            elif what == "outbound":
+                self.outbound_seconds += seconds
+                self.outbound_calls += 1
+            else:
+                raise ValueError(f"a wait is one of {WAITS}")
+
+
+WAITS = ("pool", "thread", "outbound")
+"""The waits an owner counts (`Owner.waited`)."""
 
 
 CURRENT: ContextVar[Owner | None] = ContextVar("agent_hub_timing_owner", default=None)
@@ -374,6 +412,10 @@ class RequestClock:
             self._record(time.perf_counter())
         except Exception:
             TIMINGS.failed()
+        try:
+            _left(self)
+        except Exception:
+            TIMINGS.failed()
         token, self._token = self._token, None
         if token is not None:
             try:
@@ -400,8 +442,14 @@ class RequestClock:
                 owner.statements,
                 owner.statement_seconds * 1000,
             )
+        if seconds > SLOW_SECONDS and owner.kind != "long_poll":
+            try:  # a failure of the slow line never changes how the request's later work is named
+                _slow(owner, self.status, seconds)
+            except Exception:
+                TIMINGS.failed()
         # what still runs in this context - an open stream or WebSocket, a task the request started - is named apart
         owner.answered = True
+        _left(self)
 
 
 class _Unmeasured(RequestClock):
@@ -418,10 +466,170 @@ def begin(scope: Scope, begun: float) -> RequestClock:
     try:
         kind = "websocket" if scope.get("type") == "websocket" else "plain"
         owner = Owner(method_of(scope), UNMATCHED, kind)
-        return RequestClock(owner, begun, CURRENT.set(owner))
+        clock = RequestClock(owner, begun, CURRENT.set(owner))
     except Exception:
         TIMINGS.failed()
         return _Unmeasured()
+    try:
+        with _IN_FLIGHT_LOCK:
+            _IN_FLIGHT[id(clock)] = clock
+    except Exception:
+        TIMINGS.failed()
+    return clock
+
+
+_IN_FLIGHT: dict[int, RequestClock] = {}
+"""The requests whose line is not written yet, by the identity of their clock (`begin`, `_left`)."""
+_IN_FLIGHT_LOCK = threading.Lock()
+
+
+def _left(clock: RequestClock) -> None:
+    """The request's line is written or the request ended: it is no longer in flight."""
+    with _IN_FLIGHT_LOCK:
+        _IN_FLIGHT.pop(id(clock), None)
+
+
+@dataclass(frozen=True)
+class InFlight:
+    """The requests in flight now (`in_flight`): their count, and the one waiting longest for its answer among those
+    that are no long poll (`oldest_seconds` 0 and `oldest` empty when there is none)."""
+
+    count: int
+    oldest_seconds: float
+    oldest: str
+
+
+def in_flight(now: float) -> InFlight:
+    """The requests in flight at `now` (`time.perf_counter`); the watch of the served hub reads it from its thread."""
+    with _IN_FLIGHT_LOCK:
+        clocks = list(_IN_FLIGHT.values())
+    waiting = [clock for clock in clocks if clock.owner.kind != "long_poll"]
+    if not waiting:
+        return InFlight(len(clocks), 0.0, "")
+    first = min(waiting, key=lambda clock: clock.begun)
+    return InFlight(len(clocks), max(0.0, now - first.begun), f"{first.owner.method} {first.owner.route}")
+
+
+def configure(*, slow_seconds: float) -> None:
+    """Set the bound above which a request writes its line `hub.slow` (`AGENT_HUB_SLOW_REQUEST_MS`, the served hub)."""
+    global SLOW_SECONDS  # noqa: PLW0603 - one setting of the process, read on every request
+    if not slow_seconds > 0:
+        raise ValueError("the bound of a slow request is above 0")
+    SLOW_SECONDS = slow_seconds
+
+
+def _slow(owner: Owner, status: int, seconds: float) -> None:
+    """The line `hub.slow` of a request that took `seconds`: where its time went (module docstring)."""
+    with _IN_FLIGHT_LOCK:
+        count = len(_IN_FLIGHT)
+    LOG.warning(
+        "hub.slow method=%s route=%s kind=%s status=%d ms=%.1f db_ms=%.1f statements=%d pool_wait_ms=%.1f"
+        " thread_wait_ms=%.1f outbound_ms=%.1f outbound=%d in_flight=%d",
+        owner.method,
+        owner.route,
+        owner.kind,
+        status,
+        seconds * 1000,
+        owner.statement_seconds * 1000,
+        owner.statements,
+        owner.pool_wait_seconds * 1000,
+        owner.thread_wait_seconds * 1000,
+        owner.outbound_seconds * 1000,
+        owner.outbound_calls,
+        count,
+    )
+
+
+def waited(owner: Owner | None, what: str, seconds: float) -> None:
+    """Count a wait (`WAITS`) of `owner`; never raises (the work goes on unmeasured)."""
+    try:
+        if owner is not None:
+            owner.waited(what, seconds)
+    except Exception:
+        TIMINGS.failed()
+
+
+def pool_waited(seconds: float) -> None:
+    """The work of this context waited `seconds` for a connection of the pool (`agent_hub.db.pool.HubPool`)."""
+    try:
+        owner = CURRENT.get()
+    except Exception:
+        TIMINGS.failed()
+        return
+    waited(owner, "pool", seconds)
+
+
+@contextlib.contextmanager
+def outbound_call() -> Iterator[None]:
+    """One outbound call of the work of this context (the log store, GitHub): its time counts as `outbound_ms` of a
+    request's line `hub.slow`."""
+    begun = time.perf_counter()
+    try:
+        yield
+    finally:
+        try:
+            owner = CURRENT.get()
+        except Exception:
+            TIMINGS.failed()
+        else:
+            waited(owner, "outbound", time.perf_counter() - begun)
+
+
+class TimedExecutor(ThreadPoolExecutor):
+    """The default executor of the served hub's event loop (`asyncio.to_thread` and every `run_in_executor` without
+    one): Python's own pool of worker threads, which also counts how long each piece of work waited for a thread
+    (under the owner of the context that handed it over: a request's `thread_wait_ms`), how many wait now (`queued`)
+    and how many threads work now (`busy`)."""
+
+    def __init__(self, max_workers: int) -> None:
+        super().__init__(max_workers=max_workers, thread_name_prefix="agent-hub-worker")
+        self.max_workers = max_workers
+        self._counts = threading.Lock()
+        self.queued = 0
+        self.busy = 0
+
+    def submit[**P, R](self, fn: Callable[P, R], /, *args: P.args, **kwargs: P.kwargs) -> Future[R]:
+        try:
+            owner = CURRENT.get()
+        except Exception:
+            TIMINGS.failed()
+            owner = None
+        handed = time.perf_counter()
+        with self._counts:
+            self.queued += 1
+
+        def run() -> R:
+            with self._counts:
+                self.queued -= 1
+                self.busy += 1
+            waited(owner, "thread", time.perf_counter() - handed)
+            try:
+                return fn(*args, **kwargs)
+            finally:
+                with self._counts:
+                    self.busy -= 1
+
+        try:
+            future = super().submit(run)
+        except BaseException:
+            with self._counts:
+                self.queued -= 1
+            raise
+        # a piece cancelled while it waits (its awaiting task cancelled, `shutdown(cancel_futures=True)`) never runs
+        future.add_done_callback(self._unqueue_cancelled)
+        return future
+
+    def _unqueue_cancelled(self, future: Future[Any]) -> None:
+        """A future is cancelled only before its work starts (`Future.set_running_or_notify_cancel`): it waits no
+        more."""
+        if future.cancelled():
+            with self._counts:
+                self.queued -= 1
+
+
+def default_workers() -> int:
+    """The worker threads of Python's default executor (`ThreadPoolExecutor` without `max_workers`)."""
+    return min(32, (os.cpu_count() or 1) + 4)
 
 
 def route_found(route: str | None, kind: str) -> None:

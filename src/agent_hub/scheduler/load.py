@@ -39,6 +39,11 @@ from its report like every other device:
   workgroup at all - its VMs of the workgroup were measured full. There is no last resort: when no other device is
   eligible the session waits for the device's next report.
 
+Occupancy (ADR-1452, KONZEPT E-71 as changed on 2026-12-16): every candidate carries its active and reserved work
+units across every organization (`Candidate.occupancy`, `agent_hub.scheduler.occupancy.counts`, read after the
+placement lock in the placing transaction by `refreshed`, right before each decision) and its reported CPU cores
+(`Candidate.cores`), which the order balances.
+
 Load (ADR-819): the device's newest stored load measurement (`hub.device.load_score`, `load_measured_at`, written by
 `agent_hub.stream.presence.heartbeat` with every heartbeat that carries one) counts as `Candidate.load`; the placement
 reads no history. A device list serves it as `load` (`load_json`, with the two figures of the newest history row,
@@ -99,7 +104,7 @@ from agent_hub.device.features import TASK_MODEL, outdated_devices
 from agent_hub.features import MAC_BOOKING, MULTI_AGENT, VM_CLASSES, Switches
 from agent_hub.macbooking import store as mac_store
 from agent_hub.platformjoin.sql import self_joined
-from agent_hub.scheduler import health, settings
+from agent_hub.scheduler import health, occupancy, settings
 from agent_hub.scheduler.core import (
     NO_DEVICE,
     OTHER,
@@ -128,18 +133,7 @@ def bind(switches: Switches) -> None:
     _bound["vm_classes"] = switches.enabled(VM_CLASSES)
 
 
-OCCUPYING = (
-    "requested",
-    "vm_assigning",
-    "vm_ready",
-    "sandbox_ready",
-    "agent_starting",
-    "prompt_delivering",
-    "working",
-    "idle",
-    "resuming",
-    "stopping",
-)
+OCCUPYING = occupancy.OCCUPYING
 """Session states that take a place on a VM (the runner's `ACTIVE_SESSION_STATES`; not `suspended`)."""
 _SOLD_CLASSES = ", ".join(f"'{name}'" for name, found in vm_size.CLASSES.items() if found.sold)
 SIZE_ALLOWS = vm_size.offered_sql("d", "w.session_vm_cpus")
@@ -299,6 +293,9 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
     found = _rows(connection, wg_id, now, online_seconds)
     unpaid = bool(found) and credit.exhausted(connection, found[0][9], now)
     failed = health.failures(connection, now, [str(row[0]) for row in found])
+    # ADR-1452: the occupancy is not read here (every candidate counts 0): the decision reads it once, after the
+    # placement lock (`refreshed`), and a plan made without a lock reads it unlocked (`refreshed(locked=False)`), so a
+    # placement runs the count once
     return [
         Candidate(
             device_id=str(row[0]),
@@ -313,9 +310,24 @@ def candidates(connection: Connection, wg_id: UUID | str, now: datetime, online_
             load=stored_load(row[10], row[11]),
             start_failures=failed.get(str(row[0]), 0),
             below_minimum=not row[12],
+            cores=occupancy.cores(row[1]),
         )
         for row in found
     ]
+
+
+def refreshed(connection: Connection, found: list[Candidate], *, locked: bool = True) -> list[Candidate]:
+    """`found` with the occupancy of every candidate read after the placement lock (ADR-1452,
+    `agent_hub.scheduler.occupancy.lock`): every automatic decision calls it right before it chooses, after the row
+    locks of its work, so the work placed meanwhile by any path - also in an earlier transaction of the same round
+    (`agent_hub.scheduler.reschedule`) - counts. `locked` false: a plan made before the row locks
+    (`agent_hub.capacity.room.plan`), which orders its candidates by it and decides nothing yet. A decision also takes
+    its round (`occupancy.next_turn`, the tie key of equal devices); a plan takes none."""
+    if not found:
+        return found
+    units = occupancy.counts(connection, [item.device_id for item in found], locked=locked)
+    round_ = occupancy.next_turn(connection) if locked else -1
+    return [replace(item, occupancy=units.get(item.device_id, 0), turn=round_) for item in found]
 
 
 def with_owner(connection: Connection, found: list[Candidate], owner: UUID | str | None) -> list[Candidate]:
@@ -566,4 +578,4 @@ def decide(
         return no_runtime(found.runtime)
     if not found.candidates:
         return without_device(connection, wg_id)
-    return choose(found.candidates, now=now, preferred=found.preferred)
+    return choose(refreshed(connection, found.candidates), now=now, preferred=found.preferred)

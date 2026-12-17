@@ -773,6 +773,17 @@ describe('rename', () => {
     expect(w.ingested.at(-1)!.items[0]!.scope_seq).toBe(100);
   });
 
+  it('reads nothing in when the hub answers after a sign-out', async () => {
+    const { w, a } = await setup();
+    w.client.on('POST /v1/events', () => {
+      // a sign-out while the label is sent
+      w.store.reset();
+      return { results: [{ id: 'x', scope_id: w.org, scope_seq: 100, replayed: false }] };
+    });
+    await expect(renameDevice(w.context, w.org, a.dev1!.id, 'Studio')).resolves.toBeUndefined();
+    expect(w.ingested).toEqual([]);
+  });
+
   it('refuses bad labels, non-admins, unknown devices, a missing OK and malformed answers', async () => {
     const { w, a } = await setup();
     expect(await refusal(renameDevice(w.context, w.org, a.dev1!.id, ' '))).toBe('params_invalid');

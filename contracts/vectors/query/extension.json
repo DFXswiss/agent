@@ -58,6 +58,15 @@
       "nullable": false,
       "order": true,
       "names": null
+    },
+    {
+      "name": "x_until",
+      "kind": "day",
+      "row": "due_date",
+      "codes": [],
+      "nullable": true,
+      "order": true,
+      "names": null
     }
   ],
   "functions": [

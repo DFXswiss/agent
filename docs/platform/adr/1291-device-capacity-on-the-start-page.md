@@ -105,6 +105,22 @@ The same order is the exception from C6 (the charts open on the start page) and 
 The first reads who used how much (`TOTALS`: the whole UTC days from `runner_usage_person_day`, the hours of the days at the window's edges from `runner_usage_hour`).
 The second reads the lines (`LINES`: the kinds and the hours from `runner_usage_hour_kind`, the hours of the at most four people shown from `runner_usage_hour` by its index `runner_usage_hour_owner`), each line one row with its hours as arrays.
 It was measured as ADR-1191 §2 asks, at a volume like production's; the figures are in 08-monitoring.md §6.3a.
+
+## Amendment of 2026-12-16: the devices' total is their core-weighted average
+
+The owner reported that "Geräte: netto frei" fell to almost 0 % on the start page and on the monitoring page as runners were added, although every device had much spare capacity.
+The cause was the total of `GET /v1/monitoring/capacity`: the product of the free shares of all devices of a step, which falls with every device added (eight devices 38.9 % to 82.3 % free gave 2.56 %).
+Decision:
+
+- The free share of one device stays as it was: (1 - CPU utilisation) x (1 - RAM utilisation).
+- The total of a step is the average of the free shares of its available devices, each weighted by its CPU cores: sum(cpus x free) / sum(cpus), in percent; the same eight devices give 62.93 %.
+- Which devices count in a step, the sampling, the rollups and the gaps stay as they were: a step without a device, or with a device without a figure or without positive cores, is null, never 0.
+- The hub computes it at read time for every range and both paths (the Python loop of at most three devices and the database's arrays for more), so the whole stored history reads by the new rule and nothing stored is rewritten.
+- The chart's total line and data table column are named "All devices (weighted by cores)", and the chart says that its figure is measured headroom, not schedulable capacity, on the monitoring page and on the start page alike.
+- The subscriptions' "Net free" (ADR-1189), the hourly charts of section 3 and the scheduler are not changed.
+
+The rule is in [08-monitoring.md](../spec/08-monitoring.md) §6.3.
+
 ## Consequences
 
 - The start page answers the two questions the owner named first: how much of the subscriptions and how much of the devices is free, each over time.

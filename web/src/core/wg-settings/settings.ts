@@ -372,7 +372,8 @@ function refuse(code: string): never {
   throw new SettingsError(code);
 }
 
-/** Seals and sends the settings (module comment); returns the signed order of the own event (`orderOf`). */
+/** Seals and sends the settings (module comment) and reads them into the store (not after a sign-out); returns the
+ *  signed order of the own event (`orderOf`). */
 export async function saveSettings(
   context: TasksContext,
   input: {
@@ -384,6 +385,7 @@ export async function saveSettings(
   },
 ): Promise<string> {
   const { store } = context;
+  const generation = store.generation;
   const { userId, identity } = store.getState().me;
   const entry = orgEntry(store.getState().orgs, input.org);
   if (userId === null || identity === null) refuse('unauthorized');
@@ -421,6 +423,8 @@ export async function saveSettings(
   if (!isRecord(result) || result.id !== header.id || !Number.isSafeInteger(result.scope_seq)) {
     throw new HubError('unavailable', 200);
   }
+  // an answer after a sign-out writes nothing into the next person's store
+  if (store.generation !== generation) return orderKey(ts, id);
   await context.ingest(input.org, input.wg, [{ scope_seq: result.scope_seq as number, received_at: null, event }]);
   return orderKey(ts, id);
 }
