@@ -67,6 +67,10 @@
         "ci": 0,
         "stopped": 1,
         "broken": 1
+      },
+      "active": {
+        "sessions": 2,
+        "vms": 1
       }
     }
   ],
@@ -84,7 +88,7 @@
       },
       "org_id": "01930001-0000-7000-8000-000000000071",
       "wg_id": "01930002-0000-7000-8000-000000000071",
-      "sessions": 0,
+      "sessions": 2,
       "session_id": null,
       "latest": {
         "ts": "2026-12-04T12:00:00.000Z",
@@ -216,8 +220,11 @@
   "summary": {
     "devices": 3,
     "online": 2,
+    "paused": 0,
     "vms": 7,
-    "memory_alarms": 1
+    "memory_alarms": 1,
+    "active_vms": 1,
+    "active_sessions": 2
   },
   "devices_truncated": true,
   "vms_truncated": true

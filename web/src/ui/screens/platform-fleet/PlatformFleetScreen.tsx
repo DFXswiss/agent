@@ -1,9 +1,11 @@
 // The platform overview of every device and VM (06-web.md section 7.6, right platform:admin; 03-api.md section 4.11,
 // 08-monitoring.md section 6.2), as a calm page with its sub-pages (ADR-796):
 //
-// - `/platform/fleet` (`PlatformFleetScreen`), the landing page: the figures – devices, online, VMs, VMs that need
+// - `/platform/fleet` (`PlatformFleetScreen`), the landing page: the figures – devices, online (with the paused ones),
+//   active sessions (with the active VMs), every VM (the inventory, with reserve, stopped and set aside), VMs that need
 //   attention (the hub's count of memory alarms), devices with low capacity – and at most ten devices as one row each
-//   (name, online state in words, VMs, warning, CPU and memory as bars), ordered by a click on a column;
+//   (name, online and paused state in words, active work, every VM with its groups, warning, CPU and memory as bars),
+//   ordered by a click on a column;
 // - `/platform/fleet/all` (`PlatformFleetAllScreen`), every device with search, order and filters;
 // - `/platform/fleet/:device` (`PlatformFleetDeviceScreen`), one device: its values (kind, state, reachability,
 //   version, uptime, last contact, CPU and memory as used / present, disk, network, the organizations it serves) and
@@ -19,8 +21,10 @@
 // Names are end-to-end encrypted: the hub sends none. A name is shown only where the admin's own client decrypts it
 // (the admin's orgs, `selectKnownNames`); any other organization, workgroup or device is named by what it is in words
 // ("a private organization of another person"), and the private org of a member the admin knows from a shared org
-// reads "Private – <name>" (`orgName`). No ID is on the page: the ID of a device, a VM, a session, an organization or
-// a workgroup is handed out by its copy control. No task, no title, no text of another org is ever read.
+// reads "Private – <name>" (`orgName`). A device reads by its label, else by its hardware name; where that name is
+// missing or more than one listed device shows it, its number among the devices of that name in the order of their
+// enrolment follows the name ("Mac mini M4 · no. 2", `deviceNames`). No ID is on the page: the ID of a device, a VM, a
+// session, an organization or a workgroup is handed out by its copy control. No task, no title, no text of another org is ever read.
 //
 // Live (like the monitoring): the overview is read again every `POLL_MS` (the sampling interval of the runners) while
 // a page is visible; values the hub marks stale (`stale_at`) are greyed with their age, counted every second in their
@@ -42,6 +46,7 @@ import {
   type Fleet,
   type FleetDevice,
   type FleetVm,
+  GROUPS,
   groupsOf,
   type KnownNames,
   orgName,
@@ -54,6 +59,8 @@ import {
 } from '../../../core/platform/fleet';
 import { selectKnownNames } from '../../../core/platform/fleet-names';
 import {
+  type DeviceName as ShownName,
+  deviceNames,
   DEVICE_SORTS,
   deviceNeedsAttention,
   deviceOrder,
@@ -229,10 +236,6 @@ function Status({ page }: { readonly page: FleetPage }) {
 
 // --- names ---
 
-/** The name of a device as the admin may read it, null when the admin's client knows none. */
-const knownDeviceName = (names: KnownNames, device: FleetDevice): string | null =>
-  names.devices.get(device.device_id) ?? device.name_hint ?? null;
-
 /** An organization: its name where the admin decrypts it, "Private – <name>" for the private org of a known member,
  *  else what it is in words with the copy control of its ID. */
 function OrgLabel(props: { readonly fleet: Fleet; readonly names: KnownNames; readonly org: string }) {
@@ -301,7 +304,8 @@ function ShareBar({
 
 const DEVICE_STATES: readonly string[] = ['pending_certification', 'active', 'decertified'];
 
-/** The state of a device in words: online or offline, and – unless it is active – its certification state. */
+/** The state of a device in words: online or offline, paused for new sessions (beside its presence: a paused device
+ *  still runs what it has), and – unless it is active – its certification state. */
 function DeviceState({ device }: { readonly device: FleetDevice }) {
   const { t } = useI18n();
   return (
@@ -311,6 +315,9 @@ function DeviceState({ device }: { readonly device: FleetDevice }) {
         tone={device.online ? 'good' : 'bad'}
         testId="platform-fleet.device.online"
       />
+      {device.pause !== null && (
+        <StateLabel label={t('platform-fleet.paused')} tone="warn" testId="platform-fleet.device.paused" />
+      )}
       {device.state !== 'active' && (
         <StateLabel
           label={t(
@@ -366,8 +373,11 @@ function DeviceWarnings({ device }: { readonly device: FleetDevice }) {
 /** One device of a list with what its row needs. */
 interface DeviceItem {
   readonly device: FleetDevice;
-  /** The name the page shows: the one the admin reads, else what the device is in words. */
+  /** The name the page shows: the label the admin reads, else the hardware name, else what the device is in words;
+   *  with its number among the devices of that name where the name alone does not tell it apart (`deviceNames`). */
   readonly name: string;
+  /** Where the name comes from and the number it carries. */
+  readonly shown: ShownName;
 }
 
 const deviceKey = (item: DeviceItem): string => item.device.device_id;
@@ -377,35 +387,99 @@ const deviceAttributes = (item: DeviceItem) => ({
   'data-device': item.device.device_id,
   'data-kind': item.device.kind,
   'data-online': String(item.device.online),
+  'data-paused': String(item.device.pause !== null),
 });
 
-/** The devices of the overview with their shown names. */
+/** The devices of the overview with their shown names: computed over every listed device, so the same device reads the
+ *  same on every page, and again whenever a label the admin's client decrypts changes. */
 function useDeviceItems(fleet: Fleet | null, names: KnownNames): readonly DeviceItem[] {
   const { t } = useI18n();
-  return useMemo(
-    () =>
-      (fleet?.devices ?? []).map((device) => ({
-        device,
-        name: knownDeviceName(names, device) ?? t('platform-fleet.device.unnamed'),
-      })),
-    [fleet, names, t],
-  );
+  const units = useUnits();
+  return useMemo(() => {
+    const devices = fleet?.devices ?? [];
+    const all = deviceNames(devices, names.devices);
+    return devices.map((device) => {
+      const shown = all.get(device.device_id)!;
+      const base = shown.base ?? t('platform-fleet.device.unnamed');
+      const name =
+        shown.number === null
+          ? base
+          : t('platform-fleet.device.name-number', { name: base, number: units.number(shown.number) });
+      return { device, name, shown };
+    });
+  }, [fleet, names, t, units]);
 }
 
 /** The name of a device as the way to its page, with the copy control of its ID. */
 function DeviceName({ item }: { readonly item: DeviceItem }) {
   return (
     <NameWithId name={item.name} id={item.device.device_id} testId="platform-fleet.device.name">
-      <Link className={LINK} to={devicePath(item.device)} data-testid="platform-fleet.device.link">
+      <Link
+        className={LINK}
+        to={devicePath(item.device)}
+        data-testid="platform-fleet.device.link"
+        data-source={item.shown.source}
+        {...(item.shown.number !== null && { 'data-number': item.shown.number })}
+      >
         {item.name}
       </Link>
     </NameWithId>
   );
 }
 
-function VmTotal({ device }: { readonly device: FleetDevice }) {
+/** The device's VMs as the hub lists them – the whole inventory – with its groups that hold any, in words; without
+ *  them (`groups` false) on the device page, whose group disclosures carry the same counts (06-web.md §12.3b). */
+function VmTotal({ device, groups = true }: { readonly device: FleetDevice; readonly groups?: boolean }) {
+  const { t } = useI18n();
   const units = useUnits();
-  return <span data-testid="platform-fleet.device.vms">{units.number(vmCount(device))}</span>;
+  const held = groups ? GROUPS.filter((group) => device.group_counts[group] > 0) : [];
+  return (
+    <span className="flex min-w-0 flex-col" data-testid="platform-fleet.device.vms" data-total={vmCount(device)}>
+      <span>{units.number(vmCount(device))}</span>
+      {held.length > 0 && (
+        <span className="text-xs text-gray-600" data-testid="platform-fleet.device.vms.groups">
+          {held
+            .map((group) => {
+              const count = device.group_counts[group];
+              return count === 1
+                ? t(`platform-fleet.inventory.${group}.one`)
+                : t(`platform-fleet.inventory.${group}.many`, { count: units.number(count) });
+            })
+            .join(' · ')}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** The work the device carries now, as the hub counts it: the occupying sessions of its active agent VMs, and its
+ *  active VMs - those agent VMs and its running work VMs, which run no session of their own, so the two figures stand
+ *  side by side and neither is a part of the other; a dash where the hub sent none (an older hub), never a zero it did
+ *  not count. */
+function ActiveWork({ device }: { readonly device: FleetDevice }) {
+  const { t } = useI18n();
+  const units = useUnits();
+  const { active } = device;
+  if (active === null) return <span data-testid="platform-fleet.device.active">–</span>;
+  return (
+    <span
+      className="flex min-w-0 flex-col"
+      data-testid="platform-fleet.device.active"
+      data-sessions={active.sessions}
+      data-vms={active.vms}
+    >
+      <span>
+        {active.sessions === 1
+          ? t('platform-fleet.active.sessions.one')
+          : t('platform-fleet.active.sessions.many', { count: units.number(active.sessions) })}
+      </span>
+      <span className="text-xs text-gray-600">
+        {active.vms === 1
+          ? t('platform-fleet.active.vms.one')
+          : t('platform-fleet.active.vms.many', { count: units.number(active.vms) })}
+      </span>
+    </span>
+  );
 }
 
 // --- the landing page ---
@@ -424,15 +498,36 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
     return [...items].sort((a, b) => turn * compare(a.device, b.device));
   }, [items, sort, locale]);
   const counts = fleetCounts(fleet);
+  const { paused, activeSessions, activeVms } = counts;
   const figures: Figure[] = [
     { id: 'devices', label: t('platform-fleet.figure.devices'), value: units.number(counts.devices) },
     {
       id: 'online',
       label: t('platform-fleet.figure.online'),
       value: units.number(counts.online),
+      // the paused devices beside the presence: a paused device may well be online, it only takes no new sessions
+      ...(paused !== null &&
+        paused > 0 && { hint: t('platform-fleet.figure.paused', { count: units.number(paused) }) }),
       ...(counts.online < counts.devices && { tone: 'warn' as const }),
     },
-    { id: 'vms', label: t('platform-fleet.figure.vms'), value: units.number(counts.vms) },
+    // the work the devices carry now, apart from the inventory of VMs below (pool, stopped and set aside included)
+    {
+      id: 'active',
+      label: t('platform-fleet.figure.active'),
+      value: activeSessions === null ? '–' : units.number(activeSessions),
+      ...(activeVms !== null && {
+        hint:
+          activeVms === 1
+            ? t('platform-fleet.active.vms.one')
+            : t('platform-fleet.active.vms.many', { count: units.number(activeVms) }),
+      }),
+    },
+    {
+      id: 'vms',
+      label: t('platform-fleet.figure.vms'),
+      value: units.number(counts.vms),
+      hint: t('platform-fleet.figure.vms.hint'),
+    },
     // rule E-58: the hub's count of the VMs with a memory alarm, the one the warning below names – no sum of the page
     {
       id: 'attention',
@@ -453,6 +548,13 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       id: 'state',
       header: t('platform-fleet.col.state'),
       cell: (item) => <DeviceState device={item.device} />,
+      sortable: true,
+    },
+    {
+      id: 'active',
+      header: t('platform-fleet.col.active'),
+      cell: (item) => <ActiveWork device={item.device} />,
+      align: 'end',
       sortable: true,
     },
     {
@@ -677,10 +779,13 @@ function DeviceLine({ item }: RowProps<DeviceItem>) {
   const { t } = useI18n();
   const { device } = item;
   return (
-    <div className="grid min-w-0 grid-cols-1 items-center gap-x-4 gap-y-1 md:grid-cols-[minmax(0,4fr)_minmax(0,3fr)_minmax(0,2fr)_minmax(8rem,3fr)_minmax(8rem,3fr)]">
+    <div className="grid min-w-0 grid-cols-1 items-center gap-x-4 gap-y-1 md:grid-cols-[minmax(0,4fr)_minmax(0,3fr)_minmax(0,2fr)_minmax(0,3fr)_minmax(8rem,3fr)_minmax(8rem,3fr)]">
       <DeviceName item={item} />
       <DeviceState device={device} />
-      <span className="text-sm text-gray-700">
+      <span className="flex min-w-0 items-start gap-1 text-sm text-gray-700">
+        {t('platform-fleet.col.active')}: <ActiveWork device={device} />
+      </span>
+      <span className="flex min-w-0 items-start gap-1 text-sm text-gray-700">
         {t('platform-fleet.col.vms')}: <VmTotal device={device} />
       </span>
       <span className="flex min-w-0 items-center gap-2 text-sm text-gray-700">
@@ -699,16 +804,19 @@ function DeviceLine({ item }: RowProps<DeviceItem>) {
           testId="platform-fleet.device.memory"
         />
       </span>
-      <span className="md:col-span-5">
+      <span className="md:col-span-6">
         <DeviceWarnings device={device} />
       </span>
     </div>
   );
 }
 
-const deviceText = (item: DeviceItem): string => item.name;
+/** What the search of the full list matches: the shown name, the hardware name and the whole ID of the device. */
+const deviceText = (item: DeviceItem): string =>
+  [item.name, item.device.name_hint ?? '', item.device.device_id].join(' ');
 const matchesDevice = (item: DeviceItem, values: Readonly<Record<string, string>>): boolean =>
-  (values.online === '' || (values.online === 'online') === item.device.online) &&
+  (values.online === '' ||
+    (values.online === 'paused' ? item.device.pause !== null : (values.online === 'online') === item.device.online)) &&
   (values.kind === '' || item.device.kind === values.kind) &&
   (values.attention === '' || deviceNeedsAttention(item.device));
 
@@ -743,6 +851,7 @@ export function PlatformFleetAllScreen() {
         options: [
           { value: 'online', label: t('platform-fleet.online') },
           { value: 'offline', label: t('platform-fleet.offline') },
+          { value: 'paused', label: t('platform-fleet.paused') },
         ],
       },
       {
@@ -968,6 +1077,7 @@ const DEVICE_KEYS = [SEARCH_KEY, 'state'];
 function DeviceDetail({
   device,
   name,
+  shown,
   fleet,
   names,
 }: DeviceItem & { readonly fleet: Fleet; readonly names: KnownNames }) {
@@ -1048,6 +1158,28 @@ function DeviceDetail({
           <Age item={device} testId="platform-fleet.device.age" />
         </div>
         <dl className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
+          <Metric label={t('platform-fleet.col.active')} testId="platform-fleet.device.work">
+            <ActiveWork device={device} />
+          </Metric>
+          <Metric label={t('platform-fleet.col.vms')} testId="platform-fleet.device.inventory">
+            <VmTotal device={device} groups={false} />
+          </Metric>
+          {/* the hardware name the runner proposed, beside a label only: without a label it is the page's title */}
+          {shown.source === 'label' && device.name_hint !== undefined && (
+            <Metric label={t('platform-fleet.hardware')} testId="platform-fleet.device.hardware">
+              {device.name_hint}
+            </Metric>
+          )}
+          {device.pause !== null && (
+            <Metric label={t('platform-fleet.paused')} testId="platform-fleet.device.pause">
+              <span className="flex min-w-0 flex-col">
+                <TimeLabel at={Date.parse(device.pause.at)} testId="platform-fleet.device.pause.time" />
+                <span className="[overflow-wrap:anywhere]" data-testid="platform-fleet.device.pause.reason">
+                  {device.pause.reason}
+                </span>
+              </span>
+            </Metric>
+          )}
           <Metric label={t('platform-fleet.version')} testId="platform-fleet.device.version">
             {device.agent_version}
           </Metric>
@@ -1289,7 +1421,13 @@ export function PlatformFleetDeviceScreen() {
         </p>
       )}
       {page.fleet !== null && found !== null && (
-        <DeviceDetail device={found.device} name={found.name} fleet={page.fleet} names={page.names} />
+        <DeviceDetail
+          device={found.device}
+          name={found.name}
+          shown={found.shown}
+          fleet={page.fleet}
+          names={page.names}
+        />
       )}
       {page.fleet !== null && found !== null && retire && <RetireSection device={found.device} name={found.name} />}
     </main>
