@@ -5,6 +5,9 @@
 - `PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` (`wg:write`): a person sets auto-merge of one link
   (`store.set_link`); an agent whose pairing belongs to a session (`modes.choice.session_of_agent`) may only set `off`
   without conditions (ADR-695 section 1), anything else is `403 mode_needs_instruction`.
+- `GET /v1/workgroups/{wg}/merge-orders` (`wg:read`), `POST /v1/workgroups/{wg}/merge-orders` and
+  `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (`org:admin`, never a session: `403 mode_needs_instruction`): the
+  merge orders of a person, set centrally and carried out by the hub (ADR-1433, `orders`).
 
 The device's part - the assignment and the report of `GET`/`POST /v1/device/pr-watch` - goes through the watch of
 linked pull requests (`agent_hub.contexts.watch`).
@@ -18,10 +21,11 @@ from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.auth.keys import Principal
-from agent_hub.automerge import store
+from agent_hub.automerge import orders, store
 from agent_hub.automerge.conditions import Conditions
-from agent_hub.automerge.models import LinkRequest, ReleaseRequest
+from agent_hub.automerge.models import LinkRequest, OrderRequest, ReleaseRequest
 from agent_hub.contexts.routes import EPOCH_RE, MAX_EPOCH, TAG_RE
+from agent_hub.crypto.encoding import parse_time
 from agent_hub.errors import HubError
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
@@ -88,6 +92,52 @@ def _set_link(
             now=context.clock(),
             session=session,
         )
+
+
+def _orders(context: HubContext, user: UUID, wg: UUID) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        return orders.list_orders(connection, user, wg)
+
+
+@router.get("/v1/workgroups/{wg}/merge-orders", auth="browser", right="wg:read", read_resource="workgroup.merge_orders")
+async def get_merge_orders(context: Context, principal: CurrentPrincipal, wg: str) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_orders, context, user, path_id(wg))
+
+
+def _create_order(context: HubContext, principal: Principal, wg: UUID, body: OrderRequest) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    with context.pool.connection() as connection, connection.transaction():
+        return orders.create(
+            connection,
+            user,
+            wg,
+            person=UUID(body.person_id),
+            repo=body.repo,
+            base=body.base,
+            until=None if body.until is None else parse_time(body.until),
+            now=context.clock(),
+            session=session_of_agent(connection, principal) is not None,
+        )
+
+
+@router.post("/v1/workgroups/{wg}/merge-orders", auth="browser", right="org:admin")
+async def post_merge_order(
+    context: Context, principal: CurrentPrincipal, wg: str, body: OrderRequest
+) -> dict[str, Any]:
+    return await asyncio.to_thread(_create_order, context, principal, path_id(wg), body)
+
+
+def _end_order(context: HubContext, principal: Principal, wg: UUID, order: UUID) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    with context.pool.connection() as connection, connection.transaction():
+        session = session_of_agent(connection, principal) is not None
+        return orders.end(connection, user, wg, order, now=context.clock(), session=session)
+
+
+@router.post("/v1/workgroups/{wg}/merge-orders/{order}/end", auth="browser", right="org:admin")
+async def post_merge_order_end(context: Context, principal: CurrentPrincipal, wg: str, order: str) -> dict[str, Any]:
+    return await asyncio.to_thread(_end_order, context, principal, path_id(wg), path_id(order))
 
 
 @router.put("/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge", auth="browser", right="wg:write")

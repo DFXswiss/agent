@@ -3285,6 +3285,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   `enums/auto-merge-reasons.json` in the user's language (for example "release branch, a person merges it",
   "protected path, a person merges it", "A38 is not approved (the guard, or the approval gate where the guard is removed)") and the refused attempts of the head.
   `inherit` is the default since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default"): the hub merges the pull request once it is finished, since ADR-1276 only when its head is in a class that changes nothing in production, which the hub decides itself for every setting and mode (ADR-1316 P5, ADR-1276 addendum of 2026-12-16).
+  A pull request a person's merge order covers needs no class (ADR-1433): the hub merges it on the mechanical conditions alone, and the link's `auto_merge` names the order (`merge_order`).
   A head in no class shows "Auto-merge: waiting – not eligible: <class_reason>" (`pulls.auto-merge.reason.not_eligible.why` with `pulls.auto-merge.class-reason.<class_reason>`, the hub's `class_reason`; without it the rule itself, `pulls.auto-merge.reason.not_eligible`).
   The line is left out for a link with the setting `inherit` only while the hub has it not in effect and gives no state (for example its task is closed or its pull request ended without the hub's merge); an open link the hub decides on always shows its state.
   Writers of the workgroup get "Auto-merge settings" in the row of an open link, closed until asked for (C6): on,

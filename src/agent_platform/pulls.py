@@ -289,11 +289,13 @@ def valid_auto_merge(value: object) -> bool:
     """The link's `auto_merge` as the hub serves it (`pr_link_auto_merge` of contracts/api/objects.json): setting,
     conditions, the hub's decision `effective`, `state`, `reason` of the closed list, its `detail` where the hub names
     one (absent otherwise), `refusals` and `updated_at`; optional `class_reason` of its closed list or null (ADR-1276,
-    absent from a hub before it)."""
+    absent from a hub before it) and `merge_order`, the ID of the person's merge order that covers the link
+    (ADR-1433)."""
     return (
         isinstance(value, dict)
-        and set(value) - {"detail", "class_reason"} == AUTO_MERGE_KEYS
+        and set(value) - {"detail", "class_reason", "merge_order"} == AUTO_MERGE_KEYS
         and value.get("class_reason") in (None, *AUTO_MERGE_CLASS_REASONS)
+        and ("merge_order" not in value or is_uuid7(value["merge_order"]))
         and value["setting"] in AUTO_MERGE_SETTINGS
         and valid_conditions(value["conditions"])
         and isinstance(value["effective"], bool)

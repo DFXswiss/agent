@@ -1233,6 +1233,7 @@ agent-platform pr auto-fix <owner>/<name>#<n> off       # or on; without it show
 agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or off, inherit; --approvals N, --check NAME, --quiet-minutes M
 agent-platform pr assign --task <task_id> --pr <owner>/<name>#<n> --assignee <user_id>   # or me; --as-task: the task's person again
 agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
+agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<name>   # the hub merges that person's pull requests into develop; --until, --end <id>; without options listed (admins, never a session)
 ```
 
 **Repositories** (ADR-1035 section 8 as ADR-1137 sections 7 and 9 replace its read): the state of the
@@ -1271,6 +1272,8 @@ Since the owner's rule of 2026-12-15 (ADR-1276, corrected by the owner on 2026-1
 that changes nothing in production - tests only, a bug fix with its test, or a feature behind a feature switch that
 stays off on staging and production -, whatever the pull request's setting or the task's working mode `auto_merge`
 (`task create --auto-merge`) say.
+A pull request a person's merge order covers (ADR-1433, `wg merge-orders`) needs no class: the hub merges it on the
+same conditions.
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line
 `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch of
 `src/agent_hub/features.json`.

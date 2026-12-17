@@ -302,6 +302,8 @@
   "hub/automerge/test_hubfacts_device_parity.py": 1.6,
   "hub/automerge/test_hubfacts_lifecycle.py": 14.9,
   "hub/automerge/test_hubfacts_read.py": 0.4,
+  "hub/automerge/test_merge_orders.py": 6.5,
+  "hub/automerge/test_merge_orders_timing.py": 0.0,
   "hub/automerge/test_production_defects.py": 28.0,
   "hub/automerge/test_protected_gate.py": 0.1,
   "hub/automerge/test_read_reasons.py": 26.8,

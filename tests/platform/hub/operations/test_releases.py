@@ -58,9 +58,18 @@ def test_a_release_is_rejected_and_audited(ops: Ops, found: dict[str, Any]) -> N
     contracts_registry().validate("audit/operation.rejected.json", audit[4])
 
 
-def test_a_pull_request_that_is_no_release_is_accepted(ops: Ops) -> None:
+def test_a_session_never_merges_a_pull_request_that_is_no_release(ops: Ops) -> None:
+    """ADR-1433 (owner's words of 2026-12-16: "der claude session selbst sollte es nicht zustehen zu mergen, eigentlich
+    ist das agent hub arbeit"): a `github.merge` that passed the release checks is `denied` with `rights_denied`, a code
+    every runner knows, and audited - the hub merges, else a person. Red on the old state: it was accepted."""
     _task, session = ops.session()
-    assert decide(ops, session, facts())[1] == {"state": "accepted"}
+    operation, answer = decide(ops, session, facts())
+    assert answer == {"state": "denied", "error_code": "rights_denied"}
+    assert ops.operation(operation)[:2] == ("denied", "rights_denied")
+    (audit,) = ops.audit(operation)
+    assert audit[:2] == ("operation.denied", "denied")
+    assert audit[4]["error_code"] == "rights_denied"
+    contracts_registry().validate("audit/operation.denied.json", audit[4])
 
 
 def test_a_merge_without_the_facts_is_rejected_with_a_code_every_runner_knows(ops: Ops) -> None:
@@ -78,6 +87,8 @@ def test_the_refusal() -> None:
     assert releases.refusal("github.merge", releases.ReleaseFacts(**facts(base_release=True))) == "merge_release_base"
     assert releases.refusal("github.merge", releases.ReleaseFacts(**facts())) is None
     assert releases.refusal("github.comment", None) is None
+    assert releases.session_refusal("github.merge") == releases.SESSION_CODE == "rights_denied"
+    assert releases.session_refusal("github.comment") is None
 
 
 def test_other_types_need_no_facts(ops: Ops) -> None:
