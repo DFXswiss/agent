@@ -107,6 +107,10 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   A grant permits one immediate physical check. A refusal returns the request to the hub.
   Cancellation and boot completion close the ticket. A lost runner leaves a bounded lease.
   Login and local disk resumes can only try immediately on the owning device.
+  Central image builds already carry a hub placement. Their runner checks physical capacity
+  once and reports a refusal through the build protocol. A PR check with an archive on its
+  controller waits centrally for that controller. The hub checks the active workgroup
+  assignment and PR link for a controller outside the session device.
 - `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror.
   A subagent's release reaches only
   its own `session` VM, whatever `scope` it names (it never works in the task VM).

@@ -2,8 +2,8 @@
 
 Waiting rows carry only a caller, never a destination. Polls renew a short lease. The
 placement lock serializes grants with session placement and safe session releases.
-A runner can only collect a grant for its own live session. When the target differs,
-the session release protocol must complete before that runner can execute anything.
+Work requires a live local session. CI also accepts the assigned controller of a linked pull request.
+When the target differs, the session release protocol must complete before that runner can execute anything.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ from agent_hub.scheduler import load, occupancy
 from agent_hub.scheduler.core import judge
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
-from agent_hub.vm_size import MIB_PER_CPU, offered_sql
+from agent_hub.vm_size import CLASSES, memory_mib, offered_sql
 
 LEASE = timedelta(seconds=30)
 RETRY = timedelta(seconds=3)
@@ -32,7 +32,6 @@ class Request(BaseModel):
     session_id: UUID
     ticket: str = Field(pattern=r"^[0-9a-f]{16}$")
     cpus: int = Field(strict=True, ge=1, le=64)
-    memory_mib: int = Field(strict=True, ge=1, le=1048576)
     kind: Literal["work", "ci"]
     action: Literal["poll", "refuse", "close"]
 
@@ -44,6 +43,7 @@ def _admit(
     req: Request,
     now: datetime,
     *,
+    need: int,
     online: int,
     effects: Effects,
     movable: bool,
@@ -52,21 +52,17 @@ def _admit(
     found = load.inputs(db, task.wg_id, now, online, owner=task.owner_id, task=task.id)
     model = load.task_model(db, task.id)
     candidates = load.with_model(db, found.candidates, model)
+    # A grant is a physical start being confirmed against the current device report.
     offers = db.execute(
         "SELECT d.id::text FROM hub.device d WHERE d.id = ANY(%s::uuid[])"
-        f" AND (d.vm_class IS NULL OR {offered_sql('d', '%s::integer')})",
-        ([item.device_id for item in candidates], req.cpus),
+        f" AND {offered_sql('d', '%s::integer')}"
+        " AND NOT EXISTS (SELECT 1 FROM hub.work_start w WHERE w.target=d.id"
+        " AND w.closed_at IS NULL AND w.expires_at > %s)",
+        ([item.device_id for item in candidates], req.cpus, now),
     ).fetchall()
     allowed = {row[0] for row in offers}
-    reservations = {
-        row[0]
-        for row in db.execute(
-            "SELECT target::text FROM hub.work_start WHERE target = ANY(%s::uuid[])"
-            " AND closed_at IS NULL AND expires_at > %s",
-            (list(allowed), now),
-        ).fetchall()
-    }
     available = []
+    booked = {}
     for item in candidates:
         if item.device_id not in allowed or item.capacity.strain():
             continue
@@ -74,9 +70,8 @@ def _admit(
             continue
         if item.device_id != str(device) and not movable:
             continue
-        if item.device_id in reservations:
-            continue  # a physical start is being confirmed against this report
-        if room.has_room(item, req.memory_mib, room.booked_mib(db, item.device_id, now)):
+        booked[item.device_id] = room.booked_mib(db, item.device_id, now)
+        if room.has_room(item, need, booked[item.device_id]):
             available.append(item)
     ranked = judge(load.refreshed(db, available), now, strain=True)
     by_load = sorted(ranked.eligible, key=lambda entry: entry[0])
@@ -92,7 +87,9 @@ def _admit(
         if not matches:
             continue
         placement, candidate = matches[0]
-        chosen = replace(plan, candidates=(placement,), judged=(candidate,), need_mib=plan.need_mib + req.memory_mib)
+        if not room.has_room(candidate, plan.need_mib + need, booked[item.device_id]):
+            continue
+        chosen = replace(plan, candidates=(placement,), judged=(candidate,), need_mib=plan.need_mib + need)
         if rebalance.consider(
             db, source, (task.id, req.session_id), now, online=online, effects=effects, chosen=chosen
         ):
@@ -104,66 +101,73 @@ def _admit(
     return "waiting"
 
 
-def _lock_owner(db: room.Connection, device: UUID, req: Request) -> tuple[TaskRow, Any]:
+def _lock_owner(db: room.Connection, device: UUID, req: Request) -> tuple[TaskRow, Any, str | None]:
     """Lock the authenticated task, then the session, before the placement lock."""
     owner = db.execute(
-        "SELECT task_id FROM hub.session WHERE id=%s AND device_id=%s", (req.session_id, device)
+        "SELECT s.task_id, d.vm_class FROM hub.session s JOIN hub.device d ON d.id=%s"
+        " WHERE s.id=%s AND (s.device_id=d.id OR (%s AND EXISTS"
+        " (SELECT 1 FROM hub.pr_link l WHERE l.session_id=s.id AND l.task_id=s.task_id)"
+        " AND EXISTS (SELECT 1 FROM hub.wg_device a WHERE a.device_id=d.id"
+        " AND a.wg_id=s.wg_id AND a.unassigned_seq IS NULL)))",
+        (device, req.session_id, req.kind == "ci"),
     ).fetchone()
     if owner is None or (task := lock_task(db, owner[0])) is None:
         raise HubError("forbidden")
-    if req.memory_mib < MIB_PER_CPU * req.cpus:
-        raise HubError("request_invalid")
     session = db.execute(
         f"SELECT s.task_id,s.state,t.state,s.depth,t.moved_at,{marks.OPEN_SQL} FROM hub.session s"
-        " JOIN hub.task t ON t.id=s.task_id WHERE s.id=%s AND s.device_id=%s FOR UPDATE OF s",
-        (req.session_id, device),
+        " JOIN hub.task t ON t.id=s.task_id WHERE s.id=%s AND s.task_id=%s AND (s.device_id=%s OR %s) FOR UPDATE OF s",
+        (req.session_id, task.id, device, req.kind == "ci"),
     ).fetchone()
     if session is None:
         raise HubError("forbidden")
-    return task, session
+    return task, session, owner[1]
 
 
 def dispatch(  # noqa: PLR0911 - terminal, leased and waiting tickets have separate outcomes
     db: room.Connection, device: UUID, req: Request, now: datetime, online: int, *, effects: Effects
 ) -> dict[str, Any]:
-    task, session = _lock_owner(db, device, req)
+    task, session, vm_class = _lock_owner(db, device, req)
     occupancy.lock(db)
     _task_id, state, task_state, depth, moved, held = session
-    key = (req.session_id, req.ticket)
+    key = (req.session_id, req.ticket, device, req.kind)
     if (
         req.action == "close"
-        or state not in ("working", "idle", "prompt_delivering", "resuming")
+        or (req.kind == "work" and state not in ("working", "idle", "prompt_delivering", "resuming"))
         or task_state == "closed"
     ):
         db.execute(
-            "UPDATE hub.work_start SET closed_at=%s,target=NULL WHERE session_id=%s AND ticket=%s"
+            "UPDATE hub.work_start SET closed_at=%s,target=NULL"
+            " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s"
             " AND closed_at IS NULL",
             (now, *key),
         )
         return {"state": "closed"}
+    if vm_class is None or vm_class not in CLASSES or req.cpus not in CLASSES[vm_class].cpus:
+        raise HubError("request_invalid")
+    need = memory_mib(req.cpus, vm_class)
     row = db.execute(
         "SELECT seq,cpus,memory_mib,kind,target,closed_at,expires_at,retry_at FROM hub.work_start"
-        " WHERE session_id=%s AND ticket=%s FOR UPDATE",
+        " WHERE session_id=%s AND ticket=%s AND caller=%s AND kind=%s FOR UPDATE",
         key,
     ).fetchone()
     if row is None:
         if req.action != "poll":
             return {"state": "closed"}
         inserted = db.execute(
-            "INSERT INTO hub.work_start(session_id,ticket,cpus,memory_mib,kind,created_at,expires_at,retry_at)"
-            " VALUES(%s,%s,%s,%s,%s,%s,%s,%s) RETURNING seq",
-            (*key, req.cpus, req.memory_mib, req.kind, now, now + LEASE, now),
+            "INSERT INTO hub.work_start(session_id,ticket,caller,kind,cpus,memory_mib,created_at,expires_at,retry_at)"
+            " VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING seq",
+            (*key, req.cpus, need, now, now + LEASE, now),
         ).fetchone()
         assert inserted is not None
         seq, retry = inserted[0], now
     else:
         seq, cpus, memory, kind, target, closed, expires, retry = row
-        if (cpus, memory, kind) != (req.cpus, req.memory_mib, req.kind):
+        if (cpus, memory, kind) != (req.cpus, need, req.kind):
             raise HubError("request_invalid")
         if closed is not None or expires <= now:
             return {"state": "closed"}
-        if target is not None and req.action == "poll":
-            return {"state": "grant" if target == device and not held else "waiting"}
+        if target is not None and req.action == "poll" and not held:
+            return {"state": "grant"}
     db.execute("UPDATE hub.work_start SET target=NULL,expires_at=%s WHERE seq=%s", (now + LEASE, seq))
     if held:
         db.execute("UPDATE hub.work_start SET retry_at=%s WHERE seq=%s", (now + RETRY, seq))
@@ -186,6 +190,7 @@ def dispatch(  # noqa: PLR0911 - terminal, leased and waiting tickets have separ
         device,
         req,
         now,
+        need=need,
         online=online,
         effects=effects,
         movable=depth == 0 and req.kind == "work" and not rebalance.cooling(moved, now),

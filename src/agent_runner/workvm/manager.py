@@ -471,6 +471,7 @@ class Waiter:
     slot: int | None = None
     workvm_id: str | None = None
     granted: bool = False
+    hub_placed: bool = False
     admit: Ticket | None = None
     """Its place in the device's admission while it waits (fewest active first, then the older)."""
     kind: str = WORK
@@ -1480,6 +1481,7 @@ class WorkVms:
         workvm_id: str | None = None,
         triggered_by: str | None = None,
         kind: str = WORK,
+        hub_placed: bool = False,
         wait: bool = True,
     ) -> WorkVm:
         """A new running VM of the scope (formal checks, warm pool, else the FIFO queue and a cold clone), admitted as
@@ -1495,6 +1497,7 @@ class WorkVms:
             workvm_id=workvm_id,
             triggered_by=triggered_by,
             kind=kind,
+            hub_placed=hub_placed,
         )
         try:
             await self.open_volume(vm, session.task_id)
@@ -1556,6 +1559,7 @@ class WorkVms:
         workvm_id: str | None = None,
         triggered_by: str | None = None,
         kind: str = WORK,
+        hub_placed: bool = False,
     ) -> WorkVm:
         requested = self.deps.now()
 
@@ -1602,6 +1606,7 @@ class WorkVms:
         waiter = Waiter(
             secrets.token_hex(8),
             kind=kind,
+            hub_placed=hub_placed,
             task_id=_task_of(session.task_id),
             session_id=session.id,
             cpus=cpus,
@@ -1726,7 +1731,6 @@ class WorkVms:
             "session_id": waiter.session_id,
             "ticket": waiter.ticket,
             "cpus": waiter.cpus,
-            "memory_mib": memory_mib,
             "kind": waiter.kind,
         }
         self.hub_calls[waiter.ticket] = waiter
@@ -1769,10 +1773,10 @@ class WorkVms:
     async def _queued(self, waiter: Waiter, attempt: Callable[[], Awaitable[WorkVm | None]], memory_mib: int) -> WorkVm:
         """Hub admission for connected runners. A transport failure never selects standalone mode."""
         if self.deps.start_request is not None:
-            if waiter.task_id and waiter.session_id and waiter.slot is None:
+            if waiter.task_id and waiter.session_id and waiter.slot is None and not waiter.hub_placed:
                 return await self._central_start(waiter, attempt, memory_mib)
-            # A login without a session and a restart of an existing local disk
-            # cannot leave the host. They get one physical check and never queue.
+            # A hub-placed central build already has its order. Like a login or disk
+            # resume it gets one immediate physical check without a second ticket.
             self._withdrawn_meanwhile(waiter)
             if not self._held(waiter):
                 found = await attempt()

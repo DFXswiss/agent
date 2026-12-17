@@ -29,7 +29,6 @@ def request(session: str, ticket: int = 1, action: str = "poll") -> dict[str, An
         "session_id": session,
         "ticket": f"{ticket:016x}",
         "cpus": 2,
-        "memory_mib": 4096,
         "kind": "work",
         "action": action,
     }
@@ -103,3 +102,41 @@ def test_simultaneous_sessions_receive_only_one_grant_for_the_same_host(scene: M
     with ThreadPoolExecutor(max_workers=2) as workers:
         assert sorted(workers.map(poll, sessions)) == ["grant", "waiting"]
     assert scene.desk.rows("SELECT count(*) FROM hub.work_start WHERE target IS NULL") == [(1,)]
+
+
+def test_move_skips_host_with_room_for_only_the_work_vm(scene: Moves) -> None:
+    third = scene.device()
+    _, session = scene.task(state="working", away=(third,))
+    scene.desk.online(scene.short, ROOM, load=(70, 50))
+    scene.desk.online(scene.room, {**ROOM, "memory_free_mib": 6000}, load=(1, 2))
+    scene.desk.online(third, ROOM, load=(20, 30))
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=request(session)).json() == {"state": "moving"}
+    assert scene.mark(session).target == third.id
+
+
+def test_only_the_hub_sizes_a_work_vm(scene: Moves) -> None:
+    _, session = scene.task(state="working")
+    scene.desk.offline(scene.room)
+    client = scene.fleet.client(scene.short)
+    scene.desk.execute("UPDATE hub.device SET vm_class = 'M6' WHERE id = %s", scene.short.id)
+    assert client.post(PATH, json={**request(session), "cpus": 16}).is_error
+    assert client.post(PATH, json=request(session)).json() == {"state": "grant"}
+    assert scene.desk.rows("SELECT memory_mib FROM hub.work_start WHERE session_id=%s", session) == [(4096,)]
+
+
+def test_ci_controller_must_have_a_link_and_cannot_collect_work(scene: Moves) -> None:
+    task, session = scene.task(state="working")
+    controller = scene.fleet.client(scene.room)
+    check = {**request(session), "kind": "ci"}
+    assert controller.post(PATH, json=check).status_code == 403
+    scene.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id,epoch,tag,task_id,session_id,created_at) VALUES (%s,1,'test',%s,%s,%s)",
+        scene.desk.wg,
+        task,
+        session,
+        scene.now(),
+    )
+    assert controller.post(PATH, json=request(session)).status_code == 403
+    assert controller.post(PATH, json=check).json() == {"state": "grant"}
+    assert scene.desk.rows("SELECT target::text FROM hub.work_start WHERE session_id=%s", session) == [(scene.room.id,)]

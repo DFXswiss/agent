@@ -4440,7 +4440,10 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The hint `github_events` (§6.2) says that there is more
 - Endpoint: `POST /v1/device/work-start` **(WORK-START)**
   A signed device polls a session-owned ticket, refuses its grant or closes it.
-  Only the current session device can collect a grant. See 13-work-vm.md.
+  A work grant belongs to the session device. A CI caller on another device needs a
+  workgroup assignment and a PR link from the session. Each device can collect and
+  close only its own tickets. The hub derives RAM from the device class and requested
+  core count. See 13-work-vm.md.
 
 - Endpoint: `POST /v1/device/github-budgets` **(ADR-1051)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)
