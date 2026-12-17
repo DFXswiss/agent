@@ -30,6 +30,7 @@ import { MODELS } from '../core/tasks/models-fixtures';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount, TASK } from './chat-world';
 import { entry, mount as mountKit } from './ticketing-kit';
+import { appStandIn } from './app-stand-in';
 
 const ON = { ...basic, features: { task_handling: true } } as unknown as PlatformConfig;
 /** Task handling with the agent combinations of ADR-1027. */
@@ -730,7 +731,7 @@ describe('useHandling', () => {
     for (const org of [t.org, OTHER]) {
       t.client.on(`GET /v1/orgs/${org}/task-handling`, () => new Promise((resolve) => (pending[org] = resolve)));
     }
-    const app = { store: t.store, tasks: t.context } as never;
+    const app = appStandIn({ store: t.store, tasks: t.context });
     const { result, rerender, unmount } = renderHook(({ org }: { org: string }) => useHandling(org), {
       initialProps: { org: t.org },
       wrapper: ({ children }) => (
@@ -1010,7 +1011,7 @@ describe('the task overview', () => {
       initialEntries: [`/o/${t.org}/tasks?filters=1`],
       future: ROUTER_FUTURE,
     });
-    const app = { store: t.store, tasks: t.context } as never;
+    const app = appStandIn({ store: t.store, tasks: t.context });
     render(
       <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={createI18n('en')}>

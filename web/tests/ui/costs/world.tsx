@@ -16,6 +16,7 @@ import { CostsScreen } from '../../../src/ui/screens/costs/CostsScreen';
 import { CostsTasksScreen } from '../../../src/ui/screens/costs/CostsTasksScreen';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { ADA, BOB, ORG } from '../../core/costs/fixtures';
+import { appStandIn } from '../app-stand-in';
 
 /** The hub's answer to a request target: a body, or a thrown refusal. */
 export type Answer = (target: string) => unknown;
@@ -63,7 +64,7 @@ export function open(path: string, answer: Answer, locale: 'en' | 'de' = 'en') {
   };
   const router = createMemoryRouter(PAGES, { initialEntries: [path] });
   const view = render(
-    <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+    <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>
         <RouterProvider router={router} />
       </I18nProvider>

@@ -10,6 +10,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { routes } from '../../src/ui/screens/wg-settings/routes';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { taskWorld, type TaskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 import { emptyBrowser, mount } from './chat-world';
 
 const QUERY = {
@@ -138,14 +139,14 @@ describe('production logs of a workgroup', () => {
       queries: [QUERY],
       next_before: null,
     }));
-    const app = {
+    const app = appStandIn({
       store: t.store,
       get tasks() {
         return { ...t.context };
       },
       browser: emptyBrowser(t),
       prefs: new Prefs(null),
-    } as never;
+    });
     const router = createMemoryRouter(routes as never, { initialEntries: [`/o/${t.org}/w/${t.wg}/settings`] });
     render(
       <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>

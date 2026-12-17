@@ -993,6 +993,10 @@ _UNSERVED = (
     "SELECT 1 FROM hub.session_access a JOIN hub.session s ON s.id = a.session_id"
     " WHERE a.kind IS NULL AND s.state NOT IN ('stopped', 'failed') LIMIT 1"
 )
+"""The orders without an access are read from the partial index `session_access_unserved` (hub migration
+`20261217172331_quota_push_indexes`), which holds only them: without it the read walked every order ever kept
+(one per session, ended ones included: 300,000 at the volume of `test_program_limits_timing.py`) to find that none is
+unserved, on every quota push that ends a limit (ADR-1191)."""
 
 
 def unserved(connection: Connection) -> bool:

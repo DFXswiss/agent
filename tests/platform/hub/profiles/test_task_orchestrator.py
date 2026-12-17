@@ -107,8 +107,10 @@ def test_the_main_session_of_an_orchestrator_task_is_refused_every_code_operatio
     for op_type in sorted(OPERATION_TYPES - allowed):
         assert ops.decide(session, op_type)[1] == {"state": "denied", "error_code": "rights_denied"}, op_type
     for op_type in COORDINATION:
-        if op_type != SUBAGENT:  # a subagent: the tests below
+        if op_type not in (SUBAGENT, "github.merge"):  # a subagent: the tests below; a merge: no session merges
             assert ops.decide(session, op_type)[1] == {"state": "accepted"}, op_type
+    # the profile keeps `github.merge`, but the hub refuses every session's merge (ADR-1433)
+    assert ops.decide(session, "github.merge")[1] == {"state": "denied", "error_code": "rights_denied"}
     with ops.hub.pool.connection() as connection:
         found = store.effective(connection, session)
     assert found is not None

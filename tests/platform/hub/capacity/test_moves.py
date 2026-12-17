@@ -73,7 +73,7 @@ CLASS_TYPES = {
     "ask": "human.question",
     "scan": "security.report",
     "review": "review.verdict",
-    "merge": "github.merge",
+    "merge": "cloudflare.pages_deploy",  # a session never merges (ADR-1433): the hub refuses `github.merge`
 }
 """One operation type of every class but `read` (`contracts/ops/classes.json`)."""
 

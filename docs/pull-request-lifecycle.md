@@ -73,6 +73,7 @@ Proposal measurement for A38 migrations or bootstrap may follow publication; it 
 
 The full test suite of the pull request (the A38 local CI run, `agent a38 job`, a manifest job command or CI script under any name, the pull request's CI checks on agent.dfx.swiss) runs only after the defect-free Review 1 comment of the same head; until then only targeted tests of the changed files run, and a new head needs a new Review 1 comment before its next full run.
 This repository's CI follows [ADR-902](platform/adr/902-no-ci-before-review-1.md), "No CI before Review 1" (GitHub Actions and the platform checks of agent.dfx.swiss): on a pull request no run that takes a runner starts before a Review 1 comment for its current head exists; the label `ci` does not lift that gate, and a new commit voids it.
+The one narrow exception is [ADR-1478](platform/adr/1478-coordinator-light-checks-on-push.md): while the switch `coordinator_light_on_push` is on, a task in the working mode `coordinator` starts the light workflows of its own pull request's branch on push, in parallel with Review 1 (never a fork's branch, never another task).
 Then only the light checks start automatically - the gate `ci after review 1` dispatches them for exactly that head, and a draft needs the label `ci` as well -; the heavy suites run only on an explicit manual start (`workflow_dispatch`, or the platform command `/agent-ci run <head sha> [<check> ...]`); a newer commit cancels everything of the older one at once.
 The one exception is the newest head of `staging`, where the release gate starts every heavy suite itself ([ADR-1065](platform/adr/1065-a38-test-and-review-protocol.md) section 8).
 On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
@@ -88,6 +89,7 @@ A draft whose head is in no class waits `not_eligible`, and the person who merge
 A person's draft hold keeps the pull request draft.
 The write hold below can keep a pull request Ready without a green light run, so a pull request without a green run of its light checks on its head is not merged.
 Only the bot-opened release pull requests keep their light checks without a Review 1 comment.
+[ADR-1478](platform/adr/1478-coordinator-light-checks-on-push.md) amends this narrowly: a task in the working mode `coordinator` starts the light checks of its own branch on push, in parallel with Review 1.
 The second review may run in parallel to the full suite or after it.
 [Full suite after Review 1](a38.md#full-suite-after-review-1) defines the order, what counts as a full suite and how the guard and the platform enforce it; its exceptions include the platform's CI checks of a release rule's release pull request (for example `develop` → `main` from the repository's own branch), which are not held.
 

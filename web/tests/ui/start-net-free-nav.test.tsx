@@ -33,6 +33,7 @@ import { TasksLandingScreen } from '../../src/ui/screens/tasks/TasksLandingScree
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 const SUMMARY = {
   needs_decision: 2,
@@ -67,7 +68,7 @@ function switchTo(t: TaskWorld, on: boolean): void {
 }
 
 function wrap(t: TaskWorld, children: ReactNode, locale: 'en' | 'de' = 'en') {
-  const app = { store: t.store, tasks: t.context } as never;
+  const app = appStandIn({ store: t.store, tasks: t.context });
   return (
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>{children}</I18nProvider>

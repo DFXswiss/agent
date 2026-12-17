@@ -32,6 +32,7 @@ import { PERSON } from '../../src/core/tasks/people';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { CONFIG } from '../core/account/hub';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 const A = '0190f000-0000-7000-8000-00000000000a';
 const C = '0190f000-0000-7000-8000-00000000000c';
@@ -150,7 +151,7 @@ function mount(t: TaskWorld, search = '') {
   const router = createMemoryRouter([{ path: '/o/:org/tasks/all', element: <OverviewScreen /> }], {
     initialEntries: [`/o/${t.org}/tasks/all${search === '' ? '?filters=1' : `${search}&filters=1`}`],
   });
-  const app = { store: t.store, tasks: t.context } as never;
+  const app = appStandIn({ store: t.store, tasks: t.context });
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>
@@ -441,7 +442,7 @@ describe('a title event the hub names after every title page was read', () => {
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
     const late = taskRow(t, { task_id: G, title_event_id: 'late-meta' }) as TaskRow;
     const rows = [late];
-    const app = { store: t.store, tasks: t.context } as never;
+    const app = appStandIn({ store: t.store, tasks: t.context });
     const wrapper = ({ children }: { readonly children: ReactNode }) => (
       <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
         {children}
@@ -469,7 +470,7 @@ describe('a title event the hub names after every title page was read', () => {
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
     const late = taskRow(t, { task_id: G, title_event_id: 'late-meta' }) as TaskRow;
     const later = taskRow(t, { task_id: F, title_event_id: 'later-meta' }) as TaskRow;
-    const app = { store: t.store, tasks: t.context } as never;
+    const app = appStandIn({ store: t.store, tasks: t.context });
     const wrapper = ({ children }: { readonly children: ReactNode }) => (
       <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
         {children}
@@ -508,7 +509,7 @@ describe('the figures of chosen workgroups and of several organizations', () => 
       'GET /v1/me/tasks/counts',
       (_body, target) => (asked.push(target), { people: withMe(PEOPLE, t.me.id) }),
     );
-    const app = { store: t.store, tasks: t.context } as never;
+    const app = appStandIn({ store: t.store, tasks: t.context });
     const wrapper = ({ children }: { readonly children: ReactNode }) => (
       <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
         {children}
@@ -544,7 +545,7 @@ describe('the figures of chosen workgroups and of several organizations', () => 
       if (answered === 2) throw new HubError('unavailable', 503);
       return { people: withMe(PEOPLE, t.me.id) };
     });
-    const app = { store: t.store, tasks: t.context } as never;
+    const app = appStandIn({ store: t.store, tasks: t.context });
     const wrapper = ({ children }: { readonly children: ReactNode }) => (
       <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
         {children}
@@ -565,7 +566,7 @@ describe('the start page link', () => {
   async function home(on: boolean) {
     const t = await taskWorld();
     setConfig(t.store, { ...CONFIG, features: { [WORK_MANAGEMENT]: on } });
-    const app = { store: t.store, tasks: t.context } as never;
+    const app = appStandIn({ store: t.store, tasks: t.context });
     render(
       <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={createI18n('en')}>

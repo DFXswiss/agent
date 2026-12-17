@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/workgroup.merge_order.json",
+  "title": "audit detail workgroup.merge_order",
+  "description": "detail of audit rows with action workgroup.merge_order: an admin of the organization set a merge order of a workgroup (ADR-1433): the hub merges every pull request of the tasks of person_id in the order's repository into its base, opened before until; the order is target_id (target_kind merge_order), whose record names the repository and the base - no repository or branch name in the audit. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "person_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "until": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "person_id",
+    "until"
+  ],
+  "additionalProperties": false
+}
