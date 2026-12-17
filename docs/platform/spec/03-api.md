@@ -2350,10 +2350,13 @@ Reading needs org:member, configuring org:admin
     A status key is a live status of the topic's workflow and stands in at most one live column (`400` at `/columns/<i>/statuses/<j>`); a default status named by its ID is stored as its category.
     At most 10 live columns (`413 quota_exceeded`, scope `board`), 50 stored (the body's bound), and 10 live, 50 stored boards per topic (`413`, scope `topic`).
     An archived board is restored first (`409 conflict`, `archived`).
+    `estimate_unit` (`points`, `time` or `tasks`; WM-07, §4.6.14) is the unit the board counts in; without it the stored unit stays (`tasks` for a new board), and every board answers it.
+    A change from `scrum` to `kanban` is refused while the board has an active sprint (`409 conflict`, `sprint_active`) and archives its planned sprints, their tasks going to the backlog (§4.6.14); while those sprints hold more than 50 tasks together it is refused (`409 conflict`, `sprint_tasks`).
     The same body again changes nothing
 - Endpoint: `POST /v1/orgs/{org}/boards/{board}/archive`, `…/unarchive`
   - Right: org:admin
-  - Body / response: `{}` → `{board}`: an archived board keeps its columns and map; a topic whose last live board is archived has the computed default board again; restoring needs room among the topic's live boards (`413`, scope `topic`)
+  - Body / response: `{}` → `{board}`: an archived board keeps its columns and map; a topic whose last live board is archived has the computed default board again; restoring needs room among the topic's live boards (`413`, scope `topic`).
+    An archive is refused while the board has an active sprint (`409 conflict`, `sprint_active`) and archives its planned sprints, their tasks going to the backlog, refused while they hold more than 50 tasks together (`sprint_tasks`); a restore restores none of them (WM-07, §4.6.14)
 - Endpoint: `GET /v1/orgs/{org}/boards/{board}/view`
   - Right: org:member
   - Body / response: `?lane=&query=&tz=` → `{board, columns:[{column_id, statuses, wip_max, count, wip_count, over_limit, cards}], summary:{total, by_category}, readers, lanes?, lanes_total?}`:
@@ -2538,6 +2541,96 @@ The tables are 02-data-model.md §2.4.10, the contracts `contracts/changes/WM-09
   preference `due` off; one audit row `task.due {day, notified}` per recorded task.
   A due day that passed while the job did not run is not told on a later day.
   Two runs at once and a run after a crash tell every task once per due day.
+
+#### 4.6.14 Sprints, story points and the backlog (WM-07, ADR-906 §4)
+
+Every route of this section belongs to the feature `work_management` (§4.1): while it is off the route does not exist
+(`404 not_found`), the task fields `sprint_id` and `points` are `400 request_invalid` at their pointer, the query fields
+`sprint` and `points` and the functions of the sprints are unknown, and the event kind `sprint.profile` is refused like
+a kind the hub does not have.
+The trigger `task_tree_sprint` keeps every stored sprint valid whatever the switch says (02-data-model.md §2.4.11).
+Reading needs org:member; planning - creating, starting, completing, archiving and restoring a sprint - org:member
+with write (ADR-906, open decision D-906-2: planning stays with everyone who may write the tasks), a task's sprint and
+points `task:write` on the task.
+Every act on a sprint, and a fields request that names `sprint_id` or `parent_id`, takes the organization's lock of
+its sprints first (place 2c of `agent_hub.workitems.store.LOCK_ORDER`); a deadlock the database still chooses such a
+transaction for is `409 conflict` (`hierarchy`), never a failure.
+
+- Endpoint: `GET /v1/orgs/{org}/boards/{board}/sprints`
+  - Right: org:member
+  - Body / response: `?state=&archived=true&before=&limit=` → `{sprints:[sprint], next_before, total}`: the sprints of a stored board, newest number first, those of one state only with `state` (`planned`, `active`, `closed`), the archived ones only with `archived`; `before` a sprint number (1 to 2000), `limit` 1 to 200 (default 50); `total` the number of all the filters select
+- Endpoint: `GET /v1/orgs/{org}/sprints/{sprint}`
+  - Right: org:member
+  - Body / response: → `{sprint}`: `sprint {sprint_id, board_id, number, state, start_date, end_date, started_at, started_by, completed_at, completed_by, created_at, created_by, archived_at, archived_by}`; days are UTC days `YYYY-MM-DD`
+- Endpoint: `PUT /v1/orgs/{org}/sprints/{sprint}`
+  - Right: org:member (write)
+  - Body / response: `{board_id?, start_date?, end_date?}` → `{sprint}`: a new planned sprint under a client-chosen UUIDv7, numbered after the board's highest number; `board_id` names a stored, live board of mode `scrum` of the organization (`400` at `/board_id` for none, `409 conflict` `board_not_scrum` or `archived`).
+    Or the days of a stored planned or active sprint: an active one keeps both (`400`), a closed one is `409 conflict` `closed`, an archived one `archived`, and another `board_id` is `400` at `/board_id`.
+    Days: both or neither, the end not before the start, at most 366 days in all, the years 1900 to 2999 (`400` at `/start_date` or `/end_date`).
+    At most 20 planned and active and 2000 sprints per board (`413 quota_exceeded`, scope `board`).
+    The same body again changes nothing
+- Endpoint: `POST /v1/orgs/{org}/sprints/{sprint}/start`
+  - Right: org:member (write)
+  - Body / response: `{start_date, end_date}` → `{sprint}`: a planned sprint becomes the board's active one with its days, also an empty one; `409 conflict` `sprint_active` while the board has one, `state` for a sprint that is not planned, `archived` for an archived one, `board_not_scrum` once the board is no live Scrum board; starting the active sprint again with its days changes nothing.
+    Its assignees are told `sprint.state` (§4.9)
+- Endpoint: `POST /v1/orgs/{org}/sprints/{sprint}/complete`
+  - Right: org:member (write)
+  - Body / response: `{to_sprint_id?}` → `{sprint, moved, to_backlog}`: the active sprint is closed and keeps no open unit - a task with its sub-tasks in the sprint, open while one of them is open, moved whole.
+    The open units the caller may write go to `to_sprint_id` (a planned sprint of the same board, `400` at `/to_sprint_id` otherwise; within its capacity: units that would fill it beyond 50 tasks refuse the whole completion, `413 quota_exceeded` scope `sprint`, and nothing changes), else to the backlog; every other open unit goes to the backlog (ADR-906 §12, invariant 1's container rule).
+    `moved` and `to_backlog` count the tasks the caller reads, never one the caller cannot read; each moved task gets its audit row `task.fields {sprint_id, cause: sprint_complete}` and its frame; `409 conflict` `state` for a sprint that is not active.
+    The row of a task the caller cannot read has the hub as its actor and the caller in `by`, so the caller's own actions list no such task.
+    Every act under the container rule (completing or archiving a sprint, archiving a board or changing it to `kanban`) fills its rows up to the capacity of a sprint with rows `sprint.pad` of no organization, each row at a random place, so the places (`seq`) of the rows a reader lists tell nothing of a task the reader cannot read (ADR-906 §12, invariant 2).
+    Its assignees are told `sprint.state`
+- Endpoint: `POST /v1/orgs/{org}/sprints/{sprint}/archive`, `…/unarchive`
+  - Right: org:member (write)
+  - Body / response: `{}` → `{sprint, to_backlog}`: a planned sprint is archived, every task in it going to the backlog (`cause: sprint_archived`, the container rule; `to_backlog` over the tasks the caller reads); an active or closed sprint is not (`409 conflict` `state`).
+    A restore needs the live Scrum board and room among its planned and active sprints and holds no task; a repetition changes nothing
+- Endpoint: `GET /v1/orgs/{org}/sprints/{sprint}/health`
+  - Right: org:member
+  - Body / response: `?tz=` → `{health}`: `sprint_health {sprint_id, state, unit, estimate:{total, todo, inProgress, completed}, tasks:{total, todo, inProgress, completed}, days:{total, elapsed, remaining}|null}`.
+    The figures count the current tasks of the sprint the caller reads, the estimate in the board's unit.
+    `days` counts the sprint's first and last day, `elapsed` those begun on the reader's day in `tz` (UTC without it, ADR-906 §12 invariant 15)
+- Endpoint: `GET /v1/orgs/{org}/boards/{board}/backlog`
+  - Right: org:member
+  - Body / response: `?query=&tz=` → `{board, sprints:[{sprint, count, estimate, tasks}], backlog:{count, estimate, more, tasks}, sprints_planned, readers}`, over the tasks of the board's topic the caller reads.
+    For a stored Scrum board: the sprints that take tasks (the active one first, then the planned ones by number), each with its count, its estimate in the board's unit and its first five tasks by rank, then the backlog proper - the open tasks in no sprint (no epic) with the first ten by rank.
+    The backlog's `count` and `estimate` are over its first 1000 tasks by rank and `more` is true when it holds more, so the read does not grow with the topic (rule E-87).
+    For another board (and the computed default board) there is no sprint, and the backlog is the tasks not yet begun (category `todo`).
+    `query` and `tz` are the hub part of a query as the task list takes it, without an order (`400` at `/query/order`); `sprints_planned` the number of the board's planned sprints; `readers` the per-reader parts of every task of the answer
+- Endpoint: `GET /v1/orgs/{org}/boards/{board}/backlog/tasks`
+  - Right: org:member
+  - Body / response: `?sprint=&query=&tz=&cursor=&limit=` → `{tasks, readers, next_cursor, total, estimate, more}`: one part of the backlog by rank - `sprint` one sprint of the board (`400` at `/sprint` for any other text), else the backlog proper.
+    A page starts after the task the cursor names (the cursor names a task, never a rank; `400` at `/cursor` otherwise), `limit` 1 to 200 (default 50).
+    `total` and `estimate` are the part's count and estimate under the same filters, over its first 1000 tasks by rank, and `more` is true when it holds more
+
+The board routes of §4.6.12 take `?sprint=`: a stored board of mode `scrum` shows the tasks of one sprint - the one
+`sprint` names, else its active sprint, else none and no card -, its WIP counts are over the tasks of that sprint, and
+a board of another mode takes no `sprint` (`400` at `/sprint`).
+The view answers `sprint` (the sprint shown, or null), every column and the summary `estimate` (the figure of the same
+cards in the board's unit), and `summary.sprint` the health of the sprint shown for the reader (null without one).
+
+`PUT /v1/tasks/{task}/fields` takes `sprint_id` (a planned or active, not archived sprint of the task's organization on
+a board of the topic the task has once the request is applied, or null for the backlog; `400` at `/sprint_id`
+otherwise and for an epic) and `points` (a whole number from 0 to 999, or null; `400` at `/points`).
+A sub-task follows its parent: its sprint is the one its parent is in while that takes tasks, a request naming
+another value for it is `400` at `/sprint_id`; a task whose sprint changes takes its sub-tasks with it (each with its
+audit row `task.fields {sprint_id, cause: parent_sprint}` and frame), except a completed sub-task that stays in a
+closed sprint; a sub-task that gets a parent takes its parent's sprint; a move to another topic or to the level epic
+leaves the sprint.
+A closed sprint holds only completed tasks: a task of one that is reopened - its status or workflow status leaves the
+category `completed` through this route, a prompt reopens it, or any other writer does - leaves the sprint in the same
+write for the backlog, a sub-task too, and the task's audit row
+`task.fields` names the new `sprint_id` (ADR-906 §4).
+A sprint holds at most 50 tasks, every task of a unit counted (`413 quota_exceeded`, scope `sprint`; the exception of
+a bound of ADR-906 §12 invariant 2).
+The task row carries `sprint_id` and `points`; the per-reader object `points_children` (the sum of the points of the
+task's children that hold points, null when none does) and `points_total` (its own plus those).
+The query fields are `sprint` (counted per value) and `points` (alias `storypoints`, the list ordered by it), the list
+functions `openSprints()`, `futureSprints()` and `closedSprints()`; the condition `points_required` of a transition
+holds for a task with points, which the same request may give.
+
+`sprint.profile` (org scope, a member's, `ref` the sprint ID) holds `{name, goal?}`: a name of 1-60 characters on one
+line and a goal of 1-1000 characters; the hub never reads it.
 
 ### 4.7 Operations (read-only for browsers)
 
@@ -2860,6 +2953,11 @@ The `ref` of the four kinds of WM-16a is `<by>:<what>`: `<by>` the person who ma
   - `ref`: `<day>`, the due day `YYYY-MM-DD` (no `<by>`: no person acts)
   - `detail`: `{day}`
   - Preference key: `due`
+- Kind: `sprint.state` (WM-07, §4.6.14)
+  - To: the assignees of a sprint's tasks when the sprint is started or completed (for a completion: of the tasks it holds and of those the completion moved out); one row per assignee, about the first of that person's tasks in the sprint by rank that the person reads - so nobody hears of a sprint none of whose tasks they read
+  - `ref`: `<by>:<started|completed>:<sprint>`
+  - `detail`: `{by, state, sprint_id}`
+  - Preference key: `sprint`
 
 `<fields>` are the names of the changed task fields of `PUT /v1/tasks/{task}/fields` – codes of the hub, at most 32,
 separated by commas, in the order of the field registry –, never a value; a close names `status`.
@@ -3974,7 +4072,7 @@ key (`04-crypto.md` §4.11c); the hub counts the clear states.
 The state the hub keeps of the pull requests of the core repositories of `docs/a38.md`, in the clear (ADR-1137 sections 4 and 8; `agent_hub.pulls`).
 No feature switch.
 Each route is one statement over the columns written at write time, for a member of the organization; only the organization of `AGENT_HUB_CORE_REPOS_ORG` has rows, every other one answers empty.
-Each read's duration goes into the histogram `agent_hub_pulls_read_seconds` (label `route`: `summary`, `pulls`, `pull`, `changes`, `ignores`) of the hub's textfile.
+Each read's duration goes into the histogram `agent_hub_pulls_read_seconds` (label `route`: `summary`, `pulls`, `pull`, `changes`, `ignores`, `open_counts`, `overview`) of the hub's textfile.
 A malformed query value is `400 request_invalid` with its pointer; a malformed path value, an unknown organization, a non-member or an unknown pull request is `404 not_found`.
 Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller ignores (`/pulls/ignores` below) are left out of the summary's counts, of the list and of the feed (`ignored=0`, the default), and `ignored=1` lists only them; each pull request says whether the caller ignores it (`ignored`).
 
@@ -4011,6 +4109,17 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
 - Method and path: `POST /v1/orgs/{org}/pulls/ignores/{id}/remove` **(ADR-1035 amendment 1)**
   - Auth, right: browser, `org:member`, only the caller's own row
   - Answer: `{}` → `{id, pull_id, removed:true}` (the row stays, E-66); an unknown, ended or another person's row `404 not_found`; audit `pull_ignore.remove`
+- Method and path: `GET /v1/orgs/{org}/pulls/open-counts` **(ADR-1516)**
+  - Auth, right: browser, `org:member`
+  - Answer: `{repos:[{repo, open}]}` per repository of the organization's overview setting, in its order, empty without a setting (read resource `org.pull_open_counts`; histogram label `open_counts`)
+  - `open` is the number of pull requests GitHub lists as open (drafts, every author and base, with or without a task, also ignored ones) of the organization's own listed repository of that name; null while none is listed, its read never ran or failed, or its newest read is older than 600 seconds.
+- Method and path: `GET /v1/orgs/{org}/pull-overview` **(ADR-1516)**
+  - Auth, right: browser, `org:member`
+  - Answer: `{repos, set_at}` the organization's ordered list of `owner/name` as stored, `[]` and null without a setting (read resource `org.pull_overview`; histogram label `overview`)
+- Method and path: `PUT /v1/orgs/{org}/pull-overview` **(ADR-1516)**
+  - Auth, right: browser, `org:admin`
+  - Answer: `{repos}` the whole list → the answer of `GET`; more than 50 entries, an entry that is no `owner/name` or names a repository an earlier one names (any case) `400 params_invalid` at its pointer `/repos/<index>`; an unchanged list writes nothing; audit `org.pull_overview` (`before_count`, `count`).
+  - A change of the core organization's list writes the reader's list in the same transaction (ADR-1516 section 2); every change sends the frame `pulls` of the organization after the commit.
 
 ## 5. Browser live channel
 

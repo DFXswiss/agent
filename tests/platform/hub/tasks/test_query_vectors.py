@@ -72,8 +72,10 @@ def test_the_vector_cases_name_what_they_are() -> None:
     assert EVALUATE["reader"]["user"] == query_scene.U1
 
 
-def test_the_hub_selects_the_rows_of_every_hub_case(scene: Desk) -> None:
-    """The list and the counters of the hub select exactly the rows the clients select from the file's rows."""
+def test_the_hub_selects_the_rows_of_every_hub_case(scene: Desk, unlimited: None) -> None:
+    """The list and the counters of the hub select exactly the rows the clients select from the file's rows (two
+    requests per case: with the cases of WM-07 and WM-09 together more than the session's rate a minute while the hub's
+    clock stands, so without the rate limit, as the tests of the values below)."""
     checked = 0
     for case in EVALUATE["cases"]:
         if not case["hub"]:

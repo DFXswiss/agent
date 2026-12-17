@@ -5,8 +5,9 @@ seeded board - own statuses of a workflow, one of them archived with a successor
 stands in, every swimlane, an epic of an own type, tasks in a workgroup the reader cannot read, a query - the view,
 every page of
 every column's cards and every page of the lanes answer value for value what the statements of before answered
-(`_before_cards`, `_before_view_figures`: the statements of develop 1ae552d, six for the view), for a reader and for
-an admin, with and without a lane. The view's figures come from one read of the topic now (`view._view_figures`)."""
+(`_before_cards`, `_before_view_figures`: the statements of develop 1ae552d, six for the view, with the sprint of a
+Scrum board and the estimate per column that WM-07 added to them, `agent_hub.workplan.store.UNIT_SQL`), for a reader and
+for an admin, with and without a lane. The view's figures come from one read of the topic now (`view._view_figures`)."""
 
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.boards import view
+from agent_hub.workplan.store import UNIT_SQL
 from tests.platform.hub.boards.support import (
     Flow,
     assign,
@@ -60,8 +62,12 @@ def _before_cards(
     elif asked.lane is not None:
         clauses.append(f"{lane} = %s")
         params.append(asked.lane)
+    if asked.scrum:
+        clauses.append("t.sprint_id = %s")
+        params.append(asked.sprint)
     sql = (
-        f"SELECT t.id, t.rank, k.column_id, {lane} AS lane, t.status AS category FROM hub.task t"
+        f"SELECT t.id, t.rank, k.column_id, {lane} AS lane, t.status AS category, t.points, t.remaining_seconds,"
+        " t.estimate_seconds FROM hub.task t"
         " JOIN unnest(%s::text[], %s::text[]) AS k(column_id, key)"
         " ON k.key = hub.board_status_key(t.topic_id, t.status_id, t.status)"
         f" WHERE {' AND '.join(clauses)}"
@@ -83,8 +89,14 @@ def _before_view_figures(
     ).fetchall()
     categories = dict(connection.execute(f"SELECT category, count(*) FROM ({cards}) c GROUP BY category", params))
     lanes, total = _before_lanes(connection, board, cards, params, after=None, limit=view.LANES)
-    wip = _before_wip(connection, board, org)
-    return counts, [(str(column), str(task)) for column, task in first], categories, lanes, total, wip
+    wip = _before_wip(connection, board, asked)
+    estimates = dict(
+        connection.execute(
+            f"SELECT column_id, {UNIT_SQL[board['estimate_unit']]} FROM ({cards}) t GROUP BY column_id", params
+        )
+    )
+    shown = [(str(column), str(task)) for column, task in first]
+    return counts, shown, categories, lanes, total, wip, {str(key): int(value) for key, value in estimates.items()}
 
 
 def _before_lanes(
@@ -109,14 +121,14 @@ def _before_lanes(
     return [{"key": view.NO_VALUE if lane is None else lane, "count": count} for lane, count in found], total
 
 
-def _before_wip(connection: Any, board: dict[str, Any], org: UUID) -> dict[str, int]:
-    del org
+def _before_wip(connection: Any, board: dict[str, Any], asked: view.Asked) -> dict[str, int]:
     columns, keys = view._keys(board)
+    sprint = " AND t.sprint_id = %s" if asked.scrum else ""
     found = connection.execute(
         "SELECT k.column_id, count(*) FROM hub.task t JOIN unnest(%s::text[], %s::text[]) AS k(column_id, key)"
-        " ON k.key = hub.board_status_key(t.topic_id, t.status_id, t.status) WHERE t.topic_id = %s"
+        f" ON k.key = hub.board_status_key(t.topic_id, t.status_id, t.status) WHERE t.topic_id = %s{sprint}"
         " GROUP BY k.column_id",
-        (columns, keys, board["topic_id"]),
+        (columns, keys, board["topic_id"], *((asked.sprint,) if asked.scrum else ())),
     ).fetchall()
     return {str(found_column): int(count) for found_column, count in found}
 

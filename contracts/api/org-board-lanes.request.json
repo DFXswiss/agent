@@ -25,6 +25,11 @@
       "type": "string",
       "pattern": "^(?:[1-9][0-9]{0,2})$",
       "description": "query parameter text: 1 to 200 entries of one page, default 50"
+    },
+    "sprint": {
+      "type": "string",
+      "maxLength": 36,
+      "description": "query parameter text: a sprint of the board (its ID in canonical form; 400 request_invalid /sprint otherwise and for a board of another mode than scrum, WM-07); the sprint a Scrum board shows instead of its active sprint (WM-07)"
     }
   },
   "additionalProperties": false

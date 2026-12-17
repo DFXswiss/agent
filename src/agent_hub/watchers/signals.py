@@ -2,6 +2,8 @@
 
 - `work.notified` (`task_id`, `at`; `agent_hub.notifications.work.announce`): a request wrote notification rows of
   the registered kinds about a task in its transaction; their `notification` frames go out now.
+- `work.notified_ref` (`kind`, `ref`, `at`; `agent_hub.notifications.work.announce_ref`): the same for the rows of one
+  occasion about many tasks (`work.notify_each`, the start and the end of a sprint), with one signal for all of them.
 - `task.state` (`task_id`, `state`) with `closed`: the watchers of the task are told `task.status`
   (`agent_hub.watchers.changes.closed`), whoever closed it - a person, an agent, the system.
 
@@ -42,6 +44,12 @@ def on_notified(_name: str, ids: Mapping[str, Any]) -> None:
     worker.queue(_publish(lambda connection, _context: work.rows_at(connection, task, at)))
 
 
+def on_notified_ref(_name: str, ids: Mapping[str, Any]) -> None:
+    """`work.notified_ref`: the frames of the rows of one occasion a request wrote (`work.notify_each`)."""
+    kind, ref, at = str(ids["kind"]), str(ids["ref"]), int(ids["at"])
+    worker.queue(_publish(lambda connection, _context: work.rows_of_ref(connection, kind, ref, at)))
+
+
 def on_task_state(_name: str, ids: Mapping[str, Any]) -> None:
     """`task.state`: a closed task tells its watchers."""
     if ids["state"] == "closed":
@@ -51,5 +59,6 @@ def on_task_state(_name: str, ids: Mapping[str, Any]) -> None:
 
 SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {
     work.SIGNAL: [on_notified],
+    work.REF_SIGNAL: [on_notified_ref],
     "task.state": [on_task_state],
 }

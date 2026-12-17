@@ -226,7 +226,7 @@ _TASK_COLUMNS_REST = (
     " WHERE k.task_id = t.id AND k.ended_at IS NULL),"
     " t.estimate_seconds, t.remaining_seconds,"
     " (SELECT COALESCE(sum(l.seconds), 0) FROM hub.work_log l WHERE l.task_id = t.id AND l.voided_at IS NULL),"
-    " t.start_date, t.due_date"
+    " t.start_date, t.due_date, t.sprint_id, t.points"
 )
 TASK_COLUMNS = task_columns()
 """The task columns: `TASK_FIELDS`, then the chosen device and VM (ADR-075; `placement` only when one is chosen) and
@@ -244,7 +244,8 @@ change (ADR-906 section 1; `status_id`, `resolution_id`, `status_at` only while 
 `time {original, remaining, spent}`: the two estimates in seconds, null without one, and the time spent - the sum of
 the task's live work logs, `agent_hub.worklogs.store`; likewise only while the feature is on), and its start and due
 date (ADR-906 section 5; `start_date`, `due_date`: calendar days `YYYY-MM-DD`, null without one; likewise only while
-the feature is on). The rank of a task
+the feature is on), and its sprint and story points (ADR-906 section 4; `sprint_id` and `points`, null without one,
+`agent_hub.workplan`; likewise only while the feature is on). The rank of a task
 (ADR-906 section 3) is hub-internal and never a column of the row: a list ordered by it answers the order, never the
 value (`agent_hub.boards.rank`)."""
 SESSION_FIELDS = (
@@ -397,7 +398,7 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     device, vm, modes, completed_by, first_change, links, unended, monitor = row[base : base + 8]
     combination, status, resolution, status_at = row[base + 8 : base + 12]
     issue_type, type_id, parent, color, epic, key, original, remaining, spent = row[base + 12 : base + 21]
-    start, due = row[base + 21 :]
+    start, due, sprint, points = row[base + 21 :]
     if combination is not None:
         found["combination"] = combination
     if device is not None:
@@ -422,6 +423,7 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
         found["time"] = {"original": original, "remaining": remaining, "spent": int(spent)}
         found["start_date"] = None if start is None else start.isoformat()
         found["due_date"] = None if due is None else due.isoformat()
+        found["sprint_id"], found["points"] = as_json(sprint), points
     return found
 
 

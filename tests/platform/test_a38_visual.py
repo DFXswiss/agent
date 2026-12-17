@@ -946,6 +946,52 @@ def test_the_command_writes_the_evidence_and_the_images(clone: tuple[Path, str],
     assert run_cli(repo, reviewed, head, tmp_path)[0] == 0
 
 
+def test_the_command_never_lets_one_image_replace_another(clone: tuple[Path, str], tmp_path: Path) -> None:
+    """`sub/x.png` and `sub__x.png` once wrote to the same file name; each keeps its own path now."""
+    repo, reviewed = clone
+    (repo / ROOT / "sub").mkdir()
+    (repo / ROOT / "sub" / "x.png").write_bytes(png(b"nested"))
+    (repo / ROOT / "sub__x.png").write_bytes(png(b"flat"))
+    images = tmp_path / "img"
+    code, found = run_cli(repo, reviewed, head_of(repo), tmp_path, "--images", str(images))
+    assert code == 0
+    assert found is not None
+    assert len(set(found["images"])) == len(found["images"]) == 2
+    assert (images / ROOT / "sub" / "x.head.png").read_bytes() == png(b"nested")
+    assert (images / ROOT / "sub__x.head.png").read_bytes() == png(b"flat")
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "reason"),
+    [
+        ("Case.png", "case.png", "would be one file where case does not count"),
+        ("x.png", "x.head.png/y.png", "would lie below the image"),
+        ("x.png", "X.head.png/y.png", "would lie below the image"),
+    ],
+)
+def test_the_command_refuses_images_that_would_still_meet(
+    clone: tuple[Path, str], tmp_path: Path, first: str, second: str, reason: str
+) -> None:
+    """Names that differ only by case are one file on macOS, and an image cannot be the directory of another: the
+    command refuses such a range before it writes any image, and without `--images` it is no export problem."""
+    repo, reviewed = clone
+    for name in (first, second):
+        (repo / ROOT / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / ROOT / name).write_bytes(png(name.encode()))
+    head = head_of(repo)
+    images = tmp_path / "img"
+    parser = argparse.ArgumentParser()
+    record_cli.add_visual_parser(parser.add_subparsers())
+    args = parser.parse_args(["visual-record", "--repo", str(repo), "--repository", REPO, "--reviewed", reviewed,
+                              "--head", head, "--images", str(images)])  # fmt: skip
+    err = io.StringIO()
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+        assert args.func(args) == 2
+    assert reason in err.getvalue()
+    assert not images.exists()
+    assert run_cli(repo, reviewed, head, tmp_path)[0] == 0
+
+
 def test_the_command_writes_full_shas_for_names_and_short_shas(clone: tuple[Path, str], tmp_path: Path) -> None:
     repo, reviewed = clone
     (repo / ROOT / "a.png").write_bytes(png(b"a3"))

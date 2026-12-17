@@ -81,7 +81,15 @@ def test_a_stored_board_is_written_whole_and_read(desk: Desk) -> None:
     (row,) = audited(desk, "board.put")
     assert row[2:] == (
         board,
-        {"topic_id": topic_id, "version": 1, "mode": "kanban", "swimlane": "assignee", "columns": 2, "created": True},
+        {
+            "topic_id": topic_id,
+            "version": 1,
+            "mode": "kanban",
+            "swimlane": "assignee",
+            "estimate_unit": "tasks",
+            "columns": 2,
+            "created": True,
+        },
     )
     # a change moves a status, archives a column and adds one; the old map row is ended, never deleted
     third = new_id()

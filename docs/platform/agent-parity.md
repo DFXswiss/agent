@@ -884,6 +884,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/pulls, screens/task ("Who worked on it" of a row and "Who worked on a pull request?" of the workgroup view: every task and session that took part in a pull request with its roles and times, ADR-650; the responsible task and person first, PR-LIST-OPEN)
   - Command: `pr show --wg --no-status` (its field involved), `pr who` (who made it, in every readable workgroup at once, ADR-930), `pr responsible` (the responsible task and person, then the other tasks, PR-LIST-OPEN)
   - State: done
+- Action: pr-deep-link
+  - Screen: screens/github-pull (the overview of one pull request opened by its GitHub-shaped address `/github/:owner/:repo/pull/:number` and its sub-page of every link `.../all`: its links in every organization and workgroup the user reads with their rows, the responsible task and person, PR-DEEP-LINK)
+  - Command: `pr show` (the pull request by its address; without a workgroup every workgroup the person reads, with the links and their state), `pr responsible` (the responsible task and person, then the other tasks)
+  - State: done
 - Action: pr-link-address
   - Screen: screens/pulls, screens/task (paste a pull-request address: link it to a task; an existing link is shown with its task, never moved)
   - Command: `pr link --task`
@@ -1188,7 +1192,11 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: boards
   - Screen: – (agent only until the board page of work package WM-20 and the configuration pages of WM-19: the boards of a topic with their columns, status map, WIP limits, swimlane and quick filters, the computed default board, and the board the hub computes with its columns, counts, WIP marks, cards by rank and lanes; sealed `board.profile`; behind the feature `work_management`; ADR-906 §3)
-  - Command: `board list --org --topic --archived`, `board show --org --board`, `board save --org --board --topic --name --columns --mode --swimlane --quick-filters`, `board archive --org --board`, `board unarchive --org --board`, `board view --org --board --lane --column --lanes`
+  - Command: `board list --org --topic --archived`, `board show --org --board`, `board save --org --board --topic --name --columns --mode --swimlane --quick-filters --unit`, `board archive --org --board`, `board unarchive --org --board`, `board view --org --board --lane --column --lanes --sprint`
+  - State: done
+- Action: sprints
+  - Screen: – (agent only until the backlog and sprint pages of work package WM-21: the sprints of a Scrum board with their sealed name and goal, created, started, completed into the next sprint or the backlog, archived and restored; sprint health; the backlog the hub computes; a task planned into a sprint with its story points; behind the feature `work_management`; ADR-906 §4, work package WM-07)
+  - Command: `sprint list --org --board --state --archived`, `sprint show --org --sprint`, `sprint save --org --sprint --board --name --goal --start --end`, `sprint start --org --sprint --start --end`, `sprint complete --org --sprint --to`, `sprint archive|unarchive --org --sprint`, `board backlog --org --board --sprint --rest`, `task plan --task --sprint --backlog --points`
   - State: done
 - Action: task-rank
   - Screen: screens/task (a child of a task moved up or down among its children by anchor, WM-08: `POST /v1/tasks/rank`, 06-web.md §5.2e; the board and backlog pages of work packages WM-20 and WM-21 move tasks the same way; behind the feature `work_management`; ADR-906 §3)
@@ -1215,6 +1223,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: repo-overview
   - Screen: screens/repos (the central repository overview: per core repository open pull requests, drafts, conflicts, red CI, ready to merge, open issues, CI of develop / staging / main, the reader's state, the total row; one repository's pull requests with filters and pages; live; ADR-1035 section 7, ADR-1137 sections 7 and 9; `repo watch`, retired there, has no screen)
   - Command: `repo overview --org --repo --summary --fields --class --author --no-task --release --since`, `repo watch list --org`, `repo watch add --org --wg`, `repo watch remove --org`
+  - State: done
+- Action: open-pulls
+  - Screen: screens/open-pulls (the open pull request overview: only the table of the repositories of the organization's setting with GitHub's open pull requests, a dash where the hub holds no count; live; ADR-1516 section 4)
+  - Command: `api GET /v1/orgs/{org}/pulls/open-counts`
+  - State: done
+- Action: pull-overview-setting
+  - Screen: screens/pull-overview (the organization's list of the repositories of that overview, one `owner/name` per line; an admin saves it, a member reads it; ADR-1516 section 1)
+  - Command: `api GET /v1/orgs/{org}/pull-overview`, `api PUT /v1/orgs/{org}/pull-overview --body -`
   - State: done
 - Action: pull-ignores
   - Screen: screens/repos ("Ignore", "Unignore" and "Show ignored" on a repository's page: a person's own list of ignored core pull requests, left out of that person's lists, counts and changes; ADR-1035 amendment 1 as ADR-1137 re-keys it)
@@ -1543,6 +1559,26 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: task-time
 - Route: `POST /v1/tasks/{task}/worklogs/{worklog}/void`
   - Actions: task-time
+- Route: `GET /v1/orgs/{org}/boards/{board}/sprints`
+  - Actions: sprints
+- Route: `GET /v1/orgs/{org}/sprints/{sprint}`
+  - Actions: sprints
+- Route: `PUT /v1/orgs/{org}/sprints/{sprint}`
+  - Actions: sprints
+- Route: `POST /v1/orgs/{org}/sprints/{sprint}/start`
+  - Actions: sprints
+- Route: `POST /v1/orgs/{org}/sprints/{sprint}/complete`
+  - Actions: sprints
+- Route: `POST /v1/orgs/{org}/sprints/{sprint}/archive`
+  - Actions: sprints
+- Route: `POST /v1/orgs/{org}/sprints/{sprint}/unarchive`
+  - Actions: sprints
+- Route: `GET /v1/orgs/{org}/sprints/{sprint}/health`
+  - Actions: sprints
+- Route: `GET /v1/orgs/{org}/boards/{board}/backlog`
+  - Actions: sprints
+- Route: `GET /v1/orgs/{org}/boards/{board}/backlog/tasks`
+  - Actions: sprints
 - Route: `GET /v1/orgs/{org}/topics/{topic}/timeline`
   - Actions: topic-timeline
 - Route: `PUT /v1/tasks/{task}/pin`
@@ -1567,6 +1603,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: repo-overview
 - Route: `GET /v1/orgs/{org}/pulls/ignores`
   - Actions: pull-ignores
+- Route: `GET /v1/orgs/{org}/pulls/open-counts`
+  - Actions: open-pulls
+- Route: `GET /v1/orgs/{org}/pull-overview`
+  - Actions: pull-overview-setting
+- Route: `PUT /v1/orgs/{org}/pull-overview`
+  - Actions: pull-overview-setting
 - Route: `POST /v1/orgs/{org}/pulls/ignores`
   - Actions: pull-ignores
 - Route: `POST /v1/orgs/{org}/pulls/ignores/{id}/remove`

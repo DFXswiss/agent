@@ -373,6 +373,16 @@ def test_the_candidates_are_the_author_s_newest_clean_reviews_of_another_head(op
         assert carry.due(connection, 1) == ([], UUID(task))
 
 
+def test_a_repository_read_only_for_the_overview_carries_nothing(ops: Ops) -> None:
+    """The carry-over judges only a pull request of a coordinated repository (ADR-1516 section 2)."""
+    _task, _session_id, repo, _now = _observed(ops)
+    with ops.hub.pool.connection() as connection:
+        assert len(carry.due(connection)[0]) == 1
+    ops.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", repo)
+    with ops.hub.pool.connection() as connection:
+        assert carry.due(connection) == ([], store.FIRST)
+
+
 def test_a_pass_judges_keeps_and_the_machine_counts_the_carry(
     ops: Ops, app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:

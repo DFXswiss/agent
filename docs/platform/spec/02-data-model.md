@@ -924,6 +924,55 @@ The history trigger `task_history_dates` (watching `start_date`, `due_date`) kee
 cleared one included.
 The previous hub code names neither column nor the table (ADR-906 §12 invariant 6).
 
+#### 2.4.11 Sprints and story points (WM-07, ADR-906 §4)
+
+Migration `20261216091619_sprints` (`-- requires: 20261214072649_boards`, `20261214072516_work_logs`).
+IDs, codes, numbers, UTC days and times only; the name and the goal of a sprint are the sealed event `sprint.profile`
+of the organization.
+An organization or user ID has no foreign key (as in §2.4.6).
+Nothing is deleted: the writer role has `SELECT`, `INSERT`, `UPDATE` on `sprint`, and every overwritten value is kept
+(§2.10).
+
+- Table: `sprint`
+  - Columns: `id` uuid PK (UUIDv7 chosen by the client), `org_id` uuid NOT NULL, `board_id` uuid NOT NULL FK `board`, `number` integer NOT NULL CHECK `sprint_number_range` 1 to 2000, `state` text NOT NULL DEFAULT `planned` CHECK `sprint_state_code` in (`planned`,`active`,`closed`), `start_date` date NULL, `end_date` date NULL,
+    `started_at` timestamptz NULL, `started_by` uuid NULL, `completed_at` timestamptz NULL, `completed_by` uuid NULL, `created_by` uuid NOT NULL, `created_at` timestamptz NOT NULL, `archived_at` timestamptz NULL, `archived_by` uuid NULL;
+    CHECK `sprint_days` (both days or neither, the end not before the start, at most 366 days, the years 1900 to 2999), CHECK `sprint_state_times` (the start and the completion are set exactly in the states that have them, an active or closed sprint has its days), CHECK `sprint_archived` (only a planned sprint is archived, `archived_at` and `archived_by` together);
+    unique index `sprint_number` (`board_id`, `number`), unique index `sprint_active` (`board_id`) WHERE `state` = `active`
+  - Notes: a sprint of a stored board of mode `scrum`; `board_id` and `number` never change; at most 20 planned and active (not archived) and 2000 sprints in all per board; a closed sprint stays for the reports
+
+`task` gains `sprint_id` uuid NULL FK `sprint` (the sprint the task is in, NULL: the backlog) and `points` integer
+NULL with CHECK `task_points` 0 to 999 (the story points), and the indexes `task_sprint` (`sprint_id`, `rank`) WHERE
+`sprint_id` IS NOT NULL - the tasks of a sprint by rank and the capacity's count -, `task_backlog` (`topic_id`,
+`rank`) WHERE `sprint_id` IS NULL AND `status` <> `completed` - the backlog proper of a topic by rank - and `task_todo`
+(`topic_id`, `rank`) WHERE `status` = `todo` - the backlog of a board of another mode by rank, which then passes no
+completed task of the topic; the three indexes are built concurrently after the migrations' transaction, by migration
+`20261216170512_sprint_task_indexes` (`-- transaction: none`), so they block no write of a task.
+The two columns take the ACCESS EXCLUSIVE lock of `task` until the migrations' transaction commits: the CHECK reads
+every row once (24.6 to 31.5 ms at 200,000 tasks), the foreign key checks nothing on a column of NULLs.
+`board` gains `estimate_unit` text NOT NULL DEFAULT `tasks` with CHECK `board_estimate_unit` in (`points`, `time`,
+`tasks`), the unit every figure of the board, its backlog and its sprints counts in.
+All three are added without a rewrite of the rows: NULL or a constant default.
+
+The trigger `task_tree_sprint` (BEFORE UPDATE OF `sprint_id`, `parent_id`, `issue_type`, `type_id`, `topic_id`; ENABLE
+ALWAYS; after `task_tree` by the order of the names) keeps a task's sprint valid for every writer and whatever the
+feature switch says: an epic is in no sprint; a sub-task is in the sprint its parent is in while that is planned or
+active and not archived, else in none, except that a completed sub-task keeps the closed sprint it stands in and a
+reopened one leaves it for the backlog; a task
+whose topic is not the topic of its sprint's board leaves the sprint; and no task enters a closed or archived sprint
+(check violation `task_sprint_closed`, answered `409 conflict` `state`).
+The trigger `task_reopen_sprint` (AFTER UPDATE, WHEN the row's status leaves `completed` and it has a sprint; ENABLE
+ALWAYS) takes a task out of a closed sprint once it is reopened, for every writer, so a closed sprint holds only
+completed tasks: it sets the sprint to NULL, for a sub-task too (`task_tree_sprint` keeps it NULL), so a reopen, which
+takes no lock of the sprints, fills no sprint.
+It runs after the row is written because the triggers `task_status` and `task_workflow_status` decide the
+category whatever the write names.
+The capacity of a sprint (50 tasks) is the routes' check under the organization's lock of its sprints, not the
+trigger's, so a write of the previous hub code is never refused (ADR-906 §12 invariant 6).
+The history triggers `sprint_history` and `task_history_sprint` (watching `sprint_id` and `points` of `task`) keep every
+overwritten value (§2.10).
+The backup exports `board`, its columns and `sprint` before `task` (a task's sprint refers to a sprint, a sprint to its
+board).
+
 ### 2.5 Operations
 
 - Table: `operation`
@@ -1077,6 +1126,7 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
     `one_review_authors` text[] NULL (the logins of `one_review_authors` of the repository's `.github/pr-guard.json` on its default branch, written by the reader; NULL while it has not read them; hub migration `20261214152049_core_repo_one_review`)
     `read_failure` NULL (the App client's code of the reader's newest failed read: `unauthorized`, `forbidden`, `not_found`, `rate_limited`, `unavailable`, `timeout`, `unreachable`, `invalid_answer`, `refused`), `read_failure_status` NULL, `read_failure_words` NULL (GitHub's words, printable, at most 200 bytes),
     `read_failure_at` NULL, `read_failure_remaining` NULL, `read_failure_reset_at` NULL (the budget then); cleared by a successful reconciliation (ADR-1316 P5, hub migration `20261215194512_auto_merge_read_reasons`)
+    `coordinated` (default true; false for a repository the hub reads only because the core organization's overview setting names it, which takes no part in A38 coordination and in the summary; ADR-1516 section 2, hub migration `20261217195912_pull_overview`)
   - Keys: UNIQUE (`org_id`, `full_name`) WHERE listed and named (`core_repo_listed_name`), UNIQUE (`org_id`, `alias`) WHERE listed and aliased (`core_repo_listed_alias`), index (`org_id`, `listed_at`, `id`)
   - Notes: a core repository of `docs/a38.md` for the organization of `AGENT_HUB_CORE_REPOS_ORG` (hub migration `20261214110324_core_pulls`), written by the job `pulls.sync_repos` from `agent_hub/pulls/core_repos.json`.
     GitHub's facts, `read_at`, `read_error` (`not_installed`, `forbidden`) and the reader's state are written by the pull reader, the job `pulls.read` (`agent_hub.pulls.reader`), the state on every pass and only when it changed.
@@ -1154,6 +1204,9 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
   - Columns: `id` PK, `org_id`, `user_id`, `core_pull_id` → `core_pull`, `created_at`, `removed_at` NULL, `removed_by` NULL (both or neither)
   - Keys: UNIQUE (`user_id`, `core_pull_id`) WHERE `removed_at` IS NULL
   - Notes: a core pull request a person ignores in their own reads (hub migration `20261214222314_core_pull_ignore`): at most 500 active per person and organization; the reads of ADR-1137 section 7 leave it out of that person's counts, list and feed; a removal is a mark (E-66).
+- Table: `core_pull_overview` **(new, ADR-1516)**
+  - Columns: `org_id` PK (no FK), `repos` text[] (the ordered `owner/name` as an admin wrote them, at most 50), `set_by`, `set_at`; writer grants SELECT, INSERT, UPDATE; history trigger `core_pull_overview_history`
+  - Notes: an organization's setting of the open pull request overview (hub migration `20261217195912_pull_overview`): no default row, written by `PUT /v1/orgs/{org}/pull-overview`; an admin's change overwrites the row and `hub.keep_row()` keeps the old one (E-66).
 - Table: `core_pull_stage` **(new, TASK-GLANCE)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `branch`, `state` (`reached`, `outstanding`, `unknown`), `via` NULL (`ancestor`, `release_pull`; set exactly for `reached`), `reached_at` NULL (set exactly for `reached`),
     `reason` NULL (`compare_failed`, `merge_commit_unknown`, `history_rewritten`, `carrier_unknown`, `not_installed`, `forbidden`; set exactly for `unknown`), `release_number` NULL (set for `release_pull`), `merge_sha` NULL, `carrier_sha` NULL (set exactly for `reached`), `branch_sha` NULL, `checked_at`
@@ -1647,6 +1700,7 @@ S4a, `20261212012623_host_bridge`),
 overwritten by their next change, `20261211180655_workflows`), `task` again (trigger `task_history_workflow`,
 w `status_id`, `resolution_id`: also overwritten by the row's trigger and by a change of configuration),
 `org_task_handling` (ADR-1012 §4: overwritten by an admin's next change, `20261212092241_task_handling`),
+`core_pull_overview` (ADR-1516 §1: overwritten by an admin's next change, `20261217195912_pull_overview`),
 `issue_type`, `topic_type`, `task_key` (ADR-906 §2: an own type archived, a type of a topic hidden, a key ended,
 `20261212172315_issue_types`), `task` again (trigger `task_history_tree`, w `issue_type`, `type_id`, `parent_id`,
 `color`, `topic_id`: also changed by the row's triggers - a sub-task follows its parent's topic, a colour stays only on

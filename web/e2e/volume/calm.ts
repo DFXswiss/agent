@@ -4,6 +4,7 @@
 //
 // - C2 height: `document.documentElement.scrollHeight` at most 1385 px (desktop) and 2532 px (phone), not checked for
 //   the landing pages of `C2_ACCEPTED`;
+// - C3 is not checked for the landing pages of `C3_ACCEPTED`;
 // - C3 rows: no list inside `main` with more than 10 rendered, visible direct items (`ul`, `ol`, `tbody`,
 //   `[role=list]`, `[role=rowgroup]`, `[data-calm-list]`; the rows of the shared `WindowedList` count by `data-shown`),
 //   and no more than 10 siblings that share one `data-testid` and stand in at least three rows (cards without list
@@ -53,6 +54,14 @@ export const C2_ACCEPTED: Readonly<Record<string, string>> = {
   // subscriptions' chart in both of its specs (the situation view stays short without it)
   'route:/o/:org':
     "ADR-1291 section 6: by the owner's order of 2026-12-15 the start page shows the charts of the subscriptions and of the devices open, one below the other",
+  'route:/o/:org/open-pulls':
+    "ADR-1516 section 4: by the order the task passed on as the owner's the page is only the table of every repository of its setting, at most 50 rows",
+};
+/** The landing pages whose one list may show more than `MAX_ROWS` rows (C3), each with the decision that accepts it;
+ *  every other criterion still applies to them. */
+export const C3_ACCEPTED: Readonly<Record<string, string>> = {
+  'route:/o/:org/open-pulls':
+    "ADR-1516 section 4: by the order the task passed on as the owner's the page is only the table of every repository of its setting, at most 50",
 };
 /** The most rows a list of a landing page shows (C3). */
 export const MAX_ROWS = 10;
@@ -228,7 +237,7 @@ export function problemsOf(size: CalmSize, raw: Raw, sideways: readonly string[]
     ...(!raw.fullList && !(id in C2_ACCEPTED) && raw.height > max
       ? [`C2 height ${raw.height} px > ${max} at ${width} × ${height}`]
       : []),
-    ...(raw.fullList ? [] : raw.long.map((item) => `C3 list ${item} > ${MAX_ROWS}`)),
+    ...(raw.fullList || id in C3_ACCEPTED ? [] : raw.long.map((item) => `C3 list ${item} > ${MAX_ROWS}`)),
     ...(sideways === null ? [] : [`C12 the document scrolls sideways at ${width} px: ${sideways.join(', ')}`]),
     ...raw.boxes.map((item) => `C12 box scrolls sideways: ${item}`),
     ...raw.milliseconds.map((item) => `C7 milliseconds ${item}`),

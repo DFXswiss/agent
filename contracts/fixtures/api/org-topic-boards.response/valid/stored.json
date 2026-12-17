@@ -6,6 +6,7 @@
       "computed": false,
       "mode": "kanban",
       "swimlane": "assignee",
+      "estimate_unit": "tasks",
       "position": 0,
       "version": 1,
       "created_by": "0193a000-0000-7000-8000-000000000053",

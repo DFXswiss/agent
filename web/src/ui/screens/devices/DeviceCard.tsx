@@ -131,8 +131,9 @@ function hasDiskBar(device: MonitoredDevice | null): boolean {
 }
 
 /** The facts in plain sentences: network and uptime of the newest sample (greyed while it is stale), the prepared VMs
- *  of the hub's device list. */
-function Facts({ card, hub }: { readonly card: CardRow; readonly hub: HubDevice | null }) {
+ *  of the capacity the card shows (`pool`: the hub's device list, else the overview's). The prepared VMs are always
+ *  named, so the list is never empty. */
+function Facts({ card, pool }: { readonly card: CardRow; readonly pool: number }) {
   const { t } = useI18n();
   const units = useUnits();
   const latest = card.monitored?.latest ?? null;
@@ -140,7 +141,6 @@ function Facts({ card, hub }: { readonly card: CardRow; readonly hub: HubDevice 
   const rx = latest?.net_rx_bytes ?? null;
   const tx = latest?.net_tx_bytes ?? null;
   const uptime = latest?.uptime_seconds ?? null;
-  const pool = hub?.capacity.pool_ready ?? card.monitored?.capacity.pool_ready ?? null;
   // [field, text, of the sample]
   const items: [string, string, boolean][] = [];
   if (rates !== null)
@@ -152,8 +152,7 @@ function Facts({ card, hub }: { readonly card: CardRow; readonly hub: HubDevice 
   else if (rx !== null && tx !== null)
     items.push(['network', t('device-card.network.total', { rx: units.bytes(rx), tx: units.bytes(tx) }), true]);
   if (uptime !== null) items.push(['uptime', t('device-card.uptime', { value: units.duration(uptime) }), true]);
-  if (pool !== null) items.push(['pool', t('device-card.pool', { count: pool }), false]);
-  if (items.length === 0) return null;
+  items.push(['pool', t('device-card.pool', { count: pool }), false]);
   return (
     <ul className="flex flex-wrap gap-x-3 text-sm text-gray-700 tabular-nums" data-testid="devices.item.facts">
       {items.map(([field, text, sampled]) => (
@@ -215,6 +214,8 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
   const hub = row.hub;
   const wgName = (wg: string) => names.get(wg) ?? t('devices.wg.unnamed');
   const state = monitored?.latest?.state ?? null;
+  // the capacity the measured values show: the hub's device list, else the overview's; none without either
+  const capacity = hub?.capacity ?? monitored?.capacity ?? null;
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
@@ -265,7 +266,7 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
           {monitored !== null && <Age item={monitored} testId="devices.item.age" />}
         </div>
       )}
-      {(hub !== null || monitored !== null) && (
+      {capacity !== null && (
         // the measured values as a collapsible section with its lock, per device (`calm/Disclosure.tsx`): the name,
         // the states and warnings above stay in sight; closed while the card shows no warning, open by itself while it
         // shows one
@@ -278,7 +279,7 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
           <div className="flex min-w-0 flex-col gap-2">
             {hub !== null && <CapacityBars hub={hub} />}
             {monitored !== null && <DiskBar device={monitored} stale={card.stale} />}
-            <Facts card={card} hub={hub} />
+            <Facts card={card} pool={capacity.pool_ready} />
             {hub !== null && <CapacityDetails hub={hub} diskBar={hasDiskBar(monitored)} />}
           </div>
         </Disclosure>

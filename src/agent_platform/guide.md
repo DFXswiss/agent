@@ -778,6 +778,31 @@ agent-platform task rank --task SEC-12 --before SEC-3                 # --task r
 # refused with hub_refused/conflict reason rank: no room in the gap now; run it again
 ```
 
+Sprints, story points and the backlog (ADR-906 §4, behind the same switch).
+Only a Scrum board has sprints; a board has one active sprint, and its board view shows that sprint's tasks.
+A sub-task follows its parent: plan the parent.
+Completing a sprint moves its open tasks you may write to `--to` (a planned sprint) or the backlog, every other open
+task to the backlog.
+`board save --unit points|time|tasks` sets what the board's figures count; names and goals of sprints are encrypted
+here, days are UTC days.
+
+```sh
+agent-platform sprint save --org <org_id> --board <board_id> --name "Sprint 1" --goal "Ship the backlog"
+agent-platform task plan --task SEC-12 --sprint <sprint_id> --points 5   # --backlog takes it out again
+agent-platform board backlog --org <org_id> --board <board_id>        # the open sprints, then the tasks in no sprint
+agent-platform sprint start --org <org_id> --sprint <sprint_id> --start 2026-12-14 --end 2026-12-27
+agent-platform sprint show --org <org_id> --sprint <sprint_id>        # name, goal and health
+agent-platform sprint complete --org <org_id> --sprint <sprint_id> --to <sprint_id>
+agent-platform sprint list --org <org_id> --board <board_id> --state closed
+agent-platform sprint archive --org <org_id> --sprint <sprint_id>      # a planned sprint; its tasks go to the backlog
+agent-platform sprint unarchive --org <org_id> --sprint <sprint_id>
+# refused with hub_refused/conflict reason sprint_active: the board has an active sprint; complete it first
+# board archive / board save --mode kanban refused with reason sprint_tasks: archive some planned sprints first
+```
+
+A sprint holds a bounded number of tasks, so every act on a sprint answers quickly; a refusal names the bound
+(`limit`).
+
 `task show` prints the fields of the task's topic and its labels.
 Field names, values, label and view names are
 encrypted here; the hub sees only IDs, codes and the links between task IDs.

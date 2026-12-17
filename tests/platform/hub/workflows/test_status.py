@@ -516,10 +516,17 @@ def test_place_and_its_statuses(desk: Desk) -> None:
 def test_the_condition_catalog_is_an_extension_point() -> None:
     found = conditions.configure()
     # the catalog of every area, areas sorted: the dates' `due_date_required` (ADR-906 section 5, WM-09), this area's
-    # two, then the hierarchy's `children_done` (ADR-906 section 2, WM-03)
+    # two, then the hierarchy's `children_done` (ADR-906 section 2, WM-03) and the points of the sprints area
+    # (`points_required`, ADR-906 section 4, WM-07)
     assert {code: found[code] for code in transition_conditions.CONDITIONS} == transition_conditions.CONDITIONS
-    assert list(found) == ["due_date_required", "assignee_required", "resolution_required", "children_done"]
-    assert [entry.field for entry in found.values()] == ["due_date", "assignee_id", "resolution_id", None]
+    assert list(found) == [
+        "due_date_required",
+        "assignee_required",
+        "resolution_required",
+        "children_done",
+        "points_required",
+    ]
+    assert [entry.field for entry in found.values()] == ["due_date", "assignee_id", "resolution_id", None, "points"]
     conditions._state.clear()
     assert conditions.registered() == found
     for bad in ({"Assignee": found["assignee_required"]}, {1: found["assignee_required"]}, {"points_given": len}):
