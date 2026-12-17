@@ -1,0 +1,231 @@
+"""U-HUB-capacity (timing, rule E-87, ADR-1191 sections 2 and 6): `POST /v1/device/work-start` (WORK-START), the
+central admission of a VM start, measured each single call at a volume like production's; every path answers within
+100 ms.
+
+The estate is the one of `tests/platform/hub/scheduler/test_runner_version_timing.py` (`DEVICES` devices of the scene's
+organization, all assigned to its workgroup, online and with a fresh load score, `TASKS` tasks, `SESSIONS` ended and
+`RESTING` resting main sessions spread over them), plus `CLOSED` closed tickets and `WAITING` open waiting tickets of
+other devices in `hub.work_start`, and `MAINS` idle main sessions on the scene's device, the caller.
+
+Measured, `TRIES` calls each, at the hub (ADR-1191 section 2: from the request handed to the application to the last
+byte of its answer, `HubTime`; the time at the client holds the harness's contract check and is printed only):
+
+- `renewal`: the poll of a live grant (the fast path: it renews the lease).
+- `waiting`: the poll of a ticket whose retry time has not come (the fast path of a waiting ticket).
+- `admission, grant`: a new ticket judged in full - the candidates of the workgroup, the occupancy of every device under
+  the placement lock and the plan of a move - where no device may take the move (no `capacity.move`), so every better
+  device is passed and the caller's own device gets the grant.
+- `admission, move`: a new ticket of another idle main session judged in full where every device announced
+  `capacity.move`: the hub asks the release of the session to the least occupied device (`rebalance.consider`); once
+  the caller's device asked its releases of the round, the later tries judge the same moves and get the grant.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.device.support import Fleet, org_device_scene
+from tests.platform.hub.orgs.support import World
+from tests.platform.hub.quiet import quiet
+from tests.platform.hub.scheduler.test_runner_version_timing import (
+    _DEVICES,
+    _PRESENCE,
+    _SESSION_VALUES,
+    _SESSIONS,
+    _TASK_VALUES,
+    _TASKS,
+    DEVICES,
+    RESTING,
+    SEEDED,
+    SESSIONS,
+    TASKS,
+    HubTime,
+    _copied,
+)
+from tests.platform.hub.tasks.support import Desk
+
+PATH = "/v1/device/work-start"
+GRANT = frozenset({"grant"})
+BOUND = 0.1
+"""ADR-1191 section 1: every call within 100 ms, each single one."""
+TRIES = 20
+MAINS = 2 * TRIES + 1
+"""The idle main sessions on the caller: one for the renewal and the waiting poll, one per admission."""
+CLOSED = 1_000_000
+"""Closed tickets: the hub keeps every ticket (E-66); a million is months of starts of the whole fleet."""
+WAITING = 200
+"""Open waiting tickets of other devices, due at the measured time: the yield's query reads past them."""
+ROOMY = {
+    "vm_memory_budget_mib": 1_048_576,
+    "vm_memory_used_mib": 8192,
+    "vm_slots_total": 128,
+    "vm_slots_free": 127,
+    "pool_ready": 2,
+    "memory_free_mib": 1_000_000,
+}
+"""The capacity of every device of the estate (the copies take the caller's): room for the `MAINS` sessions."""
+_CLOSED = """
+WITH s AS (SELECT array_agg(id) AS a FROM hub.session WHERE state = 'stopped'),
+  d AS (SELECT array_agg(id) AS a FROM hub.device)
+INSERT INTO hub.work_start (session_id, ticket, caller, kind, cpus, memory_mib, created_at, expires_at, retry_at,
+  closed_at)
+SELECT s.a[1 + i %% cardinality(s.a)], lpad(to_hex(i), 16, '0'), d.a[1 + i %% cardinality(d.a)], 'work', 2, 4096,
+  %(now)s - interval '1 day', %(now)s - interval '1 day', %(now)s - interval '1 day', %(now)s - interval '1 day'
+FROM s, d, generate_series(1, %(count)s) i
+"""
+_WAITING = """
+WITH s AS (SELECT array_agg(id) AS a FROM hub.session WHERE state = 'idle'),
+  d AS (SELECT array_agg(id) AS a FROM hub.device WHERE id <> %(caller)s)
+INSERT INTO hub.work_start (session_id, ticket, caller, kind, cpus, memory_mib, created_at, expires_at, retry_at)
+SELECT s.a[1 + i %% cardinality(s.a)], lpad(to_hex(i), 15, '0') || 'f', d.a[1 + i %% cardinality(d.a)], 'work', 2,
+  4096, %(now)s, %(now)s + interval '1 hour', %(now)s
+FROM s, d, generate_series(1, %(count)s) i
+"""
+
+
+def body(session: str, ticket: int, action: str = "poll") -> dict[str, Any]:
+    return {"session_id": session, "ticket": f"{ticket:016x}", "cpus": 2, "kind": "work", "action": action}
+
+
+def _mains(desk: Desk) -> list[str]:
+    """`MAINS` idle main sessions on the scene's device (the other device away while they are placed)."""
+    scene = desk.scene
+    desk.online(scene.device, ROOMY)
+    desk.offline(scene.other_device)
+    found = []
+    for _ in range(MAINS):
+        _task, session = desk.started()
+        desk.walk(session, "vm_assigning", "prompt_delivering", "working", "idle")
+        found.append(session)
+    return found
+
+
+def _estate(desk: Desk, template: str) -> None:
+    """The estate of `test_runner_version_timing._estate` (module docstring), copied from the scene's device and from
+    `template`, an idle main session on it."""
+    desk.online(desk.scene.other_device, ROOMY)
+    values: dict[str, Any] = {
+        "device": desk.scene.device.id,
+        "task": desk.rows("SELECT task_id::text FROM hub.session WHERE id = %s", template)[0][0],
+        "session": template,
+        "now": desk.hub.clock(),
+    }
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(_DEVICES, {**values, "count": DEVICES})
+        connection.execute(_PRESENCE, values)
+        tasks = _copied(connection, _TASKS, "task", _TASK_VALUES)
+        sessions = _copied(connection, _SESSIONS, "session", _SESSION_VALUES)
+        connection.execute(tasks, {**values, "count": TASKS})
+        connection.execute(sessions, {**values, "count": SESSIONS, "state": "stopped"})
+        connection.execute(sessions, {**values, "count": RESTING, "state": "idle"})
+        connection.execute("ANALYZE hub.device, hub.session, hub.task, hub.wg_device, hub.org_member")
+
+
+def _seeded(desk: Desk, migrated_db: HubDatabase) -> list[str]:
+    """The whole volume of the module docstring, quieted; the idle main sessions on the caller."""
+    hub = desk.hub
+    mains = _mains(desk)
+    _estate(desk, mains[-1])  # the newest task: the copies number on from it
+    values = {"now": hub.clock(), "caller": desk.scene.device.id}
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(_CLOSED, {**values, "count": CLOSED})
+        connection.execute(_WAITING, {**values, "count": WAITING})
+        connection.execute("UPDATE hub.device SET features = array_remove(features, 'capacity.move')")
+        connection.execute("ANALYZE hub.work_start")
+    quiet(migrated_db, *SEEDED, "hub.work_start")
+    return mains
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(1200)
+def test_the_central_admission_answers_within_100_ms_at_production_volume(
+    world: World, fleet: Fleet, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = Desk(org_device_scene(world))
+    scene, hub = desk.scene, desk.hub
+    mains = _seeded(desk, migrated_db)
+    stack = hub.app.middleware_stack
+    assert stack is not None
+    hub_time = HubTime(stack)
+    monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
+    caller = fleet.client(scene.device)
+    figures: dict[str, list[float]] = {}
+    client: dict[str, list[float]] = {}
+
+    answers: dict[str, list[str]] = {}
+
+    def at_hub(
+        name: str,
+        call: Callable[[int], str],
+        expected: frozenset[str],
+        prepare: Callable[[int], object] | None = None,
+    ) -> None:
+        """`TRIES` calls of one path, each one request after its unmeasured `prepare`; its figures at the hub and at
+        the client, and its answers."""
+        figures[name], client[name], answers[name] = [], [], []
+        for index in range(TRIES):
+            if prepare is not None:
+                prepare(index)
+            before = len(hub_time.seconds)
+            started = time.perf_counter()
+            state = call(index)
+            client[name].append(time.perf_counter() - started)
+            assert state in expected, (name, index, state)
+            assert len(hub_time.seconds) == before + 1, "a measured call makes exactly one request"
+            figures[name].append(hub_time.seconds[-1])
+            answers[name].append(state)
+
+    def post(session: str, ticket: int, action: str = "poll") -> str:
+        response = caller.post(PATH, json=body(session, ticket, action))
+        assert response.status_code == 200, response.text
+        return str(response.json()["state"])
+
+    first = mains[0]
+    # the renewal of a live grant, then the waiting poll of a second ticket of the same session (the device holds the
+    # one open grant, so it waits; its retry time lies ahead until the clock moves)
+    assert post(first, 1) == "grant"
+    at_hub("renewal", lambda _index: post(first, 1), GRANT)
+    assert post(first, 2) == "waiting"
+    at_hub("waiting", lambda _index: post(first, 2), frozenset({"waiting"}))
+    for ticket in (1, 2):
+        post(first, ticket, "close")
+
+    def leave(index: int) -> None:
+        """Unmeasured: the previous admission's grant leaves the device, as its boot would close it."""
+        if index:
+            post(mains[index], 100 + index - 1, "close")
+
+    at_hub("admission, grant", lambda index: post(mains[1 + index], 100 + index), GRANT, leave)
+    post(mains[TRIES], 100 + TRIES - 1, "close")
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.device SET features = array_append(features, 'capacity.move')")
+
+    def leave_moved(index: int) -> None:
+        """Unmeasured: a previous admission that was granted (the source asked its releases of this round already,
+        `rebalance.consider`) leaves the device."""
+        if index:
+            post(mains[TRIES + index], 200 + index - 1, "close")
+
+    at_hub(
+        "admission, move",
+        lambda index: post(mains[1 + TRIES + index], 200 + index),
+        frozenset({"moving", "grant"}),
+        leave_moved,
+    )
+    # every try judged the moves in full; the first ones moved, the rest met the bound of releases per source and round
+    assert "moving" in answers["admission, move"], answers
+    print(
+        "\n".join(
+            f"WORK-START {name}: {max(found) * 1000:.1f} ms at the hub, median"
+            f" {sorted(found)[len(found) // 2] * 1000:.1f} ms;"
+            f" every call ms {[round(value * 1000, 1) for value in found]}"
+            f"; client {max(client[name]) * 1000:.1f} ms; answers {answers[name]}"
+            for name, found in figures.items()
+        )
+    )
+    assert all(max(found) < BOUND for found in figures.values()), figures

@@ -720,6 +720,15 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Each request reads `index.html` of the build and, on the catch-all, matches one regular expression; no statement.
 - Measured: 2026-12-17 by #1527 at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `test_the_pages_of_the_deep_link_answer_within_100_ms` of `tests/platform/hub/core/test_static_headers.py` on a work VM with 4 cores.
 
+### M41
+
+- Call: `POST /v1/device/work-start` (WORK-START), the central admission of a VM start, on four paths: the renewal of a live grant, the poll of a waiting ticket, a new ticket judged in full that ends in a grant on the caller's device, and a new ticket judged in full where every device announced `capacity.move`.
+- On the last path the first two tries asked a release; the rest met the bound of releases per source and round and got the grant.
+- Volume: 300 devices of the organization, all assigned to the workgroup, online and with a fresh load score; 100,000 tasks, 500,000 ended and 20,000 resting main sessions spread over them; 1,000,000 closed and 200 open waiting tickets in `hub.work_start`; 41 idle main sessions on the caller.
+- 20 requests per path, two runs, the slowest at the hub: renewal 5.8 and 5.8 ms, waiting poll 4.5 and 4.6 ms, admission with grant 47.6 and 49.8 ms, admission with move 65.8 and 61.0 ms; medians 4.0 to 50.8 ms; 0 of 160 over 100 ms.
+- Before the repair of #1536 the admission read the bookings of every candidate of the workgroup (`room.booked_mib`, 301 calls, 76 ms of 133 in a profile): 129.1 ms with grant and 165.9 ms with move at the same volume; it now reads them only for a device it weighs as the target of a move.
+- Measured: 2026-12-17 by #1536 at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `test_the_central_admission_answers_within_100_ms_at_production_volume` of `tests/platform/hub/capacity/test_work_start_timing.py` on a work VM with 4 cores.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only before its repair, only on a small scene, or only as a percentile: neither a violation of the current code nor held at a volume like production's.
@@ -1099,7 +1108,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | WEBSOCKET | `/v1/device/terminal/{request}` | device | websocket | open, section 5 |
 | POST | `/v1/device/vault/items/{id}/use` | device | plain | not measured |
 | WEBSOCKET | `/v1/device/vnc/{request}` | device | websocket | open, section 5 |
-| POST | `/v1/device/work-start` | device | plain | not measured |
+| POST | `/v1/device/work-start` | device | plain | holds [M41](#m41) |
 | GET | `/v1/device/workgroups/{wg}/audit` | device | plain | not measured |
 | GET | `/v1/device/workgroups/{wg}/metrics` | device | plain | holds [M21](#m21) |
 | GET | `/v1/device/workgroups/{wg}/operations` | device | plain | not measured |

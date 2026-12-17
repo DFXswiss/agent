@@ -103,7 +103,7 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   The hub orders cold work and CI requests globally by ticket sequence (`POST /v1/device/work-start`, 03-api.md §6.1).
   The authenticated session identifies the caller.
   A waiting ticket has no target.
-  A blocked request yields for three seconds.
+  A request yields only to an older request of the same device that is due now, until that one's next poll; requests that wait on another device never hold it back.
   Polls keep waiting tickets alive for thirty seconds, and every answer renews the lease.
   The eligible devices are ordered as ADR-1452 orders a placement: the smallest occupancy first, the fresh load score only between equal devices.
   A remote choice requires a safe session release (ADR-631).
