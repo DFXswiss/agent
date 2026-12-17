@@ -37,7 +37,7 @@ from typing import Any, Mapping, Sequence
 from .a38_errors import is_guard_error, is_rate_limit_error
 from .a38_head_class import AHEAD, MERGE, SAME_COMMIT, UNREADABLE, GitHubReader, classify
 from .readme_only import github_file_paths, is_markdown_path, pull_is_markdown_only
-from . import object_ids
+from . import a38_visual, object_ids
 
 
 def _reraise_rate_limit(exc: BaseException) -> None:
@@ -2071,6 +2071,26 @@ def _changes_after_are_markdown(files: Any) -> bool | None:
     return all(is_markdown_path(path) for path in paths)
 
 
+def drive_sync(api: Any, steps: Any) -> Any:
+    """Run a read plan of ``a38_visual`` (a generator of GET paths) with ``api``.
+
+    A read that raises answers ``(0, None)``, except GitHub's rate limit,
+    which is raised as everywhere in the guard. Returns the plan's result.
+    """
+    try:
+        path = next(steps)
+        while True:
+            try:
+                status, data, _headers = api.request("GET", path)
+                answer: tuple[int, Any] = (status, data)
+            except Exception as exc:
+                _reraise_rate_limit(exc)
+                answer = (0, None)
+            path = steps.send(answer)
+    except StopIteration as done:
+        return done.value
+
+
 def _covering_review_heads(
     api: Any,
     repo: str,
@@ -2080,6 +2100,7 @@ def _covering_review_heads(
     base_sha: str,
     author_id: int,
     guard_user_id: int,
+    visual: set[str] | None = None,
 ) -> tuple[dict[str, str], frozenset[str], frozenset[str]]:
     """Commit times of declared heads that still cover this pull request.
 
@@ -2089,6 +2110,13 @@ def _covering_review_heads(
     count. Only the author's review comments are read. A commit whose history,
     change list, or commit time cannot be read is unreadable. A readable
     ancestor with a non-markdown change after it is stale.
+
+    The one other change a declared head is kept over is the visual baseline
+    carry (ADR-1525, ``a38_visual.cover``): only approved screenshot baseline
+    PNGs changed after it, and a visual review of exactly ``head`` approved
+    every one of them. Such a head is also added to ``visual`` when given, so
+    the review rule of every merge can tell it from a Markdown carry. Evidence
+    that does not read completely is unreadable, every other miss is stale.
 
     Returns ``(covered, unavailable, stale)``.
     """
@@ -2133,8 +2161,26 @@ def _covering_review_heads(
                 unavailable.add(declared)
                 continue
             if not markdown_after:
-                stale.add(declared)
-                continue
+                carried = drive_sync(
+                    api,
+                    a38_visual.cover(
+                        repo,
+                        declared,
+                        head,
+                        files,
+                        comments,
+                        author_id=author_id,
+                        guard_user_id=guard_user_id,
+                    ),
+                )
+                if carried == a38_visual.UNAVAILABLE:
+                    unavailable.add(declared)
+                    continue
+                if carried != a38_visual.COVERED:
+                    stale.add(declared)
+                    continue
+                if visual is not None:
+                    visual.add(declared)
         covered[declared] = named_at
     return covered, frozenset(unavailable), frozenset(stale)
 

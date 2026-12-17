@@ -6,7 +6,8 @@ All changes are additive (ADR-027 section 3).
 ## Device: `GET /v1/device/notices`, `POST /v1/device/notices/{id}`
 - New `kind` `supervision` (`device-notices.response.json`, `device-notice-post.request.json`): a wake of the hub's supervision for the task's own main session once its turn has ended, one prompt per wake, with the hub's text and sender line.
 - `delivered` records the delivery once (audit `task.supervision` with `event` `delivered`, actor the device); `held` and `refused` change nothing.
-- A runner of version 3 drops a notice of an unknown kind, so the runner version and the hub's minimum become 4 (KONZEPT E-89).
+- A runner of version 4 drops a notice of an unknown kind, so the runner version and the hub's minimum become 5 (KONZEPT E-89).
+  ADR-1517 (merged on develop) adds the notice kind `pull`, the switch `open_pull_guard` and runner version 4; this pull request needs 5.
 
 ## Attention
 - New reason `pulls_unfinished` of the category `blocked` (`contracts/enums/attention.json`): the hub's wake did not finish the review work of a pull request the task changed for the newest input of a person.

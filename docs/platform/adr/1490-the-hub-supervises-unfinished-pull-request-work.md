@@ -74,7 +74,8 @@ A device that listed a wake just before the sweep escalated it may report `deliv
 - The wake is a notice of the kind `supervision` of `GET /v1/device/notices` (ADR-1316 P4), listed for the task's newest main session on its device while that session has ended its turn, while the wake is the task's newest row (section 2), was not delivered and no input of a person came after it.
 - The hub writes its text (`agent_hub.supervision.texts`): the pull requests with their heads and what is missing, the request to continue with the work the instructions authorize and to keep every limit of the instructions (for example draft only, no merge, no deployment), and the request to say in one sentence why when the instructions do not authorize it or something blocks it.
 - The device hands the text unchanged as a platform prompt with the cause of the branch keeper's notice and reports `delivered` (audit `task.supervision` by the device); it decides nothing (E-76).
-- A runner of version 3 drops a notice of an unknown kind, so the runner version and the hub's minimum become 4 (E-89).
+- A runner of version 4 drops a notice of an unknown kind, so the runner version and the hub's minimum become 5 (E-89).
+  ADR-1517 (merged on develop) adds the notice kind `pull`, the switch `open_pull_guard` and runner version 4; this pull request needs 5.
 
 ### 4. The attention record
 
@@ -87,7 +88,7 @@ A device that listed a wake just before the sweep escalated it may report `deliv
 - An instruction that asks only for part of the work (for example "only fix the conflicts") costs one wake, which the session answers with one sentence; the task is then shown to a person.
 - Not covered: pull requests outside the core repositories the hub keeps (ADR-1137), checks (only the reviews of the head are read), work that is not a pull request, and subagent sessions (their main session is supervised).
 - Data change: the table `hub.task_supervision` (migration `20261217164326_task_supervision`); contract changes in `contracts/changes/PULL-SUPERVISION.md`.
-- Roll-out: runners first, then the hub (runner version 4, [platform-release.md §1.2](../runbooks/platform-release.md#12-a-release-that-raises-the-runner-version)); the switch is on only where `src/agent_hub/features.json` says so.
+- Roll-out: runners first, then the hub (runner version 5, [platform-release.md §1.2](../runbooks/platform-release.md#12-a-release-that-raises-the-runner-version)); the switch is on only where `src/agent_hub/features.json` says so.
 
 ## Alternatives
 

@@ -49,11 +49,12 @@ from agent_runner import admission, bulkio, spawner, vm_size
 from agent_runner.billing import state as billing_state
 from agent_runner.errors import RunnerError
 from agent_runner.metrics.device import lima_home
+from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions.events import session_event
 from agent_runner.sessions.moving import moves_of
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync import lease
-from agent_runner.sync.http import HubClient, HubTransportError
+from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.capacity import SLOT_STATES as VM_SLOT_STATES
 from agent_runner.vm.capacity import (
@@ -71,7 +72,7 @@ from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
 from agent_runner.workvm.image import base_suffix
 from agent_runner.workvm.jobs import WorkVmError
-from agent_runner.workvm.manager import VOLUME_POLL, Deps, Identity, Settings, WorkVms
+from agent_runner.workvm.manager import NO_ANSWER, VOLUME_POLL, Deps, Identity, Settings, WorkVms
 from agent_runner.workvm.manager import port_free as manager_port_free
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import SlotCommand, VmShell
@@ -175,6 +176,25 @@ class HubLink:
     async def post(self, target: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
         answer: Mapping[str, Any] = await self._env().hub.request("POST", target, dict(body))
         return answer
+
+    async def start_request(self, body: Mapping[str, Any]) -> str:
+        """Only a verified answer from the hub can grant a work VM start. A hub that does not answer now (transport,
+        429, 5xx) gives `NO_ANSWER`: the caller polls the same ticket again until its deadline. Any other refusal ends
+        the start, retryable (an older hub without the route answers 404)."""
+        try:
+            result = await self.post("/v1/device/work-start", body)
+        except HubTransportError:
+            return NO_ANSWER
+        except HubRefusal as exc:
+            if exc.status == 429 or exc.status >= 500:
+                return NO_ANSWER
+            raise OperationFailed(
+                "workvm_unavailable",
+                retryable=True,
+                retry_after=exc.retry_after or 60,
+                message="Central VM admission unavailable.",
+            ) from exc
+        return str(result.get("state"))
 
     async def key(self, wg_id: str) -> tuple[int, bytes] | None:
         from agent_runner.contexts.checkpoint import current_key  # noqa: PLC0415
@@ -855,6 +875,7 @@ def workvms_for(context: Any) -> WorkVms | None:
         vm_class=config.vm_class,
     )
     deps = Deps(
+        start_request=HubLink(context).start_request,
         db=db,
         settings=settings,
         now=lambda: datetime.fromtimestamp(wall(), UTC),

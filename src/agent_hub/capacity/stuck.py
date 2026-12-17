@@ -17,7 +17,9 @@ reason) and nothing more is asked of it (E-71: the hub decides, the device repor
   - the stuck start included - plus everything booked there) and, with a candidate, asks for the release exactly as the
   job of ADR-631 does (`rebalance.consider`: a cut of the turn that waits for the start, or a release between turns;
   the same locks, bookings and bound per device and round);
-- on a **full** device (no free VM slot and no ready pool VM, `full`) already from `EARLY_QUEUE_SECONDS` (60 s, the
+- on a device reporting queued starts, from the first sample of an actual waiting work request, even with
+  free agent slots. Without a reported queue count, on a **full** device (no free VM slot
+  and no ready pool VM, `full`) already from `EARLY_QUEUE_SECONDS` (60 s, the
   runner's alarm bound) instead of 600 s - an early move (`Stuck.early`, ADR-1284 addendum of 2026-12-15, the owner's
   rule "always where the device is least loaded"): its candidates are only the devices with a free slot or a ready
   pool VM that are strictly less strained than the full device by the scheduler's order (`early_candidates`,
@@ -96,7 +98,7 @@ WAITING = ("idle", "suspended", "working")
 EARLY_QUEUE_SECONDS = room.SLOW_QUEUE_SECONDS
 """A work start on a full device (no free VM slot and no ready pool VM, `full`) that had waited longer than this (60
 s, the runner's own alarm bound) moves before `STUCK_QUEUE_SECONDS` when another device is clearly less strained
-(ADR-1284 addendum; `early_candidates`): a start that waits only a moment behind a clone never moves."""
+(ADR-1284 addendum; `early_candidates`): a confirmed backlog uses the first fresh sample."""
 FLAGGED_HELD_SQL = (
     "SELECT (a.detail->>'waited_s')::bigint, a.at FROM hub.audit a JOIN hub.task t ON t.id = a.task_id"
     f" WHERE a.task_id = %s AND a.session_id = %s AND a.action = '{marks.QUEUE_WAIT}' AND a.detail->>'outcome' = %s"
@@ -128,8 +130,8 @@ class Stuck:
     task_id: str
     waited_s: int
     early: bool = False
-    """The start waits on a full device and not yet `STUCK_QUEUE_SECONDS` (`EARLY_QUEUE_SECONDS`): it moves only to a
-    device that is clearly less strained (`early_candidates`)."""
+    """The start has a confirmed queue or waits on a full device, for at most `STUCK_QUEUE_SECONDS`.
+    It moves only to a device that is clearly less strained (`early_candidates`)."""
 
 
 def full(capacity: Capacity | None) -> bool:
@@ -164,14 +166,17 @@ def _since(entry: Mapping[str, Any]) -> datetime | None:
 
 
 def stuck_starts(device: room.Device) -> list[Stuck]:
-    """The tasks with a work start in the device's fresh queue that had waited longer than `STUCK_QUEUE_SECONDS` at
-    the sample (module docstring), the longest wait of each, longest first; a hold, another kind, an entry without a
+    """The tasks with a work start eligible for a move in the fresh queue (module docstring),
+    the longest wait of each, longest first; a hold, another kind, an entry without a
     task or with an unreadable `since` counts nothing. Never raises."""
     if device.queue is None:
         return []
     sampled, entries = device.queue
     if not isinstance(entries, list):
         return []
+    # A work VM can be blocked even with free agent VM slots. The first fresh queue
+    # report is enough when the heartbeat independently confirms a backlog.
+    queued = device.capacity is not None and device.capacity.optional.get("vms_queued", 0) > 0
     bound = EARLY_QUEUE_SECONDS if full(device.capacity) else STUCK_QUEUE_SECONDS
     found: dict[str, Stuck] = {}
     for entry in entries:
@@ -180,8 +185,10 @@ def stuck_starts(device: room.Device) -> list[Stuck]:
         task, since = entry.get("task_id"), _since(entry)
         if not isinstance(task, str) or since is None:
             continue
+        if since > sampled:
+            continue
         waited = int((sampled - since).total_seconds())
-        if waited > bound and (task not in found or waited > found[task].waited_s):
+        if (queued or waited > bound) and (task not in found or waited > found[task].waited_s):
             found[task] = Stuck(device, task, waited, early=waited <= STUCK_QUEUE_SECONDS)
     return sorted(found.values(), key=lambda item: (-item.waited_s, item.task_id))
 

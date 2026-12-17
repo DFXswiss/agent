@@ -9,6 +9,7 @@
   "runner-below": "Runner unter der Mindestversion (läuft {running}, braucht {expected}) – bekommt keine neuen Aufträge",
   "runner-below.unknown": "Runner unter der Mindestversion (läuft ein älterer Runner, braucht {expected}) – bekommt keine neuen Aufträge",
   "vms": "VMs Ihrer Workgroups ({count})",
+  "values": "Messwerte",
   "sessions-of": "Sessions ({count} von {limit})",
   "monitoring-link": "Die Geräte mit ihren Messwerten, VMs, Sessions und Diagrammen: Geräte",
   "calm": "Keine Warnungen: Kein Gerät ist knapp an Kapazität, und keine VM hat einen Arbeitsspeicher-Alarm."

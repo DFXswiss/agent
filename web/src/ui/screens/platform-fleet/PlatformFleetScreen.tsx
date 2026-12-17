@@ -4,9 +4,12 @@
 // - `/platform/fleet` (`PlatformFleetScreen`), the landing page: the figures – devices, online (with the paused ones),
 //   active sessions (with the active VMs), every VM (the inventory, with reserve, stopped and set aside), VMs that need
 //   attention (the hub's count of memory alarms), devices with low capacity – and at most ten devices as one row each
-//   (name, online and paused state in words, active work, every VM with its groups, warning, CPU and memory as bars),
-//   ordered by a click on a column;
-// - `/platform/fleet/all` (`PlatformFleetAllScreen`), every device with search, order and filters;
+//   (name; the hardware in columns of their own – type, model, chip and variant of the hardware name, the logical CPUs,
+//   the installed RAM and the size of the VM volume, `fleet-view.ts` "the hardware of a device" –; online and paused
+//   state in words, active work, every VM with its groups, warning, CPU and memory use as bars), ordered by a click on
+//   a column; the table scrolls sideways inside its frame from `md` on;
+// - `/platform/fleet/all` (`PlatformFleetAllScreen`), every device with search, order and filters, its hardware in a
+//   line of its row;
 // - `/platform/fleet/:device` (`PlatformFleetDeviceScreen`), one device: its values (kind, state, reachability,
 //   version, uptime, last contact, CPU and memory as used / present, disk, network, the organizations it serves) and
 //   its VMs in the hub's six groups – agent VMs, reserve (pool), work VMs, CI VMs, stopped and set aside
@@ -67,6 +70,10 @@ import {
   type DeviceSort,
   fleetCounts,
   groupNeedsAttention,
+  type Hardware,
+  hardwareOf,
+  hardwareTotals,
+  type HardwareTotals,
   NUMERIC_SORTS,
   vmCount,
   vmStateKey,
@@ -75,6 +82,7 @@ import { isRecord } from '../../../core/registry';
 import { orgEntry } from '../../../core/store/slices/orgs';
 import { PROFILE_KINDS } from '../../../core/tasks/directory';
 import { pullOnce } from '../../../core/tasks/pull';
+import { deviceSection } from '../../../core/calm/collapse';
 import { featureOn } from '../../../core/work/features';
 import { CopyButton } from '../../calm/CopyButton';
 import { Disclosure } from '../../calm/Disclosure';
@@ -378,6 +386,13 @@ interface DeviceItem {
   readonly name: string;
   /** Where the name comes from and the number it carries. */
   readonly shown: ShownName;
+  /** The parts of the hardware name (`hardwareOf`), null for a name that is not of a Mac's form or none. */
+  readonly hardware: Hardware | null;
+  /** A hardware name that is not of a Mac's form, whole, where the shown name does not already say it: it stands in
+   *  the column of the model, so no reported name is lost; null otherwise. */
+  readonly rawHardware: string | null;
+  /** The figures of the hardware (`hardwareTotals`). */
+  readonly totals: HardwareTotals;
 }
 
 const deviceKey = (item: DeviceItem): string => item.device.device_id;
@@ -405,7 +420,10 @@ function useDeviceItems(fleet: Fleet | null, names: KnownNames): readonly Device
         shown.number === null
           ? base
           : t('platform-fleet.device.name-number', { name: base, number: units.number(shown.number) });
-      return { device, name, shown };
+      const hardware = hardwareOf(device.name_hint);
+      const hint = device.name_hint?.trim() ?? '';
+      const rawHardware = hardware === null && hint !== '' && shown.source !== 'hint' ? hint : null;
+      return { device, name, shown, hardware, rawHardware, totals: hardwareTotals(device) };
     });
   }, [fleet, names, t, units]);
 }
@@ -482,6 +500,79 @@ function ActiveWork({ device }: { readonly device: FleetDevice }) {
   );
 }
 
+// --- the hardware of a device ---
+
+/** The parts of the hardware name in their columns (`fleet-view.ts`, "the hardware of a device"). */
+const PARTS = ['type', 'model', 'chip', 'variant'] as const;
+type Part = (typeof PARTS)[number];
+
+/** A part of the hardware name, a dash where the name holds none. A name that is not of a Mac's form stands whole in
+ *  the column of the model (`rawHardware`), marked `data-raw`. */
+function HardwarePart({ item, part }: { readonly item: DeviceItem; readonly part: Part }) {
+  const raw = part === 'model' && item.hardware === null ? item.rawHardware : null;
+  const value = raw ?? item.hardware?.[part] ?? null;
+  return (
+    <span data-testid={`platform-fleet.device.${part}`} {...(raw !== null && { 'data-raw': '' })}>
+      {value ?? '–'}
+    </span>
+  );
+}
+
+/** A figure of the hardware, a dash where the device reported none. */
+function HardwareFigure(props: { readonly value: number | null; readonly format: (value: number) => string }) {
+  return <span className="whitespace-nowrap">{orNone(props.value, props.format)}</span>;
+}
+
+/** The model a row shows (`HardwarePart`): the model of the hardware name, else a whole name that is not of a Mac's
+ *  form, else nothing. */
+const shownModel = (item: DeviceItem): string => item.hardware?.model ?? item.rawHardware ?? '';
+
+/** The ascending order of the rows by a column (`deviceOrder`), by the name and the model as the rows show them. */
+function itemOrder(column: DeviceSort, items: readonly DeviceItem[], locale: string) {
+  const byDevice = new Map(items.map((item) => [item.device, item]));
+  return deviceOrder(
+    column,
+    (device) => byDevice.get(device)!.name,
+    locale,
+    (device) => shownModel(byDevice.get(device)!),
+  );
+}
+
+/** The catalog keys of the hardware columns, in their order. */
+const HARDWARE_HEADERS = {
+  type: 'platform-fleet.col.type',
+  model: 'platform-fleet.col.model',
+  chip: 'platform-fleet.col.chip',
+  variant: 'platform-fleet.col.variant',
+  cores: 'platform-fleet.col.cores',
+  ram: 'platform-fleet.col.ram',
+  disk: 'platform-fleet.col.disk',
+} as const;
+
+/** The hardware of a device in one line of the full list: each known part and figure with its column's name; nothing
+ *  for a device that reported none. */
+function HardwareLine({ item }: { readonly item: DeviceItem }) {
+  const { t } = useI18n();
+  const units = useUnits();
+  const { hardware, rawHardware, totals } = item;
+  const parts: [string, string | null][] = [
+    [HARDWARE_HEADERS.type, hardware?.type ?? null],
+    [HARDWARE_HEADERS.model, hardware?.model ?? rawHardware],
+    [HARDWARE_HEADERS.chip, hardware?.chip ?? null],
+    [HARDWARE_HEADERS.variant, hardware?.variant ?? null],
+    [HARDWARE_HEADERS.cores, totals.cores === null ? null : units.number(totals.cores)],
+    [HARDWARE_HEADERS.ram, totals.memoryBytes === null ? null : units.bytes(totals.memoryBytes)],
+    [HARDWARE_HEADERS.disk, totals.diskBytes === null ? null : units.bytes(totals.diskBytes)],
+  ];
+  const known = parts.filter((entry): entry is [string, string] => entry[1] !== null);
+  if (known.length === 0) return null;
+  return (
+    <span className="text-sm text-gray-700 [overflow-wrap:anywhere]" data-testid="platform-fleet.device.hardware-line">
+      {known.map(([key, value]) => t('platform-fleet.hardware.part', { name: t(key), value })).join(' · ')}
+    </span>
+  );
+}
+
 // --- the landing page ---
 
 function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: KnownNames }) {
@@ -492,8 +583,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
   const [sort, setSort] = useState<TableSort | null>(null);
   const rows = useMemo(() => {
     if (sort === null) return items;
-    const shown = new Map(items.map((item) => [item.device, item.name]));
-    const compare = deviceOrder(sort.column as DeviceSort, (device) => shown.get(device)!, locale);
+    const compare = itemOrder(sort.column as DeviceSort, items, locale);
     const turn = sort.direction === 'asc' ? 1 : -1;
     return [...items].sort((a, b) => turn * compare(a.device, b.device));
   }, [items, sort, locale]);
@@ -542,8 +632,33 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       ...(counts.low > 0 && { tone: 'warn' as const }),
     },
   ];
+  // the hardware from `md` on: the table then scrolls sideways inside its frame; a phone's card keeps the short form
+  // and the full list shows the hardware in a line of every row
+  const parts = PARTS.map((part): Column<DeviceItem> => ({
+    id: part,
+    header: t(HARDWARE_HEADERS[part]),
+    cell: (item) => <HardwarePart item={item} part={part} />,
+    priority: 2,
+    sortable: true,
+  }));
+  const figuresOf = (
+    id: 'cores' | 'ram' | 'disk',
+    value: (totals: HardwareTotals) => number | null,
+    format: (value: number) => string,
+  ): Column<DeviceItem> => ({
+    id,
+    header: t(HARDWARE_HEADERS[id]),
+    cell: (item) => <HardwareFigure value={value(item.totals)} format={format} />,
+    align: 'end',
+    priority: 2,
+    sortable: true,
+  });
   const columns: Column<DeviceItem>[] = [
     { id: 'name', header: t('platform-fleet.col.device'), cell: (item) => <DeviceName item={item} />, sortable: true },
+    ...parts,
+    figuresOf('cores', (totals) => totals.cores, units.number),
+    figuresOf('ram', (totals) => totals.memoryBytes, units.bytes),
+    figuresOf('disk', (totals) => totals.diskBytes, units.bytes),
     {
       id: 'state',
       header: t('platform-fleet.col.state'),
@@ -608,21 +723,34 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
         </p>
       ) : (
         <Overview figures={figures} total={items.length} allTo={`${FLEET}/all`} testId="platform-fleet.overview">
-          <ResponsiveTable
-            label={t('platform-fleet.devices')}
-            columns={columns}
-            rows={rows}
-            getKey={deviceKey}
-            rowAttributes={deviceAttributes}
-            {...(sort !== null && { sort })}
-            onSort={(column) => {
-              // a number is asked for with the most first, a name or a state from its start; a second click turns it
-              const first = NUMERIC_SORTS.includes(column as DeviceSort) ? 'desc' : 'asc';
-              const turned = first === 'asc' ? 'desc' : 'asc';
-              setSort({ column, direction: sort?.column === column && sort.direction === first ? turned : first });
-            }}
-            testId="platform-fleet.devices"
-          />
+          {/* the devices as a collapsible monitoring section with its lock (`calm/Disclosure.tsx`): the figures above
+              and the way to every device stay in sight; closed while every device is calm, open by itself while one
+              needs attention (`deviceNeedsAttention`, the hub's states) or a VM has a memory alarm */}
+          <Disclosure
+            summary={t('platform-fleet.devices')}
+            hint={units.number(items.length)}
+            heading={2}
+            attention={counts.alarms > 0 || items.some((item) => deviceNeedsAttention(item.device))}
+            lockId="platform.fleet.devices"
+            testId="platform-fleet.devices.section"
+          >
+            <ResponsiveTable
+              label={t('platform-fleet.devices')}
+              columns={columns}
+              rows={rows}
+              getKey={deviceKey}
+              rowAttributes={deviceAttributes}
+              scroll
+              {...(sort !== null && { sort })}
+              onSort={(column) => {
+                // a number is asked for with the most first, a name or a state from its start; a second click turns it
+                const first = NUMERIC_SORTS.includes(column as DeviceSort) ? 'desc' : 'asc';
+                const turned = first === 'asc' ? 'desc' : 'asc';
+                setSort({ column, direction: sort?.column === column && sort.direction === first ? turned : first });
+              }}
+              testId="platform-fleet.devices"
+            />
+          </Disclosure>
         </Overview>
       )}
     </>
@@ -805,6 +933,9 @@ function DeviceLine({ item }: RowProps<DeviceItem>) {
         />
       </span>
       <span className="md:col-span-6">
+        <HardwareLine item={item} />
+      </span>
+      <span className="md:col-span-6">
         <DeviceWarnings device={device} />
       </span>
     </div>
@@ -831,8 +962,7 @@ export function PlatformFleetAllScreen() {
       { id: 'newest', label: t('platform-fleet.sort.newest'), compare: () => 0 },
       // then the choices: the devices that need attention first, and the columns – a number with the most first
       ...(['state', ...DEVICE_SORTS.filter((column) => column !== 'state')] as const).map((column) => {
-        const shown = new Map(items.map((item) => [item.device, item.name]));
-        const compare = deviceOrder(column, (device) => shown.get(device)!, locale);
+        const compare = itemOrder(column, items, locale);
         const turn = NUMERIC_SORTS.includes(column) ? -1 : 1;
         return {
           id: column,
@@ -1008,6 +1138,8 @@ function VmRow({ item }: RowProps<VmItem>) {
 /** One of the six groups of a device's VMs: closed unless it needs attention (or the filter finds something in it);
  *  `?<group>=1` opens it. */
 function Group(props: {
+  /** The device the group belongs to (its lock is the device's). */
+  readonly device: string;
   readonly entry: VmGroupEntry;
   /** The VMs of the group that pass the search and the filter. */
   readonly shown: readonly FleetVm[];
@@ -1015,7 +1147,7 @@ function Group(props: {
   readonly fleet: Fleet;
   readonly names: KnownNames;
 }) {
-  const { entry, shown, filtered, fleet, names } = props;
+  const { device, entry, shown, filtered, fleet, names } = props;
   const { t } = useI18n();
   const units = useUnits();
   const items = useMemo(() => shown.map((vm): VmItem => ({ vm, fleet, names })), [shown, fleet, names]);
@@ -1028,6 +1160,8 @@ function Group(props: {
       data-count={entry.count}
       data-attention={String(attention)}
     >
+      {/* closed while calm, open by itself while the group needs attention - also when that comes with a later read -
+          or the filter finds something in it; its lock pins it per device (`calm/Disclosure.tsx`) */}
       <Disclosure
         summary={t(`platform-fleet.group.${entry.group}`)}
         hint={
@@ -1035,8 +1169,11 @@ function Group(props: {
             ? t('platform-fleet.group.found', { shown: units.number(shown.length), count: units.number(entry.count) })
             : units.number(entry.count)
         }
-        defaultOpen={attention || (filtered && shown.length > 0)}
+        attention={attention}
+        defaultOpen={filtered && shown.length > 0}
         urlKey={entry.group}
+        heading={3}
+        lockId={deviceSection(device, `group.${entry.group}`)}
         testId="platform-fleet.group.vms"
       >
         {entry.count === 0 ? (
@@ -1080,7 +1217,7 @@ function DeviceDetail({
   shown,
   fleet,
   names,
-}: DeviceItem & { readonly fleet: Fleet; readonly names: KnownNames }) {
+}: Pick<DeviceItem, 'device' | 'name' | 'shown'> & { readonly fleet: Fleet; readonly names: KnownNames }) {
   const { t, locale } = useI18n();
   const units = useUnits();
   const latest = device.latest;
@@ -1157,86 +1294,96 @@ function DeviceDetail({
           <LoadFigure load={device.load} testId="platform-fleet.device.load" />
           <Age item={device} testId="platform-fleet.device.age" />
         </div>
-        <dl className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
-          <Metric label={t('platform-fleet.col.active')} testId="platform-fleet.device.work">
-            <ActiveWork device={device} />
-          </Metric>
-          <Metric label={t('platform-fleet.col.vms')} testId="platform-fleet.device.inventory">
-            <VmTotal device={device} groups={false} />
-          </Metric>
-          {/* the hardware name the runner proposed, beside a label only: without a label it is the page's title */}
-          {shown.source === 'label' && device.name_hint !== undefined && (
-            <Metric label={t('platform-fleet.hardware')} testId="platform-fleet.device.hardware">
-              {device.name_hint}
+        {/* the values as a collapsible monitoring section with its lock, per device: the states and warnings above
+            stay in sight; closed while the device is calm, open by itself while it needs attention */}
+        <Disclosure
+          summary={t('platform-fleet.device.values')}
+          heading={2}
+          attention={deviceNeedsAttention(device)}
+          lockId={deviceSection(device.device_id, 'values')}
+          testId="platform-fleet.device.values"
+        >
+          <dl className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
+            <Metric label={t('platform-fleet.col.active')} testId="platform-fleet.device.work">
+              <ActiveWork device={device} />
             </Metric>
-          )}
-          {device.pause !== null && (
-            <Metric label={t('platform-fleet.paused')} testId="platform-fleet.device.pause">
-              <span className="flex min-w-0 flex-col">
-                <TimeLabel at={Date.parse(device.pause.at)} testId="platform-fleet.device.pause.time" />
-                <span className="[overflow-wrap:anywhere]" data-testid="platform-fleet.device.pause.reason">
-                  {device.pause.reason}
-                </span>
-              </span>
+            <Metric label={t('platform-fleet.col.vms')} testId="platform-fleet.device.inventory">
+              <VmTotal device={device} groups={false} />
             </Metric>
-          )}
-          <Metric label={t('platform-fleet.version')} testId="platform-fleet.device.version">
-            {device.agent_version}
-          </Metric>
-          <Metric label={t('monitoring.uptime')} testId="platform-fleet.device.uptime">
-            {orNone(latest?.uptime_seconds ?? null, units.duration)}
-          </Metric>
-          <Metric label={t('platform-fleet.last-seen')} testId="platform-fleet.device.last-seen">
-            {device.last_seen_at === null ? (
-              t('platform-fleet.never-seen')
-            ) : (
-              <TimeLabel at={Date.parse(device.last_seen_at)} testId="platform-fleet.device.last-seen.time" />
+            {/* the hardware name the runner proposed, beside a label only: without a label it is the page's title */}
+            {shown.source === 'label' && device.name_hint !== undefined && (
+              <Metric label={t('platform-fleet.hardware')} testId="platform-fleet.device.hardware">
+                {device.name_hint}
+              </Metric>
             )}
-          </Metric>
-          <Metric label={t('monitoring.cpu')} testId="platform-fleet.device.cpu">
-            {cpu === null ? cpuText : t('platform-fleet.share', { value: cpuText, percent: units.percent(cpu) })}
-          </Metric>
-          <Metric label={t('monitoring.memory')} testId="platform-fleet.device.memory">
-            {usedOf(
-              units,
-              t,
-              latest?.mem_used_bytes ?? null,
-              latest?.mem_limit_bytes ?? null,
-              latest?.mem_share ?? null,
-            )}
-          </Metric>
-          <Metric label={t('monitoring.disk')} testId="platform-fleet.device.disk">
-            {usedOf(
-              units,
-              t,
-              latest?.disk_used_bytes ?? null,
-              latest?.disk_limit_bytes ?? null,
-              latest?.disk_share ?? null,
-            )}
-          </Metric>
-          <Network item={device} testId="platform-fleet.device.network" />
-          <Metric
-            label={t(device.owner_org === null ? 'platform-fleet.orgs' : 'platform-fleet.owner')}
-            testId="platform-fleet.device.orgs"
-          >
-            {device.owner_org !== null ? (
-              <OrgLabel fleet={fleet} names={names} org={device.owner_org} />
-            ) : device.org_ids.length === 0 ? (
-              t('platform-fleet.orgs.none')
-            ) : (
-              <span className="flex min-w-0 flex-col">
-                {device.org_ids.map((org) => (
-                  <OrgLabel key={org} fleet={fleet} names={names} org={org} />
-                ))}
-                {device.org_ids_truncated === true && (
-                  <span className="text-gray-700" data-testid="platform-fleet.device.orgs-truncated">
-                    {t('platform-fleet.orgs.truncated')}
+            {device.pause !== null && (
+              <Metric label={t('platform-fleet.paused')} testId="platform-fleet.device.pause">
+                <span className="flex min-w-0 flex-col">
+                  <TimeLabel at={Date.parse(device.pause.at)} testId="platform-fleet.device.pause.time" />
+                  <span className="[overflow-wrap:anywhere]" data-testid="platform-fleet.device.pause.reason">
+                    {device.pause.reason}
                   </span>
-                )}
-              </span>
+                </span>
+              </Metric>
             )}
-          </Metric>
-        </dl>
+            <Metric label={t('platform-fleet.version')} testId="platform-fleet.device.version">
+              {device.agent_version}
+            </Metric>
+            <Metric label={t('monitoring.uptime')} testId="platform-fleet.device.uptime">
+              {orNone(latest?.uptime_seconds ?? null, units.duration)}
+            </Metric>
+            <Metric label={t('platform-fleet.last-seen')} testId="platform-fleet.device.last-seen">
+              {device.last_seen_at === null ? (
+                t('platform-fleet.never-seen')
+              ) : (
+                <TimeLabel at={Date.parse(device.last_seen_at)} testId="platform-fleet.device.last-seen.time" />
+              )}
+            </Metric>
+            <Metric label={t('monitoring.cpu')} testId="platform-fleet.device.cpu">
+              {cpu === null ? cpuText : t('platform-fleet.share', { value: cpuText, percent: units.percent(cpu) })}
+            </Metric>
+            <Metric label={t('monitoring.memory')} testId="platform-fleet.device.memory">
+              {usedOf(
+                units,
+                t,
+                latest?.mem_used_bytes ?? null,
+                latest?.mem_limit_bytes ?? null,
+                latest?.mem_share ?? null,
+              )}
+            </Metric>
+            <Metric label={t('monitoring.disk')} testId="platform-fleet.device.disk">
+              {usedOf(
+                units,
+                t,
+                latest?.disk_used_bytes ?? null,
+                latest?.disk_limit_bytes ?? null,
+                latest?.disk_share ?? null,
+              )}
+            </Metric>
+            <Network item={device} testId="platform-fleet.device.network" />
+            <Metric
+              label={t(device.owner_org === null ? 'platform-fleet.orgs' : 'platform-fleet.owner')}
+              testId="platform-fleet.device.orgs"
+            >
+              {device.owner_org !== null ? (
+                <OrgLabel fleet={fleet} names={names} org={device.owner_org} />
+              ) : device.org_ids.length === 0 ? (
+                t('platform-fleet.orgs.none')
+              ) : (
+                <span className="flex min-w-0 flex-col">
+                  {device.org_ids.map((org) => (
+                    <OrgLabel key={org} fleet={fleet} names={names} org={org} />
+                  ))}
+                  {device.org_ids_truncated === true && (
+                    <span className="text-gray-700" data-testid="platform-fleet.device.orgs-truncated">
+                      {t('platform-fleet.orgs.truncated')}
+                    </span>
+                  )}
+                </span>
+              )}
+            </Metric>
+          </dl>
+        </Disclosure>
       </section>
       <h2 className="font-semibold">{t('platform-fleet.vms')}</h2>
       <FilterBar
@@ -1251,6 +1398,7 @@ function DeviceDetail({
         {groups.map((entry) => (
           <Group
             key={entry.group}
+            device={device.device_id}
             entry={entry}
             shown={filtered ? entry.vms.filter(passes) : entry.vms}
             filtered={filtered}

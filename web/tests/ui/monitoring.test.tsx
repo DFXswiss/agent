@@ -4,7 +4,7 @@
 // work VM with names, units and freshness, the measured values of the card; live frames, the overview reload for
 // unknown entities, load and error states, and the chart panel (range switch, data table, failed and loading series) –
 // in jsdom against the org world, phone layout (sparklines; the uPlot chart itself is covered in the browser).
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import figures from '../../../contracts/fixtures/api/monitoring-overview.response/valid/figures.json';
 import { putEvents } from '../../src/core/store/slices/events';
@@ -36,7 +36,9 @@ import {
 import { orgWorld, type OrgWorld } from '../core/org/world';
 import { CAPACITY, FIGURES, iso, sample, usage } from '../core/monitoring/fixtures';
 import { labelDevice } from './device-labels';
-import { mount, names } from './org-world';
+import { Prefs } from '../../src/core/account/prefs';
+import { type CollapseLocks, deviceSection, prefsCollapseLocks } from '../../src/core/calm/collapse';
+import { cardValuesOpen, mount, names } from './org-world';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { taskRow } from '../core/tasks/world';
 import { names as workNames, putSealed, setSwitch, TOPIC as WORK_TOPIC } from '../core/work/fixtures';
@@ -156,7 +158,12 @@ const hubRow = (id: string, extra: Partial<HubDevice> = {}): HubDevice => ({
 });
 
 async function setup(
-  options: { body?: (w: OrgWorld) => unknown; path?: (w: OrgWorld) => string; hub?: (w: OrgWorld) => HubDevice[] } = {},
+  options: {
+    body?: (w: OrgWorld) => unknown;
+    path?: (w: OrgWorld) => string;
+    hub?: (w: OrgWorld) => HubDevice[];
+    locks?: CollapseLocks;
+  } = {},
 ) {
   const w = await orgWorld({
     setup: async (world, a) => {
@@ -181,7 +188,15 @@ async function setup(
     { path: '/o/:org/devices', element: <DevicesScreen /> },
   ];
   setActiveOrg(w.store, w.org);
-  const mounted = mount(w, at, options.path?.(w) ?? `/o/${w.org}/monitoring`, { watchMonitoring });
+  // the measured values of the device cards locked open: the tests read them (their section: `devices.test.tsx`)
+  const mounted = mount(
+    w,
+    at,
+    options.path?.(w) ?? `/o/${w.org}/monitoring`,
+    { watchMonitoring },
+    'en',
+    options.locks ?? cardValuesOpen,
+  );
   return { w, now, release, watchMonitoring, ...mounted };
 }
 
@@ -662,6 +677,58 @@ describe('monitoring screen', () => {
   it('works before the org log is verified', async () => {
     await setup({ path: () => '/o/unknown-org/monitoring' });
     expect(await screen.findByTestId('monitoring.capacity-warning')).toHaveTextContent('Capacity low on 1 device(s)');
+  });
+});
+
+describe('the measured values of a device card as a collapsible section (06-web.md section 12.3c)', () => {
+  it('are closed on a calm card, open on a card with a warning, and keep their lock across a reload', async () => {
+    const storage = new Map<string, string>();
+    const page = () =>
+      new Prefs({
+        getItem: (key) => storage.get(key) ?? null,
+        setItem: (key, value) => void storage.set(key, value),
+        removeItem: (key) => void storage.delete(key),
+      });
+    const values = (id: string) => within(device(id)).getByTestId('devices.item.values');
+    const first = await setup({
+      path: devicesPath,
+      hub: (w) => [
+        hubRow(w.others.dev1.id, { capacity_low: true, capacity_reasons: ['slots'] }),
+        hubRow(w.others.dev2.id, { online: false }),
+      ],
+      locks: prefsCollapseLocks(page(), 'user-test'),
+    });
+    await cards();
+    // the card with the capacity-low badge opens its values by itself, the calm card keeps them closed; the name, the
+    // states, the drill-downs and the controls stand on both
+    await waitFor(() => expect(values(DEV)).toHaveAttribute('data-open', 'true'));
+    expect(values(DEV)).toHaveAttribute('data-attention', 'true');
+    expect(within(device(DEV)).getByTestId('devices.item.memory')).toBeVisible();
+    expect(values(DEV2)).toHaveAttribute('data-open', 'false');
+    expect(within(device(DEV2)).queryByTestId('devices.item.facts')).toBeNull();
+    expect(within(device(DEV2)).getByTestId('devices.item.name')).toBeVisible();
+    expect(within(device(DEV2)).getByTestId('devices.item.vms-toggle')).toBeVisible();
+    // opened by hand, then locked open
+    fireEvent.click(within(device(DEV2)).getByTestId('devices.item.values.toggle'));
+    expect(within(device(DEV2)).getByTestId('devices.item.facts')).toBeVisible();
+    fireEvent.click(within(device(DEV2)).getByTestId('devices.item.values.lock'));
+    expect(prefsCollapseLocks(page(), 'user-test').pin(deviceSection(first.w.others.dev2.id, 'card.values'))).toBe(
+      'open',
+    );
+    cleanup();
+    // a reload: new preferences over the same storage; the lock holds, the other card is not locked
+    mount(
+      first.w,
+      [{ path: '/o/:org/devices', element: <DevicesScreen /> }],
+      devicesPath(first.w),
+      { watchMonitoring: vi.fn(() => () => undefined) },
+      'en',
+      prefsCollapseLocks(page(), 'user-test'),
+    );
+    await cards();
+    expect(values(DEV2)).toHaveAttribute('data-open', 'true');
+    expect(within(device(DEV2)).getByTestId('devices.item.values.lock')).toHaveAttribute('aria-pressed', 'true');
+    expect(within(device(DEV)).getByTestId('devices.item.values.lock')).toHaveAttribute('aria-pressed', 'false');
   });
 });
 

@@ -1185,6 +1185,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("settled_at", TS),
     ],
     "pr_fix_state": [("pull_id", U), ("org_id", U), ("version", BI), ("decided_at", TS)],
+    # the guard of open pull requests (ADR-1517, migration 20261217203000_core_pull_orders): the hub's orders
+    "core_pull_order": [
+        ("id", U),
+        ("org_id", U),
+        ("repo_id", U),
+        ("number", INT),
+        ("head_sha", T),
+        ("task_id", U),
+        ("kind", T),
+        ("session_id", U),
+        ("ordered_at", TS),
+        ("delivered_at", TS),
+        ("delivered_by", U),
+    ],
     "log_query": [
         ("operation_id", U),
         ("attempt", INT),
@@ -3049,6 +3063,9 @@ PLAINTEXT_ALLOWED = {
     # the facts of auto-merge the hub builds (ADR-1316 P5, migration 20261215213012_core_pull_facts): the repository's
     # row ID, never a name
     ("core_pull_facts", "repo_id"),
+    # the orders of the guard of open pull requests (ADR-1517, migration 20261217203000_core_pull_orders): the
+    # repository's row ID, never a name
+    ("core_pull_order", "repo_id"),
     # the core repository row of a merge obligation (ADR-1153, migration 20261214132141_merge_obligation), an ID of
     # `core_repo` and never a name
     ("merge_obligation", "repo_id"),
@@ -3412,6 +3429,12 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
             " AND (settled_at IS NULL))",
         ),
         ("pr_fix", "(session_id) WHERE (state = ANY (ARRAY['ordered'::text, 'handed'::text]))"),
+        # ADR-1517, migration 20261217203000_core_pull_orders
+        (
+            "core_pull_order",
+            "(repo_id, number, head_sha, kind, COALESCE(session_id, '00000000-0000-0000-0000-000000000000'::uuid))",
+        ),
+        ("core_pull_order", "(session_id, ordered_at) WHERE (delivered_at IS NULL)"),
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
@@ -3862,6 +3885,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "pr_fix_setting",
             "pr_fix",
             "pr_fix_state",
+            "core_pull_order",  # never deleted (E-66, migration 20261217203000_core_pull_orders)
             "monitor_notice",
             "cost_hour",
             "unheld_cost_hour",

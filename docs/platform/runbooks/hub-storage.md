@@ -49,8 +49,8 @@ The database therefore grows; section 6 says how to size the disk.
   - Where: job `outbox.prune_receipts` (10 min)
   - What is kept: nothing since decision B (no copy trigger); `outbox_receipt_removed` holds the receipts archived before (on production those since `20261215011719_empty_six_archives` emptied it on 2026-12-15, #1256, section 8) until the class `receipt-archive` removes them
 - Data: Request nonces
-  - Bound of the live table: 600 s (the replay window)
-  - Where: job `request_nonce.purge` and every insert
+  - Bound of the live table: 600 s (the replay window), plus up to the 60 s of the job's interval
+  - Where: job `request_nonce.purge`; an insert of the same key and nonce past the window replaces its own row
   - What is kept: nothing since decision B (no copy trigger); `request_nonce_removed` holds the nonces archived before (on production those since `20261215011719_empty_six_archives` emptied it on 2026-12-15, #1256, section 8) until the class `nonce-archive` removes them
 - Data: Raw metric samples
   - Bound of the live table: 7 hours (rollups 90 days)

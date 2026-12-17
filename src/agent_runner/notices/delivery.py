@@ -17,10 +17,11 @@ from agent_runner.sync.runtime import runtime
 TARGET = "/v1/device/notices"
 ATTRIBUTE = "hub_notices"
 WAKE_ATTRIBUTE = "hub_notices_wake"
-CAUSES = {"monitor": "monitor", "coordinator": "mode", "supervision": "branch"}
+CAUSES = {"monitor": "monitor", "coordinator": "mode", "pull": "mode", "supervision": "branch"}
 """The kinds this device hands, each with the cause of its stored platform prompt (a job of the working mode
-`coordinator` is a mode's prompt, as a driver's wake; a wake of the hub's supervision of a task's pull requests is a
-notice about its branches, as the branch keeper's, ADR-1490)."""
+`coordinator` is a mode's prompt, as a driver's wake; so is a notice of the guard of open pull requests, ADR-1517; a
+wake of the hub's supervision of a task's pull requests is a notice about its branches, as the branch keeper's,
+ADR-1490)."""
 DELIVERED, HELD = "delivered", "held"
 TEXT_MAX = 16_384
 _UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")

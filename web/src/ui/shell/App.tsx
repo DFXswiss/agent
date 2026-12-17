@@ -5,6 +5,7 @@ import { useEffect, useMemo, useReducer } from 'react';
 import { RouterProvider } from 'react-router-dom';
 import { createI18n, errorTextsLoaded, loadErrorTexts, pickLocale } from '../../core/i18n';
 import { featureCheck } from '../../core/work/features';
+import { AppCollapseLocks } from '../calm/collapse';
 import { useStore } from '../hooks/useStore';
 import { I18nProvider } from '../i18n';
 import { appRoutes, createAppRouter, PROVIDER_FUTURE } from '../router';
@@ -44,7 +45,10 @@ export function App({ env, languages, router }: AppProps) {
   return (
     <AppEnvProvider value={env}>
       <I18nProvider value={i18n}>
-        <RouterProvider router={appRouter} future={PROVIDER_FUTURE} />
+        {/* the locks of the collapsible monitoring sections of the signed-in user (`calm/Disclosure.tsx`) */}
+        <AppCollapseLocks store={env.app.store} prefs={env.app.prefs}>
+          <RouterProvider router={appRouter} future={PROVIDER_FUTURE} />
+        </AppCollapseLocks>
       </I18nProvider>
     </AppEnvProvider>
   );

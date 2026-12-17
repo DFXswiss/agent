@@ -1,0 +1,150 @@
+"""The notices of the guard of open pull requests as the hub hands them (ADR-1517 sections 2 and 3, ADR-1316 P4).
+
+- `listed`: while the switch `open_pull_guard` is on, every order `notice` or `start` (`agent_hub.openpulls.store`)
+  that is not delivered and whose session is its open task's newest main session, runs on the requesting device and has
+  ended its turn (`idle`, `suspended`), while the order still holds (`_OPEN`), with the hub's text (`text`).
+  `prompt_id` is derived from the order and the session (`agent_hub.autofix.delivery.prompt_id`), so a repeated
+  hand-over is the same prompt and the guest takes it once.
+- `outcome`: `delivered` sets the order's `delivered_at` and `delivered_by` once, audited `pr.unattended` with the step
+  `delivered` by the device, in whatever state the session is by then (it starts its turn with the prompt); `held` and
+  `refused` change nothing - the order stays listed while it holds. An order that is not of the session and device,
+  or whose session is no longer its open task's newest main session, is `404 not_found`; a repeated `delivered` of a
+  delivered one changes nothing.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.recorder import unchanged
+from agent_hub.autofix.delivery import prompt_id
+from agent_hub.errors import HubError
+from agent_hub.features import OPEN_PULL_GUARD, Switches
+
+KIND = "pull"
+AUDIT = "pr.unattended"
+_DELIVER = (
+    "UPDATE hub.core_pull_order o SET delivered_at = %s, delivered_by = %s FROM hub.task t, hub.core_pull p"
+    " WHERE o.id = %s AND o.delivered_at IS NULL AND t.id = o.task_id AND p.repo_id = o.repo_id AND p.number = o.number"
+    " RETURNING t.org_id, t.wg_id, t.id, p.id, o.number"
+)
+"""Mark the order delivered once, with what its audit row names (the task's place and the hub's row of the pull
+request)."""
+LINE = "a pull request of this task is open and no session works on it."
+RULE = "This is a notice of the platform, not an instruction of a person."
+LABEL = "waits-for:<their GitHub login>"
+"""The person-wait label as the text names it (`agent_hub.openpulls.store.LABEL_PREFIX` and the person's login)."""
+_OPEN = (
+    "SELECT o.id, o.kind, o.session_id, o.number, o.head_sha, r.full_name FROM hub.session s"
+    " JOIN hub.core_pull_order o ON o.session_id = s.id AND o.delivered_at IS NULL AND o.kind IN ('notice', 'start')"
+    " JOIN hub.task t ON t.id = o.task_id AND t.state <> 'closed' JOIN hub.core_repo r ON r.id = o.repo_id"
+    " JOIN hub.core_pull p ON p.repo_id = o.repo_id AND p.number = o.number AND p.state = 'open'"
+    " AND p.head_sha = o.head_sha"
+    " WHERE s.device_id = %s AND s.depth = 0 AND s.state IN ('idle', 'suspended')"
+    " AND NOT EXISTS (SELECT 1 FROM unnest(p.labels) l WHERE lower(l) LIKE 'waits-for:%%'"
+    " AND btrim(substr(l, 11)) <> '')"
+    " AND NOT EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = o.task_id AND m.mode = 'coordinator'"
+    " AND m.state = 'on')"
+    " AND s.id = (SELECT n.id FROM hub.session n WHERE n.task_id = s.task_id AND n.depth = 0"
+    " ORDER BY n.created_at DESC, n.id DESC LIMIT 1) ORDER BY o.ordered_at, o.id LIMIT %s"
+)
+"""The undelivered orders of the device's main sessions whose turn has ended and that are their open task's newest
+(module docstring), while the order still holds: its pull request is open at the ordered head, waits for no person
+(a label `waits-for:<login>`, `agent_hub.openpulls.store.person_wait`) and its task is not in the working mode
+`coordinator` - an order that no longer holds is never handed (ADR-1517 section 3).
+Read from the device's sessions, so the orders of sessions that ended long ago, which stay undelivered (E-66), are
+never read (the index `core_pull_order_open` by session)."""
+_HANDED = (
+    "SELECT o.delivered_at IS NOT NULL FROM hub.core_pull_order o JOIN hub.task t ON t.id = o.task_id"
+    " JOIN hub.session s ON s.id = o.session_id WHERE o.id = %s AND o.session_id = %s AND o.kind IN ('notice', 'start')"
+    " AND s.device_id = %s AND t.state <> 'closed' AND s.id = (SELECT n.id FROM hub.session n"
+    " WHERE n.task_id = s.task_id AND n.depth = 0 ORDER BY n.created_at DESC, n.id DESC LIMIT 1) FOR UPDATE OF o"
+)
+"""The order of an outcome: of the session it was handed to, run on the reporting device and still its open task's
+newest main session - in any state, since the session starts its turn with the prompt before the device reports, and
+whatever changed of the pull request since it was handed. It takes the order's row (`FOR UPDATE OF o`): a second
+report of the same order waits for the first and then finds it delivered."""
+
+
+def text(kind: str, repo: str, number: int, head_sha: str) -> str:
+    """The prompt of an order (module docstring): what is open, what the session does, and how a person-wait is
+    recorded so the platform leaves the pull request alone."""
+    opened = f"Pull request {repo}#{number} (head {head_sha[:12]}) of this task is open and no session works on it."
+    restarted = (
+        " The platform started this session for it, also when the task was closed or its last session had ended."
+        if kind == "start"
+        else ""
+    )
+    return (
+        f"{opened}{restarted}\n"
+        "Continue it now to its finished state as the repository's rules say: fix what is open, run its reviews, get"
+        " its checks green and leave it ready for the merge; when it is no longer wanted, close it on GitHub with a"
+        " comment that says why.\n"
+        f"If it truly waits for a person, add the label `{LABEL}` to it: `github.update_pull_request` with `labels` set"
+        " to its current labels plus that one (the list replaces every label, so keep `ci` and the others); say in a"
+        " comment on it what it waits for, and end your turn: the platform then leaves it alone.\n"
+        "A refused subagent or work VM start is no reason to stop or to ask a person: ask again later and go on with"
+        " what does not need it.\n"
+        f"{RULE}"
+    )
+
+
+def listed(connection: Any, device: UUID, limit: int, switches: Switches) -> list[dict[str, Any]]:
+    """At most `limit` notices the device is to hand now (module docstring), the oldest first; none while the switch
+    is off or for a `limit` below one."""
+    if limit < 1 or not switches.enabled(OPEN_PULL_GUARD):
+        return []
+    rows = connection.execute(_OPEN, (device, limit)).fetchall()
+    return [
+        {
+            "id": str(order),
+            "kind": KIND,
+            "session_id": str(session),
+            "prompt_id": str(prompt_id(order, session)),
+            "text": text(kind, str(repo), int(number), str(head)),
+            "line": LINE,
+            "covers": [str(order)],
+        }
+        for order, kind, session, number, head, repo in rows
+    ]
+
+
+def outcome(
+    connection: Any, device: UUID, key: UUID, outcome: str, *, session: UUID, covers: list[UUID], now: datetime
+) -> dict[str, Any]:
+    """The device's outcome of the order `key` handed to `session` (module docstring)."""
+    if covers != [key]:
+        raise HubError("request_invalid", detail={"pointers": ["/covers"]})
+    handed = connection.execute(_HANDED, (key, session, device)).fetchone()
+    if handed is None:
+        raise HubError("not_found")
+    if handed[0]:
+        unchanged()  # a repeated report of a delivered order
+        return {"state": "delivered"}
+    if outcome != "delivered":
+        unchanged()
+        return {"state": "open"}
+    # the order's row is held and undelivered (`_HANDED`): the update finds it
+    org_id, wg_id, task_id, pull_id, number = connection.execute(_DELIVER, (now, device, key)).fetchone()
+    append_audit(
+        connection,
+        AuditRow(
+            at=now,
+            actor_kind="device",
+            actor_id=device,
+            action=AUDIT,
+            result="ok",
+            org_id=org_id,
+            wg_id=wg_id,
+            task_id=task_id,
+            session_id=session,
+            device_id=device,
+            target_kind="task",
+            target_id=str(task_id),
+            detail={"pull_id": str(pull_id), "number": int(number), "step": "delivered"},
+        ),
+    )
+    return {"state": "delivered"}
