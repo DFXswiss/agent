@@ -2317,6 +2317,7 @@
    "POINTS_MAX": "integer"
   },
   "src/agent_hub/workplan/view.py": {
+   "COUNT_MAX": "page",
    "PAGE_MAX": "page"
   },
   "src/agent_hub/dates/timeline.py": {
@@ -4581,10 +4582,10 @@
    "/properties/estimate/maximum": "integer",
    "/properties/readers/maxItems": "page",
    "/properties/tasks/maxItems": "page",
-   "/properties/total/maximum": "integer"
+   "/properties/total/maximum": "page"
   },
   "contracts/api/org-board-backlog.response.json": {
-   "/properties/backlog/properties/count/maximum": "integer",
+   "/properties/backlog/properties/count/maximum": "page",
    "/properties/backlog/properties/estimate/maximum": "integer",
    "/properties/backlog/properties/tasks/maxItems": "page",
    "/properties/readers/maxItems": "page",

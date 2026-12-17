@@ -962,6 +962,9 @@ routes, commands and options, tests.
   A board of mode Kanban has no sprints, and its backlog is the tasks of the topic not yet begun (category `todo`); a
   split of that backlog off the Kanban board's columns is no setting of this package.
   Every figure is over the tasks the reader reads, under the hub part of a query.
+  The count and the estimate of the tasks in no sprint (and of the Kanban backlog) are over their first 1000 by rank,
+  with `more` when there are more: a figure over every such task of a topic grows with the topic (135 ms at 100,000
+  tasks, rule E-87), and a team plans from the top of the backlog.
 - **The unit a board counts in** is `board.estimate_unit` - `points`, `time` (the remaining estimate of WM-16b, else
   the original one, in seconds) or `tasks` (the default, also of every board stored before) -, written with the board's
   `PUT`; every figure of the board view, the backlog and sprint health is the hub's in that unit.

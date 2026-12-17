@@ -9,14 +9,17 @@ where a task has no remaining one -, or the number of tasks; `agent_hub.workplan
 - **The backlog** (`GET /v1/orgs/{org}/boards/{board}/backlog`): for a board of mode `scrum`, the sprints that take
   tasks - the active one first, then the planned ones by number -, each with its `count`, its `estimate` and its first
   `SPRINT_ROWS` tasks by rank, and below them the backlog proper: the open tasks of the topic in no sprint (an epic is
-  in no sprint and stands in no backlog), with its `count`, `estimate` and first `BACKLOG_ROWS` tasks by rank;
-  `sprints_planned` is the number of the board's planned sprints. For a board of mode `kanban` (and the computed
+  in no sprint and stands in no backlog), with its `count`, `estimate` and first `BACKLOG_ROWS` tasks by rank -
+  `count` and `estimate` over its first `COUNT_MAX` tasks by rank, `more` true when it holds more (a figure over every
+  task of a topic would grow with the topic, rule E-87); `sprints_planned` is the number of the board's planned
+  sprints. For a board of mode `kanban` (and the computed
   default board) there are no sprints, and the backlog is the tasks of the topic not yet begun: those in the category
   `todo`. The hub part of a query (`query`, `tz`) filters every row and figure; its order is refused (a backlog is
   ordered by rank). `readers` are the per-reader parts of every task of the answer.
 - **One part page by page** (`GET …/backlog/tasks`): the backlog proper, or with `sprint` one sprint of the board, by
   rank after the task a cursor names (the rank is hub-internal: a cursor names the page's last task, never a rank),
-  with `total`, the part's count under the same filters.
+  with `total` and `estimate`, the part's count and estimate under the same filters, likewise over its first
+  `COUNT_MAX` tasks, and `more`.
 - **Sprint health** (`GET /v1/orgs/{org}/sprints/{sprint}/health`, and `summary.sprint` of the board view): over the
   current tasks of the sprint the caller reads - the estimate in the board's unit in all and per category, the number
   of tasks per category, and the days of the sprint (its first and last day counted) with those elapsed and remaining
@@ -47,6 +50,10 @@ SPRINT_ROWS = 5
 BACKLOG_ROWS = 10
 """The first tasks of the backlog proper."""
 PAGE_DEFAULT, PAGE_MAX = 50, 200
+COUNT_MAX = 1000
+"""The most tasks of a part of the backlog the hub counts and sums (`_figures`): `count` (`total` of a page) and
+`estimate` are over its first `COUNT_MAX` tasks by rank, and `more` says that it holds more. A sprint holds far fewer
+(`agent_hub.workplan.store.CAPACITY`); the backlog proper of a topic of 100,000 tasks holds them all."""
 
 
 def _part(
@@ -105,12 +112,20 @@ def _sprint_parts(
     return figures, first
 
 
-def _figures(connection: Connection, unit: str, part: tuple[str, list[Any]]) -> tuple[int, int]:
-    """`(count, estimate)` of a part."""
+def _figures(connection: Connection, unit: str, part: tuple[str, list[Any]]) -> tuple[int, int, bool]:
+    """`(count, estimate, more)` of a part: over its first `COUNT_MAX` tasks by rank, and whether it holds more. Each
+    of the two reads walks the part along the rank (the index `task_backlog` of the backlog proper, `task_sprint` of a
+    sprint, `task_topic_rank` of a board of another mode) and stops at its limit, so the statement's time does not grow
+    with the topic (rule E-87: a figure over every task of the topic took 135 ms at 100,000 tasks)."""
     sql, params = part
-    found = connection.execute(f"SELECT count(*), {store.UNIT_SQL[unit]} FROM ({sql}) t", params).fetchone()
-    count, estimate = cast(tuple[int, int], found)
-    return int(count), int(estimate)
+    found = connection.execute(
+        f"SELECT count(*), {store.UNIT_SQL[unit]},"
+        f" (SELECT count(*) FROM (SELECT 1 FROM ({sql}) c ORDER BY c.rank LIMIT %s) m) > %s"
+        f" FROM (SELECT * FROM ({sql}) c ORDER BY c.rank LIMIT %s) t",
+        (*params, COUNT_MAX + 1, COUNT_MAX, *params, COUNT_MAX),
+    ).fetchone()
+    count, estimate, more = cast(tuple[int, int, bool], found)
+    return int(count), int(estimate), bool(more)
 
 
 def _first(connection: Connection, part: tuple[str, list[Any]], limit: int, after: str | None = None) -> list[UUID]:
@@ -152,7 +167,7 @@ def backlog(
             shown += first
             sections.append((sprint, count, estimate, first))
         part = _part(board, readable, asked, None)
-        count, estimate = _figures(connection, unit, part)
+        count, estimate, more = _figures(connection, unit, part)
         first = _first(connection, part, BACKLOG_ROWS)
         shown += first
     tasks, readers = boards_view._rows(connection, user, shown, options)
@@ -168,7 +183,12 @@ def backlog(
             }
             for sprint, found, value, ids in sections
         ],
-        "backlog": {"count": count, "estimate": estimate, "tasks": [by_id[str(task)] for task in first]},
+        "backlog": {
+            "count": count,
+            "estimate": estimate,
+            "more": more,
+            "tasks": [by_id[str(task)] for task in first],
+        },
         "sprints_planned": sum(1 for sprint in sprints if sprint.state == store.PLANNED),
         "readers": readers,
     }
@@ -194,7 +214,7 @@ def backlog_tasks(
     after = None if cursor is None else boards_view._card_cursor(connection, org, readable, cursor)
     part = _part(board, readable, asked, named)
     with task_query.bounded(connection, True):
-        total, estimate = _figures(connection, board["estimate_unit"], part)
+        total, estimate, more = _figures(connection, board["estimate_unit"], part)
         found = _first(connection, part, limit + 1, after)
     shown = found[:limit]
     tasks, readers = boards_view._rows(connection, user, shown, options)
@@ -204,6 +224,7 @@ def backlog_tasks(
         "next_cursor": boards_view.encode_cursor({"id": str(shown[-1])}) if len(found) > limit else None,
         "total": total,
         "estimate": estimate,
+        "more": more,
     }
 
 

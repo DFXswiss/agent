@@ -3,6 +3,9 @@ board of a Scrum board with its sprint, every figure in the board's unit, and sp
 
 from __future__ import annotations
 
+import pytest
+
+from agent_hub.workplan import view
 from agent_hub.workplan.view import SPRINT_ROWS
 from tests.platform.hub.boards.support import column
 from tests.platform.hub.sprints.support import (
@@ -96,6 +99,42 @@ def test_a_part_of_the_backlog_is_paged_by_rank(desk: Desk) -> None:
     for params in ({"sprint": sprint_of(desk, other_board)}, {"sprint": "x" * 300}, {"sprint": sprint.upper()}):
         response = desk.scene.reader.browser.get(path, params=params, extensions={"contract": False})
         assert response.status_code == 400, params
+
+
+def test_the_backlog_counts_its_first_tasks_and_says_that_there_are_more(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The count and the estimate of the backlog proper are over its first `COUNT_MAX` tasks by rank (a figure over
+    every task of a topic grows with the topic, rule E-87), and `more` says that it holds more; a sprint's figures, of
+    at most `CAPACITY` tasks, stay whole."""
+    monkeypatch.setattr(view, "COUNT_MAX", 3)
+    board, topic_id = scrum(desk, unit="points")
+    tasks = in_topic(desk, topic_id, 6)
+    sprint = sprint_of(desk, board)
+    for task in tasks[:4]:
+        planned(desk, task, sprint, points=1)
+    for task, value in zip(tasks[4:], (2, 5), strict=True):
+        assert fields(desk, task, {"points": value}).status_code == 200
+    found = backlog(desk, board)
+    assert [(section["count"], section["estimate"]) for section in found["sprints"]] == [(4, 4)]
+    assert {key: found["backlog"][key] for key in ("count", "estimate", "more")} == {
+        "count": 2,
+        "estimate": 7,
+        "more": False,
+    }
+    page = ok(get(desk, f"/boards/{board}/backlog/tasks"))
+    assert (page["total"], page["estimate"], page["more"]) == (2, 7, False)
+    # one task more than the bound: the figures of the first three by rank, and `more`
+    for task in tasks[:2]:
+        assert fields(desk, task, {"sprint_id": None}).status_code == 200
+    found = backlog(desk, board)["backlog"]
+    assert (found["count"], found["estimate"], found["more"]) == (3, 4, True)
+    page = ok(get(desk, f"/boards/{board}/backlog/tasks", limit="200"))
+    assert (len(page["tasks"]), page["total"], page["estimate"], page["more"]) == (4, 3, 4, True)
+    # the Kanban backlog likewise
+    kanban = board_of(desk, topic_id)[0]
+    found = backlog(desk, kanban)["backlog"]
+    assert (found["count"], found["more"]) == (3, True)
 
 
 def test_a_kanban_backlog_is_the_tasks_not_yet_begun(desk: Desk) -> None:

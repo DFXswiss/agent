@@ -54,6 +54,7 @@
   "backlog": {
     "count": 0,
     "estimate": 0,
+    "more": false,
     "tasks": []
   },
   "sprints_planned": 0,

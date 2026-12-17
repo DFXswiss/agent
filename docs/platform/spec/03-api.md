@@ -2581,15 +2581,16 @@ transaction for is `409 conflict` (`hierarchy`), never a failure.
     `days` counts the sprint's first and last day, `elapsed` those begun on the reader's day in `tz` (UTC without it, ADR-906 §12 invariant 15)
 - Endpoint: `GET /v1/orgs/{org}/boards/{board}/backlog`
   - Right: org:member
-  - Body / response: `?query=&tz=` → `{board, sprints:[{sprint, count, estimate, tasks}], backlog:{count, estimate, tasks}, sprints_planned, readers}`, over the tasks of the board's topic the caller reads.
+  - Body / response: `?query=&tz=` → `{board, sprints:[{sprint, count, estimate, tasks}], backlog:{count, estimate, more, tasks}, sprints_planned, readers}`, over the tasks of the board's topic the caller reads.
     For a stored Scrum board: the sprints that take tasks (the active one first, then the planned ones by number), each with its count, its estimate in the board's unit and its first five tasks by rank, then the backlog proper - the open tasks in no sprint (no epic) with the first ten by rank.
+    The backlog's `count` and `estimate` are over its first 1000 tasks by rank and `more` is true when it holds more, so the read does not grow with the topic (rule E-87).
     For another board (and the computed default board) there is no sprint, and the backlog is the tasks not yet begun (category `todo`).
     `query` and `tz` are the hub part of a query as the task list takes it, without an order (`400` at `/query/order`); `sprints_planned` the number of the board's planned sprints; `readers` the per-reader parts of every task of the answer
 - Endpoint: `GET /v1/orgs/{org}/boards/{board}/backlog/tasks`
   - Right: org:member
-  - Body / response: `?sprint=&query=&tz=&cursor=&limit=` → `{tasks, readers, next_cursor, total, estimate}`: one part of the backlog by rank - `sprint` one sprint of the board (`400` at `/sprint` for any other text), else the backlog proper.
+  - Body / response: `?sprint=&query=&tz=&cursor=&limit=` → `{tasks, readers, next_cursor, total, estimate, more}`: one part of the backlog by rank - `sprint` one sprint of the board (`400` at `/sprint` for any other text), else the backlog proper.
     A page starts after the task the cursor names (the cursor names a task, never a rank; `400` at `/cursor` otherwise), `limit` 1 to 200 (default 50).
-    `total` and `estimate` are the part's count and estimate under the same filters
+    `total` and `estimate` are the part's count and estimate under the same filters, over its first 1000 tasks by rank, and `more` is true when it holds more
 
 The board routes of §4.6.12 take `?sprint=`: a stored board of mode `scrum` shows the tasks of one sprint - the one
 `sprint` names, else its active sprint, else none and no card -, its WIP counts are over the tasks of that sprint, and

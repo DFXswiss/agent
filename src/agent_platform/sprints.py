@@ -16,7 +16,8 @@ this tool seals and opens on its computer.
   tasks you may write go to `--to` (a planned sprint of the board) or the backlog, every other open task to the
   backlog; the answer counts the tasks you read -, **`sprint archive`** and **`sprint unarchive`** a planned sprint.
 - **`board backlog`** answers the backlog of a board: its sprints with their first tasks, count and estimate, then the
-  tasks in no sprint; `--sprint` or `--rest` every task of one part, page by page.
+  tasks in no sprint (its count and estimate over its first 1000 tasks by rank, `more` when it holds more, as the hub
+  answers them); `--sprint` or `--rest` every task of one part, page by page.
 - **`task plan`** puts a task into a sprint (`--sprint`) or back into the backlog (`--backlog`) and sets its story
   points (`--points`, 0 to `POINTS_MAX`, `none` to clear); a task is named by its ID or key. A sub-task follows its
   parent: plan the parent.
@@ -277,6 +278,7 @@ def board_backlog(
             "tasks": boards._cards(keys, org, found),
             "total": page.get("total"),
             "estimate": page.get("estimate"),
+            "more": page.get("more"),
         }
     answer = _call(account, "GET", _path(org, "boards", ref, "backlog"))
     names = profiles(account, org)
@@ -300,6 +302,7 @@ def board_backlog(
         "backlog": {
             "count": rest_part.get("count"),
             "estimate": rest_part.get("estimate"),
+            "more": rest_part.get("more"),
             "tasks": boards._cards(keys, org, rest_part.get("tasks") or []),
         },
         "sprints_planned": answer.get("sprints_planned"),
