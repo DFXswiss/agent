@@ -7,8 +7,6 @@ import {
   DEVICE_SORTS,
   deviceNames,
   deviceNeedsAttention,
-  ID_TAIL_MIN,
-  idTail,
   deviceOrder,
   fleetCounts,
   groupNeedsAttention,
@@ -196,18 +194,20 @@ describe('the orders of the devices', () => {
 
 describe('the name of a device', () => {
   const ids = [DEVICE, OTHER, THIRD, '01930014-0000-7000-8000-000000010014'];
+  // in the hub's order: the newest enrolment first
   const listed = (extra: Record<string, unknown>[]) =>
     parseFleet({ ...EMPTY, devices: extra.map((item, index) => deviceJson({ device_id: ids[index], ...item })) })
       .devices;
+  const shownText = (shown: ReadonlyMap<string, unknown>) => JSON.stringify([...shown.values()]);
 
   it('is the label the admin decrypts, alone while no other listed device shows the same', () => {
     const devices = listed([{}, { name_hint: 'Mac mini M4' }]);
     const shown = deviceNames(devices, new Map([[DEVICE, ' Office studio ']]));
-    expect(shown.get(DEVICE)).toEqual({ base: 'Office studio', source: 'label', tail: null });
-    expect(shown.get(OTHER)).toEqual({ base: 'Mac mini M4', source: 'hint', tail: null });
+    expect(shown.get(DEVICE)).toEqual({ base: 'Office studio', source: 'label', number: null });
+    expect(shown.get(OTHER)).toEqual({ base: 'Mac mini M4', source: 'hint', number: null });
   });
 
-  it('carries the shortest end of its ID where the hardware name or a label repeats, without regard to case', () => {
+  it('numbers the devices of a repeated hardware name or label in the order of their enrolment, never by an ID', () => {
     // the owner's case: several devices of one model read the same hardware name
     const devices = listed([{ name_hint: 'Mac mini M4' }, { name_hint: 'mac mini m4 ' }, {}, {}]);
     const labels = new Map([
@@ -215,36 +215,44 @@ describe('the name of a device', () => {
       [ids[3]!, 'rack a'],
     ]);
     const shown = deviceNames(devices, labels);
-    expect([...shown.values()].map((name) => [name.source, name.tail])).toEqual([
-      // the first and the fourth device end alike for four characters: one more tells them apart
-      ['hint', '00014'],
-      ['hint', '0015'],
-      ['label', '0016'],
-      ['label', '10014'],
+    // the oldest enrolment (the last of the hub's order) is no. 1, without regard to case and spaces
+    expect([...shown.values()].map((name) => [name.source, name.number])).toEqual([
+      ['hint', 2],
+      ['hint', 1],
+      ['label', 2],
+      ['label', 1],
     ]);
-    // a label that changes so that it no longer repeats loses the tail, and its twin with it
+    // no part of an ID (calm pages C9)
+    for (const id of ids) expect(shownText(shown)).not.toContain(id.slice(-4));
+    // a label that changes so that it no longer repeats loses its number, and its twin with it
     const renamed = deviceNames(devices, new Map([...labels, [ids[3]!, 'Rack B']]));
-    expect([renamed.get(THIRD)!.tail, renamed.get(ids[3]!)]).toEqual([
+    expect([renamed.get(THIRD)!.number, renamed.get(ids[3]!)]).toEqual([
       null,
-      { base: 'Rack B', source: 'label', tail: null },
+      { base: 'Rack B', source: 'label', number: null },
     ]);
   });
 
-  it('carries the end of its ID when the admin reads no name at all, also for a single device', () => {
-    const devices = listed([{ name_hint: undefined }, { name_hint: '  ' }]);
-    const shown = deviceNames(devices, new Map([[OTHER, '   ']]));
-    expect(shown.get(DEVICE)).toEqual({ base: null, source: 'none', tail: '0014' });
-    expect(shown.get(OTHER)).toEqual({ base: null, source: 'none', tail: '0015' });
-    expect(deviceNames(listed([{ name_hint: undefined }]), new Map()).get(DEVICE)!.tail).toBe('0014');
+  it('keeps the numbers of the devices when a newer one of the same name is enrolled', () => {
+    const before = deviceNames(listed([{ name_hint: 'Mac mini M4' }, { name_hint: 'Mac mini M4' }]), new Map());
+    expect([before.get(DEVICE)!.number, before.get(OTHER)!.number]).toEqual([2, 1]);
+    const newer = parseFleet({
+      ...EMPTY,
+      devices: [
+        deviceJson({ device_id: THIRD, name_hint: 'Mac mini M4' }),
+        deviceJson({ device_id: DEVICE, name_hint: 'Mac mini M4' }),
+        deviceJson({ device_id: OTHER, name_hint: 'Mac mini M4' }),
+      ],
+    }).devices;
+    const after = deviceNames(newer, new Map());
+    expect([after.get(THIRD)!.number, after.get(DEVICE)!.number, after.get(OTHER)!.number]).toEqual([3, 2, 1]);
   });
 
-  it('takes the end of the ID, never its start, which devices enrolled together share', () => {
-    expect(idTail('0193aaaa-0000-7000-8000-00000000abcd', ['0193aaaa-0000-7000-8000-00000000abcd'])).toBe('abcd');
-    expect(idTail('0193AAAA-0000-7000-8000-0000000ABCDE', ['0193aaaa-0000-7000-8000-0000000fbcde'])).toBe('abcde');
-    // an ID shorter than the least tail is the tail; an ID every other one ends with is shown whole
-    expect(idTail('ab', ['xab'])).toBe('ab');
-    expect(idTail('dcba', ['abcdcba'])).toBe('dcba');
-    expect(idTail('xdcba', ['zxdcba'])).toBe('xdcba');
-    expect(ID_TAIL_MIN).toBe(4);
+  it('numbers the devices the admin reads no name of, also a single one, apart from the named ones', () => {
+    const devices = listed([{ name_hint: undefined }, { name_hint: '  ' }, { name_hint: 'Mac mini M4' }]);
+    const shown = deviceNames(devices, new Map([[OTHER, '   ']]));
+    expect(shown.get(DEVICE)).toEqual({ base: null, source: 'none', number: 2 });
+    expect(shown.get(OTHER)).toEqual({ base: null, source: 'none', number: 1 });
+    expect(shown.get(THIRD)).toEqual({ base: 'Mac mini M4', source: 'hint', number: null });
+    expect(deviceNames(listed([{ name_hint: undefined }]), new Map()).get(DEVICE)!.number).toBe(1);
   });
 });

@@ -60,7 +60,7 @@
   "paused": "Paused",
   "hardware": "Hardware",
   "device.unnamed": "Device without a readable name",
-  "device.name-tail": "{name} · …{id}",
+  "device.name-number": "{name} · no. {number}",
   "device.id": "ID of the device",
   "device.title": "Device of the platform",
   "device.gone": "This device is not (or no longer) in the hub's overview.",

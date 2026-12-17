@@ -3709,7 +3709,7 @@ all still shown, in these places:
   hub's order, the newest enrolment first (the default, "newest first"), with a search by name, the further orders
   "needs attention first", name, most VMs, highest CPU use and highest memory use, and the filters state (visible),
   kind and "needs attention" (behind "More filters").
-  The search also finds the hardware name and the ID of a device, also by the end of the ID its name shows; the order "most active sessions" follows the hub's `active`, and the filter state also offers "Paused".
+  The search also finds the hardware name and the ID of a device (pasted from its copy control); the order "most active sessions" follows the hub's `active`, and the filter state also offers "Paused".
 - **One device** `/platform/fleet/:device`: every value of the device listed below (kind, states, reachability, the
   capacity-low badge, the load score beside it ("Load 63%", the hub's `load`, ADR-819 §10, through the component of
   the device card; the landing page and the full list do not show it), the age of its values, version, uptime, the last contact as a relative time with the exact
@@ -3743,10 +3743,9 @@ all still shown, in these places:
   A refusal is a catalog sentence (`403`, `404`, `409` `device_online`,
   `400`), its code a detail on request.
   A retired device is in none of the three pages (the hub lists it no more).
-- No whole ID is on any of these pages: an organization the admin cannot name is "a private organization of another
+- No ID is on any of these pages: an organization the admin cannot name is "a private organization of another
   person" or "an organization without a readable name", a workgroup "Workgroup without a readable name", the session
   of a work VM "one session", each with the copy control of its ID.
-  The one part of an ID a page shows is the end of a device's ID in its name, where the name alone does not tell the device apart (below).
   A failed read is a sentence; its code is a detail
   on request.
   Plurals come from the catalogs.
@@ -3759,7 +3758,8 @@ The data behind these three pages, as the hub delivers it (where each value stan
   badge, the load score ("Load 63%", the hub's `load`, ADR-819), version, uptime, last seen, CPU as cores used of the CPUs present (with the hub's `cpu_share`), memory and
   disk as used of present, network (the hub's rate of the newest sample, else totals), the owning org of an org device
   or the orgs a platform device serves.
-  A device whose name is missing, or whose name more than one listed device shows without regard to case, carries the shortest end of its ID, at least four characters, that no other listed device's ID ends with: "Mac mini M4 · …0015".
+  A device whose name is missing, or whose name more than one listed device shows without regard to case, carries its number among the listed devices of that name in the order of their enrolment, the oldest first: "Mac mini M4 · no. 2" (never a part of its ID, C9).
+  A device enrolled later takes the next number, so the numbers of the others stay; only a device that leaves the list moves the numbers of the devices of its name enrolled after it.
   The hub's `summary`: devices, online, VMs of the whole platform, counted
   before any cap; its figures stand at the top of `/platform/fleet`.
   The summary also counts the paused devices and the active VMs and sessions, and each device carries its active work (`active`) and its `pause`; an older hub without them shows a dash, never a zero.

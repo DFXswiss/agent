@@ -103,10 +103,11 @@ export function deviceOrder(
 // verified events: `KnownNames.devices`), else by the hardware name the runner proposed (`name_hint`, the same for every
 // device of one model), else it has none the admin may read. Several devices can then read the same ("Mac mini"), and
 // a device without a name reads like every other one. So a name that is missing, or that more than one listed device
-// shows (without regard to case and surrounding spaces), gets the shortest end of the device's ID that no other listed
-// device's ID ends with (at least `ID_TAIL_MIN` characters): the same ID the copy control of the row hands out, never a
-// name the hub or the admin does not know. The end of the ID, not its start: the start of a UUIDv7 is its time, which
-// devices enrolled close together share.
+// shows (without regard to case and surrounding spaces), gets its number among the listed devices of that name in the
+// order of their enrolment, the oldest first ("Mac mini M4 · no. 2"): the hub's order of the devices (newest enrolment
+// first), never a name or an ID. No part of an ID is shown (calm pages C9, ADR-796): the ID stays behind the copy
+// control of the row. A device enrolled later takes the next number, so the numbers of the others stay; only a device
+// that leaves the list moves the numbers of the ones enrolled after it.
 
 /** Where the shown name of a device comes from. */
 export type DeviceNameSource = 'label' | 'hint' | 'none';
@@ -115,46 +116,38 @@ export interface DeviceName {
   /** The label or the hardware name; null when the admin's client knows none. */
   readonly base: string | null;
   readonly source: DeviceNameSource;
-  /** The end of the device's ID that tells it apart, null when its name alone does. */
-  readonly tail: string | null;
+  /** The device's number among the listed devices of the same name, the oldest enrolment first; null when its name
+   *  alone tells it apart. */
+  readonly number: number | null;
 }
 
-/** The fewest characters of the end of an ID that tell a device apart. */
-export const ID_TAIL_MIN = 4;
+/** The key that groups devices of the same shown name (no name is a group of its own). */
+const same = (base: string | null): string => (base === null ? '' : `=${base.trim().toLocaleLowerCase()}`);
 
-const compact = (id: string): string => id.replace(/-/g, '').toLowerCase();
-const same = (name: string): string => name.trim().toLocaleLowerCase();
-
-/** The shortest end of `id` (at least `ID_TAIL_MIN` characters, without dashes) that no other of `ids` ends with. */
-export function idTail(id: string, ids: readonly string[]): string {
-  const own = compact(id);
-  const others = ids.map(compact).filter((other) => other !== own);
-  for (let length = Math.min(ID_TAIL_MIN, own.length); length < own.length; length += 1) {
-    const tail = own.slice(-length);
-    if (!others.some((other) => other.endsWith(tail))) return tail;
-  }
-  return own;
-}
-
-/** The name of every listed device (module comment), by device ID. */
+/** The name of every listed device (module comment), by device ID; `devices` in the hub's order, the newest enrolment
+ *  first. */
 export function deviceNames(
   devices: readonly FleetDevice[],
   labels: ReadonlyMap<string, string>,
 ): ReadonlyMap<string, DeviceName> {
-  const bases = devices.map((device): Omit<DeviceName, 'tail'> => {
+  const bases = devices.map((device): Omit<DeviceName, 'number'> => {
     const label = labels.get(device.device_id)?.trim() ?? '';
     if (label !== '') return { base: label, source: 'label' };
     const hint = device.name_hint?.trim() ?? '';
     return hint === '' ? { base: null, source: 'none' } : { base: hint, source: 'hint' };
   });
-  const seen = new Map<string, number>();
-  for (const { base } of bases) if (base !== null) seen.set(same(base), (seen.get(same(base)) ?? 0) + 1);
-  const ids = devices.map((device) => device.device_id);
+  const total = new Map<string, number>();
+  for (const { base } of bases) total.set(same(base), (total.get(same(base)) ?? 0) + 1);
+  // walking the hub's order (newest first), the first device of a group has the highest number
+  const left = new Map(total);
   return new Map(
     devices.map((device, index) => {
       const { base, source } = bases[index]!;
-      const ambiguous = base === null || (seen.get(same(base)) ?? 0) > 1;
-      return [device.device_id, { base, source, tail: ambiguous ? idTail(device.device_id, ids) : null }];
+      const key = same(base);
+      const number = left.get(key)!;
+      left.set(key, number - 1);
+      const ambiguous = base === null || total.get(key)! > 1;
+      return [device.device_id, { base, source, number: ambiguous ? number : null }];
     }),
   );
 }

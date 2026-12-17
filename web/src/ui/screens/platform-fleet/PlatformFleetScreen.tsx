@@ -22,9 +22,9 @@
 // (the admin's orgs, `selectKnownNames`); any other organization, workgroup or device is named by what it is in words
 // ("a private organization of another person"), and the private org of a member the admin knows from a shared org
 // reads "Private – <name>" (`orgName`). A device reads by its label, else by its hardware name; where that name is
-// missing or more than one listed device shows it, the shortest end of its ID that tells it apart follows the name
-// (`deviceNames`). No other ID is on the page: the ID of a device, a VM, a session, an organization or a workgroup is
-// handed out by its copy control. No task, no title, no text of another org is ever read.
+// missing or more than one listed device shows it, its number among the devices of that name in the order of their
+// enrolment follows the name ("Mac mini M4 · no. 2", `deviceNames`). No ID is on the page: the ID of a device, a VM, a
+// session, an organization or a workgroup is handed out by its copy control. No task, no title, no text of another org is ever read.
 //
 // Live (like the monitoring): the overview is read again every `POLL_MS` (the sampling interval of the runners) while
 // a page is visible; values the hub marks stale (`stale_at`) are greyed with their age, counted every second in their
@@ -374,9 +374,9 @@ function DeviceWarnings({ device }: { readonly device: FleetDevice }) {
 interface DeviceItem {
   readonly device: FleetDevice;
   /** The name the page shows: the label the admin reads, else the hardware name, else what the device is in words;
-   *  with the end of its ID where that name alone does not tell it apart (`deviceNames`). */
+   *  with its number among the devices of that name where the name alone does not tell it apart (`deviceNames`). */
   readonly name: string;
-  /** Where the name comes from and the end of the ID it carries. */
+  /** Where the name comes from and the number it carries. */
   readonly shown: ShownName;
 }
 
@@ -394,16 +394,20 @@ const deviceAttributes = (item: DeviceItem) => ({
  *  same on every page, and again whenever a label the admin's client decrypts changes. */
 function useDeviceItems(fleet: Fleet | null, names: KnownNames): readonly DeviceItem[] {
   const { t } = useI18n();
+  const units = useUnits();
   return useMemo(() => {
     const devices = fleet?.devices ?? [];
     const all = deviceNames(devices, names.devices);
     return devices.map((device) => {
       const shown = all.get(device.device_id)!;
       const base = shown.base ?? t('platform-fleet.device.unnamed');
-      const name = shown.tail === null ? base : t('platform-fleet.device.name-tail', { name: base, id: shown.tail });
+      const name =
+        shown.number === null
+          ? base
+          : t('platform-fleet.device.name-number', { name: base, number: units.number(shown.number) });
       return { device, name, shown };
     });
-  }, [fleet, names, t]);
+  }, [fleet, names, t, units]);
 }
 
 /** The name of a device as the way to its page, with the copy control of its ID. */
@@ -415,7 +419,7 @@ function DeviceName({ item }: { readonly item: DeviceItem }) {
         to={devicePath(item.device)}
         data-testid="platform-fleet.device.link"
         data-source={item.shown.source}
-        {...(item.shown.tail !== null && { 'data-tail': item.shown.tail })}
+        {...(item.shown.number !== null && { 'data-number': item.shown.number })}
       >
         {item.name}
       </Link>

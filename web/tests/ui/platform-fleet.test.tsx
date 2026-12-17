@@ -268,9 +268,9 @@ describe('platform overview: the landing page', () => {
     expect(within(studio).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(
       /^2 agent · 1 reserve · 1 work · 1 set aside$/,
     );
-    // its hardware name is no other listed device's: no end of an ID
+    // its hardware name is no other listed device's: no number
     expect(within(studio).getByTestId('platform-fleet.device.link')).toHaveAttribute('data-source', 'hint');
-    expect(within(studio).getByTestId('platform-fleet.device.link')).not.toHaveAttribute('data-tail');
+    expect(within(studio).getByTestId('platform-fleet.device.link')).not.toHaveAttribute('data-number');
     expect(within(studio).getByTestId('platform-fleet.device.broken')).toHaveTextContent('1 VM set aside');
     expect(within(studio).getByRole('meter', { name: 'CPU use of Mac Studio M5 Ultra' })).toHaveAttribute(
       'aria-valuetext',
@@ -280,14 +280,14 @@ describe('platform overview: the landing page', () => {
       'aria-valuetext',
       '75%',
     );
-    // the second device: no name the admin reads (the end of its ID tells it apart), waiting for certification,
+    // the second device: no name the admin reads (its number among the unnamed devices tells it apart, never its ID), waiting for certification,
     // offline and paused, low capacity, no values, no active work
     const unnamed = within(other).getByTestId('platform-fleet.device.link');
-    expect(unnamed).toHaveTextContent(/^Device without a readable name · …0015$/);
+    expect(unnamed).toHaveTextContent(/^Device without a readable name · no. 1$/);
     expect(unnamed).toHaveAttribute('data-source', 'none');
-    expect(unnamed).toHaveAttribute('data-tail', '0015');
+    expect(unnamed).toHaveAttribute('data-number', '1');
     expect(
-      within(other).getByRole('button', { name: /Copy the ID of Device without a readable name · …0015/ }),
+      within(other).getByRole('button', { name: /Copy the ID of Device without a readable name · no. 1/ }),
     ).toBeVisible();
     expect(within(other).getByTestId('platform-fleet.device.paused')).toHaveTextContent(/^Paused$/);
     expect(within(other).getByTestId('platform-fleet.device.paused')).toHaveAttribute('data-tone', 'warn');
@@ -979,7 +979,7 @@ describe('platform overview: retiring a device (ADR-1006)', () => {
     expect(screen.queryByTestId('platform-fleet.retire.online')).toBeNull();
     fireEvent.click(open);
     const dialog = screen.getByTestId('platform-fleet.retire.dialog');
-    expect(dialog).toHaveTextContent('Retire Device without a readable name · …0015 for good');
+    expect(dialog).toHaveTextContent('Retire Device without a readable name · no. 1 for good');
     expect(dialog).toHaveTextContent('disappears from every list, its sessions end and it can never connect again');
     expect(dialog).toHaveTextContent('Nothing is deleted');
     expect(screen.getByTestId('platform-fleet.retire.owed')).toHaveTextContent(
@@ -1036,7 +1036,7 @@ describe('platform overview: retiring a device (ADR-1006)', () => {
     ]);
     const notice = await screen.findByTestId('platform-fleet.retired');
     expect(notice).toHaveAttribute('data-device', OTHER_DEVICE);
-    expect(notice).toHaveTextContent('Device without a readable name · …0015 is retired.');
+    expect(notice).toHaveTextContent('Device without a readable name · no. 1 is retired.');
     expect(within(notice).getByTestId('platform-fleet.retired.org')).toHaveTextContent(
       'An admin of its organization must still remove the device',
     );
@@ -1084,7 +1084,7 @@ describe('platform overview: retiring a device (ADR-1006)', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/platform/fleet'));
     const notice = await screen.findByTestId('platform-fleet.retired');
     expect(notice).toHaveAttribute('data-changed', 'false');
-    expect(notice).toHaveTextContent('Device without a readable name · …0015 was already retired.');
+    expect(notice).toHaveTextContent('Device without a readable name · no. 1 was already retired.');
     expect(within(notice).getByTestId('platform-fleet.retired.nothing')).toBeVisible();
   });
 
@@ -1316,37 +1316,39 @@ describe('platform overview: devices of one model and their work', () => {
   const link = (device: string) =>
     within(devices().find((row) => row.dataset.device === device)!).getByTestId('platform-fleet.device.link');
 
-  it('tells devices of one model and a device without a name apart by the end of their IDs, and follows a label', async () => {
+  it('tells devices of one model and a device without a name apart by their number in the order of enrolment, never by an ID, and follows a label', async () => {
     const w = await adminWorld();
     w.client.on(GET, () => model(w));
     mount(w, at, '/platform/fleet');
     await waitFor(() => expect(devices()).toHaveLength(4));
     expect(devices().map((row) => within(row).getByTestId('platform-fleet.device.link').textContent)).toEqual([
-      'Mac mini M4 · …0014',
-      'Mac mini M4 · …0015',
-      'Mac mini M4 · …0016',
-      'Device without a readable name · …0017',
+      'Mac mini M4 · no. 3',
+      'Mac mini M4 · no. 2',
+      'Mac mini M4 · no. 1',
+      'Device without a readable name · no. 1',
     ]);
     // each name is also the accessible name of its bars and of its copy control
-    expect(screen.getByRole('meter', { name: 'CPU use of Mac mini M4 · …0015' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Copy the ID of Mac mini M4 · …0016' })).toBeVisible();
+    expect(screen.getByRole('meter', { name: 'CPU use of Mac mini M4 · no. 2' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Copy the ID of Mac mini M4 · no. 1' })).toBeVisible();
     // the label its organization gives a device comes first, as soon as the admin's client verified it
     act(() => deviceLabel(w, DEVICE, 'Rack A', 300));
     await waitFor(() => expect(link(DEVICE)).toHaveTextContent(/^Rack A$/));
     expect(link(DEVICE)).toHaveAttribute('data-source', 'label');
-    // the other two still share the hardware name
-    expect(link(OTHER_DEVICE)).toHaveTextContent(/^Mac mini M4 · …0015$/);
+    // the other two still share the hardware name, numbered anew
+    expect(link(OTHER_DEVICE)).toHaveTextContent(/^Mac mini M4 · no. 2$/);
     // a second label the same as the first: both tell themselves apart again
     act(() => deviceLabel(w, OTHER_DEVICE, 'rack a', 301));
-    await waitFor(() => expect(link(OTHER_DEVICE)).toHaveTextContent(/^rack a · …0015$/));
-    expect(link(DEVICE)).toHaveTextContent(/^Rack A · …0014$/);
-    // the label changes: the newest verified one counts, and the tails go
+    await waitFor(() => expect(link(OTHER_DEVICE)).toHaveTextContent(/^rack a · no. 1$/));
+    expect(link(DEVICE)).toHaveTextContent(/^Rack A · no. 2$/);
+    // the label changes: the newest verified one counts, and the numbers go
     act(() => deviceLabel(w, OTHER_DEVICE, 'Rack B', 302));
     await waitFor(() => expect(link(OTHER_DEVICE)).toHaveTextContent(/^Rack B$/));
     expect(link(DEVICE)).toHaveTextContent(/^Rack A$/);
-    // now one device of the model is left with its hardware name: no tail needed
+    // now one device of the model is left with its hardware name: no number needed
     expect(link(THIRD)).toHaveTextContent(/^Mac mini M4$/);
     expect(screen.getByTestId('platform-fleet.screen').textContent).not.toMatch(UUID);
+    // no part of an ID either (calm pages C9)
+    expect(screen.getByTestId('platform-fleet.screen').textContent).not.toMatch(/001[4-7]/);
   });
 
   it('shows the active work apart from the inventory and orders by it; paused beside online', async () => {
@@ -1385,12 +1387,12 @@ describe('platform overview: devices of one model and their work', () => {
     // by VMs the inventory decides: the reserve of six counts there
     sortBy('vms');
     expect(order()).toEqual([DEVICE, THIRD, OTHER_DEVICE, FOURTH]);
-    // by name the shown names, with their tails
+    // by name the shown names, with their numbers
     sortBy('name');
-    expect(order()).toEqual([FOURTH, DEVICE, OTHER_DEVICE, THIRD]);
+    expect(order()).toEqual([FOURTH, THIRD, OTHER_DEVICE, DEVICE]);
   });
 
-  it('finds a device by the end of its ID and filters the paused ones on the full list', async () => {
+  it('finds a device by its ID and filters the paused ones on the full list', async () => {
     const w = await adminWorld();
     w.client.on(GET, () => model(w));
     mount(w, at, '/platform/fleet/all');
@@ -1426,7 +1428,7 @@ describe('platform overview: devices of one model and their work', () => {
     other.client.on(GET, () => model(other));
     mount(other, at, `/platform/fleet/${FOURTH}`);
     expect(await screen.findByTestId('platform-fleet.device.title')).toHaveTextContent(
-      /^Device without a readable name · …0017$/,
+      /^Device without a readable name · no. 1$/,
     );
     expect(screen.queryByTestId('platform-fleet.device.hardware')).toBeNull();
     expect(screen.queryByTestId('platform-fleet.device.pause')).toBeNull();
@@ -1440,7 +1442,7 @@ describe('platform overview: devices of one model and their work', () => {
     expect(figure('active')).toHaveTextContent(/^Aktive Sessions74 aktive VMs$/);
     expect(figure('vms')).toHaveTextContent(/^VMs insgesamt17mit Reserve, gestoppten und beiseitegestellten$/);
     expect(figure('online')).toHaveTextContent(/^Online31 für neue Sessions pausiert$/);
-    expect(link(FOURTH)).toHaveTextContent(/^Gerät ohne lesbaren Namen · …0017$/);
+    expect(link(FOURTH)).toHaveTextContent(/^Gerät ohne lesbaren Namen · Nr. 1$/);
     const row = devices().find((item) => item.dataset.device === DEVICE)!;
     expect(within(row).getByTestId('platform-fleet.device.active')).toHaveTextContent(/^2 Sessions1 aktive VM$/);
     expect(within(row).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(
