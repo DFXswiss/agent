@@ -372,12 +372,12 @@ def _interpreter_scripts(monkeypatch: pytest.MonkeyPatch, scripts: Path, names: 
 
 def test_an_environment_like_the_job_is_fit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     root = _checkout(tmp_path / "repo")
-    monkeypatch.setattr(TOOL, "find_spec",_spec_at({"agent_x": root / "src/agent_x/__init__.py"}))
+    monkeypatch.setattr(TOOL, "find_spec", _spec_at({"agent_x": root / "src/agent_x/__init__.py"}))
     _interpreter_scripts(monkeypatch, tmp_path / "venv/bin", ("agent-x",))
     monkeypatch.setenv("PATH", f"{tmp_path / 'venv/bin'}:/usr/bin:/bin")
     assert TOOL.unfit(root) == []
     # a package that is not importable at all is the tests' ImportError, a script the interpreter lacks theirs too
-    monkeypatch.setattr(TOOL, "find_spec",_spec_at({}))
+    monkeypatch.setattr(TOOL, "find_spec", _spec_at({}))
     (tmp_path / "venv/bin/agent-x").unlink()
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
     assert TOOL.unfit(root) == []
@@ -387,7 +387,7 @@ def test_a_checkout_without_git_is_unfit(tmp_path: Path, monkeypatch: pytest.Mon
     """The workspace's checkout of an agent session holds no `.git`: `git ls-files` of the tests fails there."""
     root = _checkout(tmp_path / "repo")
     (root / ".git").rmdir()
-    monkeypatch.setattr(TOOL, "find_spec",_spec_at({}))
+    monkeypatch.setattr(TOOL, "find_spec", _spec_at({}))
     _interpreter_scripts(monkeypatch, tmp_path / "venv/bin", ())
     assert TOOL.unfit(root) == [
         f"{root} is no git checkout (the tests read `git ls-files`): run in a git clone of the head;"
@@ -415,7 +415,7 @@ def test_a_console_script_path_does_not_find_first_is_unfit(tmp_path: Path, monk
     """The interpreter of a virtual environment called without its `bin` in `PATH` (test_skeleton runs the console
     scripts through `PATH`), or another environment's script first in `PATH`."""
     root = _checkout(tmp_path / "repo", scripts=("agent-x", "agent-y"))
-    monkeypatch.setattr(TOOL, "find_spec",_spec_at({}))
+    monkeypatch.setattr(TOOL, "find_spec", _spec_at({}))
     scripts = tmp_path / "venv/bin"
     _interpreter_scripts(monkeypatch, scripts, ("agent-x", "agent-y"))
     monkeypatch.setenv("PATH", "/usr/bin:/bin")
