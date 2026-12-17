@@ -1243,15 +1243,17 @@ const mibBytes = (mib: number): number => mib * 1024 * 1024;
 
 /** The room for VMs on the host as the runner reports it and the hub judges it (CAPACITY-STATE): the RAM really free
  *  for VMs (a measurement) apart from the RAM promised to the VMs and the VMs waiting in the queue (reservations, not
- *  use). Each figure only where the runner reports it; nothing at all for an older runner that reports none. An
- *  offline device's figures are its last report, and the block says so. */
+ *  use). A runner before CAPACITY-STATE reports one figure instead of the measured free RAM: the room for new VMs
+ *  already less its queue, shown under its own name and never as a measurement. Each figure only where the runner
+ *  reports it; nothing at all for a runner that reports none. An offline device's figures are its last report, and
+ *  the block says so. */
 function VmRoom({ device }: { readonly device: FleetDevice }) {
   const { t } = useI18n();
   const units = useUnits();
   const headingId = useId();
   const figures = memoryFigures(device.capacity);
-  const free = figures.measuredFree ?? figures.roomFree;
-  if (free === null && figures.promised === null && figures.queued === null) return null;
+  const { measuredFree, roomFree } = figures;
+  if (measuredFree === null && roomFree === null && figures.promised === null && figures.queued === null) return null;
   return (
     <section
       className="flex min-w-0 flex-col gap-2"
@@ -1267,9 +1269,16 @@ function VmRoom({ device }: { readonly device: FleetDevice }) {
         </p>
       )}
       <dl className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
-        {free !== null && (
+        {measuredFree !== null && (
           <Metric label={t('platform-fleet.room.free')} testId="platform-fleet.device.room.free">
-            <span data-kind="measured">{units.bytes(mibBytes(free))}</span>
+            <span data-kind="measured">{units.bytes(mibBytes(measuredFree))}</span>
+          </Metric>
+        )}
+        {roomFree !== null && (
+          // a runner before CAPACITY-STATE: its one figure is the room for new VMs already less its queue, no
+          // measurement of the free RAM
+          <Metric label={t('platform-fleet.room.left')} testId="platform-fleet.device.room.left">
+            <span data-kind="room">{units.bytes(mibBytes(roomFree))}</span>
           </Metric>
         )}
         {figures.promised !== null && (

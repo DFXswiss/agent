@@ -91,6 +91,7 @@
   "room.title": "Platz für VMs",
   "room.offline": "Das Gerät ist offline: Das ist seine letzte Meldung.",
   "room.free": "RAM wirklich frei für VMs (gemessen)",
+  "room.left": "Platz für neue VMs (abzüglich der Warteschlange)",
   "room.promised": "RAM den VMs zugesagt (reserviert)",
   "room.queued": "Wartende VMs (reserviert)",
   "room.queued.value": "{count} mit {memory}",

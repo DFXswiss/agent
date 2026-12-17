@@ -1854,6 +1854,14 @@ describe('platform overview: device monitoring judges the physical host only (08
     mem_alarms: alarms,
   });
   /** The room for VMs a current runner reports (CAPACITY-STATE), with the free storage of its VM volume. */
+  /** The five base counters of a capacity. */
+  const CAPACITY_BASE = {
+    vm_memory_budget_mib: 28_672,
+    vm_memory_used_mib: 12_288,
+    vm_slots_total: 0,
+    vm_slots_free: 0,
+    pool_ready: 1,
+  };
   const ROOM = {
     vm_memory_budget_mib: 28_672,
     vm_memory_used_mib: 12_288,
@@ -2015,6 +2023,32 @@ describe('platform overview: device monitoring judges the physical host only (08
     for (const id of ['platform-fleet.device.room.promised', 'platform-fleet.device.room.queued'])
       expect(within(room).getByTestId(id).querySelector('[data-kind]')).toHaveAttribute('data-kind', 'reserved');
     expect(screen.queryByTestId('platform-fleet.device.room.offline')).toBeNull();
+  });
+
+  it('names the one room figure of a runner before CAPACITY-STATE as room less its queue, never as measured', async () => {
+    const w = await adminWorld();
+    // such a runner reports `memory_free_mib` (the room for new VMs already less its queue) without the measured free RAM
+    const older = { ...CAPACITY_BASE, cpus: 24, memory_free_mib: 6144 };
+    w.client.on(GET, () => ({
+      devices: [deviceJson({ latest: sample(new Date().toISOString()), capacity: older })],
+      vms: [],
+      orgs: [],
+      summary: { ...EMPTY_SUMMARY, devices: 1, online: 1 },
+    }));
+    for (const [locale, label] of [
+      ['en', /^Room for new VMs \(less its queue\)6\.0 GiB$/],
+      ['de', /^Platz für neue VMs \(abzüglich der Warteschlange\)6,0 GiB$/],
+    ] as const) {
+      mount(w, at, `/platform/fleet/${DEVICE}`, {}, locale);
+      await screen.findByTestId('platform-fleet.device');
+      openDeviceValues();
+      const left = screen.getByTestId('platform-fleet.device.room.left');
+      expect(left).toHaveTextContent(label);
+      expect(left.querySelector('[data-kind]')).toHaveAttribute('data-kind', 'room');
+      expect(screen.queryByTestId('platform-fleet.device.room.free')).toBeNull();
+      expect(screen.getByTestId('platform-fleet.device.room').querySelector('[data-kind="measured"]')).toBeNull();
+      cleanup();
+    }
   });
 
   it('says honestly what is missing: an old runner, an offline device and a stale sample', async () => {
