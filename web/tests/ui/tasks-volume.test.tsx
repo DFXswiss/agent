@@ -20,10 +20,11 @@ import { MAX_ROWS, ScanStatus } from '../../src/ui/screens/tasks/TaskTable';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { record as attention } from '../core/attention/rows';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 function mount(t: TaskWorld, path: string, element: ReactNode, route: string) {
   const router = createMemoryRouter([{ path: route, element }], { initialEntries: [path] });
-  const app = { store: t.store, tasks: t.context } as never;
+  const app = appStandIn({ store: t.store, tasks: t.context });
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>

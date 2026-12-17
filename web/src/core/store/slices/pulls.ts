@@ -326,6 +326,8 @@ export interface AutoMerge {
   readonly detail: AutoMergeDetail | null;
   readonly refusals: number;
   readonly updatedAt: string | null;
+  /** The person's merge order that covers the link (ADR-1433); absent where none does. */
+  readonly mergeOrder?: string;
 }
 
 /** `auto_merge_read_detail` of contracts/api/objects.json: each value only when the hub names it. */

@@ -11,6 +11,7 @@ of the contract; nothing here names a repository, a workflow or a branch.
 
 `check(op_type, params)`: for a type of `PARTS`, every violation of its part is `params_invalid` with the JSON pointers
 below `/params` (at most `MAX_POINTERS`) and the type's sentence (`SENTENCES`); other types pass.
+`light(params)`: whether a dispatch names a light check of the CI gate (`$defs/light`, ADR-1478), a fact for the hub.
 """
 
 from __future__ import annotations
@@ -40,6 +41,15 @@ SENTENCES: Mapping[str, str] = MappingProxyType(
 """The message of a refusal per type: it explains the contract, the pointers name the fields; it decides nothing."""
 MAX_POINTERS = 32
 SCHEMAS = SchemaSet(ROOT)
+LIGHT_PART = "workflow-dispatch.json#/$defs/light"
+"""The light checks of the CI gate (ADR-1478): a pair of this part is a fact the device names to the hub, which decides
+on it (`agent_runner.github.dispatch_facts`, check H4c of the hub)."""
+
+
+def light(params: Mapping[str, Any]) -> bool:
+    """Whether the parameters of a `github.workflow_dispatch` name a pair of the contract's light checks (`LIGHT_PART`):
+    a fact read from the contract as it is; the device refuses nothing by it."""
+    return not SCHEMAS.errors(LIGHT_PART, dict(params))
 
 
 def check(op_type: str, params: Mapping[str, Any]) -> None:

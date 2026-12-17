@@ -22,7 +22,7 @@
       "$ref": "#/$defs/allowed"
     },
     "allowed": {
-      "description": "The allowlist: the workflows a session may start, one entry per repository and workflow; the repository in any case (GitHub's owner and name are case-insensitive), the workflow's file name below .github/workflows exactly",
+      "description": "The allowlist: the workflows a session may start, one entry per repository and workflow; the repository in any case (GitHub's owner and name are case-insensitive), the workflow's file name below .github/workflows exactly; the light checks of $defs/light are entries as well, which the hub admits only for a task in the working mode coordinator (ADR-1478)",
       "anyOf": [
         {
           "type": "object",
@@ -55,6 +55,77 @@
             },
             "workflow": {
               "const": "golden-regenerate.yaml"
+            },
+            "ref": {},
+            "inputs": {},
+            "github_identity": {}
+          },
+          "required": [
+            "repo",
+            "workflow"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "$ref": "#/$defs/light"
+        }
+      ]
+    },
+    "light": {
+      "description": "ADR-1478: the light checks of the CI gate of ADR-902 (the light workflow set its gate dispatches), one entry per repository and workflow; a pair of this list is also an entry of the allowlist. The device names a request of such a pair to the hub (dispatch_pull.light), and the hub admits it only for a task with the working mode coordinator while its switch coordinator_light_on_push is on (check H4c); every other session gets its light checks from the gate after Review 1",
+      "anyOf": [
+        {
+          "type": "object",
+          "description": "DFXswiss/agent: the required light check (.github/pr-guard.json lifecycle)",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[Dd][Ff][Xx][Ss][Ww][Ii][Ss][Ss]/[Aa][Gg][Ee][Nn][Tt]$"
+            },
+            "workflow": {
+              "const": "platform-pr-check.yml"
+            },
+            "ref": {},
+            "inputs": {},
+            "github_identity": {}
+          },
+          "required": [
+            "repo",
+            "workflow"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "DFXswiss/agent: lint, format and types",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[Dd][Ff][Xx][Ss][Ww][Ii][Ss][Ss]/[Aa][Gg][Ee][Nn][Tt]$"
+            },
+            "workflow": {
+              "const": "platform-static.yml"
+            },
+            "ref": {},
+            "inputs": {},
+            "github_identity": {}
+          },
+          "required": [
+            "repo",
+            "workflow"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "DFXswiss/app: its light workflow (lint, unit tests, builds)",
+          "properties": {
+            "repo": {
+              "type": "string",
+              "pattern": "^[Dd][Ff][Xx][Ss][Ww][Ii][Ss][Ss]/[Aa][Pp][Pp]$"
+            },
+            "workflow": {
+              "const": "pr.yml"
             },
             "ref": {},
             "inputs": {},

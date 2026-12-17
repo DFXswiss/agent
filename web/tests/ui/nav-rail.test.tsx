@@ -14,6 +14,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import type { NavEntry } from '../../src/ui/nav';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Nav } from '../../src/ui/shell/Nav';
+import { appStandIn } from './app-stand-in';
 
 const ME = '0190f000-0000-7000-8000-0000000000e1';
 
@@ -55,7 +56,7 @@ function rail(path: string, options: { org?: string | null; entries?: NavEntry[]
     { initialEntries: [path] },
   );
   render(
-    <AppEnvProvider value={{ app: { store } as never, credentials: {} as never, origin: 'https://hub.example' }}>
+    <AppEnvProvider value={{ app: appStandIn({ store }), credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>
         <RouterProvider router={router} />
       </I18nProvider>

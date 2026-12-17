@@ -14,6 +14,12 @@
 // restart (`broken`). The hub also counts them per device (`group_counts`), gives each device its CPU share
 // (`cpu_share`), each VM the share of its RAM its footprint takes (`memory_share`), every sample its shares of memory
 // and disk, and sums up the whole platform before any cap (`summary`); the client computes none of them.
+//
+// Inventory and work are apart: `group_counts` and `summary.vms` count every VM the hub lists (pool, stopped and set
+// aside ones too); `active` of a device and `summary.active_vms` / `active_sessions` count only the VMs that carry work
+// now by the hub's rule (a fresh sample, neither set aside nor stopped, an agent VM with an occupying session or a
+// running work VM). A device closed for new sessions carries its `pause`; `online` stays its presence. An older hub
+// that sends none of them reads as null ("not known"), never as zero.
 import { isSample, type MetricSample } from '../monitoring/overview';
 import { HubError, type SignedClient } from '../net/signedFetch';
 import {
@@ -60,6 +66,22 @@ export interface FleetDevice extends CapacityFigures {
   readonly cpu_share: number | null;
   /** The listed VMs of the device per group (the hub's). */
   readonly group_counts: Readonly<Record<VmGroup, number>>;
+  /** The work the device's listed VMs carry now (the hub's), null from an older hub. */
+  readonly active: ActiveWork | null;
+  /** The device is closed for new sessions (the hub's `pause`), null while it is open or from an older hub. */
+  readonly pause: DevicePause | null;
+}
+
+/** The work a device carries now (the hub's `active`): occupying sessions of its active agent VMs, its active VMs. */
+export interface ActiveWork {
+  readonly sessions: number;
+  readonly vms: number;
+}
+
+/** Since when and why a platform operator closed a device for new sessions (the operator's ID is left out). */
+export interface DevicePause {
+  readonly at: string;
+  readonly reason: string;
 }
 
 export type VmKind = 'agent' | 'pool' | 'work' | 'ci';
@@ -102,6 +124,12 @@ export interface FleetSummary {
   readonly vms: number;
   /** VMs whose fresh memory sample raised an alarm (08-monitoring.md section 1.1). */
   readonly memory_alarms: number;
+  /** Devices closed for new sessions, online or not; null from an older hub. */
+  readonly paused: number | null;
+  /** VMs that carry work now (`ActiveWork`); null from an older hub. */
+  readonly active_vms: number | null;
+  /** Occupying sessions of the active agent VMs; null from an older hub. */
+  readonly active_sessions: number | null;
 }
 
 export interface Fleet {
@@ -131,6 +159,21 @@ function groupCountsOf(value: unknown): Record<VmGroup, number> | null {
   return Object.fromEntries(GROUPS.map((group) => [group, value[group]])) as Record<VmGroup, number>;
 }
 
+/** The hub's `active` of a device; null when it sent none or a malformed one (shown as "not known"). */
+function activeOf(value: unknown): ActiveWork | null {
+  if (!isRecord(value) || !count(value.sessions) || !count(value.vms)) return null;
+  return { sessions: value.sessions, vms: value.vms };
+}
+
+/** The hub's `pause` of a device; null while it is open, from an older hub, or for a malformed one. */
+function pauseOf(value: unknown): DevicePause | null {
+  if (!isRecord(value) || !isText(value.at) || !isText(value.reason)) return null;
+  return { at: value.at, reason: value.reason };
+}
+
+/** A count of the summary the hub may not send yet (an older hub): null then. */
+const countOrNull = (value: unknown): number | null => (count(value) ? value : null);
+
 function device(item: unknown): FleetDevice | null {
   if (!isRecord(item) || !isText(item.device_id) || (item.kind !== 'platform' && item.kind !== 'org')) return null;
   if (!isText(item.state) || !isTextOrNull(item.owner_org) || !Array.isArray(item.org_ids)) return null;
@@ -159,6 +202,8 @@ function device(item: unknown): FleetDevice | null {
     stale: item.stale === true || latest === null,
     cpu_share: item.cpu_share,
     group_counts: counts,
+    active: activeOf(item.active),
+    pause: pauseOf(item.pause),
   };
 }
 
@@ -209,7 +254,15 @@ function items<T>(value: unknown, parse: (item: unknown) => T | null): T[] {
 function summaryOf(value: unknown): FleetSummary | null {
   if (!isRecord(value) || !count(value.devices) || !count(value.online) || !count(value.vms)) return null;
   if (!count(value.memory_alarms)) return null;
-  return { devices: value.devices, online: value.online, vms: value.vms, memory_alarms: value.memory_alarms };
+  return {
+    devices: value.devices,
+    online: value.online,
+    vms: value.vms,
+    memory_alarms: value.memory_alarms,
+    paused: countOrNull(value.paused),
+    active_vms: countOrNull(value.active_vms),
+    active_sessions: countOrNull(value.active_sessions),
+  };
 }
 
 /** The body of `GET /v1/platform/fleet`; malformed items are left out, a malformed body (also its `summary`) is

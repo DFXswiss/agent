@@ -12,6 +12,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { OrchestratorScreen } from '../../src/ui/screens/orchestrator/OrchestratorScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { taskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 configure({ asyncUtilTimeout: 10_000 });
 
@@ -57,7 +58,7 @@ async function mount(strict: boolean) {
     { initialEntries: ['/orchestrator'] },
   );
   const page = (
-    <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+    <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>
         <RouterProvider router={router} />
       </I18nProvider>
