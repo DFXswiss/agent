@@ -1853,7 +1853,6 @@ describe('platform overview: device monitoring judges the physical host only (08
     mem_state: alarms.length > 0 ? 'full' : 'ok',
     mem_alarms: alarms,
   });
-  /** The room for VMs a current runner reports (CAPACITY-STATE), with the free storage of its VM volume. */
   /** The five base counters of a capacity. */
   const CAPACITY_BASE = {
     vm_memory_budget_mib: 28_672,
@@ -1862,6 +1861,7 @@ describe('platform overview: device monitoring judges the physical host only (08
     vm_slots_free: 0,
     pool_ready: 1,
   };
+  /** The room for VMs a current runner reports (CAPACITY-STATE), with the free disk of its VM volume. */
   const ROOM = {
     vm_memory_budget_mib: 28_672,
     vm_memory_used_mib: 12_288,
