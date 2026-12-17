@@ -106,7 +106,13 @@ def _stored(
     settings.unbind()  # the occasion binds the configuration itself
     if not options.get("removed", False):
         with keys.hub.pool.connection() as connection, connection.transaction():
-            occasions.new_version(connection, UUID(owner), kind, _now(keys), same_account=same_account)
+            # the helper `_new_version` wrote the version already: the write expected the version it replaced, and
+            # the stored one stands for it here
+            row = connection.execute(occasions._STORED_VERSION, (owner, kind)).fetchone()
+            expected = 0 if row is None else int(row[0])
+            occasions.new_version(
+                connection, UUID(owner), kind, _now(keys), expected_version=expected, same_account=same_account
+            )
     effects, notices = Effects(), list[Notification]()
     with keys.hub.pool.connection() as connection, connection.transaction():
         asked = occasions.credential(

@@ -249,7 +249,9 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             same = accounts.same(connection, user, body.account_ref)
         # a new login ends the used-up marks of the own subscription with the write itself (ADR-818 section 6); a
         # refused write rolls it back, and a deadlock with an outbox push runs the write once more (`_in_transaction`)
-        occasions.new_version(connection, user, found_kind, now, same_account=same)
+        occasions.new_version(
+            connection, user, found_kind, now, expected_version=body.expected_version, same_account=same
+        )
         change = records.put_record(
             connection,
             owner=user,
@@ -394,7 +396,14 @@ async def put_device_credential(
         # a renewal of the stored login is the same account and keeps the used-up marks of the own subscription; a
         # login on the device may be another one and ends them with the write (`occasions.new_version`); a deadlock
         # with an outbox push runs the write once more (`_in_transaction`)
-        occasions.new_version(connection, owner_id, kind, now, same_account=body.renewal is not None)
+        occasions.new_version(
+            connection,
+            owner_id,
+            kind,
+            now,
+            expected_version=body.expected_version,
+            same_account=body.renewal is not None,
+        )
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
         change = records.put_record(
             connection,

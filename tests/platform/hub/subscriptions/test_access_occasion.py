@@ -196,6 +196,30 @@ def test_the_marks_end_with_the_write_also_when_the_occasion_fails(desk: Desk, c
     assert _open(desk, key) == 1
 
 
+def test_a_repeat_of_the_stored_record_ends_no_mark(desk: Desk, calls: list[Call]) -> None:
+    """A repeat of the bytes stored already (a client's retry after a lost answer, a device repeating its login) is an
+    idempotent write that stores no new version (`records.put_record`): it ends no mark, also one the new login's own
+    `429` made after the write. Only the write of a new version ends them."""
+    writer, device = desk.scene.writer, desk.scene.device
+    key = limits.own_key(writer.id)
+    _mark(desk, key)
+    first = desk.record(writer, KIND)
+    assert desk.put(writer, first, 0).json() == {"version": 1}
+    assert _open(desk, key) == 0
+    # the same upload again: no new version, the mark made since stays
+    _mark(desk, key)
+    assert desk.put(writer, first, 0).json() == {"version": 1}
+    assert _open(desk, key) == 1
+    # a login on the device, then the same login again
+    request = _request(desk, writer, device)
+    newer = desk.record(writer, KIND, version=2, author=device, record_id=first["header"]["id"])
+    assert _own_device_put(desk.client(device), writer, newer, 1, request).json() == {"version": 2}
+    assert _open(desk, key) == 0
+    _mark(desk, key)
+    assert _own_device_put(desk.client(device), writer, newer, 1, request).json() == {"version": 2}
+    assert _open(desk, key) == 1
+
+
 def test_a_write_aborted_as_a_deadlock_victim_is_run_once_more(
     desk: Desk, calls: list[Call], monkeypatch: pytest.MonkeyPatch
 ) -> None:

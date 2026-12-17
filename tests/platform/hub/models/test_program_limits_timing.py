@@ -537,6 +537,9 @@ def _new_login(keys: Keys, session: str, now: datetime) -> dict[str, list[float]
     figures: dict[str, list[float]] = {}
     with keys.hub.pool.connection() as connection:
         figures["SAME (accounts.same)"] = _slowest(lambda: accounts.same(connection, UUID(writer), "a" * 64))
+    # the version a write of the next one expects: the stored one, so each call ends the mark
+    found = keys.rows(occasions._STORED_VERSION, writer, "claude_subscription")
+    stored = int(found[0][0]) if found else 0
 
     def mark() -> None:
         keys.execute(
@@ -553,7 +556,9 @@ def _new_login(keys: Keys, session: str, now: datetime) -> dict[str, list[float]
 
     def end() -> None:
         with keys.hub.pool.connection() as connection, connection.transaction():
-            occasions.new_version(connection, UUID(writer), "claude_subscription", now, same_account=False)
+            occasions.new_version(
+                connection, UUID(writer), "claude_subscription", now, expected_version=stored, same_account=False
+            )
 
     figures["occasions.new_version (claude_subscription, a mark to end)"] = _slowest_prepared(mark, end)
     [(open_marks,)] = keys.rows(
