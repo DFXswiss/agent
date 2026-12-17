@@ -477,6 +477,9 @@ describe('hub paging', () => {
     // every device of the log is listed; the one the hub did not send with presence unknown
     expect(screen.getAllByTestId('devices.item')).toHaveLength(2);
     expect(within(item(w.others.dev1.id)).getByTestId('devices.item.online')).toHaveTextContent('Status unknown');
+    // without the hub's row and without measured values the card has no capacity: no section of measured values
+    expect(within(item(w.others.dev1.id)).queryByTestId('devices.item.values')).toBeNull();
+    expect(within(item(w.others.dev2.id)).getByTestId('devices.item.values')).toBeInTheDocument();
     expect(screen.queryByTestId('devices.list.load-more')).toBeNull();
     expect(w.client.of(`GET /v1/orgs/${w.org}/devices`).map((call) => call.target)).toEqual([
       `/v1/orgs/${w.org}/devices?limit=200`,
