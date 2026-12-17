@@ -233,6 +233,7 @@ The hub is operated as exactly one process
     `coordinator_review_carry` is the switch of the carry-over of Review 1 and Review 2 in the working mode `coordinator` (ADR-1468); no route of the hub is behind it.
     `coordinator_review1_scope` is the switch of the scoped Review 1 of a later round in the working mode `coordinator` (ADR-1476); no route of the hub is behind it.
     `coordinator_base_merge` is the switch of the prepared base merge in the working mode `coordinator` (ADR-1469); no route of the hub is behind it.
+    `pull_supervision` is the switch of the hub's supervision of unfinished pull request work (ADR-1490): while it is off the job `supervision.sweep` reads and writes nothing; the notices of the kind `supervision` it ordered before are still listed.
     A feature on for `local` and off for `prd` is off in production only through its DNS host (the decision of ADR-906 §11): a production hub's public URL names a DNS host with a zone (`agent_hub.config.parse_public_url` refuses an IP address as its host), never a single-label name such as `localhost`, the one kind of host that reads as `local`.
     Absent from a hub before the switches, which every client reads as off
 - Endpoint: `GET /v1/public/vm-offers` **(rule E-84 point 8, ADR-1085 D14)**
@@ -4557,7 +4558,9 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     They are one prompt per session naming each task's number and its latest event (`text`, ending with the line that it is a notice of the platform), keyed by its newest notice (`id`); `covers` lists the newest undelivered notice of each task that the prompt carries.
     `prompt_id` is the same for every hand-over of the same notice (a UUIDv7 with the key's time and bits of SHA-256 over `monitor.notice:<id>`), `line` the sender line the device shows with it.
     `kind` `coordinator`: the current job of the working mode `coordinator` (ADR-1417 §5) of each task whose newest main session runs on the device and has ended its turn (`idle`, `suspended`), while the job is not delivered: one prompt per job with the hub's text, `id` and `covers` the job's ID, `prompt_id` derived from the job and the session (as an auto-fix order's).
-    The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep, a new job of `coordinator.sweep`); the device also fetches with the branch keeper's tick; read-logged `read.device.notices`.
+    `kind` `supervision`: a wake of the hub's supervision of unfinished pull request work (ADR-1490 §3), listed for the task's newest main session on the device while it has ended its turn (`idle`, `suspended`).
+    It is listed while the wake is the task's newest supervision row, was not delivered, is younger than a day and no input of a person came after it: one prompt per wake with the hub's text, `id` and `covers` the wake's ID, `prompt_id` derived from the wake and the session.
+    The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep, a new job of `coordinator.sweep`, a wake of `supervision.sweep`); the device also fetches with the branch keeper's tick; read-logged `read.device.notices`.
     A notice is new work: a device whose runner is below the minimum runner version (KONZEPT E-89, ADR-1299) is listed none, and the failover sweep continues its resting orchestrator session elsewhere.
 - Endpoint: `POST /v1/device/notices/{id}` **(ADR-1316 P4)**
   - Right: device:any
@@ -4567,6 +4570,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A device below the minimum runner version still reports the outcome of a notice it was handed before.
     `kind` `coordinator` (ADR-1417 §5): `delivered` marks the task's current job delivered once (audit `task.mode_driver {mode, step}` by the device); `held` and `refused` change nothing.
     A job that is not the current job of a session the device runs is `404`, `covers` other than the job alone `400`; while another transaction holds the mode's row longer than 50 ms `503 unavailable` with `Retry-After: 1`.
+    `kind` `supervision` (ADR-1490 §3): `delivered` records the wake's delivery once (audit `task.supervision {event, reason, pulls}` by the device); `held` and `refused` change nothing.
+    A wake that is not one of the session's on the device is `404`, `covers` other than the wake alone `400`; while another transaction holds the task's row longer than 50 ms `503 unavailable` with `Retry-After: 1`.
 - Endpoint: `POST /v1/device/auto-merge-attempts` **(ADR-695)**
   - Right: device:wg
   - Request → Response: `{ids:[uuid]}` (1–100: the auto-merge attempts the device holds rows of that are not reported yet, its oldest first) → `{settled:[uuid]}`: of the IDs asked, in the order asked and each once, those the hub no longer awaits - no pull-request link is `merging` with the attempt any more (`hub.auto_merge_state.attempt`, `agent_hub.automerge.store.settled`):

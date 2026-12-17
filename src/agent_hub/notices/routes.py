@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
+from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -28,16 +29,17 @@ from agent_hub.http.routing import HubRouter
 from agent_hub.monitorops.notices import LIST_MAX
 from agent_hub.workgroups.routes import path_id
 
-from . import coordinator, monitor
+from . import coordinator, monitor, supervision
 
 router = HubRouter()
 NOTICE_HINT = "notice_now"
 """The content-free hint to the device that is to hand a notice now (`03-api.md` section 6.2)."""
-KINDS = (monitor.KIND, coordinator.KIND)
+KINDS = (monitor.KIND, coordinator.KIND, supervision.KIND)
 OUTCOMES = ("delivered", "held", "refused")
 OUTCOMES_OF: dict[str, Callable[..., dict[str, Any]]] = {
     monitor.KIND: monitor.outcome,
     coordinator.KIND: coordinator.outcome,
+    supervision.KIND: supervision.outcome,
 }
 """The function of each kind that takes the device's outcome of one of its notices."""
 CODE_MAX = 64
@@ -47,7 +49,7 @@ class OutcomeBody(Strict):
     """Body of `POST /v1/device/notices/{id}`: the kind, the outcome, the session the prompt went to, the stored notices
     it carried (the listed `covers`) and the guest's code of a refusal."""
 
-    kind: Literal["monitor", "coordinator"]
+    kind: Literal["monitor", "coordinator", "supervision"]
     outcome: Literal["delivered", "held", "refused"]
     session_id: Uuid7
     covers: Annotated[list[Uuid7], Field(min_length=1, max_length=LIST_MAX)]
@@ -67,19 +69,20 @@ async def _in_transaction[T](context: HubContext, work: Callable[[Any], T], *, r
 @router.get("/v1/device/notices", auth="device", right="device:any", read_resource="device.notices")
 async def get_notices(context: Context, principal: ActiveDevice) -> dict[str, Any]:
     """`{notices}`: every kind's open notices of the calling device (module docstring)."""
-    device = device_id(principal)
-    return {"notices": await _in_transaction(context, lambda connection: _listed(connection, device), read=True)}
+    device, now = device_id(principal), context.clock()
+    return {"notices": await _in_transaction(context, lambda connection: _listed(connection, device, now), read=True)}
 
 
-def _listed(connection: Any, device: UUID) -> list[dict[str, Any]]:
+def _listed(connection: Any, device: UUID, now: datetime) -> list[dict[str, Any]]:
     # KONZEPT E-89: a notice is new work, and a device below the minimum runner version gets none; it still reports
     # the outcome of a notice it was handed before
     if runner_version.device_below(connection, device):
         return []
-    # one answer holds at most LIST_MAX notices: the coordinator's jobs take the room the monitor notices leave, and
-    # the rest are listed with a later fetch once these are delivered
+    # one answer holds at most LIST_MAX notices: the coordinator's jobs take the room the monitor notices leave, the
+    # supervision's wakes the room both leave, and the rest are listed with a later fetch once these are delivered
     found = monitor.listed(connection, device)
-    return [*found, *coordinator.listed(connection, device, LIST_MAX - len(found))]
+    found += coordinator.listed(connection, device, LIST_MAX - len(found))
+    return [*found, *supervision.listed(connection, device, LIST_MAX - len(found), now)]
 
 
 @router.post("/v1/device/notices/{id}", auth="device", right="device:any")

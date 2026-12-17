@@ -1,0 +1,99 @@
+"""The facts of the hub's supervision of a task (ADR-1490 section 1), read from the hub's own tables only.
+
+- The newest input of a person is the one definition of the attention record and of the system's booking
+  (`agent_hub.attention.store.person_input`): a prompt event or a turn a person typed into the pane; a prompt of the
+  platform is none.
+- The turn end is the newest `idle` of the newest main session after its newest `working` that has no reason: the
+  guest's `Stop` hook ends a turn so (`agent_guest.hook_addons.idle`); a credit, budget or quota pause, a cut of the
+  device and an ended start carry a reason, and a stop of a person ends the session (`stopping`, `stopped`).
+- A stop or an interrupt of a person is read as the platform's failover reads it (`agent_hub.sessions.failover.held`).
+- The attention record is derived now (`agent_hub.attention.derive`), so the decision never reads a stale record.
+- The pull requests are those of ADR-1137's state of the core repositories (`hub.core_pull`) that the task changed
+  after the newest input of a person: a link of the task (`hub.core_pull_task`) with a role that moves the head
+  (`HEAD_ROLES`) at a later time. A link the task only read, commented or reviewed, a link from the title and a
+  pull request the task changed only before that input are not taken: an open draft alone is never work. Of those, a
+  pull request that is merged or closed, a release pull request and one whose current head is in a conflict GitHub
+  reports for it (the watch of ADR-608 and the fix of ADR-1088 tell that) are left out. The reviews are the newest
+  record of each run at the current head (`hub.core_review`), as the coordinator mode reads them.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.attention.derive import RUNNING_OPERATION_STATES, derive
+from agent_hub.attention.store import person_input, read_inputs_all
+from agent_hub.sessions import failover
+
+from .rules import Facts, Pull
+
+Connection = psycopg.Connection[Any]
+HEAD_ROLES = ("created", "pushed", "resolved_conflicts", "rebased")
+"""The roles of a task's link that move the pull request's head (`hub.core_pull_task.role`, ADR-650)."""
+_TASK = (
+    "SELECT t.state <> 'closed', EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = t.id"
+    " AND m.mode = 'coordinator' AND m.state = 'on'), {person},"
+    " EXISTS (SELECT 1 FROM hub.operation o WHERE o.task_id = t.id AND o.state = ANY(%s))"
+    " FROM hub.task t WHERE t.id = %s"
+)
+_SESSION = (
+    "SELECT s.id, s.state, (SELECT i.received_at FROM hub.session_transition i WHERE i.session_id = s.id"
+    " AND i.state = 'idle' AND i.reason IS NULL AND i.seq > COALESCE((SELECT max(w.seq) FROM hub.session_transition w"
+    " WHERE w.session_id = s.id AND w.state = 'working'), 0) ORDER BY i.seq DESC LIMIT 1)"
+    " FROM hub.session s WHERE s.task_id = %s AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1"
+)
+_REVIEW = (
+    "(SELECT v.result FROM hub.core_review v WHERE v.repo_id = p.repo_id AND v.number = p.number"
+    " AND v.head_sha = p.head_sha AND v.run = {run} ORDER BY v.at DESC, v.comment_id DESC LIMIT 1)"
+)
+_PULLS = (
+    "SELECT DISTINCT ON (p.id) p.id, r.full_name, p.number, p.head_sha, p.read_at, "
+    + _REVIEW.format(run=1)
+    + ", "
+    + _REVIEW.format(run=2)
+    + " FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
+    " JOIN hub.core_repo r ON r.id = p.repo_id"
+    " WHERE ct.task_id = %s AND ct.role = ANY(%s) AND ct.at > %s AND r.full_name IS NOT NULL AND r.unlisted_at IS NULL"
+    " AND p.state = 'open' AND NOT p.release"
+    " AND NOT (p.mergeable = 'conflict' AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha)"
+    " ORDER BY p.id"
+)
+
+
+def read(connection: Connection, task_id: UUID, now: datetime) -> Facts | None:
+    """The facts of the task (module docstring), None for an unknown task."""
+    task = connection.execute(
+        _TASK.format(person=person_input("t.id")), (list(RUNNING_OPERATION_STATES), task_id)
+    ).fetchone()
+    if task is None:
+        return None
+    task_open, coordinator, person_at, running = task
+    session = connection.execute(_SESSION, (task_id,)).fetchone()
+    session_id, state, ended = session if session is not None else (None, None, None)
+    stopped, interrupted = failover.held(connection, session_id) if session_id is not None else (False, False)
+    record = derive(read_inputs_all(connection, [task_id], now)[task_id].inputs)
+    pulls: list[Pull] = []
+    unread = False
+    if person_at is not None:
+        for row in connection.execute(_PULLS, (task_id, list(HEAD_ROLES), person_at)).fetchall():
+            pull_id, repo, number, head, read_at, review1, review2 = row
+            pulls.append(Pull(cast(UUID, pull_id), repo, number, head, review1, review2))
+            unread = unread or (ended is not None and read_at < ended)
+    return Facts(
+        task_open=bool(task_open),
+        coordinator=bool(coordinator),
+        session_id=cast(UUID | None, session_id),
+        session_state=state,
+        person_at=person_at,
+        turn_ended_at=ended,
+        stopped=stopped,
+        interrupted=interrupted,
+        attention=(record.category, record.reason),
+        running=bool(running),
+        pulls=tuple(pulls),
+        unread=unread,
+    )

@@ -1156,6 +1156,11 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
   - Columns: `wg_id`, `epoch`, `tag` (the link of `pr_link`), `seq`, `at`, `review1` NULL and `review2` NULL (both or neither; `none` for a base without A38 reviews)
   - Keys: PK (`wg_id`, `epoch`, `tag`, `seq`)
   - Notes: the review facts a device reported with a merged link: a first row without words while it has read none (the link waits for its facts and keeps its task open, `agent_hub.tasks.obligations.waits_for_facts`), then every change of the read words; append-only (`hub.refuse_change()`, E-66).
+- Table: `task_supervision` [AO] **(new, ADR-1490)**
+  - Columns: `id` PK, `org_id`, `task_id`, `session_id`, `event` (`woken`, `delivered`, `escalated`, `cleared`), `key` (SHA-256 of the unfinished heads), `person_at` NULL (the newest input of a person the case is under),
+    `heads` jsonb array (per core pull request its `core_pull.id`, head commit and review results), `wake_id` NULL (exactly for `delivered`), `reason` NULL (`no_progress`, `undelivered`, `limit`; exactly for `escalated`), `at`
+  - Keys: index (`task_id`, `at`, `id`), UNIQUE (`wake_id`) WHERE `event` = `delivered`, index (`at`, `id`) WHERE `event` = `woken`
+  - Notes: the hub's supervision of unfinished pull request work of a task (hub migration `20261217164326_task_supervision`, `agent_hub.supervision`): its wakes of the task's main session, their delivery, the escalation to people and its clearing; the state of a task is its newest rows; append-only (`hub.refuse_change()`, E-66).
 - Table: `telegram_bot_use`
   - Columns: `id` PK (the row's own ID), `credential_id` (the record's ID, no foreign key; UNIQUE among the rows without `removed_at`: partial index `telegram_bot_use_credential_id_key`), `owner_id` (UNIQUE among the rows without `removed_at`: partial index `telegram_bot_use_owner_id_key`), `bot_id` bigint (UNIQUE among the claimed rows without `removed_at`:
     partial index `telegram_bot_use_bot_id_key`), `state` CHECK in (`unchecked`,`ok`,`token_revoked`,`conflict`,`unreachable`,`mismatch`), `refused`, `blocked` (counters), `state_at`, `device_id` NULL, `claimed`, `removed_at` NULL (CHECK `telegram_bot_use_removed_unclaimed`: a removed row is never claimed); the writer holds no DELETE right

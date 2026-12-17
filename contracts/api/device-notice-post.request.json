@@ -9,7 +9,8 @@
       "type": "string",
       "enum": [
         "monitor",
-        "coordinator"
+        "coordinator",
+        "supervision"
       ]
     },
     "outcome": {

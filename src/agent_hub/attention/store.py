@@ -154,7 +154,10 @@ _INPUTS = (
     " EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.session_id IS NOT NULL AND l.outcome IS NULL),"
     " s.github_wait_until, s.retry_until,"
     # rule 3a: the newest input of a person (`person_input`), the record's cut-off and the question it shows now
-    " {person}, a.asked_since, a.ref_id"
+    " {person}, a.asked_since, a.ref_id,"
+    # rule 6 (ADR-1490): the task's newest row of the hub's supervision is an escalation under that newest input
+    " COALESCE((SELECT v.event = 'escalated' AND v.person_at IS NOT DISTINCT FROM {person}"
+    " FROM hub.task_supervision v WHERE v.task_id = t.id ORDER BY v.at DESC, v.id DESC LIMIT 1), false)"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"
@@ -370,6 +373,7 @@ def _read(
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent, org_id = row[:10]
     _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to, pulls_open = row[10:20]
     github_wait, retry_until = row[20:22]
+    pulls_unfinished = row[25]
     inputs = Inputs(
         task_state=state,
         task_reason=reason,
@@ -394,6 +398,7 @@ def _read(
         retry_until=retry_until,  # the query keeps only a time that has not passed
         pulls_open=bool(pulls_open),
         conflict_untold=state == "idle" and untold,
+        pulls_unfinished=bool(pulls_unfinished),
     )
     return Read(inputs, int(total), int(active), state_at)
 

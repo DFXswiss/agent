@@ -1,0 +1,89 @@
+# ADR-1490: The hub supervises a session that stops with unfinished pull request work
+
+Status: Proposed (2026-12-17).
+Amends [ADR-076](076-situation-view-and-attention-categories.md) (the attention reason `blocked/pulls_unfinished` of rule 6) and [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P4 (the notice kind `supervision`).
+
+- [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
+- Deviates from DESIGN.md: no
+- Summary: Behind the feature switch `pull_supervision`, the hub wakes a main session once when it ended its turn normally while a pull request its task changed after the newest input of a person lacks a clean Review 1 or Review 2 of its current head.
+  When that wake does not finish the work, never reaches the session, or a third case comes under the same input, the hub shows the task as `blocked/pulls_unfinished` instead of "waiting for the merge".
+  The hub decides from its own state only, never from the text of a prompt or an answer, and never from an open draft alone.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+The incident of 2026-12-17 (task `01a27edc`, read from its audit rows):
+
+- 16:20:23 UTC: a person ordered the session to fix the conflicts of two activation drafts and to run their tests and reviews, without merge or deployment.
+- 16:20:46: the session pushed the app draft; 16:21:18 it opened the backend draft that replaced an obsolete one, 16:21:35 it resolved its conflicts, 16:22:06 it pushed it.
+- 16:21:58 to 16:22:14: a conflict notice of the platform woke the session for one more turn (`working` with the reason `platform_prompt`).
+- 16:22:14: the turn ended normally (`session.idle` without a reason, the guest's `Stop` hook); its last answer said that both drafts were free of conflicts and that the reviews and tests of both were still to do.
+- 16:23:57: two feature pull requests of the task were reported merged (`pr.outcome`).
+- No `session.control` stop or interrupt, no question and no approval: nothing a person did held the session.
+- Nothing woke the session until a person wrote again at 16:31:41; meanwhile the task showed `needs_decision/merge` ("waiting for the merge"), because it had open pull requests, although both were unreviewed drafts.
+
+Why nothing woke it:
+
+- The platform wakes a session that ended its turn only for a few causes: an operation that answered `pending` becoming final, the end of a subagent's turn (#886), a conflict (ADR-608, ADR-1088), an obligation of a merged pull request (ADR-1153), a job of the working mode `coordinator` (ADR-1417), and the answer of ADR-497 to a turn that names a moved target branch.
+- None of them applies to a turn that ends normally with the instruction's review work outstanding on pull requests that have no conflict and were not merged.
+- The coordinator mode drives exactly this process, but only for a task a person switched it on for, and only for one pull request of the task.
+- The attention rule 6 derives `merge` from any open pull request of the task, whatever its review state.
+
+## Decision
+
+### 1. The facts
+
+The hub reads only its own tables (`agent_hub.supervision.facts`):
+
+- The newest input of a person, as the attention record reads it (`agent_hub.attention.store.person_input`): a prompt event or a turn a person typed into the pane.
+- The newest main session and its normal turn end: its newest `idle` after its newest `working` that has no reason.
+  The guest's `Stop` hook ends a turn so; a credit, budget or quota pause, a cut of the device and a failure carry a reason, and a person's stop ends the session (`stopping`, `stopped`).
+- A stop or an interrupt of a person (`session.control`), read as the failover reads it (`agent_hub.sessions.failover.held`).
+- The attention record, derived at the decision (`agent_hub.attention.derive`).
+- The pull requests of the hub's state of the core repositories (ADR-1137) that the task changed after the newest input of a person: a link of the task (`hub.core_pull_task`) with a role that moves the head (`created`, `pushed`, `resolved_conflicts`, `rebased`) at a later time.
+  A link the task only read, commented or reviewed, a link by the title and a pull request changed only before that input are not taken: an open draft alone is never work.
+  A merged or closed pull request, a release pull request and a head in a conflict GitHub reports for it are left out; the conflict has its own rules (ADR-608, ADR-1088).
+- The newest Review 1 and Review 2 record of each such head (`hub.core_review`); a head lacks its reviews unless both are `no_defect`.
+
+### 2. The decision
+
+The job `supervision.sweep` decides every candidate task once a minute, each in a transaction of its own (`agent_hub.supervision.store.step`, the rule `agent_hub.supervision.rules.decide`):
+
+- Nothing to supervise (`resolved`): the task is closed, the mode `coordinator` is on, a person stopped the session or interrupted its last turn, or no pull request of section 1 lacks a review.
+- Not now (`wait`): the session did not end its turn normally after the newest input of a person (it works, starts, failed, a person's prompt waits), the turn ended less than two minutes ago, an operation of the task runs, the hub has not read a pull request since the turn ended, or the attention record is anything but `merge`, `done/idle` or `blocked/pulls_unfinished`.
+  So a question, an approval, a refused operation, a credit or quota wait, an urgency hold, a GitHub or model wait and an untold conflict keep their own record and their own way on.
+- A case: the hub wakes the session once for the set of unfinished pull requests and their heads (`woken`).
+- It escalates the case once, as `blocked/pulls_unfinished`, when the session ended a turn after the wake was delivered and the set did not change (`no_progress`), when the wake was not delivered within 15 minutes (`undelivered`), or when two wakes were given under the same input of a person already (`limit`).
+- A new head is progress: it is a new case under the same input and gets the second wake.
+- An escalation is cleared (`cleared`) once nothing is to supervise; a new input of a person lifts it at once, because the attention record counts it only under the input it was made under.
+
+Each decision appends one row to `hub.task_supervision` (append-only, E-66) and the audit row `task.supervision {event, reason, pulls}` by the hub.
+Nothing repeats: one wake per set of heads and input, at most two wakes per input, one escalation per case.
+
+### 3. The wake
+
+- The wake is a notice of the kind `supervision` of `GET /v1/device/notices` (ADR-1316 P4), listed for the task's newest main session on its device while that session has ended its turn, while the wake is the task's newest row, was not delivered and no input of a person came after it.
+- The hub writes its text (`agent_hub.supervision.texts`): the pull requests with their heads and what is missing, the request to continue with the work the instructions authorize and to keep every limit of the instructions (for example draft only, no merge, no deployment), and the request to say in one sentence why when the instructions do not authorize it or something blocks it.
+- The device hands the text unchanged as a platform prompt with the cause of the branch keeper's notice and reports `delivered` (audit `task.supervision` by the device); it decides nothing (E-76).
+- A runner of version 3 drops a notice of an unknown kind, so the runner version and the hub's minimum become 4 (E-89).
+
+### 4. The attention record
+
+- Rule 6 of ADR-076 gets the reason `blocked/pulls_unfinished` (ref: the main session), after `conflict_untold` and before `merge`, for an idle task whose newest supervision row is an escalation under the newest input of a person.
+- Its situation is "stuck": a person opens the task and writes to the agent; the notification of a new `blocked` occasion tells the owner (ADR-076 section 5).
+
+## Consequences
+
+- The session of the incident would have been woken at about 16:24:14 with both drafts and their missing reviews named, and the task would have been shown as stuck instead of "waiting for the merge" had the wake not helped.
+- An instruction that asks only for part of the work (for example "only fix the conflicts") costs one wake, which the session answers with one sentence; the task is then shown to a person.
+- Not covered: pull requests outside the core repositories the hub keeps (ADR-1137), checks (only the reviews of the head are read), work that is not a pull request, and subagent sessions (their main session is supervised).
+- Data change: the table `hub.task_supervision` (migration `20261217164326_task_supervision`); contract changes in `contracts/changes/PULL-SUPERVISION.md`.
+- Roll-out: runners first, then the hub (runner version 4, [platform-release.md §1.2](../runbooks/platform-release.md#12-a-release-that-raises-the-runner-version)); the switch is on only where `src/agent_hub/features.json` says so.
+
+## Alternatives
+
+- **Read the session's last answer** (as ADR-497 does for a moved target branch): the hub does not read answers, and a text pattern misses every wording it does not know.
+- **Wake every task with an open draft**: an open draft is no instruction; a person may have stopped the work on purpose.
+- **Let the client poll and remind**: the client is not always open, and the hub decides coordination (E-88).
+- **Switch the coordinator mode on for every task**: the mode is opt-in by the owner's decision of 2026-12-16 (ADR-1417).

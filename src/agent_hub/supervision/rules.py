@@ -1,0 +1,185 @@
+"""The decision of the hub's supervision of a task (ADR-1490 section 2), a pure function of the facts and the task's
+earlier rows of `hub.task_supervision`.
+
+`case(facts, now)` names what the facts say:
+
+- `RESOLVED`: nothing is to supervise - the task is closed, the working mode `coordinator` runs its pull requests, a
+  person stopped the newest main session or interrupted its last turn, there is no input of a person, or no pull
+  request the task changed after that input lacks a clean review at its current head.
+- `WAIT`: maybe later - the newest main session did not end its turn normally after the newest input of a person (it
+  works, starts, failed, a person's prompt waits, or its turn ended for a credit, a quota or a device), the turn ended
+  less than `GRACE` ago, an operation of the task runs, the task's attention record is not one of `QUIET` (a question,
+  an approval, a refused operation, a wait the platform continues by itself, an untold conflict: their own record
+  shows them), or the hub has not read a pull request since the turn ended.
+- a `Case`: the unfinished pull requests and their key.
+
+`decide(facts, rows, now)` then answers at most one new row:
+
+- a `Case` whose key has no wake under the same input of a person: `woken`, unless `MAX_WAKES` wakes were given under
+  that input already, then `escalated` with the reason `limit`;
+- a `Case` whose wake was delivered and whose session ended a turn after the delivery without changing what is
+  unfinished: `escalated` with `no_progress`;
+- a `Case` whose wake was not delivered within `DELIVERY_BOUND`: `escalated` with `undelivered`;
+- `RESOLVED` while the task's newest row is `escalated`: `cleared`.
+
+Nothing else writes a row: a case that is already escalated is escalated once, so neither a wake nor an escalation
+repeats, and a person's new input starts a new count.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+GRACE = timedelta(seconds=120)
+"""How long the hub waits after a turn ended before it decides: the review comment a session posts at the end of its
+turn reaches the hub's state of the pull requests within the reader's interval of 60 seconds (ADR-1137)."""
+DELIVERY_BOUND = timedelta(minutes=15)
+"""How long a wake may wait for its delivery before the task is shown to people (`undelivered`)."""
+MAX_WAKES = 2
+"""The wakes of one task under one input of a person: a third case under the same input is shown to people."""
+TURN_ENDED = ("idle", "suspended")
+"""The states of the newest main session in which its turn has ended."""
+QUIET = frozenset({("needs_decision", "merge"), ("done", "idle"), ("blocked", "pulls_unfinished")})
+"""The attention records under which the hub supervises: the task shows nothing else a person or the platform does."""
+REVIEWED = "no_defect"
+WOKEN, DELIVERED, ESCALATED, CLEARED = "woken", "delivered", "escalated", "cleared"
+NO_PROGRESS, UNDELIVERED, SPENT = "no_progress", "undelivered", "limit"
+RESOLVED, WAIT = "resolved", "wait"
+
+
+@dataclass(frozen=True)
+class Pull:
+    """A pull request the task changed after the newest input of a person (ADR-1137's state): its repository, number,
+    current head and the newest result of Review 1 and Review 2 at that head (None: no review of the head)."""
+
+    pull_id: UUID
+    repo: str
+    number: int
+    head: str
+    review1: str | None
+    review2: str | None
+
+    @property
+    def unfinished(self) -> bool:
+        """A clean Review 1 or Review 2 of the current head is missing."""
+        return self.review1 != REVIEWED or self.review2 != REVIEWED
+
+    def json(self) -> dict[str, Any]:
+        """The entry of a row's `heads`: the core pull request by its row, never its repository or number."""
+        return {"id": str(self.pull_id), "head": self.head, "review1": self.review1, "review2": self.review2}
+
+
+@dataclass(frozen=True)
+class Facts:
+    """What the hub holds of a task (`agent_hub.supervision.facts.read`)."""
+
+    task_open: bool
+    coordinator: bool
+    session_id: UUID | None
+    session_state: str | None
+    person_at: datetime | None
+    """The hub's time of the newest input of a person (`agent_hub.attention.store.person_input`)."""
+    turn_ended_at: datetime | None
+    """When the hub received the newest main session's normal turn end (`idle` without a reason after its newest
+    `working`); None without one."""
+    stopped: bool
+    interrupted: bool
+    attention: tuple[str, str]
+    running: bool
+    """An operation of the task is accepted or executing."""
+    pulls: tuple[Pull, ...]
+    """The open pull requests the task changed after `person_at` with a head that is not in a conflict, each once."""
+    unread: bool
+    """One of them was not read by the hub since the turn ended."""
+
+
+@dataclass(frozen=True)
+class Case:
+    """Unfinished pull requests of a task, by their key (`key_of`)."""
+
+    key: str
+    pulls: tuple[Pull, ...]
+
+
+@dataclass(frozen=True)
+class Row:
+    """A row of `hub.task_supervision` (`agent_hub.supervision.store`)."""
+
+    id: UUID
+    event: str
+    key: str
+    person_at: datetime | None
+    session_id: UUID
+    at: datetime
+    wake_id: UUID | None = None
+    reason: str | None = None
+
+
+@dataclass(frozen=True)
+class Decision:
+    """The one row to append: its event, its reason (`escalated` only) and the case it is for (None for `cleared`)."""
+
+    event: str
+    reason: str | None = None
+    case: Case | None = None
+
+
+def key_of(pulls: Sequence[Pull]) -> str:
+    """The key of unfinished pull requests: SHA-256 over their repositories, numbers and heads, in order."""
+    text = "\n".join(sorted(f"{pull.repo}#{pull.number}@{pull.head}" for pull in pulls))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def case(facts: Facts, now: datetime) -> Case | str:
+    """What the facts say (module docstring): `RESOLVED`, `WAIT` or a `Case`."""
+    if not facts.task_open or facts.coordinator or facts.stopped or facts.interrupted or facts.person_at is None:
+        return RESOLVED
+    unfinished = tuple(pull for pull in facts.pulls if pull.unfinished)
+    if not unfinished and not facts.unread:
+        return RESOLVED
+    ended = facts.turn_ended_at
+    if facts.session_state not in TURN_ENDED or ended is None or ended <= facts.person_at:
+        return WAIT
+    if facts.running or facts.attention not in QUIET or now - ended < GRACE or facts.unread:
+        return WAIT
+    return Case(key_of(unfinished), unfinished)
+
+
+def decide(facts: Facts, rows: Sequence[Row], now: datetime) -> Decision | None:
+    """The row to append for the task, None for none (module docstring). `rows` are the task's rows, oldest first."""
+    found = case(facts, now)
+    newest = rows[-1] if rows else None
+    if found == RESOLVED:
+        return Decision(CLEARED) if newest is not None and newest.event == ESCALATED else None
+    if not isinstance(found, Case) or _escalated(newest, found, facts):
+        return None  # escalated once: neither a wake nor an escalation repeats
+    current = [row for row in rows if row.event == WOKEN and row.person_at == facts.person_at]
+    wake = next((row for row in current if row.key == found.key), None)
+    if wake is None:
+        return Decision(ESCALATED, SPENT, found) if len(current) >= MAX_WAKES else Decision(WOKEN, case=found)
+    return _after_wake(facts, rows, wake, found, now)
+
+
+def _escalated(newest: Row | None, found: Case, facts: Facts) -> bool:
+    """The task's newest row escalated this case under the newest input of a person."""
+    return (
+        newest is not None
+        and newest.event == ESCALATED
+        and newest.key == found.key
+        and newest.person_at == facts.person_at
+    )
+
+
+def _after_wake(facts: Facts, rows: Sequence[Row], wake: Row, found: Case, now: datetime) -> Decision | None:
+    """The decision on a case that has its wake: `undelivered` past the bound, `no_progress` after a turn that ended
+    after the delivery, else nothing."""
+    delivered = next((row for row in rows if row.event == DELIVERED and row.wake_id == wake.id), None)
+    if delivered is None:
+        return Decision(ESCALATED, UNDELIVERED, found) if now - wake.at >= DELIVERY_BOUND else None
+    ended = facts.turn_ended_at
+    return Decision(ESCALATED, NO_PROGRESS, found) if ended is not None and ended > delivered.at else None

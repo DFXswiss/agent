@@ -19,7 +19,8 @@
             "type": "string",
             "enum": [
               "monitor",
-              "coordinator"
+              "coordinator",
+              "supervision"
             ]
           },
           "session_id": {

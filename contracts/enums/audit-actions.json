@@ -1558,6 +1558,10 @@
       "group": "task"
     },
     {
+      "action": "task.supervision",
+      "group": "task"
+    },
+    {
       "action": "read.modes",
       "group": "read"
     },

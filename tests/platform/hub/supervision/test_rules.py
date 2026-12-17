@@ -1,0 +1,163 @@
+"""U-HUB-supervision-rules: the pure decision and text of the hub's supervision (ADR-1490;
+`agent_hub.supervision.rules`, `agent_hub.supervision.texts`), every branch."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub.supervision import rules, texts
+from agent_hub.supervision.rules import Case, Decision, Facts, Pull, Row
+
+NOW = datetime(2026, 12, 17, 16, 30, tzinfo=UTC)
+PERSON = NOW - timedelta(minutes=10)
+ENDED = NOW - timedelta(minutes=8)
+SESSION = UUID(int=7)
+OPEN = Pull(UUID(int=1), "invented-org/invented-backend", 7026, "b" * 40, None, None)
+DONE = Pull(UUID(int=2), "invented-org/invented-app", 2184, "a" * 40, "no_defect", "no_defect")
+FOUND = Case(rules.key_of([OPEN]), (OPEN,))
+
+
+def _facts(**changes: Any) -> Facts:
+    base = Facts(
+        task_open=True,
+        coordinator=False,
+        session_id=SESSION,
+        session_state="idle",
+        person_at=PERSON,
+        turn_ended_at=ENDED,
+        stopped=False,
+        interrupted=False,
+        attention=("needs_decision", "merge"),
+        running=False,
+        pulls=(OPEN, DONE),
+        unread=False,
+    )
+    return replace(base, **changes)
+
+
+def _row(event: str, *, key: str | None = None, at: datetime = ENDED, **fields: Any) -> Row:
+    values: dict[str, Any] = {
+        "id": UUID(int=100 + len(event)),
+        "event": event,
+        "key": key or rules.key_of([OPEN]),
+        "person_at": PERSON,
+        "session_id": SESSION,
+        "at": at,
+    }
+    values.update(fields)
+    return Row(**values)
+
+
+def test_a_pull_request_is_finished_only_with_both_clean_reviews_of_its_head() -> None:
+    assert OPEN.unfinished
+    assert not DONE.unfinished
+    assert replace(DONE, review2="defects").unfinished
+    assert OPEN.json() == {"id": str(OPEN.pull_id), "head": "b" * 40, "review1": None, "review2": None}
+    assert rules.key_of([OPEN, DONE]) == rules.key_of([DONE, OPEN])  # the order does not matter
+    assert rules.key_of([OPEN]) != rules.key_of([replace(OPEN, head="c" * 40)])  # a new head is a new case
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"task_open": False},
+        {"coordinator": True},
+        {"stopped": True},
+        {"interrupted": True},
+        {"person_at": None},
+        {"pulls": (DONE,)},
+        {"pulls": ()},
+    ],
+)
+def test_resolved(changes: dict[str, object]) -> None:
+    assert rules.case(_facts(**changes), NOW) == rules.RESOLVED
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"session_state": "working"},
+        {"session_state": "stopping"},
+        {"turn_ended_at": None},
+        {"turn_ended_at": PERSON},  # the newest input of a person came after the turn: it comes first
+        {"running": True},
+        {"attention": ("needs_decision", "question")},
+        {"attention": ("needs_decision", "approval")},
+        {"attention": ("blocked", "operation_refused")},
+        {"attention": ("needs_decision", "credit_empty")},
+        {"turn_ended_at": NOW - rules.GRACE + timedelta(seconds=1)},
+        {"unread": True},
+        {"pulls": (), "unread": True},
+    ],
+)
+def test_wait(changes: dict[str, object]) -> None:
+    assert rules.case(_facts(**changes), NOW) == rules.WAIT
+
+
+@pytest.mark.parametrize("attention", sorted(rules.QUIET))
+def test_a_case_names_only_the_unfinished_pull_requests(attention: tuple[str, str]) -> None:
+    for state in rules.TURN_ENDED:
+        found = rules.case(_facts(attention=attention, session_state=state), NOW)
+        assert found == Case(rules.key_of([OPEN]), (OPEN,))
+
+
+def test_decide_wakes_once_then_waits_for_the_delivery_and_escalates_an_undelivered_wake() -> None:
+    assert rules.decide(_facts(), [], NOW) == Decision(rules.WOKEN, case=Case(rules.key_of([OPEN]), (OPEN,)))
+    woken = _row(rules.WOKEN, at=NOW - rules.DELIVERY_BOUND + timedelta(seconds=1))
+    assert rules.decide(_facts(), [woken], NOW) is None
+    late = replace(woken, at=NOW - rules.DELIVERY_BOUND)
+    assert rules.decide(_facts(), [late], NOW) == Decision(rules.ESCALATED, rules.UNDELIVERED, FOUND)
+
+
+def test_decide_escalates_a_delivered_wake_without_progress_once() -> None:
+    woken = _row(rules.WOKEN, at=ENDED - timedelta(minutes=3))
+    delivered = _row(rules.DELIVERED, at=ENDED - timedelta(minutes=2), id=UUID(int=200), wake_id=woken.id)
+    assert rules.decide(_facts(), [woken, delivered], NOW) == Decision(rules.ESCALATED, rules.NO_PROGRESS, FOUND)
+    working = replace(delivered, at=ENDED + timedelta(seconds=1))  # the turn after the delivery has not ended yet
+    assert rules.decide(_facts(), [woken, working], NOW) is None
+    escalated = _row(rules.ESCALATED, reason=rules.NO_PROGRESS, id=UUID(int=300))
+    assert rules.decide(_facts(), [woken, delivered, escalated], NOW) is None  # never twice
+    other = _row(rules.ESCALATED, key="0" * 64, reason=rules.SPENT, id=UUID(int=301))
+    assert rules.decide(_facts(), [woken, delivered, other], NOW) == Decision(rules.ESCALATED, rules.NO_PROGRESS, FOUND)
+
+
+def test_decide_counts_wakes_per_input_of_a_person() -> None:
+    first = _row(rules.WOKEN, key="1" * 64)
+    second = _row(rules.WOKEN, key="2" * 64, id=UUID(int=201))
+    assert rules.decide(_facts(), [first, second], NOW) == Decision(rules.ESCALATED, rules.SPENT, FOUND)
+    older = [replace(first, person_at=PERSON - timedelta(hours=1)), replace(second, person_at=None)]
+    assert rules.decide(_facts(), older, NOW) == Decision(rules.WOKEN, case=FOUND)
+    # an escalation of the same case under an older input is no reason to keep quiet under the new one
+    stale = _row(rules.ESCALATED, reason=rules.NO_PROGRESS, person_at=PERSON - timedelta(hours=1))
+    assert rules.decide(_facts(), [stale], NOW) == Decision(rules.WOKEN, case=FOUND)
+
+
+def test_decide_clears_only_an_escalation_and_never_while_it_waits() -> None:
+    escalated = _row(rules.ESCALATED, reason=rules.NO_PROGRESS)
+    assert rules.decide(_facts(pulls=(DONE,)), [escalated], NOW) == Decision(rules.CLEARED)
+    assert rules.decide(_facts(pulls=(DONE,)), [], NOW) is None
+    assert rules.decide(_facts(pulls=(DONE,)), [_row(rules.WOKEN)], NOW) is None
+    assert rules.decide(_facts(session_state="working"), [escalated], NOW) is None
+
+
+def test_the_text_names_each_head_and_what_is_missing() -> None:
+    def named(pull: Pull, **changes: object) -> dict[str, object]:
+        return {**pull.json(), "repo": pull.repo, "number": pull.number, **changes}
+
+    pulls = [
+        named(OPEN),
+        named(DONE, review2="defects"),
+        named(DONE, number=1, review1="invalid", review2=3),
+    ]
+    found = texts.text(pulls)
+    assert "- invented-org/invented-backend#7026 at head bbbbbbbb: Review 1 missing, Review 2 missing." in found
+    assert "- invented-org/invented-app#2184 at head aaaaaaaa: Review 2 reports defects." in found
+    assert "- invented-org/invented-app#1 at head aaaaaaaa: Review 1 is not valid, Review 2 missing." in found
+    assert "draft only, no merge" in found
+    assert "say so in one sentence with the reason" in found
+    assert "\n" not in texts.LINE

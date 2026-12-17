@@ -55,7 +55,10 @@ that an open question (rule 3a) comes before the record of every other rule but 
    (ref: the user it is assigned to); a task with a link in a stored conflict that no session was told of past the
    bound (`Inputs.conflict_untold`, ADR-608 amendment of 2026-12-12: the bound is 15 minutes; a link nobody read
    claims no conflict and stays on the link) → `blocked/conflict_untold` (ref: the main
-   session, if any); a task with a pull request of its own that is neither merged nor closed
+   session, if any); a task the hub's supervision escalated under the newest input of a person
+   (`Inputs.pulls_unfinished`, ADR-1490: a pull request it changed for that input lacks a clean review of its head, and
+   a wake of the session did not finish it) → `blocked/pulls_unfinished` (ref: the main session); a task with a pull
+   request of its own that is neither merged nor closed
    (`Inputs.pulls_open`, HOT-53: `hub.pr_link` with a session and no `outcome`) → `needs_decision/merge` (no ref: the
    entry names its pull requests itself); a task that never had a main session (a captured task nobody started) →
    `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); otherwise `done/idle`.
@@ -127,6 +130,7 @@ CATEGORIES: Mapping[str, tuple[str, tuple[str, ...]]] = MappingProxyType(
                 "skills_unavailable",
                 "conflict_untold",
                 "urgency_hold",
+                "pulls_unfinished",
             ),
         ),
         WORKING: (
@@ -232,6 +236,10 @@ CONFLICT_UNTOLD: Outcome = (BLOCKED, "conflict_untold")
 """Rule 6 (ADR-608 amendment of 2026-12-12): an idle task with a link in a stored conflict that no session was told of
 past the bound (`agent_hub.contexts.watch.tasks_untold`); the link names why. A link nobody read claims no conflict
 and does not make it. It comes before the merge: a conflicting pull request cannot be merged."""
+PULLS_UNFINISHED: Outcome = (BLOCKED, "pulls_unfinished")
+"""Rule 6 (ADR-1490): an idle task whose main session stopped with pull request work of the newest instruction of a
+person unfinished, and which the hub's wake did not get going; it comes before the merge: such a pull request is not
+ready to be merged."""
 MODEL_QUOTA = "model_quota_exhausted"
 SUSPENDED = "suspended"
 ENDED = frozenset({"stopped", "failed"})
@@ -512,6 +520,9 @@ class Inputs:
     conflict_untold: bool = False
     """A link the task watches is in a stored conflict that no session was told of past the bound (ADR-608 amendment
     of 2026-12-12, rule 6, `agent_hub.contexts.watch.tasks_untold`)."""
+    pulls_unfinished: bool = False
+    """The task's newest row of the hub's supervision is `escalated` under the newest input of a person (ADR-1490,
+    rule 6)."""
 
 
 @dataclass(frozen=True)
@@ -598,14 +609,23 @@ def _quota(inputs: Inputs) -> Attention:
     return Attention(*QUOTA_WAIT, "session", inputs.main_id, inputs.main_wait_until)
 
 
+def _held_pulls(inputs: Inputs) -> Outcome | None:
+    """Rule 6: what holds the task's pull requests before the merge - an untold conflict, then an escalation of the
+    hub's supervision (ADR-1490)."""
+    if inputs.conflict_untold:
+        return CONFLICT_UNTOLD
+    return PULLS_UNFINISHED if inputs.pulls_unfinished else None
+
+
 def _idle(inputs: Inputs) -> Attention:
     credit = IDLE_REASONS.get(inputs.main_reason or "")
     if credit is not None:
         return _session(credit, inputs.main_id)
     if inputs.main_id is None and inputs.assigned_to is not None:
         return Attention(*ASSIGNED, "user", inputs.assigned_to)
-    if inputs.conflict_untold:
-        return _session(CONFLICT_UNTOLD, inputs.main_id)
+    held = _held_pulls(inputs)
+    if held is not None:
+        return _session(held, inputs.main_id)
     if inputs.pulls_open:
         return Attention(*MERGE)
     if inputs.main_id is None:

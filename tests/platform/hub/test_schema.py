@@ -601,6 +601,19 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("replaces_id", U),
     ],
     # KOR-39, migration 0011 (ADR-076): the attention record of a task, a projection
+    "task_supervision": [
+        ("id", U),
+        ("org_id", U),
+        ("task_id", U),
+        ("session_id", U),
+        ("event", T),
+        ("key", T),
+        ("person_at", TS),
+        ("heads", J),
+        ("wake_id", U),
+        ("reason", T),
+        ("at", TS),
+    ],
     "task_attention": [
         ("task_id", U),
         ("org_id", U),
@@ -2840,6 +2853,9 @@ APPEND_ONLY = (
     "merge_obligation",
     "merge_obligation_step",
     "merge_review",
+    # every wake, delivery, escalation and clearing of the hub's supervision of a task (ADR-1490, migration
+    # 20261217164326_task_supervision)
+    "task_supervision",
     # a start of the prompt routing stays a start (ADR-1191, migration 20261215234412_prompt_route_start)
     "prompt_route_start",
     # the placeholders of removed event contents (owner's decision of 2026-12-15, migration

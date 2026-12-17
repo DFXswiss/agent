@@ -148,6 +148,12 @@ COORDINATOR_CHECK_TRIAGE = "coordinator_check_triage"
 """The coordinator of the working mode `coordinator` triages a red check before it wakes the model (ADR-1467,
 `agent_hub.coordinator.checks`): it leaves out the failures of an older head on the head and has a red run re-run once.
 Read only for a task in the mode; off, the coordinator reads the checks as ADR-1417 does. No route is behind it."""
+PULL_SUPERVISION = "pull_supervision"
+"""The hub's supervision of unfinished pull request work (ADR-1490, `agent_hub.supervision`): the job
+`supervision.sweep` wakes a main session that ended its turn normally while a pull request its task changed after the
+newest input of a person lacks a clean review of its head, and shows the task as `blocked/pulls_unfinished` when that
+does not help. Off, the job reads and writes nothing; a wake ordered before is still listed and an escalation still
+shows until its task's next input of a person."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -173,6 +179,7 @@ FEATURES = (
     COORDINATOR_REVIEW_CARRY,
     COORDINATOR_REVIEW1_SCOPE,
     COORDINATOR_CHECK_TRIAGE,
+    PULL_SUPERVISION,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

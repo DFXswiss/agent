@@ -1,0 +1,533 @@
+"""U-HUB-supervision: the job `supervision.sweep` on the hub's own state and its wakes as notices of the kind
+`supervision` (ADR-1490; `agent_hub.supervision`, `agent_hub.notices.supervision`), against a real PostgreSQL.
+
+The first test reproduces the incident of 2026-12-17 (task 01a27edc, from its audit rows): a person's instruction at
+16:20:23 asked to fix the conflicts of two activation drafts and to review and test both; the session pushed the app
+draft at 16:20:46, opened the backend draft at 16:21:18, resolved its conflicts at 16:21:35 and pushed it at 16:22:06,
+only commented on the obsolete draft it replaced, two feature pull requests of the task merged, and the turn ended
+normally at 16:22:14 (`idle` without a reason) with the reviews of both drafts outstanding. Nothing woke the session
+until a person wrote again at 16:31:41, and the task showed "waiting for the merge". Repository names, numbers and
+heads are invented.
+"""
+
+from __future__ import annotations
+
+import itertools
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
+
+import pytest
+
+from agent_hub import features
+from agent_hub.autofix.delivery import prompt_id
+from agent_hub.crypto.ids import uuid7
+from agent_hub.notices.routes import NOTICE_HINT
+from agent_hub.sessions.effects import Effects
+from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.supervision import facts, jobs, rules, store, texts
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.tasks.support import audit_rows
+
+APP, BACKEND = "invented-org/invented-app", "invented-org/invented-backend"
+HEAD_APP, HEAD_BACKEND, HEAD_OLD, HEAD_MERGED = "a" * 40, "b" * 40, "c" * 40, "d" * 40
+GRACE = rules.GRACE.total_seconds()
+_COMMENTS = itertools.count(1)
+
+
+@dataclass(frozen=True)
+class Scene:
+    """The incident's task: its session, the time of the person's instruction and the turn end."""
+
+    task: str
+    session: str
+    person: datetime
+    ended: datetime
+    repos: dict[str, str]
+
+
+def _now(ops: Ops) -> datetime:
+    now: datetime = ops.desk.hub.clock()
+    return now
+
+
+def _advance(ops: Ops, seconds: float) -> None:
+    ops.desk.hub.clock.advance(seconds)
+
+
+def _sweep(ops: Ops, switches: features.Switches | None = None) -> int:
+    config = ops.hub.app.state.hub.config if switches is None else SimpleNamespace(features=switches)
+    now = _now(ops)
+    return jobs.sweep(SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=config))
+
+
+def _repo(ops: Ops, name: str) -> str:
+    """The listed repository of the organization by its name, created the first time."""
+    known = ops.desk.rows(
+        "SELECT id::text FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL",
+        ops.desk.org,
+        name,
+    )
+    if known:
+        return str(known[0][0])
+    repo = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
+        " VALUES (%s, %s, %s, now(), 'ok', 60, false)",
+        repo,
+        ops.desk.org,
+        name,
+    )
+    return repo
+
+
+def _pull(ops: Ops, repo: str, number: int, head: str, *, state: str = "open") -> None:
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, %s,"
+        " 'Invented change', 'dev-one', true, %s, 'develop', 'feature', %s, now(), now(), 'draft', true, false,"
+        " false, %s, 'reconcile')",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        number,
+        state,
+        head,
+        _now(ops),
+    )
+
+
+def _link(ops: Ops, repo: str, number: int, task: str, *, role: str | None, at: datetime) -> None:
+    source = "title" if role is None else "operation"
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        number,
+        task,
+        None if role is None else str(uuid7()),
+        role,
+        source,
+        at,
+    )
+
+
+def _read(ops: Ops) -> None:
+    """The hub's reader reads every pull request again now (ADR-1137)."""
+    ops.desk.execute("UPDATE hub.core_pull SET read_at = %s WHERE org_id = %s", _now(ops), ops.desk.org)
+
+
+def _review(ops: Ops, repo: str, number: int, run: int, result: str, *, head: str) -> None:
+    defects = {"no_defect": 0, "defects": 2, "invalid": None}[result]
+    ops.desk.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
+        " at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'dev-two', %s, %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        number,
+        next(_COMMENTS),
+        run,
+        head,
+        result,
+        defects,
+        _now(ops),
+        _now(ops),
+    )
+
+
+def _person(ops: Ops, task: str) -> datetime:
+    [(at,)] = ops.desk.rows("SELECT max(received_at) FROM hub.event WHERE task_id = %s AND kind = 'prompt'", task)
+    return at  # type: ignore[no-any-return]
+
+
+def _prompt(ops: Ops, task: str) -> datetime:
+    response = ops.desk.prompt(ops.scene.writer, task)
+    assert response.status_code == 200, response.text
+    return _person(ops, task)
+
+
+def _incident(ops: Ops, *, end: bool = True, end_reason: str | None = None, shift: int = 0) -> Scene:
+    """The task of the incident up to the end of the instruction's turn (module docstring); `shift` moves the numbers
+    of its pull requests, for a second task of the same organization."""
+    task, session = ops.session()
+    ops.desk.transition(session, "idle")  # the turn before the instruction
+    _advance(ops, 5)
+    person = _prompt(ops, task)
+    ops.desk.transition(session, "working")  # the instruction's turn
+    backend, app = _repo(ops, BACKEND), _repo(ops, APP)
+    _pull(ops, app, 2184 + shift, HEAD_APP)
+    _link(ops, app, 2184 + shift, task, role="resolved_conflicts", at=person - timedelta(seconds=8))
+    _link(ops, app, 2184 + shift, task, role="pushed", at=person + timedelta(seconds=23))
+    _pull(ops, backend, 7026 + shift, HEAD_BACKEND)
+    for role, after in (("created", 55), ("resolved_conflicts", 72), ("pushed", 103)):
+        _link(ops, backend, 7026 + shift, task, role=role, at=person + timedelta(seconds=after))
+    _pull(ops, backend, 7024 + shift, HEAD_OLD)  # the obsolete draft #7026 replaced: only commented on
+    _link(ops, backend, 7024 + shift, task, role="created", at=person - timedelta(hours=1))
+    _link(ops, backend, 7024 + shift, task, role="commented", at=person + timedelta(seconds=72))
+    _pull(ops, backend, 6979 + shift, HEAD_MERGED, state="merged")  # a feature pull request of the task that merged
+    _link(ops, backend, 6979 + shift, task, role="pushed", at=person + timedelta(seconds=10))
+    _advance(ops, 111)
+    ended = _now(ops)
+    if end:
+        ops.desk.transition(session, "idle", end_reason)
+        ended = _now(ops)
+    _advance(ops, 30)
+    _read(ops)
+    return Scene(task, session, person, ended, {APP: app, BACKEND: backend})
+
+
+def _rows(ops: Ops, task: str) -> list[tuple[Any, ...]]:
+    found: list[tuple[Any, ...]] = ops.desk.rows(
+        "SELECT event, reason, session_id::text, jsonb_array_length(heads) FROM hub.task_supervision"
+        " WHERE task_id = %s ORDER BY at, id",
+        task,
+    )
+    return found
+
+
+def _record(ops: Ops, task: str) -> tuple[str, str]:
+    [(category, reason)] = ops.desk.rows("SELECT category, reason FROM hub.task_attention WHERE task_id = %s", task)
+    return category, reason
+
+
+def _notices(ops: Ops, device: Any = None) -> list[dict[str, Any]]:
+    answer = ops.fleet.client(device or ops.device).get("/v1/device/notices")
+    assert answer.status_code == 200, answer.text
+    return [item for item in answer.json()["notices"] if item["kind"] == "supervision"]
+
+
+def _post(ops: Ops, key: str, session: str, *, outcome: str = "delivered", covers: list[str] | None = None) -> Any:
+    body = {"kind": "supervision", "outcome": outcome, "session_id": session, "covers": covers or [key]}
+    return ops.fleet.client(ops.device).post(f"/v1/device/notices/{key}", json=body)
+
+
+def _woken(ops: Ops, scene: Scene) -> dict[str, Any]:
+    """The incident after the grace: the one wake, listed."""
+    _advance(ops, GRACE)
+    assert _sweep(ops) == 1
+    [notice] = _notices(ops)
+    return notice
+
+
+def _deliver_and_stop(ops: Ops, scene: Scene, notice: dict[str, Any]) -> None:
+    """The device hands the wake, the session works and stops again without changing a pull request."""
+    response = _post(ops, notice["id"], scene.session)
+    assert response.status_code == 200, response.text
+    assert response.json() == {"state": "delivered"}
+    _advance(ops, 1)
+    ops.desk.transition(scene.session, "working", "platform_prompt")
+    _advance(ops, 40)
+    ops.desk.transition(scene.session, "idle")
+    _advance(ops, GRACE)
+    _read(ops)
+
+
+def test_the_incident_wakes_the_session_once_for_both_changed_drafts(ops: Ops, published: MemoryPublisher) -> None:
+    scene = _incident(ops)
+    assert _record(ops, scene.task) == ("done", "idle")
+    assert _sweep(ops) == 0  # within the grace after the turn end: nothing yet
+    assert _rows(ops, scene.task) == []
+    notice = _woken(ops, scene)
+    assert _rows(ops, scene.task) == [("woken", None, scene.session, 2)]
+    assert [str(item.audience.id) for item in published.items() if item.frame == NOTICE_HINT] == [str(ops.device.id)]
+    assert notice["session_id"] == scene.session
+    assert notice["line"] == texts.LINE
+    assert notice["covers"] == [notice["id"]]
+    assert notice["prompt_id"] == str(prompt_id(_uuid(notice["id"]), _uuid(scene.session)))
+    text = notice["text"]
+    assert f"- {APP}#2184 at head {HEAD_APP[:8]}: Review 1 missing, Review 2 missing." in text
+    assert f"- {BACKEND}#7026 at head {HEAD_BACKEND[:8]}: Review 1 missing, Review 2 missing." in text
+    assert "#7024" not in text  # only commented on: no work
+    assert "#6979" not in text  # merged: no work
+    assert "say so in one sentence with the reason" in text
+    assert _sweep(ops) == 0  # no duplicate wake
+    assert len(_rows(ops, scene.task)) == 1
+    [audit] = audit_rows(ops.desk, "task.supervision")  # checked against its detail contract
+    assert (audit[0], audit[2], audit[3]) == ("hub", scene.task, {"event": "woken", "reason": None, "pulls": 2})
+    assert _notices(ops, ops.scene.other_device) == []  # only the session's own device hands it
+
+
+def _uuid(value: str) -> UUID:
+    return UUID(value)
+
+
+def test_a_wake_without_progress_is_escalated_once_and_the_next_instruction_lifts_it(ops: Ops) -> None:
+    scene = _incident(ops)
+    notice = _woken(ops, scene)
+    _deliver_and_stop(ops, scene, notice)
+    assert _post(ops, notice["id"], scene.session).json() == {"state": "delivered"}  # a repeated report
+    assert [row[0] for row in _rows(ops, scene.task)] == ["woken", "delivered"]
+    delivered = [row for row in audit_rows(ops.desk, "task.supervision") if row[3]["event"] == "delivered"]
+    assert [(row[0], str(row[1])) for row in delivered] == [("device", ops.device.id)]
+    assert _notices(ops) == []
+    assert _sweep(ops) == 0
+    assert [row[:2] for row in _rows(ops, scene.task)] == [
+        ("woken", None),
+        ("delivered", None),
+        ("escalated", "no_progress"),
+    ]
+    assert _record(ops, scene.task) == ("blocked", "pulls_unfinished")
+    assert _sweep(ops) == 0  # escalated once: no wake, no second escalation
+    assert len(_rows(ops, scene.task)) == 3
+    _advance(ops, 5)
+    _prompt(ops, scene.task)  # a person writes again: the escalation of the older instruction no longer shows
+    assert _record(ops, scene.task) != ("blocked", "pulls_unfinished")
+
+
+def test_finished_reviews_clear_the_escalation(ops: Ops) -> None:
+    scene = _incident(ops)
+    _deliver_and_stop(ops, scene, _woken(ops, scene))
+    _sweep(ops)
+    assert _record(ops, scene.task) == ("blocked", "pulls_unfinished")
+    for repo, number, head in ((APP, 2184, HEAD_APP), (BACKEND, 7026, HEAD_BACKEND)):
+        for run in (1, 2):
+            _review(ops, scene.repos[repo], number, run, "no_defect", head=head)
+    _read(ops)
+    assert _sweep(ops) == 0
+    assert _rows(ops, scene.task)[-1][:2] == ("cleared", None)
+    assert _record(ops, scene.task) == ("done", "idle")
+    assert _sweep(ops) == 0
+    assert _rows(ops, scene.task)[-1][:2] == ("cleared", None)
+
+
+def test_new_heads_get_a_second_wake_and_a_third_case_is_shown_to_people(ops: Ops) -> None:
+    scene = _incident(ops)
+    first = _woken(ops, scene)
+    _post(ops, first["id"], scene.session)
+    ops.desk.transition(scene.session, "working", "platform_prompt")
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE number = 2184", "e" * 40)
+    _link(ops, scene.repos[APP], 2184, scene.task, role="pushed", at=_now(ops))
+    _advance(ops, 30)
+    ops.desk.transition(scene.session, "idle")
+    _advance(ops, GRACE)
+    _read(ops)
+    assert _sweep(ops) == 1  # a new head is progress: one more wake under the same instruction
+    [second] = _notices(ops)
+    assert f"{APP}#2184 at head eeeeeeee" in second["text"]
+    _post(ops, second["id"], scene.session)
+    ops.desk.transition(scene.session, "working", "platform_prompt")
+    ops.desk.execute("UPDATE hub.core_pull SET head_sha = %s WHERE number = 2184", "f" * 40)
+    _link(ops, scene.repos[APP], 2184, scene.task, role="pushed", at=_now(ops))
+    _advance(ops, 30)
+    ops.desk.transition(scene.session, "idle")
+    _advance(ops, GRACE)
+    _read(ops)
+    assert _sweep(ops) == 0
+    assert [row[:2] for row in _rows(ops, scene.task)][-1] == ("escalated", "limit")
+    assert _record(ops, scene.task) == ("blocked", "pulls_unfinished")
+
+
+def test_a_wake_that_is_never_delivered_is_shown_to_people_after_its_bound(ops: Ops) -> None:
+    scene = _incident(ops)
+    notice = _woken(ops, scene)
+    held = _post(ops, notice["id"], scene.session, outcome="held")
+    assert (held.status_code, held.json()) == (200, {"state": "open"})
+    assert [item["id"] for item in _notices(ops)] == [notice["id"]]  # still listed
+    _advance(ops, rules.DELIVERY_BOUND.total_seconds() - GRACE)
+    assert _sweep(ops) == 0
+    assert [row[0] for row in _rows(ops, scene.task)] == ["woken"]
+    _advance(ops, GRACE)
+    _sweep(ops)
+    assert _rows(ops, scene.task)[-1][:2] == ("escalated", "undelivered")
+    assert _notices(ops) == []  # the escalation is the task's newest row: nothing is listed any more
+
+
+def test_the_outcome_route_takes_only_the_sessions_own_wake(ops: Ops) -> None:
+    scene = _incident(ops)
+    notice = _woken(ops, scene)
+    assert _post(ops, notice["id"], scene.session, covers=[str(uuid7())]).status_code == 400
+    assert _post(ops, notice["id"], str(uuid7())).status_code == 404
+    assert _post(ops, str(uuid7()), scene.session).status_code == 404
+    refused = ops.fleet.client(ops.device).post(
+        f"/v1/device/notices/{notice['id']}",
+        json={
+            "kind": "supervision",
+            "outcome": "refused",
+            "session_id": scene.session,
+            "covers": [notice["id"]],
+            "code": "guest_unsupported",
+        },
+    )
+    assert (refused.status_code, refused.json()) == (200, {"state": "open"})
+    assert [row[0] for row in _rows(ops, scene.task)] == ["woken"]
+
+
+def test_a_held_task_is_decided_by_the_next_pass_and_a_held_delivery_is_reported_again(ops: Ops) -> None:
+    scene = _incident(ops)
+    _advance(ops, GRACE)
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (scene.task,))
+        with ops.hub.pool.connection() as connection, connection.transaction():
+            assert store.step(connection, UUID(scene.task), _now(ops), Effects()) is None  # skipped, nothing waits
+    assert _rows(ops, scene.task) == []
+    assert _sweep(ops) == 1
+    [notice] = _notices(ops)
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (scene.task,))
+        busy = _post(ops, notice["id"], scene.session)
+        assert (busy.status_code, busy.headers.get("retry-after")) == (503, "1")
+    assert [row[0] for row in _rows(ops, scene.task)] == ["woken"]
+    assert _post(ops, notice["id"], scene.session).json() == {"state": "delivered"}
+
+
+def _stop(ops: Ops, scene: Scene) -> None:
+    response = ops.scene.writer.browser.post(f"/v1/sessions/{scene.session}/control", json={"action": "stop"})
+    assert response.status_code == 200, response.text
+
+
+def _question(ops: Ops, scene: Scene) -> None:
+    ops.desk.transition(scene.session, "working")
+    operation, _answer = ops.decide(scene.session, "human.question")
+    ops.finish(operation, "succeeded")
+    ops.desk.transition(scene.session, "idle")
+
+
+def _close(ops: Ops, scene: Scene) -> None:
+    response = ops.scene.writer.browser.post(f"/v1/tasks/{scene.task}/close", json={})
+    assert response.status_code == 200, response.text
+
+
+def _pause(ops: Ops, scene: Scene) -> None:
+    """A person's next instruction (for example "pause here"), answered without a change of a pull request."""
+    _prompt(ops, scene.task)
+    ops.desk.transition(scene.session, "working")
+    _advance(ops, 10)
+    ops.desk.transition(scene.session, "idle")
+
+
+def _waiting_prompt(ops: Ops, scene: Scene) -> None:
+    _prompt(ops, scene.task)  # not delivered yet: the person comes first
+
+
+def _reviewed(ops: Ops, scene: Scene) -> None:
+    for repo, number, head in ((APP, 2184, HEAD_APP), (BACKEND, 7026, HEAD_BACKEND)):
+        for run in (1, 2):
+            _review(ops, scene.repos[repo], number, run, "no_defect", head=head)
+
+
+def _conflict(ops: Ops, scene: Scene) -> None:
+    ops.desk.execute(
+        "UPDATE hub.core_pull SET mergeable = 'conflict', mergeable_head_sha = head_sha, mergeable_current = true"
+        " WHERE org_id = %s",
+        ops.desk.org,
+    )
+
+
+def _coordinator(ops: Ops, scene: Scene) -> None:
+    response = ops.scene.writer.browser.put(f"/v1/tasks/{scene.task}/modes/coordinator", json={})
+    assert response.status_code == 200, response.text
+
+
+def _running(ops: Ops, scene: Scene) -> None:
+    ops.desk.transition(scene.session, "working")
+    ops.decide(scene.session, "github.get_checks")  # an operation of the task still runs after the turn
+    ops.desk.transition(scene.session, "idle")
+
+
+def _unread(ops: Ops, scene: Scene) -> None:
+    ops.desk.execute(
+        "UPDATE hub.core_pull SET read_at = %s WHERE org_id = %s", scene.ended - timedelta(seconds=1), ops.desk.org
+    )
+
+
+NEGATIVE = {
+    "stopped_by_a_person": _stop,
+    "open_question": _question,
+    "closed_task": _close,
+    "intentional_pause": _pause,
+    "person_prompt_waits": _waiting_prompt,
+    "reviews_done": _reviewed,
+    "conflict_told_elsewhere": _conflict,
+    "coordinator_mode": _coordinator,
+    "operation_runs": _running,
+    "state_not_read_since_the_turn_end": _unread,
+}
+
+
+@pytest.mark.parametrize("case", sorted(NEGATIVE))
+def test_no_wake_where_a_person_or_another_rule_decides(ops: Ops, case: str) -> None:
+    scene = _incident(ops)
+    NEGATIVE[case](ops, scene)
+    _advance(ops, GRACE)
+    if case != "state_not_read_since_the_turn_end":
+        _read(ops)
+    assert _sweep(ops) == 0
+    assert _rows(ops, scene.task) == []
+    assert _notices(ops) == []
+
+
+def test_an_interrupt_of_a_person_ends_the_supervision_of_that_turn(ops: Ops) -> None:
+    scene = _incident(ops, end=False)
+    response = ops.scene.writer.browser.post(f"/v1/sessions/{scene.session}/control", json={"action": "interrupt"})
+    assert response.status_code == 200, response.text
+    ops.desk.transition(scene.session, "idle")
+    _advance(ops, GRACE)
+    _read(ops)
+    assert _sweep(ops) == 0
+    assert _rows(ops, scene.task) == []
+
+
+def test_a_turn_ended_for_credit_is_no_normal_turn_end(ops: Ops) -> None:
+    scene = _incident(ops, end_reason="credit_exhausted")
+    _advance(ops, GRACE)
+    _read(ops)
+    assert _sweep(ops) == 0
+    assert _rows(ops, scene.task) == []
+
+
+def test_links_the_task_only_read_or_commented_are_no_work(ops: Ops) -> None:
+    task, session = ops.session()
+    ops.desk.transition(session, "idle")
+    _advance(ops, 5)
+    person = _prompt(ops, task)
+    ops.desk.transition(session, "working")
+    repo = _repo(ops, BACKEND)
+    _pull(ops, repo, 7024, HEAD_OLD)
+    _link(ops, repo, 7024, task, role="created", at=person - timedelta(hours=1))  # its own draft, changed before
+    for role in ("read", "commented", "reviewed"):
+        _link(ops, repo, 7024, task, role=role, at=person + timedelta(seconds=5))
+    _link(ops, repo, 7024, task, role=None, at=person + timedelta(seconds=6))  # a link by the title
+    ops.desk.transition(session, "idle")
+    _advance(ops, GRACE + 30)
+    _read(ops)
+    assert _sweep(ops) == 0
+    assert _rows(ops, task) == []
+
+
+def test_the_facts_of_an_unknown_task_and_of_a_task_no_person_wrote_to(ops: Ops) -> None:
+    task, _session = ops.session()  # started without a prompt event: no input of a person
+    with ops.hub.pool.connection() as connection:
+        assert facts.read(connection, UUID(str(uuid7())), _now(ops)) is None
+        found = facts.read(connection, UUID(task), _now(ops))
+    assert found is not None
+    assert (found.person_at, found.pulls, found.unread) == (None, (), False)
+    assert rules.case(found, _now(ops)) == rules.RESOLVED
+
+
+def test_the_switch_off_reads_and_writes_nothing(ops: Ops) -> None:
+    scene = _incident(ops)
+    _advance(ops, GRACE)
+    assert _sweep(ops, features.Switches("stg")) == 0
+    assert _rows(ops, scene.task) == []
+
+
+def test_a_failing_task_does_not_stop_the_pass(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    first = _incident(ops)
+    second = _incident(ops, shift=1)
+    _advance(ops, GRACE)
+    original = store.step
+
+    def step(connection: Any, task_id: Any, now: datetime, effects: Any) -> Any:
+        if str(task_id) == first.task:
+            raise RuntimeError("invented failure")
+        return original(connection, task_id, now, effects)
+
+    monkeypatch.setattr(store, "step", step)
+    assert _sweep(ops) == 1
+    assert _rows(ops, first.task) == []
+    assert [row[0] for row in _rows(ops, second.task)] == ["woken"]
