@@ -89,7 +89,8 @@ def _admit(
         if not matches:
             continue
         if weighed == WEIGHED:
-            break  # the most attractive targets had no room: the next poll or the rebalance job weighs again
+            break  # the most attractive targets had no room: the start stays here (after a `refuse` the next poll
+            # weighs again; after a start that fits, the rebalance job does)
         weighed += 1
         placement, candidate = matches[0]
         booked = room.booked_mib(db, item.device_id, now)

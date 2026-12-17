@@ -69,11 +69,15 @@ _BOOKED_FULL = """
 UPDATE hub.session s SET release_target = b.device_id, release_requested_at = %(now)s, release_closed_at = NULL,
   release_need_mib = 2000000, release_cut = false
 FROM (SELECT DISTINCT ON (x.device_id) x.id, x.device_id FROM hub.session x
-  WHERE x.state = 'stopped' AND x.device_id <> %(caller)s ORDER BY x.device_id, x.id) b
+  WHERE x.state = 'stopped' AND x.device_id <> %(caller)s
+    AND NOT EXISTS (SELECT 1 FROM hub.session m WHERE m.task_id = x.task_id AND m.device_id = %(caller)s)
+  ORDER BY x.device_id, x.id) b
 WHERE s.id = b.id
 """
 """One open release mark on every device but the caller whose booked need (2,000,000 MiB) leaves it no room: every
-target of a move is weighed in vain (the path Review 1 of #1536 measured at 187 ms before `starts.WEIGHED`)."""
+target of a move is weighed in vain (the path Review 1 of #1536 measured at 187 ms before `starts.WEIGHED`). The marks
+leave out the tasks of the measured main sessions: a mark on such a task would book its own need, so its plan would
+keep no target and nothing would be weighed."""
 ROOMY = {
     "vm_memory_budget_mib": 1_048_576,
     "vm_memory_used_mib": 8192,
@@ -234,12 +238,12 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(
     # every try judged the moves in full; the first ones moved, the rest met the bound of releases per source and round
     assert "moving" in answers["admission, move"], answers
     # every other device books a move that leaves it no room (one open release mark each, Review 1 of #1536); an
-    # admission reads the bookings of at most `WEIGHED` targets, all in vain, and grants the start where it is
+    # admission reads the bookings of `WEIGHED` targets, all in vain, and grants the start where it is
     reads = _counted_bookings(monkeypatch)
     admissions("admission, targets booked full", 2, GRANT, _BOOKED_FULL)
-    # the unmeasured closes read no bookings, so every read belongs to a measured admission: at least one weighed the
-    # bound in vain (the later ones may rank the caller first), and no admission read more than the bound
-    assert starts.WEIGHED <= len(reads) <= TRIES * starts.WEIGHED, len(reads)
+    # the unmeasured closes read no bookings, so every read belongs to a measured admission: each one weighed exactly
+    # the bound, all in vain
+    assert len(reads) == TRIES * starts.WEIGHED, len(reads)
     _report(figures, client, answers)
     assert all(max(found) < BOUND for found in figures.values()), figures
 
