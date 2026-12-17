@@ -856,6 +856,12 @@ packages that add them.
   - Why it is needed: protects the platform and its other users from floods
   - Handling: the step the platform starts (E-05): the client waits for the given time and retries
   - Started by: client
+- Code: `record_missing`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`) after a read of the executor's central secrets begun after the build first missed the record; before it (an executor restart, a record stored just before the order) the step is `unreachable`, ordered again at most five times
+  - Class: `technical`
+  - Why it is needed: the central executor holds no opened `registry_token` or `github_app` record of the rule's registry or App (ADR-538 §4c point 1), so it cannot read the head or write the image
+  - Handling: the step the platform starts (E-05): the hub shows the build as `error` with the reason; the operator stores the record with `agent-hub platform secret` (runbook central-executor.md section 9), and the next head of the rule is built
+  - Started by: operator
 - Code: `recovering`
   - Where: task wait
   - Class: `technical`
@@ -910,6 +916,18 @@ packages that add them.
   - Why it is needed: the relying party does not match; the passkey is the account's protection against others
   - Handling: the step the platform starts (E-05): the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint)
   - Started by: browser
+- Code: `rule_invalid`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`)
+  - Class: `technical`
+  - Why it is needed: the build rule of the order is out of form or does not verify under the platform root (04-crypto.md section 4.15i), so the central executor carries out only rules the root signed (ADR-538 §4c point 1)
+  - Handling: the step the platform starts (E-05): the hub shows the build as `error` with the reason; the operator signs and stores the rule again with `agent-hub platform build-rule` (runbook central-executor.md section 9), and the next head of the rule is built
+  - Started by: operator
+- Code: `rule_stale`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`)
+  - Class: `technical`
+  - Why it is needed: the order names a version of the rule below the highest the central executor verified, or a version that removes the rule, so the hub cannot replay a replaced or removed rule (ADR-538 §4c point 1)
+  - Handling: the step the platform starts (E-05): the hub shows the build as `error` with the reason; nobody acts for a removed rule, and the next head of a rule in force is built on its current version
+  - Started by: hub
 - Code: `runtime_exceeded`
   - Where: session failure
   - Class: `option`

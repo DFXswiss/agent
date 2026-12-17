@@ -1232,6 +1232,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: – (agent only until the web package WM-17 builds time tracking on the task page: log work on a task with a sealed note, correct a log by one that replaces it, void a log, list the logs of a task with their notes, set the original and the remaining estimate, read the time of a task and the hub's sums over its children; work management, behind its switch; ADR-906 §9, work package WM-16b)
   - Command: `task log-work --task --time --started --user --remaining --leave --replaces --note`, `task worklogs --task --limit --before --void --remaining`, `task estimate --task --original --remaining`
   - State: done
+- Action: task-dates
+  - Screen: – (agent only until the web package WM-22 builds the dates on the task page: set or clear the start and the due date of a task and read whether it is overdue on the reader's day, for the time zone the command names - `--tz`, else the machine's; work management, behind its switch; ADR-906 §5, work package WM-09)
+  - Command: `task dates --task --start --due --tz`
+  - State: done
+- Action: topic-timeline
+  - Screen: – (agent only until the web package WM-22 builds the timeline page: the epics of a topic by rank or the children of one epic, each with its span, the progress of its children and whether it is overdue, the late `blocks` links between them and the three figures of the summary, page by page; work management, behind its switch; ADR-906 §5, work package WM-09)
+  - Command: `timeline show --org --topic --epic --from --to --tz --cursor --limit --all`
+  - State: done
 - Action: task-import
   - Screen: – (agent only: the bulk import of a CSV or JSON file, dry run by default, idempotent on a unique field; the web client has no import, ADR-455 §7)
   - Command: `task import --wg --topic --file --apply --key --repo-owner --create-labels --ignore-column --map`
@@ -1531,6 +1539,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: task-time
 - Route: `POST /v1/tasks/{task}/worklogs/{worklog}/void`
   - Actions: task-time
+- Route: `GET /v1/orgs/{org}/topics/{topic}/timeline`
+  - Actions: topic-timeline
 - Route: `PUT /v1/tasks/{task}/pin`
   - Actions: session-starts
 - Route: `DELETE /v1/tasks/{task}/pin`

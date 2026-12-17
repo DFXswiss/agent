@@ -1400,6 +1400,10 @@ class Pipeline:
         assert op.duplicate_of is not None
         deadline = self.env.clock() + max(0.0, MCP_WAIT_S - self.elapsed(op))
         local = await self._original_is_local(op.duplicate_of)
+        if not local:
+            # a device that began the workgroup's scope at its present position keeps no older result (ADR-538
+            # section 6a): the original's result is fetched as named; nothing for a scope pulled from its start
+            await results.fetch_named(self.env.context, self.env.db, op.wg_id, {op.duplicate_of: None})
         while True:
             async with store_session(self.env.db) as conn:
                 outcome = await self._original(conn, op)

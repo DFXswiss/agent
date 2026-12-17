@@ -330,6 +330,109 @@ def test_the_grace_after_an_order_the_window_of_a_streak_and_a_success(keys: Key
     assert keys.rows("SELECT count(*) FROM hub.access_observation WHERE status = 'success'") == [(1,)]
 
 
+def test_a_refusal_of_a_first_placement_counts_within_the_grace(keys: Keys) -> None:
+    """ADR-818 amendment of 2026-12-17: a token that dies before a measuring device reports it and before a session
+    older than `GRACE` is refused is hit only by new sessions, each failing within seconds (on 2026-12-16 review
+    children exited about 20 s after their start with 0 tokens). Their refusals fell within `GRACE` of their first
+    order and were taken for a request that still carried an access before - but a first placement has none. Now a
+    `401`/`403` of a session that ran on no other access before counts at once: it blocks the record, the next session
+    is placed elsewhere, and "My subscriptions" asks the owner for a login. A session that moved from another access
+    keeps the grace, and so does a `429`; a record written just before the refusal (a renewal race) is not blocked."""
+    writer = keys.bill.scene.writer
+    keys.bill.meter.subscribe(writer)
+    own = limits.own_key(writer.id)
+    pooled = _further(keys, keys.bill.scene.reader.id, 20)
+    _wait(keys, 120)
+    # a renewal race: the record is written 10 s before a first placement's refusal - the request may still have
+    # carried the token the renewal revoked, so the refusal blocks nothing, also within the grace
+    racer, order = _placed(keys)
+    assert order == Order("subscription", "own")
+    keys.execute("UPDATE hub.credential SET updated_at = %s WHERE owner_id = %s AND is_primary", _now(keys), writer.id)
+    _wait(keys, 9)
+    assert _observe(keys, racer, "401") == ("ok", None)
+    assert (_effects(keys, racer), _held(keys, own)) == (["none"], [])
+    _wait(keys, 120)  # the records were written long before: no renewal race
+    child, order = _placed(keys)
+    assert order == Order("subscription", "own")
+    _wait(keys, 15)
+    assert _observe(keys, child, "401") == ("ok", None)
+    assert _effects(keys, child) == ["blocked"]
+    assert _held(keys, own) == [("blocked", None, None)]
+    # the next child is not placed on the refused record: the organization's free subscription serves it
+    assert _placed(keys)[1] == Order("subscription", SHARED, pooled)
+    # the owner sees it on "My subscriptions": the primary record needs a login
+    [(primary,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND is_primary", writer.id)
+    assert _mine(keys, primary)["need"]["cause"] == "provider_refused"
+    # a record of the organization is blocked by a first placement's refusal the same way
+    first, _order = _placed(keys, keys.issuer)
+    assert _current(keys, first)[3] == pooled
+    _wait(keys, 5)
+    assert _observe(keys, first, "401", device=keys.issuer) == ("ok", None)
+    assert _effects(keys, first) == ["blocked"]
+    assert _held(keys, pooled) == [("blocked", None, None)]
+
+
+def test_a_session_that_moved_keeps_the_grace_for_a_refusal(keys: Keys) -> None:
+    """A session that ran on another access before its order may still send a request with that access within
+    `GRACE`: its `401` is no fact about the new one (`Observed.before`). A `429` keeps the grace also on a first
+    placement."""
+    writer = keys.bill.scene.writer.id
+    first, second = _further(keys, writer, 20), _further(keys, writer, 25)
+    _wait(keys, 120)
+    session, order = _placed(keys)
+    assert order == Order("subscription", SHARED, first)
+    _wait(keys, 5)
+    assert _observe(keys, session, "429") == ("ok", None)
+    assert _effects(keys, session) == ["grace"]
+    # the session moves to the second subscription; a refusal within the grace of that order counts against nothing
+    _limit(keys, first, "blocked", session, at=_now(keys))
+    assert _decide(keys, session, _now(keys), applied=True) == Order("subscription", SHARED, second)
+    _wait(keys, 5)
+    assert _observe(keys, session, "401", seq=2) == ("ok", None)
+    assert _effects(keys, session)[-1] == "grace"
+    assert _held(keys, second) == []
+    with keys.hub.pool.connection() as connection:
+        found = [limits.ordered_before(connection, UUID(session), seq) for seq in (1, 2, 3)]
+    assert [None if item is None else (item[0], item[2]) for item in found] == [
+        (first, False),
+        (second, True),
+        None,
+    ]
+    # after the grace the refusal of the second blocks it, as before
+    _wait(keys, 60)
+    assert _observe(keys, session, "401", seq=2) == ("ok", None)
+    assert _effects(keys, session)[-1] == "blocked"
+
+    def orders(*earlier: tuple[str | None, str | None, bool]) -> bool | None:
+        """`before` of the order after `earlier` (`(kind, key, applied)` each) on `second` for a new session."""
+        fresh = _session(keys)
+        rows = [*earlier, ("subscription", second, True)]
+        for seq, (kind, key, applied) in enumerate(rows, start=1):
+            keys.execute(
+                "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source,"
+                " chosen, candidates, applied, decided_at)"
+                " VALUES (%s, %s, %s, %s, %s, 'start', %s, %s, %s, '[]', %s, %s)",
+                uuid7(),
+                fresh,
+                seq,
+                keys.org,
+                keys.device.id,
+                kind,
+                None if kind is None else SHARED,
+                key,
+                applied,
+                _now(keys),
+            )
+        with keys.hub.pool.connection() as connection:
+            found = limits.ordered_before(connection, UUID(fresh), len(rows))
+        return None if found is None else found[2]
+
+    # an earlier order without a kind (no access, a wait) provisioned nothing; the same access is no other one
+    assert orders((None, None, True), ("subscription", second, True)) is False
+    # an earlier order no runner carried out: that runner chose its access itself
+    assert orders(("subscription", second, False)) is True
+
+
 def test_one_session_acts_against_one_subscription_within_600_seconds(keys: Keys) -> None:
     """The guest that reports is untrusted (ADR-052 section 6): a forged refusal cannot take the whole pool away."""
     writer = keys.bill.scene.writer.id

@@ -115,7 +115,9 @@
           "assignee_id": "0193a000-0000-7000-8000-0000000000b1",
           "topic_id": "0193a000-0000-7000-8000-0000000000c1",
           "estimate_seconds": 28800,
-          "remaining_seconds": 3600
+          "remaining_seconds": 3600,
+          "start_date": "2026-11-01",
+          "due_date": "2026-11-20"
         },
         "times": [
           "2026-11-20T23:30:00.000Z",
@@ -135,7 +137,8 @@
           "assignee_id": "0193a000-0000-7000-8000-0000000000b2",
           "topic_id": "0193a000-0000-7000-8000-0000000000c1",
           "status_id": "0193a000-0000-7000-8000-000000000305",
-          "estimate_seconds": 7200
+          "estimate_seconds": 7200,
+          "due_date": "2026-11-21"
         },
         "times": [
           "2026-11-21T04:59:59.000Z",
@@ -149,7 +152,9 @@
           "status": "inProgress",
           "urgency": "high",
           "issue_type": "epic",
-          "color": "purple"
+          "color": "purple",
+          "start_date": "2026-11-21",
+          "due_date": "2026-11-22"
         },
         "times": [
           "2026-11-10T12:00:00.000Z",
@@ -168,7 +173,8 @@
           "resolution_id": "0193a000-0000-7000-8000-000000000311",
           "issue_type": "bug",
           "estimate_seconds": 3600,
-          "remaining_seconds": 0
+          "remaining_seconds": 0,
+          "start_date": "2026-12-01"
         },
         "times": [
           "2026-11-16T00:00:00.000Z",
@@ -206,7 +212,8 @@
           "urgency": "high",
           "assignee_id": "0193a000-0000-7000-8000-0000000000b2",
           "issue_type": "story",
-          "parent_id": "0193a000-0000-7000-8000-000000000103"
+          "parent_id": "0193a000-0000-7000-8000-000000000103",
+          "due_date": "2026-11-22"
         },
         "times": [
           "2026-11-15T23:00:00.000Z",
@@ -390,7 +397,9 @@
           "original": 28800,
           "remaining": 3600,
           "spent": 1800
-        }
+        },
+        "start_date": "2026-11-01",
+        "due_date": "2026-11-20"
       },
       "sealed": {
         "title": "Fix login bug",
@@ -448,7 +457,9 @@
           "original": 7200,
           "remaining": null,
           "spent": 0
-        }
+        },
+        "start_date": null,
+        "due_date": "2026-11-21"
       },
       "sealed": {
         "title": "Straße erneuern",
@@ -500,7 +511,9 @@
           "original": null,
           "remaining": null,
           "spent": 5400
-        }
+        },
+        "start_date": "2026-11-21",
+        "due_date": "2026-11-22"
       },
       "sealed": {
         "title": "Quarterly report",
@@ -543,7 +556,9 @@
           "original": 3600,
           "remaining": 0,
           "spent": 3600
-        }
+        },
+        "start_date": "2026-12-01",
+        "due_date": null
       },
       "sealed": {
         "title": "Old task",
@@ -593,7 +608,9 @@
           "original": null,
           "remaining": null,
           "spent": 0
-        }
+        },
+        "start_date": null,
+        "due_date": null
       },
       "sealed": {
         "title": "UPPER case Title",
@@ -636,7 +653,9 @@
           "original": null,
           "remaining": null,
           "spent": 0
-        }
+        },
+        "start_date": null,
+        "due_date": "2026-11-22"
       },
       "sealed": {
         "title": "zeta",
@@ -681,7 +700,9 @@
           "original": null,
           "remaining": null,
           "spent": 0
-        }
+        },
+        "start_date": null,
+        "due_date": null
       },
       "sealed": {
         "title": "first of a millisecond",
@@ -724,7 +745,9 @@
           "original": null,
           "remaining": null,
           "spent": 0
-        }
+        },
+        "start_date": null,
+        "due_date": null
       },
       "sealed": {
         "title": "second of a millisecond",
@@ -7021,6 +7044,477 @@
         6,
         7
       ]
+    },
+    {
+      "text": "due = 2026-11-21",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": "=",
+        "value": "2026-11-21"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1
+      ]
+    },
+    {
+      "text": "due != 2026-11-21",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": "!=",
+        "value": "2026-11-21"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        2,
+        5
+      ]
+    },
+    {
+      "text": "due < startOfDay()",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": "<",
+        "value": {
+          "fn": "startOfDay",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "due < startOfDay()",
+      "tz": "Pacific/Kiritimati",
+      "where": {
+        "field": "due",
+        "op": "<",
+        "value": {
+          "fn": "startOfDay",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1
+      ]
+    },
+    {
+      "text": "due < startOfDay()",
+      "tz": "America/New_York",
+      "where": {
+        "field": "due",
+        "op": "<",
+        "value": {
+          "fn": "startOfDay",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0
+      ]
+    },
+    {
+      "text": "due <= 2026-11-21",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": "<=",
+        "value": "2026-11-21"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1
+      ]
+    },
+    {
+      "text": "due > 2026-11-21",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": ">",
+        "value": "2026-11-21"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        5
+      ]
+    },
+    {
+      "text": "due >= -1d",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": ">=",
+        "value": {
+          "duration": "-1d"
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        5
+      ]
+    },
+    {
+      "text": "due >= -1d",
+      "tz": "Pacific/Kiritimati",
+      "where": {
+        "field": "due",
+        "op": ">=",
+        "value": {
+          "duration": "-1d"
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        2,
+        5
+      ]
+    },
+    {
+      "text": "due IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": "empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        3,
+        4,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "due IS NOT EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": "not_empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        5
+      ]
+    },
+    {
+      "text": "start = 2026-11-21",
+      "tz": "UTC",
+      "where": {
+        "field": "start",
+        "op": "=",
+        "value": "2026-11-21"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2
+      ]
+    },
+    {
+      "text": "start != 2026-11-01",
+      "tz": "UTC",
+      "where": {
+        "field": "start",
+        "op": "!=",
+        "value": "2026-11-01"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        3
+      ]
+    },
+    {
+      "text": "start < 2026-12-01",
+      "tz": "UTC",
+      "where": {
+        "field": "start",
+        "op": "<",
+        "value": "2026-12-01"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        2
+      ]
+    },
+    {
+      "text": "start <= endOfWeek()",
+      "tz": "UTC",
+      "where": {
+        "field": "start",
+        "op": "<=",
+        "value": {
+          "fn": "endOfWeek",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        2
+      ]
+    },
+    {
+      "text": "due = endOfDay()",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": "=",
+        "value": {
+          "fn": "endOfDay",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1
+      ]
+    },
+    {
+      "text": "due = endOfDay()",
+      "tz": "Pacific/Kiritimati",
+      "where": {
+        "field": "due",
+        "op": "=",
+        "value": {
+          "fn": "endOfDay",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        5
+      ]
+    },
+    {
+      "text": "due < endOfDay()",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": "<",
+        "value": {
+          "fn": "endOfDay",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1
+      ]
+    },
+    {
+      "text": "due <= endOfDay()",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": "<=",
+        "value": {
+          "fn": "endOfDay",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1
+      ]
+    },
+    {
+      "text": "due > endOfDay()",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": ">",
+        "value": {
+          "fn": "endOfDay",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        5
+      ]
+    },
+    {
+      "text": "due = endOfWeek()",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": "=",
+        "value": {
+          "fn": "endOfWeek",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        5
+      ]
+    },
+    {
+      "text": "due >= endOfWeek()",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": ">=",
+        "value": {
+          "fn": "endOfWeek",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": []
+    },
+    {
+      "text": "due < endOfWeek()",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": "<",
+        "value": {
+          "fn": "endOfWeek",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        1,
+        2,
+        5
+      ]
+    },
+    {
+      "text": "due >= endOfDay()",
+      "tz": "UTC",
+      "where": {
+        "field": "due",
+        "op": ">=",
+        "value": {
+          "fn": "endOfDay",
+          "args": []
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        5
+      ]
+    },
+    {
+      "text": "start > 2026-11-01",
+      "tz": "UTC",
+      "where": {
+        "field": "start",
+        "op": ">",
+        "value": "2026-11-01"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        2,
+        3
+      ]
+    },
+    {
+      "text": "start >= startOfWeek(1w)",
+      "tz": "UTC",
+      "where": {
+        "field": "start",
+        "op": ">=",
+        "value": {
+          "fn": "startOfWeek",
+          "args": [
+            {
+              "duration": "1w"
+            }
+          ]
+        }
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        3
+      ]
+    },
+    {
+      "text": "start IS EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "start",
+        "op": "empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        1,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "text": "start IS NOT EMPTY",
+      "tz": "UTC",
+      "where": {
+        "field": "start",
+        "op": "not_empty"
+      },
+      "hub": true,
+      "client": true,
+      "matches": [
+        0,
+        2,
+        3
+      ]
     }
   ],
   "orders": [
@@ -7502,6 +7996,70 @@
         4,
         2,
         1
+      ]
+    },
+    {
+      "text": "ORDER BY due ASC",
+      "order": [
+        {
+          "field": "due",
+          "dir": "asc"
+        }
+      ],
+      "hub": true,
+      "tasks": [
+        0,
+        1,
+        5,
+        2,
+        7,
+        6,
+        4,
+        3
+      ]
+    },
+    {
+      "text": "ORDER BY due DESC",
+      "order": [
+        {
+          "field": "due",
+          "dir": "desc"
+        }
+      ],
+      "hub": true,
+      "tasks": [
+        5,
+        2,
+        1,
+        0,
+        7,
+        6,
+        4,
+        3
+      ]
+    },
+    {
+      "text": "ORDER BY start ASC, due DESC",
+      "order": [
+        {
+          "field": "start",
+          "dir": "asc"
+        },
+        {
+          "field": "due",
+          "dir": "desc"
+        }
+      ],
+      "hub": true,
+      "tasks": [
+        0,
+        2,
+        3,
+        5,
+        1,
+        7,
+        6,
+        4
       ]
     }
   ],
@@ -33629,6 +34187,1142 @@
             }
           },
           "problem": "time_spent"
+        }
+      ]
+    },
+    {
+      "text": "start = 2026-11-21",
+      "where": {
+        "field": "start",
+        "op": "=",
+        "value": "2026-11-21"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "start_date": "2026-11-21"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "start_date": "2026-11-22"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "start_date": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": 1795262400
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "yesterday"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "2026-11-21T10:00:00.000Z"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "2026-02-31"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": [
+              "2026-11-21"
+            ]
+          },
+          "problem": "start"
+        }
+      ]
+    },
+    {
+      "text": "start != 2026-11-21",
+      "where": {
+        "field": "start",
+        "op": "!=",
+        "value": "2026-11-21"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "start_date": "2026-11-22"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "start_date": "2026-11-21"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "start_date": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": 1795262400
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "yesterday"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "2026-11-21T10:00:00.000Z"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "2026-02-31"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": [
+              "2026-11-21"
+            ]
+          },
+          "problem": "start"
+        }
+      ]
+    },
+    {
+      "text": "start < 2026-11-21",
+      "where": {
+        "field": "start",
+        "op": "<",
+        "value": "2026-11-21"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "start_date": "2026-11-20"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "start_date": "2026-11-21"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "start_date": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": 1795262400
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "yesterday"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "2026-11-21T10:00:00.000Z"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "2026-02-31"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": [
+              "2026-11-21"
+            ]
+          },
+          "problem": "start"
+        }
+      ]
+    },
+    {
+      "text": "start <= 2026-11-21",
+      "where": {
+        "field": "start",
+        "op": "<=",
+        "value": "2026-11-21"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "start_date": "2026-11-21"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "start_date": "2026-11-22"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "start_date": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": 1795262400
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "yesterday"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "2026-11-21T10:00:00.000Z"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "2026-02-31"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": [
+              "2026-11-21"
+            ]
+          },
+          "problem": "start"
+        }
+      ]
+    },
+    {
+      "text": "start > 2026-11-21",
+      "where": {
+        "field": "start",
+        "op": ">",
+        "value": "2026-11-21"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "start_date": "2026-11-22"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "start_date": "2026-11-21"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "start_date": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": 1795262400
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "yesterday"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "2026-11-21T10:00:00.000Z"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "2026-02-31"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": [
+              "2026-11-21"
+            ]
+          },
+          "problem": "start"
+        }
+      ]
+    },
+    {
+      "text": "start >= 2026-11-21",
+      "where": {
+        "field": "start",
+        "op": ">=",
+        "value": "2026-11-21"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "start_date": "2026-11-21"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "start_date": "2026-11-20"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "start_date": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": 1795262400
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "yesterday"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "2026-11-21T10:00:00.000Z"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "2026-02-31"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": [
+              "2026-11-21"
+            ]
+          },
+          "problem": "start"
+        }
+      ]
+    },
+    {
+      "text": "start IS EMPTY",
+      "where": {
+        "field": "start",
+        "op": "empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "start_date": "2026-11-21"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "start_date": null
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": true
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": 1795262400
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "yesterday"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "2026-11-21T10:00:00.000Z"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "2026-02-31"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": [
+              "2026-11-21"
+            ]
+          },
+          "problem": "start"
+        }
+      ]
+    },
+    {
+      "text": "start IS NOT EMPTY",
+      "where": {
+        "field": "start",
+        "op": "not_empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "start_date": "2026-11-21"
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "start_date": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": 1795262400
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "yesterday"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "2026-11-21T10:00:00.000Z"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": "2026-02-31"
+          },
+          "problem": "start"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "start_date": [
+              "2026-11-21"
+            ]
+          },
+          "problem": "start"
+        }
+      ]
+    },
+    {
+      "text": "due = 2026-11-21",
+      "where": {
+        "field": "due",
+        "op": "=",
+        "value": "2026-11-21"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "due_date": "2026-11-21"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "due_date": "2026-11-22"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "due_date": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": 1795262400
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "yesterday"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "2026-11-21T10:00:00.000Z"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "2026-02-31"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": [
+              "2026-11-21"
+            ]
+          },
+          "problem": "due"
+        }
+      ]
+    },
+    {
+      "text": "due != 2026-11-21",
+      "where": {
+        "field": "due",
+        "op": "!=",
+        "value": "2026-11-21"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "due_date": "2026-11-22"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "due_date": "2026-11-21"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "due_date": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": 1795262400
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "yesterday"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "2026-11-21T10:00:00.000Z"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "2026-02-31"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": [
+              "2026-11-21"
+            ]
+          },
+          "problem": "due"
+        }
+      ]
+    },
+    {
+      "text": "due < 2026-11-21",
+      "where": {
+        "field": "due",
+        "op": "<",
+        "value": "2026-11-21"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "due_date": "2026-11-20"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "due_date": "2026-11-21"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "due_date": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": 1795262400
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "yesterday"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "2026-11-21T10:00:00.000Z"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "2026-02-31"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": [
+              "2026-11-21"
+            ]
+          },
+          "problem": "due"
+        }
+      ]
+    },
+    {
+      "text": "due <= 2026-11-21",
+      "where": {
+        "field": "due",
+        "op": "<=",
+        "value": "2026-11-21"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "due_date": "2026-11-21"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "due_date": "2026-11-22"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "due_date": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": 1795262400
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "yesterday"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "2026-11-21T10:00:00.000Z"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "2026-02-31"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": [
+              "2026-11-21"
+            ]
+          },
+          "problem": "due"
+        }
+      ]
+    },
+    {
+      "text": "due > 2026-11-21",
+      "where": {
+        "field": "due",
+        "op": ">",
+        "value": "2026-11-21"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "due_date": "2026-11-22"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "due_date": "2026-11-21"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "due_date": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": 1795262400
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "yesterday"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "2026-11-21T10:00:00.000Z"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "2026-02-31"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": [
+              "2026-11-21"
+            ]
+          },
+          "problem": "due"
+        }
+      ]
+    },
+    {
+      "text": "due >= 2026-11-21",
+      "where": {
+        "field": "due",
+        "op": ">=",
+        "value": "2026-11-21"
+      },
+      "items": [
+        {
+          "held": "matching",
+          "row": {
+            "due_date": "2026-11-21"
+          },
+          "match": true
+        },
+        {
+          "held": "other",
+          "row": {
+            "due_date": "2026-11-20"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "due_date": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": 1795262400
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "yesterday"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "2026-11-21T10:00:00.000Z"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "2026-02-31"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": [
+              "2026-11-21"
+            ]
+          },
+          "problem": "due"
+        }
+      ]
+    },
+    {
+      "text": "due IS EMPTY",
+      "where": {
+        "field": "due",
+        "op": "empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "due_date": "2026-11-21"
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {
+            "due_date": null
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": true
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": 1795262400
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "yesterday"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "2026-11-21T10:00:00.000Z"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "2026-02-31"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": [
+              "2026-11-21"
+            ]
+          },
+          "problem": "due"
+        }
+      ]
+    },
+    {
+      "text": "due IS NOT EMPTY",
+      "where": {
+        "field": "due",
+        "op": "not_empty"
+      },
+      "items": [
+        {
+          "held": "value",
+          "row": {
+            "due_date": "2026-11-21"
+          },
+          "match": true
+        },
+        {
+          "held": "missing",
+          "row": {
+            "due_date": null
+          },
+          "match": false
+        },
+        {
+          "held": "missing",
+          "row": {},
+          "match": false
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": 1795262400
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "yesterday"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "2026-11-21T10:00:00.000Z"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": "2026-02-31"
+          },
+          "problem": "due"
+        },
+        {
+          "held": "wrong_type",
+          "row": {
+            "due_date": [
+              "2026-11-21"
+            ]
+          },
+          "problem": "due"
         }
       ]
     }
