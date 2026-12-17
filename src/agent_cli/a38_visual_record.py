@@ -103,21 +103,43 @@ def changes_of(
     return list(changes), entries
 
 
+def _refuse_collisions(names: list[str]) -> None:
+    """`RangeRefused` when two image names would be one file on a file system that ignores case (macOS), or one
+    image would have to be a directory of another (`x.png` beside `x.head.png/y.png`)."""
+    folded: dict[str, str] = {}
+    for name in names:
+        other = folded.setdefault(name.casefold(), name)
+        if other != name:
+            raise RangeRefused(f"the images {other} and {name} would be one file where case does not count")
+    for name in names:
+        parts = name.casefold().split("/")
+        for depth in range(1, len(parts)):
+            if (above := folded.get("/".join(parts[:depth]))) is not None:
+                raise RangeRefused(f"the image {name} would lie below the image {above}")
+
+
 def export_images(repo: Path, entries: list[dict[str, Any]], directory: Path) -> list[str]:
-    """Write the image of each changed baseline at both heads (`<name>.reviewed.png`, `<name>.head.png`)."""
-    directory.mkdir(parents=True, exist_ok=True)
-    written: list[str] = []
+    """Write the image of each changed baseline at both heads under its own path in `directory`
+    (`<path without .png>.reviewed.png`, `<path without .png>.head.png`): the paths are unique and checked by
+    `changes_of` (no `..`, no hidden or empty segment), and the two endings never meet.
+    Before it writes anything it refuses (`RangeRefused`) names that would still meet where case does not count or
+    where one image would be a directory of another, so no image replaces another."""
+    planned: list[tuple[str, str]] = []
     for entry in entries:
-        stem = entry["filename"].replace("/", "__").removesuffix(".png")
+        stem = entry["filename"].removesuffix(".png")
         for side, sha in (
             ("reviewed", entry["before_sha"]),
             ("head", ZERO if entry["status"] == "removed" else entry["sha"]),
         ):
-            if sha == ZERO:
-                continue
-            target = directory / f"{stem}.{side}.png"
-            target.write_bytes(_git(repo, "cat-file", "blob", sha))
-            written.append(str(target))
+            if sha != ZERO:
+                planned.append((f"{stem}.{side}.png", sha))
+    _refuse_collisions([name for name, _sha in planned])
+    written: list[str] = []
+    for name, sha in planned:
+        target = directory / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(_git(repo, "cat-file", "blob", sha))
+        written.append(str(target))
     return written
 
 
@@ -126,10 +148,10 @@ def _cmd(args: argparse.Namespace) -> int:
     try:
         reviewed, head = commit_of(repo, args.reviewed), commit_of(repo, args.head)
         changes, entries = changes_of(repo, args.repository, reviewed, head)
+        images = export_images(repo, entries, Path(args.images)) if args.images else []
     except RangeRefused as refused:
         sys.stderr.write(f"visual-record: {refused}\n")
         return 2
-    images = export_images(repo, entries, Path(args.images)) if args.images else []
     if args.result is not None:
         approved = args.result == "approved"
         body = a38_visual.record_body(
