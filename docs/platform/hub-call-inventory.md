@@ -667,6 +667,10 @@ A call measured per request only on an older version of its code, only before it
 - Calls: `GET /v1/orgs/{org}/pulls`, `GET /v1/orgs/{org}/pulls/summary` and `GET /v1/tasks/{task}/glance`.
 - Before #1315 (merged 2026-12-15): p95 of `pulls` 122.8 ms and of the summary 88.6 ms (heavy suite run 49555973701).
 - After #1315 their timing tests passed at the 95th percentile on develop b95144a; no figure per request is published (#1315).
+- On staging run 50105205581 (heavy suite, GitHub's runners) the p95 of `pulls` was 105.2 ms and of the summary 98.3 ms.
+- #1502 repairs both: the summary counts the open pull requests in one grouped read over the covering index `core_pull_open_counts` and the ignored ones from the caller's rows, `pulls` formats its times with `isoformat` and decodes the `ci_counts` of a page in one `json.loads`.
+- Before and after #1502, 200 requests each, measured with the client as the test measures (`tests/platform/hub/pulls/routes/test_pulls_read_timing.py`), on one 4-core work VM with PostgreSQL 16, base 250e7d1: summary p95 44.9 → 17.9 ms, slowest 49.1 → 20.7 ms; `pulls` p95 32.8 → 27.9 ms, slowest 36.5 → 29.4 ms.
+- The summary's statement alone on the same scene: 45.3 ms (13 ms of it JIT compilation) → 14 ms, 6.4 ms once the table is vacuumed and the counts are read from the index alone.
 
 There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume like production's and is the entry M8.
 
