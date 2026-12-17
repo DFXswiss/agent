@@ -80,7 +80,10 @@ export const codesFile = (dir = CATALOG_DIR) => join(dir, 'errors.codes.json');
 export function generate({ check = false, enumsDir = ENUMS_DIR, textsFile = TEXTS_FILE, outDir = CATALOG_DIR } = {}) {
   const codes = contractCodes(enumsDir);
   const catalogs = buildCatalogs(codes, readJson(textsFile));
-  const files = [...LOCALES.map((locale) => [catalogFile(locale, outDir), catalogs[locale]]), [codesFile(outDir), codes]];
+  const files = [
+    ...LOCALES.map((locale) => [catalogFile(locale, outDir), catalogs[locale]]),
+    [codesFile(outDir), codes],
+  ];
   const stale = [];
   for (const [file, content] of files) {
     const text = render(content);
