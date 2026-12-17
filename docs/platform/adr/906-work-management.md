@@ -996,13 +996,16 @@ routes, commands and options, tests.
   So one sprint per board is active, the capacity is counted as the last planning act left it, and no task enters a
   sprint that a concurrent act completes (`tests/platform/hub/sprints/test_concurrency.py`).
 - **Audit:** `sprint.put`, `sprint.start`, `sprint.complete`, `sprint.archive` and `sprint.unarchive` of the
-  organization; `task.fields` names `sprint_id` and `points` with the causes `sprint_complete`, `sprint_archived`,
+  organization, `sprint.pad` of none; `task.fields` names `sprint_id` and `points` with the causes `sprint_complete`, `sprint_archived`,
   `board_archived`, `board_kanban` and `parent_sprint`; `board.put` names `estimate_unit`.
-  An exception recorded here (invariant 2): an act under the container rule writes one audit row per task it moves,
-  also of the tasks the acting person cannot read, because invariant 5 asks for the row on the task it changes.
-  The audit chain numbers every row of the hub (`seq`), so the distance of two rows a reader sees within such an act
-  can tell how many rows of unreadable tasks it wrote - a number, never an ID or a content, as the base's numbering of
-  rows a reader does not see; no list answers a row of a task the reader cannot read.
+  An act under the container rule writes one audit row per task it moves, also of the tasks the acting person cannot
+  read, because invariant 5 asks for the row on the task it changes; invariant 2 holds for them without an exception.
+  The row of a task the acting person cannot read has the hub as its actor and names the person in `by` (with the
+  person as its actor it would stand in the person's own actions, which a member's audit list answers).
+  The audit chain numbers every row of the hub (`seq`), so the act always writes `CAPACITY` rows - its rows
+  `task.fields` and rows `sprint.pad` of no organization, which no list answers, that fill them up - each at a random
+  place among them: the places of the rows a reader sees are then alike for 0, 1 or 48 tasks the reader cannot read
+  (`tests/platform/hub/sprints/test_unseen.py`).
 - **Commands of the agent tool:** `sprint list|show|save|start|complete|archive|unarchive`, `board backlog`, `task plan`
   (`agent_platform.sprints`); `board save --unit`, `board view --sprint`.
 - **Not built here, with the package that owns it:** the backlog and sprint pages, the sprint choice and health on the

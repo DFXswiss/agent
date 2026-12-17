@@ -468,6 +468,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'settings.put',
   'sprint.archive',
   'sprint.complete',
+  'sprint.pad',
   'sprint.put',
   'sprint.start',
   'sprint.unarchive',

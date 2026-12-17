@@ -177,6 +177,7 @@ AUDIT_ACTIONS = frozenset(
         "sprint.complete",
         "sprint.archive",
         "sprint.unarchive",
+        "sprint.pad",
         "read.org.board.sprints",
         "read.org.sprint",
         "read.org.sprint.health",

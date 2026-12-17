@@ -49,6 +49,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date, datetime
+from random import SystemRandom
 from typing import Any, cast
 from uuid import UUID
 
@@ -64,7 +65,7 @@ from agent_hub.features import Switches
 from agent_hub.orgs import rights
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import Actor, TaskRow, audit_row
+from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit_row
 from agent_hub.tasks import days
 from agent_hub.workplan.locks import lock_sprints
 
@@ -510,20 +511,34 @@ def _move(
     }
 
 
+PAD = "sprint.pad"
+"""The audit action of a row that fills the rows of an act under the container rule up to `CAPACITY`
+(`_audit_moves`)."""
+_ORDER = SystemRandom()
+"""The random order of the rows of such an act."""
+
+
 def _audit_moves(
     connection: Connection,
     user: UUID,
+    org: UUID,
     after: dict[UUID, UUID | None],
     *,
     cause: str,
     now: datetime,
     effects: Effects,
 ) -> None:
-    """One audit row `task.fields {sprint_id, cause}` per moved task, in the order of their IDs, appended together
-    (one lock, one read of the chain's head and one insert, ADR-1191), and its frame."""
-    if not after:
-        return
-    tasks = rows.tasks_json(connection, list(after))
+    """The audit rows of an act under the container rule (ADR-906 section 12, invariants 1, 2 and 5), appended together
+    (one lock, one read of the chain's head and one insert, ADR-1191), and a frame per moved task.
+
+    - One row `task.fields {sprint_id, cause}` per moved task: under the acting person for a task the person reads,
+      else under the hub with the person in `by` - a row whose actor is the person is in the person's own actions
+      (`agent_hub.audit.query`), which would list the task.
+    - Rows `sprint.pad` of no organization (no list answers one) fill the act's rows up to `CAPACITY`, the most tasks
+      one act moves, and every row of the act takes a random place among them: the chain numbers every row (`seq`), so
+      the places of the rows a reader sees, among a number of rows that depended on the tasks moved, would tell how many
+      tasks the reader cannot read. Every act writes its `CAPACITY` rows, also one that moves no task."""
+    tasks = rows.tasks_json(connection, list(after)) if after else {}
     held = {
         row[0]: TaskRow(*row)
         for row in connection.execute(
@@ -531,20 +546,25 @@ def _audit_moves(
             (list(after),),
         ).fetchall()
     }
-    actor = Actor("user", user)
-    append_audits(
-        connection,
-        [
-            audit_row(
-                actor,
-                "task.fields",
-                held[task],
-                now,
-                detail={"sprint_id": None if after[task] is None else str(after[task]), "cause": cause},
-            )
-            for task in sorted(after)
-        ],
-    )
+    readable = _readable(connection, org, user)
+    person = Actor("user", user)
+    batch = [
+        audit_row(
+            person if held[task].wg_id in readable else HUB,
+            "task.fields",
+            held[task],
+            now,
+            detail={
+                "sprint_id": None if after[task] is None else str(after[task]),
+                "cause": cause,
+                **({} if held[task].wg_id in readable else {"by": str(user)}),
+            },
+        )
+        for task in sorted(after)
+    ]
+    batch += [AuditRow(at=now, actor_kind=HUB.kind, action=PAD, result="ok") for _ in range(CAPACITY - len(batch))]
+    _ORDER.shuffle(batch)
+    append_audits(connection, batch)
     for task in sorted(after):
         effects.org_frame(held[task].org_id, "task", tasks[task])
 
@@ -595,7 +615,7 @@ def complete_sprint(
         (now, user, sprint),
     )
     closed = cast(Sprint, find(connection, sprint))
-    _audit_moves(connection, user, after, cause=SPRINT_COMPLETE, now=now, effects=effects)
+    _audit_moves(connection, user, org, after, cause=SPRINT_COMPLETE, now=now, effects=effects)
     _audit(connection, user, "sprint.complete", closed, now, to_sprint_id=None if to is None else str(to))
     _announce(connection, switches, closed, COMPLETED, user=user, now=now, effects=effects, moved=list(after))
     readable = _readable(connection, org, user)
@@ -607,12 +627,14 @@ def complete_sprint(
 
 
 def _empty(
-    connection: Connection, user: UUID, held: Sprint, *, cause: str, now: datetime, effects: Effects
+    connection: Connection, user: UUID, sprints: Sequence[Sprint], *, cause: str, now: datetime, effects: Effects
 ) -> list[_Member]:
-    """Every task of a planned sprint goes to the backlog (the container rule), audited per task; the moved tasks."""
-    moved = _members(connection, held.id)
+    """Every task of the planned `sprints` (of one organization) goes to the backlog (the container rule), audited per
+    task in one batch of the act (`_audit_moves`); the moved tasks."""
+    moved = [member for held in sprints for member in _members(connection, held.id)]
     after = _move(connection, moved, None)
-    _audit_moves(connection, user, after, cause=cause, now=now, effects=effects)
+    if sprints:
+        _audit_moves(connection, user, sprints[0].org_id, after, cause=cause, now=now, effects=effects)
     return moved
 
 
@@ -638,7 +660,7 @@ def archive_sprint(
         raise _conflict("state")
     moved: list[_Member] = []
     if archived:
-        moved = _empty(connection, user, held, cause=SPRINT_ARCHIVED, now=now, effects=effects)
+        moved = _empty(connection, user, [held], cause=SPRINT_ARCHIVED, now=now, effects=effects)
         connection.execute(
             "UPDATE hub.sprint SET archived_at = %s, archived_by = %s WHERE id = %s", (now, user, sprint)
         )
@@ -676,8 +698,11 @@ def settle_board(
     )[0]
     if held_tasks > CAPACITY:
         raise _conflict("sprint_tasks")
-    for held in open_of(connection, board):
-        _empty(connection, user, held, cause=cause, now=now, effects=effects)
+    planned = list(open_of(connection, board))
+    if not planned:
+        return
+    _empty(connection, user, planned, cause=cause, now=now, effects=effects)
+    for held in planned:
         connection.execute(
             "UPDATE hub.sprint SET archived_at = %s, archived_by = %s WHERE id = %s", (now, user, held.id)
         )

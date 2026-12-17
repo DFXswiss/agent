@@ -2569,6 +2569,8 @@ transaction for is `409 conflict` (`hierarchy`), never a failure.
   - Body / response: `{to_sprint_id?}` → `{sprint, moved, to_backlog}`: the active sprint is closed and keeps no open unit - a task with its sub-tasks in the sprint, open while one of them is open, moved whole.
     The open units the caller may write go to `to_sprint_id` (a planned sprint of the same board, `400` at `/to_sprint_id` otherwise; within its capacity: units that would fill it beyond 50 tasks refuse the whole completion, `413 quota_exceeded` scope `sprint`, and nothing changes), else to the backlog; every other open unit goes to the backlog (ADR-906 §12, invariant 1's container rule).
     `moved` and `to_backlog` count the tasks the caller reads, never one the caller cannot read; each moved task gets its audit row `task.fields {sprint_id, cause: sprint_complete}` and its frame; `409 conflict` `state` for a sprint that is not active.
+    The row of a task the caller cannot read has the hub as its actor and the caller in `by`, so the caller's own actions list no such task.
+    Every act under the container rule (completing or archiving a sprint, archiving a board or changing it to `kanban`) fills its rows up to the capacity of a sprint with rows `sprint.pad` of no organization, each row at a random place, so the places (`seq`) of the rows a reader lists tell nothing of a task the reader cannot read (ADR-906 §12, invariant 2).
     Its assignees are told `sprint.state`
 - Endpoint: `POST /v1/orgs/{org}/sprints/{sprint}/archive`, `…/unarchive`
   - Right: org:member (write)

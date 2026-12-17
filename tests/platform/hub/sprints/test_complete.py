@@ -58,12 +58,14 @@ def test_completing_moves_the_writable_open_tasks_where_the_person_says(desk: De
     assert sprints(desk, own) == [target, target]
     assert sprints(desk, seen + unseen) == [None] * 4
     assert sprints(desk, [done]) == [sprint]
-    # one audit row per moved task, under the acting person, marked as the consequence of the act
-    moved = {row[2]: (row[1], row[3]) for row in audited(desk, "task.fields") if row[3].get("cause")}
+    # one audit row per moved task, marked as the consequence of the act: under the acting person for a task the person
+    # reads, under the hub with the person in `by` for one the person cannot read (whose own actions list no such task)
+    moved = {row[2]: (row[0], row[1], row[3]) for row in audited(desk, "task.fields") if row[3].get("cause")}
     writer = desk.scene.writer.id
     assert moved == {
-        **{task: (writer, {"sprint_id": target, "cause": "sprint_complete"}) for task in own},
-        **{task: (writer, {"sprint_id": None, "cause": "sprint_complete"}) for task in seen + unseen},
+        **{task: ("user", writer, {"sprint_id": target, "cause": "sprint_complete"}) for task in own},
+        **{task: ("user", writer, {"sprint_id": None, "cause": "sprint_complete"}) for task in seen},
+        **{task: ("hub", "None", {"sprint_id": None, "cause": "sprint_complete", "by": writer}) for task in unseen},
     }
     assert [row[3] for row in audited(desk, "sprint.complete")] == [{"board_id": board, "to_sprint_id": target}]
 

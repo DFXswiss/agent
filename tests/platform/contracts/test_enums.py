@@ -316,7 +316,7 @@ WM16A_AUDIT = "task.watch task.unwatch task.mention"
 # replaces), a work log was voided; the read comes from INDEX.json.
 WM16B_AUDIT = "task.worklog task.worklog_void"
 # ADR-906 section 4 (contracts/changes/WM-07.md): sprints; the reads come from INDEX.json
-WM07_AUDIT = "sprint.put sprint.start sprint.complete sprint.archive sprint.unarchive"
+WM07_AUDIT = "sprint.put sprint.start sprint.complete sprint.archive sprint.unarchive sprint.pad"
 # ADR-906 section 9 (contracts/changes/WM-09.md): the job dates.due recorded that a task's due day was reached; the read
 # of the timeline comes from INDEX.json.
 WM09_AUDIT = "task.due"

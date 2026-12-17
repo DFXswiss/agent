@@ -3893,6 +3893,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["board_id"],
     },
+    "sprint.pad": {"properties": {}, "required": []},
     "support.name": {"properties": {}, "required": []},
     "support.people": {
         "properties": {"change": [{"type": "string", "enum": ["joined", "left"]}]},
@@ -4085,6 +4086,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "null"},
             ],
             "points": [{"type": "integer", "minimum": 0, "maximum": 999}, {"type": "null"}],
+            "by": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
             "start_date": [
                 {"type": "string", "pattern": "^(19[0-9]{2}|2[0-9]{3})-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"},
                 {"type": "null"},

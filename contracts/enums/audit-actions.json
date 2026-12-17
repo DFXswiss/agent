@@ -2030,6 +2030,10 @@
       "group": "settings"
     },
     {
+      "action": "sprint.pad",
+      "group": "settings"
+    },
+    {
       "action": "read.org.board.sprints",
       "group": "read"
     },
