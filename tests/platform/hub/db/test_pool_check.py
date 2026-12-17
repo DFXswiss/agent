@@ -3,12 +3,16 @@ break without a round trip, and a connection whose backend ended is still found 
 
 from __future__ import annotations
 
+import os
+import resource
 import time
 from collections.abc import Iterator
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import psycopg
 import pytest
+from psycopg import pq
 from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import parse_connection_string
@@ -73,13 +77,56 @@ def test_a_connection_whose_backend_ended_is_replaced_before_it_is_lent(
     assert backend(one) != first
 
 
-def test_a_closed_connection_is_checked_and_refused(one: Pool) -> None:
-    """A closed connection is never lent as it is: the full check raises, so the pool discards it."""
+def test_a_closed_connection_is_checked_and_refused(one: Pool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A closed connection is never lent as it is, also when its socket looked quiet: the full check raises, so the
+    pool discards it."""
     with one.connection() as connection:
         lent = connection
     lent.close()
+    monkeypatch.setattr(hub_pool_module, "_quiet", lambda connection: True)
     with pytest.raises(psycopg.OperationalError):
         hub_pool_module.check(lent)
+
+
+@pytest.mark.parametrize(
+    ("closed", "status", "full"),
+    [
+        (False, pq.ConnStatus.OK, False),
+        (True, pq.ConnStatus.OK, True),
+        (False, pq.ConnStatus.BAD, True),
+    ],
+)
+def test_each_sign_of_a_break_runs_the_full_check(
+    monkeypatch: pytest.MonkeyPatch, closed: bool, status: pq.ConnStatus, full: bool
+) -> None:
+    """With a quiet socket, a closed connection and one whose libpq status is not OK each still get psycopg_pool's
+    full check; only an open connection with status OK is lent without it."""
+    checked: list[Any] = []
+    monkeypatch.setattr(hub_pool_module, "_quiet", lambda connection: True)
+    monkeypatch.setattr(ConnectionPool, "check_connection", staticmethod(checked.append))
+    probe = SimpleNamespace(closed=closed, pgconn=SimpleNamespace(status=status))
+    hub_pool_module.check(cast(psycopg.Connection[Any], probe))
+    assert checked == ([probe] if full else [])
+
+
+def test_a_socket_numbered_above_1023_is_polled(one: Pool) -> None:
+    """`select` refuses a descriptor of 1024 or more (a hub with many open sockets); the poll takes it, so such a
+    connection is still lent without a round trip."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    high = 1500
+    if hard != resource.RLIM_INFINITY and hard <= high:
+        pytest.fail(f"the test needs a descriptor limit above {high}, the hard limit is {hard}")
+    resource.setrlimit(resource.RLIMIT_NOFILE, (max(soft, high + 1), hard))
+    try:
+        with one.connection() as connection:
+            os.dup2(connection.pgconn.socket, high)
+            try:
+                probe = SimpleNamespace(pgconn=SimpleNamespace(socket=high))
+                assert hub_pool_module._quiet(cast(psycopg.Connection[Any], probe))
+            finally:
+                os.close(high)
+    finally:
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
 
 
 def test_a_socket_that_cannot_be_polled_is_not_quiet(one: Pool) -> None:

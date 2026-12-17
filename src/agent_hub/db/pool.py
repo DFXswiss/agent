@@ -90,13 +90,16 @@ def check(connection: psycopg.Connection[Any]) -> None:
 
 
 def _quiet(connection: psycopg.Connection[Any]) -> bool:
-    """Whether the connection's socket has nothing to read now (a poll that does not wait); False when the socket
-    cannot be polled."""
+    """Whether the connection's socket has nothing to read now (`poll` with timeout 0, which takes any descriptor number,
+    where `select` refuses one of 1024 or more); False when the socket cannot be polled. An end of the stream or an
+    error of the socket shows as an event as well."""
     try:
-        readable, _, _ = select.select([connection.pgconn.socket], [], [], 0)
+        poller = select.poll()
+        poller.register(connection.pgconn.socket, select.POLLIN | select.POLLPRI)
+        events = poller.poll(0)
     except (OSError, ValueError, psycopg.Error):
         return False
-    return not readable
+    return not events
 
 
 def open_pool(
