@@ -277,6 +277,7 @@ export const metaChanged = (a: TicketMeta, b: TicketMeta): boolean =>
 
 /** Writes the full set of the sealed fields as a new `task.meta` (module comment); returns its `scope_seq`. */
 export async function writeMeta(context: TasksContext, task: TaskRow, input: MetaInput): Promise<number> {
+  const generation = context.store.generation;
   writerState(context, task.org_id, task.wg_id);
   const meta = metaBody(input);
   const event = await sealWg(context, task.org_id, task.wg_id, task.task_id, 'task.meta', sealedBody(meta, true));
@@ -286,6 +287,8 @@ export async function writeMeta(context: TasksContext, task: TaskRow, input: Met
     throw new HubError('unavailable', 200);
   }
   const seq = result.scope_seq as number;
+  // an answer after a sign-out writes nothing into the next person's store: no own event, no reload of the row
+  if (context.store.generation !== generation) return seq;
   await context.ingest(task.org_id, task.wg_id, [{ scope_seq: seq, received_at: null, event }]);
   await loadTask(context, task.task_id).catch(() => null);
   return seq;
@@ -326,15 +329,18 @@ export const selectMetaLocked =
 /**
  * The current sealed fields of `task`, read from the hub before an edit: its own `task.meta` (filter `task=`), newest
  * first, until every field is named (a device's title carries the title only) or the start is reached. `meta_locked`
- * when the newest one cannot be opened or did not verify; any failure to read is passed on – nothing is written over
- * unknown fields.
+ * when the newest one cannot be opened or did not verify; `unauthorized` when a sign-out came while it read (nothing of
+ * that read enters the store); any failure to read is passed on – nothing is written over unknown fields.
  */
 export async function readMeta(context: TasksContext, task: TaskRow): Promise<TicketMeta> {
+  const generation = context.store.generation;
   const query = { kinds: [TITLE_KIND], task: task.task_id };
   let found = false;
   for (let before: number | null = NEWEST; before !== null;) {
     // a page that leads no further back is `unavailable` (`eventsBefore`): the loop always ends
     const read = await eventsBefore(context.client, task.wg_id, query, before, PAGE_MAX);
+    // a page read after a sign-out enters nothing into the next person's store, and no edit is built on it
+    if (context.store.generation !== generation) throw new SendError('unauthorized');
     await context.ingest(task.org_id, task.wg_id, read.events);
     // the newest task.meta read must have verified (or be locked): one that did not leaves its fields unknown, and an
     // edit built on an older one would write over them (as `readTaskFields`)

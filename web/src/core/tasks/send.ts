@@ -512,6 +512,7 @@ export async function sendTask(
   prepared: PreparedTask,
   options: { readonly onAssigning?: () => void } = {},
 ): Promise<SentTask> {
+  const generation = context.store.generation;
   const assignedMs = await ensureDevice(context, prepared.org, prepared.wg, options.onAssigning);
   const answer = await postTask(context, prepared);
   const task = answer.task as TaskRow;
@@ -520,6 +521,9 @@ export async function sendTask(
     throw new HubError('unavailable', 200);
   }
   const estimateMs = Number.isSafeInteger(session.estimate_ms) ? (session.estimate_ms as number) : null;
+  const sent = { task, sessionId: session.session_id, estimateMs, replayed: answer.replayed === true };
+  // an answer after a sign-out writes nothing into the next person's store: no row, no launch, no own event
+  if (context.store.generation !== generation) return sent;
   putTasks(context.store, [task]);
   putLaunch(context.store, task.task_id, {
     sessionId: session.session_id,
@@ -528,7 +532,7 @@ export async function sendTask(
     assignedMs,
   });
   await readOwn(context, prepared.org, prepared.body.events, Array.isArray(answer.events) ? answer.events : []);
-  return { task, sessionId: session.session_id, estimateMs, replayed: answer.replayed === true };
+  return sent;
 }
 
 /**
@@ -582,12 +586,15 @@ export async function prepareFollowUp(
  * countdown follows the session the hub names.
  */
 export async function sendFollowUp(context: TasksContext, task: TaskRow, event: unknown): Promise<string> {
+  const generation = context.store.generation;
   const answer = await context.client.request('POST', `/v1/tasks/${encodeURIComponent(task.task_id)}/prompts`, {
     body: { event },
   });
   if (!isRecord(answer) || typeof answer.session_id !== 'string' || !Number.isSafeInteger(answer.scope_seq)) {
     throw new HubError('unavailable', 200);
   }
+  // an answer after a sign-out writes nothing into the next person's store: no launch, no own event
+  if (context.store.generation !== generation) return answer.session_id;
   putLaunch(context.store, task.task_id, {
     sessionId: answer.session_id,
     localAt: context.now(),
