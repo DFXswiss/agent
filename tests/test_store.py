@@ -578,6 +578,43 @@ def test_own_ping_ack_merge_waits_for_a_concurrent_newer_ack(tmp_path: Path) -> 
     assert _stored(store, "p")["acked_at"] == "2026-08-13T12:00:09Z"
 
 
+def test_foreign_ping_merge_waits_for_the_ping_lock_before_the_row_exists(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    acked = {"id": "new", "from_login": "carol", "to_login": "alice", "body": "hi", "acked_at": "2026-08-13T12:01:00Z"}
+    # Another process merges the same ping first: it holds the per-ping lock while
+    # the row does not exist yet, so no row lock can order the two merges.
+    other = psycopg.connect(store.dsn, autocommit=False)
+    try:
+        other.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("ping:new",))
+        assert store.row("ping", "new") is None
+        worker = _run_blocked(
+            lambda: store.apply_replica_row(
+                {
+                    "table": "ping",
+                    "row_id": "new",
+                    "origin_device_id": "sender-device",
+                    "payload": {**acked, "body": "edited", "acked_at": None},
+                    "updated_at": "2026-08-13T12:02:00Z",
+                }
+            )
+        )
+        other.execute(
+            "INSERT INTO row_data (table_name, row_id, origin_device_id, payload, updated_at) "
+            "VALUES ('ping', 'new', 'sender-device', %s, '2026-08-13T12:01:00Z')",
+            (json.dumps(acked),),
+        )
+        other.commit()
+    finally:
+        other.close()
+    worker.join(10)
+    assert not worker.is_alive()
+    assert worker.errors == []  # type: ignore[attr-defined]
+    row = store.row("ping", "new")
+    assert row["_origin_device_id"] == "sender-device"
+    assert row["body"] == "edited"
+    assert row["acked_at"] == "2026-08-13T12:01:00Z"
+
+
 def test_replica_mail_preserves_only_relay_authenticated_github_login(tmp_path: Path) -> None:
     store = Store(tmp_path)
     store.apply_replica_row(
