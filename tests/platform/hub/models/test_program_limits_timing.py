@@ -6,7 +6,10 @@ of them ended, a long log of decisions and limits, and many stored records - and
 session, the device's outbox (`POST /v1/device/outbox`) with an observation, a success and a runner's refusal of that
 session, the decision after a stored record of the second program (`occasions.credential_stored`) and a reading of
 the owners' own subscriptions under the family's key (`occasions.unserved`). The reads of the live sessions' orders
-start from the partial index `session_live` and never scan `hub.session`.
+start from the partial index `session_live` and never scan `hub.session`. A new login of the first program's own
+subscription (ADR-818 amendment of 2026-12-17, `_new_login`): the route's read of the account naming and the decision
+after the stored record that ends the own key's used-up mark; the outbox's `429` of that key now reads the time of the
+record's write as well (`_renewed_since`, in the figure of the first program's session).
 
 The volume (`volume`, shared with the route timing tests of the second program's login,
 `tests/platform/hub/credentials/login_timing.py`) is an estimate of production's: no production row was read.
@@ -38,6 +41,7 @@ from psycopg import sql
 from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.models import access, limits, occasions
 from agent_hub.scheduler import settings
+from agent_hub.subscriptions import accounts
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _decide
@@ -498,6 +502,41 @@ def _after_only(keys: Keys, codex: str, own: str, now: datetime) -> dict[str, li
     return figures
 
 
+def _new_login(keys: Keys, session: str, now: datetime) -> dict[str, list[float]]:
+    """The figures of the ADR-818 amendment of 2026-12-17 (a new login of an own subscription ends its used-up mark):
+    the read of the route that stores the first program's own subscription whether the upload is a login of the
+    same account (`accounts.same`, `PUT /v1/me/credentials/{kind}`), and the decision after the stored record
+    (`occasions.credential_stored`), which now also ends the `exhausted` marks of the own key (`limits.renewed`,
+    `_RENEWED_MARKS`) among the 250 ended ones of its history (`_HISTORY`) - each call finds one mark to end."""
+    writer = keys.bill.scene.writer.id
+    own = limits.own_key(writer)
+    figures: dict[str, list[float]] = {}
+    with keys.hub.pool.connection() as connection:
+        figures["SAME (accounts.same)"] = _slowest(lambda: accounts.same(connection, UUID(writer), "a" * 64))
+
+    def mark() -> None:
+        keys.execute(
+            "INSERT INTO hub.access_limit (id, access_key, kind, reason, at, until, org_id, session_id, device_id,"
+            " created_at) VALUES (gen_random_uuid(), %s, 'exhausted', 'retry_after', %s, %s, %s, %s, %s, %s)",
+            own,
+            now,
+            now + timedelta(days=3),
+            keys.org,
+            session,
+            keys.device.id,
+            now,
+        )
+
+    figures["occasions.credential_stored (claude_subscription stored, a new login)"] = _slowest_prepared(
+        mark, lambda: occasions.credential_stored(keys.hub, UUID(writer), "claude_subscription", now)
+    )
+    [(open_marks,)] = keys.rows(
+        "SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND kind = 'exhausted' AND ended_at IS NULL", own
+    )
+    assert open_marks == 0
+    return figures
+
+
 @pytest.mark.timing
 @pytest.mark.timeout(900)
 def test_the_second_programs_limit_statements_answer_within_100_ms_at_production_volume(
@@ -564,6 +603,7 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
     if not BEFORE:  # the cases of this change's own calls (module docstring)
         figures.update(_first_placement(keys))
         figures.update(_after_only(keys, codex, own, now))
+        figures.update(_new_login(keys, first, now))
     # one line per figure, each at the start of a line (pytest's progress may stand before the first print): the slowest
     # call (the figure held to the bound), then every call in milliseconds
     print(
