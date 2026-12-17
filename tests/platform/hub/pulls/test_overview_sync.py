@@ -148,6 +148,7 @@ def test_a_repository_read_only_for_the_overview_takes_no_part_in_coordination(
     [(extra,)] = writer.execute("SELECT id FROM hub.core_repo WHERE full_name = 'example-org/extra'").fetchall()
     with writer.transaction():
         # the device's list, the link by operation and by title, the merge obligations, the stages
+        assert obligations.core_repos(writer, []) == []
         assert "example-org/extra" not in obligations.core_repos(writer, [UUID(ORG)])
         assert "dfxswiss/agent" in obligations.core_repos(writer, [UUID(ORG)])
         assert obligations.core_repo(writer, UUID(ORG), "Example-Org/Extra") is None

@@ -54,6 +54,8 @@ export const C2_ACCEPTED: Readonly<Record<string, string>> = {
   // subscriptions' chart in both of its specs (the situation view stays short without it)
   'route:/o/:org':
     "ADR-1291 section 6: by the owner's order of 2026-12-15 the start page shows the charts of the subscriptions and of the devices open, one below the other",
+  'route:/o/:org/open-pulls':
+    "ADR-1516 section 4: by the order the task passed on as the owner's the page is only the table of every repository of its setting, at most 50 rows",
 };
 /** The landing pages whose one list may show more than `MAX_ROWS` rows (C3), each with the decision that accepts it;
  *  every other criterion still applies to them. */

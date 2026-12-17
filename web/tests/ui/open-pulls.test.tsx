@@ -78,6 +78,39 @@ describe('the page "Open pull requests"', () => {
     await waitFor(() => expect(within(table).queryAllByTestId('open-pulls.table.row')).toHaveLength(0));
   });
 
+  it.each([
+    ['answer', true],
+    ['failure', false],
+  ] as const)('drops an older %s that arrives after a newer read', async (_kind, succeeds) => {
+    const t = await taskWorld();
+    let release: (() => void) | null = null;
+    let calls = 0;
+    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
+      calls += 1;
+      if (calls === 1) {
+        // the first read waits until the newer one has answered
+        return new Promise((resolve, reject) => {
+          release = () =>
+            succeeds
+              ? resolve({ repos: [{ repo: 'example-org/old', open: 1 }] })
+              : reject(new HubError('unavailable', 503));
+        });
+      }
+      return { repos: [{ repo: 'example-org/new', open: 2 }] };
+    });
+    mount(t, [{ path: '/o/:org/open-pulls', element: <OpenPullsScreen /> }], `/o/${t.org}/open-pulls`);
+    await waitFor(() => expect(release).not.toBeNull());
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('open-pulls.table.row').map((row) => row.dataset.repo)).toEqual(['example-org/new']),
+    );
+    await act(async () => {
+      release!();
+      await Promise.resolve();
+    });
+    expect(screen.getAllByTestId('open-pulls.table.row').map((row) => row.dataset.repo)).toEqual(['example-org/new']);
+  });
+
   it('shows every repository of a long setting', async () => {
     const t = await taskWorld();
     const repos = Array.from({ length: 50 }, (_, index) => ({ repo: `example-org/r${index}`, open: index }));
