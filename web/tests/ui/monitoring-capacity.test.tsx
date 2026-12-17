@@ -24,6 +24,7 @@ import {
   CAPACITY,
   capacityWithoutDevicePoints,
   ORG,
+  PENDING,
   RUNNER_USAGE,
   USER_A,
   USER_B,
@@ -367,6 +368,34 @@ describe('Who used how much', () => {
     expect(t.search()).toBe('?runners=1&runners_range=1h');
   });
 
+  it('says the span the hub has not computed yet above the figures', async () => {
+    open(
+      `${MONITORING}?runners=1`,
+      hub(undefined, () => ({ ...RUNNER_USAGE, pending: PENDING })),
+    );
+    const note = await screen.findByTestId('monitoring.runners.pending');
+    expect(note.textContent).toMatch(/^The use from \S.* to \S.* is still being computed and is not yet in these figures\.$/);
+    // the figures stay the hub's
+    expect(screen.getByTestId('monitoring.runners.overview.figure.people')).toHaveTextContent('2');
+  });
+
+  it('says the pending span in German', async () => {
+    open(
+      `${MONITORING}?runners=1`,
+      hub(undefined, () => ({ ...RUNNER_USAGE, pending: PENDING })),
+      { locale: 'de' },
+    );
+    expect((await screen.findByTestId('monitoring.runners.pending')).textContent).toMatch(
+      /^Die Nutzung von \S.* bis \S.* wird noch berechnet und ist in diesen Zahlen noch nicht enthalten\.$/,
+    );
+  });
+
+  it('says nothing is pending when the hub counted the whole window', async () => {
+    open(`${MONITORING}?runners=1`);
+    await screen.findByTestId('monitoring.runners.overview');
+    expect(screen.queryByTestId('monitoring.runners.pending')).toBeNull();
+  });
+
   it('shows a dash for totals the hub could not measure', async () => {
     open(
       `${MONITORING}?runners=1`,
@@ -426,6 +455,15 @@ describe('the full list of the runner usage', () => {
     await waitFor(() => expect(names()).toEqual(['Bob Builder', 'you']));
     fireEvent.change(screen.getByTestId('monitoring.runners.page.sort'), { target: { value: 'consumed' } });
     await waitFor(() => expect(names()).toEqual(['you', 'Bob Builder']));
+  });
+
+  it('says the span the hub has not computed yet above the list', async () => {
+    open(
+      `${FULL}?runners_range=5h`,
+      hub(undefined, () => ({ ...RUNNER_USAGE, pending: PENDING })),
+    );
+    await waitFor(() => expect(screen.getAllByTestId('monitoring.runners.row')).toHaveLength(2));
+    expect(screen.getByTestId('monitoring.runners.pending')).toHaveTextContent('is still being computed');
   });
 
   it('keeps the hub order among people of the same name', async () => {

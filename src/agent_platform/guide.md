@@ -2345,6 +2345,8 @@ the devices counted per step (`available`) and per device its own free percent (
 hub cut its device list, `device_points` false when more devices are listed than the chart draws lines for, each
 device's `points` then empty); `monitoring --runner-usage` gives per person the measured CPU in core-seconds of sessions and
 work VMs with the mean cores and the share (`people`, most first) and the `total`, null where nothing was measured.
+While the hub's rollup pass lags more than an hour, `pending` names the span (`from`, `to`) it has not computed yet:
+the use of that span is in no figure of the answer; `pending` is null when the figures count the whole range.
 `monitoring --runner-hours` (while the hub has `start_device_capacity` on) gives per UTC hour of the range everybody's
 core-seconds (`hours`), one line per kind (`kinds`: `session`, `workvm`, `ci`) and the people of the start page's bars
 (`people`: all while at most four used capacity, else the three who used most and `people_rest`, with `people_count`);
