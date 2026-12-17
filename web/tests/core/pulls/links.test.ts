@@ -2,7 +2,7 @@
 // epoch (legacy rows, missing keys, bodies bound to another task, origin or pull request), the paged lists of a
 // workgroup and of a task, the hub's outcome on every row (PR-LINKS), the lookup under every held epoch, linking under
 // the current epoch and unlinking a person's link – against the core task world with real keys and sealed bodies.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../../../src/core/crypto/context';
 import { Secret } from '../../../src/core/crypto/secret';
 import { epochKey, WG } from '../../../src/core/log/state';
@@ -283,6 +283,50 @@ describe('loadLinks', () => {
       await loadLinks(t.context, t.org, t.wg, TASK);
       expect(linkList(t.store.getState().pulls, key)).toMatchObject({ status: 'error', code: 'unavailable' });
     }
+  });
+
+  it('lets only the newest read of a list write it, whichever answer comes last', async () => {
+    const t = await taskWorld();
+    const own = await row(t);
+    const key = listKey(t.wg, null);
+    // each read waits for the test to answer it, in the order the test chooses
+    const answers: { resolve: (value: unknown) => void; reject: (error: unknown) => void }[] = [];
+    t.client.on(listRoute(t), () => new Promise((resolve, reject) => answers.push({ resolve, reject })));
+    const asked = async (count: number) => {
+      await vi.waitFor(() => expect(answers).toHaveLength(count));
+    };
+    // an older read that answers rows after a newer one failed: the list keeps the newer failure
+    const older = loadLinks(t.context, t.org, t.wg, null);
+    await asked(1);
+    const newer = loadLinks(t.context, t.org, t.wg, null);
+    await asked(2);
+    answers[1]!.reject(new HubError('unavailable', 503));
+    await newer;
+    expect(linkList(t.store.getState().pulls, key)).toMatchObject({ status: 'error', code: 'unavailable' });
+    answers[0]!.resolve({ items: [own], next_cursor: null });
+    await older;
+    expect(linkList(t.store.getState().pulls, key)).toMatchObject({ status: 'error', code: 'unavailable', ids: [] });
+    // an older read that fails after a newer one answered rows: the list keeps the newer rows
+    const failing = loadLinks(t.context, t.org, t.wg, null);
+    await asked(3);
+    const answering = loadLinks(t.context, t.org, t.wg, null);
+    await asked(4);
+    answers[3]!.resolve({ items: [own], next_cursor: 'c1' });
+    await answering;
+    answers[2]!.reject(new HubError('forbidden', 403));
+    await failing;
+    expect(linkList(t.store.getState().pulls, key)).toMatchObject({ status: 'ready', nextCursor: 'c1' });
+    expect(linkList(t.store.getState().pulls, key).ids).toHaveLength(1);
+    // a next page a new first read overtook adds nothing to the new first page
+    const next = loadLinks(t.context, t.org, t.wg, null, true);
+    await asked(5);
+    const first = loadLinks(t.context, t.org, t.wg, null);
+    await asked(6);
+    answers[5]!.resolve({ items: [], next_cursor: null });
+    await first;
+    answers[4]!.resolve({ items: [await row(t, { ref: { repo: 'a/b', number: 2 } })], next_cursor: null });
+    await next;
+    expect(linkList(t.store.getState().pulls, key)).toMatchObject({ status: 'ready', ids: [], nextCursor: null });
   });
 
   it('writes nothing after a sign-out', async () => {

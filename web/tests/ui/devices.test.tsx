@@ -755,7 +755,7 @@ describe('assigning', () => {
     expect(bad).toHaveTextContent('Not certified in the platform log');
     expect(bad).toHaveTextContent('Offline');
     expect(within(bad!).getByRole('radio')).toBeDisabled();
-    expect(within(bad!).getByTestId('devices.assign.candidate.low')).toHaveTextContent(/^VMs waiting for memory$/);
+    expect(within(bad!).getByTestId('devices.assign.candidate.low')).toHaveTextContent(/^VM starts queued$/);
     expect(within(good!).getByTestId('devices.assign.candidate.low')).toHaveTextContent('All VM places promised');
     expect(good).toHaveTextContent('0 of 8 GiB memory in use');
     expect(within(good!).getByRole('radio')).not.toBeChecked();
@@ -1246,7 +1246,7 @@ describe('what is short, with its numbers (CAPACITY-STATE)', () => {
     );
     // the number of waiting VMs stands once on the card: in the queue line, not in the badge as well (12.3b)
     const badge = within(row).getByTestId('devices.item.capacity-low');
-    expect(badge).toHaveTextContent(/^VMs waiting for memory$/);
+    expect(badge).toHaveTextContent(/^VM starts queued$/);
     expect(badge).toHaveAttribute('data-reasons', 'queued');
     expect(badge).toHaveAttribute('data-tone', 'amber');
     expect(badge.className).toContain('bg-amber-100');
@@ -1294,7 +1294,7 @@ describe('what is short, with its numbers (CAPACITY-STATE)', () => {
     const capacity = { ...M6.capacity, memory_free_mib: 1024, memory_measured_free_mib: 1024 };
     const row = await card({ capacity, capacity_low: true, capacity_reasons: ['memory', 'queued'] });
     expect(within(row).getByTestId('devices.item.capacity-low')).toHaveTextContent(
-      /^Capacity low: memory · VMs waiting for memory$/,
+      /^Capacity low: memory · VM starts queued$/,
     );
     const line = why(row);
     expect(line('memory')).toHaveTextContent('– low.');

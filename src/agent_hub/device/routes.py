@@ -31,6 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.auth.gate import verify_enrollment
 from agent_hub.auth.keys import Principal, ed25519_verifier
+from agent_hub.capacity import starts
 from agent_hub.device import ci, enroll, logs, pull, state, tasks, wraps
 from agent_hub.device.access import device_view
 from agent_hub.device.keys import ACTIVE, PENDING, ActiveDevice, AnyDevice, device_id, key_id_of
@@ -38,6 +39,7 @@ from agent_hub.errors import HubError
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs.routes import publish_append_async
+from agent_hub.sessions.effects import Effects
 
 router = HubRouter()
 SEQ_RE = re.compile(r"0|[1-9][0-9]{0,15}")
@@ -322,3 +324,17 @@ async def get_task_ci(
         return ci.task_checks(connection, view, task_id, before=None if below is None else int(below), limit=size)
 
     return await _read(context, work)
+
+
+@router.post("/v1/device/work-start", auth="device", right="device")
+async def work_start(context: Context, principal: ActiveDevice, body: starts.Request) -> dict[str, Any]:
+    """Collect, relinquish or cancel a work VM start reservation."""
+    effects = Effects()
+    result = await _write(
+        context,
+        lambda db: starts.dispatch(
+            db, device_id(principal), body, context.clock(), context.config.device_online_seconds, effects=effects
+        ),
+    )
+    effects.flush()
+    return result

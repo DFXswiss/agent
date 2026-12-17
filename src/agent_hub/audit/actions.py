@@ -344,6 +344,7 @@ AUDIT_ACTIONS = frozenset(
         "platform.user_invite",
         "pr.assignee",
         "pr.conflict",
+        "pr.unattended",
         "pr.linked",
         "pr.outcome",
         "pr.involved",
