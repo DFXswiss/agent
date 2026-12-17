@@ -144,7 +144,9 @@ CHANGE_COLUMNS: LiteralString = (
 
 CHANGES: LiteralString = (
     "SELECT " + CHANGE_COLUMNS + " FROM hub.core_pull_change c JOIN hub.core_repo r ON r.id = c.repo_id"
-    " AND r.coordinated WHERE c.org_id = %(org)s AND NOT " + CHANGE_IGNORED + " AND {cursor} ORDER BY c.at, c.id LIMIT %(limit)s"
+    " AND r.coordinated WHERE c.org_id = %(org)s AND NOT "
+    + CHANGE_IGNORED
+    + " AND {cursor} ORDER BY c.at, c.id LIMIT %(limit)s"
 )
 """The feed without the caller's ignored pull requests (`ignored=0`): the index `(at, id)` in the feed's order, each
 change probed against the caller's rows; a page reads its rows and the caller's ignored changes between them."""
