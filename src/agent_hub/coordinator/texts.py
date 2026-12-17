@@ -91,15 +91,15 @@ RERUN_STEPS = (
     " when a check of this head fails again.",
     "3. A refused re-run (for example a run still going or too old): say so with the refusal and end your turn.",
 )
-REVIEWING_STEP = (
-    "2. {title} of this head may still be running in your review subagent: let it run to its end and act on its result"
-    " as its review job says - post its comment when it reports no defect, fix and push its findings when it lists"
-    " defects. Change nothing else and read no logs: the hub reads the result of the re-run and gives a fix job only"
-    " when a check of this head fails again."
-)
-"""Step 2 of a `rerun` job that a red light check gave while a review of the head runs (ADR-1478)."""
 """The job `rerun` (ADR-1467): the cheapest bounded job that re-runs a red run once, as long as the hub cannot re-run it
 itself (ADR-1417 section 6, open decision D-1 of ADR-1316)."""
+REVIEWING_STEP = (
+    "2. {title} of this head may still be running in your review subagent: let it run to its end - when it posted its"
+    " review comment there is nothing more to do; when it lists defects, fix them and push as its review job says."
+    " Change nothing else and read no logs: the hub reads the result of the re-run and gives a fix job only when a"
+    " check of this head fails again."
+)
+"""Step 2 of a `rerun` job that a red light check gave while a review of the head runs (ADR-1478)."""
 CONFLICT_STEPS = (
     "2. Resolve every listed conflict, keeping the intent of both sides; run the targeted tests of the files the merge"
     " changed.",

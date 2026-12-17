@@ -53,7 +53,8 @@ The decision text for this ADR, one sentence per line:
 - While Review 1 has no record yet, the fix job names run 1, and its text tells the session to end its review subagent with `subagent.stop` and post nothing of its result.
 - When Review 1 of the head found defects, the same fix job names its review comment as well, so one push fixes the findings and the failed check (the bundling of the owner's decision).
 - The job `rerun`, and a fix job without run 1, leave a running review as it is: once the re-run shows or the session ends its turn without a new head, the machine waits for that review's result again with its tries and from the start of its wait, so an invalid record posted meanwhile starts the run again at once, and it never orders the same run a second time (`State.running`).
-- The job `rerun` names such a review: its session lets the review run to its end and acts on its result as the review job says - it posts a clean comment, or fixes and pushes the findings - and changes nothing else.
+- The job `rerun` names such a review: its session lets the review run to its end - a clean review posts its comment itself, and the session fixes and pushes the findings of one with defects as the review job says - and changes nothing else.
+- The re-run's wait of ADR-1467 counts from the delivery of the job `rerun`, also after the machine went back to the wait for such a review, and an invalid record of either review counts as none.
 - The hub cannot stop a session's subagent: a review that the session does not end runs to its end and reviews a head that the fix replaces; its record names that head and counts for nothing on the new one.
 - A Review 1 that passed before the light check went red is not repeated for that head: the fix makes a new head, which gets both reviews again as today.
 

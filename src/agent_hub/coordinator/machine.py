@@ -318,7 +318,7 @@ def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
     """The steps of the head (module docstring, points 4 to 6)."""
     if facts.mergeable == "conflict":
         return _conflict(facts, state, now, make_id)
-    if facts.light and facts.ci == "failure" and facts.review2 is None:
+    if facts.light and facts.ci == "failure" and (facts.review2 is None or facts.review2.result == INVALID):
         # ADR-1478: a light check that went red on push ends the wait for the reviews of this head; Review 1 may still
         # run in the session's subagent, which the hub cannot stop (the fix job tells the session to end it); the
         # findings of a Review 1 with defects go into the same fix job, so one push fixes both
@@ -330,7 +330,7 @@ def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
             left = (open_run, _began(state))
         elif state.running == open_run:
             left = (open_run, state.running_since)
-        return _red(facts, state, now, make_id, review=review1 is None, comment_id=findings, left=left)
+        return _red(facts, state, now, make_id, review=open_run == 1, comment_id=findings, left=left)
     for run, review in ((1, facts.review1), (2, facts.review2)):
         if review is None or review.result == INVALID:
             return _review(facts, state, run, now, make_id)
@@ -428,7 +428,7 @@ def _red(
         # ADR-1467: the red runs are re-run once before the model looks at them; no round, nothing is fixed
         rerun = _order(state, now, make_id, RERUN, runs=facts.rerun, run=running, **kept)
         return replace(rerun, reran=facts.rerun, running=running, running_since=since)
-    if set(facts.rerun) & set(state.reran) and now - _began(state) <= RERUN_WAIT:
+    if set(facts.rerun) & set(state.reran) and now - _rerun_began(state) <= RERUN_WAIT:
         return state  # the re-run has not shown yet: the attempts the job named are still the red ones
     if review and running == 1:
         running, since = None, None  # the fix job ends Review 1 (`texts.STOP_REVIEW`)
@@ -454,6 +454,15 @@ def _began(state: State) -> datetime:
     if order is not None and order.at == since:
         return cast(datetime, order.delivered_at)
     return since
+
+
+def _rerun_began(state: State) -> datetime:
+    """When the wait for the re-run began: the delivery of the job `rerun`, also after the machine went back to the wait
+    for a review the job left running (ADR-1478), whose step began earlier; else the step's start (`_began`)."""
+    order = state.order
+    if order is not None and order.kind == RERUN:
+        return cast(datetime, order.delivered_at)  # the machine decides only on a delivered job
+    return _began(state)
 
 
 def _waited(state: State, now: datetime, limit: timedelta, reason: str, make_id: MakeId) -> State:

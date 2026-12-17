@@ -21,8 +21,8 @@ only for a task in the working mode `coordinator` while its switch is on, and re
 
 - `hub_takes_facts(desired)`: the hub takes `dispatch_pull` (`limits.api` `HUB_API` or more); towards an older hub the
   registration names none, the hub decides nothing, and the executor carries nothing out (`carried_out`).
-- `registration(...)`: `dispatch_pull` of the registration, `{epoch, tags, workflow?}` (`workflow` only when the
-  pre-check read it: not for a branch without a pull request).
+- `registration(...)`: `dispatch_pull` of the registration, `{epoch, tags, workflow?, light?}` (`workflow` only when
+  the pre-check read it: not for a branch without a pull request; `light` only for a pair of `$defs/light`, ADR-1478).
 - `parse(value)`: the hub's answer `dispatch_pull` `{tag}` (`ValueError` for any other form; None when absent).
 - `carried_out(operation)`: the executor's check that the hub decided - the tag the hub answered (kept with the checks
   under `DATA`) is one of the tags this registration reported; otherwise `upstream_error` with `decision_missing` and

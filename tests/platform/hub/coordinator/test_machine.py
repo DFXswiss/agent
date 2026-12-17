@@ -334,18 +334,19 @@ def test_a_review_a_red_light_check_left_running_is_waited_for_not_ordered_again
     restarted = step(invalid, rerun, later)  # posted while the re-run ran: a result of the review's wait
     assert restarted.order is not None
     assert (restarted.order.kind, restarted.tries) == ("review_1", 2)
+    # the same attempts red again: the re-run's wait counts from the delivery of the job `rerun`, also after the
+    # machine went back to the wait for Review 1, whose step began earlier
+    late = replace(rerun, order=replace(rerun.order, delivered_at=NOW + timedelta(minutes=10)))
+    back_to_review = step(replace(red, ci="pending"), late, timedelta(minutes=12))
+    assert (back_to_review.step, back_to_review.since) == ("review_1", NOW)
+    assert step(red, back_to_review, timedelta(minutes=20)) == back_to_review  # 10 minutes after the re-run's delivery
+    given_up = step(red, back_to_review, timedelta(minutes=10) + machine.RERUN_WAIT + timedelta(seconds=1))
+    assert given_up.order is not None
+    assert (given_up.order.kind, given_up.order.run, given_up.running) == ("fix_checks", 1, None)
     # a second red check after the re-run gives the fix job, which ends Review 1
     again_red = step(replace(red, rerun=((5, 2),)), rerun, later)
     assert again_red.order is not None
     assert (again_red.order.kind, again_red.order.run, again_red.running) == ("fix_checks", 1, None)
-    # Review 2 runs and a light check goes red: the fix job leaves it running, and the machine waits for it again
-    second = delivered(step(facts(light=LIGHT, branch="feature", review1=clean(1)), State()))
-    assert (second.lit, second.running) == (False, None)
-    fixing = delivered(step(facts(light=LIGHT, branch="feature", review1=clean(1), ci="failure"), second, later))
-    assert fixing.order is not None
-    assert (fixing.order.kind, fixing.order.run, fixing.tries, fixing.running) == ("fix_checks", None, 1, 2)
-    back = step(facts(light=LIGHT, branch="feature", review1=clean(1), ci="success"), fixing, later)
-    assert (back.step, back.order, back.since) == ("review_2", fixing.order, NOW)
     # the fix job with run 1 ended Review 1: a new job without a second dispatch of the light checks
     stopped = delivered(step(replace(red, rerun=()), reviewing, timedelta(minutes=5)))
     assert stopped.order is not None
@@ -353,6 +354,43 @@ def test_a_review_a_red_light_check_left_running_is_waited_for_not_ordered_again
     anew = step(replace(red, rerun=(), ci="success"), stopped, later)
     assert anew.order is not None
     assert (anew.order.kind, anew.order.light, anew.order.branch) == ("review_1", (), None)
+
+
+def test_the_re_run_s_wait_counts_from_a_new_job_of_the_review_left_running() -> None:
+    """ADR-1478: an invalid record of the review the job `rerun` left running gives that review's next job, which
+    replaces the job `rerun`: the re-run's wait then counts from that job's delivery, and the fix job after it ends the
+    review (run 1), since an invalid record counts as none."""
+    red = facts(light=LIGHT, branch="feature", ci="failure", rerun=((5, 1),))
+    reviewing = delivered(step(replace(red, ci="pending", rerun=()), State()))
+    rerun = delivered(step(red, reviewing, timedelta(minutes=5)))
+    invalid = Review(machine.INVALID, 8, NOW + timedelta(minutes=6))
+    retried = step(replace(red, ci="pending", review1=invalid), rerun, timedelta(minutes=8))
+    assert retried.order is not None
+    assert (retried.order.kind, retried.tries) == ("review_1", 2)
+    handed = replace(retried, order=replace(retried.order, delivered_at=NOW + timedelta(minutes=9)))
+    red_again = replace(red, review1=invalid)
+    assert step(red_again, handed, timedelta(minutes=20)) == handed  # 11 minutes after the delivery of the new job
+    fixing = step(red_again, handed, timedelta(minutes=9) + machine.RERUN_WAIT + timedelta(seconds=1))
+    assert fixing.order is not None
+    assert (fixing.order.kind, fixing.order.run, fixing.running) == ("fix_checks", 1, None)
+
+
+def test_a_review_2_a_red_light_check_left_running_is_waited_for_again() -> None:
+    """ADR-1478: Review 2 runs and a light check goes red - the fix job without run 1 leaves it running, and the machine
+    waits for it again from the start of its wait; an invalid Review 2 record is no result either."""
+    later = timedelta(minutes=8)
+    reviewed = facts(light=LIGHT, branch="feature", review1=clean(1))
+    second = delivered(step(reviewed, State()))
+    assert (second.lit, second.running) == (False, None)
+    fixing = delivered(step(replace(reviewed, ci="failure"), second, later))
+    assert fixing.order is not None
+    assert (fixing.order.kind, fixing.order.run, fixing.tries, fixing.running) == ("fix_checks", None, 1, 2)
+    back = step(replace(reviewed, ci="success"), fixing, later)
+    assert (back.step, back.order, back.since) == ("review_2", fixing.order, NOW)
+    invalid = replace(reviewed, review2=Review(machine.INVALID, 9, NOW), ci="failure")
+    fixed = step(invalid, second, later)
+    assert fixed.order is not None
+    assert (fixed.order.kind, fixed.order.run, fixed.running) == ("fix_checks", None, 2)
 
 
 def test_a_job_with_light_checks_survives_its_json() -> None:
