@@ -1,0 +1,20 @@
+{
+  "health": {
+    "sprint_id": "0193a000-0000-7000-8000-000000000071",
+    "state": "planned",
+    "unit": "points",
+    "estimate": {
+      "total": 8,
+      "todo": 5,
+      "inProgress": 0,
+      "completed": 3
+    },
+    "tasks": {
+      "total": 5,
+      "todo": 3,
+      "inProgress": 0,
+      "completed": 2
+    },
+    "days": null
+  }
+}

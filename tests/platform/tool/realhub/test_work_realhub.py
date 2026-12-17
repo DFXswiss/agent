@@ -92,7 +92,8 @@ def test_on_the_tool_reads_the_switch_and_the_answers_mean_what_they_say(real: R
         # the two task answers carry the per-reader object of a hub that has the feature on (`watching`: Ada created
         # the task and watches it from then on, ADR-906 section 9; `children`: the progress of its sub-tasks, none
         # here, ADR-906 section 2; `time_children` and `time_total`: the time sums, none here, ADR-906 section 9;
-        # `overdue`: the task has no due date, ADR-906 section 5)
+        # `overdue`: the task has no due date, ADR-906 section 5; `points_children` and `points_total`: the story
+        # points, none here, ADR-906 section 4)
         children = {"total": 0, "todo": 0, "inProgress": 0, "completed": 0}
         nothing = {"original": None, "remaining": None, "spent": 0}
         reader = {
@@ -102,6 +103,8 @@ def test_on_the_tool_reads_the_switch_and_the_answers_mean_what_they_say(real: R
             "children": children,
             "time_children": nothing,
             "time_total": nothing,
+            "points_children": None,
+            "points_total": None,
         }
         assert work.command(read)(account, None, None) == {"reader": reader, "readers": [reader]}
 

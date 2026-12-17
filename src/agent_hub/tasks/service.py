@@ -857,7 +857,13 @@ def _start_progress(
         handling_task.on_first_start(connection, task, actor=actor, now=now, switches=told[0], catalog=catalog)
     reopen = task.state == "closed"
     if fields.start_progress(connection, task.id) or reopen:
-        audit(connection, actor, "task.fields", task, now, detail={"status": fields.IN_PROGRESS})
+        detail: dict[str, Any] = {"status": fields.IN_PROGRESS}
+        if reopen:
+            # a task reopened in a closed sprint leaves it (ADR-906 section 4, the trigger `task_reopen_sprint`)
+            from agent_hub.workplan.task_fields import reopened  # noqa: PLC0415 - the sprints area imports this one
+
+            detail.update(reopened(connection, task.id))
+        audit(connection, actor, "task.fields", task, now, detail=detail)
         watched.status_moved(connection, told[0], task, user=cast(UUID, actor.id), now=now, effects=told[1])
     return reopen
 

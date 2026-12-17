@@ -1188,7 +1188,11 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: boards
   - Screen: – (agent only until the board page of work package WM-20 and the configuration pages of WM-19: the boards of a topic with their columns, status map, WIP limits, swimlane and quick filters, the computed default board, and the board the hub computes with its columns, counts, WIP marks, cards by rank and lanes; sealed `board.profile`; behind the feature `work_management`; ADR-906 §3)
-  - Command: `board list --org --topic --archived`, `board show --org --board`, `board save --org --board --topic --name --columns --mode --swimlane --quick-filters`, `board archive --org --board`, `board unarchive --org --board`, `board view --org --board --lane --column --lanes`
+  - Command: `board list --org --topic --archived`, `board show --org --board`, `board save --org --board --topic --name --columns --mode --swimlane --quick-filters --unit`, `board archive --org --board`, `board unarchive --org --board`, `board view --org --board --lane --column --lanes --sprint`
+  - State: done
+- Action: sprints
+  - Screen: – (agent only until the backlog and sprint pages of work package WM-21: the sprints of a Scrum board with their sealed name and goal, created, started, completed into the next sprint or the backlog, archived and restored; sprint health; the backlog the hub computes; a task planned into a sprint with its story points; behind the feature `work_management`; ADR-906 §4, work package WM-07)
+  - Command: `sprint list --org --board --state --archived`, `sprint show --org --sprint`, `sprint save --org --sprint --board --name --goal --start --end`, `sprint start --org --sprint --start --end`, `sprint complete --org --sprint --to`, `sprint archive|unarchive --org --sprint`, `board backlog --org --board --sprint --rest`, `task plan --task --sprint --backlog --points`
   - State: done
 - Action: task-rank
   - Screen: screens/task (a child of a task moved up or down among its children by anchor, WM-08: `POST /v1/tasks/rank`, 06-web.md §5.2e; the board and backlog pages of work packages WM-20 and WM-21 move tasks the same way; behind the feature `work_management`; ADR-906 §3)
@@ -1551,6 +1555,26 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: task-time
 - Route: `POST /v1/tasks/{task}/worklogs/{worklog}/void`
   - Actions: task-time
+- Route: `GET /v1/orgs/{org}/boards/{board}/sprints`
+  - Actions: sprints
+- Route: `GET /v1/orgs/{org}/sprints/{sprint}`
+  - Actions: sprints
+- Route: `PUT /v1/orgs/{org}/sprints/{sprint}`
+  - Actions: sprints
+- Route: `POST /v1/orgs/{org}/sprints/{sprint}/start`
+  - Actions: sprints
+- Route: `POST /v1/orgs/{org}/sprints/{sprint}/complete`
+  - Actions: sprints
+- Route: `POST /v1/orgs/{org}/sprints/{sprint}/archive`
+  - Actions: sprints
+- Route: `POST /v1/orgs/{org}/sprints/{sprint}/unarchive`
+  - Actions: sprints
+- Route: `GET /v1/orgs/{org}/sprints/{sprint}/health`
+  - Actions: sprints
+- Route: `GET /v1/orgs/{org}/boards/{board}/backlog`
+  - Actions: sprints
+- Route: `GET /v1/orgs/{org}/boards/{board}/backlog/tasks`
+  - Actions: sprints
 - Route: `GET /v1/orgs/{org}/topics/{topic}/timeline`
   - Actions: topic-timeline
 - Route: `PUT /v1/tasks/{task}/pin`

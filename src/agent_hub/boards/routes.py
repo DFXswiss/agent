@@ -37,6 +37,7 @@ from agent_hub.tasks import days, reader
 from agent_hub.tasks import query as task_query
 from agent_hub.tasks.routes import Asked
 from agent_hub.workgroups.routes import path_id
+from agent_hub.workitems.store import concurrent
 
 router = HubRouter()
 VERSION_MAX = 2**31 - 1
@@ -61,6 +62,7 @@ class BoardRequest(BaseModel):
     mode: str
     swimlane: str
     columns: list[ColumnBody] = Field(min_length=1, max_length=store.STORED_COLUMNS)
+    estimate_unit: str | None = None
 
 
 class RankRequest(BaseModel):
@@ -120,8 +122,14 @@ def _read(context: HubContext, work: Callable[..., dict[str, Any]], *args: Any, 
 
 
 def _write(context: HubContext, work: Callable[..., dict[str, Any]], *args: Any, **options: Any) -> dict[str, Any]:
-    with context.pool.connection() as connection, connection.transaction():
-        return work(connection, *args, now=context.clock(), **options)
+    """A board write in one transaction; the frames of the tasks it moved (the sprints of a board that is archived or
+    changed to `kanban`, WM-07) are sent after the commit. A deadlock with a writer of those tasks is `409 conflict`
+    (`agent_hub.workitems.store.concurrent`), never a failure."""
+    effects = Effects()
+    with concurrent(), context.pool.connection() as connection, connection.transaction():
+        body = work(connection, *args, now=context.clock(), effects=effects, **options)
+    effects.flush()
+    return body
 
 
 def _filter(query: str | None, tz: str | None, user: UUID, now: datetime) -> Callable[[list[UUID]], Any]:
@@ -193,6 +201,7 @@ async def put_board(
         mode=_code(body.mode, store.MODES, "/mode"),
         swimlane=_code(body.swimlane, store.SWIMLANES, "/swimlane"),
         columns=columns,
+        estimate_unit=None if body.estimate_unit is None else _code(body.estimate_unit, store.UNITS, "/estimate_unit"),
     )
 
 
@@ -230,6 +239,7 @@ async def board_view(
     lane: str | None = None,
     query: str | None = None,
     tz: str | None = None,
+    sprint: str | None = None,
 ) -> dict[str, Any]:
     user = _user(principal)
     now = context.clock()
@@ -244,6 +254,7 @@ async def board_view(
         lane=lane,
         where=where,
         options=reader.reading(tz, now),
+        sprint=sprint,
     )
 
 
@@ -266,6 +277,7 @@ async def column_cards(
     tz: str | None = None,
     cursor: str | None = None,
     limit: str | None = None,
+    sprint: str | None = None,
 ) -> dict[str, Any]:
     user = _user(principal)
     now = context.clock()
@@ -284,6 +296,7 @@ async def column_cards(
         cursor=cursor,
         limit=count,
         options=reader.reading(tz, now),
+        sprint=sprint,
     )
 
 
@@ -304,6 +317,7 @@ async def board_lanes(
     tz: str | None = None,
     cursor: str | None = None,
     limit: str | None = None,
+    sprint: str | None = None,
 ) -> dict[str, Any]:
     user = _user(principal)
     where = _filter(query, tz, user, context.clock())
@@ -318,6 +332,7 @@ async def board_lanes(
         where=where,
         cursor=cursor,
         limit=count,
+        sprint=sprint,
     )
 
 
