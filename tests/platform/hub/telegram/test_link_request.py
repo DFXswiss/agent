@@ -176,8 +176,12 @@ def test_the_owners_own_agent_and_its_hosted_orchestrator_link_for_the_owner(bot
     stored = "SELECT user_id::text, kind, slot::text, state FROM hub.device_request WHERE id = %s"
     assert bot.rows(stored, previous) == [(bot.user.id, LINK, bot.user.id, "pending")]
     assert bot.rows("SELECT state FROM hub.device_request WHERE id = %s", request_id) == [("failed",)]
-    audited = bot.rows("SELECT count(*) FROM hub.audit WHERE agent_id = %s", hosted_agent.agent_id)
-    assert audited[0][0] >= 1
+    # the link's own audit row names the user as the actor and the orchestrator's agent (the setup's `agent.claim` row
+    # with the same agent is no proof of the link)
+    audited = (
+        "SELECT actor_id::text, agent_id::text FROM hub.audit WHERE action = 'device_request.pending' AND agent_id = %s"
+    )
+    assert bot.rows(audited, hosted_agent.agent_id) == [(bot.user.id, str(hosted_agent.agent_id))]
     # an envelope it sends signed with the owner's key instead of its own does not verify, and nothing is stored
     refused(bot.send(bot.link(), orchestrator.client), 401, "signature_invalid")
     assert bot.rows("SELECT count(*) FROM hub.device_request WHERE user_id = %s", bot.user.id) == [(2,)]
