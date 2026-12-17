@@ -24,6 +24,8 @@ from psycopg.types.json import Jsonb
 from agent_hub.capacity import ci_retry
 from agent_runner import vm_size
 from agent_runner.admission import CI
+from agent_runner.central import buildseams
+from agent_runner.ci import central_build
 from agent_runner.ci.area import (
     NOT_READY,
     TIME,
@@ -1917,3 +1919,176 @@ def test_builds_need_the_spool_the_images_and_the_archive(world: World, spool: P
         assert area.checks == {}
 
     _run(world, body, spool=spool)
+
+
+# -- central image builds (ADR-538 section 4c point 3) ---------------------------------------------------------------
+
+BUILD_ID = "01a27e33-0000-7000-8000-0000000000b1"
+
+
+def central_order(**changes: Any) -> dict[str, Any]:
+    """An order of `central_builds` of the device state, as the hub names it (`store.device_orders`)."""
+    order: dict[str, Any] = {
+        "build_id": BUILD_ID,
+        "executor": "01a27e33-0000-7000-8000-0000000000c1",
+        "channel": "https://executor.test:8443",
+        **FIXED_OWNER,
+        "cpus": 8,
+        "timeout_seconds": 1800,
+        "max_bytes": 1024**2,
+        "head": SHA,
+        "placement": 1,
+        "state": "building",
+    }
+    order.update(changes)
+    return order
+
+
+async def _metered(workvms: WorkVms) -> list[Any]:
+    async with workvms.deps.db.connection() as conn:
+        return await work_vms(SimpleNamespace(config=SimpleNamespace(vm_class="M6")), conn)
+
+
+def _central(
+    world: World, spool: Path, order: Mapping[str, Any], monkeypatch: pytest.MonkeyPatch, held: list[Any] | None = None
+) -> Any:
+    """`central_build.build` of `order` from its head file in the spool, with the world's work VMs (put into `held`)."""
+    head = spool / f"{order['build_id']}.head"
+    head.write_bytes(head_archive())
+    context = SimpleNamespace(log=io.StringIO())
+
+    async def main(workvms: WorkVms) -> Any:
+        if held is not None:
+            held.append(workvms)
+        monkeypatch.setattr(central_build, "workvms_for", lambda found: workvms)
+        built = await buildseams.run_build(context, order, head)
+        return built, context.log.getvalue(), await _metered(workvms)
+
+    return world.run(main)
+
+
+def test_a_central_build_runs_from_the_head_file_and_leaves_the_image_for_the_upload(
+    world: World, spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.scripts[build_command(SHA)] = (b"#1 DONE\n", "exited", 0)
+    world.built = BUILT
+    built, log, _metered = _central(world, spool, central_order(), monkeypatch)
+    image = spool / f"{BUILD_ID}.image"
+    assert built == central_build.Built(
+        "built", image, len(BUILT), hashlib.sha256(BUILT).hexdigest(), workvm_id=built.workvm_id
+    )
+    assert image.read_bytes() == BUILT
+    assert stat.S_IMODE(image.stat().st_mode) == 0o640
+    started = world.started[-1]
+    assert (started["command"], started["cwd"], started["timeout"]) == (build_command(SHA), "/workspace", "1800")
+    assert started["env"] == {}  # no credential and no repository: the platform's command only
+    assert "runner.ci central_build_started" in log
+    assert f"task_id={FIXED_TASK}" in log
+
+
+def test_a_central_build_vm_belongs_to_the_fixed_task_and_its_session(
+    world: World, spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """While the build runs, its CI VM is metered to the fixed task's main session the order names (ADR-865 section 2)
+    and admitted as a VM of that task's organization."""
+    world.scripts[build_command(SHA)] = (b"", "exited", 0)
+    world.built = BUILT
+    held: list[WorkVms] = []
+    metered: list[Any] = []
+    rows: list[tuple[str, str, str]] = []
+
+    async def copying() -> None:
+        metered.extend(await _metered(held[0]))
+        rows.extend((row.task_id, row.org_id, row.scope) for row in await records.live(held[0].deps.db))
+
+    world.on_copy = copying
+    built, _log, after = _central(world, spool, central_order(), monkeypatch, held)
+    assert built.outcome == "built"
+    assert [vm.sessions for vm in metered if vm.vm_kind == "ci"] == [(FIXED_SESSION,)]
+    assert rows == [(FIXED_TASK, ORG, "ci")]
+    assert [vm for vm in after if vm.vm_kind == "ci"] == []  # the VM is gone after the build
+
+
+@pytest.mark.parametrize(
+    ("script", "image", "reason"),
+    [
+        ((b"error: no Dockerfile\n", "exited", 1), BUILT, "exit"),
+        ((b"", "timed_out", None), BUILT, "timeout"),
+        ((b"", "exited", 0), b"x" * (1024**2 + 1), "oversized"),
+        ((b"", "exited", 0), None, "error"),
+        ((b"", "killed", 137), BUILT, "error"),
+    ],
+)
+def test_a_central_build_that_ends_without_its_image_reports_its_reason(  # noqa: PLR0917 - fixtures and the case
+    world: World,
+    spool: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    script: tuple[bytes, str, int | None],
+    image: bytes | None,
+    reason: str,
+) -> None:
+    world.scripts[build_command(SHA)] = script
+    world.built = image
+    built, _log, _metered = _central(world, spool, central_order(), monkeypatch)
+    assert (built.outcome, built.reason, built.path) == ("failed", reason, None)
+    assert not (spool / f"{BUILD_ID}.image").exists()  # no partial archive for the upload
+
+
+def test_a_central_build_of_an_organization_without_credit_ends_error(
+    world: World, spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.exhausted.add(ORG)  # the credit check when the VM is asked for
+    built, log, _metered = _central(world, spool, central_order(), monkeypatch)
+    assert (built.outcome, built.reason, built.workvm_id) == ("failed", "error", None)
+    assert "code=credit_exhausted" in log
+
+
+def test_a_cancelled_central_build_deletes_its_vm_and_leaves_no_image(
+    world: World, spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The hub no longer orders the build (or the daemon stops) while its archive is copied: the cancel reaches the
+    build's task, whose end deletes the VM before the cancel goes on, and no partial image is left for an upload. The
+    cancel names the VM the build had, for the `ci.job` row `withdrawn` of `carry`."""
+    world.scripts[build_command(SHA)] = (b"", "exited", 0)
+    world.built = BUILT
+    copying = asyncio.Event()
+
+    async def hang() -> None:
+        copying.set()
+        await asyncio.Event().wait()
+
+    world.on_copy = hang
+    head = spool / f"{BUILD_ID}.head"
+    head.write_bytes(head_archive())
+    withdrawn: list[str | None] = []
+
+    async def main(workvms: WorkVms) -> list[Any]:
+        monkeypatch.setattr(central_build, "workvms_for", lambda found: workvms)
+        running = asyncio.ensure_future(central_build.build(SimpleNamespace(log=io.StringIO()), central_order(), head))
+        await copying.wait()
+        built = [vm.id for vm in await records.live(workvms.deps.db) if vm.scope == "ci"]
+        running.cancel()
+        with pytest.raises(central_build.Withdrawn) as ended:
+            await running
+        withdrawn.extend([ended.value.workvm_id, *built])
+        return [vm for vm in await records.live(workvms.deps.db) if vm.scope == "ci"]
+
+    assert world.run(main) == []  # the VM was deleted before the cancel went on
+    assert not (spool / f"{BUILD_ID}.image").exists()
+    assert withdrawn[0] is not None
+    assert withdrawn[0] == withdrawn[1]  # the VM the build had
+
+
+def test_a_former_attempts_image_is_replaced_and_a_device_without_work_vms_fails(
+    world: World, spool: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.scripts[build_command(SHA)] = (b"", "exited", 0)
+    world.built = BUILT
+    (spool / f"{BUILD_ID}.image").write_bytes(b"a former attempt")
+    built, _log, _metered = _central(world, spool, central_order(), monkeypatch)
+    assert (built.outcome, (spool / f"{BUILD_ID}.image").read_bytes()) == ("built", BUILT)
+
+    monkeypatch.setattr(central_build, "workvms_for", lambda context: None)
+    head = spool / "h.head"
+    alone = asyncio.run(central_build.build(SimpleNamespace(log=io.StringIO()), central_order(), head))
+    assert (alone.outcome, alone.reason) == ("failed", "error")

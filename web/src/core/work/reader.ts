@@ -11,9 +11,9 @@
 //
 // A field of `task_reader` this client does not read is kept as it came (the slice's `TaskReader`), so a hub that
 // answers a later package's field before this client reads it changes nothing here; the package that reads a field adds
-// its check to `isTaskReader` of the slice; WM-09 puts the time zone
-// of the request into the reads that bring the readers (the list read and `GET /v1/tasks/{task}`) in the same change in
-// which the hub takes it there (work-management-work-packages.md, section 4, "The time zone of a request").
+// its check to `isTaskReader` of the slice. The reads that bring the readers (the list read and `GET /v1/tasks/{task}`)
+// name the reader's time zone in `tz` while the hub has work management on (`core/work/zone.ts`, WM-09), so `overdue`
+// is the hub's state for the reader's day (work-management-work-packages.md, section 4, "The time zone of a request").
 import { isRecord } from '../registry';
 import { isTaskReader, putReaders, type TaskReader } from '../store/slices/readers';
 import type { Store, StoreState } from '../store/store';

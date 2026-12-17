@@ -85,6 +85,7 @@ TABLES = {
     ],
     "sync_state": ["key", "value"],
     "inbox_cursor": ["scope_id", "scope_seq"],
+    "inbox_start": ["scope_id", "start_seq", "begun_at"],  # 20261216093000_inbox_start (ADR-538 section 6a)
     "golden": [
         "version",
         "lima_name",

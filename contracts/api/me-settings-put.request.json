@@ -58,6 +58,9 @@
         },
         "conflict_fixes": {
           "type": "boolean"
+        },
+        "due": {
+          "type": "boolean"
         }
       },
       "minProperties": 1,

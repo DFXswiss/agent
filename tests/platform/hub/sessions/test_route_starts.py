@@ -396,6 +396,7 @@ def _start_rows(desk: Desk, task: str) -> list[str]:
 
 
 def test_the_hub_stores_a_start_after_an_end_that_hands_nothing_on(desk: Desk) -> None:
+    desk.offline(desk.scene.other_device)  # one device: every session of the task reports from it (ADR-1452)
     task, first = desk.started()
     desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle")
     desk.transition(first, "stopped")

@@ -326,6 +326,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task_mention", ORG_ROWS, append_only=True),
     # the work logs of the org's tasks, live, voided and replaced (ADR-906 section 9)
     TableRule("work_log", ORG_ROWS),
+    # the due days the job reached for the org's tasks (ADR-906 section 9): the record of "once" and the event of the
+    # rules, never changed
+    TableRule("task_due_day", ORG_ROWS, append_only=True),
     # the milestones of the org with their scope, checklist and every recorded state (ADR-1049 section 1): after the
     # task rows, which a linked task refers to; the scope, items and states after their milestone (foreign keys). Ended
     # links and removed items are rows too (E-66).

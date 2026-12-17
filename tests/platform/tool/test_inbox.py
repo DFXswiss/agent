@@ -338,6 +338,13 @@ def test_monitoring_prints_the_device_capacity_charts(tool: Tool, hub: HubFake, 
     shown = tool.run("monitoring", "--org", org, "--runner-usage", "--range", "7d")[1]
     assert shown == {"ok": True, "org_id": org, **usage}
     assert [r.query for r in hub.requests if r.path == "/v1/monitoring/runner-usage"][-1] == {"org": org, "range": "7d"}
+    # a span the hub has not computed yet is printed as it came; a hub before the field counted the whole window
+    pending = json.loads((FIXTURES / "monitoring-runner-usage.response/valid/pending.json").read_text())
+    hub.hooks[("GET", "/v1/monitoring/runner-usage")] = answering(pending)
+    assert tool.run("monitoring", "--org", org, "--runner-usage")[1] == {"ok": True, "org_id": org, **pending}
+    older = {key: value for key, value in usage.items() if key != "pending"}
+    hub.hooks[("GET", "/v1/monitoring/runner-usage")] = answering(older)
+    assert tool.run("monitoring", "--org", org, "--runner-usage")[1]["pending"] is None
     hub.hooks[("GET", "/v1/monitoring/runner-usage")] = answering(nothing)
     assert tool.run("monitoring", "--org", org, "--runner-usage")[1]["total"]["core_seconds"] is None
     # without --range the chart's default range, as for the capacity
@@ -374,6 +381,10 @@ def test_monitoring_prints_the_device_capacity_charts(tool: Tool, hub: HubFake, 
         {**usage, "total": None},
         {**usage, "people": None},
         {**usage, "from": "x"},
+        {**usage, "pending": "x"},
+        {**usage, "pending": {"from": pending["pending"]["from"]}},
+        {**usage, "pending": {"from": 1, "to": pending["pending"]["to"]}},
+        {**usage, "pending": {"from": "x", "to": pending["pending"]["to"]}},
     ):
         hub.hooks[("GET", "/v1/monitoring/runner-usage")] = answering(broken)
         assert tool.run("monitoring", "--org", org, "--runner-usage")[1]["reason"] == "response_invalid", broken

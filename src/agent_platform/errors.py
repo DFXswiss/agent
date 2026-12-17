@@ -685,6 +685,30 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`task worklogs --remaining` goes only with `--void`; to set an estimate use `agent-platform task estimate "
         "--task <task_id> --remaining <time>`."
     ),
+    ("invalid_argument", "start_invalid"): (
+        "`--start` is no day the hub takes: give a calendar day `YYYY-MM-DD` of the years 1900 to 2999, or `none` to "
+        "clear the start date."
+    ),
+    ("invalid_argument", "due_invalid"): (
+        "`--due` is no day the hub takes: give a calendar day `YYYY-MM-DD` of the years 1900 to 2999, or `none` to "
+        "clear the due date."
+    ),
+    ("hub_refused", "dates_order"): (
+        "The start date would lie after the due date: nothing was changed. Give both dates in one command (`--start` "
+        "and `--due`), or move the other date first; `agent-platform task dates --task <task_id>` shows both."
+    ),
+    ("invalid_argument", "window_invalid"): (
+        "`--from` and `--to` go together: give both days of the window (at most 731 days), or neither for the 91 days "
+        "from today."
+    ),
+    ("invalid_argument", "limit_invalid"): ("`--limit` takes 1 to 100 rows of a page."),
+    ("invalid_argument", "from_invalid"): (
+        "`--from` is no day the hub takes: give a calendar day `YYYY-MM-DD` of the years 1900 to 2999."
+    ),
+    ("invalid_argument", "to_invalid"): (
+        "`--to` is no day the hub takes: give a calendar day `YYYY-MM-DD` of the years 1900 to 2999, not before "
+        "`--from` and at most 731 days after it."
+    ),
     ("invalid_argument", "preference_unknown"): (
         "`--set` takes `KEY=on` or `KEY=off` with a key that `agent-platform notifications settings` lists; nothing "
         "was changed."

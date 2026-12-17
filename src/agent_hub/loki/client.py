@@ -12,7 +12,8 @@ steps:
   (`TooLarge` beyond: the hub never holds more of one answer), all within one total deadline `TIMEOUT_SECONDS`
   (`TimeoutError`; below the runner's 30 s for its request to the hub, so a slow store ends as `timeout` at the hub,
   not as a broken request of the device). Redirects are not followed (the login must not travel to another host);
-  the URL is `https` (`config._loki`). A store that cannot be reached raises `httpx.TransportError`.
+  the URL is `https` (`config._loki`). A store that cannot be reached raises `httpx.TransportError`. Its time is an
+  outbound call of the request (`agent_hub.http.timing.outbound_call`).
 - `read` (in a worker thread, CPU only): a non-2xx answer is `Refused(status, message)` with the store's message as it
   sent it, bounded to `MAX_MESSAGE_BYTES` (the log store answers its errors as plain text; a JSON body's `message` or
   `error` is taken); a 2xx body
@@ -32,6 +33,7 @@ from typing import Any
 import httpx
 
 from agent_hub.config import LokiLogin
+from agent_hub.http import timing
 
 QUERY_RANGE = "loki/api/v1/query_range"
 TIMEOUT_SECONDS = 20.0
@@ -81,6 +83,11 @@ def _headers(login: LokiLogin) -> dict[str, str]:
 
 async def fetch(login: LokiLogin, params: Mapping[str, str]) -> tuple[int, bytes]:
     """The status and the body of one query (module docstring)."""
+    with timing.outbound_call():
+        return await _fetch(login, params)
+
+
+async def _fetch(login: LokiLogin, params: Mapping[str, str]) -> tuple[int, bytes]:
     async with (
         asyncio.timeout(TIMEOUT_SECONDS),
         httpx.AsyncClient(
