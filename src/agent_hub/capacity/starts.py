@@ -26,8 +26,9 @@ from agent_hub.vm_size import CLASSES, memory_mib, offered_sql
 LEASE = timedelta(seconds=30)
 RETRY = timedelta(seconds=3)
 WEIGHED = 4
-"""The targets of a move one admission weighs with their bookings at most, the least occupied first (ADR-1191: each
-costs a few statements, so the call stays within 100 ms however many devices the workgroup has)."""
+"""The targets of a move one admission weighs with their bookings at most, the least occupied first, among those with
+room by their reported RAM (ADR-1191: each costs a few statements, so the call stays within 100 ms however many devices
+the workgroup has)."""
 
 
 class Request(BaseModel):
@@ -73,9 +74,10 @@ def _admit(
     plan = None
     source = None
     # ADR-1452: the order `judge` returns (the smallest occupancy first, the load score only between equal devices).
-    # The bookings of a device are read only once it is weighed as the target of a move, for at most `WEIGHED` devices
-    # (ADR-1191: a bounded number of statements, never one per candidate of the workgroup); without any target of a
-    # move, or once that many targets had no room, the search ends and the start stays where it is.
+    # A target without room by its reported RAM is passed in memory. The bookings of a device are read only once it is
+    # weighed as the target of a move, for at most `WEIGHED` devices (ADR-1191: a bounded number of statements, never
+    # one per candidate of the workgroup); without any target of a move, or once that many targets had no room after
+    # their bookings, the search ends and the start stays where it is.
     weighed = 0
     for _, item, _fit in ranked.eligible:
         if item.device_id == caller:
@@ -88,11 +90,13 @@ def _admit(
         matches = [(p, c) for p, c in zip(plan.candidates, plan.judged, strict=True) if p.device_id == item.device_id]
         if not matches:
             continue
-        if weighed == WEIGHED:
-            break  # the most attractive targets had no room: the start stays here (after a `refuse` the next poll
-            # weighs again; after a start that fits, the rebalance job does)
-        weighed += 1
         placement, candidate = matches[0]
+        if not room.has_room(item, need, 0) or not room.has_room(candidate, plan.need_mib + need, 0):
+            continue  # no room even before its bookings (a test in memory, no statement): the next target
+        if weighed == WEIGHED:
+            break  # that many targets had room only before their bookings: the start stays here, and the next
+            # judgement of this ticket (it waits again after a `refuse`) or the rebalance job weighs again
+        weighed += 1
         booked = room.booked_mib(db, item.device_id, now)
         if not room.has_room(item, need, booked) or not room.has_room(candidate, plan.need_mib + need, booked):
             continue
@@ -197,19 +201,16 @@ def dispatch(  # noqa: PLR0911 - terminal, leased and waiting tickets have separ
         return {"state": "moving"}
     if retry > now and req.action != "refuse":
         return {"state": "waiting"}
-    # A ticket yields only to an older ticket of the same device that is due now (its retry time passed within the
-    # last interval and its runner has not polled since): the device's own starts keep their order, and tickets that
-    # wait on another device never hold back a start here. The older ticket leaves that window with its next poll
-    # (its retry time moves RETRY ahead), so the yield lasts at most until then.
+    # While an older ticket of the same device is due (its retry time passed within the last interval and its runner
+    # has not polled since), this ticket leaves the device's one local grant to it: the device's own starts keep their
+    # order. It is judged in full all the same, so a move to another device is never held back, and it is judged again
+    # after one retry interval like every ticket: no number of older tickets can starve it. Tickets that wait on
+    # another device never count here.
     ahead = db.execute(
         "SELECT 1 FROM hub.work_start WHERE closed_at IS NULL AND target IS NULL AND seq<%s AND caller=%s"
         " AND expires_at>%s AND retry_at BETWEEN %s AND %s LIMIT 1",
         (seq, device, now, now - RETRY, now),
     ).fetchone()
-    if ahead:
-        # Yield to the older poll of this device. Do not synchronize all subsequent retries.
-        db.execute("UPDATE hub.work_start SET retry_at=%s WHERE seq=%s", (now + timedelta(seconds=1), seq))
-        return {"state": "waiting"}
     result = _admit(
         db,
         task,
@@ -220,7 +221,7 @@ def dispatch(  # noqa: PLR0911 - terminal, leased and waiting tickets have separ
         online=online,
         effects=effects,
         movable=depth == 0 and req.kind == "work" and not rebalance.cooling(moved, now),
-        refused=req.action == "refuse",
+        refused=req.action == "refuse" or ahead is not None,
     )
     db.execute(
         "UPDATE hub.work_start SET target=%s,retry_at=%s WHERE seq=%s",
