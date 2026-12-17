@@ -55,6 +55,7 @@ comment and two guard runs of the light completions.
    runs after Review 1), as before; a cancelled or skipped run and a failed release head's run start no guard job.
 3. **One canceller run per push.**
    `ci-cancel.yml` runs on a push to every branch and on the close of a pull request.
+   The merge queue's branches `gh-readonly-queue/**` are the one exception: their push starts no canceller, since it would join the group of the queue's run of `check` ([ADR-1471](1471-a-merge-queue-on-develop.md)).
    It has no workflow-level group; its job `<target>` (`platform-static`, `platform-pr-check`, `test`,
    `platform-runner`, `platform-web`, `platform-web-e2e`) has the job-level group of its target, exactly the group the
    six canceller workflows had, with `cancel-in-progress: true`, and only calls `ci-cancel-nothing.yml`.

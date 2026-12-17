@@ -162,6 +162,7 @@ and the pull request through the API, check out no code of it and build or test 
 3. **Cancel on a new commit without a runner.**
    `ci-cancel.yml` ([ADR-957](957-fewer-ci-runs-per-head.md): one run
    per push instead of one per target) runs on a push to every branch and on the close of a pull request.
+   The merge queue's branches `gh-readonly-queue/**` are the one exception: their push starts no canceller, since it would join the group of the queue's run of `check` ([ADR-1471](1471-a-merge-queue-on-develop.md)).
    It has one
    job per light workflow and per heavy suite (`test.yml`, `platform-runner.yml`, `platform-web.yml`,
    `platform-web-e2e.yml`, which a person may start on a branch), each with exactly the target's group on that branch
