@@ -41,6 +41,9 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/support/:org/:wg/:task': 'a task of a released workgroup, below the support page',
   '/monitors': 'the monitors of the user (ADR-940 P4), the link "All monitors" of a task\'s monitor block',
   '/monitors/all': 'the full list of the monitors, below the page "Monitors"',
+  '/github/:owner/:repo/pull/:number':
+    'the GitHub-shaped deep link of one pull request (PR-DEEP-LINK), reached by its address, which a person pastes',
+  '/github/:owner/:repo/pull/:number/all': 'every link of that pull request, below its overview: "Show all {n}"',
 };
 
 /** Each view and the one module that renders it. */
@@ -739,6 +742,11 @@ const SUB_PAGES: Readonly<
   '/o/:org/milestones/:milestone/items': {
     landing: '/o/:org/milestones/:milestone',
     module: 'src/ui/screens/milestones/MilestoneScreen.tsx',
+  },
+  // every link of one pull request opened by its GitHub-shaped address (PR-DEEP-LINK): its overview shows the first ten
+  '/github/:owner/:repo/pull/:number/all': {
+    landing: '/github/:owner/:repo/pull/:number',
+    module: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
   },
   // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository and one repository's pull requests
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },
