@@ -1661,7 +1661,6 @@
   "test_moved_target_rule.py": 0.0,
   "test_new_migration.py": 0.5,
   "test_no_code_copies.py": 0.8,
-  "test_orchestration_scope.py": 0.4,
   "test_passkey_free_accounts.py": 0.1,
   "test_prerequisites.py": 10.7,
   "test_pytest_shard.py": 0.1,

@@ -399,6 +399,17 @@ def test_pair_session_options_and_session_mode(orch: Tool, hub: HubFake, tool: T
         ["vault", "confirm"],
         ["vault", "decide"],
         ["vault", "telegram"],
+        ["vault", "send", "--id", "x"],
+        ["vault", "vm", "--id", "x"],
+        ["mailbox", "write", "--id", "x"],
+        ["mailbox", "signin", "--id", "x"],
+        ["rules", "sync"],
+        # options of one command that act on this computer, also abbreviated
+        ["github", "connect", "--from-gh"],
+        ["github", "connect", "--from"],
+        ["github", "connect", "--private-key", "/var/lib/agent-orch/key.pem"],
+        ["github", "connect", "--private-key=/x"],
+        ["github", "connect", "--priv", "/x"],
         ["host", "on"],
         ["host", "release", "--wg", "w"],
         ["vnc"],
@@ -504,6 +515,23 @@ def test_refusal_rules() -> None:
     assert relay.refused_in_session(["pair", "--session"]) is False
     assert relay.refused_in_session(["--version"]) is False
     assert relay.refused_in_session(["--bogus"]) is True
+    # a local option of one command refuses nothing elsewhere: `--pr` of another command stays open
+    assert relay.refused_in_session(["milestone", "link-pr", "--pr", "1"]) is False
+    assert relay.refused_in_session(["github", "connect", "--token", "-"]) is False
+
+
+def test_every_local_option_is_an_option_of_its_command() -> None:
+    parser = cli.build_parser()
+    for words, options in relay.LOCAL_OPTIONS.items():
+        current: Any = parser
+        for word in words:
+            current = next(
+                action.choices[word]
+                for action in current._actions
+                if getattr(action, "choices", None) and isinstance(action.choices, dict)
+            )
+        known = {flag for action in current._actions for flag in action.option_strings}
+        assert set(options) <= known, words
 
 
 def test_no_anonymous_request_in_session_mode() -> None:
@@ -553,6 +581,7 @@ def test_the_refusal_names_every_command_refused_in_a_session(monkeypatch: pytes
     assert all(" ".join(refused) in text for refused in relay.SESSION_REFUSED)
     assert all(f"`{option}`" in text for option in relay.PATH_OPTIONS)
     assert "passkey add" in text
+    assert "`github connect` with `--from-gh`, `--private-key`" in text
     monkeypatch.setattr(relay, "SESSION_REFUSED", {**relay.SESSION_REFUSED, ("billing",): "a test"})
     monkeypatch.setattr(relay, "PATH_OPTIONS", (*relay.PATH_OPTIONS, "--into"))
     widened = str(PlatformError("not_in_session").to_json()["next"])

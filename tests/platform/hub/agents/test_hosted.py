@@ -514,6 +514,15 @@ def test_the_hosted_agent_is_refused_only_the_steps_of_the_person(world: World, 
     refused(client.post(f"/v1/sessions/{scene.session}/orchestrator", json={}), 403, "forbidden")
     refused(client.post("/v1/me/credentials/rotate", json={}, extensions=NOT_CONTRACT), 403, "forbidden")
     refused(client.put("/v1/me/host", json={"enabled": True}, extensions=NOT_CONTRACT), 403, "forbidden")
+    # the person's approvals of a vault item and a mailbox: neither confirmed nor switched off by the orchestrator
+    item = new_id()
+    for path in (
+        f"/v1/vault/items/{item}/vm/sessions/{scene.session}",
+        f"/v1/vault/items/{item}/vm",
+        f"/v1/vault/items/{item}/send",
+        f"/v1/mailboxes/{item}/write",
+    ):
+        refused(client.put(path, json={}, extensions=NOT_CONTRACT), 403, "forbidden")
     # everything else of its user passes the gate; the handler judges the body and the rights
     for method, path, sent in (
         ("POST", f"/v1/orgs/{scene.draft.id}/log", {}),
@@ -546,6 +555,8 @@ def test_the_hosted_agent_switches_a_mode_on_for_its_user(world: World, fleet: F
     assert rows(scene.hub, stored, task) == [("on", "tool", scene.user.id)]
     off = client.delete(f"/v1/tasks/{task}/modes/test")
     assert off.status_code == 200, off.text
+    ended = "SELECT state, reason, changed_by::text FROM hub.task_mode WHERE task_id = %s AND mode = 'test'"
+    assert rows(scene.hub, ended, task) == [("off", "person", scene.user.id)]
     # the agent of an ordinary session (a main orchestrator made by hand) is a session
     plain = build(world, fleet)
     other = orchestrator_of(plain)

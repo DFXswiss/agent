@@ -72,6 +72,11 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     # the person's approvals
     ("vault", "confirm"): "the owner's confirmation of a held message: an approval of the person",
     ("vault", "decide"): "the owner's decision on a held message: an approval of the person",
+    ("vault", "send"): "sets whether the owner confirms each message sent with the item: the person's approval",
+    ("vault", "vm"): "releases the item into the VMs and sets whether the owner confirms each session: the person's "
+    "approval",
+    ("mailbox", "write"): "releases sending from the mailbox and sets whether the owner confirms each mail: the "
+    "person's approval",
     # the person's own laptop (ADR-904 section 4: only the personal agent tool there)
     ("host", "on"): "switches the bridge of the person's own laptop: only the agent tool on that laptop",
     ("host", "off"): "switches the bridge of the person's own laptop: only the agent tool on that laptop",
@@ -88,10 +93,18 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     ("mcp",): "serves the tool on this computer: only the guest runs its server",
     ("install-connector",): "changes the configuration of a chat program of this computer",
     ("community", "serve"): "serves the community key from this computer: a long-running service",
+    ("rules", "sync"): "writes the personal rules into this computer's Claude Code configuration",
+    ("mailbox", "signin"): "signs a mailbox in with a listener and a browser on this computer",
     ("device", "add"): "makes this computer an execution device: a session's guest is no device",
     ("device", "remove"): "unpairs this computer's device and uninstalls it: a session's guest is no device",
     ("telegram-prompt",): "the guest's own command for a Telegram text of the user (`guest_command`)",
 }
+LOCAL_OPTIONS: dict[tuple[str, ...], tuple[str, ...]] = {
+    # `--from-gh` runs this computer's `gh auth token`; `--private-key` reads a key file of this computer
+    ("github", "connect"): ("--from-gh", "--private-key"),
+}
+"""Options of one command that act on the computer the tool runs on (ADR-1528 section 3): refused in session mode, also
+abbreviated (`path_option`'s rule, within that command only); the command itself runs (a token on stdin)."""
 PATH_OPTIONS = ("--output", "--config", "--file")
 """Options that make the tool write or read a path of its own account: refused in session mode. `--output` and
 `--config` write (its key store among them); `--file` reads (ADR-908, ADR-835 §2 F1): the tool runs as `agent-orch`,
@@ -137,11 +150,20 @@ def guest_command(argv: Sequence[str]) -> bool:
     return argv[:1] == ["mcp"] and socket_form
 
 
-def path_option(arg: str) -> bool:
-    """Whether `arg` names one of `PATH_OPTIONS` - in full, with `=value`, or abbreviated: the parser takes any
-    unambiguous prefix of an option (`--fil` is `--file`), so every prefix of one is refused (`--f` too)."""
+def path_option(arg: str, options: Sequence[str] = PATH_OPTIONS) -> bool:
+    """Whether `arg` names one of `options` (default `PATH_OPTIONS`) - in full, with `=value`, or abbreviated: the
+    parser takes any unambiguous prefix of an option (`--fil` is `--file`), so every prefix of one is refused (`--f`
+    too)."""
     name = arg.split("=", 1)[0]
-    return name.startswith("--") and len(name) > 2 and any(option.startswith(name) for option in PATH_OPTIONS)
+    return name.startswith("--") and len(name) > 2 and any(option.startswith(name) for option in options)
+
+
+def local_option(words: Sequence[str], argv: Sequence[str]) -> bool:
+    """Whether the command of `words` is one of `LOCAL_OPTIONS` and `argv` names one of its options."""
+    return any(
+        list(words[: len(command)]) == list(command) and any(path_option(arg, options) for arg in argv)
+        for command, options in LOCAL_OPTIONS.items()
+    )
 
 
 def refused_in_session(argv: Sequence[str]) -> bool:
@@ -158,6 +180,8 @@ def refused_in_session(argv: Sequence[str]) -> bool:
     # the top level takes no option with a value, so anything else before the first word is refused (fail closed)
     if not set(argv[: argv.index(words[0])]) <= BARE:
         return True
+    if local_option(words, argv):
+        return True
     return any(words[: len(refused)] == list(refused) for refused in SESSION_REFUSED)
 
 
@@ -167,7 +191,14 @@ def not_in_session_next() -> str:
     once."""
     refused = ", ".join(" ".join(words) for words in SESSION_REFUSED)
     options = ", ".join(f"`{option}`" for option in PATH_OPTIONS)
-    return f"{NEXT['not_in_session']} In a session it runs every command but: {refused}; and never with {options}."
+    local = "; ".join(
+        f"`{' '.join(command)}` with " + ", ".join(f"`{option}`" for option in named)
+        for command, named in LOCAL_OPTIONS.items()
+    )
+    return (
+        f"{NEXT['not_in_session']} In a session it runs every command but: {refused}; not {local}; and never with "
+        f"{options}."
+    )
 
 
 class _Body(httpx.AsyncByteStream):

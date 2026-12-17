@@ -75,6 +75,14 @@ ORCHESTRATOR_EXCEPTIONS: Mapping[tuple[str, str], str] = {
     "the person",
     ("PUT", "/v1/vault/items/{id}/confirmations/{operation}"): "the owner's confirmation of a held message or mail: an "
     "approval of the person",
+    ("PUT", "/v1/vault/items/{id}/vm/sessions/{session}"): "the owner's confirmation of a session that uses the item "
+    "(ADR-904 decision 9): an approval of the person",
+    ("PUT", "/v1/vault/items/{id}/vm"): "releases the item into the VMs and sets whether the owner confirms each "
+    "session: switching the person's approval off is the person's",
+    ("PUT", "/v1/vault/items/{id}/send"): "sets whether the owner confirms each message sent with the item: switching "
+    "the person's approval off is the person's",
+    ("PUT", "/v1/mailboxes/{id}/write"): "releases sending from the mailbox and sets whether the owner confirms each "
+    "mail: switching the person's approval off is the person's",
     ("POST", "/v1/sessions/{session}/orchestrator"): "makes a session a main orchestrator: the person's passkey "
     "approval (ADR-082 section 6.4)",
     ("POST", "/v1/agent-pairings/{pairing_id}/orchestrator-handover"): "hands a session's orchestrator the user's "

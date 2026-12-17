@@ -55,12 +55,14 @@ The hub refuses these routes to the hosted orchestrator's agent (`ORCHESTRATOR_E
 - Removing a passkey or an approval key: the account's security and the two-key approval of a release to production stay with the person.
 - Confirming or revoking an agent of the account (`agents confirm`, `agents revoke`): the account's security.
 - A new recovery code, a sealed key bundle or a rotation of the credential key (`recovery new`, `credentials rotate`): the account's security.
-- The owner's confirmation or decision of a held message or mail (`vault confirm`, `vault decide`): an approval of the person.
+- The owner's confirmation or decision of a held message or mail (`vault confirm`, `vault decide`), and of a session that uses a vault item: an approval of the person.
+- Setting whether the owner confirms each message, mail or session (`vault send`, `vault vm`, `mailbox write`): switching the person's approval off is the person's.
 - Making a session a main orchestrator and its handover: the person's passkey approval (ADR-082 section 6.4).
 - The bridge of the person's own laptop (`host on`, `off`, `release`, `confirm`, `allow`, `revoke`): only the agent tool on that laptop (ADR-904 section 4).
 
 The tool also refuses the commands that act on the computer the tool runs on, which in a session is the guest's account that holds the agent's keys.
-They are pairing, registering and recovering an agent, the Claude Code login and service, a program login, a Telegram sign-in and terminal windows.
+They are pairing, registering and recovering an agent, the login program's login and service, a program login, a Telegram sign-in, a mailbox sign-in and terminal windows.
+They are also writing the personal rules into this computer's configuration (`rules sync`) and the options of `github connect` that read this computer's GitHub login or a key file (`--from-gh`, `--private-key`).
 They are also the MCP server and its installation, the community key server, making this computer a device or removing it, taking over a screen (`vnc`, ADR-106 section 1) and the guest's own command for a Telegram text.
 The release of production itself has no tool yet (CONTRIBUTING.md, two approvals of whitelisted keys); when it gets one, its approval is a step of the person and joins these exceptions.
 
