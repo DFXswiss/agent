@@ -1019,31 +1019,36 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
     a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main` (no paths filter), whose run of the head's commit is the release PR's (ADR-957); manual
   - Jobs: `static`: ubuntu-latest, a light check, Python 3.12, `pip install -q -e ".[platform,platform-test,login]"`, `make PYTHON=python3 platform-lint platform-types` (ruff, the migration series check `scripts/check_migrations.py`, mypy); the required A38 job `platform-static` of `.github/a38.json` runs the same commands
 - Workflow: `platform-runner.yml`
-  - Trigger: manual on any branch only (ADR-863)
+  - Trigger: manual on any branch (ADR-863); on the newest staging head also called by `release suites` on the push to `staging` ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9), or dispatched by the release gate as the fallback (section 8)
   - Jobs: `plan` (4 minutes): what the run tests (`scripts/ci_plan.py platform`: everything); `runner`: as many shards of `tests/platform` as `plan` computes (9 minutes each), on ubuntu-24.04 like `guest-linux` (on Ubuntu 26.04, which `ubuntu-latest` gave the shards on 8 December, the Chromium packages took a shard's whole 9 minutes), four xdist workers each, service `postgres:16` (port 55432,
     `AGENT_HUB_TEST_POSTGRES`) for the hub tests, ephemeral PG clusters for the runner tests, Node 24 with `npm ci --prefix contracts` for the contract harness, the OPAQUE binding `native/opaque` built in each shard (wheel cached under the hash of `native/opaque`, so no job waits for a build job), Chromium for the mailbox suites, `.coveragerc-platform`,
     every test but those marked `linux`, `live` or `timing`, uploads `.coverage.*`;
     `timing`: the tests marked `timing` in the parts `plan` computes (`timing_parts`: only the test files with such a test, dealt out by `tests/platform/timing_seconds.json` within `TIMING_SECONDS` of 180 s, so each part stays below 6 of its 9 minutes; six parts today),
     one at a time (`-n 0`) on a runner of their own with the setup and service of a shard, their seconds per test file in the job summary,
     under `coverage run` with the calls untraced (`tests/platform/conftest.py`), so no other worker's load decides a wall-clock bound (run 49555973701), a part without such a test passes, uploads `.coverage.*`;
-    `guest-linux` (the reusable `platform-guest-linux.yml`); `combine`: runs unless cancelled and fails when a job it needs did not pass, otherwise downloads all coverage artefacts, combines with path mapping, checks that every module of the gate is in the data (`scripts/ci_plan.py measured`) and enforces 100 % over everything. macOS is not needed:
+    `guest-linux` (the reusable `platform-guest-linux.yml`); `combine`: runs unless cancelled and fails when a job it needs did not pass, otherwise downloads its own coverage artefacts
+    (`coverage-runner-*`, `coverage-timing-*`, `coverage-guest-linux`, never those of `test.yml` in the same run of the release suites), combines with path mapping, checks that every module of the gate is in the data (`scripts/ci_plan.py measured`) and enforces 100 % over everything. macOS is not needed:
     the macOS code paths run on Linux with injected tools
 - Workflow: `platform-guest-linux.yml`
-  - Trigger: `workflow_call` from the manual run of `platform-runner.yml`, manual
+  - Trigger: `workflow_call` from a run of `platform-runner.yml` (by hand, or on the newest staging head by the release suites or the release gate), manual
   - Jobs: `guest-linux`: ubuntu-24.04, root via sudo, Landlock/systemd/nftables tests (marker `linux`), uploads `.coverage.linux.*`
+- Workflow: `platform-release-suites.yml` (`release suites`)
+  - Trigger: push to `staging`; manual (its suites run only on `staging`)
+  - Jobs: one call per heavy suite (`test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml`), so their jobs show in the Checks of the release pull request `staging` -> `main`,
+    and one `report <suite>` job per suite that dispatches the release gate on `main` once the suite ended, only when the gate file of `main` names this workflow ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9)
 - Workflow: `platform-release-source.yml`
   - Trigger: every PR to `staging` or `main` (opened, reopened, new head, edited, ready)
   - Jobs: `source`: fails unless the pull request is a release pull request of ADR-758 - into `staging` from `develop` of this repository, into `main` from `staging` of this repository, opened by the release automation (`github-actions[bot]`, `auto-release-pr.yaml`);
     only then it checks out that head without credentials and runs `scripts/release-ancestry.sh`, which fails when head and base have more than one merge base (GitHub would judge the pull request against one of them and may report a false conflict, DFXswiss/app#1854) or, into `main`, when `main` has a commit outside the `staging` head that is no release merge of `staging`;
     GitHub starts no `pull_request` run while it reports the pull request as conflicting, so in that state the check has no run (a missing required check blocks; it does not pass), and the signal is `auto-release-pr.yaml`, which runs the same script on every push to `develop` or `staging` before it opens or keeps a release pull request and fails its run when it fails
 - Workflow: `platform-web.yml`
-  - Trigger: manual on any branch only (ADR-889)
+  - Trigger: manual on any branch (ADR-889); on the newest staging head also called by `release suites` on the push to `staging` ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9), or dispatched by the release gate as the fallback (section 8)
   - Jobs: `web`: a heavy suite (4 to 7 minutes measured, 9 at most; ADR-889 cites the runs): Node 24, `npm ci`, `npm run build:check`, `npm run lint`, `npm run typecheck`, `npm run test:coverage` (Vitest thresholds), `npm run build`
 - Workflow: `platform-web-e2e.yml`
-  - Trigger: manual on any branch only (ADR-854, ADR-863)
+  - Trigger: manual on any branch (ADR-854, ADR-863); on the newest staging head also called by `release suites` on the push to `staging` ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9), or dispatched by the release gate as the fallback (section 8)
   - Jobs: `e2e`: service `postgres:16` for the real hub, `npm run test:coverage`, `npx playwright install --with-deps chromium`, `npm run test:e2e` (merged monocart gate and volume gate in the global teardown); far longer than ten minutes, so never started by a pull request, a label, a push or a schedule
 - Workflow: `test.yml`
-  - Trigger: manual on any branch only (ADR-863)
+  - Trigger: manual on any branch (ADR-863); on the newest staging head also called by `release suites` on the push to `staging` ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 9), or dispatched by the release gate as the fallback (section 8)
   - Jobs: `shard`: four shards of the legacy suite with coverage (7 minutes each); `timing`: the tests marked `timing` without coverage (7 minutes); `pytest`: runs unless cancelled, fails when a shard or `timing` did not pass, combines the coverage and checks `fail_under`
 
 - E2E, ATK, PERF and LIVE are not in GitHub CI (they need macOS with Lima and nested virtualization); they run on
