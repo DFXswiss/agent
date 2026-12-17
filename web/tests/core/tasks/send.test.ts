@@ -398,6 +398,19 @@ describe('ensureDevice', () => {
     });
     expect(await rejects(ensureDevice(still.context, still.org, still.wg))).toBe('already_assigned');
   });
+
+  it('writes no log into the store when the hub accepts the batch after a sign-out', async () => {
+    const t = await taskWorld();
+    assignable(t);
+    t.client.on(LOG_POST(t), async (body) => {
+      const head = await headOf(t, body);
+      // a sign-out while the batch is posted
+      t.store.reset();
+      return { head };
+    });
+    expect(await ensureDevice(t.context, t.org, t.wg)).toBe(0);
+    expect(t.store.getState().orgs.byId[t.org]?.log ?? null).toBeNull();
+  });
 });
 
 /** Makes the fake hub answer the head of the batch the client built (after `conflicts` refused attempts). */

@@ -398,6 +398,7 @@ export async function assignFirstCandidate(
 ): Promise<number> {
   const started = context.now();
   const { store } = context;
+  const generation = store.generation;
   // the platform log is verified by the log job: a new org has not run it yet, a newly certified device needs a
   // fresh run – once per assignment
   let refreshed = false;
@@ -453,7 +454,8 @@ export async function assignFirstCandidate(
       if ((await assignedDevices(context, wg)) > 0) return context.now() - started;
       continue;
     }
-    setLog(store, org, built.log);
+    // an answer after a sign-out writes nothing into the next person's store
+    if (store.generation === generation) setLog(store, org, built.log);
     const kem = platform.certification(candidate.platform_seq)!.kem;
     await wrapCredentialKey(context, { userId, identity }, { id: candidate.device_id, kem });
     return context.now() - started;

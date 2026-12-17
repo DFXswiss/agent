@@ -660,6 +660,32 @@ describe('loadHistory', () => {
     }
   });
 
+  it('reads no events into the store and refuses when the hub answers after a sign-out', async () => {
+    const stored = { scope_seq: 3, received_at: null, event: { header: { id: 'x' } } };
+    for (const during of ['audit', 'events']) {
+      const t = await taskWorld();
+      let pages: unknown = null;
+      // a sign-out while the audit rows or the events are read
+      const signOut = () => {
+        t.store.reset();
+        pages = t.store.getState().pages;
+      };
+      t.client
+        .on(`GET /v1/orgs/${t.org}/audit`, () => {
+          if (during === 'audit') signOut();
+          return { rows: [audit(1, 'task.create')], next_before: null };
+        })
+        .on(`GET /v1/scopes/${t.wg}/events`, () => {
+          if (during === 'events') signOut();
+          return { events: [stored], next_before: null, head: 9 };
+        });
+      showHistory(t.store, t.wg, TASK);
+      await expect(loadHistory(t.context, t.org, t.wg, TASK)).rejects.toMatchObject({ code: 'unauthorized' });
+      expect(t.store.getState().pages).toBe(pages);
+      expect(t.ingested).toEqual([]);
+    }
+  });
+
   it('keeps a kind as a paged list while it reads and takes the boundary the store raised meanwhile', async () => {
     const t = await taskWorld();
     const metaKey = historyKey(t.wg, TASK, 'task.meta');

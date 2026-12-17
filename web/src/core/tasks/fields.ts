@@ -462,13 +462,17 @@ export const selectFieldsLocked =
 /**
  * The current set of `task`, read from the hub before an edit: the task's own `task.fields` (filter `task=`), newest
  * first, until one is found or the start is reached – never the bounded workgroup pull. `fields_locked` when the
- * newest one cannot be opened; any failure to read is passed on, so nothing is written over unknown values.
+ * newest one cannot be opened; any failure to read is passed on, so nothing is written over unknown values. An answer
+ * after a sign-out enters nothing and is `unauthorized` (the set would be read from the next person's store).
  */
 export async function readTaskFields(context: TasksContext, task: FieldsTarget): Promise<TaskFieldSet> {
+  const generation = context.store.generation;
   const query = { kinds: [TASK_FIELDS_KIND], task: task.task_id };
   let found = false;
   for (let before: number | null = NEWEST; before !== null;) {
     const read = await readEvents(context, task.wg_id, query, before, PAGE_MAX);
+    // an answer after a sign-out writes nothing into the next person's store
+    if (context.store.generation !== generation) throw new SendError('unauthorized');
     await context.ingest(task.org_id, task.wg_id, read.events);
     found = read.events.length > 0;
     // the newest event read must have verified (or be locked): one that did not leaves the current set unknown, and
@@ -478,6 +482,8 @@ export async function readTaskFields(context: TasksContext, task: FieldsTarget):
     }
     before = found ? null : read.nextBefore;
   }
+  // a sign-out while the last page entered the store
+  if (context.store.generation !== generation) throw new SendError('unauthorized');
   // read to the start without any: the task has no set (known as empty, `knownTaskFields`)
   if (!found) {
     const list = taskFieldsList(task);
@@ -617,12 +623,13 @@ export function sameSet(a: TaskFieldSet, b: TaskFieldSet): boolean {
 }
 
 /**
- * Writes the full set as a new `task.fields` of `task` (a writer of the workgroup), read into the store at once;
- * returns its `scope_seq`. More than 50 values are `values_too_many`, more than 20 labels `labels_too_many` (the
+ * Writes the full set as a new `task.fields` of `task` (a writer of the workgroup), read into the store at once (not
+ * after a sign-out); returns its `scope_seq`. More than 50 values are `values_too_many`, more than 20 labels `labels_too_many` (the
  * contract's bounds, as the agent tool refuses them before writing), a text value of more than 500 characters or
  * several lines (also one the set held already) `text_invalid`, a label twice `request_invalid`.
  */
 export async function writeTaskFields(context: TasksContext, task: TaskRow, set: TaskFieldSet): Promise<number> {
+  const generation = context.store.generation;
   writerState(context, task.org_id, task.wg_id);
   if (Object.keys(set.values).length > VALUES_MAX) throw new SendError('values_too_many');
   if (set.labels.length > LABELS_PER_TASK) throw new SendError('labels_too_many');
@@ -643,6 +650,8 @@ export async function writeTaskFields(context: TasksContext, task: TaskRow, set:
     throw new HubError('unavailable', 200);
   }
   const seq = result.scope_seq as number;
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation !== generation) return seq;
   await context.ingest(task.org_id, task.wg_id, [{ scope_seq: seq, received_at: null, event }]);
   return seq;
 }

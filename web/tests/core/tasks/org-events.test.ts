@@ -361,6 +361,59 @@ describe('writeOrgEvent', () => {
     expect(readToStart(u.store.getState(), u.org, 'view.profile', REF)).toBe(false);
   });
 
+  it('reads no ref into the store when the hub answers after a sign-out, and refuses to build on it', async () => {
+    const t = await taskWorld({ member: true });
+    const stored = { scope_seq: 4, received_at: null, event: { header: { ref: REF } } };
+    let pages: unknown = null;
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      // a sign-out while the ref is read
+      t.store.reset();
+      pages = t.store.getState().pages;
+      return { events: [stored], next_before: null };
+    });
+    expect(await rejects(readRefs(t.context, t.org, 'label.profile', [REF]))).toBe('unauthorized');
+    expect(t.store.getState().pages).toBe(pages);
+    expect(await rejects(readRefToStart(t.context, t.org, 'view.profile', REF))).toBe('unauthorized');
+    // neither the loading list, the boundary nor the failure enters the next person's store
+    expect(t.store.getState().pages).toBe(pages);
+    expect(readToStart(t.store.getState(), t.org, 'view.profile', REF)).toBe(false);
+    expect(t.ingested).toEqual([]);
+  });
+
+  it('reads no kind to the start into the store when the hub answers after a sign-out', async () => {
+    const t = await taskWorld({ member: true });
+    const stored = { scope_seq: 4, received_at: null, event: { header: { ref: REF } } };
+    let pages: unknown = null;
+    let fail = false;
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      // a sign-out while the kind is read
+      t.store.reset();
+      pages = t.store.getState().pages;
+      if (fail) throw new HubError('unavailable', 503);
+      return { events: [stored], next_before: null };
+    });
+    expect(await loadKindToStart(t.context, t.org, 'label.profile')).toBe(0);
+    expect(t.store.getState().pages).toBe(pages);
+    expect(readToStart(t.store.getState(), t.org, 'label.profile')).toBe(false);
+    // a failure after the sign-out is passed on and records nothing either
+    fail = true;
+    expect(await rejects(loadKindToStart(t.context, t.org, 'label.profile'))).toBe('unavailable');
+    expect(t.store.getState().pages).toBe(pages);
+    expect(t.ingested).toEqual([]);
+  });
+
+  it('reads the sent event into no store when the hub answers after a sign-out', async () => {
+    const t = await taskWorld({ member: true });
+    t.client.on('POST /v1/events', () => {
+      // a sign-out while the event is sent
+      t.store.reset();
+      return { results: [{ id: 'x', scope_id: t.org, scope_seq: 4 }] };
+    });
+    const id = await writeOrgEvent(t.context, t.org, 'label.profile', { name: 'Urgent' });
+    expect(sentEvent(t).header.ref).toBe(id);
+    expect(t.ingested).toEqual([]);
+  });
+
   it('knows no locked ref in an unknown scope', () => {
     expect(refLocked(undefined, 'view.profile', REF)).toBe(false);
     // an entry without any header names no ref
