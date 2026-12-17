@@ -54,7 +54,8 @@ REPOSITORY = "DFXswiss/agent"
 DEFAULT_BRANCH = "develop"
 BRANCHES = ("main", "staging", "develop")
 DISABLED = frozenset({"agent-core-dev.yaml", "agent-core-prd.yaml"})
-# The merge queue of develop (ADR-1458, ADR-1471): no run of the event merge_group in the measured period.
+# The branches whose merge queue is on (ADR-1458, ADR-1471): none. GET /repos/DFXswiss/agent/rules/branches/develop
+# named no merge_queue rule on 2026-12-17, and no run of the event merge_group is in the measured samples.
 MERGE_QUEUE: frozenset[str] = frozenset()
 NONE = "—"
 
