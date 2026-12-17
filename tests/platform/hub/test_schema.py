@@ -600,7 +600,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("voided_by", U),
         ("replaces_id", U),
     ],
-    # KOR-39, migration 0011 (ADR-076): the attention record of a task, a projection
+    # the hub's supervision of a task's unfinished pull request work (ADR-1490, migration
+    # 20261217164326_task_supervision), append-only
     "task_supervision": [
         ("id", U),
         ("org_id", U),
@@ -614,6 +615,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("reason", T),
         ("at", TS),
     ],
+    # KOR-39, migration 0011 (ADR-076): the attention record of a task, a projection
     "task_attention": [
         ("task_id", U),
         ("org_id", U),

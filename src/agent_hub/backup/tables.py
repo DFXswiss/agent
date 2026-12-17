@@ -343,6 +343,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("merge_obligation", WG_ROWS, append_only=True),
     TableRule("merge_obligation_step", OBLIGATION_ROWS, append_only=True),
     TableRule("merge_review", WG_ROWS, append_only=True),
+    # the hub's supervision of a task's unfinished pull request work: every wake, delivery, escalation and clearing
+    # (ADR-1490, migration 20261217164326_task_supervision), append-only (E-66)
+    TableRule("task_supervision", ORG_ROWS, append_only=True),
     # the dedicated Macs the org's workgroups booked and who held them (ADR-1106, migration 20261214091252_mac_booking):
     # the booking before its holders (foreign key); a holder is a session and task of the booking's workgroup, so it is
     # selected by its task. Ended and void bookings and every past holder are rows too (E-66).
