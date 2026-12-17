@@ -483,7 +483,8 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 ### M26
 
 - Calls of #1394 (work package WM-09): the board's view, cards and lanes, the timeline, `GET /v1/tasks/{task}` and `GET /v1/workgroups/{wg}/tasks` with the reader's day, and `PUT /v1/tasks/{task}/fields` with a due date; measured on the code of head 223fd1a.
-- Its board statements are the repair of #1423 (merged, its entry [M28](#m28)): these figures are the board calls with WM-09's reader's day on top of that repair, and the repair's own figures before and after are #1423's; the board's three rows in [Routes](#routes) keep the state of M28, the timeline, `GET /v1/tasks/{task}` and `PUT /v1/tasks/{task}/fields` name this entry, and `GET /v1/workgroups/{wg}/tasks` keeps [M7](#m7).
+- Its board statements are the repair of #1423 (merged, its entry [M28](#m28)): these figures are the board calls with WM-09's reader's day on top of that repair, and the repair's own figures before and after are #1423's.
+- The board's three rows in [Routes](#routes) keep the state of M28; the timeline, `GET /v1/tasks/{task}` and `PUT /v1/tasks/{task}/fields` name this entry, and `GET /v1/workgroups/{wg}/tasks` keeps [M7](#m7).
 - Method: ADR-1191 sections 1 to 3 ("one request over 100 ms breaks it", "taken per route and for every single request", "A statement that alone needs longer than 100 ms breaks the rule") and section 6 (a volume like production's).
 - Measure: the hub's own recording (`agent_hub.http.timing`: a fresh recording per request, then the route's request and its longest owned statement), as the volume test of #1382 does.
 - The database was quieted first as #1407 does (`VACUUM (ANALYZE)` of the seeded tables, no autovacuum worker, `CHECKPOINT`), and the server logged every checkpoint and autovacuum run.
