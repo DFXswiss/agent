@@ -167,7 +167,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel.yml": "f6b3ad77b6dcdd869bc3742a076185350bc51ec3c0c144c0d00008e6c919ad46",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
-    f"{WF}{RELEASE_GATE_FILE}": "85954d4b84c211fd92ede8f46ba700c5698d48befd27cb530f55f65a37362306",
+    f"{WF}{RELEASE_GATE_FILE}": "9f8e5ad52fc2efc6f3d80e58be0a6e5fb5786afaa605e7d6e109c45cbe32d6e0",
     f"{WF}{RELEASE_SUITES_FILE}": "18e8331f18d1bebf4c92a5d96de6060d9cbc0a9f5d98f4a795959698b3da30b6",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
@@ -5383,8 +5383,9 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
     ),
 }
 """The CI start rule itself, pinned word for word in CONTRIBUTING and the ADR's summary: the label `ci` does not lift
-the gate, a new commit voids it, a draft also needs `ci`, heavy suites only by hand (except the release gate's start
-on the newest staging head, `RELEASE_GATE_STARTS`), a newer commit cancels the older
+the gate, a new commit voids it, a draft also needs `ci`, heavy suites only by hand (except on the newest staging
+head: the push run of the release suites, `RELEASE_SUITES_FILE`, and the release gate's start as its fallback,
+`RELEASE_GATE_STARTS`), a newer commit cancels the older
 one apart from the four cases of the cancellers' limits, and the release pull requests are the only exception to the
 Review 1 hold."""
 EXCEPTION_WRONG = (

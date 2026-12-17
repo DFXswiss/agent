@@ -420,6 +420,7 @@ For these tests:
 ### The coverage floor
 
 CI measures line and branch coverage of `src/agent_cli` with `coverage` on every manual run of `.github/workflows/test.yml` (ADR-863: the suite runs only on an explicit manual start, and on the newest staging head on the release gate's start, ADR-1065 section 8; settings under `[tool.coverage]` in `pyproject.toml`).
+On the newest staging head the push to `staging` also runs it as a called workflow of `release suites`, with the same coverage gate ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 9).
 A pull request that changes a file of the legacy side has the suite run by hand before it is merged when it can change the coverage; a pull request that changes only platform areas of ADR-001 leaves the legacy code and its coverage as they are.
 Runs of the same code have measured totals 0.01 apart (86.18 and 86.19), so the floor keeps a margin of 0.1: the floor value of a measured total is that total minus 0.1, rounded down to one decimal.
 `fail_under` holds that floor value.

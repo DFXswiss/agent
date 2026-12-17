@@ -200,11 +200,18 @@ So, for the newest staging head and changing how section 8 starts the suites:
   log, and GitHub's own re-run.
 - A push by a person starts `workflow_run` events, so the gate judges when that run starts and ends; after each suite
   the job `report <suite>` dispatches the gate on `main`, so a suite's status follows within seconds of its end.
+- The job `report <suite>` dispatches only when the gate file of `main` names `platform-release-suites.yml`: an
+  older gate of `main` does not count the called suites and would start each suite's own workflow, which cancels
+  the called suite in its group and runs it again.
 - The gate counts that run for each suite next to a run of the suite's own workflow at the same head, and the newest
   decides; there the suite's jobs of the latest attempt decide once the suite ended, and a job that did not pass links
   its own log.
 - The gate dispatches `release suites` only when no run of it shows at the staging head within its wait (a push GitHub
   started no workflow for), and dispatches nothing while every suite has a run at the head, so no suite starts twice.
+- One exception remains on the release that brings `release suites` to `main`: the release pull request's required
+  `pull_request` run of the gate runs the file of `main` under its ruleset, so that older gate can start each suite's
+  own workflow once more for that head; the statuses count the newer run, and the exception ends once the workflow
+  is on `main`.
 - A staging head from before that workflow gets each missing suite dispatched on its own, as in section 8.
 - Only a push to `staging` starts it; an ordinary pull request gets no run and no gate job from it.
 - The statuses, the records, the required status `release gate`, the exact head and its comparison with case stay as
