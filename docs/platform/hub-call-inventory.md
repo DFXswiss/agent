@@ -203,6 +203,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Volume test run 12 on d4e66e7 (the branch point of #1452, 8 CPUs, 15.6 GiB): 0 of 20, 27.2 ms, 2.6 ms / 0 of 5, 39.5 ms, 2.8 ms.
 - Volume test run 13 on 0baeddf (#1452, the occupancy count of ADR-1452 in every placement; same machine): 0 of 20, 31.2 ms, 2.7 ms / 0 of 5, 30.6 ms, 2.3 ms; no statement of the placement in the worst request's profile.
 - Volume test run 14 on bae95da (#1452 with the count in one read per table; a slower machine, see V7): 0 of 20, 49.3 ms, 4.7 ms / 0 of 5, 50.6 ms, 3.8 ms.
+- Volume test run 15 on 14e1f73 (#1452 with the decision counter): 0 of 20, 23.6 ms, 2.6 ms / 0 of 5, 36.3 ms, 2.8 ms.
 - Read on no rows in the volume test's scene: 13 tables (production has rows, how many is not known here; the list in `tests/platform/hub/volume/scene.py`).
 - Their reads are per-task and per-session index probes (`operation`, `pr_link`, `task_key`, `task_mode`, `monitor`, `work_log`, `urgency_hold`), `org_device` per organization, `device_vm_queue` per device in a time window and the newest `platform_entry`.
 - One more is a range over the workgroup's open pull request links (`pr_link` with `pr_link_watch`, `pr_involvement`, `auto_merge_state`), so what runs 8 to 11 show for this call does not cover that range at production's rows.
@@ -234,6 +235,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - #1452 then rewrote the count as one read per table over partial indexes of only the counted rows (`session_device_occupying`, `central_build_device`); run 14 measures that head.
 - Volume test run 14 on bae95da (#1452 with that count, 8 CPUs, 15.6 GiB, another machine that was slower overall: trivial statement median 0.09 ms against 0.04 ms in runs 12 and 13, V12 29 of 370 over): 1 of 370, 137.9 ms, 7.6 ms / 0 of 5, 82.6 ms, 4.1 ms.
 - In run 14 the worst request's 111 statements took 31.6 ms in all, so most of its 137.9 ms was spent outside the database; the occupancy count was not among its six largest statement groups (each at least 1.2 ms), against 9.4 ms in run 13.
+- Volume test run 15 on 14e1f73 (#1452 with the decision counter `hub.placement_turn`, one `nextval` more per placement; 8 CPUs, 15.6 GiB, trivial statement median 0.06 ms): 0 of 370, 88.0 ms, 3.6 ms / 0 of 5, 48.8 ms, 3.1 ms.
+- In run 15 the worst request's 112 statements took 23.3 ms in all (one more than in run 14, the `nextval`); neither the count nor the `nextval` was among its six largest statement groups (each at least 0.7 ms).
 - Read on no rows in the volume test's scene: 20 tables (production has rows, how many is not known here; the list in `tests/platform/hub/volume/scene.py`).
 - Their reads are per-task probes of its new task, per-user and per-organization lookups, ranges over the workgroup's VMs (`vm`) and over the devices' failed starts (`operation`), and whole-table reads (`subscription_use` with `credential`, `price_list`), whose cost on production's rows the test does not show.
 - Measured: 2026-12-16 by #1382, the volume test runs above; runs 1 to 7 and, since #1382's seventh round, every run create the tasks in the scene's workgroup, and since that round V7 is measured last, so its tasks reach no other call's object.

@@ -134,7 +134,7 @@ At most one such request per source device and round, never in a round in which 
 
 - No feature switch: the owner's objective is the order of every environment; placing work unevenly while an equal device is idle is the defect this decision fixes.
 - The audit lock is held from the count to the commit of each placement, a little longer than before; under a burst placements queue behind it as audited writes already do.
-  The hub's bound of 100 ms per call (ADR-1191) was measured with the volume test on one machine, before and after (`docs/platform/hub-call-inventory.md`, V6 and V7, runs 12 to 14).
+  The hub's bound of 100 ms per call (ADR-1191) was measured with the volume test before and after (`docs/platform/hub-call-inventory.md`, V6 and V7, runs 12 to 15; run 15 on the final code: V6 0 of 20, V7 0 of 370 over).
 - The balancing moves end idle sessions and start them again elsewhere from their checkpoint: a person who writes to such a task sees its next turn start on another device, as after every move of ADR-631.
 - Devices of an older runner without `capacity.move` keep their sessions; they take new work by the order as every other device.
 
