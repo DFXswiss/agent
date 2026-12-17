@@ -152,3 +152,5 @@ Automatic placements count that unit until the release closes or the session end
 Idle balancing uses its own net change, counting the incoming unit once and subtracting an occupying source.
 A move refreshes the order under the placement lock, then checks RAM bookings.
 Two moves can therefore spread even when the first destination has enough RAM for both.
+The hub's central admission of a work VM start (WORK-START, 13-work-vm.md §2) orders the devices like a placement: the smallest occupancy first, the load score only between equal devices.
+The caller's own device takes the grant when no other device is better or no release is possible, and its runner frees the room at the start.

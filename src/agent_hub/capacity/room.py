@@ -262,7 +262,7 @@ def booked_mib(connection: Connection, device_id: str, now: datetime, *, without
         (device_id, now),
     ).fetchone()
     assert granted is not None
-    return moves + granted[0] + unstarted_mib(connection, device_id, now)
+    return moves + int(granted[0]) + unstarted_mib(connection, device_id, now)
 
 
 def unstarted_mib(connection: Connection, device_id: str, now: datetime) -> int:

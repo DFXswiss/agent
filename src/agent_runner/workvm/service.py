@@ -72,7 +72,7 @@ from agent_runner.workvm.browser import Browsers, BrowserSettings
 from agent_runner.workvm.browser_live import Link, LiveStreams, spawn_process
 from agent_runner.workvm.image import base_suffix
 from agent_runner.workvm.jobs import WorkVmError
-from agent_runner.workvm.manager import VOLUME_POLL, Deps, Identity, Settings, WorkVms
+from agent_runner.workvm.manager import NO_ANSWER, VOLUME_POLL, Deps, Identity, Settings, WorkVms
 from agent_runner.workvm.manager import port_free as manager_port_free
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.shell import SlotCommand, VmShell
@@ -178,11 +178,22 @@ class HubLink:
         return answer
 
     async def start_request(self, body: Mapping[str, Any]) -> str:
-        """Only a verified answer from the hub can grant a work VM start."""
+        """Only a verified answer from the hub can grant a work VM start. A hub that does not answer now (transport,
+        429, 5xx) gives `NO_ANSWER`: the caller polls the same ticket again until its deadline. Any other refusal ends
+        the start, retryable (an older hub without the route answers 404)."""
         try:
             result = await self.post("/v1/device/work-start", body)
-        except (HubTransportError, HubRefusal) as exc:
-            raise OperationFailed("workvm_unavailable", message="Central VM admission unavailable.") from exc
+        except HubTransportError:
+            return NO_ANSWER
+        except HubRefusal as exc:
+            if exc.status == 429 or exc.status >= 500:
+                return NO_ANSWER
+            raise OperationFailed(
+                "workvm_unavailable",
+                retryable=True,
+                retry_after=exc.retry_after or 60,
+                message="Central VM admission unavailable.",
+            ) from exc
         return str(result.get("state"))
 
     async def key(self, wg_id: str) -> tuple[int, bytes] | None:

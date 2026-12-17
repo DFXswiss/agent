@@ -49,37 +49,36 @@ def _admit(
     movable: bool,
     refused: bool,
 ) -> str:
+    """`grant` on the caller's device, `moving` when the task's release to a better device was asked, else
+    `waiting`. The caller's own device is the fallback whatever its reported strain: its runner frees room at the
+    start (idle VMs give way, ADR-364), and its physical check with `refuse` decides (13-work-vm.md section 2)."""
+    caller = str(device)
+    local = caller in _offering(db, [caller], req.cpus, now)
+    if req.kind == "ci" or not movable:
+        # A CI check runs on its controller and a session that cannot be released stays where it is: only the
+        # caller's device is judged, without the filters of a session placement.
+        return "grant" if local and not refused else "waiting"
     found = load.inputs(db, task.wg_id, now, online, owner=task.owner_id, task=task.id)
-    model = load.task_model(db, task.id)
-    candidates = load.with_model(db, found.candidates, model)
-    # A grant is a physical start being confirmed against the current device report.
-    offers = db.execute(
-        "SELECT d.id::text FROM hub.device d WHERE d.id = ANY(%s::uuid[])"
-        f" AND {offered_sql('d', '%s::integer')}"
-        " AND NOT EXISTS (SELECT 1 FROM hub.work_start w WHERE w.target=d.id"
-        " AND w.closed_at IS NULL AND w.expires_at > %s)",
-        ([item.device_id for item in candidates], req.cpus, now),
-    ).fetchall()
-    allowed = {row[0] for row in offers}
+    candidates = load.with_model(db, found.candidates, load.task_model(db, task.id))
+    allowed = _offering(db, [item.device_id for item in candidates if item.device_id != caller], req.cpus, now)
     available = []
     booked = {}
     for item in candidates:
+        if item.device_id == caller:
+            available.append(item)
+            continue
         if item.device_id not in allowed or item.capacity.strain():
-            continue
-        if item.device_id == str(device) and refused:
-            continue
-        if item.device_id != str(device) and not movable:
             continue
         booked[item.device_id] = room.booked_mib(db, item.device_id, now)
         if room.has_room(item, need, booked[item.device_id]):
             available.append(item)
     ranked = judge(load.refreshed(db, available), now, strain=True)
-    by_load = sorted(ranked.eligible, key=lambda entry: entry[0])
     plan = None
     source = None
-    for _, item, _fit in by_load:
-        if item.device_id == str(device):
-            return "grant"
+    # ADR-1452: the order `judge` returns (the smallest occupancy first, the load score only between equal devices)
+    for _, item, _fit in ranked.eligible:
+        if item.device_id == caller:
+            break
         if plan is None or source is None:
             source = room.device(db, device, now)
             plan = room.for_moves(db, room.plan(db, task, source, now, online))
@@ -94,11 +93,23 @@ def _admit(
             db, source, (task.id, req.session_id), now, online=online, effects=effects, chosen=chosen
         ):
             return "moving"
-        # A busy task cannot be moved by dispatching another copy of its command.
-        if any(other.device_id == str(device) for _, other, _ in ranked.eligible):
-            return "grant"
+        # A busy task cannot be moved by dispatching another copy of its command: it starts where it is.
         break
-    return "waiting"
+    return "grant" if local and not refused else "waiting"
+
+
+def _offering(db: room.Connection, devices: list[str], cpus: int, now: datetime) -> set[str]:
+    """The devices among `devices` that offer the size and hold no other open grant (one start at a time each)."""
+    if not devices:
+        return set()
+    offers = db.execute(
+        "SELECT d.id::text FROM hub.device d WHERE d.id = ANY(%s::uuid[])"
+        f" AND {offered_sql('d', '%s::integer')}"
+        " AND NOT EXISTS (SELECT 1 FROM hub.work_start w WHERE w.target=d.id"
+        " AND w.closed_at IS NULL AND w.expires_at > %s)",
+        (devices, cpus, now),
+    ).fetchall()
+    return {row[0] for row in offers}
 
 
 def _lock_owner(db: room.Connection, device: UUID, req: Request) -> tuple[TaskRow, Any, str | None]:
@@ -164,10 +175,14 @@ def dispatch(  # noqa: PLR0911 - terminal, leased and waiting tickets have separ
         seq, cpus, memory, kind, target, closed, expires, retry = row
         if (cpus, memory, kind) != (req.cpus, need, req.kind):
             raise HubError("request_invalid")
-        if closed is not None or expires <= now:
+        if closed is not None:
             return {"state": "closed"}
-        if target is not None and req.action == "poll" and not held:
+        if target is not None and req.action == "poll" and not held and expires > now:
+            # a live grant: the poll renews its lease, so a long physical check does not lose it
+            db.execute("UPDATE hub.work_start SET expires_at=%s WHERE seq=%s", (now + LEASE, seq))
             return {"state": "grant"}
+        # A lapsed lease that nobody closed (a slow check, a hub that did not answer) is taken up again: its grant is
+        # void (another start may hold the device now), and the ticket keeps its place in the order.
     db.execute("UPDATE hub.work_start SET target=NULL,expires_at=%s WHERE seq=%s", (now + LEASE, seq))
     if held:
         db.execute("UPDATE hub.work_start SET retry_at=%s WHERE seq=%s", (now + RETRY, seq))

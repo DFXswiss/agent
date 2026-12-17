@@ -99,18 +99,26 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   Unchanged: the cores of one VM at most (`WORKVM_MAX_CPUS`) and the time limits of one request.
 - Device without the work boundary (§6) or without a ready work image: `workvm_unavailable` (new code,
   `retryable:false`).
-- Capacity (§7, WORK-START). The hub orders cold work and CI requests globally by ticket sequence.
-  The authenticated session identifies the caller. A waiting ticket has no target. A blocked
-  request yields for three seconds. Polls keep waiting tickets alive for thirty seconds.
-  The lowest fresh load score wins among eligible devices, with occupancy breaking ties.
-  A remote choice requires a safe session release. Commands and workspace data stay on runners.
-  A grant permits one immediate physical check. A refusal returns the request to the hub.
-  Cancellation and boot completion close the ticket. A lost runner leaves a bounded lease.
+- Capacity (§7, WORK-START).
+  The hub orders cold work and CI requests globally by ticket sequence (`POST /v1/device/work-start`, 03-api.md §6.1).
+  The authenticated session identifies the caller.
+  A waiting ticket has no target.
+  A blocked request yields for three seconds.
+  Polls keep waiting tickets alive for thirty seconds, and every answer renews the lease.
+  The eligible devices are ordered as ADR-1452 orders a placement: the smallest occupancy first, the fresh load score only between equal devices.
+  A remote choice requires a safe session release (ADR-631).
+  When no other device is better or no release is possible, the caller's own device gets the grant even while it reports no free slot or RAM, because the runner can free room at the start (idle VMs give way, ADR-364).
+  A grant permits one immediate physical check, and a refusal returns the request to the hub.
+  Cancellation and boot completion close the ticket.
+  A lost runner leaves a bounded lease.
+  A hub that does not answer one poll costs only that poll: the runner keeps polling the same ticket until `WORKVM_QUEUE_SECONDS`, then answers `timeout` (`retryable:true`).
+  A CI check is judged only on its controller device: online, the offered size, no other open grant there and its room.
+  Commands and workspace data stay on runners.
   Login and local disk resumes can only try immediately on the owning device.
-  Central image builds already carry a hub placement. Their runner checks physical capacity
-  once and reports a refusal through the build protocol. A PR check with an archive on its
-  controller waits centrally for that controller. The hub checks the active workgroup
-  assignment and PR link for a controller outside the session device.
+  Central image builds already carry a hub placement.
+  Their runner checks physical capacity once and reports a refusal through the build protocol.
+  A PR check with an archive on its controller waits centrally for that controller.
+  The hub checks the active workgroup assignment and pull-request link for a controller outside the session's device.
 - `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror.
   A subagent's release reaches only
   its own `session` VM, whatever `scope` it names (it never works in the task VM).
@@ -908,10 +916,12 @@ machine-id at first boot (cloud-init new instance-id).
   of about 1–2 cores and 1 core for a session's start above the 1 core its boot takes, Release 44 -, disk
   quota, no session waiting), never by a fixed number - also browser VMs (§13) and test run VMs (§12); sessions come
   first - idle task and session VMs give way when a workgroup VM needs their RAM, running work is never ended for it.
-- The hub owns the waiting list (§2). A runner keeps cancellation handles for calls awaiting
-  a hub decision. It reserves no local memory or slot while waiting. On a safe release (ADR-631)
-  the old session withdraws its request and the successor requests a fresh grant. A busy session
-  retains its workspace. The hub never forwards commands or workspace content to another runner.
+- The hub owns the waiting list (§2).
+  A runner keeps cancellation handles for calls awaiting a hub decision.
+  It reserves no local memory or slot while waiting.
+  On a safe release (ADR-631) the old session withdraws its request and the successor requests a fresh grant.
+  A busy session retains its workspace.
+  The hub never forwards commands or workspace content to another runner.
 - **Slots** (ADR-059 addendum 4, 05-runner.md §3.7): a slot is held only by a VM that is not stopped.
   An idle VM (no
   call, no call in progress and no running job for `WORKVM_IDLE_SECONDS`, default 600) is **stopped**

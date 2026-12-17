@@ -72,8 +72,7 @@ The device class does not enter the key: the counters already say what a device 
 ## Amendment of 2026-12-17 for a reported work queue
 
 A work VM can be waiting for disk quota while the device still reports free agent VM slots.
-When the heartbeat reports queued VMs and a fresh queue sample identifies a waiting work start,
-the hub considers its task for a move in the first rebalance round.
+When the heartbeat reports queued VMs and a fresh queue sample identifies a waiting work start, the hub considers its task for a move in the first rebalance round.
 The 60 s bound in point 5 still applies to full devices without a positive queue count.
 A hold, a future timestamp or a missing task ID cannot trigger an early move.
 The existing release protocol, cooldown, checks for external effects and per-round limits still apply.

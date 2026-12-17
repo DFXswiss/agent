@@ -207,6 +207,8 @@ POOL_HEALTH_TIMEOUT = 5.0
 POOL_PROBE_ID = "wvm-00000000"
 NO_ID = "00000000-0000-0000-0000-000000000000"
 QUEUE_POLL = 2.0
+NO_ANSWER = ""
+"""The answer of `Deps.start_request` when the hub did not answer this poll (transport, 429, 5xx): poll again."""
 ASK_AGAIN_S = 61.0
 """A queue time-out asks for the next request after `WORKVM_QUEUE_SECONDS` and this much (`retry_after`): above the
 pipeline's 60 s, so the operation is never retried inside it (`operations.pipeline`)."""
@@ -1742,8 +1744,17 @@ class WorkVms:
                 self._withdrawn_meanwhile(waiter)
                 state = await send({**request, "action": action})
                 self._withdrawn_meanwhile(waiter)
+                if state == NO_ANSWER:
+                    # the hub did not answer this poll: the same ticket asks again, keeping its action and place
+                    await self.deps.sleep(QUEUE_POLL)
+                    continue
                 if state not in ("waiting", "moving", "grant"):
-                    raise OperationFailed("workvm_unavailable", message="The central VM request ended.")
+                    raise OperationFailed(
+                        "workvm_unavailable",
+                        retryable=True,
+                        retry_after=ASK_AGAIN_S,
+                        message="The central VM request ended.",
+                    )
                 action = "poll"
                 if state == "grant" and not self._held(waiter):
                     waiter.admit = self.deps.admission.ticket(
@@ -2017,6 +2028,7 @@ class WorkVms:
         said why): a cut decision of its task that holds it (`_held`), its place in the queue, else the admission's
         last refusal of its kind."""
         refusal = self.deps.admission.refusals.get(waiter.kind)
+        numbers: dict[str, Any]
         if not turn:  # also while a cut decision of its task holds it (`_held`): it takes no turn then
             reason, numbers = "held" if held else "queue", {}
         elif waiter.reason in (DISK, SLOT):

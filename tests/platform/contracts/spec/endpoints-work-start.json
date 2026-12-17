@@ -1,5 +1,5 @@
 {
-  "description": "Hub admission for work VM starts (03-api.md section 6.1).",
+  "description": "Endpoint added by WORK-START (contracts/changes/WORK-START.md): the hub's central admission of work and CI VM starts (03-api.md section 6.1).",
   "rights": [
     "device"
   ],

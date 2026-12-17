@@ -23,7 +23,7 @@ import pytest
 from psycopg.rows import dict_row
 
 from agent_runner import vm_size
-from agent_runner.admission import Admission
+from agent_runner.admission import DISK, Admission
 from agent_runner.errors import RunnerError
 from agent_runner.github import snapshot
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
@@ -33,7 +33,7 @@ from agent_runner.vm.lima import LimaError
 from agent_runner.workvm import firewall, image, jobs, records, resources, sync, testrun
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm.jobs import ShellResult, WorkVmError
-from agent_runner.workvm.manager import NO_LEASE, NO_VM, CallFailed, Waiter, WorkVms, sizes_fit
+from agent_runner.workvm.manager import NO_ANSWER, NO_LEASE, NO_VM, CallFailed, Waiter, WorkVms, sizes_fit
 from agent_runner.workvm.records import Pooled
 
 from .kit import CHILD, SESSION, START, TASK, TASK_B, VM_ID, Job, World, pack_tar, session
@@ -443,7 +443,7 @@ def test_a_waiting_request_names_its_turn_or_the_missing_slot() -> None:
     waiter = Waiter("00000000000000ab")
     manager_module.WorkVms._log_wait(vms, waiter, False, 3.0)
     manager_module.WorkVms._log_wait(vms, waiter, True, 31.0)
-    waiter.reason = manager_module.DISK
+    waiter.reason = DISK
     manager_module.WorkVms._log_wait(vms, waiter, True, 61.0)
     assert lines == [
         "runner.workvm admission_wait ticket=00000000000000ab kind=work waited_s=3 reason=queue",
@@ -3065,3 +3065,44 @@ def test_central_wait_returns_physical_refusal_without_a_local_hold(world: World
 
     assert world.run(body)["created"]
     assert actions == ["poll", "refuse", "poll", "close"]
+
+
+def test_central_wait_survives_a_poll_the_hub_did_not_answer(world: World) -> None:
+    """A hub that does not answer one poll (transport, 429, 5xx: `NO_ANSWER`) costs only that poll: the same ticket
+    asks again with the same action, and the start goes on (13-work-vm.md section 2)."""
+    sent: list[tuple[str, str]] = []
+    world.free_mib = 1
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        async def send(data: Any) -> str:
+            sent.append((data["action"], data["ticket"]))
+            if data["action"] == "close":
+                return "closed"
+            if len(sent) == 1:
+                return NO_ANSWER
+            if data["action"] == "refuse" and sum(1 for action, _ in sent if action == "refuse") == 1:
+                return NO_ANSWER
+            if data["action"] == "refuse":
+                world.free_mib = 100_000
+                return "waiting"
+            return "grant"
+
+        vms.deps.start_request = send
+        return await request(vms)
+
+    assert world.run(body)["created"]
+    assert [action for action, _ in sent] == ["poll", "poll", "refuse", "refuse", "poll", "close"]
+    assert len({ticket for _, ticket in sent}) == 1
+
+
+def test_central_request_the_hub_ended_is_retryable(world: World) -> None:
+    async def body(vms: WorkVms) -> None:
+        async def send(data: Any) -> str:
+            return "closed"
+
+        vms.deps.start_request = send
+        await request(vms)
+
+    with pytest.raises(OperationFailed) as caught:
+        world.run(body)
+    assert (caught.value.code, caught.value.retryable) == ("workvm_unavailable", True)
