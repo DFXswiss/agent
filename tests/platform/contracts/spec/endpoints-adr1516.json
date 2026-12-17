@@ -1,0 +1,36 @@
+{
+  "description": "Endpoints added by ADR-1516: the organization's setting of the open pull request overview and its counts (03-api.md section 4.20).",
+  "rights": [
+    "org:member",
+    "org:admin"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/open-counts",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.20"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pull-overview",
+      "rights": [
+        "org:member"
+      ],
+      "section": "4.20"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/pull-overview",
+      "rights": [
+        "org:admin"
+      ],
+      "section": "4.20"
+    }
+  ]
+}
