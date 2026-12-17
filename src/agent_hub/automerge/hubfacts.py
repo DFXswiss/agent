@@ -628,8 +628,7 @@ _CONFLICTED = (
 """GitHub reports a conflict for exactly the current head of a pull request the coordinator serves: its build also lists
 the files both sides changed (`agent_hub.coordinator.basemerge`, ADR-1469)."""
 _DUE = (
-    "SELECT p.repo_id, p.number, r.full_name, GREATEST(p.read_at, p.changed_at),"
-    f" coalesce({_CONFLICTED}, false) FROM hub.core_pull p"
+    "SELECT p.repo_id, p.number, r.full_name, GREATEST(p.read_at, p.changed_at) FROM hub.core_pull p"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.full_name IS NOT NULL AND r.read_error IS NULL"
@@ -637,6 +636,9 @@ _DUE = (
     " OR f.source_read_at < p.changed_at OR f.built_at < %(stale)s)"
     " ORDER BY f.built_at ASC NULLS FIRST, p.repo_id, p.number LIMIT %(limit)s"
 )
+_DUE_CONFLICTED = _DUE.replace(" FROM hub.core_pull p", f", coalesce({_CONFLICTED}, false) FROM hub.core_pull p", 1)
+"""`_DUE` with whether GitHub reports a conflict for a coordinator's head (`_CONFLICTED`), only while the switch
+`coordinator_base_merge` is on (ADR-1469); off, `_DUE` runs as before."""
 
 
 @dataclass(frozen=True)
@@ -652,10 +654,15 @@ class Due:
     conflicted: bool = False
 
 
-def due(connection: Connection, now: datetime, limit: int = PER_PASS) -> list[Due]:
-    """The pull requests whose facts are due, the least recently built first (module docstring, "Due")."""
-    rows = connection.execute(_DUE, {"stale": now - timedelta(seconds=REBUILD_S), "limit": limit}).fetchall()
-    return [Due(cast(UUID, row[0]), int(row[1]), str(row[2]), cast(datetime, row[3]), bool(row[4])) for row in rows]
+def due(connection: Connection, now: datetime, limit: int = PER_PASS, *, prepared: bool = False) -> list[Due]:
+    """The pull requests whose facts are due, the least recently built first (module docstring, "Due"); `prepared`
+    (the switch `coordinator_base_merge` on) also asks whether each is `conflicted`, else none is."""
+    statement = _DUE_CONFLICTED if prepared else _DUE
+    rows = connection.execute(statement, {"stale": now - timedelta(seconds=REBUILD_S), "limit": limit}).fetchall()
+    return [
+        Due(cast(UUID, row[0]), int(row[1]), str(row[2]), cast(datetime, row[3]), prepared and bool(row[4]))
+        for row in rows
+    ]
 
 
 def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, now: datetime) -> None:
@@ -720,7 +727,7 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) -
 
     now = context.clock()
     with transaction(context.pool) as connection:
-        found = due(connection, now)
+        found = due(connection, now, prepared=basemerge.enabled(context.config.features))
     from agent_hub.automerge.store import PROTECTED_PATHS  # noqa: PLC0415 - the store imports the decision's modules
 
     read = AppRead(app)
@@ -730,8 +737,8 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) -
         failure: str | None = None
         try:
             built = await build(read, pull.full_name, pull.number, protected=PROTECTED_PATHS, now=now)
-            if pull.conflicted and basemerge.enabled(context.config.features):
-                built = await basemerge.with_overlap(read, pull.full_name, built)  # ADR-1469: the files of both sides
+            if pull.conflicted:  # ADR-1469: the files of both sides, only while the switch is on (`due`)
+                built = await basemerge.with_overlap(read, pull.full_name, built)
         except GitHubAppError as error:
             if is_holding(error):
                 raise

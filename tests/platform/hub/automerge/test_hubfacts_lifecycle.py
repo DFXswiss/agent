@@ -52,7 +52,7 @@ class Scene:
         self.built: list[tuple[str, int]] = []
         guard = SimpleNamespace(paused_until=lambda _at: None, reconcile_seconds=lambda _at: 60)
         self.reader = pull_reader.Reader(SimpleNamespace(guard=guard))  # type: ignore[arg-type]
-        self.context = SimpleNamespace(pool=self.desk.hub.pool, clock=self.desk.hub.clock)
+        self.context = SimpleNamespace(pool=self.desk.hub.pool, clock=self.desk.hub.clock, config=self.desk.hub.config)
 
         async def nothing(*_args: Any) -> None:
             return None

@@ -333,11 +333,14 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
     task, _session = _on(ops)
     repo = _pull(ops, task, mergeable="conflict", mergeable_head_sha=HEAD, mergeable_current=True)
 
-    def due() -> dict[tuple[str, int], bool]:
+    def due(prepared: bool = True) -> dict[tuple[str, int], bool]:
         with ops.hub.pool.connection() as connection:
-            return {(str(item.repo_id), item.number): item.conflicted for item in hubfacts.due(connection, now, 100)}
+            found = hubfacts.due(connection, now, 100, prepared=prepared)
+        return {(str(item.repo_id), item.number): item.conflicted for item in found}
 
     assert due()[(repo, NUMBER)] is True
+    assert due(prepared=False)[(repo, NUMBER)] is False  # the switch off: the statement of before, nothing asked
+    assert hubfacts._DUE_CONFLICTED.replace(f", coalesce({hubfacts._CONFLICTED}, false)", "") == hubfacts._DUE
     _set(ops, repo, mergeable_head_sha="d" * 40)  # GitHub's answer is for another head
     assert due()[(repo, NUMBER)] is False
     _set(ops, repo, mergeable_head_sha=HEAD)
