@@ -108,32 +108,32 @@
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "runner",
-      "reason": "Shards of the platform test suite (tests/platform) on GitHub-hosted ubuntu runners; a heavy suite that runs only on an explicit manual start (workflow_dispatch, ADR-863), never on a pull request, a label, a push or a comment (ADR-552); on the newest staging head the release gate starts it (ADR-1065 section 8). Not part of the author report, whose required jobs are pytest and platform-static."
+      "reason": "Shards of the platform test suite (tests/platform) on GitHub-hosted ubuntu runners; a heavy suite that runs only on an explicit manual start (workflow_dispatch, ADR-863), never on a pull request, a label, a push but to staging or a comment (ADR-552); on the newest staging head the release suites or the release gate start it (ADR-1065 sections 9 and 8). Not part of the author report, whose required jobs are pytest and platform-static."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "guest-linux",
-      "reason": "Only the uses: call of the reusable platform-guest-linux.yml (Linux-only guest tests as root) inside the manual run of platform-runner.yml (ADR-863); not part of the author report."
+      "reason": "Only the uses: call of the reusable platform-guest-linux.yml (Linux-only guest tests as root) inside a run of platform-runner.yml: a manual run (ADR-863) or, on the newest staging head, the run the release suites or the release gate start (ADR-1065 sections 9 and 8); not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "combine",
-      "reason": "Combined platform coverage report with the 100 % gate of .coveragerc-platform over the shards and the Linux-only guest tests of a manual run (workflow_dispatch, ADR-863); not part of the author report."
+      "reason": "Combined platform coverage report with the 100 % gate of .coveragerc-platform over the shards and the Linux-only guest tests of a manual run (workflow_dispatch, ADR-863) or of the run on the newest staging head that the release suites or the release gate start (ADR-1065 sections 9 and 8); not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "timing",
-      "reason": "The tests of tests/platform marked timing, one at a time in parts of their own beside the shards, so no other worker's load decides a wall-clock bound; only in a manual run (workflow_dispatch, ADR-863), never on a pull request, a label, a push or a comment (ADR-552); not part of the author report."
+      "reason": "The tests of tests/platform marked timing, one at a time in parts of their own beside the shards, so no other worker's load decides a wall-clock bound; only in a manual run (workflow_dispatch, ADR-863), never on a pull request, a label, a push but to staging or a comment (ADR-552); on the newest staging head the release suites or the release gate start it (ADR-1065 sections 9 and 8); not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "plan",
-      "reason": "Chooses the platform tests of a manual run (scripts/ci_plan.py over scripts/affected_tests.py; a manual run selects everything): a selection step, no test itself; not part of the author report."
+      "reason": "Chooses the platform tests of a manual run (scripts/ci_plan.py over scripts/affected_tests.py; a manual run and a run on the newest staging head, which the release suites or the release gate start (ADR-1065 sections 9 and 8), select everything): a selection step, no test itself; not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-guest-linux.yml",
       "job": "guest-linux",
-      "reason": "Reusable Linux-only platform guest tests (root, real kernel); triggered only by workflow_call from the manual run of platform-runner.yml and by manual workflow_dispatch, never by a pull_request event (ADR-863)."
+      "reason": "Reusable Linux-only platform guest tests (root, real kernel); triggered only by workflow_call from a run of platform-runner.yml (by hand, or on the newest staging head by the release suites or the release gate, ADR-1065 sections 9 and 8) and by manual workflow_dispatch, never by a pull_request event (ADR-863)."
     },
     {
       "workflow": ".github/workflows/platform-pr-check.yml",
@@ -166,24 +166,64 @@
       "reason": "Release gate of stage 3 (ADR-1065): on the release pull request into main, a record comment, a run of a judged workflow on staging, a dispatch on main or its schedule, it starts each heavy suite missing at the newest staging head (section 8), reads the release pull request, its runs and records through the API and posts the statuses release gate / <item> and release gate; checks out nothing, tests nothing of the change."
     },
     {
+      "workflow": ".github/workflows/platform-release-suites.yml",
+      "job": "test",
+      "reason": "Calls test.yml on a push to staging (ADR-1065 section 9), so the heavy suite of the newest staging head runs as jobs that show in the release pull request's Checks; runs on no runner itself and adds no test beyond test.yml."
+    },
+    {
+      "workflow": ".github/workflows/platform-release-suites.yml",
+      "job": "platform-runner",
+      "reason": "Calls platform-runner.yml on a push to staging (ADR-1065 section 9), so the heavy suite of the newest staging head runs as jobs that show in the release pull request's Checks; runs on no runner itself and adds no test beyond platform-runner.yml."
+    },
+    {
+      "workflow": ".github/workflows/platform-release-suites.yml",
+      "job": "platform-web",
+      "reason": "Calls platform-web.yml on a push to staging (ADR-1065 section 9), so the heavy suite of the newest staging head runs as jobs that show in the release pull request's Checks; runs on no runner itself and adds no test beyond platform-web.yml."
+    },
+    {
+      "workflow": ".github/workflows/platform-release-suites.yml",
+      "job": "platform-web-e2e",
+      "reason": "Calls platform-web-e2e.yml on a push to staging (ADR-1065 section 9), so the heavy suite of the newest staging head runs as jobs that show in the release pull request's Checks; runs on no runner itself and adds no test beyond platform-web-e2e.yml."
+    },
+    {
+      "workflow": ".github/workflows/platform-release-suites.yml",
+      "job": "report-test",
+      "reason": "After the suite test of the release suites ended, dispatches the release gate on main so it judges that suite at once (ADR-1065 section 9), only when main's release gate file names the release suites; reads only that file, checks out nothing, tests nothing."
+    },
+    {
+      "workflow": ".github/workflows/platform-release-suites.yml",
+      "job": "report-platform-runner",
+      "reason": "After the suite platform-runner of the release suites ended, dispatches the release gate on main so it judges that suite at once (ADR-1065 section 9), only when main's release gate file names the release suites; reads only that file, checks out nothing, tests nothing."
+    },
+    {
+      "workflow": ".github/workflows/platform-release-suites.yml",
+      "job": "report-platform-web",
+      "reason": "After the suite platform-web of the release suites ended, dispatches the release gate on main so it judges that suite at once (ADR-1065 section 9), only when main's release gate file names the release suites; reads only that file, checks out nothing, tests nothing."
+    },
+    {
+      "workflow": ".github/workflows/platform-release-suites.yml",
+      "job": "report-platform-web-e2e",
+      "reason": "After the suite platform-web-e2e of the release suites ended, dispatches the release gate on main so it judges that suite at once (ADR-1065 section 9), only when main's release gate file names the release suites; reads only that file, checks out nothing, tests nothing."
+    },
+    {
       "workflow": ".github/workflows/platform-web.yml",
       "job": "web",
-      "reason": "Platform web suite (release checks, lint, types, Vitest with its coverage thresholds, build) on a GitHub-hosted runner; 4 to 7 minutes, so a heavy suite under the CI start rule (ADR-889) that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule; on the newest staging head the release gate starts it (ADR-1065 section 8); a GitHub check of this public repository (ADR-552), not part of the author report."
+      "reason": "Platform web suite (release checks, lint, types, Vitest with its coverage thresholds, build); 4 to 7 minutes, so a heavy suite under the CI start rule (ADR-889) that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push but to staging or a schedule; on the newest staging head the release suites or the release gate start it (ADR-1065 sections 9 and 8); a GitHub check of this public repository (ADR-552), not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-web-e2e.yml",
       "job": "e2e",
-      "reason": "Playwright suite of the platform web client against the real hub with the merged browser coverage gate; a heavy suite that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push or a schedule (ADR-552, ADR-863); on the newest staging head the release gate starts it (ADR-1065 section 8); not a pull-request test."
+      "reason": "Playwright suite of the platform web client against the real hub with the merged browser coverage gate; a heavy suite that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push but to staging or a schedule (ADR-552, ADR-863); on the newest staging head the release suites or the release gate start it (ADR-1065 sections 9 and 8); not a pull-request test."
     },
     {
       "workflow": ".github/workflows/test.yml",
       "job": "shard",
-      "reason": "Shards of the legacy pytest suite on GitHub-hosted runners (ADR-552), only in a manual run (workflow_dispatch, ADR-863); on the newest staging head the release gate starts it (ADR-1065 section 8); the job pytest of the same workflow combines their coverage, and the A38 job pytest runs the whole suite in one command."
+      "reason": "Shards of the legacy pytest suite on GitHub-hosted runners (ADR-552), only in a manual run (workflow_dispatch, ADR-863); on the newest staging head the release suites or the release gate start it (ADR-1065 sections 9 and 8); the job pytest of the same workflow combines their coverage, and the A38 job pytest runs the whole suite in one command."
     },
     {
       "workflow": ".github/workflows/test.yml",
       "job": "timing",
-      "reason": "The tests marked timing of the legacy suite without coverage tracing, a step of the A38 job pytest; on GitHub a job of its own beside the shards, only in a manual run (ADR-552, ADR-863); on the newest staging head the release gate starts it (ADR-1065 section 8)."
+      "reason": "The tests marked timing of the legacy suite without coverage tracing, a step of the A38 job pytest; on GitHub a job of its own beside the shards, only in a manual run (ADR-552, ADR-863); on the newest staging head the release suites or the release gate start it (ADR-1065 sections 9 and 8)."
     },
     {
       "workflow": ".github/workflows/ci-after-review-1.yml",

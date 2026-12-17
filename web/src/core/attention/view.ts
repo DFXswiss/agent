@@ -56,6 +56,9 @@ export const REASONS: Readonly<Record<Category, readonly string[]>> = {
     // (ADR-1148): no agent works, it continues by itself; a higher urgency whose threshold the figure reaches lifts the
     // pause at once, and `urgent` always does
     'urgency_hold',
+    // the agent stopped with review work of a pull request it changed for the newest instruction unfinished, and the
+    // platform's one wake did not finish it (ADR-1490): a person looks at the task
+    'pulls_unfinished',
   ],
   // `github_wait`: an operation waits for the GitHub account's quota and goes on by itself at a time (HOT-52);
   // `model_retry`: the platform continues a turn a model rate limit or overload ended at a time (FIX-02)

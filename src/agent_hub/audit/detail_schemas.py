@@ -4259,6 +4259,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["cause"],
     },
+    "task.supervision": {
+        "properties": {
+            "event": [{"type": "string", "enum": ["woken", "delivered", "escalated", "cleared", "resolved"]}],
+            "reason": [{"type": "string", "enum": ["no_progress", "undelivered", "limit"]}, {"type": "null"}],
+            "pulls": [{"type": "integer", "minimum": 0, "maximum": 100}],
+        },
+        "required": ["event", "reason", "pulls"],
+    },
     "task.unlink": {
         "properties": {
             "link_id": [

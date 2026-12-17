@@ -373,6 +373,10 @@
       "TUI_BUDGET_S": "physics",
       "VM_BUDGET_S": "physics"
     },
+    "agent_runner.spawner": {
+      "END_GRACE_S": "transport",
+      "_EXIT_POLL_S": "transport"
+    },
     "agent_runner.store.cluster": {
       "DURABLE_POLL_S": "transport",
       "DURABLE_WAIT_S": "transport",

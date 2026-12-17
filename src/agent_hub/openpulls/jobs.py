@@ -4,7 +4,8 @@ after the last one of the pass before), each in a transaction of its own (`store
 needs longer than one decision (ADR-1191 section 3). A notice is told to the device of its session after the commit
 (the hint `notice_now`, ADR-1316 P4); a started session is placed by the scheduler, whose hint the start sends. A pull
 request whose decision fails is logged with its repository and number and its transaction rolled back; the pass goes
-on with the next one.
+on with the next one. While the switch `pull_supervision` is also on, a head the supervision of ADR-1490 woke or
+escalated is left to it (rule 5 of `store`).
 """
 
 from __future__ import annotations
@@ -14,7 +15,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
-from agent_hub.features import OPEN_PULL_GUARD
+from agent_hub.features import OPEN_PULL_GUARD, PULL_SUPERVISION
 from agent_hub.jobs import Job
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.sessions.effects import Effects
@@ -33,6 +34,8 @@ def sweep(context: Any) -> dict[str, int]:
     """One pass (module docstring); the number of decisions of each kind (empty while the switch is off)."""
     if not context.config.features.enabled(OPEN_PULL_GUARD):
         return {}
+    # rule 5 of `store`: a head the supervision of ADR-1490 woke or escalated is its own, only while its switch is on
+    supervision = context.config.features.enabled(PULL_SUPERVISION)
     now = context.clock()
     with transaction(context.pool) as connection:
         pulls = store.candidates(connection, SWEEP_LIMIT, _after[0])
@@ -50,6 +53,7 @@ def sweep(context: Any) -> dict[str, int]:
                     now,
                     online_seconds=context.config.device_online_seconds,
                     effects=effects,
+                    supervision=supervision,
                 )
         except Exception:  # one pull request's failure is logged and never stops the others' decisions
             LOG.exception("openpulls.sweep repo=%s number=%d failed", repo_id, number)

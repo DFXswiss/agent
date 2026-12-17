@@ -210,8 +210,9 @@ QUEUE_POLL = 2.0
 NO_ANSWER = ""
 """The answer of `Deps.start_request` when the hub did not answer this poll (transport, 429, 5xx): poll again."""
 ASK_AGAIN_S = 61.0
-"""A queue time-out asks for the next request after `WORKVM_QUEUE_SECONDS` and this much (`retry_after`): above the
-pipeline's 60 s, so the operation is never retried inside it (`operations.pipeline`)."""
+"""Above the pipeline's 60 s, so the operation is never retried inside it (`operations.pipeline`): the `retry_after`
+of a central time-out and of a capacity refusal of a device-bound VM (05-runner.md section 3.7); a queue time-out of a
+runner without a hub asks for `WORKVM_QUEUE_SECONDS` and this much, the time its place is kept."""
 WAIT_LOG_S = 30.0
 """A waiting request logs why it waits when it starts waiting and then every this many seconds (`_log_wait`)."""
 CALL_MARGIN = 5.0
