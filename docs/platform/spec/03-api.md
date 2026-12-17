@@ -130,6 +130,8 @@ set in the image from its build argument, never in the environment file of a hos
 `unknown`.
 A hub from before `COMMIT` refuses it like any unknown name, so an environment's image build sets it only
 once the environment's branch contains it (`../runbooks/platform-release.md` §0.1).
+`SLOW_REQUEST_MS` (1 to 600000, default 1000): a request that takes longer writes the log line `hub.slow`, and an event loop that does not answer for longer writes `hub.stall` (`08-monitoring.md` §3.1).
+A hub from before `SLOW_REQUEST_MS` refuses it like any unknown name, so an environment sets it only once its branch contains it.
 Any other `AGENT_HUB_*` name is refused (`AGENT_HUB_TEST_*` belongs to the test suites).
 
 **Runner downloads (ADR-074 §7).**

@@ -79,6 +79,7 @@ CORE_REPO_ALIASES = "AGENT_HUB_CORE_REPO_ALIASES"
 GITHUB_APP_ID = "AGENT_HUB_GITHUB_APP_ID"
 GITHUB_APP_INSTALLATION_ID = "AGENT_HUB_GITHUB_APP_INSTALLATION_ID"
 GITHUB_APP_KEY = "AGENT_HUB_GITHUB_APP_KEY"
+SLOW_REQUEST_MS = "AGENT_HUB_SLOW_REQUEST_MS"
 """The hub's read-only GitHub App of ADR-1137 section 2; read by `agent_hub.pulls.github_app.credentials`."""
 
 TEST_PREFIX = "AGENT_HUB_TEST_"
@@ -129,6 +130,7 @@ KNOWN_VARIABLES = frozenset(
         GITHUB_APP_ID,
         GITHUB_APP_INSTALLATION_ID,
         GITHUB_APP_KEY,
+        SLOW_REQUEST_MS,
     }
 )
 RETIRED_VARIABLES = frozenset({"AGENT_HUB_VMS_PER_WG", "AGENT_HUB_SUBAGENT_MAX_RUNNING", "AGENT_HUB_CAPACITY_MOVE"})
@@ -180,6 +182,10 @@ DEFAULT_SUBAGENT_MAX_RUNTIME_SECONDS = 0
 """Seconds since a child's creation after which it is failed `runtime_exceeded` (ADR-088 section 2; 0 = no limit)."""
 MAX_SUBAGENT_SETTING = 1_000_000
 MAX_SUBAGENT_RUNTIME_SECONDS = 31_536_000
+DEFAULT_SLOW_REQUEST_MS = 1000
+"""A request that took longer writes its line `hub.slow`, and an event loop that does not answer for longer writes
+`hub.stall` (`agent_hub.http.timing`, `agent_hub.http.loadwatch`)."""
+MAX_SLOW_REQUEST_MS = 600_000
 UNKNOWN_COMMIT = "unknown"
 """`GET /v1/health` `commit` when `AGENT_HUB_COMMIT` is unset or no full commit SHA (03-api.md section 4.1)."""
 
@@ -408,6 +414,9 @@ class HubConfig:
     """`AGENT_HUB_GITHUB_APP_ID`, `…_INSTALLATION_ID` and `…_KEY`: the hub's read-only GitHub App (ADR-1137 section 2),
     checked at the start (`agent_hub.pulls.github_app.credentials`: all three or none, a malformed value stops the
     start without naming it); None = the pull reader does not run and every repository says `not_configured`."""
+    slow_request_ms: int = DEFAULT_SLOW_REQUEST_MS
+    """`AGENT_HUB_SLOW_REQUEST_MS`: the bound of a slow request's line `hub.slow` and of a stalled event loop's line
+    `hub.stall` (1 to 600000 ms; default 1000)."""
 
     def signer(self) -> HubSigner:
         """The hub's response and checkpoint signer (reused `agent_core.signing.HubSigner`)."""
@@ -927,6 +936,9 @@ def load_config(
             _value(environ, CORE_REPO_ALIASES), _core_repo_names(core_repos_path)
         ),
         github_app=_github_app(environ),
+        slow_request_ms=_bounded_int(
+            environ, SLOW_REQUEST_MS, DEFAULT_SLOW_REQUEST_MS, _SECONDS_RE, MAX_SLOW_REQUEST_MS
+        ),
     )
 
 

@@ -9,7 +9,9 @@ or SIGINT the hub shuts down in order and exits with 0: it first closes its live
 `resync {hub_restart}` and ends, every device socket is closed with 1012; otherwise uvicorn would wait for the open
 streams forever), then uvicorn finishes the open requests and runs the lifespan shutdown (jobs stopped, read log
 written, pool closed). Unlike plain uvicorn, `HubServer` does not re-raise the signal after the orderly shutdown, so
-supervisors see a clean exit instead of -15.
+supervisors see a clean exit instead of -15. While it serves, its event loop's default executor counts the waits for a
+worker thread (`agent_hub.http.timing.TimedExecutor`) and a watch thread writes the stall of the loop and the load
+(`agent_hub.http.loadwatch`).
 
 Idle connections (KOR-18): the server keeps an idle HTTP connection for `KEEP_ALIVE_S` (uvicorn's default is 5 s).
 The side that closes an idle connection first must be the client, otherwise a request sent at that moment is lost.
@@ -21,11 +23,13 @@ the hub operation runbook).
 from __future__ import annotations
 
 import argparse
+import asyncio
 import contextlib
 import copy
 import os
 import socket
 import sys
+import threading
 from collections.abc import Callable, Generator, Sequence
 from typing import Any
 
@@ -34,8 +38,10 @@ from fastapi import FastAPI
 from uvicorn.config import LOGGING_CONFIG
 
 from agent_hub import __version__
-from agent_hub.app import create_app
+from agent_hub.app import Pool, create_app
 from agent_hub.config import ConfigError, HubConfig, load_config
+from agent_hub.http import timing
+from agent_hub.http.loadwatch import LoadWatch
 from agent_hub.http.timing import LOGGER as TIMING_LOGGER
 from agent_hub.registry import CLI, callables
 from agent_hub.stream.service import close_streams
@@ -49,11 +55,41 @@ SERVER_OBSERVERS: list[Callable[[uvicorn.Server], object]] = []
 
 
 class HubServer(uvicorn.Server):
-    """uvicorn's server with the hub's shutdown order and a clean exit after a signal (module docstring)."""
+    """uvicorn's server with the hub's shutdown order and a clean exit after a signal (module docstring), and the watch
+    of its load (`serve`)."""
 
     def __init__(self, config: uvicorn.Config, app: FastAPI) -> None:
         super().__init__(config)
         self.hub_app = app
+
+    async def serve(self, sockets: list[socket.socket] | None = None) -> None:
+        """Serve with the hub's default executor (`agent_hub.http.timing.TimedExecutor`, Python's number of worker
+        threads) and the watch of the load (`agent_hub.http.loadwatch`) from before the start to after the stop."""
+        loop = asyncio.get_running_loop()
+        executor = timing.TimedExecutor(timing.default_workers())
+        loop.set_default_executor(executor)
+        watch = LoadWatch(
+            loop,
+            loop_thread=threading.get_ident(),
+            slow_seconds=timing.SLOW_SECONDS,
+            executor=executor,
+            pool=self.hub_pool,
+            connections=self.http_connections,
+        )
+        watch.start()
+        try:
+            await super().serve(sockets)
+        finally:
+            watch.stop()
+
+    def hub_pool(self) -> Pool | None:
+        """The pool of the running hub; None before its lifespan opened it."""
+        context = getattr(self.hub_app.state, "hub", None)
+        return getattr(context, "pool", None)
+
+    def http_connections(self) -> int:
+        """The HTTP and WebSocket connections the server holds open now."""
+        return len(self.server_state.connections)
 
     async def shutdown(self, sockets: list[socket.socket] | None = None) -> None:
         await close_streams(self.hub_app)
@@ -83,7 +119,8 @@ def log_config() -> dict[str, Any]:
 
 
 def build_server(config: HubConfig) -> uvicorn.Server:
-    """The uvicorn server of the hub app."""
+    """The uvicorn server of the hub app; a request over `AGENT_HUB_SLOW_REQUEST_MS` writes its line `hub.slow`."""
+    timing.configure(slow_seconds=config.slow_request_ms / 1000)
     app = create_app(config, freeze_heap=True)
     settings = uvicorn.Config(
         app,
