@@ -38,15 +38,16 @@ FIGURES`); the samples of a work VM that did not run are left out (`agent_hub.mo
 hold none). Every range is read by `usage_plan`: the raw samples after the bucket the rollup pass reached, before it
 the two-hour rollups where complete and the 5-minute rollups at the edges, summed in `numeric`. The raw samples are
 read for at most the newest `RAW_SPAN` up to the end of the 5-minute bucket holding the hub clock: an older span the
-pass has not reached counts nothing and the answer names it (`pending`, still being computed), so the read stays bounded while the pass lags. A session counts
-for its owner, a work VM for the owner of its session (`agent_hub.monitoring.rollup.owners`). The sessions are those
-whose lifetime meets the window, and in the per-session read (`measured_entities`) a part of the plan that starts more
-than `SESSION_GRACE` after a session ended is not read for it; the work VMs are found by their raw samples that name a
-session of those workgroups and, from the rollups, by the totals folded for such a session (`hub.metric_total`), and
-then attributed by `owners`. `people_of` sums per person. Once the back-fill of `runner_usage_entity`,
-`runner_usage_last`, `runner_usage_2h` and `runner_usage_day` reached the window (`usage_progress`), `measured` reads
-the same per person and bucket instead of per session; it applies the lifetime and `SESSION_GRACE` only in the raw
-part, so samples stamped later than a session's end plus the grace count in its rolled-up parts.
+pass has not reached counts nothing and the answer names it (`pending`, still being computed), so the read stays
+bounded while the pass lags. A session counts for its owner, a work VM for the owner of its session
+(`agent_hub.monitoring.rollup.owners`). The sessions are those whose lifetime meets the window, and in the
+per-session read (`measured_entities`) a part of the plan that starts more than `SESSION_GRACE` after a session ended
+is not read for it; the work VMs are found by their raw samples that name a session of those workgroups and, from the
+rollups, by the totals folded for such a session (`hub.metric_total`), and then attributed by `owners`. `people_of`
+sums per person. Once the back-fill of `runner_usage_entity`, `runner_usage_last`, `runner_usage_2h` and
+`runner_usage_day` reached the window (`usage_progress`), `measured` reads the same per person and bucket instead of
+per session; it applies the lifetime and `SESSION_GRACE` only in the raw part, so samples stamped later than a
+session's end plus the grace count in its rolled-up parts.
 """
 
 from __future__ import annotations
