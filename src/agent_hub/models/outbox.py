@@ -16,9 +16,8 @@ handlers claimed with `BASE_KINDS`, ADR-037).
   keeps the observation and the limit it makes (`agent_hub.models.limits.observe`:
   `hub.access_observation`, `hub.access_limit`) and decides again for the sessions on an access that is limited now
   (not for a deferral, which holds for new placements only). A refusal of a session that ran on no other access
-  before counts also within the grace after its order (`limits.Observed.before`). A block of the owner's own
-  subscription tells its owner (`subscription.attention`, `_refused_notice`). Only the item's own content refuses
-  it: an error of the hub or its database fails the push.
+  before counts also within the grace after its order (`limits.Observed.before`). Only the item's own content
+  refuses it: an error of the hub or its database fails the push.
 - `access_refused` (ADR-818 section 5; `device:session` and an unknown `seq` as `access_observation`): the runner's
   own check refused the access order `seq` of a session and provisioned nothing. The hub keeps the refusal with the
   runner's reason (`agent_hub.models.limits.refuse`: the access is none on that device for a time) - except a refusal
@@ -122,7 +121,7 @@ from agent_hub.outbox.bodies import (
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task, refresh_task
 from agent_hub.stream.publish import hint
-from agent_hub.subscriptions import history, need
+from agent_hub.subscriptions import history
 from agent_hub.usage import binding
 
 RENEWED = "renewed"
@@ -321,35 +320,9 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
         before,
     )
     made = limits.observe(item.connection, seen, item.now)
-    if key is not None and limits.BLOCKED in made:
-        item.notices.extend(_refused_notice(item, key))
     # a deferral holds for new placements only: the sessions on the access stay
     if key is not None and set(made) - {limits.DEFERRED}:
         _again(item, access.OBSERVATION, limits.sessions_on(item.connection, [key]))
-
-
-REFUSED_BLOCKER, REFUSED_CAUSE = "manual", "provider_refused"
-"""The blocker and cause of the `subscription.attention` a block of an owner's own subscription sends
-(`_refused_notice`): the need `GET /v1/me/subscriptions` names for a blocked record, so the notification and the row it
-opens say the same."""
-
-
-def _refused_notice(item: ItemContext, key: str) -> list[rules.Notification]:
-    """A `401`/`403` blocked the owner's own subscription of the first program (`limits.own_key`): its owner gets the
-    account-level notification `subscription.attention` for the primary record (ref
-    `manual:<record>:provider_refused`, opening its login on "My subscriptions"), unless the same one is still
-    unread (`need.notify`). No session of any owner runs on it until its record changes (`access.own_step`), so only a
-    new login brings it back. A record of the organization and a token file notify nobody here: their blocks end by
-    the next reading or renewal, mostly within hours (`limits`, "A record that works again")."""
-    if not key.startswith(limits.OWN):
-        return []
-    family, owner = limits.owned(key)
-    if family is not None:
-        return []
-    record = need.record_of(item.connection, UUID(owner), None)
-    if record is None:
-        return []
-    return need.notify(item.connection, UUID(owner), f"{REFUSED_BLOCKER}:{record}:{REFUSED_CAUSE}", item.now)
 
 
 LOGS_READ = "logs_read"

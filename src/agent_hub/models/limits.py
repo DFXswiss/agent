@@ -429,8 +429,8 @@ a kind provisions nothing), or one no runner carried out (that runner chose its 
 def ordered(connection: Connection, session: UUID, seq: int) -> tuple[str | None, datetime] | None:
     """The access key of the session's order `seq` (None for an order no runner carried out, or an access without a
     key) and the time it was made; None for an order the hub never made."""
-    row = connection.execute(_ORDERED, (session, seq)).fetchone()
-    return None if row is None else (row[0], row[1])
+    found = ordered_before(connection, session, seq)
+    return None if found is None else found[:2]
 
 
 def ordered_before(connection: Connection, session: UUID, seq: int) -> tuple[str | None, datetime, bool] | None:

@@ -330,20 +330,12 @@ def test_the_grace_after_an_order_the_window_of_a_streak_and_a_success(keys: Key
     assert keys.rows("SELECT count(*) FROM hub.access_observation WHERE status = 'success'") == [(1,)]
 
 
-def _attention(keys: Keys) -> list[tuple[Any, ...]]:
-    """`(recipient, ref)` of every `subscription.attention`, oldest first."""
-    return keys.rows(
-        "SELECT recipient_id::text, ref FROM hub.notification WHERE kind = 'subscription.attention'"
-        " ORDER BY created_at, id"
-    )
-
-
 def test_a_refusal_of_a_first_placement_counts_within_the_grace(keys: Keys) -> None:
     """The incident of 2026-12-16 (task #1586): five review children in a row were placed on a subscription whose
     token had expired; each exited about 20 s after its start with 0 tokens. Their refusals all fell within `GRACE` of
     their first order and were taken for a request that still carried an access before - but a first placement has
     none. Now a `401`/`403` of a session that ran on no other access before counts at once: it blocks the record, the
-    next session is placed elsewhere, and the owner of an own subscription is told once. A session that moved from
+    next session is placed elsewhere, and "My subscriptions" asks the owner for a login. A session that moved from
     another access keeps the grace, and so does a `429`."""
     writer = keys.bill.scene.writer
     keys.bill.meter.subscribe(writer)
@@ -358,22 +350,16 @@ def test_a_refusal_of_a_first_placement_counts_within_the_grace(keys: Keys) -> N
     assert _held(keys, own) == [("blocked", None, None)]
     # the next child is not placed on the refused record: the organization's free subscription serves it
     assert _placed(keys)[1] == Order("subscription", SHARED, pooled)
-    # the owner learns it loudly, with the need "My subscriptions" names for the record
+    # the owner sees it on "My subscriptions": the primary record needs a login
     [(primary,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND is_primary", writer.id)
-    told = [(writer.id, f"manual:{primary}:provider_refused")]
-    assert _attention(keys) == told
-    # a further refusal while that notification is unread tells nobody again
-    assert _observe(keys, child, "403", seq=1) == ("ok", None)
-    assert _effects(keys, child)[-1] == "blocked"
-    assert _attention(keys) == told
-    # a block of a record of the organization tells nobody: the next reading or renewal ends it
+    assert _mine(keys, primary)["need"]["cause"] == "provider_refused"
+    # a record of the organization is blocked by a first placement's refusal the same way
     first, _order = _placed(keys, keys.issuer)
     assert _current(keys, first)[3] == pooled
     _wait(keys, 5)
     assert _observe(keys, first, "401", device=keys.issuer) == ("ok", None)
     assert _effects(keys, first) == ["blocked"]
     assert _held(keys, pooled) == [("blocked", None, None)]
-    assert _attention(keys) == told
 
 
 def test_a_session_that_moved_keeps_the_grace_for_a_refusal(keys: Keys) -> None:
@@ -406,6 +392,35 @@ def test_a_session_that_moved_keeps_the_grace_for_a_refusal(keys: Keys) -> None:
     _wait(keys, 60)
     assert _observe(keys, session, "401", seq=2) == ("ok", None)
     assert _effects(keys, session)[-1] == "blocked"
+
+    def orders(*earlier: tuple[str | None, str | None, bool]) -> bool | None:
+        """`before` of the order after `earlier` (`(kind, key, applied)` each) on `second` for a new session."""
+        fresh = _session(keys)
+        rows = [*earlier, ("subscription", second, True)]
+        for seq, (kind, key, applied) in enumerate(rows, start=1):
+            keys.execute(
+                "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source,"
+                " chosen, candidates, applied, decided_at)"
+                " VALUES (%s, %s, %s, %s, %s, 'start', %s, %s, %s, '[]', %s, %s)",
+                uuid7(),
+                fresh,
+                seq,
+                keys.org,
+                keys.device.id,
+                kind,
+                None if kind is None else SHARED,
+                key,
+                applied,
+                _now(keys),
+            )
+        with keys.hub.pool.connection() as connection:
+            found = limits.ordered_before(connection, UUID(fresh), len(rows))
+        return None if found is None else found[2]
+
+    # an earlier order without a kind (no access, a wait) provisioned nothing; the same access is no other one
+    assert orders((None, None, True), ("subscription", second, True)) is False
+    # an earlier order no runner carried out: that runner chose its access itself
+    assert orders(("subscription", second, False)) is True
 
 
 def test_one_session_acts_against_one_subscription_within_600_seconds(keys: Keys) -> None:
