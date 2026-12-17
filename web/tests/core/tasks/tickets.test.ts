@@ -264,6 +264,20 @@ describe('capture', () => {
     t.client.on('POST /v1/tasks', () => 'nothing');
     expect(await rejects(sendCapture(t.context, prepared))).toBe('unavailable');
   });
+
+  it('writes neither the row nor the own event into the store when the hub answers after a sign-out', async () => {
+    const t = await taskWorld();
+    const prepared = await prepareCapture(t.context, { org: t.org, wg: t.wg, meta: INPUT });
+    const task = row(t, { task_id: prepared.taskId });
+    t.client.on('POST /v1/tasks', () => {
+      // a sign-out while the capture runs
+      t.store.reset();
+      return { task, session: null, events: [{ id: 'x', scope_id: t.wg, scope_seq: 7 }] };
+    });
+    expect(await sendCapture(t.context, prepared)).toEqual(task);
+    expect(t.store.getState().tasks.tasks[prepared.taskId]).toBeUndefined();
+    expect(t.ingested).toEqual([]);
+  });
 });
 
 describe('edit', () => {
