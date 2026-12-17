@@ -72,6 +72,10 @@
       },
       "minItems": 1,
       "maxItems": 50
+    },
+    "estimate_unit": {
+      "$ref": "../common.json#/$defs/estimate_unit",
+      "description": "the unit the board counts in (WM-07); absent: the stored unit, tasks for a new board"
     }
   },
   "required": [

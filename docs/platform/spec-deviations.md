@@ -1085,7 +1085,6 @@ ADRs exist in both repositories and are cited by number only.
   - As built: Severity `critical` for textfile-absent, sync-fatal and hub-disconnected; `warning` for textfile-stale, capacity-low, vm-probe-failed and session-oom (agent: `deploy/monitoring/alerting/agent-platform.yaml`).
   - Source: agent: decisions/MON-01.md #5
   - Handling: as built
-
 ## ADRs
 
 - §: ADR-027 §4 (runner and hub registration points)

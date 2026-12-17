@@ -24,6 +24,14 @@ names: the hub's over all tasks of the column, the same for every reader.
 - **The query** (`query`, `tz`: the hub part of a query of ADR-906 section 6, as the task list takes it) filters every
   figure but the WIP count; an order of the query is refused (`400 request_invalid` at `/query/order`): a board is
   ordered by rank.
+- **The sprint of a Scrum board** (ADR-906 section 4; work package WM-07): a stored board of mode `scrum` shows the
+  tasks of one sprint - the one `sprint` names (a sprint of the board, `400 request_invalid` at `/sprint` otherwise),
+  else its active sprint, else none, and then no card. `sprint` of the answer is that sprint (null for none and for a
+  board of another mode, which takes no `sprint`: `400` at `/sprint`), and its WIP counts are over the tasks of that
+  sprint. `summary.sprint` is its health for the reader (`agent_hub.workplan.health`, on the reader's day of `tz`).
+- **The estimate** (work package WM-07): every column and the summary answer `estimate`, the hub's figure of the same
+  cards in the board's unit (`estimate_unit`: points, remaining time in seconds, or tasks;
+  `agent_hub.workplan.store.UNIT_SQL`).
 
 A statement that takes longer than the query core allows is stopped (`agent_hub.tasks.query.bounded`).
 """
@@ -51,6 +59,8 @@ from agent_hub.sessions import rows
 from agent_hub.tasks import query as task_query
 from agent_hub.tasks import reader
 from agent_hub.tasks.fields import URGENCIES
+from agent_hub.workplan import store as sprints
+from agent_hub.workplan.health import health_of
 
 Connection = psycopg.Connection[Any]
 CARDS = 10
@@ -106,10 +116,49 @@ order of an index (`task_topic_rank`) keeps that order and stops at its limit.""
 
 @dataclass(frozen=True)
 class Asked:
-    """The filters of a request: the lane (None: all), the condition of the query's hub part."""
+    """The filters of a request: the lane (None: all), the condition of the query's hub part, and for a Scrum board
+    the sprint it shows (`scrum` true, `sprint` None: no sprint, so no card)."""
 
     lane: str | None = None
     where: tuple[list[str], list[Any]] = ([], [])
+    scrum: bool = False
+    sprint: UUID | None = None
+
+
+def named_sprint(connection: Connection, org: UUID, board: dict[str, Any], text: str | None) -> UUID | None:
+    """The sprint a request names for a board: None, or a sprint of the stored board (`400 request_invalid` at
+    `/sprint` for any other text, of any length)."""
+    if text is None:
+        return None
+    try:
+        if len(text) != 36:
+            raise ValueError("no ID")
+        sprint = UUID(text)
+        if str(sprint) != text:
+            raise ValueError("no ID in its canonical form")
+    except ValueError:
+        raise _invalid("/sprint") from None
+    held = sprints.find(connection, sprint)
+    if held is None or held.org_id != org or str(held.board_id) != board["board_id"]:
+        raise _invalid("/sprint")
+    return sprint
+
+
+def shown_sprint(
+    connection: Connection, org: UUID, board: dict[str, Any], text: str | None
+) -> tuple[bool, sprints.Sprint | None]:
+    """`(scrum, sprint)` of a request (module docstring): whether the board is a stored Scrum board, and the sprint it
+    shows - the named one, else the active one, else none. A board of another mode takes no `sprint` (`400` at
+    `/sprint`)."""
+    scrum = not board["computed"] and board["mode"] == "scrum"
+    if not scrum:
+        if text is not None:
+            raise _invalid("/sprint")
+        return False, None
+    named = named_sprint(connection, org, board, text)
+    if named is not None:
+        return True, sprints.find(connection, named)
+    return True, sprints.active_of(connection, UUID(board["board_id"]))
 
 
 def _invalid(pointer: str) -> HubError:
@@ -151,8 +200,9 @@ def _keys(board: dict[str, Any]) -> tuple[list[str], list[str]]:
 
 
 def _cards(board: dict[str, Any], org: UUID, readable: Sequence[UUID], asked: Asked) -> tuple[str, list[Any]]:
-    """The statement of the board's cards (`id`, `rank`, `column_id`, `lane`, `category`) under the request's
-    filters."""
+    """The statement of the board's cards (`id`, `rank`, `column_id`, `lane`, `category` and the values of their
+    estimate: `points`, `remaining_seconds`, `estimate_seconds`) under the request's filters, of a Scrum board those of
+    the sprint it shows."""
     columns, keys = _keys(board)
     lane = LANE_SQL.get(board["swimlane"], "NULL::text")
     clauses = ["t.topic_id = %s", "t.wg_id = ANY(%s::uuid[])", *asked.where[0]]
@@ -170,8 +220,12 @@ def _cards(board: dict[str, Any], org: UUID, readable: Sequence[UUID], asked: As
     elif asked.lane is not None:
         clauses.append(f"{lane} = %s")
         params.append(asked.lane)
+    if asked.scrum:
+        clauses.append("t.sprint_id = %s")
+        params.append(asked.sprint)
     sql = (
-        f"SELECT t.id, t.rank, k.column_id, {lane} AS lane, t.status AS category FROM hub.task t{STATUS_MAP}"
+        f"SELECT t.id, t.rank, k.column_id, {lane} AS lane, t.status AS category, t.points, t.remaining_seconds,"
+        f" t.estimate_seconds FROM hub.task t{STATUS_MAP}"
         f" JOIN unnest(%s::text[], %s::text[]) AS k(column_id, key) ON k.key = {STATUS_KEY}"
         f"{LANE_JOIN.get(board['swimlane'], '')}"
         f" WHERE {' AND '.join(clauses)}"
@@ -195,26 +249,31 @@ def roomy(connection: Connection) -> None:
     _no_jit(connection)
 
 
-ViewFigures = tuple[dict[str, int], list[tuple[str, str]], dict[str, int], list[dict[str, Any]], int, dict[str, int]]
+ViewFigures = tuple[
+    dict[str, int], list[tuple[str, str]], dict[str, int], list[dict[str, Any]], int, dict[str, int], dict[str, int]
+]
 """`(counts per column, first cards as (column, task) by column and rank, counts per category, the first lanes, the
-number of lanes, WIP counts per column)` of a view."""
+number of lanes, WIP counts per column, estimates per column)` of a view."""
 
 
 def _view_figures(
     connection: Connection, board: dict[str, Any], org: UUID, readable: Sequence[UUID], asked: Asked
 ) -> ViewFigures:
-    """Every figure of the view from one read of the topic's tasks (E-87): the tasks of the board's topic with their
-    column, lane and category, and `shown` - in a workgroup the caller reads, under the request's query and lane
-    (the cards of `_cards`). The WIP count of a column is over all of them - every workgroup, without the request's
-    filters, the same for every reader of the board, the exception of a bound that ADR-906 section 12, invariant 2
-    names for it; it tells a number, never a task. Every other figure is over the shown ones only, the lanes in the
-    order of `_lanes`: the figures six statements answered before, from one grouped pass over the topic (a group per
-    column, category, lane and `shown`) instead of six scans, and each column's first cards from a walk of the index
+    """Every figure of the view from one read of the topic's tasks (E-87): the tasks of the board's topic - of a Scrum
+    board those of the sprint it shows (WM-07) - with their column, lane and category, and `shown` - in a workgroup the
+    caller reads, under the request's query and lane (the cards of `_cards`). The WIP count of a column is over all of
+    them - every workgroup, without the request's filters, the same for every reader of the board, the exception of a
+    bound that ADR-906 section 12, invariant 2 names for it; it tells a number, never a task. Every other figure is
+    over the shown ones only, the lanes in the order of `_lanes`: the figures six statements answered before, from one
+    grouped pass over the topic (a group per column, category, lane and `shown`, with its estimate in the board's unit,
+    `agent_hub.workplan.store.UNIT_SQL`) instead of six scans, and each column's first cards from a walk of the index
     `task_topic_rank` that stops after `CARDS` (`STATUS_KEY_ROW`). A board whose live columns show no status has no
     task on it: every figure is empty, without a statement (its column `CASE` would have no `WHEN`)."""
     columns, keys = _keys(board)
     if not keys:
-        return {}, [], {}, [], 0, {}
+        return {}, [], {}, [], 0, {}, {}
+    sprint = " AND t.sprint_id = %s" if asked.scrum else ""
+    sprint_params: list[Any] = [asked.sprint] if asked.scrum else []
     lane = LANE_SQL.get(board["swimlane"], "NULL::text")
     shown = ["t.wg_id = ANY(%s::uuid[])", *asked.where[0]]
     shown_params: list[Any] = [list(readable), *asked.where[1]]
@@ -236,9 +295,10 @@ def _view_figures(
     found = connection.execute(
         f"WITH {MAP_CTE},"
         # the topic's tasks once, grouped: a group per column, category, lane and whether the caller is shown them
-        f" g AS (SELECT col, category, lane, shown, count(*) AS n FROM (SELECT CASE {STATUS_KEY} {numbered} END"
-        f" AS col, t.status AS category, {lane} AS lane, {shown_sql} AS shown"
-        f" FROM hub.task t LEFT JOIN m ON m.status_id = t.status_id{joined} WHERE t.topic_id = %s) c"
+        f" g AS (SELECT col, category, lane, shown, count(*) AS n, {sprints.UNIT_SQL[board['estimate_unit']]} AS e"
+        f" FROM (SELECT CASE {STATUS_KEY} {numbered} END AS col, t.status AS category, {lane} AS lane,"
+        f" {shown_sql} AS shown, t.points, t.remaining_seconds, t.estimate_seconds"
+        f" FROM hub.task t LEFT JOIN m ON m.status_id = t.status_id{joined} WHERE t.topic_id = %s{sprint}) t"
         " WHERE col IS NOT NULL GROUP BY 1, 2, 3, 4),"
         " l AS (SELECT lane, sum(n)::bigint AS n FROM g WHERE shown GROUP BY lane)"
         " SELECT (SELECT COALESCE(jsonb_object_agg((%s::text[])[col + 1], n), '{}')"
@@ -247,32 +307,37 @@ def _view_figures(
         # index that stops at the limit, for the columns that have a card
         " (SELECT COALESCE(jsonb_agg(jsonb_build_array(f.column_id, f.id) ORDER BY f.column_id, f.rank), '[]')"
         " FROM (SELECT DISTINCT col, (%s::text[])[col + 1] AS column_id FROM g WHERE shown) live CROSS JOIN LATERAL"
-        f" (SELECT live.column_id, t.id, t.rank FROM hub.task t{joined} WHERE t.topic_id = %s AND {shown_sql}"
-        f" AND CASE {STATUS_KEY_ROW} {numbered} END = live.col ORDER BY t.rank LIMIT %s) f),"
+        f" (SELECT live.column_id, t.id, t.rank FROM hub.task t{joined} WHERE t.topic_id = %s{sprint}"
+        f" AND {shown_sql} AND CASE {STATUS_KEY_ROW} {numbered} END = live.col ORDER BY t.rank LIMIT %s) f),"
         " (SELECT COALESCE(jsonb_object_agg(category, n), '{}')"
         " FROM (SELECT category, sum(n)::bigint AS n FROM g WHERE shown GROUP BY category) x),"
         " (SELECT COALESCE(jsonb_agg(jsonb_build_array(lane, n) ORDER BY (lane IS NULL), n DESC, lane), '[]')"
         " FROM (SELECT lane, n FROM l ORDER BY (lane IS NULL), n DESC, lane LIMIT %s) x),"
         " (SELECT count(*) FROM l),"
         " (SELECT COALESCE(jsonb_object_agg((%s::text[])[col + 1], n), '{}')"
-        " FROM (SELECT col, sum(n)::bigint AS n FROM g GROUP BY col) x)",
+        " FROM (SELECT col, sum(n)::bigint AS n FROM g GROUP BY col) x),"
+        " (SELECT COALESCE(jsonb_object_agg((%s::text[])[col + 1], e), '{}')"
+        " FROM (SELECT col, sum(e)::bigint AS e FROM g WHERE shown GROUP BY col) x)",
         (
             board["topic_id"],
             org,
             *place,
             *shown_params,
             board["topic_id"],
+            *sprint_params,
             live,
             live,
             board["topic_id"],
+            *sprint_params,
             *shown_params,
             *place,
             CARDS,
             LANES,
             live,
+            live,
         ),
     ).fetchone()
-    counts, first, categories, lane_rows, total, wip = cast(tuple[Any, ...], found)
+    counts, first, categories, lane_rows, total, wip, estimates = cast(tuple[Any, ...], found)
     if board["swimlane"] == store.NO_LANE:
         lane_rows, total = [], 0
     return (
@@ -282,6 +347,7 @@ def _view_figures(
         [{"key": NO_VALUE if key is None else key, "count": int(count)} for key, count in lane_rows],
         int(total),
         {str(key): int(value) for key, value in wip.items()},
+        {str(key): int(value) for key, value in estimates.items()},
     )
 
 
@@ -290,8 +356,8 @@ def _rows(
 ) -> tuple[list[dict[str, Any]], list[Any]]:
     """The task rows of `ids` in that order, with their attention, and the per-reader parts beside them for the
     reader's options of the request (`agent_hub.tasks.reader.Reading`). Without options the reader's day is the UTC day
-    of the system clock, as for a request that names no `tz`; the board's routes always pass the request's options,
-    other readers of a page of cards (the sprint views of WM-07) keep their call of three arguments."""
+    of the system clock, as for a request that names no `tz`; the board's routes and the backlog's
+    (`agent_hub.workplan.view`) always pass the request's options."""
     if options is None:
         options = reader.reading(None, system_clock())
     if not ids:
@@ -315,6 +381,23 @@ def _board(connection: Connection, user: UUID, org: UUID, ref: store.BoardRef) -
     return store.resolve(connection, org, ref), readable_workgroups(connection, org, user)
 
 
+def _asked(
+    connection: Connection,
+    org: UUID,
+    board: dict[str, Any],
+    readable: Sequence[UUID],
+    *,
+    lane: str | None,
+    where: Any,
+    sprint: str | None,
+) -> tuple[Asked, sprints.Sprint | None]:
+    """The filters of a request and the sprint the board shows (module docstring)."""
+    checked = check_lane(board["swimlane"], lane)
+    scrum, shown = shown_sprint(connection, org, board, sprint)
+    asked = Asked(checked, where(readable), scrum, None if shown is None else shown.id)
+    return asked, shown
+
+
 def view(
     connection: Connection,
     user: UUID,
@@ -324,13 +407,19 @@ def view(
     lane: str | None,
     where: Any,
     options: reader.Reading,
+    sprint: str | None = None,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/boards/{board}/view` (module docstring). `where` answers the query's condition for the
-    workgroups the caller reads (called once); `options` are the reader's of the request (`tz`) for `readers`."""
+    workgroups the caller reads (called once); `options` are the reader's of the request (`tz`) for `readers` and, with
+    their day, for the health of the sprint shown."""
     board, readable = _board(connection, user, org, ref)
-    asked = Asked(check_lane(board["swimlane"], lane), where(readable))
+    asked, shown = _asked(connection, org, board, readable, lane=lane, where=where, sprint=sprint)
     with task_query.bounded(connection, True):
-        counts, first, categories, lanes, total, wip = _view_figures(connection, board, org, readable, asked)
+        counts, first, categories, lanes, total, wip, estimates = _view_figures(connection, board, org, readable, asked)
+    # the cards in the order of the board's columns, each column's by rank: the order of `readers` follows the board,
+    # never the IDs of its columns
+    place = {column["column_id"]: index for index, column in enumerate(board["columns"])}
+    first = sorted(first, key=lambda found: place[found[0]])
     ids = [UUID(task) for _column, task in first]
     tasks, readers = _rows(connection, user, ids, options)
     by_id = {task["task_id"]: task for task in tasks}
@@ -349,17 +438,24 @@ def view(
                 "statuses": column["statuses"],
                 "wip_max": limit,
                 "count": counts.get(column["column_id"], 0),
+                "estimate": estimates.get(column["column_id"], 0),
                 "wip_count": load,
                 "over_limit": limit is not None and load > limit,
                 "cards": per_column.get(column["column_id"], []),
             }
         )
+    health = None
+    if shown is not None:
+        health = health_of(connection, shown, board["estimate_unit"], readable, options.day)
     body: dict[str, Any] = {
         "board": board,
+        "sprint": None if shown is None else shown.json(),
         "columns": columns,
         "summary": {
             "total": sum(counts.values()),
+            "estimate": sum(estimates.values()),
             "by_category": {category: categories.get(category, 0) for category in ("todo", "inProgress", "completed")},
+            "sprint": health,
         },
         "readers": readers,
     }
@@ -458,14 +554,16 @@ def column_cards(
     cursor: str | None,
     limit: int,
     options: reader.Reading,
+    sprint: str | None = None,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/boards/{board}/columns/{column}/cards`: the cards of one live column by rank, a page after
     the card `cursor` names (`_card_cursor`), with `total`, the column's count under the same filters (`404 not_found`
-    for a column the board does not show), and `readers` for the reader's options of the request."""
+    for a column the board does not show), and `readers` for the reader's options of the request; a Scrum board's
+    cards are those of the sprint it shows."""
     board, readable = _board(connection, user, org, ref)
     if column not in {found["column_id"] for found in board["columns"] if found["archived_at"] is None}:
         raise HubError("not_found")
-    asked = Asked(check_lane(board["swimlane"], lane), where(readable))
+    asked = _asked(connection, org, board, readable, lane=lane, where=where, sprint=sprint)[0]
     after = None if cursor is None else _card_cursor(connection, org, readable, cursor)
     cards, params = _cards(board, org, readable, asked)
     with task_query.bounded(connection, True):
@@ -491,12 +589,21 @@ def column_cards(
 
 
 def lanes(
-    connection: Connection, user: UUID, org: UUID, ref: store.BoardRef, *, where: Any, cursor: str | None, limit: int
+    connection: Connection,
+    user: UUID,
+    org: UUID,
+    ref: store.BoardRef,
+    *,
+    where: Any,
+    cursor: str | None,
+    limit: int,
+    sprint: str | None = None,
 ) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/boards/{board}/lanes`: every lane of the board with its number of cards, page by page in the
-    view's order (module docstring); `total` the number of all lanes. A board without swimlane answers none."""
+    view's order (module docstring); `total` the number of all lanes. A board without swimlane answers none; a Scrum
+    board's lanes are those of the sprint it shows."""
     board, readable = _board(connection, user, org, ref)
-    asked = Asked(None, where(readable))
+    asked = _asked(connection, org, board, readable, lane=None, where=where, sprint=sprint)[0]
     after = None if cursor is None else _lane_cursor(cursor)
     cards, params = _cards(board, org, readable, asked)
     with task_query.bounded(connection, True):

@@ -50,6 +50,8 @@ KIND = "board.profile"
 NAME_RE = re.compile("[^\r\n]{1,60}")
 MODES = ("scrum", "kanban")
 SWIMLANES = ("none", "assignee", "epic", "urgency")
+UNITS = ("points", "time", "tasks")
+"""The units a board counts in (WM-07, `agent_hub.boards.store.UNITS`)."""
 FILTERS_MAX = 10
 QUERY_MAX = 2000
 PAGES_MAX = 50
@@ -78,8 +80,47 @@ def _board_ref(board: str) -> str:
     return uuid_argument(board)
 
 
+SPRINT_REASONS = {
+    "sprint_active": "sprint_active",
+    "sprint_tasks": "sprint_tasks",
+    "board_not_scrum": "board_not_scrum",
+    "state": "sprint_state",
+    "closed": "sprint_closed",
+    "archived": "sprint_archived",
+}
+"""`detail.reason` of the hub's `409 conflict` of the sprint routes (ADR-906 section 4, WM-07) -> `reason` of the
+tool's refusal (`agent_platform.sprints`)."""
+BOARD_REASONS = ("sprint_active", "sprint_tasks")
+"""The reasons of `SPRINT_REASONS` a board's own routes answer (a change to Kanban and an archive); their other
+conflicts (`archived`: the board is archived) keep their form."""
+
+
+def refused(error: PlatformError, reasons: Sequence[str] = tuple(SPRINT_REASONS)) -> PlatformError:
+    """The hub's refusals of sprints with a reason of their own (`reasons` of `SPRINT_REASONS`, and `sprint_full` for a
+    full sprint); any other as it came."""
+    code, detail = error.fields.get("hub_error"), error.detail
+    quota = detail.get("quota")
+    if code == "quota_exceeded" and isinstance(quota, dict) and quota.get("scope") == "sprint":
+        # the hub names its bound (`agent_hub.workplan.store.CAPACITY`); this tool keeps no copy of it
+        limit = quota.get("limit")
+        return PlatformError(
+            "hub_refused",
+            hub_error=code,
+            status=413,
+            reason="sprint_full",
+            limit=limit if isinstance(limit, int) else None,
+        )
+    reason = detail.get("reason")
+    if code == "conflict" and isinstance(reason, str) and reason in reasons:
+        return PlatformError("hub_refused", hub_error=code, status=409, reason=SPRINT_REASONS[reason])
+    return error
+
+
 def _call(account: Account, method: str, path: str, body: Any = None) -> dict[str, Any]:
-    return _object(account.call(method, path) if body is None else account.call(method, path, body))
+    try:
+        return _object(account.call(method, path) if body is None else account.call(method, path, body))
+    except PlatformError as error:
+        raise refused(error, BOARD_REASONS) from None
 
 
 # --- the sealed profiles ---
@@ -224,8 +265,10 @@ def board_save(
     mode: str | None,
     swimlane: str | None,
     quick_filters: str | None,
+    unit: str | None = None,
 ) -> dict[str, Any]:
-    """`board save` (module docstring): the hub's configuration first, then the sealed names."""
+    """`board save` (module docstring): the hub's configuration first, then the sealed names. `unit` is the unit the
+    board counts in (WM-07); without it the stored unit stays."""
     if board is None and (topic is None or name is None or columns is None):
         raise invalid("board_needs_topic_name_columns")
     text = None if name is None else name.strip()
@@ -240,8 +283,10 @@ def board_save(
         raise invalid("names_locked")
     entries = None if columns is None else _columns(columns)
     names = dict((before or {}).get("columns", {}))
-    if entries is not None or mode is not None or swimlane is not None or stored is None:
+    if entries is not None or mode is not None or swimlane is not None or unit is not None or stored is None:
         body = _body(stored, topic, entries=entries, mode=mode, swimlane=swimlane, names=names)
+        if unit is not None:
+            body["estimate_unit"] = unit
         answer = _call(account, "PUT", _org_path(org, "boards", segment(ref)), body)
         stored = _object(answer.get("board"))
     filters = None if quick_filters is None else _filters(quick_filters)
@@ -346,12 +391,21 @@ def _pages(account: Account, path: str, field: str, params: Mapping[str, str]) -
 
 
 def board_view(
-    account: Account, org: str, board: str, *, lane: str | None = None, column: str | None = None, lanes: bool = False
+    account: Account,
+    org: str,
+    board: str,
+    *,
+    lane: str | None = None,
+    column: str | None = None,
+    lanes: bool = False,
+    sprint: str | None = None,
 ) -> dict[str, Any]:
-    """`board view` (module docstring)."""
+    """`board view` (module docstring); `sprint` another sprint of a Scrum board than its active one (WM-07)."""
     ref = segment(_board_ref(board))
     keys = taskkeys.Keys(account)
     params = {} if lane is None else {"lane": lane}
+    if sprint is not None:
+        params["sprint"] = uuid_argument(sprint)
     if column is not None:
         path = _org_path(org, "boards", ref, "columns", segment(column), "cards")
         tasks, total = _pages(account, path, "tasks", params)
@@ -363,7 +417,7 @@ def board_view(
             "total": total,
         }
     if lanes:
-        found, total = _pages(account, _org_path(org, "boards", ref, "lanes"), "lanes", {})
+        found, total = _pages(account, _org_path(org, "boards", ref, "lanes"), "lanes", params)
         return {"org_id": org, "board_id": board, "lanes": found, "total": total}
     path = _org_path(org, "boards", ref, "view") + (f"?{urlencode(params)}" if params else "")
     answer = _call(account, "GET", path)
@@ -375,12 +429,18 @@ def board_view(
                 name: entry.get(name)
                 for name in ("column_id", "statuses", "wip_max", "count", "wip_count", "over_limit")
             },
+            **({"estimate": entry["estimate"]} if "estimate" in entry else {}),
             "name": names.get(entry.get("column_id")),
             "cards": _cards(keys, org, entry.get("cards") or []),
         }
         for entry in answer.get("columns") or []
     ]
     body: dict[str, Any] = {"org_id": org, "board": shown, "columns": columns, "summary": answer.get("summary")}
+    if answer.get("sprint") is not None:
+        # the sprint a Scrum board shows, with its sealed name (WM-07)
+        from agent_platform import sprints  # noqa: PLC0415 - the sprints module imports this one
+
+        body["sprint"] = sprints.named(_object(answer["sprint"]), sprints.profiles(account, org))
     if "lanes" in answer:
         body["lanes"], body["lanes_total"] = answer["lanes"], answer.get("lanes_total")
     return body
@@ -405,8 +465,8 @@ def task_rank(account: Account, tasks: Sequence[str], *, before: str | None, aft
         answer = _call(account, "POST", "/v1/tasks/rank", {"task_ids": moved, **place})
         rows = [_object(row) for row in answer.get("tasks") or []]
     # the hub answers every moved task (one at least, `contracts/api/tasks-rank.response.json`)
-    cards = _cards(keys, str(rows[0].get("org_id")), rows)
-    return {"place": "before" if before is not None else "after", "anchor": anchor, "tasks": cards}
+    found = _cards(keys, str(rows[0].get("org_id")), rows)
+    return {"place": "before" if before is not None else "after", "anchor": anchor, "tasks": found}
 
 
 # --- the commands ---
@@ -465,6 +525,7 @@ def register(tree: Tree) -> None:
             mode=args.mode,
             swimlane=args.swimlane,
             quick_filters=args.quick_filters,
+            unit=args.unit,
         ),
         "create a board of a topic, or change its columns, mode, swimlane, name and quick filters (admins)",
         writes=True,
@@ -487,6 +548,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("--mode", choices=MODES)
     sub.add_argument("--swimlane", choices=SWIMLANES)
     sub.add_argument("--quick-filters", dest="quick_filters", help='a JSON list of {"name", "query", "pinned"}')
+    sub.add_argument("--unit", choices=UNITS, help="what the board's figures count: story points, time or tasks")
     for name, run, text in (
         ("archive", _archive, "archive a board; its topic keeps its other boards (admins)"),
         ("unarchive", _unarchive, "take the archive of a board back (admins)"),
@@ -509,7 +571,7 @@ def register(tree: Tree) -> None:
         boards,
         "view",
         lambda account, args, _context: board_view(
-            account, args.org, args.board, lane=args.lane, column=args.column, lanes=args.lanes
+            account, args.org, args.board, lane=args.lane, column=args.column, lanes=args.lanes, sprint=args.sprint
         ),
         "the board the hub computes: columns with counts, WIP marks and cards by rank, and its swimlanes",
         example="agent-platform board view --org <org_id> --board default-<topic_id>",
@@ -521,6 +583,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("--lane", help="one lane: a user, an epic, an urgency, or none")
     sub.add_argument("--column", help="every card of one column, by rank")
     sub.add_argument("--lanes", action="store_true", help="every lane of the board")
+    sub.add_argument("--sprint", help="a Scrum board: another of its sprints than the active one")
     tasks = tree.group("task", "tasks")
     sub = _command(
         tree,

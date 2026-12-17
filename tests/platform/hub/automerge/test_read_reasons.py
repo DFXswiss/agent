@@ -260,6 +260,16 @@ def test_a_link_of_an_unlisted_repository_is_not_core(checkpoints: Checkpoints) 
     assert shown(checkpoints)["detail"] == {}
 
 
+def test_a_link_of_a_repository_read_only_for_the_overview_is_not_core(checkpoints: Checkpoints) -> None:
+    """A repository the hub reads only for the overview of ADR-1516 (`coordinated` false, for example one moved from
+    `core_repos.json` into the setting) is no core repository for auto-merge, like an unlisted one."""
+    task, session, _identity = ready(checkpoints)
+    core(checkpoints, task, session)
+    checkpoints.outbox.desk.execute("UPDATE hub.core_repo SET coordinated = false")
+    assert decided(checkpoints, merge_item(None)) == waiting("not_core")
+    assert shown(checkpoints)["detail"] == {}
+
+
 def test_a_link_of_a_core_repository_without_a_task_link_is_not_tied_not_not_core(checkpoints: Checkpoints) -> None:
     """Review 1 of #1319: a link whose involvement rows carry no task link of a core pull request - here a person's
     row of `involvement.ask` for a pull request of a listed, read core repository - is not told `not_core`, which

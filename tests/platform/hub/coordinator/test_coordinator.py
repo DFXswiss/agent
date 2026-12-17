@@ -589,6 +589,22 @@ def test_auto_merge_builds_the_facts_of_the_coordinator_s_pull_request(ops: Ops)
     assert (repo, NUMBER) not in due
 
 
+def test_a_repository_read_only_for_the_overview_is_neither_built_nor_coordinated(ops: Ops) -> None:
+    """A repository moved from `core_repos.json` into the overview setting of ADR-1516 (`coordinated` false) keeps its
+    task links (E-66), but the hub builds no facts of its pull requests and the coordinator has none to act on."""
+    now = _now(ops)
+    task, _session = _on(ops)
+    repo = _pull(ops, task)
+    _checks(ops, repo, "pending", built=now, triage=None)
+    with ops.hub.pool.connection() as connection:
+        assert store.facts(connection, UUID(task), ops.hub.app.state.hub.config.features, now) is not None
+    ops.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", repo)
+    with ops.hub.pool.connection() as connection:
+        due = [(str(pull.repo_id), pull.number) for pull in hubfacts.due(connection, now, limit=100)]
+        assert store.facts(connection, UUID(task), ops.hub.app.state.hub.config.features, now) is None
+    assert (repo, NUMBER) not in due
+
+
 def test_the_hub_s_state_stays_at_the_hub(ops: Ops) -> None:
     """A mode the hub runs itself keeps its state at the hub (ADR-1417, rule E-76): the device state names the mode
     without its state (and stays valid against its contract), and a device's driver report for it is refused."""

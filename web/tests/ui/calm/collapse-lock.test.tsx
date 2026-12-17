@@ -1,7 +1,7 @@
 // U-WEB-collapse-lock (06-web.md section 12.3c): the collapsible monitoring section of `Disclosure` – closed while
 // calm, open by itself on a warning, the person's choice kept over routine updates, and the lock that pins the shown
 // state against the chevron, the keyboard and warnings, across navigation and reloads, per user and per section.
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
@@ -209,6 +209,65 @@ describe('a collapsible monitoring section', () => {
     expect(address()).toBe('/page');
     await user.click(toggle());
     expect(address()).toBe('/page?capacity=1');
+  });
+
+  it('keeps a calm section opened by hand open when a warning comes and goes', async () => {
+    const user = userEvent.setup();
+    const locks = prefsCollapseLocks(new Prefs(memory()), 'user-a');
+    const view = mount(<Section locks={locks} />);
+    await user.click(toggle());
+    expect(isOpen()).toBe(true);
+    view.update(<Section locks={locks} attention />);
+    expect(isOpen()).toBe(true);
+    // the warning clears: nobody closed it, so it stays open
+    view.update(<Section locks={locks} />);
+    expect(isOpen()).toBe(true);
+  });
+
+  it('keeps the address equal to what it shows after a new warning and after unlocking with a warning', async () => {
+    const user = userEvent.setup();
+    const locks = prefsCollapseLocks(new Prefs(memory()), 'user-a');
+    const view = mount(<Section locks={locks} urlKey="capacity" />, 'en', '/page');
+    // opened by hand while calm: kept in the address, and kept over a warning that comes and goes
+    await user.click(toggle());
+    expect(address()).toBe('/page?capacity=1');
+    view.update(<Section locks={locks} urlKey="capacity" attention />);
+    expect(isOpen()).toBe(true);
+    expect(address()).toBe('/page?capacity=1');
+    view.update(<Section locks={locks} urlKey="capacity" />);
+    expect(isOpen()).toBe(true);
+    // closed by hand with the warning on, then calm, then a new warning: it opens and the "closed" leaves the address
+    view.update(<Section locks={locks} urlKey="capacity" attention />);
+    await user.click(toggle());
+    expect(address()).toBe('/page?capacity=0');
+    view.update(<Section locks={locks} urlKey="capacity" />);
+    expect(isOpen()).toBe(false);
+    view.update(<Section locks={locks} urlKey="capacity" attention />);
+    expect(isOpen()).toBe(true);
+    await waitFor(() => expect(address()).toBe('/page'));
+    expect(isOpen()).toBe(true);
+    // locked closed by hand, then unlocked with the warning on: open, and the address holds no "closed"
+    await user.click(toggle());
+    expect(address()).toBe('/page?capacity=0');
+    await user.click(lock());
+    expect(lock()).toHaveAttribute('data-pin', 'closed');
+    await user.click(lock());
+    expect(isOpen()).toBe(true);
+    expect(address()).toBe('/page');
+  });
+
+  it('clears a closed choice of a section without an address when a new warning comes', async () => {
+    const user = userEvent.setup();
+    const locks = prefsCollapseLocks(new Prefs(memory()), 'user-a');
+    const view = mount(<Section locks={locks} attention />);
+    await user.click(toggle());
+    expect(isOpen()).toBe(false);
+    view.update(<Section locks={locks} />);
+    view.update(<Section locks={locks} attention />);
+    expect(isOpen()).toBe(true);
+    // the warning clears: the cleared choice leaves the section to the automatic state (calm: closed)
+    view.update(<Section locks={locks} />);
+    expect(isOpen()).toBe(false);
   });
 
   it('has a lock beside an inline line as well, in German', async () => {

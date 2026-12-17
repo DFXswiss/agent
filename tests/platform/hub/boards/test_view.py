@@ -46,7 +46,14 @@ def test_the_default_board_shows_the_topic_s_tasks_by_status_and_rank(desk: Desk
     columns = {entry["column_id"]: entry for entry in found["columns"]}
     assert _ids(columns["todo"]["cards"]) == [third, first]
     assert (columns["todo"]["count"], columns["inProgress"]["count"], columns["completed"]["count"]) == (2, 1, 0)
-    assert found["summary"] == {"total": 3, "by_category": {"todo": 2, "inProgress": 1, "completed": 0}}
+    # the estimate in the board's unit (WM-07): the computed default board counts in tasks and shows no sprint
+    assert found["summary"] == {
+        "total": 3,
+        "estimate": 3,
+        "by_category": {"todo": 2, "inProgress": 1, "completed": 0},
+        "sprint": None,
+    }
+    assert found["sprint"] is None
     assert "lanes" not in found
     # the per-reader parts of every card stand beside the rows (`agent_hub.tasks.reader`)
     assert {reader["task_id"] for reader in found["readers"]} == {third, first, second}

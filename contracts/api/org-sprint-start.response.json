@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-sprint-start.response.json",
+  "title": "POST /v1/orgs/{org}/sprints/{sprint}/start response",
+  "description": "The started sprint.",
+  "type": "object",
+  "properties": {
+    "sprint": {
+      "$ref": "objects.json#/$defs/sprint"
+    }
+  },
+  "required": [
+    "sprint"
+  ],
+  "additionalProperties": false
+}

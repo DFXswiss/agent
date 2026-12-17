@@ -16,7 +16,8 @@ core repository to its task from three sources, the first that applies:
    organization and a repository on that list.
 2. **Title** (`link_title`, `title_task`): a title that starts with the first 8 hex digits of a task ID of the
    organization and ` - ` (the convention of the organization's pull requests) names that task when exactly one task of
-   the organization matches; `link_title` writes it as a row of `source` `title` (no role, session or operation) - the
+   the organization matches; `link_title` writes it as a row of `source` `title` (no role, session or operation),
+   only for a coordinated repository (one the hub reads only for the overview of ADR-1516 links no task) - the
    writers of the pull requests (`agent_hub.pulls.store.write_pull` of the reader, `agent_hub.pulls.handoff.write_pull`
    of the hand-off, ADR-1137 section 3) call it in their transaction when they write a new pull request or a changed
    title, after `lock_claims`. The read applies the same match
@@ -87,7 +88,7 @@ def device_list(connection: Connection, view: DeviceView, core_org: str | None) 
         return {"org_id": None, "repositories": []}
     rows = connection.execute(
         "SELECT full_name FROM hub.core_repo WHERE org_id = %s AND unlisted_at IS NULL AND full_name IS NOT NULL"
-        " ORDER BY full_name",
+        " AND coordinated ORDER BY full_name",
         (core_org,),
     ).fetchall()
     return {"org_id": core_org, "repositories": [str(row[0]) for row in rows]}
@@ -116,7 +117,7 @@ def link_operation(
     a pull request of no listed core repository."""
     repo, number = pull
     found = connection.execute(
-        "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL",
+        "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL AND coordinated",
         (org_id, repo.lower()),
     ).fetchone()
     if found is None:
@@ -156,11 +157,15 @@ def lock_claims(connection: Connection, repo_id: UUID) -> None:
 
 def link_title(connection: Connection, *, org_id: UUID, pull: Pull, title: str, now: datetime) -> UUID | None:
     """Write the title's task as a row of `source` `title` (module docstring, source 2) unless the newest title row of
-    the pull request names it already; the task, or None when the title names none."""
+    the pull request names it already; the task, or None when the title names none or the repository is no
+    coordinated one (module docstring, source 2)."""
+    repo_id, number = pull
+    coordinated = connection.execute("SELECT coordinated FROM hub.core_repo WHERE id = %s", (repo_id,)).fetchone()
+    if coordinated is None or not coordinated[0]:
+        return None
     task_id = title_task(connection, org_id, title)
     if task_id is None:
         return None
-    repo_id, number = pull
     newest = connection.execute(
         "SELECT task_id FROM hub.core_pull_task WHERE repo_id = %s AND number = %s AND source = 'title'"
         " ORDER BY at DESC, id DESC LIMIT 1",
@@ -215,7 +220,8 @@ def responsible_join(*, repo: str, number: str, title: str) -> LiteralString:
     """The joins that find the responsible task (module docstring) of the pull request `(repo, number)` of the outer
     query, whose stored title is `title` (SQL expressions; the title may be null), under the named parameter
     `%(org)s`: `tk` the first rule that applies - `tc` the newest `created` row (open, then closed), `tw` the newest
-    working row of an open task, `tr` the newest title row -, else `tm` the title match, and `t` the task
+    working row of an open task, `tr` the newest title row -, else `tm` the title match (only for a coordinated
+    repository, ADR-1516 section 2), and `t` the task
     (`hub.task`). `RESPONSIBLE_COLUMNS` reads them. The rows of the pull request are read once for all three rules
     (`_NEWEST`: one probe of the index `core_pull_task_pull`) and the title match is one probe of the primary key of
     `hub.task`, so a statement that joins it stays one indexed statement - the read routes of ADR-1137 section 7 join
@@ -240,7 +246,8 @@ def responsible_join(*, repo: str, number: str, title: str) -> LiteralString:
         # same two conditions on the outer row alone skip the lookup (a one-time filter, no scan of the tasks)
         " LEFT JOIN LATERAL (SELECT (array_agg(y.id))[1] AS id, count(*) AS n FROM (SELECT y.id FROM hub.task y"
         f" WHERE tk.task_id IS NULL AND {title} ~ {_PREFIX_SQL} AND y.id BETWEEN {bound('0000-0000-0000-000000000000')}"
-        f" AND {bound('ffff-ffff-ffff-ffffffffffff')} AND y.org_id = %(org)s LIMIT 2) y) tm ON true"
+        f" AND {bound('ffff-ffff-ffff-ffffffffffff')} AND y.org_id = %(org)s AND {_coordinated(repo)} LIMIT 2) y) tm"
+        " ON true"
         # one probe of the primary key per pull request (a lateral with LIMIT stays a probe: a plain join may scan
         # every task for each pull request when the planner expects few of them)
         " LEFT JOIN LATERAL (SELECT t0.id, t0.number, t0.state, t0.last_activity_at FROM hub.task t0"
@@ -257,7 +264,7 @@ def none_where(pull: str) -> LiteralString:
       `20261214231556_core_pull_claimed`): no row of role `created` and no title row names a task of the hub, and no
       row of a working role names an open task - the rules `created`, `working`, `created_closed` and `title` by a row;
     - and its stored title's prefix does not name exactly one task of the organization (the title match; the primary
-      key of `hub.task`).
+      key of `hub.task`), or its repository is no coordinated one (ADR-1516 section 2: no title match there).
 
     `task=none` of the read routes (ADR-1137 section 7) filters by it: the open pull requests that are not claimed are
     found by the partial index `core_pull_unclaimed`, so only their titles are checked, never every open pull
@@ -272,8 +279,15 @@ def none_where(pull: str) -> LiteralString:
         # the bounds only for a title with a prefix (a CASE: no other title is cast)
         f" AND NOT COALESCE(CASE WHEN {title} ~ {_PREFIX_SQL} THEN (SELECT count(*) FROM (SELECT 1 FROM hub.task y"
         f" WHERE y.id BETWEEN {bound('0000-0000-0000-000000000000')} AND {bound('ffff-ffff-ffff-ffffffffffff')}"
-        " AND y.org_id = %(org)s LIMIT 2) y) = 1 END, false)"
+        f" AND y.org_id = %(org)s AND {_coordinated(pull + '.repo_id')} LIMIT 2) y) = 1 END, false)"
     )
+
+
+def _coordinated(repo: str) -> str:
+    """The condition that the repository `repo` (an SQL expression of its ID) is coordinated: only a pull request of a
+    repository of the core list is matched to a task by its title; one the hub reads only for the overview of ADR-1516
+    names no task (one probe of the primary key of `hub.core_repo`)."""
+    return f"EXISTS (SELECT 1 FROM hub.core_repo cr WHERE cr.id = {repo} AND cr.coordinated)"
 
 
 RESPONSIBLE_COLUMNS: LiteralString = (

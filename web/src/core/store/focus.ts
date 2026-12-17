@@ -90,6 +90,8 @@ export const OTHER_KINDS: readonly string[] = [
   'workflow.profile',
   // the note of a work log (ADR-906 section 9): one per log a person writes, like `task.fields`
   'task.worklog',
+  // the name and goal of a sprint (ADR-906 section 4): one per sprint a member plans
+  'sprint.profile',
   'workvm.state',
 ];
 

@@ -14,8 +14,9 @@ cancels everything of the older one at once without a runner (`ci-cancel.yml`, o
 enters the group of one light workflow or heavy suite of the branch and only calls `ci-cancel-nothing.yml`, whose job
 is skipped by `if: false`; a heavy suite a person started by hand on develop, staging or main runs to its end, except
 on staging, where the release gate's run on a newer head replaces it). A heavy suite starts only by hand, except that
-the release gate starts each one on the newest staging head (`RELEASE_GATE_STARTS`, ADR-1065 section 8); the deploy
-workflows keep their serialization.
+on the newest staging head the push to staging runs each one through the release suites (`RELEASE_SUITES_FILE`,
+ADR-1065 section 9) and the release gate starts each one that has no run there (`RELEASE_GATE_STARTS`, section 8);
+the deploy workflows keep their serialization.
 
 The allowlists below are explicit: a new workflow or job has to be named in one of them before it may start on an
 automatic trigger, and what a light, control, gate or deploy job may run is pinned (a control workflow's triggers and
@@ -86,6 +87,55 @@ RELEASE_GATE_FILE = "platform-release-gate.yml"
 """Stage 3 (ADR-1065): the release gate of the release pull request staging -> main; it reads the runs and the records
 of the head through the API and posts the commit statuses `release gate / <item>` and `release gate`, the one main's
 ruleset requires."""
+RELEASE_SUITES_FILE = "platform-release-suites.yml"
+"""ADR-1065 section 9, addendum of 2026-12-17: the heavy suites of the newest staging head as called workflows of one
+push run of staging, so every job of every suite shows in the Checks of the release pull request staging -> main (a run
+the workflow token dispatched shows in no pull request's Checks and starts no `workflow_run` event). Its triggers are a
+push to staging and a dispatch; its jobs are exactly one call per heavy suite, skipped on any other branch, and one
+`report <suite>` job per suite that only dispatches the release gate on main once the suite ended
+(`RELEASE_SUITES_JOBS`). The file is pinned whole (`CONTROL_FILE_PINS`)."""
+RELEASE_SUITES_CONDITION = "github.ref == 'refs/heads/staging'"
+"""The exact condition of each call of a heavy suite in the release suites: staging only (a dispatch on another branch
+skips them)."""
+RELEASE_REPORT_STEP: dict[str, Any] = {
+    "name": "Let the release gate judge the suite",
+    "env": {"GH_TOKEN": "${{ github.token }}", "REPO": "${{ github.repository }}"},
+    "run": (
+        'if gh api "repos/$REPO/contents/.github/workflows/platform-release-gate.yml?ref=main" --jq .content |\n'
+        "  base64 -d | grep -q platform-release-suites.yml; then\n"
+        '  gh api -X POST "repos/$REPO/actions/workflows/platform-release-gate.yml/dispatches" -f ref=main ||\n'
+        '    echo "::warning::release gate not dispatched; the run\'s events and its schedule judge the suite"\n'
+        "else\n"
+        '  echo "::notice::not dispatched: the gate of main does not name the release suites or was not read"\n'
+        "fi\n"
+    ),
+}
+"""The one step of a `report <suite>` job: it dispatches the release gate on main (a dispatch with the workflow token
+starts a run, no other event of the run would), but only when main's gate file names the release suites: an older gate
+of main would dispatch each suite's own workflow, which cancels the called suite in its group and runs it again (Review
+2 of #1498, finding 1). A failed read or dispatch is a notice or a warning, never a red check. The required
+`pull_request` run of main's older gate is not reached by this step and may still run a suite twice on the release
+that brings the release suites (`.github/workflows/platform-release-suites.yml`, its header)."""
+
+
+def release_suites_jobs() -> dict[str, dict[str, Any]]:
+    """The exact jobs of the release suites: a call and a report job per heavy suite."""
+    jobs: dict[str, dict[str, Any]] = {}
+    for target in sorted(HEAVY_SUITES):
+        suite = stem(target)
+        jobs[suite] = {"name": suite, "if": RELEASE_SUITES_CONDITION, "uses": f"./.github/workflows/{target}"}
+        jobs[f"report-{suite}"] = {
+            "name": f"report {suite}",
+            "needs": [suite],
+            "if": "${{ always() && " + RELEASE_SUITES_CONDITION + " }}",
+            "runs-on": "ubuntu-latest",
+            "timeout-minutes": 2,
+            "permissions": {"actions": "write", "contents": "read"},
+            "steps": [RELEASE_REPORT_STEP],
+        }
+    return jobs
+
+
 CONTROL = frozenset({"platform-release-source.yml", "auto-release-pr.yaml", RELEASE_GATE_FILE})
 """Control workflows: no build and no test; their triggers and jobs are pinned exactly (`CONTROL_PINS`). The A38 guard
 (`a38-guard.yml`) and its release signal (`a38-pr-event.yml`) are no workflows of this repository any more: the approval
@@ -97,7 +147,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "44a69b62c919a7bbe5e2ef67a953429cfe6d420218d121133ebb4bcdcd0c95b0",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
-    RELEASE_GATE_FILE: "0a98d6791d61329aaa504679953cf47e9407905f58bb66e9f44b63f090fddde7",
+    RELEASE_GATE_FILE: "5d2db9ac1c5aa0e23d64bc09bc582887b14caf2769624db2c0ea8c1ff4ff1057",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -117,7 +167,8 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel.yml": "f6b3ad77b6dcdd869bc3742a076185350bc51ec3c0c144c0d00008e6c919ad46",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
-    f"{WF}{RELEASE_GATE_FILE}": "6c00ec49571d6ce4e03324ecdcc7b0b4db44387039f06905116144eeb7bff18e",
+    f"{WF}{RELEASE_GATE_FILE}": "85954d4b84c211fd92ede8f46ba700c5698d48befd27cb530f55f65a37362306",
+    f"{WF}{RELEASE_SUITES_FILE}": "18e8331f18d1bebf4c92a5d96de6060d9cbc0a9f5d98f4a795959698b3da30b6",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -282,8 +333,10 @@ RELEASE_GATE_FOLLOWS = [
     "platform-runner",
     "platform-web",
     "platform-web-e2e",
+    "release suites",
 ]
-"""The workflows whose runs the release gate follows (`workflow_run`): the six workflows it judges."""
+"""The workflows whose runs the release gate follows (`workflow_run`): the six workflows it judges and the release
+suites, which run the heavy suites on the push to staging."""
 RELEASE_GATE_FOLLOW_TYPES = ["requested", "in_progress", "completed"]
 """The run events the release gate follows: a run that is requested, in progress or completed, so a heavy suite shows
 `running` on the release head while it runs and its result once it ended (owner decision of 2026-12-14)."""
@@ -329,7 +382,9 @@ TOOLS = re.compile(r"(?:^|[\s;&|(`])(?:npm|npx|node|pip3?|pytest|make|docker|pyt
 STARTS = re.compile(r"gh\s+workflow\s+run|/dispatches\b|gh\s+run\s+rerun|/rerun\b")
 """A step that starts another workflow run."""
 RELEASE_GATE_STARTS = frozenset({f"{RELEASE_GATE_FILE}/gate"})
-"""The one control job that starts workflow runs: the release gate dispatches each heavy suite that has no counted run
+"""The one control job that starts workflow runs of the heavy suites (the `report <suite>` jobs of the release
+suites, `RELEASE_SUITES_FILE`, dispatch only the release gate itself): the release gate dispatches each heavy suite
+that has no counted run
 at the newest staging head, once per head (owner's words of 2026-12-16, overriding ADR-863 and ADR-902 for that head:
 "das scheint mir ein fehler zu sein" on suites that wait for a person to start them). Its script is pinned by
 `CONTROL_PINS` and `CONTROL_FILE_PINS`, and `tests/platform/test_release_gate.py` runs it and proves that it dispatches
@@ -451,7 +506,8 @@ def push_starts_a_run(spec: Any, ref: str) -> bool:
     return matched
 
 
-MANUAL_ONLY: dict[str, dict[str, Any]] = {"workflow_dispatch": {}}
+HEAVY_TRIGGER_SET: dict[str, dict[str, Any]] = {"workflow_dispatch": {}, "workflow_call": {}}
+"""A heavy suite: by hand, or called by the release suites on the push to staging (`RELEASE_SUITES_FILE`)."""
 TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     "agent-core-dev.yaml": {"push": {"branches": ["develop"]}, "workflow_dispatch": {}},
     "agent-core-prd.yaml": {"push": {"branches": ["main"]}, "workflow_dispatch": {}},
@@ -471,11 +527,12 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
         # gate started normally within about 15 minutes, off the full hour (ADR-1065 section 8)
         "schedule": {"cron": ["7,22,37,52 * * * *"]},
     },
-    "platform-runner.yml": MANUAL_ONLY,
+    RELEASE_SUITES_FILE: {"push": {"branches": ["staging"]}, "workflow_dispatch": {}},
+    "platform-runner.yml": HEAVY_TRIGGER_SET,
     "platform-static.yml": LIGHT_TRIGGER_SET,
-    "platform-web-e2e.yml": MANUAL_ONLY,
-    "platform-web.yml": MANUAL_ONLY,
-    "test.yml": MANUAL_ONLY,
+    "platform-web-e2e.yml": HEAVY_TRIGGER_SET,
+    "platform-web.yml": HEAVY_TRIGGER_SET,
+    "test.yml": HEAVY_TRIGGER_SET,
 }
 """The complete trigger set of EVERY workflow (`trigger_set`): its events with their branches, ignored branches,
 types, paths, followed workflows, crons and dispatch input names. A new workflow, a new event, a new branch or type,
@@ -564,6 +621,18 @@ def _light_trigger_breaches(name: str, on: dict[str, Any]) -> list[str]:
     return found
 
 
+def _heavy_group_breaches(name: str, data: dict[Any, Any], group: str | None, cancel: Any) -> list[str]:
+    """A heavy suite's group names it in words: in a run the release suites call, `github.workflow` is the caller's
+    name, which would put all four suites into one group with the caller (a deadlock, and suites that cancel each
+    other); by hand it is the same group as `REF_GROUP`, the one the canceller of its branch joins."""
+    want = f"{data.get('name')}-${{{{ github.ref }}}}"
+    if group != normal(want):
+        return [f"{name}: concurrency group is not {want}"]
+    if cancel is not True:
+        return [f"{name}: concurrency without cancel-in-progress: true"]
+    return []
+
+
 def _concurrency_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) -> list[str]:
     """K and E: the group and the cancel of every workflow."""
     concurrency = data.get("concurrency")
@@ -580,6 +649,8 @@ def _concurrency_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) -
             found.append(f"{name}: serialized workflow's group changed")
         elif pinned is not None and cancel is not False:
             found.append(f"{name}: serialized workflow must keep cancel-in-progress: false")
+    elif name in HEAVY_SUITES:
+        found += _heavy_group_breaches(name, data, group, cancel)
     elif not ("workflow_call" in on and not set(on) - MANUAL):  # only a workflow run by hand or called by one runs
         # in its caller's group; one with an automatic trigger next to `workflow_call` needs its own
         if name in LIGHT_FILES:
@@ -1122,6 +1193,18 @@ def _required_name_breaches(name: str, data: dict[Any, Any]) -> list[str]:
     ]
 
 
+def _release_suites_breaches(name: str, data: dict[Any, Any]) -> list[str]:
+    """The release suites (`RELEASE_SUITES_FILE`): only `contents: read` for the run, and exactly the jobs of
+    `release_suites_jobs` - a call of each heavy suite on staging only and a report job that only dispatches the release
+    gate on main. No other job, step, `with`, `secrets`, runner or permission."""
+    found: list[str] = []
+    if data.get("permissions") != {"contents": "read"}:
+        found.append(f"{name}: permissions {data.get('permissions')!r} are not contents: read")
+    if data.get("jobs") != release_suites_jobs():
+        found.append(f"{name}: the release suites' jobs are not exactly a call and a report per heavy suite")
+    return found
+
+
 def _workflow_breaches(name: str, data: dict[Any, Any]) -> list[str]:
     """The rules D, E, H, K, R and e on the workflow level."""
     found: list[str] = []
@@ -1143,6 +1226,8 @@ def _workflow_breaches(name: str, data: dict[Any, Any]) -> list[str]:
     # the control workflows' triggers and jobs are pinned exactly
     if name in CONTROL and pin(data) != CONTROL_PINS.get(name):
         found.append(f"{name}: control workflow changed its triggers or jobs (pin {pin(data)})")
+    if name == RELEASE_SUITES_FILE:
+        found += _release_suites_breaches(name, data)
     found += _trigger_set_breaches(name, data)
     found += _pull_request_breaches(name, data, on)
     found += _concurrency_breaches(name, data, on)
@@ -1375,6 +1460,10 @@ def violations(workflows: dict[str, dict[Any, Any]], read: Any = read_script) ->
             found.append(f"{name}: a canceller outside {CANCEL_FILE} (one run per push, ADR-957)")
         # every job condition raw first, before any normalising: a padded template is a string, always true on GitHub
         found += example_breaches(name, data)
+        if name == RELEASE_SUITES_FILE:
+            # the one automatic workflow that calls the heavy suites and dispatches a run: its jobs equal
+            # `release_suites_jobs` exactly (`_release_suites_breaches`), which allows nothing else
+            continue
         for job_name, job in (data.get("jobs") or {}).items():
             found += _job_breaches(name, job_name, job, triggers(data))
     return found
@@ -1450,13 +1539,14 @@ def test_contributing_scopes_the_guard_statements_and_names_no_guard_ready_hold(
 
 
 def test_exactly_the_stable_control_files_are_pinned_whole() -> None:
-    """The gate, the canceller and the workflow it calls, `release source branch` and the two consumer examples: none
+    """The gate, the canceller and the workflow it calls, `release source branch`, the release gate, the release suites
+    and the two consumer examples: none
     may drop out of the pins. The guard and `a38 pr event` left with ADR-871 section 7 phase 3 (`GUARD_REMOVED`); the
     examples stay."""
     required = (
         {f"{WF}{GATE_FILE}"}
         | {f"{WF}{name}" for name in CANCELLERS}
-        | {f"{WF}platform-release-source.yml", f"{WF}{RELEASE_GATE_FILE}"}
+        | {f"{WF}platform-release-source.yml", f"{WF}{RELEASE_GATE_FILE}", f"{WF}{RELEASE_SUITES_FILE}"}
         | {"examples/a38-guard.yml", "examples/a38-pr-event.yml"}
     )
     assert set(CONTROL_FILE_PINS) == required
@@ -1587,13 +1677,113 @@ def test_the_adr_s_rule_names_the_review_process_exception() -> None:
 
 def test_every_allowlisted_workflow_exists() -> None:
     names = set(committed())
-    assert LIGHT_FILES | HEAVY_SUITES | CONTROL | DEPLOY | set(SERIALIZED_GROUPS) | CANCELLERS | {GATE_FILE} <= names
+    allowlisted = LIGHT_FILES | HEAVY_SUITES | CONTROL | DEPLOY | set(SERIALIZED_GROUPS) | CANCELLERS | {GATE_FILE}
+    assert allowlisted | {RELEASE_SUITES_FILE} <= names
 
 
 def test_the_heavy_suites_start_only_by_hand() -> None:
+    """By hand, or called by the release suites; the release suites start only on a push to staging (or by hand)."""
     for name in sorted(HEAVY_SUITES):
-        assert set(triggers(load(WORKFLOWS / name))) == {"workflow_dispatch"}, name
+        assert set(triggers(load(WORKFLOWS / name))) == MANUAL, name
     assert set(triggers(load(WORKFLOWS / "platform-guest-linux.yml"))) == MANUAL
+    callers = {
+        name: job["uses"]
+        for name, data in committed().items()
+        for job in data["jobs"].values()
+        if _workflow_file(str(job.get("uses") or "")) in HEAVY_SUITES
+    }
+    assert set(callers) == {RELEASE_SUITES_FILE}, callers
+    assert TRIGGER_SETS[RELEASE_SUITES_FILE] == {"push": {"branches": ["staging"]}, "workflow_dispatch": {}}
+
+
+def test_the_release_suites_call_every_heavy_suite_once_on_staging_only() -> None:
+    data = load(WORKFLOWS / RELEASE_SUITES_FILE)
+    assert _release_suites_breaches(RELEASE_SUITES_FILE, data) == []
+    called = sorted(_workflow_file(job["uses"]) for job in data["jobs"].values() if "uses" in job)
+    assert called == sorted(HEAVY_SUITES)
+    for job in data["jobs"].values():
+        assert "staging" in str(job["if"])
+    # its own group by the ref, distinct from every suite's group, so neither cancels the other
+    assert _resolved_group(data) == "release suites-${{ github.ref }}"
+    assert data["concurrency"]["cancel-in-progress"] is True
+    assert _resolved_group(data) not in {_resolved_group(load(WORKFLOWS / name)) for name in HEAVY_SUITES}
+
+
+REPORT_FAKE_GH = """#!/bin/sh
+echo "$*" >> "$CALLS"
+case "$*" in
+  *"/contents/"*)
+    [ "$MAIN_GATE" = fail ] && { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
+    printf '%s' "$MAIN_GATE" | base64 ;;
+  *"/dispatches"*)
+    [ "$DISPATCH" = fail ] && { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
+    : ;;
+esac
+"""
+
+
+@pytest.mark.parametrize(
+    ("main_gate", "dispatch", "dispatched", "says"),
+    [
+        ("SUITES = 'platform-release-suites.yml'", "ok", True, ""),
+        ("SUITES = 'platform-release-suites.yml'", "fail", True, "::warning::release gate not dispatched"),
+        ("HEAVY = {'test.yml': 'test'}", "ok", False, "::notice::not dispatched"),
+        ("fail", "ok", False, "::notice::not dispatched"),
+    ],
+)
+def test_the_report_step_dispatches_only_a_gate_of_main_that_knows_the_release_suites(
+    tmp_path: Path, main_gate: str, dispatch: str, dispatched: bool, says: str
+) -> None:
+    """Review 2 of #1498, finding 1: main's gate before this change dispatches each suite's own workflow, which cancels
+    the called suite and runs it again; the step runs as GitHub runs it (`bash -e`) with a fake `gh` and never fails."""
+    step = load(WORKFLOWS / RELEASE_SUITES_FILE)["jobs"]["report-test"]["steps"][0]
+    assert step == RELEASE_REPORT_STEP
+    gh = tmp_path / "gh"
+    gh.write_text(REPORT_FAKE_GH, encoding="utf-8")
+    gh.chmod(0o755)
+    calls = tmp_path / "calls"
+    env = {
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ.get('PATH', '')}",
+        "CALLS": str(calls),
+        "MAIN_GATE": main_gate,
+        "DISPATCH": dispatch,
+        "REPO": "DFXswiss/agent",
+    }
+    done = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
+    made = [line for line in calls.read_text().splitlines() if "/dispatches" in line]
+    assert made == (
+        ["api -X POST repos/DFXswiss/agent/actions/workflows/platform-release-gate.yml/dispatches -f ref=main"]
+        if dispatched
+        else []
+    )
+    assert says in done.stdout
+
+
+@pytest.mark.parametrize(
+    ("label", "change"),
+    [
+        ("extra-job", lambda jobs: jobs.update({"more": {"runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}})),
+        ("any-branch", lambda jobs: jobs["test"].pop("if")),
+        ("with-secrets", lambda jobs: jobs["test"].update({"secrets": "inherit"})),
+        ("another-suite", lambda jobs: jobs["test"].update({"uses": "./.github/workflows/platform-static.yml"})),
+        ("report-runs-more", lambda jobs: jobs["report-test"]["steps"].append({"run": "pytest"})),
+        (
+            "report-dispatches-a-suite",
+            lambda jobs: jobs["report-test"]["steps"][0].update(
+                {"run": RELEASE_REPORT_STEP["run"].replace("platform-release-gate.yml", "test.yml")}
+            ),
+        ),
+        ("report-more-rights", lambda jobs: jobs["report-test"].update({"permissions": "write-all"})),
+        ("report-red", lambda jobs: jobs["report-test"]["steps"][0].update({"run": "gh api -X POST x"})),
+    ],
+)
+def test_a_change_of_the_release_suites_is_a_breach(label: str, change: Any) -> None:
+    workflows = committed()
+    change(workflows[RELEASE_SUITES_FILE]["jobs"])
+    assert f"{RELEASE_SUITES_FILE}: the release suites' jobs are not exactly a call and a report per heavy suite" in (
+        violations(workflows)
+    ), label
 
 
 def test_the_guard_ignores_the_runs_of_the_gate_and_the_cancellers() -> None:
@@ -1874,10 +2064,34 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "trigger set changed",
     ),
     (
-        "D-heavy-suite-called",
+        "D-heavy-suite-pushed",
         "platform-web.yml",
-        lambda d: d[True].update({"workflow_call": None}),
+        lambda d: d[True].update({"push": {"branches": ["staging"]}}),
         "trigger set changed",
+    ),
+    (
+        "D-release-suites-on-develop",
+        RELEASE_SUITES_FILE,
+        lambda d: d[True]["push"].update({"branches": ["staging", "develop"]}),
+        "trigger set changed",
+    ),
+    (
+        "D-release-suites-on-pull-request",
+        RELEASE_SUITES_FILE,
+        lambda d: d[True].update({"pull_request": {"branches": ["main"]}}),
+        "trigger set changed",
+    ),
+    (
+        "K-release-suites-shares-a-suite-group",
+        RELEASE_SUITES_FILE,
+        lambda d: d["concurrency"].update({"group": "test-${{ github.ref }}"}),
+        "concurrency group is not",
+    ),
+    (
+        "K-heavy-group-of-the-caller",
+        "test.yml",
+        lambda d: d["concurrency"].update({"group": REF_GROUP}),
+        "concurrency group is not",
     ),
     (
         "D-release-source-into-develop-too",

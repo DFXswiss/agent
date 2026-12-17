@@ -88,6 +88,22 @@ def test_occupancy_orders_before_the_load_score(scene: Moves) -> None:
     assert client.post(PATH, json=request(session)).json() == {"state": "grant"}
 
 
+def test_tickets_waiting_on_another_device_never_hold_back_a_start_on_an_idle_device(scene: Moves) -> None:
+    """The yield to an older ticket looks only at tickets of the same device: starts that wait on a full device do not
+    starve a later start on an idle one (Review 2 of pull request 1515, finding 2)."""
+    blocked = [scene.task(state="working")[1] for _ in range(6)]
+    scene.desk.offline(scene.room)
+    short = scene.fleet.client(scene.short)
+    answers = [short.post(PATH, json=request(session)).json()["state"] for session in blocked]
+    assert answers == ["grant"] + ["waiting"] * 5
+    scene.desk.hub.clock.advance(3)  # the waiting tickets of the full device are due again now
+    scene.desk.online(scene.room, ROOM)
+    _task, later = scene.desk.started()
+    scene.desk.walk(later, "vm_assigning", "prompt_delivering", "working", device=scene.room)
+    room = scene.fleet.client(scene.room)
+    assert room.post(PATH, json=request(later, 7)).json() == {"state": "grant"}
+
+
 def test_a_lease_renews_while_its_grant_is_polled(scene: Moves) -> None:
     _, session = scene.task(state="working")
     scene.desk.offline(scene.room)
