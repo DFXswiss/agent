@@ -34,7 +34,7 @@ CAPACITY = {
 }
 LOAD = (25, 13)
 """The load measurement a device of these suites reports unless a test says otherwise: CPU use and RAM use in percent
-(its score is 25; devices with the same score are ordered by their ID, ADR-819 section 4)."""
+(its score is 25; devices with the same occupancy and score take turns, no device ID is preferred, ADR-1452)."""
 HINT_SCHEMAS = {
     "session.start": "ws/device/session.start.json",
     "session.control": "ws/device/session.control.json",

@@ -29,6 +29,7 @@ import { SessionsTab } from '../../src/ui/task-tabs/sessions/SessionsTab';
 import { idOf } from '../core/log/world';
 import { at, record } from '../core/attention/rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld, type WorldOptions } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 const ANNA = '0190f000-0000-7000-8000-0000000000c1';
 const ZOE = '0190f000-0000-7000-8000-0000000000c2';
@@ -53,7 +54,7 @@ afterEach(() => {
 });
 
 function wrap(t: TaskWorld, children: ReactNode) {
-  const app = { store: t.store, tasks: t.context } as never;
+  const app = appStandIn({ store: t.store, tasks: t.context });
   return (
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>{children}</I18nProvider>

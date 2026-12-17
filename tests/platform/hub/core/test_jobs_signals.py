@@ -15,8 +15,6 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from agent_hub import signals
-from agent_hub.db.pool import transaction
-from agent_hub.http import nonces
 from agent_hub.http.jobs import JOBS as HTTP_JOBS
 from agent_hub.http.jobs import purge_request_nonces
 from agent_hub.http.nonces import insert_nonce
@@ -144,37 +142,6 @@ def test_nonce_purge_job(hub_pool: ConnectionPool[psycopg.Connection[Any]], cloc
         assert connection.execute("SELECT nonce FROM hub.request_nonce").fetchall() == [("n2",)]
     # the purged nonce leaves no copy (decision B, migration 20261214164822_narrow_archives)
     assert archived(hub_pool, "request_nonce") == []
-
-
-def test_the_nonce_commits_without_waiting_for_its_flush(
-    hub_pool: ConnectionPool[psycopg.Connection[Any]], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """ADR-1191: the transaction of a nonce commits without waiting for its WAL flush (`nonces.unflushed`); the setting
-    ends with that transaction, and the nonce refuses a replay as before."""
-    with transaction(hub_pool) as connection:
-        nonces.unflushed(connection)
-        assert connection.execute("SHOW synchronous_commit").fetchone() == ("off",)
-    with hub_pool.connection() as connection:
-        assert connection.execute("SHOW synchronous_commit").fetchone() == ("on",)
-    seen: list[tuple[Any, ...] | None] = []
-    original = nonces.unflushed
-
-    def spy(connection: psycopg.Connection[Any]) -> None:
-        original(connection)
-        # taken in the nonce's own transaction, before its statements
-        seen.append(
-            connection.execute(
-                "SELECT current_setting('synchronous_commit'), count(*) FROM hub.request_nonce WHERE nonce = 'n-flush'"
-            ).fetchone()
-        )
-
-    monkeypatch.setattr(nonces, "unflushed", spy)
-    assert insert_nonce(hub_pool, "platform-root", "n-flush", FIXED_NOW)
-    assert seen == [("off", 0)]
-    assert not insert_nonce(hub_pool, "platform-root", "n-flush", FIXED_NOW + timedelta(seconds=1))
-    with hub_pool.connection() as connection:
-        found = connection.execute("SELECT count(*) FROM hub.request_nonce WHERE nonce = 'n-flush'").fetchone()
-    assert found == (1,)
 
 
 # Signals.

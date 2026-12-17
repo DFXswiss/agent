@@ -4,6 +4,7 @@
 // (99+), toasts that close by themselves after 6 s, with their button, or open their target.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AppSession } from '../../src/core/account/session';
 import { HubError } from '../../src/core/net/signedFetch';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { DIRECT_KIND, SKILLS_KIND } from '../../src/core/notifications/text';
@@ -216,7 +217,7 @@ describe('notification center', () => {
       next_before: null,
     }));
     const activate = vi.fn((org: string) => setActiveOrg(w.store, org));
-    const rememberOrg = vi.fn();
+    const rememberOrg = vi.fn<AppSession['rememberOrg']>();
     const routes = [...ROUTES, { path: '/o/:org/skills', element: <p data-testid="skills">skills</p> }];
     const skills = `/o/${w.org}/skills`;
     const { router } = mount(w, routes, '/notifications', 'en', undefined, undefined, { activate, rememberOrg });

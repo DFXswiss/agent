@@ -5,7 +5,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AppSession } from '../../src/core/account/session';
 import { createI18n, type Locale } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import type { PushEnv } from '../../src/core/push/device';
@@ -15,6 +14,7 @@ import { LazyPushSection, section } from '../../src/ui/settings/sections/push';
 import { PushView } from '../../src/ui/settings/sections/push/PushView';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { type FakeHub, sha256, world } from '../core/push/fakes';
+import { appStandIn } from './app-stand-in';
 
 const mocks = vi.hoisted(() => ({ startPage: vi.fn((..._args: unknown[]) => vi.fn()) }));
 // the push start module is a lazy chunk; it loads a little later, like a chunk over the network
@@ -32,7 +32,7 @@ afterEach(() => {
 });
 
 function mount(env: PushEnv | undefined, client: FakeHub, locale: Locale = 'en') {
-  const app = { client } as unknown as AppSession;
+  const app = appStandIn({ client });
   return render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://agent.example' }}>
       <I18nProvider value={createI18n(locale)}>
@@ -56,7 +56,7 @@ describe('settings section "Push notifications"', () => {
     expect(createI18n('de').t('push.title')).toBe('Push-Benachrichtigungen');
     const t = world();
     render(
-      <AppEnvProvider value={{ app: { client: t.hub } as unknown as AppSession, credentials: {} as never, origin: '' }}>
+      <AppEnvProvider value={{ app: appStandIn({ client: t.hub }), credentials: {} as never, origin: '' }}>
         <I18nProvider value={createI18n('en')}>
           <LazyPushSection />
         </I18nProvider>

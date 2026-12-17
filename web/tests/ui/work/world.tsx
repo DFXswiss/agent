@@ -11,6 +11,7 @@ import { I18nProvider } from '../../../src/ui/i18n';
 import { AppEnvProvider } from '../../../src/ui/shell/context';
 import { setSwitch } from '../../core/work/fixtures';
 import { taskWorld, type TaskWorld } from '../../core/tasks/world';
+import { appStandIn } from '../app-stand-in';
 
 export type WorkWorld = TaskWorld & { readonly app: AppSession };
 
@@ -18,7 +19,7 @@ export type WorkWorld = TaskWorld & { readonly app: AppSession };
 export async function workWorld(on: boolean | null = true): Promise<WorkWorld> {
   const t = await taskWorld();
   setSwitch(t.store, on);
-  const app = { store: t.store, tasks: t.context } as unknown as AppSession;
+  const app = appStandIn({ store: t.store, tasks: t.context });
   return { ...t, app };
 }
 

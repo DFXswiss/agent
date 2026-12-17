@@ -25,13 +25,14 @@ import {
 } from '../../src/ui/screens/devices/DevicesScreen';
 import { idOf } from '../core/log/world';
 import { orgWorld, type OrgWorld } from '../core/org/world';
+import type { AppParts } from './app-stand-in';
 import { mount as mountWorld, names } from './org-world';
 
 afterEach(() => vi.useRealTimers());
 
 /** The screen as `mountWorld` mounts it, with the live monitoring view and an overview that lists no device (the
  *  measured values of a card and its VMs: `monitoring.test.tsx`). */
-function mount(w: OrgWorld, routes: Parameters<typeof mountWorld>[1], path: string, extra: object = {}) {
+function mount(w: OrgWorld, routes: Parameters<typeof mountWorld>[1], path: string, extra: AppParts = {}) {
   w.client.on('GET /v1/monitoring/overview', () => ({
     devices: [],
     vms: [],
