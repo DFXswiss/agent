@@ -154,14 +154,14 @@ def set_task_model(
 OUTDATED_STARTS = (
     "SELECT s.id, s.device_id, s.triggered_by FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
     " WHERE s.task_id = %s AND s.depth = 0 AND s.state = 'requested' AND NOT (%s = ANY(d.features))"
-    " ORDER BY s.created_at, s.id FOR UPDATE OF s"
+    " ORDER BY s.created_at, s.id FOR NO KEY UPDATE OF s"
 )
 """The task's main sessions placed on a device that has not announced `task.model` and not reported a start yet, with
 the person each was started for (`triggered_by`: its successor acts for that person when it takes no prompt)."""
 OUTDATED_CHILDREN = (
     "SELECT s.id, s.device_id FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
     " WHERE s.task_id = %s AND s.depth > 0 AND s.state = 'requested' AND NOT (%s = ANY(d.features))"
-    " ORDER BY s.created_at, s.id FOR UPDATE OF s"
+    " ORDER BY s.created_at, s.id FOR NO KEY UPDATE OF s"
 )
 """The task's subagents the hub accepted before the model was chosen, on a device that has not announced `task.model`,
 that have not reported a start yet."""

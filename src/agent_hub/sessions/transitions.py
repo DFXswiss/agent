@@ -218,7 +218,7 @@ class Applied:
 def lock_session(connection: Connection, session_id: UUID | str) -> SessionRow | None:
     """The session held `FOR UPDATE` (lock its task first), None for an unknown session."""
     row = connection.execute(
-        "SELECT id, task_id, device_id, state FROM hub.session WHERE id = %s FOR UPDATE", (session_id,)
+        "SELECT id, task_id, device_id, state FROM hub.session WHERE id = %s FOR NO KEY UPDATE", (session_id,)
     ).fetchone()
     return None if row is None else SessionRow(*row)
 

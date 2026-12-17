@@ -1,0 +1,197 @@
+"""The row lock of a task and a session (`agent_hub.sessions.taskstate.ROW_LOCK`, the deadlocks of 2026-12-17): every
+writer locks these rows `FOR NO KEY UPDATE`, never `FOR UPDATE`, so an insert that names the row - whose foreign key
+holds it `FOR KEY SHARE` until its commit and which then waits for the global audit lock - never waits for a writer
+that holds the audit lock, and that writer never waits for it.
+
+The rule twice: in the source (no statement of the hub takes `FOR UPDATE` of `hub.task` or `hub.session`), and on a
+real PostgreSQL (a writer's lock and the updates the writers make leave a foreign key's share free, and still exclude
+the next writer; no writer updates a column a foreign key could reference)."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub.sessions import taskstate
+from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.operations.support import Ops
+
+SOURCE = Path(__file__).resolve().parents[4] / "src" / "agent_hub"
+GUARDED = frozenset({"task", "session"})
+"""The tables whose rows no statement locks `FOR UPDATE`."""
+EXEMPT = frozenset({"boards/ranks.py"})
+"""A board move writes `rank`, a key of the task (`task_rank_unique`): its update takes the row `FOR UPDATE` whatever it
+locked before, so it locks `FOR UPDATE` from the start (its lock order: the organization's rank lock, the rows, the
+audit lock - it never holds the audit lock while it waits for a row)."""
+_LOCK = re.compile(r"\bFOR UPDATE\b(?: OF ([\w, ]+?))?(?= SKIP| NOWAIT|\)|\"|$)")
+_TABLE = re.compile(
+    r"\bhub\.(\w+)(?:\s+(?:AS\s+)?(?!WHERE|ON|JOIN|SET|ORDER|LEFT|USING|FOR|GROUP|LIMIT)([a-z]\w{0,3})\b)?"
+)
+_CODE = re.compile(r"^\s*(?:f?\"|\+ |.*\bexecute\(|.*= f?\"|.*\(f?\")")
+"""A line of code that holds (part of) an SQL text, not prose of a docstring or a comment."""
+
+
+@pytest.fixture
+def ops(checkpoints: Checkpoints, fleet: Fleet) -> Ops:
+    return Ops(checkpoints.outbox, fleet)
+
+
+def _statement(lines: list[str], index: int) -> str:
+    """The SQL text a lock clause ends: the code lines from the one that starts the statement to the clause's line."""
+    start = index
+    while start > 0 and index - start < 15 and _CODE.match(lines[start - 1]) and "execute(" not in lines[start]:
+        start -= 1
+    return " ".join(line.strip() for line in lines[start : index + 1])
+
+
+def _locked(statement: str, clause: re.Match[str]) -> set[str]:
+    """The tables a lock clause locks: those of its `OF` list, else every table of the statement."""
+    aliases: dict[str, str] = {}
+    for table, alias in _TABLE.findall(statement[: clause.start()]):
+        aliases[table] = table
+        if alias:
+            aliases[alias] = table
+    if clause.group(1) is None:
+        return set(aliases.values())
+    return {aliases.get(name.strip(), name.strip()) for name in clause.group(1).split(",")}
+
+
+def offenders(root: Path = SOURCE, exempt: frozenset[str] = EXEMPT) -> list[str]:
+    """Every `file:line` of the hub's code (but `exempt`) whose statement locks a row of `GUARDED` `FOR UPDATE`."""
+    found: list[str] = []
+    for path in sorted(root.rglob("*.py")):
+        if path.relative_to(root).as_posix() in exempt:
+            continue
+        lines = path.read_text(encoding="utf-8").splitlines()
+        for index, line in enumerate(lines):
+            if not _CODE.match(line):
+                continue
+            for clause in _LOCK.finditer(line):
+                statement = _statement(lines, index)
+                offset = len(statement) - len(line.strip()) + line.strip().find(clause.group(0))
+                if _locked(statement, _LOCK.search(statement, max(offset, 0)) or clause) & GUARDED:
+                    found.append(f"{path.relative_to(root)}:{index + 1}")
+    return found
+
+
+def test_no_statement_locks_a_task_or_a_session_for_update() -> None:
+    assert taskstate.ROW_LOCK == "FOR NO KEY UPDATE"
+    assert offenders() == []
+    assert offenders(exempt=frozenset()) == ["boards/ranks.py:371", "boards/ranks.py:512"]  # the scan sees them
+
+
+def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
+    """The scan itself: it names a `FOR UPDATE` of a task or a session in each form the hub writes, and none of the
+    weaker locks or of another table."""
+    (tmp_path / "bad.py").write_text(
+        "def a(c):\n"
+        '    c.execute("SELECT id FROM hub.task WHERE id = ANY(%s) ORDER BY id FOR UPDATE", (x,))\n'
+        "    c.execute(\n"
+        '        "SELECT s.id FROM hub.session s JOIN hub.task t ON t.id = s.task_id"\n'
+        '        " WHERE s.id = %s FOR UPDATE OF s SKIP LOCKED",\n'
+        "    )\n"
+        '    c.execute("SELECT 1 FROM hub.dfx_key_cost c JOIN hub.session s ON s.id = c.session_id FOR UPDATE")\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "good.py").write_text(
+        "def b(c):\n"
+        '    c.execute("SELECT id FROM hub.task WHERE id = %s FOR NO KEY UPDATE", (x,))\n'
+        '    c.execute("SELECT 1 FROM hub.agent a JOIN hub.session s ON s.id = a.session_id FOR UPDATE OF a")\n'
+        '    c.execute("SELECT 1 FROM hub.pr_link WHERE tag = %s FOR UPDATE", (x,))\n'
+        '    c.execute("SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE", (x,))\n'
+        '    """A docstring that says the rows are held FOR UPDATE of hub.task."""\n',
+        encoding="utf-8",
+    )
+    assert offenders(tmp_path) == ["bad.py:2", "bad.py:5", "bad.py:7"]
+
+
+_KEYS = (
+    "SELECT array_agg(a.attname::text ORDER BY k.ord) FROM pg_index i"
+    " CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)"
+    " JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum"
+    " WHERE i.indrelid = %s::regclass AND i.indisunique AND i.indpred IS NULL"
+    " AND i.indexprs IS NULL AND k.ord <= i.indnkeyatts GROUP BY i.indexrelid ORDER BY 1"
+)
+"""The column lists of the unique indexes PostgreSQL counts as keys (no predicate, no expression; also a deferrable
+one): an update of such a column takes the row `FOR UPDATE` by itself, whatever the writer locked before."""
+
+
+def test_only_a_board_move_updates_a_key_of_a_task_or_a_session(ops: Ops) -> None:
+    """The keys of both tables are columns no writer changes after the insert (the ID, the organization's number, a
+    session's place under its task) except a task's `rank`, which only a board move writes (`agent_hub.boards.ranks`,
+    the one module `EXEMPT` names): every other update takes the row `FOR NO KEY UPDATE` like the writer's own lock. A
+    new unique index on a column the writers update would bring the deadlock back: it fails here first."""
+    assert ops.desk.rows(_KEYS, "hub.task") == [(["id"],), (["org_id", "number"],), (["org_id", "rank"],)]
+    assert ops.desk.rows(_KEYS, "hub.session") == [(["id"],), (["task_id", "agent_path"],)]
+    task, _session = ops.session()
+    with ops.hub.pool.connection() as mover, mover.transaction():
+        mover.execute("SET LOCAL lock_timeout = '5s'")
+        mover.execute("UPDATE hub.task SET rank = rank || 'z' WHERE id = %s", (task,))
+        assert not _probe(ops, "SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE", task)  # a key changed
+        raise psycopg.Rollback()
+
+
+def _probe(ops: Ops, statement: str, row: str) -> bool:
+    """Whether another transaction gets `statement`'s lock of the row at once (`NOWAIT`)."""
+    with ops.hub.pool.connection() as probe, probe.transaction():
+        try:
+            probe.execute(statement + " NOWAIT", (row,))
+        except psycopg.errors.LockNotAvailable:
+            return False
+        return True
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        "UPDATE hub.task SET last_activity_at = now() WHERE id = %s",
+        "UPDATE hub.task SET state = 'closed', state_reason = NULL, closed_at = now() WHERE id = %s",
+        "UPDATE hub.task SET status_at = now(), move_after_turn = now() WHERE id = %s",
+    ],
+    ids=["activity", "close", "fields"],
+)
+def test_a_writer_of_a_task_leaves_a_foreign_keys_share_free(ops: Ops, update: str) -> None:
+    """`taskstate.lock_task` and the updates the tasks area makes under it, in a real open transaction: another
+    transaction takes the row `FOR KEY SHARE` at once (an insert that names the task), and never the writer's lock."""
+    task, _session = ops.session()
+    with ops.hub.pool.connection() as writer, writer.transaction():
+        writer.execute("SET LOCAL lock_timeout = '5s'")
+        assert taskstate.lock_task(writer, task) is not None
+        writer.execute(update, (task,))
+        assert _probe(ops, "SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE", task)
+        assert not _probe(ops, f"SELECT 1 FROM hub.task WHERE id = %s {taskstate.ROW_LOCK}", task)
+
+
+def test_a_writer_of_a_session_leaves_a_foreign_keys_share_free(ops: Ops) -> None:
+    task, session = ops.session()
+    lock = "SELECT id FROM hub.session WHERE id = %s"
+    with ops.hub.pool.connection() as writer, writer.transaction():
+        writer.execute("SET LOCAL lock_timeout = '5s'")
+        assert writer.execute(f"{lock} {taskstate.ROW_LOCK}", (session,)).fetchone() is not None
+        writer.execute("UPDATE hub.session SET state = 'stopping' WHERE id = %s", (session,))
+        assert _probe(ops, f"{lock} FOR KEY SHARE", session)
+        assert not _probe(ops, f"{lock} {taskstate.ROW_LOCK}", session)
+    assert task
+
+
+def test_an_insert_that_names_a_held_task_never_waits(ops: Ops) -> None:
+    """The cycle itself with real rows: a writer holds the task (`lock_task`) and has updated it; a second transaction
+    inserts a row whose foreign key names the task (`hub.pr_involvement`, as the device's route) without waiting."""
+    task, session = ops.session()
+    row: Any = ops.desk.rows("SELECT wg_id FROM hub.task WHERE id = %s", task)[0]
+    with ops.hub.pool.connection() as writer, writer.transaction():
+        assert taskstate.lock_task(writer, task) is not None
+        writer.execute("UPDATE hub.task SET last_activity_at = now() WHERE id = %s", (task,))
+        with ops.hub.pool.connection() as other, other.transaction():
+            other.execute("SET LOCAL lock_timeout = '2s'")  # a regression raises LockNotAvailable, it never hangs
+            other.execute(
+                "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at,"
+                " created_at) VALUES (gen_random_uuid(), %s, 1, %s, %s, %s, 'read', %s, now(), now())",
+                (row[0], "A" * 43, task, session, "A" * 379),  # the forms the checks of `tag` and `sealed` ask for
+            )
+            raise psycopg.Rollback()  # the row was inserted beside the writer; nothing of it stays

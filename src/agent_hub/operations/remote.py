@@ -285,7 +285,7 @@ def stopping_children(connection: Connection, task: TaskRow, session_id: UUID, n
     rows = connection.execute(
         "SELECT c.id, c.task_id, c.device_id, c.state FROM hub.session c"
         f" JOIN hub.session p ON p.id = c.parent_session_id WHERE p.id = %s AND {ELSEWHERE}"
-        " AND c.state NOT IN ('stopping', 'stopped', 'failed') ORDER BY c.id FOR UPDATE OF c",
+        " AND c.state NOT IN ('stopping', 'stopped', 'failed') ORDER BY c.id FOR NO KEY UPDATE OF c",
         (session_id,),
     ).fetchall()
     for row in rows:

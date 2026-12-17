@@ -111,7 +111,7 @@ def _locked(connection: Connection, device: room.Device, pair: tuple[UUID, UUID]
     task = connection.execute(_TASK + " FOR UPDATE SKIP LOCKED", (task_id,)).fetchone()
     session = connection.execute(
         f"SELECT s.state, s.device_id, {marks.OPEN_SQL}, t.moved_at, t.move_after_turn, {marks.QUEUE_FLAG_SQL}"
-        " FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s FOR UPDATE OF s SKIP LOCKED",
+        " FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s FOR NO KEY UPDATE OF s SKIP LOCKED",
         (session_id,),
     ).fetchone()
     if task is None or session is None or task[4] == "closed" or str(session[1]) != device.device_id or session[2]:

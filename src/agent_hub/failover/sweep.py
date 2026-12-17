@@ -118,7 +118,8 @@ def failed_devices(
 
 def _task(connection: Connection, task_id: UUID) -> TaskRow | None:
     row = connection.execute(
-        "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s FOR UPDATE SKIP LOCKED",
+        "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s"
+        " FOR NO KEY UPDATE SKIP LOCKED",
         (task_id,),
     ).fetchone()
     return None if row is None else TaskRow(*row)
@@ -132,7 +133,7 @@ def _live(connection: Connection, task_id: UUID) -> list[Live] | None:
     found = connection.execute(
         f"SELECT id, device_id, state, depth, {INTERRUPTED_SQL}, triggered_by"
         + where
-        + " ORDER BY created_at, id FOR UPDATE SKIP LOCKED",
+        + " ORDER BY created_at, id FOR NO KEY UPDATE SKIP LOCKED",
         (task_id,),
     ).fetchall()
     if total != len(found):
@@ -356,7 +357,7 @@ def resume(connection: Connection, task_id: UUID, now: datetime, online: int, ef
         f"SELECT s.id, s.device_id FROM hub.session s WHERE s.task_id = %s AND {INTERRUPTED_SQL}"
         " AND s.state NOT IN ('stopped', 'failed') AND EXISTS (SELECT 1 FROM hub.device_presence p"
         " WHERE p.device_id = s.device_id AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %s)"
-        " ORDER BY s.id FOR UPDATE OF s SKIP LOCKED",
+        " ORDER BY s.id FOR NO KEY UPDATE OF s SKIP LOCKED",
         (task_id, load.online_after(now, online)),
     ).fetchall()
     back = [(UUID(str(row[0])), row[1]) for row in found]

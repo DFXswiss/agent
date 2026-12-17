@@ -135,14 +135,15 @@ def lost_prompt(waited: datetime | None, since: datetime, now: datetime) -> bool
 def _locked(connection: Connection, task_id: UUID, session_id: UUID) -> tuple[TaskRow, Watched] | None:
     """The task and the session, both locked `SKIP LOCKED`; None when another writer holds one of them."""
     task = connection.execute(
-        "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s FOR UPDATE SKIP LOCKED",
+        "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s"
+        " FOR NO KEY UPDATE SKIP LOCKED",
         (task_id,),
     ).fetchone()
     if task is None:
         return None
     found = connection.execute(
         f"SELECT s.id, s.device_id, s.state, {SINCE_SQL}, s.depth, {_HOLDS} FROM hub.session s WHERE s.id = %s"
-        " FOR UPDATE SKIP LOCKED",
+        " FOR NO KEY UPDATE SKIP LOCKED",
         (list(HOLDING_REASONS), session_id),
     ).fetchone()
     if found is None:
