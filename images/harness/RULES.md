@@ -275,7 +275,8 @@ Operation types and parameter examples:
 - `github.get_pull_request` – read a pull request: its state, draft, head, base, `mergeable` and the state of the head's
   checks; `"brief": false` adds body, files and comments (long for a large pull request: only when you need them):
   `{"type": "github.get_pull_request", "params": {"repo": "example-org/example-repo", "number": 42}}`
-- `github.create_branch` – create a branch from a branch, tag or commit:
+- `github.create_branch` – create a branch from a branch, tag or commit (a new task branch in a repository the account
+  may write is created by its first push instead, section "A task that changes a repository"):
   `{"type": "github.create_branch", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "from": "main"}}`
   When the GitHub account may only read the repository (the roles read or triage), `github.create_branch`,
   `github.commit` and `github.push` go to the account's fork by themselves: the platform finds the fork (also under
@@ -839,10 +840,17 @@ A task that will change a repository opens its draft pull request before it writ
 Its first steps, before
 the first file is written in `repos/<owner>/<name>`, are:
 
-1. `github.checkout` of the base and `github.create_branch` of the feature branch from it;
-2. one signed initial commit: `github.commit` with `allow_empty: true` (empty is allowed);
-3. `github.push` of that commit;
+1. `github.checkout` of the base;
+2. one signed initial commit on the new feature branch: `github.commit` with that branch and `allow_empty: true`
+   (empty is allowed); on a branch that does not exist yet its parent is the commit you checked out;
+3. `github.push` of that commit, which creates the branch directly at that commit;
 4. `github.create_pull_request` with `draft: true`.
+
+Do not create the feature branch with `github.create_branch` from the base first: a new branch at a commit of the base
+starts the branch's push workflows on that commit, and their checks then show on every pull request whose head is that
+commit, also a release pull request.
+Only when the GitHub account may only read the repository (the branch goes to its fork) create the branch with
+`github.create_branch` first, as before.
 
 Only then write the code, and commit and push it to that branch as you go; the draft stays open until the
 repository's own rules make it ready.

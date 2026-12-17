@@ -74,8 +74,10 @@ JOURNAL_KIND = "session.pr_missing"
 COMMIT, OPENED = "commit", "opened"
 _CHECKOUT_RE = re.compile(r"^repos/([A-Za-z0-9_.-]{1,100})/([A-Za-z0-9_.-]{1,100})/.+$")
 STEPS = (
-    "github.create_branch from the base, github.commit (allow_empty true while nothing is written yet: the signed"
-    " initial commit), github.push, github.create_pull_request with draft true"
+    "github.commit to the new branch (allow_empty true while nothing is written yet: the signed initial commit; its"
+    " parent is the checked-out base), github.push, which creates the branch at that commit (no github.create_branch"
+    " from the base first, unless the account may only read the repository), github.create_pull_request with draft"
+    " true"
 )
 INSTRUCTION = (
     harness.NOTICE_PREFIX + "You changed the repository {repo} and this session knows no pull request of this task"

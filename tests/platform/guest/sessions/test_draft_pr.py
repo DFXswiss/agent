@@ -68,13 +68,26 @@ def test_the_instruction_is_a_session_notice_and_names_the_steps(schemas: Schema
     for text in (TOLD, f"{TOLD}\n\n{TOLD}"):
         assert schemas.errors("mcp/objects.json#/$defs/session_notice", text) == []
         assert schemas.errors("mcp/objects.json#/$defs/hook_context", text) == []
-    for part in ("github.create_branch", "allow_empty true", "github.push", "draft true", "before you write more code"):
+    for part in ("github.commit", "allow_empty true", "github.push", "draft true", "before you write more code"):
         assert part in TOLD
     assert "answers duplicate" in TOLD
     assert f'{draftpr.FLAG_MINUTES} minutes after this first change the task is marked "no PR"' in TOLD
     # the duplicate answer silences this session only: the hub's mark counts the task's own pull requests
     assert "this session is not told again" in TOLD
     assert "a pull request of another task does not clear the mark" in TOLD
+
+
+def test_the_instruction_creates_the_branch_at_its_initial_commit() -> None:
+    """A branch created at the base commit ran `ci-cancel.yml` on that commit, and its six skipped checks showed on the
+    release pull request whose head is the same commit (#1537, run 50164700882): the steps start with the signed
+    initial commit to the new branch, whose push creates the branch, and name github.create_branch only as the fork
+    exception."""
+    steps = draftpr.STEPS
+    assert steps.startswith("github.commit to the new branch")
+    assert "github.push, which creates the branch at that commit" in steps
+    assert "no github.create_branch from the base first, unless the account may only read the repository" in steps
+    assert steps.index("github.commit") < steps.index("github.push") < steps.index("github.create_pull_request")
+    assert "github.create_branch from the base, github.commit" not in TOLD
 
 
 def test_the_minutes_of_the_instruction_are_the_hubs() -> None:

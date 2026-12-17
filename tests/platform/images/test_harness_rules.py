@@ -412,6 +412,16 @@ MANDATORY = [
     "Its own CI checks of a pull request head, light and heavy, are released by that comment",
     "Before the Review 1 comment of a head, DFXswiss/agent starts no check of it at all (ADR-902);",
     "In DFXswiss/agent nothing is held, and no re-run or label starts a heavy suite there;",
+    # ADR-957 addendum "A new branch starts at its own commit": a task branch is created by the push of its signed
+    # initial commit, never at the base commit, whose push workflows would put their checks on a release pull request
+    "1. `github.checkout` of the base;",
+    "2. one signed initial commit on the new feature branch: `github.commit` with that branch and `allow_empty: true`"
+    " (empty is allowed); on a branch that does not exist yet its parent is the commit you checked out;",
+    "3. `github.push` of that commit, which creates the branch directly at that commit;",
+    "Do not create the feature branch with `github.create_branch` from the base first",
+    "their checks then show on every pull request whose head is that commit, also a release pull request.",
+    "Only when the GitHub account may only read the repository (the branch goes to its fork) create the branch with"
+    " `github.create_branch` first, as before.",
 ]
 FORBIDDEN = [
     # ADR-902, decision D1: the label `ci` comes before the Review 1 comment, never after it
@@ -437,6 +447,8 @@ FORBIDDEN = [
     "stops moving",
     "when develop",
     "until develop",
+    # ADR-957 addendum "A new branch starts at its own commit": no step creates the task branch at the base commit
+    "`github.create_branch` of the feature branch from it",
 ]
 
 

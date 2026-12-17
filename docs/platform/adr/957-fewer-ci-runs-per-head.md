@@ -195,3 +195,15 @@ The six groups stay one per target, a heavy suite a person started on develop, s
 No job name is a required check, and the merge queue keeps its run of `check`.
 The release pull request's light checks remain the push runs of its head, which no canceller touched before either.
 `tests/platform/test_ci_start_rule.py` pins the trigger, models GitHub's push filter (the last matching pattern decides, `*` stops at `/`, a filter of branches alone takes no tag) and checks which refs start a canceller run.
+
+## Addendum: a new branch starts at its own commit
+
+The exclusion above leaves one way for the six cancel checks onto a release commit: the creation of a feature branch at that commit.
+Task sessions created their branch with `github.create_branch` from `develop`, so `refs/heads/<branch>` first pointed at the head of `develop`, which is also the head of the release pull request `develop -> staging`.
+GitHub runs the push workflows for a new ref on the commit it points at, and `ci-cancel.yml` matches the feature branch, so its run put six `cancel older runs (<target>)` checks with a skipped `nothing to run` job on that commit (release pull request #1537, commit `5518400`, run 50164700882 of a push to `fix/agent-parity-github-pull-screen`).
+A job condition cannot prevent it: a job skipped by `if` is still a check of the commit, and GitHub's push filter has no condition on the creation of a ref.
+Now a task session creates no ref at the base commit: it checks out the base, makes its signed initial commit (`github.commit` with `allow_empty: true`) to the branch that does not exist yet, whose parent is the checked-out commit, and `github.push` creates the branch directly at that commit (`images/harness/RULES.md`, section "A task that changes a repository"; the guest's draft instruction; `docs/pull-request-lifecycle.md`).
+The push run of the new branch then runs on a commit no other branch has, and its cancel checks show only on the task's own pull request, as before.
+`github.create_branch` stays for a branch from a commit of the task's own and for an account that may only read the repository, whose branch goes to its fork; a fork's runs report in the fork.
+The canceller, its six groups, the light checks of the release pull requests and the branch protections are unchanged.
+`tests/platform/runner/github/test_push.py` checks that the flow writes one ref, the push's creation at the initial commit; the tests of the harness rules and of the draft instruction pin the steps.
