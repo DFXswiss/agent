@@ -3015,7 +3015,8 @@ Follow-up requests
     computed on read, so older samples have them too), `mem_share`/`disk_share`/`guest_mem_available_share` (used over present, null without both, without a positive present value or when the used value exceeds it, `agent_hub.monitoring.read.share`) and `stale_at` (60 s after `ts`: a client greys the sample once its clock is past it);
     `context_share` is the share of the context window the session's newest request used (null without usage or a window, `agent_hub.consumption.totals.context_share`); `vm_id` is the VM the session row names;
     `summary` counts, over every entity the member sees and before the session cap, the devices with `capacity_low`, the VMs and work VMs whose fresh memory sample raised an alarm, and the entries assigned to no listed device or VM (`agent_hub.monitoring.read`); `cpu_state` (CPU-HEALTH: `ok`, `tight`, `full` or null) as in 08-monitoring.md §6;
-    the devices a platform operator retired (`retired` of the org's device list, ADR-1006) are left out
+    the devices a platform operator retired (`retired` of the org's device list, ADR-1006) are left out;
+    `summary.memory_alarms` (here and in `GET /v1/platform/fleet`) counts VMs and is no figure of a device, and every device figure is a value of its physical host only (08-monitoring.md §1.2)
 - Endpoint: `GET /v1/monitoring/series`
   - Right: as overview for the entity
   - Request → Response: `?entity_kind=&entity_id=&metric=` and either `&range=` (`15m`, `1h`, `6h`, `24h`, `7d`, `30d`, `90d`: the hub answers the window of the range that ends with the bucket holding its clock, `agent_hub.monitoring.read.RANGES`) or `&from=&to=&step=` (`step` ≥ 15 s raw within 7 h, ≥ 300 s from rollups) → `{points:[[ts,value]],from,to,step,rollup}`;

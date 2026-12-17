@@ -1085,6 +1085,11 @@ ADRs exist in both repositories and are cited by number only.
   - As built: Severity `critical` for textfile-absent, sync-fatal and hub-disconnected; `warning` for textfile-stale, capacity-low, vm-probe-failed and session-oom (agent: `deploy/monitoring/alerting/agent-platform.yaml`).
   - Source: agent: decisions/MON-01.md #5
   - Handling: as built
+- §: §1.2 (device monitoring judges the physical host only), 06-web.md §7.6
+  - As built: The platform overview counts a VM set aside after a failed restart as attention of its device: `deviceNeedsAttention` holds `group_counts.broken > 0`, which sets the order "needs attention first" and the filter "needs attention" (agent: `web/src/core/platform/fleet-view.ts`).
+    A row's red notice of the device names "n VMs set aside" beside unreachable and the capacity-low badge (agent: `web/src/ui/screens/platform-fleet/PlatformFleetScreen.tsx`).
+  - Source: the owner's rule in the order of 2026-12-17 (§1.2)
+  - Handling: open defect
 
 ## ADRs
 

@@ -158,6 +158,78 @@ with target the work VM; `agent-runner doctor` fails `workvm_queue` while a requ
 900 s pass as normal load (ADR-953).
 The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms.md §4).
 
+### 1.2 Device monitoring judges the physical host only
+
+This section is the canonical rule of the owner, given in the order of 2026-12-17, for where a signal counts.
+Every other text of the specification that places a signal on a device or on a VM follows it; where one says more, this section wins.
+It decides where a value counts and what it may set, not what is measured: every probe of §1 and §1.1 stays as it is.
+
+**Device monitoring** is every view, figure, verdict and alert that speaks about a device.
+It covers the device card on the page "Devices" (`06-web.md` §7.3), the device level of the monitoring overview (§6) and the platform overview "Platform > Devices and VMs" (`/platform/fleet`, its full list and the values of one device, `06-web.md` §7.6, §6.2).
+It also covers the device's capacity warning and load score (`03-api.md` §4.6.2) and the device alerts of §5.
+**VM and task monitoring** is every view, figure, verdict and alert that speaks about one VM, work VM, session, job or task: the VM rows and their charts (§6, §1.1), the VM groups of one device, the job timeline (§4.1), the session level and the VM and session alerts of §5.
+
+**What belongs to the device.**
+Only values of the physical host belong to device monitoring, each with its source and whether the runner reports it today:
+
+- Host CPU: `cpu_ratio` of the device sample against the device's `cpus` (`host_statistics` through `top -l 1`, §1); reported.
+- Physical RAM in use: `mem_used_bytes` against `mem_limit_bytes` of the device sample (`vm_stat` and `hw.memsize`, counted as macOS counts it, ADR-953); reported.
+- macOS memory pressure (the system's own pressure level of the host): not reported by the runner today (ADR-953 reads the page counts, not `memory_pressure`).
+- Host swap in use: not reported by the runner today.
+- Free storage: the volume that holds `$LIMA_HOME` (`df -k`, `disk_used_bytes` against `disk_limit_bytes` of the device sample); reported.
+- Host VM capacity: the RAM really free for VMs, the RAM promised to VMs and the VMs waiting in the device's queue, with the hub's verdicts `capacity_low`, `capacity_reasons`, `memory_use` and the load score `load` (`03-api.md` §4.6.2, ADR-819); reported, judged by the hub.
+- The device's own state: presence, reachability, runner version, certification, pause and a stopped synchronisation; reported.
+
+A device view names each value with its source in words ("measured on the host"), and names a value the runner does not report as not measured.
+
+**What belongs only to VM and task monitoring.**
+These signals are never values of a device:
+
+- inside a Linux guest: `MemAvailable`, the reserve, the memory light and its alarms (§1.1), memory and CPU pressure (PSI), OOM kills, guest swap, the guest's free disk (ADR-539) and the CPU state of a VM (§6);
+- of a task or session: the cgroup limits and their use (`memory.max`, `MemorySwapMax`, `CPUQuota`, `TasksMax`), the cgroup's OOM kills and the job timeline (§4.1);
+- process events of a VM, session or job: a process ended for lack of memory, hook denies, sandbox denials and refused egress.
+
+**What a guest signal may never do.**
+A guest, task or process signal is never added up into, nor raised to, any of these:
+
+- a device alert or its severity;
+- a device badge, notice, banner or warning sentence, or a colour of a device's bars;
+- a device's state, "needs attention", or its place in an order or filter of devices;
+- the capacity warning, a capacity reason, `memory_use` or the load score of a device.
+
+A page that lists devices and VMs together may show a count of VMs with a guest alarm only as a figure about VMs, labelled as such and apart from the figures of the devices, never as a sentence over the device rows.
+
+**No inference across the boundary.**
+The host's RAM never judges a guest: the host footprint of a VM says nothing about the memory inside it (§1.1).
+A guest never judges the host: a VM at its limit says nothing about the RAM, pressure or swap of the Mac it runs on.
+Neither value stands in for the other, also not while one of them is missing.
+
+**VM inventory and drill-down stay.**
+A device view may count the VMs it carries (`group_counts`, `summary.vms`, `active`) and lead to them.
+On the page of one device the groups of its VMs, each VM with its own memory light, belong to VM monitoring: a group may open because a VM in it needs attention, and that changes nothing of the device's own values.
+
+**VM lifecycle failures are no host health.**
+A VM start that failed, a VM set aside after a failed restart (`broken`), a VM or work VM that does not answer and work VM steps that keep failing are events of the VM.
+They show at the VM, in the VM inventory (the group "set aside" and its count) and in the VM alerts of §5, which may name the device only as the place where it happened.
+They are no device notice, set no device "needs attention" and change no device state or capacity.
+A device that is itself unreachable or offline is a device state; the VMs it can no longer report are then unknown, not failed.
+
+**Missing data.**
+A host value the runner did not report is shown on the device as not measured (a dash or the words), never as 0, never as an older value shown as current (it greys at `stale_at`, §6), and never replaced by a guest value.
+A missing host value raises no device warning of its own and clears none; the capacity warning keeps its own rule for a device without its inputs (`03-api.md` §4.6.2).
+A guest value that is missing stays a matter of that VM ("Memory in the VM not measured", `06-web.md` §7.6), and the device does not change.
+
+**Examples.**
+
+- A work VM of 8 GiB falls below its reserve and its kernel ends a process: the VM's light reads "Memory at the limit" with its alarms, the VM alert `agent-runner-vm-memory` names the VM, and the device that runs it keeps its own values - for example 41 % of its RAM in use, no capacity warning, not "needs attention".
+- A Mac's physical RAM is 92 % in use and the hub names the reason `memory`: the device shows the capacity warning in red, while every VM on it keeps the light its own guest reports, for example "Enough reserve".
+- A session reaches its `MemoryMax` of 4 GiB and the cgroup's OOM killer ends a process: the session alert `agent-runner-session-oom` fires for the session; neither its VM's device nor the device's figures change.
+- A VM start fails and a workgroup VM is set aside after a failed restart: the VM alerts fire and the device page counts the VM in the group "set aside", while the device stays online with its host values and no device notice.
+- The free storage of the volume that holds `$LIMA_HOME` falls low: that is the device's disk; the free disk inside a guest below `VM_DISK_FREE_MIN_MIB` is the VM's alone (ADR-539).
+- The runner reports no macOS memory pressure: the device shows it as not measured, and the memory pressure inside its VMs is never shown in its place.
+
+The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics and the VM alerts of §5) stay complete; this section only keeps them at the VM and the task.
+
 ## 2. Sampling pipeline (runner)
 
 1. Every 15 s the `metrics` task collects device values, `limactl list --json`, VZ/hostagent process values per
@@ -852,6 +924,7 @@ session's newest request used (`context_share`, `agent_hub.consumption.totals.co
 or VM, counted before the session cap), and the CPU state of a VM and the cores and summary of a job's timeline
 (below, §4.1).
 The web client and the agent tool show them; neither computes them.
+The count of VMs and work VMs with a memory alarm is a figure of VM monitoring, the count of devices with low capacity one of device monitoring, and neither stands for the other (§1.2).
 Only presentation stays in the
 client: units and locale (a byte count in GiB, a share in percent, the hub's `cost_micro_usd` in USD) and the age of a
 value on its own clock, greyed once that clock is past the hub's `stale_at`.
@@ -941,6 +1014,9 @@ read in the audit, `read.platform.fleet`):
 - the orgs these name, with `private` and the founder of a private org;
 - `summary`: the devices, those online, the VMs and the VMs with a fresh memory alarm of the whole platform, counted
   before any cap.
+  The count of VMs with a memory alarm is a figure about VMs; it is no figure, state or warning of any device (§1.2).
+
+The values of a device in this overview are those of its physical host only (§1.2); a VM's guest values and lifecycle events stay with the VM.
 
 Operational data only: no name, no task, no title, no text.
 Names of orgs, workgroups and members are end-to-end
