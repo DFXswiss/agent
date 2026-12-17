@@ -279,6 +279,30 @@ def test_a_wake_without_progress_is_escalated_once_and_the_next_instruction_lift
     assert _record(ops, scene.task) != ("blocked", "pulls_unfinished")
 
 
+def test_a_wake_reported_delivered_only_after_its_turn_is_still_escalated(ops: Ops) -> None:
+    """The device's report `delivered` failed (here a `503` of a held task row; a transport error is the same): the
+    session took the prompt, worked and ended its turn normally, the wake was listed again and reported delivered only
+    after that turn end. The report's late time is no bound of the turn: the case is escalated `no_progress`."""
+    scene = _incident(ops)
+    notice = _woken(ops, scene)
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (scene.task,))
+        assert _post(ops, notice["id"], scene.session).status_code == 503  # the report fails
+    _advance(ops, 1)
+    ops.desk.transition(scene.session, "working", "platform_prompt")  # the guest took the prompt anyway
+    _advance(ops, 40)
+    ops.desk.transition(scene.session, "idle")  # and ended its turn normally without changing a pull request
+    _advance(ops, 5)
+    assert [item["id"] for item in _notices(ops)] == [notice["id"]]  # listed again: no delivery was reported
+    assert _post(ops, notice["id"], scene.session).json() == {"state": "delivered"}  # the late report
+    assert [row[0] for row in _rows(ops, scene.task)] == ["woken", "delivered"]
+    _advance(ops, GRACE)
+    _read(ops)
+    assert _sweep(ops) == 0
+    assert [row[:2] for row in _rows(ops, scene.task)][-1] == ("escalated", "no_progress")
+    assert _record(ops, scene.task) == ("blocked", "pulls_unfinished")
+
+
 def test_finished_reviews_clear_the_escalation(ops: Ops) -> None:
     scene = _incident(ops)
     _deliver_and_stop(ops, scene, _woken(ops, scene))

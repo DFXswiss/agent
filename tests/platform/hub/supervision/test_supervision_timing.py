@@ -1,0 +1,169 @@
+"""U-HUB-supervision (timing, ADR-1191, ADR-1490 section 3): `GET /v1/device/notices` and every path of
+`POST /v1/device/notices/{id}` of the kind `supervision`, and `PUT /v1/tasks/{task}/fields`, whose attention refresh
+reads the newest supervision row of the task in `_INPUTS` (`agent_hub.attention.store`), answer each call within
+100 ms in the hub's process, on a real PostgreSQL.
+
+The volume is that of the monitor notices' timing test (`tests/platform/hub/monitorops/test_notices_timing.py`: 100
+listed monitor notices, 220,000 delivered ones, 202,000 ended main sessions and 2,000 hosted orchestrators of other
+users), and beside it `WAKES` wakes of the measured device (99 of them listed: the list's maximum beside the monitor's
+one prompt), `OTHER_WAKES` wakes of the last `LIST_WINDOW` of idle main sessions on another device (`OTHERS_PER_TASK`
+per task of `OTHER_TASKS` tasks) and `OLD_ROWS` rows older than that window. The measured task of the fields route
+carries `TASK_ROWS` rows of its own. Each call is measured by the same timer around the hub app's whole ASGI stack
+(`_measure`). `delivered` is measured from a new undelivered wake each time: the reset appends one through the owner's
+connection, outside the timer (the table is append-only, E-66)."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub.crypto.ids import uuid7
+from agent_hub.notices.supervision import LIST_WINDOW
+from tests.platform.hub.autofix.test_autofix_timing import ok
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.monitorops.test_notices_timing import SEEDED, _measure, _seed
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.quiet import quiet
+from tests.platform.hub.supervision.test_supervision import GRACE, _advance, _incident, _now, _sweep
+
+WAKES = 100
+OTHER_TASKS, OTHERS_PER_TASK = 2_000, 10
+OTHER_WAKES = OTHER_TASKS * OTHERS_PER_TASK
+OLD_ROWS = 200_000
+TASK_ROWS = 2_000
+KEY = "e" * 64
+OTHER_SESSIONS_SQL = (
+    "INSERT INTO hub.session SELECT r.* FROM hub.session s, hub.task t,"
+    " LATERAL jsonb_populate_record(NULL::hub.session, to_jsonb(s) || jsonb_build_object('id', gen_random_uuid(),"
+    " 'task_id', t.id, 'device_id', %s::uuid, 'state', 'idle', 'created_at', s.created_at + interval '1 second')) r"
+    " WHERE s.id = %s AND t.number > 100000"
+)
+"""An idle main session on the other device for each hosted orchestrator task of other users (`_seed`)."""
+OTHER_WAKES_SQL = (
+    "INSERT INTO hub.task_supervision (id, org_id, task_id, session_id, event, key, person_at, heads, at)"
+    " SELECT gen_random_uuid(), s.org_id, s.task_id, s.id, 'woken', %s, %s, '[]', %s - make_interval(secs => g)"
+    " FROM hub.session s, generate_series(1, %s) g WHERE s.device_id = %s::uuid AND s.state = 'idle'"
+)
+OLD_SQL = (
+    "INSERT INTO hub.task_supervision (id, org_id, task_id, session_id, event, key, person_at, heads, wake_id,"
+    " reason, at) SELECT gen_random_uuid(), %s, gen_random_uuid(), gen_random_uuid(), e.event, %s, %s, '[]',"
+    " CASE WHEN e.event = 'delivered' THEN gen_random_uuid() END, CASE WHEN e.event = 'escalated' THEN 'limit' END,"
+    " %s - make_interval(days => 2, secs => g) FROM generate_series(1, %s) g,"
+    " LATERAL (SELECT (ARRAY['woken', 'delivered', 'escalated', 'cleared'])[1 + g %% 4] AS event) e"
+)
+TASK_SQL = (
+    "INSERT INTO hub.task_supervision (id, org_id, task_id, session_id, event, key, person_at, heads, at)"
+    " SELECT gen_random_uuid(), org_id, task_id, session_id, 'woken', %s, person_at - interval '1 day', '[]',"
+    " at - make_interval(days => 2, secs => g) FROM hub.task_supervision, generate_series(1, %s) g WHERE id = %s"
+)
+"""Older rows of the measured task under an older input of a person: its newest row stays its wake."""
+WAKE_SQL = (
+    "INSERT INTO hub.task_supervision (id, org_id, task_id, session_id, event, key, person_at, heads, at)"
+    " SELECT %s, org_id, task_id, session_id, 'woken', key, person_at, heads, at FROM hub.task_supervision"
+    " WHERE id = %s"
+)
+"""A new undelivered wake of the same task and session (the reset of `delivered`)."""
+
+
+def _wakes(ops: Ops) -> None:
+    """`WAKES` tasks of the incident (`test_supervision._incident`) on the measured device, swept once after the grace:
+    each has its wake."""
+    for index in range(WAKES):
+        _incident(ops, shift=10 * (index + 1))
+    _advance(ops, GRACE)
+    assert _sweep(ops) == WAKES
+
+
+def _volume(ops: Ops, owner: psycopg.Connection[Any], session: str) -> None:
+    """The other device's wakes and the old rows of the module docstring."""
+    now, other = _now(ops), str(ops.scene.other_device.id)
+    owner.execute("ALTER TABLE hub.session DISABLE TRIGGER session_agent_path")
+    owner.execute(OTHER_SESSIONS_SQL, (other, session))
+    owner.execute("ALTER TABLE hub.session ENABLE TRIGGER session_agent_path")
+    owner.execute(OTHER_WAKES_SQL, (KEY, now - timedelta(hours=1), now, OTHERS_PER_TASK, other))
+    owner.execute(OLD_SQL, (ops.desk.org, KEY, now - timedelta(days=3), now, OLD_ROWS))
+    [(count,)] = ops.desk.rows("SELECT count(*) FROM hub.task_supervision WHERE at > %s", now - LIST_WINDOW)
+    assert count >= OTHER_WAKES + WAKES
+
+
+@pytest.mark.timing
+def test_the_supervision_wakes_stay_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _wakes(ops)
+    session, _listed = _seed(ops, owner, monkeypatch)
+    _volume(ops, owner, session)
+    quiet(migrated_db, *(f"hub.{table}" for table in (*SEEDED, "task_supervision")))
+    device = ops.fleet.client(ops.device)
+    notices = ok(device.get("/v1/device/notices"))["notices"]
+    listed = [item for item in notices if item["kind"] == "supervision"]
+    # one answer holds at most 100 notices: the monitor's one prompt and 99 of the 100 wakes
+    assert (len(notices), len(listed)) == (100, WAKES - 1)
+    wake, repeated = listed[0], listed[1]
+    path = f"/v1/device/notices/{wake['id']}"
+    fresh = [wake["id"]]
+
+    def body(key: str, outcome: str, notice: dict[str, Any]) -> dict[str, Any]:
+        return {"kind": "supervision", "outcome": outcome, "session_id": notice["session_id"], "covers": [key]}
+
+    def post(outcome: str, state: str) -> Callable[[], Any]:
+        def call() -> None:
+            assert ok(device.post(path, json=body(wake["id"], outcome, wake))) == {"state": state}
+
+        return call
+
+    def delivered() -> None:
+        key = fresh[-1]
+        assert ok(device.post(f"/v1/device/notices/{key}", json=body(key, "delivered", wake))) == {"state": "delivered"}
+
+    def undelivered() -> None:
+        key = str(uuid7())
+        owner.execute(WAKE_SQL, (key, wake["id"]))
+        fresh.append(key)
+
+    def again() -> None:
+        key = repeated["id"]
+        assert ok(device.post(f"/v1/device/notices/{key}", json=body(key, "delivered", repeated))) == {
+            "state": "delivered"
+        }
+
+    again()  # delivered once before the measurement: every measured call is a repeated report
+    routes: dict[str, tuple[Callable[[], Any], Callable[[], Any]]] = {
+        "GET /v1/device/notices (supervision)": (lambda: ok(device.get("/v1/device/notices")), lambda: None),
+        "POST /v1/device/notices/{id} supervision held": (post("held", "open"), lambda: None),
+        "POST /v1/device/notices/{id} supervision refused": (post("refused", "open"), lambda: None),
+        "POST /v1/device/notices/{id} supervision delivered": (delivered, undelivered),
+        "POST /v1/device/notices/{id} supervision delivered (repeated)": (again, lambda: None),
+    }
+    _measure(ops, monkeypatch, routes)
+
+
+@pytest.mark.timing
+def test_the_attention_refresh_of_a_supervised_task_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`PUT /v1/tasks/{task}/fields` that moves the status of a task with its wake between `todo` and `inProgress`:
+    each call refreshes the task's attention record, whose `_INPUTS` reads the task's newest supervision row."""
+    _wakes(ops)
+    session, _listed = _seed(ops, owner, monkeypatch)
+    _volume(ops, owner, session)
+    [(task, wake)] = ops.desk.rows(
+        "SELECT task_id::text, id::text FROM hub.task_supervision WHERE event = 'woken' AND key <> %s"
+        " ORDER BY at, id LIMIT 1",
+        KEY,
+    )
+    owner.execute(TASK_SQL, (KEY, TASK_ROWS, UUID(wake)))
+    quiet(migrated_db, *(f"hub.{table}" for table in (*SEEDED, "task_supervision")))
+    browser = ops.scene.writer.browser
+    statuses = ["todo", "inProgress"]
+
+    def put() -> None:
+        statuses.reverse()
+        ok(browser.put(f"/v1/tasks/{task}/fields", json={"status": statuses[0]}))
+
+    _measure(ops, monkeypatch, {"PUT /v1/tasks/{task}/fields (status, supervised task)": (put, lambda: None)})

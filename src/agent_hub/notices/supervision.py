@@ -37,17 +37,19 @@ _NEWEST = (
     "JOIN LATERAL (SELECT s.id, s.device_id, s.state FROM hub.session s WHERE s.task_id = w.task_id AND s.depth = 0"
     " ORDER BY s.created_at DESC, s.id DESC LIMIT 1) s ON true"
 )
-_OPEN = (
-    " w.event = 'woken' AND t.state <> 'closed' AND s.id = w.session_id AND s.device_id = %(device)s"
-    " AND s.state = ANY(%(ended)s)"
-    " AND NOT EXISTS (SELECT 1 FROM hub.task_supervision d WHERE d.wake_id = w.id AND d.event = 'delivered')"
-    " AND w.id = (SELECT n.id FROM hub.task_supervision n WHERE n.task_id = w.task_id ORDER BY n.at DESC, n.id DESC"
-    " LIMIT 1) AND {person} IS NOT DISTINCT FROM w.person_at"
-)
 _LISTED = (
-    f"SELECT w.id, w.heads, s.id FROM hub.task_supervision w JOIN hub.task t ON t.id = w.task_id {_NEWEST}"
-    f" WHERE w.at > %(since)s AND {_OPEN} ORDER BY w.at, w.id LIMIT %(limit)s"
+    "SELECT w.id, w.heads, s.id FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
+    " JOIN LATERAL (SELECT n.id, n.event, n.heads, n.person_at, n.session_id, n.at FROM hub.task_supervision n"
+    " WHERE n.task_id = s.task_id ORDER BY n.at DESC, n.id DESC LIMIT 1) w ON true"
+    " WHERE s.device_id = %(device)s AND s.state NOT IN ('stopped', 'failed') AND s.state = ANY(%(ended)s)"
+    " AND s.depth = 0 AND t.state <> 'closed' AND w.event = 'woken' AND w.session_id = s.id AND w.at > %(since)s"
+    " AND s.id = (SELECT x.id FROM hub.session x WHERE x.task_id = s.task_id AND x.depth = 0"
+    " ORDER BY x.created_at DESC, x.id DESC LIMIT 1)"
+    " AND NOT EXISTS (SELECT 1 FROM hub.task_supervision d WHERE d.wake_id = w.id AND d.event = 'delivered')"
+    " AND {person} IS NOT DISTINCT FROM w.person_at ORDER BY w.at, w.id LIMIT %(limit)s"
 )
+"""The wakes of the module docstring, read from the device's live sessions (the partial index `session_device_live`)
+and the newest row of each of their tasks, so the wakes of other devices are never read (ADR-1191)."""
 _NAMES = (
     "SELECT p.id::text, r.full_name, p.number FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE p.id = ANY(%s::uuid[])"
@@ -80,7 +82,7 @@ def listed(connection: Any, device: UUID, limit: int, now: datetime) -> list[dic
         "since": now - LIST_WINDOW,
         "limit": max(limit, 0),
     }
-    rows = connection.execute(_LISTED.format(person=person_input("w.task_id")), params).fetchall()
+    rows = connection.execute(_LISTED.format(person=person_input("s.task_id")), params).fetchall()
     ids = sorted({head["id"] for _wake, heads, _session in rows for head in heads})
     found = connection.execute(_NAMES, (ids,)).fetchall() if ids else []
     names = {row[0]: (row[1], row[2]) for row in found}

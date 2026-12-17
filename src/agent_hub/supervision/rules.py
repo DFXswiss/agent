@@ -17,9 +17,12 @@ earlier rows of `hub.task_supervision`.
 
 - a `Case` whose key has no wake under the same input of a person: `woken`, unless `MAX_WAKES` wakes were given under
   that input already, then `escalated` with the reason `limit`;
-- a `Case` whose wake was delivered and whose session ended a turn after the delivery without changing what is
-  unfinished: `escalated` with `no_progress`;
-- a `Case` whose wake was not delivered within `DELIVERY_BOUND`: `escalated` with `undelivered`;
+- a `Case` whose session ended a turn normally after the wake without changing what is unfinished: `escalated` with
+  `no_progress`, whether or not the device has reported the delivery yet - a report that failed (a transport error,
+  a `503`) is repeated only after the session took the prompt and ended that turn, so the hub's time of the
+  `delivered` row is no bound of the turn;
+- a `Case` whose wake was not reported delivered within `DELIVERY_BOUND` and whose session ended no turn after it:
+  `escalated` with `undelivered`;
 - `RESOLVED` while the task's newest row is `escalated`: `cleared`.
 
 Nothing else writes a row: a case that is already escalated is escalated once, so neither a wake nor an escalation
@@ -176,10 +179,12 @@ def _escalated(newest: Row | None, found: Case, facts: Facts) -> bool:
 
 
 def _after_wake(facts: Facts, rows: Sequence[Row], wake: Row, found: Case, now: datetime) -> Decision | None:
-    """The decision on a case that has its wake: `undelivered` past the bound, `no_progress` after a turn that ended
-    after the delivery, else nothing."""
-    delivered = next((row for row in rows if row.event == DELIVERED and row.wake_id == wake.id), None)
-    if delivered is None:
-        return Decision(ESCALATED, UNDELIVERED, found) if now - wake.at >= DELIVERY_BOUND else None
+    """The decision on a case that has its wake: `no_progress` after a turn that ended after the wake, whether or not
+    its delivery was reported yet (a report that failed is repeated after that turn); else `undelivered` when the
+    delivery was not reported within the bound; else nothing."""
     ended = facts.turn_ended_at
-    return Decision(ESCALATED, NO_PROGRESS, found) if ended is not None and ended > delivered.at else None
+    if ended is not None and ended > wake.at:
+        return Decision(ESCALATED, NO_PROGRESS, found)
+    if any(row.event == DELIVERED and row.wake_id == wake.id for row in rows):
+        return None
+    return Decision(ESCALATED, UNDELIVERED, found) if now - wake.at >= DELIVERY_BOUND else None

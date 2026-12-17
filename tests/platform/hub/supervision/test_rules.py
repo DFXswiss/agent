@@ -108,18 +108,30 @@ def test_a_case_names_only_the_unfinished_pull_requests(attention: tuple[str, st
 
 def test_decide_wakes_once_then_waits_for_the_delivery_and_escalates_an_undelivered_wake() -> None:
     assert rules.decide(_facts(), [], NOW) == Decision(rules.WOKEN, case=Case(rules.key_of([OPEN]), (OPEN,)))
-    woken = _row(rules.WOKEN, at=NOW - rules.DELIVERY_BOUND + timedelta(seconds=1))
-    assert rules.decide(_facts(), [woken], NOW) is None
+    # the turn the wake follows ended before the wake, and no turn ended after it
+    person, ended = NOW - timedelta(minutes=30), NOW - timedelta(minutes=20)
+    facts = _facts(person_at=person, turn_ended_at=ended)
+    woken = _row(rules.WOKEN, at=NOW - rules.DELIVERY_BOUND + timedelta(seconds=1), person_at=person)
+    assert rules.decide(facts, [woken], NOW) is None
     late = replace(woken, at=NOW - rules.DELIVERY_BOUND)
-    assert rules.decide(_facts(), [late], NOW) == Decision(rules.ESCALATED, rules.UNDELIVERED, FOUND)
+    assert rules.decide(facts, [late], NOW) == Decision(rules.ESCALATED, rules.UNDELIVERED, FOUND)
+    same = replace(woken, at=ended)  # a turn end at the wake's own time is no turn after it
+    assert rules.decide(facts, [same], NOW) == Decision(rules.ESCALATED, rules.UNDELIVERED, FOUND)
 
 
 def test_decide_escalates_a_delivered_wake_without_progress_once() -> None:
     woken = _row(rules.WOKEN, at=ENDED - timedelta(minutes=3))
     delivered = _row(rules.DELIVERED, at=ENDED - timedelta(minutes=2), id=UUID(int=200), wake_id=woken.id)
     assert rules.decide(_facts(), [woken, delivered], NOW) == Decision(rules.ESCALATED, rules.NO_PROGRESS, FOUND)
-    working = replace(delivered, at=ENDED + timedelta(seconds=1))  # the turn after the delivery has not ended yet
-    assert rules.decide(_facts(), [woken, working], NOW) is None
+    # a report that failed is repeated after the turn the wake started: its late time is no bound of that turn
+    late = replace(delivered, at=ENDED + timedelta(seconds=1))
+    assert rules.decide(_facts(), [woken, late], NOW) == Decision(rules.ESCALATED, rules.NO_PROGRESS, FOUND)
+    # a turn that ended after the wake is judged also while no delivery was reported, even before the bound
+    assert rules.decide(_facts(), [woken], NOW) == Decision(rules.ESCALATED, rules.NO_PROGRESS, FOUND)
+    # the wake's own turn has not ended yet: delivered, no turn end after the wake, nothing to decide
+    before = replace(woken, at=ENDED + timedelta(seconds=1))
+    delivered_before = replace(delivered, at=ENDED + timedelta(seconds=2), wake_id=before.id)
+    assert rules.decide(_facts(), [before, delivered_before], NOW + rules.DELIVERY_BOUND) is None
     escalated = _row(rules.ESCALATED, reason=rules.NO_PROGRESS, id=UUID(int=300))
     assert rules.decide(_facts(), [woken, delivered, escalated], NOW) is None  # never twice
     other = _row(rules.ESCALATED, key="0" * 64, reason=rules.SPENT, id=UUID(int=301))

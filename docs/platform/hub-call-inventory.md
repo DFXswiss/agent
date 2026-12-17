@@ -670,6 +670,16 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - The head is not slower than the base: its p50 and p95 are equal or lower on every route, its p99 within 1.5 ms; one request of 2,000 at the head (100.9 ms) and one of the coordinator's 1,600 (105.8 ms) went over 100 ms, single requests the base shows just below it (98.4 ms).
 - By the decision of 2026-12-16 in task 01a27f02 ("If the head is not slower than the base within noise, the outliers are the VM"), these single requests are the contention of the shared work VM and no violation.
 - Partly measured because a request over 100 ms was seen on a shared VM: a run on a dedicated machine would make it held.
+- ADR-1490 adds the kind `supervision` to both routes and one correlated subquery (the task's newest row of `hub.task_supervision`, by the index `task_supervision_task`) to the attention statement `_INPUTS`.
+- Measured 2026-12-17 for #1490 on one 4-core work VM, interleaved base, head, base, head over two rounds, 200 warm requests per route and run after 20 unmeasured ones, with the repository's `_measure` (slowest, p99 and median in ms), base c3ce65b (develop) and head of #1490 after its repair.
+- Kind `monitor` (`tests/platform/hub/monitorops/test_notices_timing.py`), GET: base 3.4, 3.3, 2.8 and 3.2, 3.2, 2.8; head 4.4, 4.3, 3.3 and 4.1, 3.9, 3.2.
+- Kind `monitor`, POST delivered: base 19.5, 18.5, 14.7 and 17.1, 17.0, 14.5; head 18.4, 17.2, 14.4 and 18.5, 18.4, 14.3; held, refused and a repeated delivered stay at or below 4.9 on both sides.
+- Kind `supervision` (head only, `tests/platform/hub/supervision/test_supervision_timing.py`): 100 wakes of the measured device (99 listed), 20,000 wakes of the last day of 2,000 idle main sessions on another device and 200,000 older rows, beside the monitor test's volume.
+- Its GET: 6.5, 6.3, 4.9 in both rounds; held 3.4, 3.3, 2.4 and 2.8, 2.8, 2.4; refused 5.1, 3.7, 2.5 and 4.6, 3.1, 2.5; delivered 4.0, 3.8, 3.3 and 5.7, 5.7, 3.5; delivered again 4.2, 4.2, 2.9 and 3.8, 3.8, 2.9.
+- Before its repair the list of wakes read every wake of the last day of every device (16.8 ms in the database, GET 99.5, 88.7, 18.6 at this volume); it now starts from the live sessions of the calling device (`session_device_live`) and the newest row of each of their tasks (0.5 ms in the database).
+- `_INPUTS`, through `PUT /v1/tasks/{task}/fields` with a change of the status (it refreshes the attention record): base 8.3, 8.1, 6.2 and 9.4, 8.5, 6.1; head 8.6, 8.4, 6.3 and 8.6, 8.3, 6.2, and for a task with its wake and 2,000 older rows of its own 8.5, 8.4, 7.0 and 8.3, 8.0, 6.6.
+- The coordinator's kind in the same head runs: GET 6.8, 6.6, 6.0 and 6.8, 6.7, 5.7; every POST at or below 4.5.
+- No request of #1490's measurement went over 100 ms.
 
 ## Findings
 

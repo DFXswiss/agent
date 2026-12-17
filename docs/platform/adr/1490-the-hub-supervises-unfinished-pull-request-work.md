@@ -54,7 +54,8 @@ The job `supervision.sweep` decides every candidate task once a minute, each in 
 - Not now (`wait`): the session did not end its turn normally after the newest input of a person (it works, starts, failed, a person's prompt waits), the turn ended less than two minutes ago, an operation of the task runs, the hub has not read a pull request since the turn ended, or the attention record is anything but `merge`, `done/idle` or `blocked/pulls_unfinished`.
   So a question, an approval, a refused operation, a credit or quota wait, an urgency hold, a GitHub or model wait and an untold conflict keep their own record and their own way on.
 - A case: the hub wakes the session once for the set of unfinished pull requests and their heads (`woken`).
-- It escalates the case once, as `blocked/pulls_unfinished`, when the session ended a turn after the wake was delivered and the set did not change (`no_progress`), when the wake was not delivered within 15 minutes (`undelivered`), or when two wakes were given under the same input of a person already (`limit`).
+- It escalates the case once, as `blocked/pulls_unfinished`, when the session ended a turn normally after the wake and the set did not change (`no_progress`), when the wake was not reported delivered within 15 minutes and the session ended no turn after it (`undelivered`), or when two wakes were given under the same input of a person already (`limit`).
+- `no_progress` is judged against the time of the wake, not the time of the delivery report: a report that failed (a transport error, a `503`) is repeated only after the session took the prompt and ended that turn, so the report's time says nothing about the turn.
 - A new head is progress: it is a new case under the same input and gets the second wake.
 - An escalation is cleared (`cleared`) once nothing is to supervise; a new input of a person lifts it at once, because the attention record counts it only under the input it was made under.
 
