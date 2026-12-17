@@ -205,7 +205,7 @@ function Summary({
   const handled = work && label !== null && label.kind === 'handle';
   return (
     <section
-      className="flex min-w-0 flex-col gap-3 rounded border border-gray-200 p-3"
+      className="flex min-w-0 flex-col gap-4 rounded border border-gray-200 p-4"
       aria-labelledby={id}
       data-testid="task.details.summary"
     >

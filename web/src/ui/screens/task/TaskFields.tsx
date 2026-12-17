@@ -70,7 +70,7 @@ export function useDraft<T>(store: Store, key: string): [T | null, (next: T | nu
   return [value, set];
 }
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm';
+const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm';
 const PRIMARY = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50';
 
 /** One field of the panel: its label and value. */
@@ -175,7 +175,7 @@ export function TaskFields({
   };
   return (
     <section
-      className="flex flex-col gap-3 rounded border border-gray-200 p-3"
+      className="flex flex-col gap-4 rounded border border-gray-200 p-4"
       aria-labelledby={`${statusId}-heading`}
       data-testid="task.fields"
     >
@@ -264,7 +264,7 @@ export function TaskFields({
         </dl>
       ) : (
         <form
-          className="flex flex-col gap-3"
+          className="flex flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault();
             void save(editing);
@@ -355,7 +355,7 @@ export function StartAgent({
     }
   };
   return (
-    <div className="flex flex-col gap-2 border-t border-gray-200 pt-3" data-testid="task.start">
+    <div className="flex flex-col gap-2 border-t border-gray-200 pt-4" data-testid="task.start">
       <p className="text-sm text-gray-700">{t('tickets.start.none')}</p>
       {writer && text === null && (
         <button

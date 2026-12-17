@@ -41,7 +41,7 @@ import { ScanStatus } from '../tasks/TaskTable';
 import '../../../core/i18n/lazy/ticketing';
 import '../../../core/i18n/lazy/work';
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm disabled:opacity-50';
+const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm disabled:opacity-50';
 const INPUT = 'min-h-11 min-w-0 rounded border border-gray-300 px-2';
 /** Candidates shown at most while picking a task. */
 export const CANDIDATES = 8;
@@ -404,7 +404,7 @@ export function TaskLinks({ row, writer }: { readonly row: TaskRow; readonly wri
     }
   };
   return (
-    <div className="flex flex-col gap-2 border-t border-gray-200 pt-3" data-testid="task.links">
+    <div className="flex flex-col gap-2 border-t border-gray-200 pt-4" data-testid="task.links">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 id={`${id}-heading`} className="text-sm font-semibold">
           {t('ticketing.links.heading')}

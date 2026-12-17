@@ -179,7 +179,7 @@ function GroupedRows({
   const waitsIn =
     movable && drag.state.phase === 'pending' && group.collapsed.includes(drag.state.to) ? drag.state : null;
   return (
-    <div className="flex flex-col gap-3" data-testid="tasks.groups" data-group-by={group.by}>
+    <div className="flex flex-col gap-4" data-testid="tasks.groups" data-group-by={group.by}>
       <UnresolvedOpeners rows={unresolved} />
       {movable && <Announcer drag={drag} testId="tasks.move.live" />}
       {groups.map(({ key, rows: members }) => {
@@ -209,7 +209,7 @@ function GroupedRows({
             {waitsIn?.to === key && (
               <p
                 id={pendingId}
-                className="flex flex-wrap items-center gap-2 px-3 text-sm text-theme-text-muted"
+                className="flex flex-wrap items-center gap-2 px-4 text-sm text-theme-text-muted"
                 data-testid="tasks.group.pending"
               >
                 <PendingMark testId="tasks.group.pending.mark" />
@@ -217,7 +217,7 @@ function GroupedRows({
               </p>
             )}
             {lifted && members.length === 0 && (
-              <p className="rounded border border-dashed border-theme-border-strong px-3 py-3 text-sm text-theme-text-muted">
+              <p className="rounded border border-dashed border-theme-border-strong px-4 py-4 text-sm text-theme-text-muted">
                 {t('work.dnd.target', { target: group.name(key) })}
               </p>
             )}
@@ -562,7 +562,7 @@ export function TaskTable({
             view.binding !== null && (
               <button
                 type="button"
-                className="min-h-11 self-start rounded border border-gray-300 px-3 text-sm disabled:opacity-50"
+                className="min-h-11 self-start rounded border border-gray-300 px-4 text-sm disabled:opacity-50"
                 disabled={view.busy}
                 onClick={() => void loadOverviewMore(app.tasks, query)}
                 data-testid="tasks.more"
@@ -579,7 +579,7 @@ export function TaskTable({
           }
         >
           {layout === 'list' && (
-            <div className="hidden grid-cols-[minmax(0,3fr)_minmax(7rem,1fr)_minmax(10rem,1.35fr)_minmax(7rem,1fr)_minmax(10rem,1.2fr)] gap-4 border-b border-gray-200 bg-gray-50 px-4 py-3 text-xs font-semibold uppercase tracking-wide text-gray-600 md:grid">
+            <div className="hidden grid-cols-[minmax(0,3fr)_minmax(7rem,1fr)_minmax(10rem,1.35fr)_minmax(7rem,1fr)_minmax(10rem,1.2fr)] gap-4 border-b border-gray-200 bg-gray-50 px-4 py-4 text-xs font-semibold uppercase tracking-wide text-gray-600 md:grid">
               <span>{t('tasks.column.title')}</span>
               <span>{t('tasks.column.workgroup')}</span>
               <span>{t('tasks.column.status')}</span>
@@ -652,7 +652,7 @@ export function TaskBoard({
   );
   const shown = wide ? BOARD_COLUMNS : [selected];
   return (
-    <section className="flex flex-col gap-3" data-testid="tasks.board">
+    <section className="flex flex-col gap-4" data-testid="tasks.board">
       <div className="md:hidden">
         <ToggleGroup
           value={selected}
@@ -664,14 +664,14 @@ export function TaskBoard({
           fill
         />
       </div>
-      <div className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-4">
+      <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-4">
         {shown.map((column) => (
           <section
             key={column}
-            className="min-w-0 rounded-lg border border-gray-200 bg-gray-50 p-3"
+            className="min-w-0 rounded-lg border border-gray-200 bg-gray-50 p-4"
             data-testid={`tasks.board.column.${column}`}
           >
-            <h2 className="mb-3 flex items-center justify-between gap-2 font-semibold">
+            <h2 className="mb-4 flex items-center justify-between gap-2 font-semibold">
               <span>{t(`tasks.board.${column}`)}</span>
               <span className="rounded bg-gray-200 px-2 py-1 text-xs">{columns.get(column)!.length}</span>
             </h2>

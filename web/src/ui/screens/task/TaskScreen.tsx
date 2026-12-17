@@ -124,7 +124,7 @@ function TaskMenu({ task }: { readonly task: TaskRow }) {
           <span className="text-sm">{t('task.close.confirm')}</span>
           <button
             type="button"
-            className="min-h-11 rounded bg-red-700 px-3 text-white"
+            className="min-h-11 rounded bg-red-700 px-4 text-white"
             onClick={() => void close()}
             data-testid="task.close.confirm"
           >
@@ -132,7 +132,7 @@ function TaskMenu({ task }: { readonly task: TaskRow }) {
           </button>
           <button
             type="button"
-            className="min-h-11 rounded border border-gray-300 px-3"
+            className="min-h-11 rounded border border-gray-300 px-4"
             onClick={() => setConfirm(false)}
             data-testid="task.close.cancel"
           >
@@ -142,7 +142,7 @@ function TaskMenu({ task }: { readonly task: TaskRow }) {
       ) : (
         <button
           type="button"
-          className="min-h-11 rounded border border-gray-300 px-3 text-sm"
+          className="min-h-11 rounded border border-gray-300 px-4 text-sm"
           onClick={() => setConfirm(true)}
           data-testid="task.close"
         >
@@ -207,7 +207,7 @@ function ProtocolPage({
     >
       {/* over the whole window no theme is applied to the document; in the frame the frame keeps its theme */}
       {full && <OwnLook />}
-      <header className="flex min-w-0 items-center gap-3 border-b border-white/10 px-2 text-xs">
+      <header className="flex min-w-0 items-center gap-4 border-b border-white/10 px-2 text-xs">
         <Link
           to={back ?? `/o/${encodeURIComponent(row.org_id)}/w/${encodeURIComponent(row.wg_id)}`}
           className="flex min-h-11 shrink-0 items-center px-1 text-gray-300 hover:text-white"

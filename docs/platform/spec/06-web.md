@@ -5273,13 +5273,15 @@ The rules of the DFX Work design for every page of the app (the parts with a loo
 
 - **Spacing.**
   Padding, margins and gaps take 8, 16, 24 or 32 px.
+  Inside one item - between a mark and its word, a label and its value, the lines of one row - they may also take 2 or 4 px.
   A page has an inset of 16 px below `md`, 24 px from `md` and 32 px beside the full sidebar from `lg`, and 24 px between its blocks from `md`.
   The pages of the entry flow keep their narrow column with 24 px on every side (sign-in, connect, invite, recovery), and the public page of the offers keeps 16 px: they are no pages of a signed-in person's work.
   The error pages (`ui/screens/errors/ErrorLayout.tsx`) keep the narrow column of the entry flow with 24 px on every side, since they also stand before the sign-in.
   The task page (`ui/screens/task/TaskScreen.tsx`) keeps 16 px.
   A negative margin that keeps a 44 px touch target inside the height of its line is no spacing and keeps its value.
 - **Type.**
-  Text is 14 px (the body's size); a page heading is 26 px bold with tight tracking, a section heading 16 px semibold.
+  Text is 14 px (the body's size); a page heading is 26 px bold with tight tracking.
+  A section heading is semibold or bold and keeps the size of its place.
   The pages with their own inset above keep their own page heading: the entry flow, the offers page and the error pages have a 24 px heading, the task page its 20 px title.
   A text field keeps 16 px on a touch screen, where a smaller field makes the browser zoom.
   The monospace font is for IDs, times and counts only.

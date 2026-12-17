@@ -48,7 +48,7 @@ export function WorkDetails({
       data-layout="columns"
     >
       <section
-        className="flex min-w-0 flex-col gap-2 rounded border border-gray-200 p-3 lg:col-start-3 lg:row-start-1"
+        className="flex min-w-0 flex-col gap-2 rounded border border-gray-200 p-4 lg:col-start-3 lg:row-start-1"
         aria-label={t('work.page.status.label')}
         data-testid="task.details.status"
       >

@@ -133,12 +133,12 @@ export function DetailColumn({ row, writer, directory }: DetailSectionProps & { 
   const { t } = useI18n();
   return (
     <section
-      className="flex min-w-0 flex-col gap-3 rounded border border-gray-200 p-3"
+      className="flex min-w-0 flex-col gap-4 rounded border border-gray-200 p-4"
       aria-label={t('work.page.details')}
       data-testid="task.detail"
     >
       <h2 className="font-semibold">{t('work.page.details')}</h2>
-      <dl className="flex min-w-0 flex-col gap-3">
+      <dl className="flex min-w-0 flex-col gap-4">
         {DETAIL_SECTIONS.map(({ id, Component }) => (
           <Component key={id} row={row as WorkRow} writer={writer} directory={directory} />
         ))}
