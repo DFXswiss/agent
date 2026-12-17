@@ -232,6 +232,7 @@ The hub is operated as exactly one process
     `coordinator_check_triage` is the switch of the triage of red checks in the working mode `coordinator` (ADR-1467 §4); no route of the hub is behind it.
     `coordinator_review_carry` is the switch of the carry-over of Review 1 and Review 2 in the working mode `coordinator` (ADR-1468); no route of the hub is behind it.
     `coordinator_review1_scope` is the switch of the scoped Review 1 of a later round in the working mode `coordinator` (ADR-1476); no route of the hub is behind it.
+    `coordinator_base_merge` is the switch of the prepared base merge in the working mode `coordinator` (ADR-1469); no route of the hub is behind it.
     A feature on for `local` and off for `prd` is off in production only through its DNS host (the decision of ADR-906 §11): a production hub's public URL names a DNS host with a zone (`agent_hub.config.parse_public_url` refuses an IP address as its host), never a single-label name such as `localhost`, the one kind of host that reads as `local`.
     Absent from a hub before the switches, which every client reads as off
 - Endpoint: `GET /v1/public/vm-offers` **(rule E-84 point 8, ADR-1085 D14)**

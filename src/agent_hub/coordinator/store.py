@@ -9,7 +9,9 @@
   facts name the runs an older clean review could carry over to the head (`carry.candidates`), and always whether the
   light checks have a run on the head (ADR-1468). While the switch `coordinator_review1_scope` is on and the reader
   reads the repository, they name whether an earlier head has a clean Review 1, so the hub can scope Review 1 of the
-  head (ADR-1476; also in a private repository).
+  head (ADR-1476; also in a private repository). While the switch `coordinator_base_merge` is on, a conflicting head
+  also has the files both sides changed from its fresh facts (`basemerge.taken`, ADR-1469), or is pending until they
+  are built.
 - `step`: one decision of one task in the caller's transaction: the mode's row of `hub.task_mode` is taken
   `FOR UPDATE SKIP LOCKED` (a row another transaction holds is decided by the next pass, nothing waits), the machine
   decides (`machine.decide`), a changed state is written to `driver_state` and a new step is audited
@@ -46,7 +48,7 @@ from agent_hub.features import (
 from agent_hub.modes import store as modes
 from agent_hub.sessions.taskstate import TaskRow
 
-from . import machine
+from . import basemerge, machine
 
 Connection = psycopg.Connection[Any]
 MODE = "coordinator"
@@ -174,6 +176,7 @@ def facts(
     carriable = found_runs if carry_on and not private else frozenset()
     session, device = connection.execute(_SESSION, (task_id,)).fetchone() or (None, None)
     merge = mergeable if current else "unknown"  # ADR-1137 keeps the last answer
+    prepared = merge == "conflict" and basemerge.enabled(switches)  # ADR-1469: the files of both sides
     found = machine.Facts(
         repo=repo,
         number=number,
@@ -194,6 +197,8 @@ def facts(
         light_ran=pull[13] == head and built is not None and built.get("light_missing") is False,
         scopable=scope_on and 1 in found_runs,
         scope_on=scope_on,
+        overlap=basemerge.taken(kept) if prepared and kept is not None else None,
+        overlap_pending=prepared and not usable,
         rerun=rerun,
         stale=stale,
     )

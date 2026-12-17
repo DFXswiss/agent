@@ -54,7 +54,8 @@ class Scene:
         self.triaged: list[bool] = []
         guard = SimpleNamespace(paused_until=lambda _at: None, reconcile_seconds=lambda _at: 60)
         self.reader = pull_reader.Reader(SimpleNamespace(guard=guard))  # type: ignore[arg-type]
-        config = SimpleNamespace(features=OFF)  # the carry-over of ADR-1468 off: this suite reads no coordinator
+        # the carry-over of ADR-1468 and the base merge of ADR-1469 off: this suite reads no coordinator
+        config = SimpleNamespace(features=OFF)
         self.context = SimpleNamespace(pool=self.desk.hub.pool, clock=self.desk.hub.clock, config=config)
 
         async def nothing(*_args: Any) -> None:

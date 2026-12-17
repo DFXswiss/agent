@@ -11,7 +11,8 @@ The order of the steps is today's process of the harness rules, moved unchanged 
 3. Nothing is decided while the session's turn runs or its job is not delivered yet: a session that pushes in steps is
    never reviewed in the middle of its work.
 4. A conflict GitHub reports for the head: the job `conflict` - unless auto-fix (ADR-1088) orders it, then the machine
-   waits in `conflict`.
+   waits in `conflict`. With the switch `coordinator_base_merge` (ADR-1469) the job names the files both sides changed,
+   and it waits up to `PREPARE_WAIT` in `conflict` for the build that lists them.
 5. Review 1, then Review 2 of the head (the newest comment of each run that names the head): none yet - the job
    `review_1` / `review_2`, which the session starts as a subagent and whose findings it fixes in the same job (a run
    posts its comment only without a defect, as today); no result within `REVIEW_WAIT`, or an invalid record, starts
@@ -88,6 +89,8 @@ EVIDENCE = (TREE, PATCH_ID)
 """What proved a carried run's own diff the same: the identical tree, or the identical patch-id of the own diff."""
 CARRY_WAIT = timedelta(minutes=10)
 LIGHT_WAIT = timedelta(minutes=15)
+PREPARE_WAIT = timedelta(minutes=10)
+"""How long a conflict job waits for the hub's list of the files of both sides (ADR-1469); then it goes without."""
 RERUN_WAIT = timedelta(minutes=15)
 """How long the machine waits for a re-run to show after the job `rerun` (ADR-1467): the same attempts still red after
 it give the job `fix_checks`."""
@@ -231,6 +234,11 @@ class Facts:
     clean Review 1: the hub can scope Review 1 of the head (ADR-1476)."""
     scope_on: bool = False
     """The switch `coordinator_review1_scope` is on: only then does a scope go into the job (ADR-1476)."""
+    overlap: tuple[tuple[str, ...], int] | None = None
+    """The files both sides changed since the merge base, kept by the hub's reader for a conflicting head, and the
+    count of all (ADR-1469, `basemerge.taken`); None when the hub holds no such list."""
+    overlap_pending: bool = False
+    """The switch `coordinator_base_merge` is on and the facts of the conflicting head are not built yet (ADR-1469)."""
     rerun: Runs = ()
     """The red runs of the head the hub may re-run once (ADR-1467, `store.triage_of`); empty without the triage."""
     stale: int = 0
@@ -263,10 +271,13 @@ class Order:
     head itself (ADR-1468)."""
     scope: Scope | None = None
     """The hub's scope of the job `review_1` of a later head (ADR-1476), None for a review of the whole diff."""
+    paths: tuple[str, ...] | None = None
+    overlap: int | None = None
     runs: Runs = ()
 
     def json(self) -> dict[str, Any]:
         return {
+            **_overlap_json(self),
             "id": str(self.id),
             "kind": self.kind,
             "head": self.head,
@@ -305,7 +316,23 @@ class Order:
             session_id=None if session is None else UUID(session),
             carried=(carried[0], carried[1]),
             scope=None if scope is None else Scope.of(scope),
+            **_overlap_of(value),
         )
+
+
+def _overlap_json(order: Order) -> dict[str, Any]:
+    """The list of a conflict job (ADR-1469) in its JSON; nothing for a job without one, so a state of ADR-1417 is
+    written as before."""
+    if order.paths is None:
+        return {}
+    return {"paths": list(order.paths), "overlap": order.overlap}
+
+
+def _overlap_of(value: Mapping[str, Any]) -> dict[str, Any]:
+    """The list of a conflict job from its JSON (`_overlap_json`); a stored job without one has none."""
+    if value.get("paths") is None:
+        return {}
+    return {"paths": tuple(value["paths"]), "overlap": value["overlap"]}
 
 
 @dataclass(frozen=True)
@@ -466,7 +493,13 @@ def _conflict(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
         return state if state.step == CONFLICT else _step(state, CONFLICT, now)
     if _fixing(state, CONFLICT):
         return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
-    return _round(state, CONFLICT, now, make_id)
+    if facts.overlap_pending:  # ADR-1469: the hub's list of the files of both sides comes with the next build
+        if state.step != CONFLICT:
+            return _step(state, CONFLICT, now)
+        if now - _began(state) <= PREPARE_WAIT:
+            return state
+    paths = {} if facts.overlap is None else {"paths": facts.overlap[0], "overlap": facts.overlap[1]}
+    return _round(state, CONFLICT, now, make_id, **paths)
 
 
 def _review(
