@@ -9,7 +9,9 @@
 //   preview), the course of "net x% free" over time (`FreeChart`, ADR-091
 //   section 3c: one line per category and provider, with the preview, ADR-091 section 3d) and the token use per hour
 //   as bars over the range of its switch (`TokenUseChart`: the whole workspace with `workspace_usage`, ADR-896 section 8;
-//   else `HoursChart`, SUB-HOURS). Below them only the subscriptions that ask their
+//   else `HoursChart`, SUB-HOURS), both in one collapsible monitoring section with its lock (`calm/Disclosure.tsx`):
+//   open as decided, opened again by itself while "Usable now" or "Action needed" is red (`countsNeedAttention`),
+//   the figures above it always in sight. Below them only the subscriptions that ask their
 //   owner for a login or a check (exactly the ones "Action needed" counts, the page's rows whose key the hub names in
 //   `owner_requests`: the first three in the open, the next ten behind a closed line of their own and, for more,
 //   "Show all {n}" to `/subscriptions/all?waiting=1`, the full list of exactly them), and the list itself closed behind
@@ -53,7 +55,12 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
-import { leastFreeFirst, overviewCounts, waiting } from '../../../core/subscriptions/overview-view';
+import {
+  countsNeedAttention,
+  leastFreeFirst,
+  overviewCounts,
+  waiting,
+} from '../../../core/subscriptions/overview-view';
 import { LOGIN_PARAM, opening, startLoginPath } from '../../../core/subscriptions/subscriptions';
 import {
   DEFAULT_HISTORY_RANGE,
@@ -352,6 +359,8 @@ function Rows({
                 summary={t('subscriptions.acting.more', { n: formatNumber(acting.length - ACTING_LIMIT, locale) })}
                 urlKey={WAITING_KEY}
                 inline
+                lockId="subscriptions.waiting"
+                name={t('subscriptions.acting')}
                 testId="subscriptions.acting.more"
               >
                 <OverviewList
@@ -384,6 +393,8 @@ function Rows({
             summary={t(acting.length > 0 ? 'subscriptions.list.others' : 'subscriptions.list.show', { n: shown })}
             urlKey="list"
             inline
+            lockId="subscriptions.list"
+            name={t('subscriptions.list')}
             testId="subscriptions.rows"
           >
             <OverviewList
@@ -416,6 +427,7 @@ function Charts({
   use,
   foresee,
   onForesee,
+  attention,
 }: {
   readonly state: PageState;
   readonly variant: Variant;
@@ -425,33 +437,48 @@ function Charts({
   /** The switch "Preview" (ADR-091 section 3d), kept by the page: it stays while a switched variant is read. */
   readonly foresee: boolean;
   readonly onForesee: (on: boolean) => void;
+  /** The figures carry a warning in red: the section opens by itself. */
+  readonly attention: boolean;
 }) {
   const { t } = useTexts();
+  const label = t('subscriptions.charts');
   return (
-    // the course with its controls in the full form (`NetFree.tsx`; the start page of net free shows the compact one),
-    // the token use below it
-    <NetFreeChart
-      variant={variant}
-      ready={state.read.range === rangeId}
-      rangeId={rangeId}
-      onRange={onRange}
-      foresee={foresee}
-      onForesee={onForesee}
-      now={state.now}
-      fable={state.fable}
-      label={t('subscriptions.charts')}
-      testId="subscriptions.charts"
-      below={(course, range) => (
-        // the bars in the positions and colours of the course's lines (ADR-896)
-        <TokenUseChart
-          range={range}
-          course={variant.history?.series.map((series) => series.metric)}
-          axis={course.axis}
-          hours={use.hours}
-          workspace={use.workspace}
-        />
-      )}
-    />
+    // a collapsible monitoring section with its lock (`calm/Disclosure.tsx`), the figures always in sight: open, also
+    // while calm (the owner's decision of 2026-12-11, "Die Diagramme sind ja das Spannende"), and opened again by a
+    // warning in red of the figures (`countsNeedAttention`) after the person closed it
+    <Disclosure
+      summary={label}
+      heading={2}
+      attention={attention}
+      lockId="subscriptions.charts"
+      defaultOpen
+      testId="subscriptions.charts.section"
+    >
+      {/* the course with its controls in the full form (`NetFree.tsx`; the start page of net free shows the compact
+          one), the token use below it */}
+      <NetFreeChart
+        variant={variant}
+        ready={state.read.range === rangeId}
+        rangeId={rangeId}
+        onRange={onRange}
+        foresee={foresee}
+        onForesee={onForesee}
+        now={state.now}
+        fable={state.fable}
+        label={label}
+        testId="subscriptions.charts"
+        below={(course, range) => (
+          // the bars in the positions and colours of the course's lines (ADR-896)
+          <TokenUseChart
+            range={range}
+            course={variant.history?.series.map((series) => series.metric)}
+            axis={course.axis}
+            hours={use.hours}
+            workspace={use.workspace}
+          />
+        )}
+      />
+    </Disclosure>
   );
 }
 
@@ -492,7 +519,8 @@ export function SubscriptionsScreen() {
             {t('subscriptions.empty')}
           </p>
           {/* the page lists no subscription (no course): the token use per hour of other people's subscriptions, with
-              the range switch of its own (SUB-HOURS), open like the charts of a page with subscriptions */}
+              the range switch of its own (SUB-HOURS), open like the charts of a page with subscriptions; the page's
+              only chart, so no section of its own around it */}
           <section
             className="flex min-w-0 flex-col"
             aria-label={t('subscriptions.hours.title')}
@@ -522,6 +550,7 @@ export function SubscriptionsScreen() {
             use={use}
             foresee={foresee}
             onForesee={setForesee}
+            attention={countsNeedAttention(overviewCounts(page.entries, page.variant, page.asking))}
           />
           <Rows state={state} variant={page.variant} found={page.entries} asking={page.asking} />
         </>

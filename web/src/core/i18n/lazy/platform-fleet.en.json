@@ -107,6 +107,7 @@
   "vm.kind.ci": "CI VM",
   "vm.state.other": "Another state",
   "vm.values": "Values",
+  "device.values": "Measured values",
   "vm.cpu": "CPU",
   "vm.memory": "Memory (actual)",
   "vm.uptime": "Uptime",

@@ -14,6 +14,9 @@
 //   and "Devices: net free" below the chart, with the devices' "Net free over time" and the hourly charts of the used
 //   device capacity (`StartDeviceCapacity`, in the lazily loaded chunk of the screens like this page; its chart code
 //   loads on first use as on the monitoring page);
+// - the figure and the chart of the subscriptions, and the devices' part, are collapsible monitoring sections with
+//   their locks (`calm/Disclosure.tsx`): open by default as decided, the figure and the headings in sight while closed,
+//   the subscriptions' section opened again by itself on a warning in red of their figures (`countsNeedAttention`);
 // - the overview of the tasks (`NetFreeTasks`): the hub's numbers of the situations, each a link to its sub-page.
 //
 // The figure and the chart come from the reads "My subscriptions" makes, with the same rights (`useSubscriptionsRead`:
@@ -26,9 +29,11 @@
 // of that list, and `?new=1` "New task" of the workgroup the old composer preselected.
 import { useState } from 'react';
 import { Navigate, useParams, useSearchParams } from 'react-router-dom';
+import { orgSection } from '../../../core/calm/collapse';
 import { startDevicesOn } from '../../../core/monitoring/start-switch';
-import { overviewCounts } from '../../../core/subscriptions/overview-view';
+import { countsNeedAttention, overviewCounts } from '../../../core/subscriptions/overview-view';
 import { DEFAULT_HISTORY_RANGE } from '../../../core/subscriptions/summary';
+import { Disclosure } from '../../calm/Disclosure';
 import { Overview } from '../../calm/Overview';
 import { useChartCode } from '../../charts/Chart';
 import { newTaskTarget } from '../../../core/tasks/send';
@@ -72,11 +77,14 @@ export function HomeNetFreeScreen() {
   if (target !== null) return <Navigate to={target.to} replace />;
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
   const { page } = state;
+  const counts = page === null ? null : overviewCounts(page.entries, page.variant, page.asking);
+  const figure =
+    counts === null ? null : <Overview inline figures={[free(counts.workspace)]} testId="home.netfree.overview" />;
   return (
     <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4" data-testid="home.netfree">
       {/* the page's name for screen readers (one heading of level 1 per page); seen, the page needs none */}
       <h1 className="sr-only">{t('home.nav')}</h1>
-      {devices && (
+      {devices && (page === null || page.entries.size === 0) && (
         <h2 className="text-lg font-semibold" data-testid="home.netfree.heading">
           {t('subscriptions.start.heading')}
         </h2>
@@ -88,25 +96,36 @@ export function HomeNetFreeScreen() {
         </p>
       )}
       {page !== null && page.entries.size > 0 && (
-        <NetFreeChart
-          variant={page.variant}
-          ready={state.read.range === rangeId}
-          rangeId={rangeId}
-          onRange={setRangeId}
-          foresee={foresee}
-          onForesee={setForesee}
-          now={state.now}
-          fable={false}
-          testId="home.netfree.chart"
-          compact
-          lead={
-            <Overview
-              inline
-              figures={[free(overviewCounts(page.entries, page.variant, page.asking).workspace)]}
-              testId="home.netfree.overview"
-            />
+        // the course as a collapsible monitoring section with its lock: the figure stays in sight, the chart is open
+        // and opens again by itself on a warning of the subscriptions after it was closed (`calm/Disclosure.tsx`)
+        <Disclosure
+          summary={
+            <span data-testid={devices ? 'home.netfree.heading' : undefined}>{t('subscriptions.start.heading')}</span>
           }
-        />
+          name={t('subscriptions.start.heading')}
+          heading={2}
+          attention={countsNeedAttention(counts!)}
+          lockId={orgSection(org, 'home.subscriptions')}
+          // open while calm as well: the start page shows its chart at once (ADR-1189 section 1)
+          defaultOpen
+          // the figure in the row of the chart's controls while open (owner, 2026-12-15), below the heading while closed
+          lead={(open) => (open ? null : figure)}
+          testId="home.netfree.section"
+        >
+          <NetFreeChart
+            lead={figure}
+            variant={page.variant}
+            ready={state.read.range === rangeId}
+            rangeId={rangeId}
+            onRange={setRangeId}
+            foresee={foresee}
+            onForesee={setForesee}
+            now={state.now}
+            fable={false}
+            testId="home.netfree.chart"
+            compact
+          />
+        </Disclosure>
       )}
       {devices && <StartDeviceCapacity org={org} />}
       <NetFreeTasks org={org} />

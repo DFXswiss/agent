@@ -5571,6 +5571,17 @@ The pages are built from the shared building blocks of `web/src/ui/calm/` (ADR-7
 shell, the filter bar, the disclosure, the time label, the state label, the name with its ID on demand, the responsive
 table and the action group.
 
+**Collapsible monitoring sections with a lock.**
+A section or card that shows monitoring data (charts, measured values, groups of devices or VMs, usage) is the shared disclosure with a chevron and, beside it, a lock button of its own (`web/src/ui/calm/Disclosure.tsx`, `web/src/core/calm/collapse.ts`).
+Its heading, its summary figures and its warnings stay in sight while it is closed; links, controls, charts and the keyboard work as without it.
+It is closed while what it shows is calm and opens by itself while the page shows an existing warning or error of the hub for it; the client adds no threshold of its own.
+The exceptions of C6 above and the start page's device charts (ADR-1291) stay open while calm.
+The person's chevron choice stays over routine updates of the data; a new warning opens the section again.
+The lock pins the state shown at the moment it is locked, open or closed: while locked, neither the chevron (by mouse or keyboard) nor a warning changes it, across live updates, navigation and reloads.
+Unlocking resumes the automatic behaviour: a section with a warning opens, a calm one keeps its pinned state as the person's choice.
+The locks are a non-secret preference of this browser per signed-in user (`Prefs.collapseLocks`, `agent-platform.collapse-locks.<user>`), per section and per organization or device the section belongs to, followed across the tabs of the browser.
+The sections are those of `/subscriptions`, `/subscriptions/usage`, the start page `/o/:org`, `/o/:org/monitoring`, the device cards of `/o/:org/devices`, `/platform/fleet` and `/platform/fleet/:device`.
+
 A spec of the volume suite (`web/e2e/volume/`, with its large data set) opens every route at both sizes of C1 and
 checks C2, C3, C7, C8, C9 and C12 on what is visible; for C7 it fails on visible text that matches
 `\b\d{1,2}:\d{2}:\d{2}[.,]\d{3}\b` or an ISO time with milliseconds, for C8 on an element whose whole trimmed text is
