@@ -28,7 +28,9 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   webhook delivery - after `source_read_at`; a reconciliation that changes nothing is none), or the build is older than
   `REBUILD_S` (GitHub's merge commit and the workflow runs, which the reader does not follow; mostly `304`s) - never on
   every pass. The reader builds at most `PER_PASS` of them in each pass, after its own reads
-  (`agent_hub.pulls.reader`), on its loop and budget.
+  (`agent_hub.pulls.reader`), on its loop and budget. The build of a coordinator's pull request whose head GitHub
+  reports as conflicting also lists the files both sides changed, while the switch `coordinator_base_merge` is on
+  (`_CONFLICTED`, `agent_hub.coordinator.basemerge`, ADR-1469); auto-merge decides nothing on that list.
 - **Decided on** (`kept_many`, `facts_of`): the `conditions.Facts` of a link of a core repository for the decision,
   from the row of its pull request only while it is `fresh`: built for exactly the current head
   (`hub.core_pull.head_sha`) without a failure since, at most `MAX_AGE_S` ago, after the reader's newest change of the
@@ -62,6 +64,7 @@ from agent_hub.automerge import declared
 from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules import checks, methods, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
+from agent_hub.coordinator import basemerge
 from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
 from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
@@ -619,8 +622,14 @@ _COORDINATED = (
 """An open task with the working mode `coordinator` opened the pull request or names it in its title (ADR-1417, the
 pull request of `agent_hub.coordinator.store.facts`): the coordinator decides on these facts too, whatever auto-merge's
 setting of a link says; the facts merge nothing by themselves (module docstring, "Due")."""
+_CONFLICTED = (
+    f"(p.mergeable = 'conflict' AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha AND {_COORDINATED})"
+)
+"""GitHub reports a conflict for exactly the current head of a pull request the coordinator serves: its build also lists
+the files both sides changed (`agent_hub.coordinator.basemerge`, ADR-1469)."""
 _DUE = (
-    "SELECT p.repo_id, p.number, r.full_name, GREATEST(p.read_at, p.changed_at) FROM hub.core_pull p"
+    "SELECT p.repo_id, p.number, r.full_name, GREATEST(p.read_at, p.changed_at),"
+    f" coalesce({_CONFLICTED}, false) FROM hub.core_pull p"
     " JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.full_name IS NOT NULL AND r.read_error IS NULL"
@@ -633,18 +642,20 @@ _DUE = (
 @dataclass(frozen=True)
 class Due:
     """A pull request whose facts are due (`due`); `source_read_at` the reader's newest time of its row: of the last
-    write of the row or of the last change of its checks or review comments (`hub.core_pull.changed_at`)."""
+    write of the row or of the last change of its checks or review comments (`hub.core_pull.changed_at`);
+    `conflicted` whether its build also lists the files both sides changed (`_CONFLICTED`)."""
 
     repo_id: UUID
     number: int
     full_name: str
     source_read_at: datetime
+    conflicted: bool = False
 
 
 def due(connection: Connection, now: datetime, limit: int = PER_PASS) -> list[Due]:
     """The pull requests whose facts are due, the least recently built first (module docstring, "Due")."""
     rows = connection.execute(_DUE, {"stale": now - timedelta(seconds=REBUILD_S), "limit": limit}).fetchall()
-    return [Due(cast(UUID, row[0]), int(row[1]), str(row[2]), cast(datetime, row[3])) for row in rows]
+    return [Due(cast(UUID, row[0]), int(row[1]), str(row[2]), cast(datetime, row[3]), bool(row[4])) for row in rows]
 
 
 def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, now: datetime) -> None:
@@ -719,6 +730,8 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID]) -
         failure: str | None = None
         try:
             built = await build(read, pull.full_name, pull.number, protected=PROTECTED_PATHS, now=now)
+            if pull.conflicted and basemerge.enabled(context.config.features):
+                built = await basemerge.with_overlap(read, pull.full_name, built)  # ADR-1469: the files of both sides
         except GitHubAppError as error:
             if is_holding(error):
                 raise

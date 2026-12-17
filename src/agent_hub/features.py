@@ -123,6 +123,11 @@ AUTO_FIX_CONFLICTS = "auto_fix_conflicts"
 """The hub orders the fix of a confirmed merge conflict of a linked pull request as priority 1 (ADR-1088,
 `agent_hub.autofix`): while it is off no route, field, notification kind or event kind of it exists, and the watch of
 ADR-608 works as before."""
+COORDINATOR_BASE_MERGE = "coordinator_base_merge"
+"""The hub prepares the base merge of a pull request of the working mode `coordinator` (ADR-1469,
+`agent_hub.coordinator.basemerge`): its reader lists the files both sides changed since the merge base of a conflicting
+head, and the conflict job names them with the steps that avoid the known refusals. It acts only for tasks in the mode;
+while it is off the reader reads nothing of it and the conflict job is that of ADR-1417."""
 URGENCY_QUOTA_PAUSE = "urgency_quota_pause"
 """Tasks pause by their urgency while the free subscription quota of their organization is low (ADR-1148): the hold of
 `agent_hub.urgency.rule` over the access order, the hold of a task and the count of "My subscriptions". While it is off
@@ -146,6 +151,7 @@ FEATURES = (
     DEVICE_CAPACITY_CHARTS,
     PULLS_STALE_BY_PERSON,
     AUTO_FIX_CONFLICTS,
+    COORDINATOR_BASE_MERGE,
     START_DEVICE_CAPACITY,
     URGENCY_QUOTA_PAUSE,
 )

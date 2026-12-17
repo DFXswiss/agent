@@ -4,11 +4,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.autofix.delivery import prompt_id
@@ -99,11 +101,12 @@ def _checks(
     red: bool = False,
     head: str = HEAD,
     failure: str | None = None,
+    more: dict[str, Any] | None = None,
 ) -> None:
     """Auto-merge's facts of the head as the hub built them at `built` (`hub.core_pull_facts`, ADR-1316 P5), with a
-    later build's `failure` beside them when one is given; `source_read_at` is the row's newest read or change, as the
-    build records it (`hubfacts._DUE`)."""
-    facts = Jsonb({"checks": checks, "light_missing": light_missing, "red_checks": red})
+    later build's `failure` beside them when one is given and `more` facts (the list of ADR-1469); `source_read_at` is
+    the row's newest read or change, as the build records it (`hubfacts._DUE`)."""
+    facts = Jsonb({"checks": checks, "light_missing": light_missing, "red_checks": red, **(more or {})})
     ops.desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, failure,"
         " built_at, source_read_at) SELECT %s, %s, %s, %s, 'develop', %s, true, %s, %s,"
@@ -268,13 +271,111 @@ def test_a_conflict_waits_for_auto_fix_or_is_given_to_the_session(ops: Ops) -> N
         ops.desk.org,
         ops.scene.writer.id,
     )
+    listed = {"conflict_paths": {"paths": ["src/a.py"], "total": 1}}
+    _checks(ops, repo, "pending", built=now, more=listed)  # ADR-1469: the build of the head listed both sides' files
     assert _sweep(ops, now) == 1
-    assert _state(ops, task).order.kind == "conflict"  # type: ignore[union-attr]
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.paths, order.overlap) == ("conflict", ("src/a.py",), 1)
+    assert "Both sides changed 1 file(s) since the merge base (the hub's read): src/a.py." in texts.text(
+        order, REPO, NUMBER
+    )
     _set(ops, repo, mergeable_current=False)  # GitHub's answer is no longer current for the head
     with ops.hub.pool.connection() as connection:
         found = store.facts(connection, UUID(task), None, now)
     assert found is not None
     assert (found[0].mergeable, found[0].fixer, str(found[1])) == ("unknown", False, str(ops.device.id))
+
+
+def test_a_conflict_job_waits_a_while_for_the_list_and_a_hub_without_the_switch_lists_nothing(ops: Ops) -> None:
+    """ADR-1469: without fresh facts of the conflicting head the job waits in `conflict` (`PREPARE_WAIT`), then goes
+    without the list; facts of the head without a list (cut or unread) give the job without it at once; with the switch
+    off the facts name no list and nothing waits."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task, mergeable="conflict", mergeable_head_sha=HEAD, mergeable_current=True)
+    [(pull,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s", repo)
+    with ops.hub.pool.connection() as connection:
+        found = store.facts(connection, UUID(task), ops.hub.app.state.hub.config.features, now)
+        switched_off = store.facts(connection, UUID(task), None, now)
+    assert found is not None
+    assert switched_off is not None
+    assert (found[0].overlap, found[0].overlap_pending) == (None, True)
+    assert (switched_off[0].overlap, switched_off[0].overlap_pending) == (None, False)
+    ops.desk.execute(
+        "INSERT INTO hub.pr_fix_setting (pull_id, org_id, setting, set_by, set_at) VALUES (%s, %s, 'off', %s, now())",
+        pull,
+        ops.desk.org,
+        ops.scene.writer.id,
+    )
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 0
+    assert (_state(ops, task).step, _state(ops, task).order) == ("conflict", None)
+    assert _sweep(ops, now + machine.PREPARE_WAIT) == 0
+    assert _sweep(ops, now + machine.PREPARE_WAIT + timedelta(seconds=1)) == 1
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.paths) == ("conflict", None)
+    _checks(ops, repo, "pending", built=now, more={"conflict_paths": None})  # the list did not read
+    with ops.hub.pool.connection() as connection:
+        unread = store.facts(connection, UUID(task), ops.hub.app.state.hub.config.features, now)
+    assert unread is not None
+    assert (unread[0].overlap, unread[0].overlap_pending) == (None, False)
+
+
+def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting_head(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1469: the due pull request of a task in the mode whose current head GitHub reports as conflicting is built
+    with the list of the files both sides changed, kept with its facts; with the switch off, or for a head without a
+    current conflict, the build is auto-merge's alone (GitHub mocked)."""
+    now = _now(ops)
+    task, _session = _on(ops)
+    repo = _pull(ops, task, mergeable="conflict", mergeable_head_sha=HEAD, mergeable_current=True)
+
+    def due() -> dict[tuple[str, int], bool]:
+        with ops.hub.pool.connection() as connection:
+            return {(str(item.repo_id), item.number): item.conflicted for item in hubfacts.due(connection, now, 100)}
+
+    assert due()[(repo, NUMBER)] is True
+    _set(ops, repo, mergeable_head_sha="d" * 40)  # GitHub's answer is for another head
+    assert due()[(repo, NUMBER)] is False
+    _set(ops, repo, mergeable_head_sha=HEAD)
+
+    answers = {
+        f"/repos/{REPO}/compare/develop...{HEAD}": {"files": [{"filename": "src/a.py"}, {"filename": "b.md"}]},
+        f"/repos/{REPO}/compare/{HEAD}...develop": {"files": [{"filename": "src/a.py"}, {"filename": "c.py"}]},
+    }
+    asked: list[str] = []
+
+    class App:
+        async def rest(self, path: str, params: Any = None) -> Any:
+            asked.append(path)
+            return SimpleNamespace(data=answers[path], has_next=False)
+
+    async def build(_read: Any, name: str, number: int, *, protected: Any, now: Any) -> hubfacts.Built:
+        assert (name, number) == (REPO, NUMBER)
+        return hubfacts.Built(HEAD, "develop", {"checks": "pending"}, hubfacts.Checked(True))
+
+    monkeypatch.setattr(hubfacts, "build", build)
+
+    def run(switches: Any) -> dict[str, Any]:
+        context = SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=SimpleNamespace(features=switches))
+        app: Any = App()
+        asyncio.run(hubfacts.build_due(context, app, {UUID(repo): UUID(str(ops.desk.org))}))
+        [(facts,)] = ops.desk.rows("SELECT facts FROM hub.core_pull_facts WHERE repo_id = %s", repo)
+        return dict(facts)
+
+    assert run(None) == {"checks": "pending"}
+    assert asked == []
+    ops.desk.execute("UPDATE hub.core_pull_facts SET built_at = built_at - interval '1 hour' WHERE repo_id = %s", repo)
+    kept = run(ops.hub.app.state.hub.config.features)
+    assert kept == {"checks": "pending", "conflict_paths": {"paths": ["src/a.py"], "total": 1}}
+    assert asked == list(answers)
+    with ops.hub.pool.connection() as connection:
+        found = store.facts(connection, UUID(task), ops.hub.app.state.hub.config.features, now)
+    assert found is not None
+    assert (found[0].overlap, found[0].overlap_pending) == ((("src/a.py",), 1), False)
 
 
 def test_a_mode_switched_off_rests_and_on_again_starts_over(ops: Ops) -> None:
