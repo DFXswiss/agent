@@ -36,6 +36,7 @@ from agent_core.record.connection import parse_connection_string
 from agent_hub import cli
 from agent_hub.audit import recorder
 from agent_hub.config import HubConfig, LokiLogin
+from agent_hub.db import pool as pool_module
 from agent_hub.db.pool import POOL_OWNER, SESSION, configure, open_pool
 from agent_hub.device import signals as device_signals
 from agent_hub.errors import HubError
@@ -232,16 +233,14 @@ def counted(figures: timing.Timings, owner: str) -> dict[str, int]:
     return {item.shape.text: item.count for item in figures.snapshot().statements if item.owner == owner}
 
 
-def without_the_pool_check(counts: dict[str, int]) -> dict[str, int]:
-    """`counts` without the one check psycopg_pool runs on the connection it lends: its shape is that of the text the
-    installed `check_connection` sends. A KeyError when the check was not counted."""
+def pool_check_text() -> str:
+    """The shape of the text psycopg_pool's full check (`check_connection`) sends, which the hub's check
+    (`agent_hub.db.pool.check`) runs only for a connection that shows a sign of a break."""
     sent: list[str] = []
     probe = cast(psycopg.Connection[Any], SimpleNamespace(autocommit=True, execute=sent.append))
     ConnectionPool.check_connection(probe)
     [check] = sent
-    left = dict(counts)
-    left[timing.shape_of(check).text] -= 1
-    return {text: count for text, count in left.items() if count}
+    return timing.shape_of(check).text
 
 
 def request_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -546,7 +545,8 @@ def test_a_slow_request_writes_where_its_time_went(
     timed: HubHarness, lines: pytest.LogCaptureFixture, slow_bound: None
 ) -> None:
     """Below the bound no line `hub.slow`; above it one, with its statements and its wait for the pool (the pool's check
-    of the lent connection is part of it), named by the route's template. A long poll holds on purpose: no such line."""
+    of the lent connection is part of it; `test_the_waits_of_a_slow_request_add_up` holds a wait that shows), named by
+    the route's template. A long poll holds on purpose: no such line."""
     timing.configure(slow_seconds=60.0)
     assert timed.anon.get(f"/v1/test/timing/item/{PATH_ID}").status_code == 200
     assert slow_lines(lines) == []
@@ -558,7 +558,7 @@ def test_a_slow_request_writes_where_its_time_went(
     assert (found["method"], found["route"], found["kind"], found["status"]) == ("GET", TEMPLATE, "plain", "200")
     assert int(found["statements"]) >= 2
     assert float(found["ms"]) >= float(found["db_ms"]) > 0
-    assert float(found["pool_wait_ms"]) > 0
+    assert float(found["pool_wait_ms"]) >= 0  # a quiet connection is lent without a round trip: often below 0.05 ms
     assert (found["outbound_ms"], found["outbound"]) == ("0.0", "0")
     assert float(found["thread_wait_ms"]) == 0.0  # the test client's loop has no timed executor
     assert int(found["in_flight"]) >= 1
@@ -1048,7 +1048,7 @@ def test_every_transaction_command_passes_the_hook(hub_pool: ConnectionPool[Any]
         connection.commit()
         connection.execute("SELECT 4")
         connection.rollback()
-    counts = without_the_pool_check(counted(figures, "task tx"))
+    counts = counted(figures, "task tx")  # a quiet connection is lent without the pool's full check
     assert counts.pop("SELECT ?") == 4  # the four statements
     assert counts == {"BEGIN": 1, "SAVEPOINT": 2, "RELEASE": 2, "ROLLBACK TO SAVEPOINT": 1, "ROLLBACK": 1, "COMMIT": 2}
 
@@ -1093,7 +1093,7 @@ def test_a_server_side_cursor_is_timed_by_fixed_names(hub_pool: ConnectionPool[A
             cursor.scroll(2)
             assert len(cursor.fetchall()) == 5
         connection.cursor(name="timing_never_declared").close()  # inside the transaction: psycopg checks pg_cursors
-    counts = without_the_pool_check(counted(figures, "task cursor"))
+    counts = counted(figures, "task cursor")  # a quiet connection is lent without the pool's full check
     assert counts == {"BEGIN": 1, "FETCH": 2, "MOVE": 1, "CLOSE": 1, "SELECT PG_CURSORS": 1, "COMMIT": 1}
     assert all(name in {name for _, name in timing.COMMANDS} for name in counts)
 
@@ -1121,16 +1121,16 @@ def test_a_failing_measurement_never_breaks_a_commit(
 
 
 def test_the_check_of_a_lent_connection_counts_under_the_borrower(
-    hub_pool: ConnectionPool[Any], figures: timing.Timings
+    hub_pool: ConnectionPool[Any], figures: timing.Timings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The pool checks a connection in the borrower's thread when it lends it (`check_connection`): the check counts
-    under the borrower's owner, never under `thread pool`."""
-    sent: list[str] = []
-    ConnectionPool.check_connection(
-        cast(psycopg.Connection[Any], SimpleNamespace(autocommit=True, execute=sent.append))
-    )
-    [check] = sent
-    check_text = timing.shape_of(check).text
+    """The pool checks a connection in the borrower's thread when it lends it (`agent_hub.db.pool.check`): a quiet
+    connection is lent without a statement, and the full check of one that shows a sign of a break (here: its socket
+    taken as not quiet) counts under the borrower's owner, never under `thread pool`."""
+    check_text = pool_check_text()
+    with timing.attributed("quiet", "task"), hub_pool.connection():
+        pass
+    assert counted(figures, "task quiet") == {}
+    monkeypatch.setattr(pool_module, "_quiet", lambda connection: False)
     with timing.attributed("lend", "task"), hub_pool.connection():
         pass
     assert counted(figures, "task lend").get(check_text) == 1
