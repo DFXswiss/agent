@@ -340,6 +340,7 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
     def due(prepared: bool = True) -> dict[tuple[str, int], bool]:
         with ops.hub.pool.connection() as connection:
             found = hubfacts.due(connection, now, 100, prepared=prepared)
+        assert all(item.coordinated for item in found if str(item.repo_id) == repo)  # ADR-1467's column stays read
         return {(str(item.repo_id), item.number): item.conflicted for item in found}
 
     assert due()[(repo, NUMBER)] is True
@@ -362,8 +363,8 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
 
     raised: list[Exception] = []
 
-    async def build(_read: Any, name: str, number: int, *, protected: Any, now: Any) -> hubfacts.Built:
-        assert (name, number) == (REPO, NUMBER)
+    async def build(_read: Any, name: str, number: int, *, protected: Any, now: Any, triage: bool) -> hubfacts.Built:
+        assert (name, number, triage) == (REPO, NUMBER, True)  # the coordinator's pull request: the triage of 1467 too
         if raised:
             raise raised.pop()
         return hubfacts.Built(HEAD, "develop", {"checks": "pending"}, hubfacts.Checked(True))
