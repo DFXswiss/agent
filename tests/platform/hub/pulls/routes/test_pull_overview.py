@@ -115,10 +115,8 @@ def test_only_an_admin_writes_and_a_stranger_reads_nothing(desk: Desk) -> None:
 def test_a_malformed_or_repeated_entry_and_a_long_list_are_refused(desk: Desk) -> None:
     refused = put(desk, ["example-org/app", "no slash", "Example-Org/APP", "a/b/c"], status=400)
     assert refused == {"error": "params_invalid", "detail": {"pointers": ["/repos/1", "/repos/2", "/repos/3"]}}
-    assert put(desk, [f"example-org/r{index}" for index in range(51)], status=400)["error"] in (
-        "request_invalid",
-        "params_invalid",
-    )
+    # more than 50 entries break the request's shape (`max_length` of the model), as 03-api.md says (Review 1 of #1516)
+    assert put(desk, [f"example-org/r{index}" for index in range(51)], status=400)["error"] == "request_invalid"
     assert put(desk, "example-org/app", status=400)["error"] == "request_invalid"
     response = desk.scene.admin.browser.put(setting_path(desk), json={"repos": [], "more": 1}, extensions=NOT_CONTRACT)
     assert response.status_code == 400
@@ -232,9 +230,21 @@ def test_a_repository_read_only_for_the_overview_stays_out_of_every_existing_vie
     title = f"{task[:8]} - the task's change"
     core = seed.repo("example-org/core", read_at=seed.now)
     extra = seed.repo("example-org/extra", read_at=seed.now, coordinated=False)
-    seed.pull(core, 1, title=title)
+    core_one = seed.pull(core, 1, title=title)
     seed.pull(core, 2)
-    seed.pull(extra, 1, title=title)
+    extra_one = seed.pull(extra, 1, title=title)
+    # ignore rows of both, as one of a repository that moved from `core_repos.json` into the setting keeps (E-66)
+    for pull_id in (core_one, extra_one):
+        seed.insert(
+            "core_pull_ignore",
+            {
+                "id": seed.id(),
+                "org_id": seed.org,
+                "user_id": str(desk.scene.reader.id),
+                "core_pull_id": pull_id,
+                "created_at": seed.now,
+            },
+        )
     for repo in (core, extra):
         seed.insert(
             "core_pull_change",
@@ -256,15 +266,21 @@ def test_a_repository_read_only_for_the_overview_stays_out_of_every_existing_vie
         assert response.status_code == 200, response.text
         return {(item["repo"], item["number"]): item["task"] for item in response.json()["pulls"]}
 
-    found = listed()
-    assert set(found) == {("example-org/core", 1), ("example-org/core", 2)}
+    found = listed(ignored="1")
+    assert set(found) == {("example-org/core", 1)}
     assert (found[("example-org/core", 1)]["id"], found[("example-org/core", 1)]["via"]) == (task, "title")
+    assert set(listed()) == {("example-org/core", 2)}
     assert set(listed(task="none")) == {("example-org/core", 2)}
     assert set(listed(repo="example-org/extra")) == set()
     assert desk.scene.reader.browser.get(f"{pulls}/example-org/extra/1").status_code == 404
-    feed = desk.scene.reader.browser.get(f"{pulls}/changes")
-    assert feed.status_code == 200, feed.text
-    assert {item["repo"] for item in feed.json()["changes"]} == {"example-org/core"}
+    # the feed leaves the caller's ignored pull requests out by default and lists them alone with `ignored=1`
+    for params, repos in (({}, set()), ({"ignored": "1"}, {"example-org/core"})):
+        feed = desk.scene.reader.browser.get(f"{pulls}/changes", params=params)
+        assert feed.status_code == 200, feed.text
+        assert {item["repo"] for item in feed.json()["changes"]} == repos
+    ignores = desk.scene.reader.browser.get(f"{pulls}/ignores")
+    assert ignores.status_code == 200, ignores.text
+    assert [(item["repo"], item["number"]) for item in ignores.json()["ignores"]] == [("example-org/core", 1)]
     refused = desk.scene.reader.browser.post(
         f"{pulls}/ignores", json={"repo": "example-org/extra", "number": 1}, extensions=NOT_CONTRACT
     )
