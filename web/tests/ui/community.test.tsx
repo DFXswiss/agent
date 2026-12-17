@@ -8,6 +8,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { AppSession } from '../../src/core/account/session';
 import { Prefs } from '../../src/core/account/prefs';
 import { community } from '../../src/core/community/engine';
 import { senderMark } from '../../src/core/community/mark';
@@ -83,7 +84,7 @@ function world(options: { phase?: 'unlocked' | 'locked'; landing?: string | null
     client,
     prefs,
     landingOrg: vi.fn(() => (options.landing === undefined ? 'o1' : options.landing)),
-    activate: vi.fn(),
+    activate: vi.fn<AppSession['activate']>(),
   };
   const engine = community({ store, client, prefs });
   const spies = {

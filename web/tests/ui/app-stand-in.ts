@@ -54,14 +54,21 @@ const MEMBERS = {
   signOut: true,
 } as const satisfies Record<keyof AppSession, true>;
 
+/** The stand-in made of each `parts` object. */
+const standIns = new WeakMap<object, AppSession>();
+
 /**
  * The stand-in of `AppSession` with the members of `parts`, each read from `parts` on every access (a getter of
  * `parts` stays a getter); reading any other member throws with its name. `P` only carries the keys of `parts`, so a key
  * `AppSession` does not have fails the typecheck also in a stand-in held in a variable (and so does the index signature
  * of a `Record<string, unknown>`, which would let every member through unchecked), while the members themselves are
  * checked against `AppParts` alone, where an object literal of a member still may only name that member's keys.
+ * The same `parts` object gives the same stand-in, so a part rendered again with it sees the same app, as with the one
+ * `AppSession` of the page (a part that reloads when its app changes would otherwise reload on every render).
  */
 export function appStandIn<P>(parts: AppParts & KnownKeys<P>): AppSession {
+  const known = standIns.get(parts);
+  if (known !== undefined) return known;
   const app: Record<string, unknown> = {};
   for (const member of Object.keys(MEMBERS) as (keyof AppSession)[]) {
     if (member in parts) {
@@ -75,5 +82,7 @@ export function appStandIn<P>(parts: AppParts & KnownKeys<P>): AppSession {
     });
   }
   // the one cast: an object can never carry the `#` fields of the class; every member above is typed
-  return app as unknown as AppSession;
+  const standIn = app as unknown as AppSession;
+  standIns.set(parts, standIn);
+  return standIn;
 }

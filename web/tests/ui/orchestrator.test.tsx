@@ -8,6 +8,7 @@ import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CeremonyCancelled } from '../../src/core/account/ceremony';
+import type { AppSession } from '../../src/core/account/session';
 import { Prefs } from '../../src/core/account/prefs';
 import { WAIT_MS } from '../../src/core/agents/orchestrator';
 import {
@@ -105,7 +106,7 @@ async function scene(
     store: t.store,
     tasks: t.context,
     client: t.client,
-    anon: vi.fn(),
+    anon: vi.fn<AppSession['anon']>(),
     userId: t.me.id,
     rootKey: 'A'.repeat(43),
     // handed to the mocked `confirmPairing`

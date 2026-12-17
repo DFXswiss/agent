@@ -6,6 +6,7 @@ import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@te
 import { useRef } from 'react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
+import type { AppSession } from '../../src/core/account/session';
 import { CeremonyCancelled } from '../../src/core/account/ceremony';
 import { preparePrivateOrg } from '../../src/core/account/genesis';
 import * as login from '../../src/core/account/login';
@@ -349,7 +350,7 @@ describe('error pages of a screen', () => {
       anon: vi.fn(async () => undefined),
       userId: extra.userId ?? 'u1',
       begin: vi.fn(async () => undefined),
-      signOut: vi.fn(),
+      signOut: vi.fn<AppSession['signOut']>(),
     };
     const router = createMemoryRouter(
       [
