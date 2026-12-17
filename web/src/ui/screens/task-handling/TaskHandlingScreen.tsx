@@ -171,7 +171,10 @@ export function TaskHandlingScreen() {
     </div>
   );
   const page = (children: ReactNode) => (
-    <main className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-6 p-6" data-testid="task-handling">
+    <main
+      className="mx-auto flex w-full max-w-2xl min-w-0 flex-col gap-6 p-4 md:p-6 lg:px-8"
+      data-testid="task-handling"
+    >
       {heading}
       {children}
     </main>

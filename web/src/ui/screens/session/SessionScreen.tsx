@@ -82,7 +82,10 @@ function SessionView({ entry }: { readonly entry: SessionEntry }) {
     pullOnce(app.tasks, org, wg, { kinds: CHAT_KINDS, task }).catch(() => 0);
   }, [app, org, wg, task]);
   return (
-    <main className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 md:gap-6 md:p-8" data-testid="session.screen">
+    <main
+      className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
+      data-testid="session.screen"
+    >
       <header className="flex flex-col gap-2">
         <h1
           className="flex flex-wrap items-center gap-4 text-[26px] leading-8 font-bold tracking-tight"
