@@ -278,14 +278,16 @@ function Landing({
 const NO_HITS: readonly DeepLinkHit[] = [];
 
 /** What the search of the sub-page matches per link (by `hitKey`): the names its row shows - the organization, the
- *  workgroup and the task's title as the store holds them (`Place`, `PullRow`) - and the task's number. Read as one
- *  text from the store, so the selector's answer stays equal while no name changes. */
+ *  workgroup and the task's title as the store holds them (`Place`, `PullRow`) - and the task's number. Read from the
+ *  store as one JSON array, so the selector's answer stays equal while no name changes. */
 function useHitTexts(hits: readonly DeepLinkHit[]): ReadonlyMap<string, string> {
   const { app } = useAppEnv();
   const select = useCallback(
     (state: StoreState): string =>
-      hits
-        .map((hit) => {
+      // one JSON array of the texts: JSON escapes every character a name may hold, so no name can move a text onto
+      // another link, and the selector's answer is one string that stays equal while no name changes
+      JSON.stringify(
+        hits.map((hit) => {
           const directory = selectDirectory(hit.org)(state);
           const row = state.tasks.tasks[hit.link.taskId];
           const title = row === undefined ? null : selectTitle(row.wg_id, row.task_id, row.title_event_id)(state);
@@ -298,17 +300,16 @@ function useHitTexts(hits: readonly DeepLinkHit[]): ReadonlyMap<string, string> 
           ]
             .filter((part): part is string => typeof part === 'string')
             .join(' ');
-        })
-        // a name never holds NUL: the one separator a title cannot break
-        .join('\u0000'),
+        }),
+      ),
     [hits],
   );
-  const joined = useStore(select, app.store);
+  const encoded = useStore(select, app.store);
   return useMemo(() => {
-    // one line per hit, in the order of `hits`: the selector wrote exactly these
-    const lines = joined.split('\u0000');
-    return new Map(hits.map((hit, index) => [hitKey(hit), lines[index]!]));
-  }, [hits, joined]);
+    // one text per hit, in the order of `hits`: the selector wrote exactly these
+    const texts = JSON.parse(encoded) as string[];
+    return new Map(hits.map((hit, index) => [hitKey(hit), texts[index]!]));
+  }, [hits, encoded]);
 }
 
 /** The sub-page of every link in the shared sub-page shell, with a search over the names its rows show. */
