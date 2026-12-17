@@ -224,7 +224,7 @@ The review does not change files.
   Never set a label to start a heavy suite; start one by hand only when a person asks for it.
 - **Merge queue of develop** ([ADR-1458](docs/platform/adr/1458-a-merge-queue-checks-every-merge-into-develop.md)): a pull request into `develop` is checked once more by `check` on its merge result with the newest `develop` before it lands; `static` stays outside the queue.
   `platform-pr-check` alone runs on the event `merge_group` of that queue; its first step accepts only a branch `gh-readonly-queue/develop/...`, compared with case, and the canceller leaves those branches alone.
-  The queue is a setting of the ruleset of `develop`: a person turns it on only once the hub's merge enqueues a pull request, since GitHub refuses the direct merge call on a base that requires a merge queue.
+  The queue is a ruleset of `develop` of its own ([ADR-1471](docs/platform/adr/1471-a-merge-queue-on-develop.md) section 5): a person turns it on only once the hub's merge enqueues a pull request, since GitHub refuses the direct merge call on a base that requires a merge queue.
 - **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without any defect.
   A heavy suite that did not run is no missing check: it runs only by hand.
   The one exception is the newest staging head, where the release gate starts every heavy suite ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8).
@@ -240,6 +240,10 @@ The review does not change files.
   The gate starts every heavy suite that has no run at the newest staging head itself, once per head, on GitHub Actions ([ADR-1065](docs/platform/adr/1065-a38-test-and-review-protocol.md) section 8, overriding the manual start for that head).
   The gate's required run of the release pull request judges like every other run and ends green; only a run that breaks ends red, and the status `release gate`, accepted only from the source GitHub Actions, holds the merge.
   No run of the gate is cancelled: a run that finds a newer judging run ends green as superseded, so the newest commit shows no cancelled check.
+- **Merge through the queue of `develop`** ([ADR-1471](docs/platform/adr/1471-a-merge-queue-on-develop.md), owner decision of 2026-12-17): while a ruleset of `develop` requires the merge queue of ADR-1458, a pull request into `develop` is merged only through the queue, one entry at a time and without batching.
+  Every rule of **Merge** above still holds for the pull request's head before it enters the queue; the queue's run of `check` on the merge result is one more check, not a replacement.
+  A person puts a finished pull request into the queue ("Merge when ready", or `gh pr merge <n> --squash`); GitHub refuses a direct merge call there (`github.merge` included), so the hub's auto-merge orders none and such a pull request waits with the reason `merge_method` until the hub enqueues by itself.
+  Whether the ruleset is active is the owner's switch on GitHub; ADR-1471 names the command that switches it on and off.
 - **A merge never waives Review 2 or any fix** (owner decision of 2026-12-14, [ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), in the owner's words: „dir ist schon klar dass ein merge nicht bedeutet auf review 2 und allfällige fixes zu verzichten?“
   Before a merge, the Review 1 and Review 2 comments name exactly the head that is merged, and Review 2 reports zero defects.
   A review of an older head counts only where the A38 rule keeps it: every file changed after it ends with `.md` (point 2 of "Ready for review").
