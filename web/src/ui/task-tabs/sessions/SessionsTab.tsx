@@ -55,6 +55,7 @@ import { Purpose } from '../../screens/session/children/Purpose';
 import '../../../core/i18n/lazy/mainagent';
 // the start times and the link to "Who started whom" (ADR-715): texts of the area `starts`, not of the first load
 import '../../../core/i18n/lazy/starts';
+import { type RingKind, WordRing } from '../../work/StatusRing';
 import { TmuxButton } from './TmuxButton';
 
 /** Rows rendered at first, rows added by a move, the cap. */
@@ -65,24 +66,22 @@ export const MAX_ROWS = 200;
 /** The runtime of a running session is redrawn once a second. */
 export const RUNTIME_TICK_MS = 1000;
 
-export const STATE_BADGE: Readonly<Record<string, string>> = {
-  working: 'bg-green-100 text-green-900',
-  idle: 'bg-blue-100 text-blue-900',
-  failed: 'bg-red-100 text-red-900',
-  stopped: 'bg-gray-200 text-gray-800',
+/** The ring of a session's state (the design's ring and word, `ui/work/StatusRing.tsx`); a state without its own ring
+ *  (starting, queued) has the idle ring. */
+export const STATE_RING: Readonly<Record<string, RingKind>> = {
+  working: 'work',
+  idle: 'wait',
+  failed: 'bad',
+  stopped: 'done',
 };
 
-/** The state badge of a session. */
+/** The state of a session: its ring and its word. */
 export function SessionState({ state }: { readonly state: string }) {
   const { t } = useI18n();
   return (
-    <span
-      className={`rounded px-2 text-xs ${STATE_BADGE[state] ?? 'bg-amber-100 text-amber-900'}`}
-      data-testid="session.state"
-      data-state={state}
-    >
+    <WordRing kind={STATE_RING[state] ?? 'idle'} testId="session.state" data={{ 'data-state': state }}>
       {t(`task.state.${state}`)}
-    </span>
+    </WordRing>
   );
 }
 

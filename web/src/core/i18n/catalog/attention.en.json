@@ -154,5 +154,10 @@
   "search.none": "No loaded task matches the search.",
   "sort.hub": "Order of the situation",
   "sort.title": "Title",
-  "list.all": "All tasks of this situation"
+  "list.all": "All tasks of this situation",
+  "ring.merge": "Waiting for merge",
+  "ring.waiting": "Waiting",
+  "ring.working": "Running",
+  "ring.no_agent": "No agent",
+  "ring.done": "Finished"
 }

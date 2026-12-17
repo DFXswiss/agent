@@ -27,16 +27,18 @@ import { useI18n } from '../i18n';
 import { EventLog } from '../logs/LogView';
 import { EventTime } from '../task-tabs/chat/EventTime';
 import { OpenJobMemory } from '../screens/monitoring/JobMemory';
+import { type RingKind, WordRing } from '../work/StatusRing';
 import { Invalid, ResourcesLine } from './workvm.run';
 import '../../core/i18n/lazy/testrun';
 
-const BADGE: Record<TestState, string> = {
-  running: 'bg-blue-100 text-blue-900',
-  passed: 'bg-green-100 text-green-900',
-  failed: 'bg-red-100 text-red-900',
-  error: 'bg-red-100 text-red-900',
-  timed_out: 'bg-amber-100 text-amber-900',
-  cancelled: 'bg-gray-200 text-gray-800',
+/** The ring of a test run's state (the design's ring and word). */
+const RING: Record<TestState, RingKind> = {
+  running: 'work',
+  passed: 'ok',
+  failed: 'bad',
+  error: 'bad',
+  timed_out: 'bad',
+  cancelled: 'cancel',
 };
 
 /** "Tests: 3 failed, 12 passed", or null when the summary has no counts. */
@@ -79,13 +81,9 @@ export function TestRunView({
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium text-gray-600">{t(`testrun.kind.${run.kind}`)}</span>
-        <span
-          className={`rounded px-1 text-xs ${BADGE[shown.state]}`}
-          data-testid="chat.test.run.state"
-          data-failed={failed}
-        >
+        <WordRing kind={RING[shown.state]} testId="chat.test.run.state" data={{ 'data-failed': String(failed) }}>
           {t(`testrun.state.${shown.state}`)}
-        </span>
+        </WordRing>
         {run.exit_code !== null && (
           <span className="text-xs text-gray-600" data-testid="chat.test.run.exit">
             {t('testrun.exit', { code: run.exit_code })}

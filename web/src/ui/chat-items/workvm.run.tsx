@@ -18,14 +18,16 @@ import { useI18n } from '../i18n';
 import { EventTime } from '../task-tabs/chat/EventTime';
 import { EventLog } from '../logs/LogView';
 import { OpenJobMemory } from '../screens/monitoring/JobMemory';
+import { type RingKind, WordRing } from '../work/StatusRing';
 import '../../core/i18n/lazy/workvm';
 
-const BADGE: Record<RunState, string> = {
-  running: 'bg-blue-100 text-blue-900',
-  exited: 'bg-green-100 text-green-900',
-  killed: 'bg-amber-100 text-amber-900',
-  timed_out: 'bg-amber-100 text-amber-900',
-  lost: 'bg-red-100 text-red-900',
+/** The ring of a job's state (the design's ring and word); an exit with a code other than 0 has the failed ring. */
+const RING: Record<RunState, RingKind> = {
+  running: 'work',
+  exited: 'ok',
+  killed: 'cancel',
+  timed_out: 'bad',
+  lost: 'bad',
 };
 
 /** A verified body that does not follow the contract: a neutral row with the code (06-web.md section 1). */
@@ -109,13 +111,13 @@ export function RunView({
     >
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium text-gray-600">{t(`workvm.run.kind.${run.kind}`)}</span>
-        <span
-          className={`rounded px-1 text-xs ${BADGE[run.state]}`}
-          data-testid="chat.workvm.run.state"
-          data-failed={failed}
+        <WordRing
+          kind={run.state === 'exited' && failed ? 'bad' : RING[run.state]}
+          testId="chat.workvm.run.state"
+          data={{ 'data-failed': String(failed) }}
         >
           {t(`workvm.run.state.${run.state}`)}
-        </span>
+        </WordRing>
         {run.exit_code !== null && (
           <span className="text-xs text-gray-600" data-testid="chat.workvm.run.exit">
             {t('workvm.run.exit', { code: run.exit_code })}

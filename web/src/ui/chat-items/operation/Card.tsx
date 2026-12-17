@@ -28,6 +28,7 @@ import {
 } from '../../../core/operations/view';
 import { useStore } from '../../hooks/useStore';
 import { OpenLog } from '../../logs/LogView';
+import { type RingKind, WordRing } from '../../work/StatusRing';
 import { useSummaryText } from '../test.run';
 import { TriggeredBy } from '../../task-tabs/people';
 import { HTTPS_ONLY, LinkedText } from '../../task-tabs/chat/LinkedText';
@@ -75,14 +76,16 @@ export const KNOWN_TYPES: ReadonlySet<string> = new Set([
   'mac.release',
 ]);
 
-export const STATE_BADGE: Readonly<Record<string, string>> = {
-  succeeded: 'bg-green-100 text-green-900',
-  executing: 'bg-blue-100 text-blue-900',
-  failed: 'bg-red-100 text-red-900',
-  rejected: 'bg-red-100 text-red-900',
-  denied: 'bg-red-100 text-red-900',
-  expired: 'bg-gray-200 text-gray-800',
-  duplicate: 'bg-gray-200 text-gray-800',
+/** The ring of an operation's state (the design's ring and word); a state that waits (received, accepted) has the idle
+ *  ring. */
+export const STATE_RING: Readonly<Record<string, RingKind>> = {
+  succeeded: 'ok',
+  executing: 'work',
+  failed: 'bad',
+  rejected: 'bad',
+  denied: 'bad',
+  expired: 'cancel',
+  duplicate: 'cancel',
 };
 
 /** The label of an operation type (the raw type for types this client does not know). */
@@ -94,13 +97,9 @@ export function useTypeLabel(): (type: string) => string {
 export function StateBadge({ state }: { readonly state: string }) {
   const { t } = useI18n();
   return (
-    <span
-      className={`rounded px-2 text-xs ${STATE_BADGE[state] ?? 'bg-amber-100 text-amber-900'}`}
-      data-testid="operation.state"
-      data-state={state}
-    >
+    <WordRing kind={STATE_RING[state] ?? 'idle'} testId="operation.state" data={{ 'data-state': state }}>
       {t(`operations.state.${state}`)}
-    </span>
+    </WordRing>
   );
 }
 

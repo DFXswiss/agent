@@ -35,18 +35,20 @@ import type { TaskTabProps } from '../../registries/task-tabs';
 import { LoadError } from '../../screens/errors/pages';
 import { OpenJobMemory } from '../../screens/monitoring/JobMemory';
 import { useAppEnv } from '../../shell/context';
+import { type RingKind, WordRing } from '../../work/StatusRing';
 import { EventTime } from '../chat/EventTime';
 
-const BADGE: Record<string, string> = {
-  held: 'bg-gray-100 text-gray-800',
-  queued: 'bg-gray-100 text-gray-800',
-  running: 'bg-blue-100 text-blue-900',
-  passed: 'bg-green-100 text-green-900',
-  failed: 'bg-red-100 text-red-900',
-  error: 'bg-red-100 text-red-900',
-  timed_out: 'bg-amber-100 text-amber-900',
-  cancelled: 'bg-gray-200 text-gray-800',
-  superseded: 'bg-gray-200 text-gray-800',
+/** The ring of a check's state (the design's ring and word). */
+const RING: Readonly<Record<string, RingKind>> = {
+  held: 'idle',
+  queued: 'idle',
+  running: 'work',
+  passed: 'ok',
+  failed: 'bad',
+  error: 'bad',
+  timed_out: 'bad',
+  cancelled: 'cancel',
+  superseded: 'cancel',
 };
 
 type Load = { readonly status: 'loading' | 'ready' | 'failed'; readonly code: string | null };
@@ -66,9 +68,9 @@ function CheckRow({ run, check }: { readonly run: CiRun; readonly check: CiCheck
     >
       <td className="py-1 pr-2 font-mono text-sm">{check.check}</td>
       <td className="py-1 pr-2 text-sm">
-        <span className={`rounded px-1.5 py-0.5 text-xs ${BADGE[check.state]}`} data-testid="ci.check.state">
+        <WordRing kind={RING[check.state] ?? 'idle'} testId="ci.check.state">
           {t(`ci.state.${check.state}`)}
-        </span>
+        </WordRing>
         {reason !== null && (
           <span className="ml-2 text-xs text-gray-600" data-testid="ci.check.reason">
             {reason}
