@@ -19,6 +19,11 @@ of it as `effect`):
 
 - an order that was never carried out, or an access without a key: nothing (`none`);
 - within `GRACE` after the order was made: nothing (`grace`) - the request may still have carried the access before;
+  except a `401`/`403` of a session that ran on no other access before (`Observed.before`: every earlier order of it
+  named this access and was carried out - a first placement above all). Such a refusal is judged at once: on
+  2026-12-16 five review children were placed one after the other on a subscription whose token had expired, each
+  exited about 20 s after its start with 0 tokens, so every refusal of a child fell within `GRACE` of its first order,
+  none blocked the subscription and the next child was placed on it again;
 - `402` of a DFX key: `exhausted` until `at + DFX_KEY`, again at each further one;
 - `model_not_in_plan` of a subscription: `refused_model` for that model until `at + REFUSED_MODEL`, and for a record
   only while its version is the refused one;
@@ -186,6 +191,9 @@ LONGEST_WAIT = timedelta(days=8)
 RETRY_AFTER = "retry_after"
 """The reason of an `exhausted` mark made from a provider's `retry_after` (a free reading ends it, `read`)."""
 GRACE = timedelta(seconds=60)
+REFUSALS = frozenset({"401", "403"})
+"""The provider's refusals of an access's credential: within `GRACE` they count for a session that ran on no other
+access before (`Observed.before`)."""
 REACH = timedelta(seconds=180)
 """How long after the hub's write of a renewed record a refusal that names its new version is still taken for a
 request that carried the former token: a runner names the version its gateway held when the guest journaled the
@@ -394,14 +402,28 @@ class Observed:
     record_version: int | None = None
     """The version of the subscription record the session's gateway was provisioned from (a refusal of a further
     subscription, reported by a runner that knows it), else None."""
+    before: bool = True
+    """The session may have run on another access before the order (`ordered`): an earlier order of it named another
+    access, or no runner carried an earlier one out. False for a session whose orders all named this access - its
+    first placement above all: no request of it can have carried an access before, so a `401`/`403` within `GRACE`
+    is a fact about this access (`_judge`)."""
 
 
 _ORDERED = (
     "SELECT CASE WHEN o.applied THEN "
     + ACCESS_KEY.format(key="o.chosen", order="o")
-    + " END, o.decided_at FROM hub.access_decision o JOIN hub.session s ON s.id = o.session_id"
+    + " END, o.decided_at, EXISTS (SELECT 1 FROM hub.access_decision p WHERE p.session_id = o.session_id"
+    " AND p.seq < o.seq AND (NOT p.applied OR (p.kind IS NOT NULL AND "
+    + ACCESS_KEY.format(key="p.chosen", order="p")
+    + " IS DISTINCT FROM "
+    + ACCESS_KEY.format(key="o.chosen", order="o")
+    + ")))"
+    " FROM hub.access_decision o JOIN hub.session s ON s.id = o.session_id"
     " JOIN hub.device d ON d.id = s.device_id" + PROGRAM_JOIN + " WHERE o.session_id = %s AND o.seq = %s"
 )
+"""The order `seq` of a session: its access key, the time it was made and whether an earlier order of the session
+may have provisioned another access (`Observed.before`) - one that named another access with a kind (an order without
+a kind provisions nothing), or one no runner carried out (that runner chose its access itself)."""
 
 
 def ordered(connection: Connection, session: UUID, seq: int) -> tuple[str | None, datetime] | None:
@@ -409,6 +431,13 @@ def ordered(connection: Connection, session: UUID, seq: int) -> tuple[str | None
     key) and the time it was made; None for an order the hub never made."""
     row = connection.execute(_ORDERED, (session, seq)).fetchone()
     return None if row is None else (row[0], row[1])
+
+
+def ordered_before(connection: Connection, session: UUID, seq: int) -> tuple[str | None, datetime, bool] | None:
+    """`ordered` with `Observed.before`: whether an earlier order of the session may have provisioned another
+    access."""
+    row = connection.execute(_ORDERED, (session, seq)).fetchone()
+    return None if row is None else (row[0], row[1], bool(row[2]))
 
 
 _ACTED = (
@@ -454,7 +483,7 @@ def _judge(seen: Observed, connection: Connection) -> tuple[str, datetime | None
     key = seen.key
     if key is None:
         return NONE, None
-    if seen.at - seen.provisioned < GRACE:
+    if seen.at - seen.provisioned < GRACE and (seen.before or seen.status not in REFUSALS):
         return GRACED, None
     if key.startswith(DFX_KEY):
         return (EXHAUSTED, seen.at + DFX_KEY_TIME) if seen.status == "402" else (NONE, None)
