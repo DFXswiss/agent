@@ -313,8 +313,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   The hub keeps the limits in a new table `hub.access_limit` and applies today's rules
   unchanged in value: a streak of 3 `429` within 300 s without a success marks an access used up for 900 s
   (`model.exhaustion`, `model.limits`); a `401`/`403` blocks a subscription until its record or file changes, a `429`
-  defers it for 300 s for new placements; an observation within 60 s after a provisioning counts against nothing
-  (amended 2026-12-17 for a refusal of a session that ran on no other access before); one
+  defers it for 300 s for new placements; an observation within 60 s after a provisioning counts against nothing; one
   session acts against at most one subscription per 600 s, because the guest that reports is untrusted
   (`Pool.observe`, ADR-052 §6); a `401` after a renewal and a refused model are handled as `model.revocation` does
   today (ADR-081 §4 points 7 and 8).
@@ -327,6 +326,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   of its content at the hub (`operator_quota` names a file's state and windows only), so its block ends with a
   reading of the file taken after the block - only a working content is read -, while a record's block ends with a
   new version of the record or when its current version is shown to work after the block (below).
+  Amended 2026-12-17: a `401`/`403` of a session that ran on no other access before counts also within these 60 s (amendment entry below).
   Amended 2026-12-14: a `401`/`403` of a record of the organization is judged by the record version it names, and its block carries that version, not the record's version when the hub processes it (amendment entry below).
   An observation without a version (a runner before the amendment) is judged by the time of the hub's write instead: a `401`/`403` of a record of the organization written within 60 s before the refusal or after it blocks nothing and is no act of its session, as for an own subscription (the request may still have carried the token its renewal revoked).
   A block of a record of the organization ends by itself when a readable reading of the record, or an answered request of a session whose order in effect at the request's time named the record, comes after the block and after the record's current version was written (amendment 2026-12-14).
