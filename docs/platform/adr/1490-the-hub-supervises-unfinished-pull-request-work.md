@@ -61,17 +61,19 @@ The job `supervision.sweep` decides every candidate task once a minute, each in 
 
 Each decision appends one row to `hub.task_supervision` (append-only, E-66) and the audit row `task.supervision {event, reason, pulls}` by the hub.
 Nothing repeats: one wake per set of heads and input, at most two wakes per input, one escalation per case.
+The newest row of a task is always its newest row that is not `delivered` (`agent_hub.supervision.rules.newest`), for the decision, the candidates, the attention record and the list of wakes.
+A device that listed a wake just before the sweep escalated it may report `delivered` after the escalation: that row is kept (E-66), but it never takes the place of the escalation, so the record stays `blocked/pulls_unfinished` and the case is not escalated a second time.
 
 ### 3. The wake
 
-- The wake is a notice of the kind `supervision` of `GET /v1/device/notices` (ADR-1316 P4), listed for the task's newest main session on its device while that session has ended its turn, while the wake is the task's newest row, was not delivered and no input of a person came after it.
+- The wake is a notice of the kind `supervision` of `GET /v1/device/notices` (ADR-1316 P4), listed for the task's newest main session on its device while that session has ended its turn, while the wake is the task's newest row (section 2), was not delivered and no input of a person came after it.
 - The hub writes its text (`agent_hub.supervision.texts`): the pull requests with their heads and what is missing, the request to continue with the work the instructions authorize and to keep every limit of the instructions (for example draft only, no merge, no deployment), and the request to say in one sentence why when the instructions do not authorize it or something blocks it.
 - The device hands the text unchanged as a platform prompt with the cause of the branch keeper's notice and reports `delivered` (audit `task.supervision` by the device); it decides nothing (E-76).
 - A runner of version 3 drops a notice of an unknown kind, so the runner version and the hub's minimum become 4 (E-89).
 
 ### 4. The attention record
 
-- Rule 6 of ADR-076 gets the reason `blocked/pulls_unfinished` (ref: the main session), after `conflict_untold` and before `merge`, for an idle task whose newest supervision row is an escalation under the newest input of a person.
+- Rule 6 of ADR-076 gets the reason `blocked/pulls_unfinished` (ref: the main session), after `conflict_untold` and before `merge`, for an idle task whose newest supervision row (section 2: never a `delivered` row) is an escalation under the newest input of a person.
 - Its situation is "stuck": a person opens the task and writes to the agent; the notification of a new `blocked` occasion tells the owner (ADR-076 section 5).
 
 ## Consequences

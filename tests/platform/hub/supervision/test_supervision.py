@@ -303,6 +303,40 @@ def test_a_wake_reported_delivered_only_after_its_turn_is_still_escalated(ops: O
     assert _record(ops, scene.task) == ("blocked", "pulls_unfinished")
 
 
+def test_a_delivery_reported_after_the_escalation_is_kept_and_never_escalates_again(ops: Ops) -> None:
+    """The device listed the wake just before the sweep escalated it, and its report `delivered` committed after the
+    escalation. The report is kept (E-66), but the escalation stays the task's newest row: the record stays
+    `blocked/pulls_unfinished` and the next sweep writes no second escalation (ADR-1490 section 2)."""
+    scene = _incident(ops)
+    notice = _woken(ops, scene)
+    _advance(ops, 1)
+    ops.desk.transition(scene.session, "working", "platform_prompt")  # the guest took the prompt, not reported yet
+    _advance(ops, 40)
+    ops.desk.transition(scene.session, "idle")  # and ended its turn normally without changing a pull request
+    _advance(ops, GRACE)
+    _read(ops)
+    assert _sweep(ops) == 0
+    assert [row[:2] for row in _rows(ops, scene.task)] == [("woken", None), ("escalated", "no_progress")]
+    assert _record(ops, scene.task) == ("blocked", "pulls_unfinished")
+    assert _post(ops, notice["id"], scene.session).json() == {"state": "delivered"}  # the late report
+    assert [row[0] for row in _rows(ops, scene.task)] == ["woken", "escalated", "delivered"]
+    assert _record(ops, scene.task) == ("blocked", "pulls_unfinished")
+    assert _notices(ops) == []  # a delivered row never lists a wake again
+    _advance(ops, 60)
+    assert _sweep(ops) == 0
+    assert [row[0] for row in _rows(ops, scene.task)] == ["woken", "escalated", "delivered"]  # one escalation
+    escalations = [row for row in audit_rows(ops.desk, "task.supervision") if row[3]["event"] == "escalated"]
+    assert len(escalations) == 1
+    assert _record(ops, scene.task) == ("blocked", "pulls_unfinished")
+    for repo, number, head in ((APP, 2184, HEAD_APP), (BACKEND, 7026, HEAD_BACKEND)):
+        for run in (1, 2):
+            _review(ops, scene.repos[repo], number, run, "no_defect", head=head)
+    _read(ops)
+    assert _sweep(ops) == 0
+    assert _rows(ops, scene.task)[-1][:3] == ("cleared", None, scene.session)  # cleared under the escalation's row
+    assert _record(ops, scene.task) == ("done", "idle")
+
+
 def test_finished_reviews_clear_the_escalation(ops: Ops) -> None:
     scene = _incident(ops)
     _deliver_and_stop(ops, scene, _woken(ops, scene))

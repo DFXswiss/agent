@@ -26,7 +26,9 @@ earlier rows of `hub.task_supervision`.
 - `RESOLVED` while the task's newest row is `escalated`: `cleared`.
 
 Nothing else writes a row: a case that is already escalated is escalated once, so neither a wake nor an escalation
-repeats, and a person's new input starts a new count.
+repeats, and a person's new input starts a new count. The task's newest row is always its newest row that is not
+`delivered` (`newest`): a device's report of a delivery is stored also when it comes after the hub escalated that
+wake (E-66), and it never takes the place of the escalation.
 """
 
 from __future__ import annotations
@@ -156,10 +158,10 @@ def case(facts: Facts, now: datetime) -> Case | str:
 def decide(facts: Facts, rows: Sequence[Row], now: datetime) -> Decision | None:
     """The row to append for the task, None for none (module docstring). `rows` are the task's rows, oldest first."""
     found = case(facts, now)
-    newest = rows[-1] if rows else None
+    held = newest(rows)
     if found == RESOLVED:
-        return Decision(CLEARED) if newest is not None and newest.event == ESCALATED else None
-    if not isinstance(found, Case) or _escalated(newest, found, facts):
+        return Decision(CLEARED) if held is not None and held.event == ESCALATED else None
+    if not isinstance(found, Case) or _escalated(held, found, facts):
         return None  # escalated once: neither a wake nor an escalation repeats
     current = [row for row in rows if row.event == WOKEN and row.person_at == facts.person_at]
     wake = next((row for row in current if row.key == found.key), None)
@@ -168,13 +170,18 @@ def decide(facts: Facts, rows: Sequence[Row], now: datetime) -> Decision | None:
     return _after_wake(facts, rows, wake, found, now)
 
 
-def _escalated(newest: Row | None, found: Case, facts: Facts) -> bool:
-    """The task's newest row escalated this case under the newest input of a person."""
+def newest(rows: Sequence[Row]) -> Row | None:
+    """The task's newest row that is not `delivered` (module docstring), None without one. `rows` are oldest first."""
+    return next((row for row in reversed(rows) if row.event != DELIVERED), None)
+
+
+def _escalated(held: Row | None, found: Case, facts: Facts) -> bool:
+    """The task's newest row (`newest`) escalated this case under the newest input of a person."""
     return (
-        newest is not None
-        and newest.event == ESCALATED
-        and newest.key == found.key
-        and newest.person_at == facts.person_at
+        held is not None
+        and held.event == ESCALATED
+        and held.key == found.key
+        and held.person_at == facts.person_at
     )
 
 

@@ -155,9 +155,11 @@ _INPUTS = (
     " s.github_wait_until, s.retry_until,"
     # rule 3a: the newest input of a person (`person_input`), the record's cut-off and the question it shows now
     " {person}, a.asked_since, a.ref_id,"
-    # rule 6 (ADR-1490): the task's newest row of the hub's supervision is an escalation under that newest input
+    # rule 6 (ADR-1490): the task's newest row of the hub's supervision is an escalation under that newest input (a
+    # delivery a device reports after the escalation never takes its place)
     " COALESCE((SELECT v.event = 'escalated' AND v.person_at IS NOT DISTINCT FROM {person}"
-    " FROM hub.task_supervision v WHERE v.task_id = t.id ORDER BY v.at DESC, v.id DESC LIMIT 1), false)"
+    " FROM hub.task_supervision v WHERE v.task_id = t.id AND v.event <> 'delivered'"
+    " ORDER BY v.at DESC, v.id DESC LIMIT 1), false)"
     " FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id"
     " LEFT JOIN LATERAL (SELECT id, state, state_reason, wait_until, dfx_choice FROM hub.session"
     " WHERE task_id = t.id AND depth = 0"

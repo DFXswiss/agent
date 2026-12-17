@@ -157,6 +157,18 @@ def test_decide_clears_only_an_escalation_and_never_while_it_waits() -> None:
     assert rules.decide(_facts(session_state="working"), [escalated], NOW) is None
 
 
+def test_a_delivery_reported_after_the_escalation_never_takes_its_place() -> None:
+    # the device listed the wake just before the sweep escalated it, and its report came after the escalation
+    woken = _row(rules.WOKEN, at=ENDED - timedelta(minutes=3))
+    escalated = _row(rules.ESCALATED, reason=rules.NO_PROGRESS, id=UUID(int=300), at=ENDED + timedelta(minutes=1))
+    late = _row(rules.DELIVERED, id=UUID(int=200), wake_id=woken.id, at=ENDED + timedelta(minutes=2))
+    assert rules.newest([woken, escalated, late]) == escalated
+    assert rules.newest([late]) is None
+    assert rules.newest([]) is None
+    assert rules.decide(_facts(), [woken, escalated, late], NOW) is None  # one escalation per case
+    assert rules.decide(_facts(pulls=(DONE,)), [woken, escalated, late], NOW) == Decision(rules.CLEARED)
+
+
 def test_the_text_names_each_head_and_what_is_missing() -> None:
     def named(pull: Pull, **changes: object) -> dict[str, object]:
         return {**pull.json(), "repo": pull.repo, "number": pull.number, **changes}

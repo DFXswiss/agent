@@ -1,8 +1,9 @@
 """The rows of the hub's supervision and the decision of one task (ADR-1490 section 2; `hub.task_supervision`).
 
 - `candidates`: the open tasks that changed a pull request of the hub's state within `LOOKBACK`, and the tasks whose
-  newest row is `woken`, `delivered` or `escalated` (so an escalation is cleared also after that window), in turn by
-  their IDs.
+  newest row is `woken` or `escalated` (so an escalation is cleared also after that window), in turn by their IDs.
+  The newest row of a task is always its newest row that is not `delivered` (`rules.newest`): a delivery reported
+  after the hub escalated that wake is stored (E-66) and never takes the place of the escalation.
 - `step`: one decision of one task in the caller's transaction. The task row is taken `FOR UPDATE SKIP LOCKED` (a task
   another transaction holds is decided by the next pass, nothing waits), the facts are read (`facts.read`), the rule
   decides (`rules.decide`), and its one row is appended with the audit row `task.supervision {event, reason, pulls}` by
@@ -30,7 +31,7 @@ from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, lock_task
 
 from . import facts as reading
 from .facts import HEAD_ROLES
-from .rules import CLEARED, DELIVERED, ESCALATED, WOKEN, Case, Decision, Row, decide
+from .rules import CLEARED, DELIVERED, ESCALATED, WOKEN, Case, Decision, Row, decide, newest
 
 Connection = psycopg.Connection[Any]
 AUDIT = "task.supervision"
@@ -44,8 +45,8 @@ _CANDIDATES = (
     "SELECT id FROM hub.task t WHERE t.state <> 'closed' AND t.id > %(after)s AND ("
     " EXISTS (SELECT 1 FROM hub.core_pull_task ct WHERE ct.task_id = t.id AND ct.role = ANY(%(roles)s)"
     " AND ct.at > %(since)s)"
-    " OR (SELECT s.event FROM hub.task_supervision s WHERE s.task_id = t.id ORDER BY s.at DESC, s.id DESC LIMIT 1)"
-    " IN ('woken', 'delivered', 'escalated'))"
+    " OR (SELECT s.event FROM hub.task_supervision s WHERE s.task_id = t.id AND s.event <> 'delivered'"
+    " ORDER BY s.at DESC, s.id DESC LIMIT 1) IN ('woken', 'escalated'))"
     " ORDER BY t.id LIMIT %(limit)s"
 )
 
@@ -124,9 +125,8 @@ def step(connection: Connection, task_id: UUID, now: datetime, effects: Effects)
     decision = None if found is None else decide(found, rows, now)
     if found is None or decision is None:
         return None
-    newest = rows[-1] if rows else None
     if decision.event == CLEARED:
-        held = cast(Row, newest)  # `decide` clears only after an escalation
+        held = cast(Row, newest(rows))  # `decide` clears only after an escalation, its newest row
         _append(connection, task, held.session_id, decision, person_at=held.person_at, key=held.key, now=now)
     else:
         case = cast(Case, decision.case)  # every other decision names its case (`rules.decide`)

@@ -1,12 +1,14 @@
 """The wakes of the hub's supervision as the hub hands them (ADR-1490 section 3, ADR-1316 P4).
 
-- `listed`: every wake (`woken` row of `hub.task_supervision`) of `LIST_WINDOW` that is the newest row of its task,
-  was not delivered, whose task is open and whose session is still the task's newest main session, runs on the
+- `listed`: every wake (`woken` row of `hub.task_supervision`) of `LIST_WINDOW` that is the newest row of its task
+  that is not `delivered` (`agent_hub.supervision.rules.newest`), was not delivered, whose task is open and whose session is still the task's newest main session, runs on the
   requesting device and has ended its turn (`idle`, `suspended`), while no input of a person came after the one it was
   ordered under - a person's prompt comes first, and the wake is then decided anew. The text is the hub's
   (`agent_hub.supervision.texts`), `prompt_id` derived from the wake and the session
   (`agent_hub.autofix.delivery.prompt_id`), so a repeated hand-over is the same prompt and the guest takes it once.
-- `outcome`: `delivered` appends the `delivered` row once (`agent_hub.supervision.store.delivered`); `held` and
+- `outcome`: `delivered` appends the `delivered` row once (`agent_hub.supervision.store.delivered`), also after the
+  hub escalated that wake (E-66: the report is kept, and the decision, the attention record and the list never take
+  a `delivered` row for the task's newest row); `held` and
   `refused` change nothing - the wake stays listed until the hub escalates it (`undelivered`). A wake that is not one
   of the session's on the device is `404 not_found`. The task row is waited for at most `LOCK_WAIT_MS` (ADR-1191); a
   held row answers `503` with `Retry-After` and the device reports again.
@@ -40,7 +42,7 @@ _NEWEST = (
 _LISTED = (
     "SELECT w.id, w.heads, s.id FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
     " JOIN LATERAL (SELECT n.id, n.event, n.heads, n.person_at, n.session_id, n.at FROM hub.task_supervision n"
-    " WHERE n.task_id = s.task_id ORDER BY n.at DESC, n.id DESC LIMIT 1) w ON true"
+    " WHERE n.task_id = s.task_id AND n.event <> 'delivered' ORDER BY n.at DESC, n.id DESC LIMIT 1) w ON true"
     " WHERE s.device_id = %(device)s AND s.state NOT IN ('stopped', 'failed') AND s.state = ANY(%(ended)s)"
     " AND s.depth = 0 AND t.state <> 'closed' AND w.event = 'woken' AND w.session_id = s.id AND w.at > %(since)s"
     " AND s.id = (SELECT x.id FROM hub.session x WHERE x.task_id = s.task_id AND x.depth = 0"
