@@ -2990,13 +2990,19 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Beispielen des Wortlauts eine Zahl wird – der grössere der beiden Werte –, ist eine Auslegung der Umsetzung und
   steht mit den übrigen offenen Punkten in
   [ADR-819](adr/819-one-load-score-per-device.md), Abschnitt „Open decisions for the owner“.
-- **Umsetzung:** umgesetzt – [ADR-819](adr/819-one-load-score-per-device.md).
+- **Geändert am 2026-12-16** (Anweisung des Auftraggebers, über den Agenten des Task-Eigentümers): „all work running on Agent must be distributed symmetrically across all eligible runners“, ergänzt am selben Tag: „existing device imbalance is also important“.
+  Seither bestimmt zuerst die Belegung die Reihenfolge: Eine neue Arbeit bekommt das aufnahmefähige Gerät mit den wenigsten laufenden und reservierten Arbeiten, gezählt über alle Organisationen und, wenn alle Geräte ihre Kerne melden, je Kern.
+  Die Auslastung in Prozent entscheidet nur noch bei gleicher Belegung, und an die Stelle der kleinsten Geräte-ID tritt eine feste Reihum-Folge, sodass gleiche Geräte abwechselnd drankommen.
+  Gleichzeitige Anfragen werden nacheinander gezählt und landen nicht alle auf einem Gerät.
+  Ruhende Sessions ziehen über den Umzug von ADR-631 auf ein deutlich weniger belegtes Gerät, nie eine laufende Runde, eine laufende Arbeits-VM oder gebundene Arbeit.
+  Umsetzung: [ADR-1452](adr/1452-all-work-symmetric-across-eligible-runners.md); der Satz „Nichts anderes bestimmt die Reihenfolge“ oben gilt seither nur noch für die Auslastung unter Geräten gleicher Belegung.
+- **Umsetzung:** umgesetzt – [ADR-819](adr/819-one-load-score-per-device.md), geändert durch [ADR-1452](adr/1452-all-work-symmetric-across-eligible-runners.md) (siehe „Geändert am 2026-12-16“).
   Der Runner misst bei jedem
   regulären Heartbeat (alle 15 Sekunden; ein vorgezogener Heartbeat trägt keine Messung) die echte CPU-Auslastung und die RAM-Auslastung des ganzen Geräts
   (`agent_runner/vm/hostload.py`) und meldet beide; der Hub berechnet daraus eine Auslastung je Gerät, den
   grösseren der beiden Werte (`agent_hub.scheduler.core.score`), speichert jede Messung unveränderlich
   (`hub.device_load`, Migration `20261210092700_device_load`) und gibt eine neue Session dem aufnahmefähigen Gerät mit der
-  niedrigsten gespeicherten Auslastung, bei Gleichstand dem mit der kleinsten Geräte-ID (`core.choose`).
+  niedrigsten gespeicherten Auslastung unter den Geräten mit der kleinsten Belegung, bei Gleichstand reihum (`core.choose`, ADR-1452).
   Ein Gerät
   ohne Messung der letzten 30 Sekunden bekommt keine neue Session.
   Die Reihenfolge von ADR-626 und die eigene

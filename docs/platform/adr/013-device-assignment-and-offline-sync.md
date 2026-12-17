@@ -15,7 +15,7 @@ Status: Accepted (2026-11-21)
 - **Assignment**: devices are assigned per workgroup in the membership log (`device_assign`).
   Platform devices are the default: a private org's member, or an org admin, assigns a candidate returned by `GET /v1/workgroups/{wg}/device-candidates` automatically on the first task.
 - **Scheduler** (deterministic, `03-api.md` §4.6.2): running VM of the workgroup → stopped VM → most free slots/memory → smallest ID; devices without free slots skipped; no candidate ⇒ task stays `scheduling` with the real reason, re-run on presence/capacity change.
-  *The order of today ([ADR-819](819-one-load-score-per-device.md), rule E-71): the eligible device with the lowest stored load score, the smallest device ID among equal scores; nothing else orders the devices, and a device without room for the session or without a fresh load score is no candidate.*
+  *The order of today ([ADR-1452](1452-all-work-symmetric-across-eligible-runners.md) amending [ADR-819](819-one-load-score-per-device.md), rule E-71 as changed on 2026-12-16): the eligible device with the smallest occupancy once it takes the work, then the lowest stored load score, then the devices in turn; a device without room for the session or without a fresh load score is no candidate.*
 - **Capacity**: devices report slots and memory budget in heartbeats; `capacity_low` when free slots < 10 % (UI badge, alert rule).
   Both §7 optional points are thereby included in v1.
 - **Sync**: runner outbox with gapless `origin_seq`, strict in-order processing, replay-safe, `origin_seq_conflict` fatal; poison items acknowledged as `rejected`.

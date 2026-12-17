@@ -1,6 +1,6 @@
 {
   "name": "e2e-38-device-scheduling",
-  "description": "E2E-38: one task in a workgroup with two devices (the device with the lowest stored load score, the smaller device ID among equal scores) and four in a workgroup that first has only one of them assigned (only assigned devices, its running VM, its stopped VM) and then both (the lower score wins, the running VM attracts nothing).",
+  "description": "E2E-38: one task in a workgroup with two devices (a device the order allows: the fewest work units, then the lowest stored load score, then in turn) and four in a workgroup that first has only one of them assigned (only assigned devices, its running VM, its stopped VM) and then both (the order decides, the running VM attracts nothing).",
   "steps": [
     {
       "id": "lowest-score",

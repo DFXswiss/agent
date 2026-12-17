@@ -1264,8 +1264,8 @@ The measurement starts no thread and no process and waits for nothing, so it run
 heartbeat.
 The runner only measures and reports (E-62): it computes no score and compares the figures with nothing.
 **What the hub places by** (`03-api.md` §4.6.2): the hub computes the device's load score, the larger of the two
-figures, stores every measurement and places a new session on the eligible device with the lowest stored score, the
-smallest device ID among equal scores.
+figures, stores every measurement and places a new session on the eligible device with the smallest occupancy once it
+takes the work, then the lowest stored score, then in turn (ADR-1452); the runner reports and decides none of it.
 A device whose heartbeat carries no measurement keeps its older score, which
 stops being fresh after 30 seconds; such a device takes no new session until it measures again.
 

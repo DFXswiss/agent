@@ -479,6 +479,7 @@ def test_a_model_sign_in_the_platform_could_not_use(desk: Desk) -> None:
     assert len(mains(desk, task)) == 1
     assert task_state(desk, task) == ("failed", "model_access_unavailable")
     store_model_credential(desk)
+    desk.offline(desk.scene.other_device)  # one device: the second task's session reports from it (ADR-1452)
     other, second = desk.started()
     desk.transition(second, "failed", "model_access_unavailable")
     assert mains(desk, other)[-1]["recovery_cause"] == "model_access_unavailable"

@@ -74,6 +74,22 @@ class Ops:
         """A task of `writer` and its `working` main session on the device."""
         return self.outbox.session(device)
 
+    def occupy(self, device: Actor, count: int) -> None:
+        """`count` working main sessions of other tasks on the device (ADR-1452): it counts that much more occupied, so
+        a child stays with a parent on a less occupied device as the scene intends."""
+        for _ in range(count):
+            self.desk.execute(
+                "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, 0, 'working', %s)",
+                new_id(),
+                new_id(),
+                self.desk.org,
+                self.desk.wg,
+                self.desk.scene.writer.id,
+                device.id,
+                self.desk.hub.clock(),
+            )
+
     def request(
         self,
         session: str,

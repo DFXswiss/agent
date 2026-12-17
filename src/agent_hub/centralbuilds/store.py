@@ -17,7 +17,9 @@ decides each next row in one transaction (`decide`, the job `centralbuilds.loop`
    announced `central.builds`, reported its archive channel (`seams.channel`) and holds a `registry_token` record named
    by the rule's `registry` and a `github_app` record named by its `app` (the newest version of each, sealed to it;
    metadata only, the hub opens nothing), unless another rule's build of the same image runs on the same head.
-4. **Placement.** A build `placing` goes to the platform runner device with the lowest load that the scheduler offers
+4. **Placement.** A build `placing` goes to the platform runner device with the smallest occupancy once it takes the
+   build, then the lowest load, then in turn (ADR-1452, `agent_hub.scheduler.occupancy`), that
+   the scheduler offers
    the workgroup of the rule's fixed task (`agent_hub.scheduler.load.candidates`: active, online, not closed for new
    work, no central executor, the organization's credit not used up), that announced `ci.central_build`, meets the
    minimum runner version and has room for the rule's cores (a free VM slot and 2 GiB of the VM memory budget per
@@ -68,6 +70,8 @@ FEATURE = "central.builds"
 DEVICE_FEATURE = "ci.central_build"
 """Announced by a runner device that carries out the builds of `central_builds`."""
 MIB_PER_CORE = 2048
+LOAD_UNKNOWN_SCORE = 100
+"""The load score a candidate without a stored measurement counts with in the order of the builds (the highest)."""
 RULE_REMOVED = "rule_removed"
 NO_OWNER = "no_owner"
 """A build of a rule whose fixed task the hub no longer holds or that has no main session (`owners`): nobody would bear
@@ -315,7 +319,7 @@ def device_for(
     """The device a build is placed on (module docstring, point 4); None while none has room. `rule` is the build's own
     rule version (`_versions_of`): its fixed task's workgroup and its cores. `placed` are the builds and cores already
     placed on each device and not ended, which its report may not count yet: they take their room."""
-    from agent_hub.scheduler import load  # noqa: PLC0415 - the scheduler imports the central area
+    from agent_hub.scheduler import load, occupancy  # noqa: PLC0415 - the scheduler imports the central area
 
     row = connection.execute(TASK_WG, (rule.field("task"),)).fetchone()
     if row is None:
@@ -327,9 +331,11 @@ def device_for(
         free = candidate.capacity.vm_memory_budget_mib - candidate.capacity.vm_memory_used_mib - used * MIB_PER_CORE
         return bool(candidate.capacity.vm_slots_free - builds >= 1 and free >= cores * MIB_PER_CORE)
 
+    # ADR-1452: the occupancy of now, after the placement lock (the pass holds its own lock `LOCK` first, then this one,
+    # in the order every pass takes them)
     found = [
         candidate
-        for candidate in load.candidates(connection, row[0], now, online_seconds)
+        for candidate in load.refreshed(connection, load.candidates(connection, row[0], now, online_seconds))
         if candidate.online
         and not candidate.below_minimum
         and not candidate.unpaid
@@ -343,7 +349,23 @@ def device_for(
         ).fetchall()
     }
     eligible = [candidate for candidate in found if candidate.device_id in announced]
-    eligible.sort(key=lambda candidate: (100 if candidate.load is None else candidate.load.score, candidate.device_id))
+    # ADR-1452: the smallest occupancy once it takes the build (the builds this pass placed are rows of this
+    # transaction already, so they count), then the lowest load score, then the turn of the round - never the smallest
+    # device ID for good
+    weights = occupancy.weights({candidate.device_id: candidate.cores for candidate in eligible})
+    round_ = occupancy.round_of(
+        (candidate.occupancy for candidate in eligible), (candidate.turn for candidate in eligible)
+    )
+    ranks = occupancy.turns(candidate.device_id for candidate in eligible)
+
+    def key(candidate: Any) -> tuple[Any, ...]:
+        return (
+            occupancy.after(candidate.occupancy, weights[candidate.device_id]),
+            LOAD_UNKNOWN_SCORE if candidate.load is None else candidate.load.score,
+            occupancy.turn(ranks, round_, candidate.device_id),
+        )
+
+    eligible.sort(key=key)
     return eligible[0].device_id if eligible else None
 
 
