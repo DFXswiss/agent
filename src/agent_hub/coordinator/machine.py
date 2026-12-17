@@ -34,6 +34,13 @@ judgement before the run's job is given. A carried Review 1 starts no light chec
 on a Review 1 comment of the head): when they have no run `LIGHT_WAIT` after the judgement (`Facts.light_ran`), the head
 gets its own Review 1 (`State.own_review1`). A review comment of the head always wins over a carried one. A private
 repository carries nothing: its full suite and local CI report wait for a Review 1 comment of the head (ADR-655).
+
+**Scoped Review 1** (ADR-1476, switch `coordinator_review1_scope`): from the second round on - an earlier head has a
+clean Review 1 (`Facts.scopable`) - the hub writes the scope of Review 1 of the head (`State.scope`, written by
+`agent_hub.coordinator.scope`): the interdiff since the last reviewed head, the touched files and the earlier review
+comments with findings. A newly observed head waits for it as for a carry-over judgement (`CARRY_WAIT`), and the job
+`review_1` carries a `scoped` scope (`Order.scope`); a `full` scope, none, or the switch off gives today's job. Review 2
+always reviews the whole diff.
 """
 
 from __future__ import annotations
@@ -129,6 +136,64 @@ class Carry:
         )
 
 
+SCOPED, FULL = "scoped", "full"
+SCOPES = (SCOPED, FULL)
+"""The hub's scope of a later Review 1 (`Scope.outcome`, ADR-1476): the interdiff, or the whole diff as before."""
+
+
+@dataclass(frozen=True)
+class Scope:
+    """The hub's scope of Review 1 of a later head (ADR-1476, `agent_hub.coordinator.scope`): `scoped` - the interdiff
+    since the last reviewed head `reviewed` (its Review 1 comment `comment_id`), the merge bases of both heads with the
+    base branch (`base_from`, `base_to`), the touched files of the pull request, the changed lines of the interdiff in
+    them and of the whole own diff, and the earlier review comments with findings (`findings`); `full` - the hub could
+    not scope it (`reason`), so Review 1 reviews the whole diff as before. Paths, counts, SHAs and comment IDs only
+    (E-67)."""
+
+    outcome: str
+    reviewed: str
+    comment_id: int
+    at: datetime
+    base_from: str | None = None
+    base_to: str | None = None
+    files: tuple[str, ...] = ()
+    interdiff_lines: int | None = None
+    own_lines: int | None = None
+    findings: tuple[int, ...] = ()
+    reason: str | None = None
+
+    def json(self) -> dict[str, Any]:
+        return {
+            "outcome": self.outcome,
+            "reviewed": self.reviewed,
+            "comment_id": self.comment_id,
+            "at": format_time(self.at),
+            "base_from": self.base_from,
+            "base_to": self.base_to,
+            "files": list(self.files),
+            "interdiff_lines": self.interdiff_lines,
+            "own_lines": self.own_lines,
+            "findings": list(self.findings),
+            "reason": self.reason,
+        }
+
+    @staticmethod
+    def of(value: Mapping[str, Any]) -> Scope:
+        return Scope(
+            outcome=value["outcome"],
+            reviewed=value["reviewed"],
+            comment_id=value["comment_id"],
+            at=parse_time(value["at"]),
+            base_from=value["base_from"],
+            base_to=value["base_to"],
+            files=tuple(value["files"]),
+            interdiff_lines=value["interdiff_lines"],
+            own_lines=value["own_lines"],
+            findings=tuple(value["findings"]),
+            reason=value["reason"],
+        )
+
+
 @dataclass(frozen=True)
 class Facts:
     """What the hub holds of the task's pull request and its main session (`store.facts`)."""
@@ -153,6 +218,11 @@ class Facts:
     light_ran: bool = False
     """The light checks of the trusted lifecycle have a run on the head (`light_missing` false in auto-merge's facts of
     the head)."""
+    scopable: bool = False
+    """The switch `coordinator_review1_scope` is on, the hub's reader reads the repository and an earlier head has a
+    clean Review 1: the hub can scope Review 1 of the head (ADR-1476)."""
+    scope_on: bool = False
+    """The switch `coordinator_review1_scope` is on: only then does a scope go into the job (ADR-1476)."""
 
     @property
     def labelled(self) -> bool:
@@ -179,6 +249,8 @@ class Order:
     carried: tuple[str | None, str | None] = (None, None)
     """The older head each review of `comments` was carried over from (Review 1, Review 2), None for a review of the
     head itself (ADR-1468)."""
+    scope: Scope | None = None
+    """The hub's scope of the job `review_1` of a later head (ADR-1476), None for a review of the whole diff."""
 
     def json(self) -> dict[str, Any]:
         return {
@@ -195,12 +267,14 @@ class Order:
             "delivered_at": None if self.delivered_at is None else format_time(self.delivered_at),
             "session_id": None if self.session_id is None else str(self.session_id),
             "carried": list(self.carried),
+            "scope": None if self.scope is None else self.scope.json(),
         }
 
     @staticmethod
     def of(value: Mapping[str, Any]) -> Order:
         labels, delivered, session = value["labels"], value["delivered_at"], value["session_id"]
         carried = value.get("carried") or (None, None)  # a job of a state written before ADR-1468 names none
+        scope = value.get("scope")  # none in a job written before ADR-1476
         return Order(
             id=UUID(value["id"]),
             kind=value["kind"],
@@ -215,6 +289,7 @@ class Order:
             delivered_at=None if delivered is None else parse_time(delivered),
             session_id=None if session is None else UUID(session),
             carried=(carried[0], carried[1]),
+            scope=None if scope is None else Scope.of(scope),
         )
 
 
@@ -235,6 +310,8 @@ class State:
     """The hub's judgements of the head's review runs, at most one per run (ADR-1468)."""
     own_review1: bool = False
     """The head needs its own Review 1: its light checks did not start on the carried one (module docstring)."""
+    scope: Scope | None = None
+    """The hub's scope of Review 1 of the head, None while it has none (ADR-1476)."""
 
     @property
     def waiting(self) -> bool:
@@ -259,6 +336,7 @@ class State:
             "order": None if self.order is None else self.order.json(),
             "carry": [found.json() for found in self.carry],
             "own_review1": self.own_review1,
+            "scope": None if self.scope is None else self.scope.json(),
         }
 
     @staticmethod
@@ -267,6 +345,7 @@ class State:
             return State()
         since, order = value["since"], value["order"]
         carry = tuple(Carry.of(found) for found in value.get("carry") or ())  # none in a state before ADR-1468
+        scope = value.get("scope")  # none in a state before ADR-1476
         return State(
             step=value["step"],
             repo=value["repo"],
@@ -279,6 +358,7 @@ class State:
             order=None if order is None else Order.of(order),
             carry=carry,
             own_review1=value.get("own_review1") is True,
+            scope=None if scope is None else Scope.of(scope),
         )
 
 
@@ -339,11 +419,13 @@ def _carried(facts: Facts, state: State, run: int) -> Review | None:
 
 def _awaits_carry(facts: Facts, state: State, run: int, now: datetime) -> bool:
     """A newly observed head waits for the hub's judgement of run `run` (module docstring, "Carry-over"): an older
-    clean review could carry over, no judgement is there yet, and `CARRY_WAIT` has not passed since the head was
-    observed."""
-    if run not in facts.carriable or state.judged(run) is not None or state.step != OBSERVE:
+    clean review could carry over and no judgement is there yet, or for Review 1 the hub can scope it and has not yet
+    ("Scoped Review 1") - while `CARRY_WAIT` has not passed since the head was observed."""
+    if state.step != OBSERVE or now - cast(datetime, state.since) > CARRY_WAIT:
         return False
-    return now - cast(datetime, state.since) <= CARRY_WAIT
+    if run == 1 and facts.scopable and state.scope is None:
+        return True  # the hub's scope of a later Review 1 comes in the same pass (ADR-1476)
+    return run in facts.carriable and state.judged(run) is None
 
 
 def _conflict(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
@@ -362,23 +444,27 @@ def _review(
     counts (`_carried`)."""
     kind, review = (REVIEW_1, facts.review1) if run == 1 else (REVIEW_2, facts.review2)
     if state.step != kind:
-        return _order(state, now, make_id, kind, tries=1, **_review_facts(facts, run, reviews))
+        return _order(state, now, make_id, kind, tries=1, **_review_facts(facts, state, run, reviews))
     began = _began(state)
     fresh_invalid = review is not None and review.at >= began  # an invalid record from before the job is no result
     if not fresh_invalid and now - began <= REVIEW_WAIT:
         return state
     if state.tries >= REVIEW_TRIES:
         return _ask(state, now, make_id, NO_VERDICT, run=run)
-    return _order(state, now, make_id, kind, tries=state.tries + 1, **_review_facts(facts, run, reviews))
+    return _order(state, now, make_id, kind, tries=state.tries + 1, **_review_facts(facts, state, run, reviews))
 
 
-def _review_facts(facts: Facts, run: int, reviews: Mapping[int, Review | None]) -> dict[str, Any]:
-    """What the job of review run 2 names: Review 1's comment (and the older head it was carried over from), the labels
-    with `ci` while a draft lacks it (ADR-902) and whether the head needs the local CI report of a private repository
-    (ADR-655). After a carried Review 1 no label is named: before a Review 1 comment of the head only a person adds `ci`
-    (ADR-983), and its light checks come from the head's own Review 1 after `LIGHT_WAIT` (module docstring)."""
+def _review_facts(facts: Facts, state: State, run: int, reviews: Mapping[int, Review | None]) -> dict[str, Any]:
+    """What the job of a review run names. Review 1: the hub's scope of a later head while the switch is on and the
+    scope is `scoped` (module docstring, "Scoped Review 1"). Review 2: Review 1's comment (and the older head it was
+    carried over from), the labels with `ci` while a draft lacks it (ADR-902) and whether the head needs the local CI
+    report of a private repository (ADR-655). After a carried Review 1 no label is named: before a Review 1 comment of
+    the head only a person adds `ci` (ADR-983), and its light checks come from the head's own Review 1 after
+    `LIGHT_WAIT` (module docstring)."""
     if run == 1:
-        return {"run": 1}
+        scope = state.scope
+        scoped = facts.scope_on and scope is not None and scope.outcome == SCOPED
+        return {"run": 1, "scope": scope if scoped else None}
     review1 = cast(Review, reviews[1])  # run 2 is ordered only after a clean Review 1
     wanted = facts.draft and not facts.labelled and review1.carried_from is None
     labels = (*facts.labels, "ci") if wanted else None

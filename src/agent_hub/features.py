@@ -134,6 +134,11 @@ clean review, records the judgement in the mode's driver state, and the machine 
 While it is off the hub judges nothing and the machine counts no judgement, so it works as ADR-1417 version 1; a
 judgement recorded while it was on stays in the driver state and keeps counting for the merge obligation of the head it
 names (ADR-1153)."""
+COORDINATOR_REVIEW1_SCOPE = "coordinator_review1_scope"
+"""The scope of Review 1 of a later round in the working mode `coordinator` (ADR-1476, `agent_hub.coordinator.scope`):
+the hub writes the interdiff since the last reviewed head, the touched files and the earlier findings into the mode's
+driver state, and the job `review_1` and its fixed prompt name them. While it is off the hub scopes nothing and every
+Review 1 reviews the whole diff, as ADR-1417 version 1; Review 2 always does."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -156,6 +161,7 @@ FEATURES = (
     START_DEVICE_CAPACITY,
     URGENCY_QUOTA_PAUSE,
     COORDINATOR_REVIEW_CARRY,
+    COORDINATOR_REVIEW1_SCOPE,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

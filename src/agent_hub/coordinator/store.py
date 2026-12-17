@@ -7,7 +7,9 @@
   whose pull request the hub does not keep (a repository its reader does not list), has no facts. While the switch
   `coordinator_review_carry` is on and the hub's reader reads the public repository (no judgement comes otherwise), the
   facts name the runs an older clean review could carry over to the head (`carry.candidates`), and always whether the
-  light checks have a run on the head (ADR-1468).
+  light checks have a run on the head (ADR-1468). While the switch `coordinator_review1_scope` is on and the reader
+  reads the repository, they name whether an earlier head has a clean Review 1, so the hub can scope Review 1 of the
+  head (ADR-1476; also in a private repository).
 - `step`: one decision of one task in the caller's transaction: the mode's row of `hub.task_mode` is taken
   `FOR UPDATE SKIP LOCKED` (a row another transaction holds is decided by the next pass, nothing waits), the machine
   decides (`machine.decide`), a changed state is written to `driver_state` and a new step is audited
@@ -32,7 +34,7 @@ import psycopg
 from agent_hub.autofix import store as autofix
 from agent_hub.automerge import hubfacts
 from agent_hub.crypto.ids import uuid7
-from agent_hub.features import COORDINATOR_REVIEW_CARRY, Switches
+from agent_hub.features import COORDINATOR_REVIEW1_SCOPE, COORDINATOR_REVIEW_CARRY, Switches
 from agent_hub.modes import store as modes
 from agent_hub.sessions.taskstate import TaskRow
 
@@ -131,13 +133,16 @@ def facts(
         row[0]: machine.Review(result=row[1], comment_id=row[2], at=row[3])
         for row in connection.execute(_REVIEWS, (repo_id, number, head)).fetchall()
     }
-    carriable: frozenset[int] = frozenset()
     carry_on = switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY)
-    # a judgement can come: the reader reads the repository, and it is public (a private one carries nothing)
-    if carry_on and pull[19] == "ok" and pull[20] is None and not private:
+    scope_on = switches is not None and switches.enabled(COORDINATOR_REVIEW1_SCOPE)
+    reads = pull[19] == "ok" and pull[20] is None  # the reader reads the repository: a judgement can come
+    found_runs: frozenset[int] = frozenset()
+    if reads and ((carry_on and not private) or scope_on):
         from . import carry  # noqa: PLC0415 - the carry-over reads this module
 
-        carriable = frozenset(carry.candidates(connection, repo_id, number, head, author))
+        found_runs = frozenset(carry.candidates(connection, repo_id, number, head, author))
+    # a private repository carries nothing (its suite needs a comment of the head); a later Review 1 is scoped there too
+    carriable = found_runs if carry_on and not private else frozenset()
     session, device = connection.execute(_SESSION, (task_id,)).fetchone() or (None, None)
     merge = mergeable if current else "unknown"  # ADR-1137 keeps the last answer
     found = machine.Facts(
@@ -158,6 +163,8 @@ def facts(
         carry_on=carry_on,
         # the light checks have a run on the head, whatever the freshness of the facts' other values (ADR-1468)
         light_ran=pull[13] == head and built is not None and built.get("light_missing") is False,
+        scopable=scope_on and 1 in found_runs,
+        scope_on=scope_on,
     )
     return found, device
 

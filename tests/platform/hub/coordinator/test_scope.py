@@ -1,0 +1,255 @@
+"""U-HUB-coordinator scope: the hub's scope of Review 1 of a later round - the interdiff since the last reviewed head,
+the touched files and the earlier findings (ADR-1476; `agent_hub.coordinator.scope`) - and the job `review_1` that names
+it through the sweep, against a real PostgreSQL, GitHub as the double of `tests.platform.hub.pulls.test_github_app`."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
+
+import httpx
+import pytest
+
+from agent_hub.coordinator import carry, machine, scope, store
+from agent_hub.crypto.ids import uuid7
+from agent_hub.features import COORDINATOR_REVIEW1_SCOPE, COORDINATOR_REVIEW_CARRY, Switches
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from tests.platform.hub.coordinator.test_carry import (
+    BASE,
+    CUT,
+    MB,
+    MOVED,
+    OLD,
+    PREFIX,
+    _observed,
+    _reviewed,
+    app,
+    changed_file,
+    github,
+    key,
+    ok,
+)
+from tests.platform.hub.coordinator.test_coordinator import HEAD, REPO, _session, _state, _sweep
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.pulls.test_github_app import NOW, GitHub
+
+__all__ = ["app", "github", "key"]  # the fixtures of the carry-over suite
+ON = Switches("local", frozenset({COORDINATOR_REVIEW1_SCOPE}))
+AT = datetime.fromtimestamp(NOW).astimezone()
+
+
+@pytest.fixture(autouse=True)
+def fresh_pass() -> None:
+    """Every test starts with a process that has scoped nothing yet (`scope._last`, `scope._after`)."""
+    scope._last[0] = None
+    scope._after[0] = store.FIRST
+
+
+def compare(github: GitHub, range_: str, files: Any, *, merge_base: str | None = MB, link: str | None = None) -> None:
+    data = {"merge_base_commit": None if merge_base is None else {"sha": merge_base}, "files": files}
+    github.queue(f"{PREFIX}/compare/{range_}", ok(data, link=link))
+
+
+def comparisons(github: GitHub, interdiff: Any, own: Any, **interdiff_options: Any) -> None:
+    """The three comparisons of a scope: the interdiff, the own diff of the head (on the moved merge base) and of the
+    reviewed head."""
+    compare(github, f"{OLD}...{HEAD}", interdiff, **interdiff_options)
+    compare(github, f"{BASE}...{HEAD}", own, merge_base=MOVED)
+    compare(github, f"{BASE}...{OLD}", [changed_file()])
+
+
+def due(*found: int) -> scope.Due:
+    return scope.Due(UUID(int=1), REPO, BASE, HEAD, carry.Candidate(1, 301, OLD, AT), found)
+
+
+def judge(app: GitHubApp, item: scope.Due) -> machine.Scope | None:
+    return asyncio.run(scope.judge(app, item, AT))
+
+
+def test_the_scope_names_the_touched_files_of_the_pull_request(app: GitHubApp, github: GitHub) -> None:
+    """The touched files are the interdiff's files that the own diff changes (also under a former name): a file that
+    changed only with the merge of the moved base is none; the counts and both merge bases are named."""
+    interdiff = [
+        changed_file(name="src/a.py", changes=7),
+        changed_file(name="src/base_only.py", changes=50),  # came in with the base only
+        changed_file(name="src/new_name.py", previous_filename="src/old_name.py", status="renamed", changes=0),
+    ]
+    own = [changed_file(name="src/a.py", changes=20), changed_file(name="src/old_name.py", changes=3)]
+    comparisons(github, interdiff, own)
+    found = judge(app, due(52, 41))
+    assert found == machine.Scope(
+        "scoped",
+        OLD,
+        301,
+        AT,
+        base_from=MB,
+        base_to=MOVED,
+        files=("src/a.py", "src/new_name.py"),
+        interdiff_lines=7,
+        own_lines=23,
+        findings=(52, 41),
+    )
+    assert not [key for key in app.etags if "/compare/" in key[0]]  # no patch stays in the process (E-67)
+
+
+def test_a_wide_cut_or_unread_change_keeps_the_whole_diff(
+    app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(scope, "FILES_MAX", 0)
+    comparisons(github, [changed_file()], [changed_file()])
+    assert judge(app, due()) == machine.Scope("full", OLD, 301, AT, reason="wide")
+    monkeypatch.setattr(scope, "FILES_MAX", 100)
+    for interdiff, own, options in (
+        ([changed_file()], [changed_file()], {"link": CUT}),  # the interdiff may be cut
+        ([changed_file()] * carry.MAX_FILES, [changed_file()], {}),
+        ([{"status": "modified"}], [changed_file()], {}),  # a file without a name
+        ([changed_file()], {"src/a.py": 1}, {}),  # the own diff out of form
+    ):
+        comparisons(github, interdiff, own, **options)
+        assert judge(app, due()) == machine.Scope("full", OLD, 301, AT, reason="cut"), interdiff
+    github.queue(f"{PREFIX}/compare/{OLD}...{HEAD}", ok([]))  # an answer out of form
+    compare(github, f"{BASE}...{HEAD}", [])
+    compare(github, f"{BASE}...{OLD}", [])
+    assert judge(app, due()) == machine.Scope("full", OLD, 301, AT, reason="cut")
+
+
+def test_a_failed_read_ends_holds_or_keeps_the_whole_diff(app: GitHubApp, github: GitHub) -> None:
+    interdiff = f"{PREFIX}/compare/{OLD}...{HEAD}"
+    github.queue(interdiff, httpx.Response(429, headers={"retry-after": "30"}))
+    with pytest.raises(GitHubAppError):
+        judge(app, due())
+    app.guard.hold_until = None
+    github.queue(interdiff, httpx.Response(502))
+    assert judge(app, due()) is None
+    github.queue(interdiff, httpx.Response(404, json={"message": "Not Found"}))
+    assert judge(app, due()) == machine.Scope("full", OLD, 301, AT, reason="unread")
+
+
+def test_a_scoped_review_1_comment_counts_as_review_1_of_the_head() -> None:
+    """The record line of a scoped Review 1 (`texts.SCOPE_LINE`, after the `Runs` line) keeps the comment a valid
+    first run of the full head for the hub's parser and for the A38 guard's own (docs/a38.md, "Scoped Review 1 of a
+    later round")."""
+    from agent_cli import a38_review  # noqa: PLC0415 - the guard's parser, as the parity suite reads it
+    from agent_hub.coordinator import texts  # noqa: PLC0415
+    from agent_hub.pulls import a38_reviews  # noqa: PLC0415
+    from tests.platform.fixtures.a38_review_comments import generate  # noqa: PLC0415
+
+    data = generate.payload(generate.FIRST)
+    record = generate.record_lines(data)
+    runs = next(index for index, line in enumerate(record) if line.startswith("Runs:"))
+    record.insert(runs + 1, texts.SCOPE_LINE.format(reviewed=generate.OTHER[:12], head=generate.HEAD[:12], files=3))
+    body = generate.comment(data, record=record)
+    assert a38_reviews.read_comment(body) == a38_reviews.Review(1, generate.HEAD, "no_defect", 0)
+    assert a38_review._declaration_reasons(body, head=generate.HEAD, rules_bound=True, markdown_only=False) == []
+
+
+# ------------------------------------------------------------------------------------------------- on the hub
+
+
+def _context(ops: Ops, now: datetime, switches: Switches = ON) -> Any:
+    return SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=SimpleNamespace(features=switches))
+
+
+def test_a_later_head_is_due_with_its_reviewed_head_and_findings(ops: Ops) -> None:
+    """Due: the last clean Review 1 of the author on another head, the review comments with defects since it on other
+    heads; not due once the head has its own Review 1 or the hub carried Review 1 over."""
+    task, _session_id, repo, now = _observed(ops)
+    earlier = now - timedelta(hours=1)
+    _reviewed(ops, repo, 2, "defects", comment=303, head="d" * 40, at=earlier + timedelta(minutes=5), author="dev-x")
+    _reviewed(ops, repo, 2, "defects", comment=304, head="e" * 40, at=earlier - timedelta(minutes=5), author="dev-x")
+    with ops.hub.pool.connection() as connection:
+        [item], after = scope.due(connection)
+        assert after == store.FIRST
+        assert (str(item.task_id), item.repo, item.base, item.head, item.reviewed, item.findings) == (
+            task,
+            REPO,
+            "develop",
+            HEAD,
+            carry.Candidate(1, 301, OLD),
+            (303,),  # 304 came before the reviewed Review 1
+        )
+        assert scope.due(connection, 1) == ([item], UUID(task))
+    carried = machine.Carry(1, "carried", OLD, 301, store.in_ms(now), "tree", "1" * 40)
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert carry.keep(connection, UUID(task), HEAD, [carried], now)
+        assert scope.due(connection) == ([], store.FIRST)  # Review 1 is carried: nothing to scope
+    _reviewed(ops, repo, 1, "no_defect", comment=305, head=HEAD, at=now, author="dev-four")
+    with ops.hub.pool.connection() as connection:
+        assert scope.due(connection) == ([], store.FIRST)  # a Review 1 comment of the head
+
+
+def test_a_first_head_is_not_due(ops: Ops) -> None:
+    _task, _session_id, repo, _now = _observed(ops)
+    ops.desk.execute("UPDATE hub.core_review SET author = 'dev-x' WHERE repo_id = %s AND run = 1", repo)
+    with ops.hub.pool.connection() as connection:
+        assert scope.due(connection) == ([], store.FIRST)  # no Review 1 of the author on another head
+
+
+def test_a_pass_scopes_and_the_job_names_the_scope(ops: Ops, app: GitHubApp, github: GitHub) -> None:
+    """The switch on: the pass keeps the scope in the driver state, and the job `review_1` of the head names it."""
+    task, session, _repo, now = _observed(ops)
+    comparisons(github, [changed_file(changes=4)], [changed_file(changes=40)])
+    assert asyncio.run(scope.judge_due(_context(ops, now), app)) == 1
+    kept = _state(ops, task).scope
+    assert kept is not None
+    assert (kept.outcome, kept.files, kept.interdiff_lines, kept.own_lines) == ("scoped", ("src/a.py",), 4, 40)
+    assert asyncio.run(scope.judge_due(_context(ops, now + timedelta(minutes=1)), app)) == 0  # nothing due any more
+    _session(ops, session, "idle")
+    # the carry-over of the hub's test switches is on as well: once its wait passed, the job comes with the scope
+    assert _sweep(ops, now + machine.CARRY_WAIT + timedelta(seconds=1)) == 1
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.scope) == ("review_1", kept)
+
+
+def test_a_pass_waits_holds_back_and_takes_every_task_in_turn(
+    ops: Ops, app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, _session_id, _repo, now = _observed(ops)
+    assert asyncio.run(scope.judge_due(_context(ops, now, Switches("local")), app)) == 0  # the switch off
+    assert scope._last[0] is None
+    interdiff = f"{PREFIX}/compare/{OLD}...{HEAD}"
+    github.queue(interdiff, httpx.Response(502))
+    assert asyncio.run(scope.judge_due(_context(ops, now), app)) == 0  # transient: nothing kept
+    assert asyncio.run(scope.judge_due(_context(ops, now + timedelta(seconds=10)), app)) == 0  # within the pass time
+    assert _state(ops, task).scope is None
+    monkeypatch.setattr(carry, "PER_PASS", 1)
+    github.queue(interdiff, httpx.Response(404, json={"message": "Not Found"}))
+    assert asyncio.run(scope.judge_due(_context(ops, now + timedelta(minutes=1)), app)) == 1
+    assert scope._after[0] == UUID(task)
+    assert _state(ops, task).scope == machine.Scope(
+        "full", OLD, 301, store.in_ms(now + timedelta(minutes=1)), reason="unread"
+    )
+
+
+def test_a_scope_is_kept_only_at_its_head_and_once(ops: Ops) -> None:
+    task, _session_id, _repo, now = _observed(ops)
+    found = machine.Scope("full", OLD, 301, store.in_ms(now), reason="wide")
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert not scope.keep(connection, UUID(task), "f" * 40, found, now)  # the state is at another head
+        assert not scope.keep(connection, UUID(str(uuid7())), HEAD, found, now)  # no such task
+        assert scope.keep(connection, UUID(task), HEAD, found, now)
+        assert not scope.keep(connection, UUID(task), HEAD, found, now)  # scoped before
+    assert _state(ops, task).scope == found
+
+
+def test_the_facts_name_whether_review_1_can_be_scoped(ops: Ops) -> None:
+    task, _session_id, repo, now = _observed(ops)
+    with ops.hub.pool.connection() as connection:
+        on = store.facts(connection, UUID(task), ON, now)
+        both = store.facts(connection, UUID(task), Switches("local", ON.on | {COORDINATOR_REVIEW_CARRY}), now)
+        off = store.facts(connection, UUID(task), Switches("local"), now)
+    assert on is not None
+    assert both is not None
+    assert off is not None
+    assert (on[0].scopable, on[0].scope_on, on[0].carriable) == (True, True, frozenset())
+    assert (both[0].scopable, both[0].carriable) == (True, frozenset({1, 2}))
+    assert (off[0].scopable, off[0].scope_on) == (False, False)
+    ops.desk.execute("UPDATE hub.core_repo SET private = true WHERE id = %s", repo)
+    with ops.hub.pool.connection() as connection:
+        private = store.facts(connection, UUID(task), Switches("local", ON.on | {COORDINATOR_REVIEW_CARRY}), now)
+    assert private is not None
+    assert (private[0].scopable, private[0].carriable) == (True, frozenset())  # scoped, but carried never
