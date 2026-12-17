@@ -29,9 +29,14 @@ describe('calm guard: C3 accepted', () => {
 
   it.each(['desktop', 'phone'] as const)('skips C3 only for an accepted route at %s', (size) => {
     expect(problemsOf(size, raw(CALM[size].max), null, 'route:/o/:org/open-pulls')).toEqual([]);
-    expect(problemsOf(size, raw(CALM[size].max + 1), null, 'route:/o/:org/open-pulls')[0]).toMatch(/^C2 height /);
+    // the page is in C2_ACCEPTED as well (ADR-1516 section 4): 50 rows may be higher
+    expect(problemsOf(size, raw(CALM[size].max + 1), null, 'route:/o/:org/open-pulls')).toEqual([]);
     expect(problemsOf(size, raw(CALM[size].max), null, 'route:/o/:org/repos')).toEqual([
       'C3 list list shows 50 rows > 10',
+    ]);
+    expect(problemsOf(size, raw(CALM[size].max + 1), null, 'route:/o/:org/repos')[0]).toMatch(/^C2 height /);
+    expect(problemsOf(size, { ...raw(CALM[size].max), uuids: ['x'] }, null, 'route:/o/:org/open-pulls')).toEqual([
+      'C9 UUID x',
     ]);
   });
 });

@@ -65,7 +65,7 @@ The task 01a28589 passed on the order as the owner's request, in these words of 
 - Exception to C14 of [06-web.md section 12.3c](../spec/06-web.md#123c-calm-pages): the page opens without a summary of figures and without a heading.
 - Exception to C3: the table shows every repository of the setting, at most 50, without "Show all" (`C3_ACCEPTED` of `web/e2e/volume/calm.ts`).
 - Exception to C2: with 50 rows the page may be higher than the bound (`C2_ACCEPTED` of the same file).
-- The exceptions are recorded where the rules live: REVIEW.md ("Every view in one place" and "Calm pages"), KONZEPT E-61 and the amendment line of ADR-796.
+- The exceptions are recorded where the rules live: REVIEW.md ("Every view in one place" and "Calm pages"), [E-61](../KONZEPT.md#e-61) and the amendment line of [ADR-796](796-calm-pages.md).
 - Exception to E-61: the repositories page of ADR-1137 keeps its own count "Open" (the pull requests from a feature branch into the counting base, without release pull requests and without those the reader ignores); this page shows GitHub's count of open pull requests of the setting's repositories.
 - The exceptions hold for this one page and cover nothing else.
 

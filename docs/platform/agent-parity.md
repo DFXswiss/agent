@@ -1212,6 +1212,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/repos (the central repository overview: per core repository open pull requests, drafts, conflicts, red CI, ready to merge, open issues, CI of develop / staging / main, the reader's state, the total row; one repository's pull requests with filters and pages; live; ADR-1035 section 7, ADR-1137 sections 7 and 9; `repo watch`, retired there, has no screen)
   - Command: `repo overview --org --repo --summary --fields --class --author --no-task --release --since`, `repo watch list --org`, `repo watch add --org --wg`, `repo watch remove --org`
   - State: done
+- Action: open-pulls
+  - Screen: screens/open-pulls (the open pull request overview: only the table of the repositories of the organization's setting with GitHub's open pull requests, a dash where the hub holds no count; live; ADR-1516 section 4)
+  - Command: `api GET /v1/orgs/{org}/pulls/open-counts`
+  - State: done
+- Action: pull-overview-setting
+  - Screen: screens/pull-overview (the organization's list of the repositories of that overview, one `owner/name` per line; an admin saves it, a member reads it; ADR-1516 section 1)
+  - Command: `api GET /v1/orgs/{org}/pull-overview`, `api PUT /v1/orgs/{org}/pull-overview --body -`
+  - State: done
 - Action: pull-ignores
   - Screen: screens/repos ("Ignore", "Unignore" and "Show ignored" on a repository's page: a person's own list of ignored core pull requests, left out of that person's lists, counts and changes; ADR-1035 amendment 1 as ADR-1137 re-keys it)
   - Command: `repo ignore list --org`, `repo ignore add --org`, `repo ignore remove --org`
@@ -1563,6 +1571,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: repo-overview
 - Route: `GET /v1/orgs/{org}/pulls/ignores`
   - Actions: pull-ignores
+- Route: `GET /v1/orgs/{org}/pulls/open-counts`
+  - Actions: open-pulls
+- Route: `GET /v1/orgs/{org}/pull-overview`
+  - Actions: pull-overview-setting
+- Route: `PUT /v1/orgs/{org}/pull-overview`
+  - Actions: pull-overview-setting
 - Route: `POST /v1/orgs/{org}/pulls/ignores`
   - Actions: pull-ignores
 - Route: `POST /v1/orgs/{org}/pulls/ignores/{id}/remove`
