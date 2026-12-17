@@ -2658,7 +2658,8 @@ The task list links here
 Only while the hub publishes the feature `work_management` (`useWorkOn`, ADR-906 §11).
 Off, and for a hub from before
 the switch, the task page is exactly §5.2 and §5.2b - compared as markup by `web/tests/ui/task-page/off-markup.test.tsx`
-against the files written on the base - and the page requests nothing of this section.
+against its reference files - and the page requests nothing of this section.
+The reference files were written on the base of WM-08 and re-recorded once by the DFX Work design of §12.3a, a change of class attributes only (the text, the structure and React's generated IDs stayed byte for byte).
 The parts are in
 `web/src/ui/screens/task/work/`, their reads in `web/src/core/work/` (`transitions.ts`, `resolutions.ts`,
 `children.ts`, `parents.ts`, `offer.ts`); they are built from the shared parts of WM-06 (§12.3a) and the calm building
