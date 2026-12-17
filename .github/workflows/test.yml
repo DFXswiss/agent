@@ -5,19 +5,24 @@
 # ADR-863: this is a heavy suite and runs only on an explicit manual start, when a person asks for it: `gh workflow run
 # test.yml --ref <branch>`, or Actions -> test -> Run workflow. No pull request event, no label (also not the label
 # `CI`), no ready for review, no Review 1 comment and no push starts it, and none of them starts a gate job either. A
-# manual run always runs the whole suite with its coverage gate. The one exception: the release gate dispatches it on
-# the newest staging head, once per head (ADR-1065 section 8).
+# manual run always runs the whole suite with its coverage gate. The one exception: on the newest staging head, once
+# per head, the release suites (platform-release-suites.yml) call it on the push to staging, or the release gate
+# dispatches it (ADR-1065 section 8).
 name: test
 
 on:
   workflow_dispatch:
+  # the release suites (platform-release-suites.yml) call it on a push to staging (ADR-1065 section 8)
+  workflow_call:
 
 permissions:
   contents: read
 
 # one group per branch: a newer manual run of the same branch cancels the older one
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # the name is written out: in a called run `github.workflow` is the caller's name, which would put every suite
+  # of the release suites into the caller's group
+  group: test-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

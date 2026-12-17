@@ -184,6 +184,32 @@ So, overriding ADR-863 and ADR-902 for the newest staging head and the sentences
   `A38_RELEASE_RECORDERS`; an App cannot post one, so the platform posts records only through such a listed user
   account.
 
+### 9. Addendum of 2026-12-17: the heavy suites run live in the release pull request
+
+Observed: on DFXswiss/agent#1434 (staging -> main, head fa7047f) the gate showed seven `pending` statuses after the
+suite `test` had passed and `platform-web` had been cancelled.
+The suites the gate dispatched with the workflow token showed on the commit but in no pull request's Checks, their
+end started no `workflow_run` event, and the schedule ran three times that day, so nothing judged the head again.
+
+So, for the newest staging head and changing how section 8 starts the suites:
+
+- A push to `staging` starts the workflow `release suites` (`.github/workflows/platform-release-suites.yml`) on exactly
+  the pushed commit; it calls each heavy suite as a reusable workflow.
+- GitHub shows the push runs of a pull request's head commit in its Checks, so every job of every heavy suite shows in
+  the release pull request `staging` -> `main` itself: queued, running, its duration, its result with `cancelled`, its
+  log, and GitHub's own re-run.
+- A push by a person starts `workflow_run` events, so the gate judges when that run starts and ends; after each suite
+  the job `report <suite>` dispatches the gate on `main`, so a suite's status follows within seconds of its end.
+- The gate counts that run for each suite next to a run of the suite's own workflow at the same head, and the newest
+  decides; there the suite's jobs of the latest attempt decide once the suite ended, and a job that did not pass links
+  its own log.
+- The gate dispatches `release suites` only when no run of it shows at the staging head within its wait (a push GitHub
+  started no workflow for), and dispatches nothing while every suite has a run at the head, so no suite starts twice.
+- A staging head from before that workflow gets each missing suite dispatched on its own, as in section 8.
+- Only a push to `staging` starts it; an ordinary pull request gets no run and no gate job from it.
+- The statuses, the records, the required status `release gate`, the exact head and its comparison with case stay as
+  in sections 7 and 8.
+
 ## Consequences
 
 - A merge `staging` -> `main` costs one full run of every heavy suite and one scoped security review per release head.

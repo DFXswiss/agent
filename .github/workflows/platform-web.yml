@@ -5,19 +5,24 @@
 # pull request, a label, ready for review, a push or a schedule. Start it with
 # `gh workflow run platform-web.yml --ref <branch>`, or on GitHub Actions -> platform-web -> Run workflow, when a
 # person asks for it; its limit is 9 minutes. The Playwright suite against the real hub with the merged browser
-# coverage gate is platform-web-e2e.yml, also only by hand. The one exception for both: the release gate dispatches
-# them on the newest staging head, once per head (ADR-1065 section 8).
+# coverage gate is platform-web-e2e.yml, also only by hand. The one exception for both: on the newest staging head,
+# once per head, the release suites (platform-release-suites.yml) call them on the push to staging, or the release gate
+# dispatches them (ADR-1065 section 8).
 name: platform-web
 
 on:
   workflow_dispatch:
+  # the release suites (platform-release-suites.yml) call it on a push to staging (ADR-1065 section 8)
+  workflow_call:
 
 permissions:
   contents: read
 
 # one run per branch: a newer manual start on the same branch cancels the older one
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # the name is written out: in a called run `github.workflow` is the caller's name, which would put every suite
+  # of the release suites into the caller's group
+  group: platform-web-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
