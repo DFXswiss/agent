@@ -37,6 +37,27 @@ REVIEW_PROMPT = (
 )
 """The fixed prompt of a review run: Review 1 runs until it finds no defect and only then posts its comment, as today
 (images/harness/RULES.md before ADR-1417); the same holds for Review 2."""
+SCOPE_LINE = "Scope: interdiff {reviewed}..{head}, {files} touched files of the pull request (ADR-1476)"
+"""The line a scoped Review 1 writes into the record of its A38 comment, after the `Runs` line (docs/a38.md, "Scoped
+Review 1 of a later round"); a reader of the pull request and the measurement count scoped Review 1 comments by it."""
+SCOPE_PROMPT = (
+    "Scope of this Review 1, a later round, given by the hub (ADR-1476): the last reviewed head is {reviewed} (its"
+    " Review 1 comment {comment}). Review the interdiff {reviewed}...{head} in the touched files of the pull request"
+    " listed below, together with the context they need (their callers, their tests and the rules the changed lines"
+    " touch), and the pull request text as always; the parts of the diff outside the interdiff were reviewed at"
+    " {reviewed}, and Review 2 reviews the whole diff."
+)
+"""The scope paragraph of the fixed prompt of a scoped Review 1 (`review_prompt`); it keeps the sentences every pass
+lane's prompt carries (`REMINDER`, `QUALITY`)."""
+BASE_MOVED = (
+    " The merge base moved from {base_from} to {base_to}: what came in with the base branch is no change of this pull"
+    " request; review only how the merge touched the files of the pull request."
+)
+FINDINGS = " Check that the findings of the earlier review comments {comments} are fixed."
+SCOPE_RECORD = (
+    " Your A38 comment names the full head {head} and counts as Review 1 of this head, as always; its record carries"
+    " the line `{line}` right after the `Runs` line."
+)
 REASON_TEXT = {
     machine.ROUNDS_REASON: f"it took {machine.ROUNDS} rounds of fixes (review findings, red checks, conflicts)"
     " without finishing",
@@ -197,6 +218,25 @@ def _steps(order: Order, repo: str, number: int) -> list[str]:
     return _ask(order, repo, number)
 
 
+def review_prompt(order: Order, repo: str, number: int) -> str:
+    """The fixed prompt of the review run of `order`; for a scoped Review 1 the fixed prompt with the hub's scope
+    (`SCOPE_PROMPT`, the moved merge base, the earlier findings, the record line and the touched files, one a line)."""
+    run = cast(int, order.run)
+    prompt = REVIEW_PROMPT.format(title=RUN_TITLE[run], run=run, repo=repo, number=number, head=order.head)
+    scope = order.scope
+    if scope is None:
+        return prompt
+    text = SCOPE_PROMPT.format(reviewed=scope.reviewed, comment=scope.comment_id, head=order.head)
+    if scope.base_from is not None and scope.base_to is not None and scope.base_from != scope.base_to:
+        text += BASE_MOVED.format(base_from=scope.base_from, base_to=scope.base_to)
+    if scope.findings:
+        text += FINDINGS.format(comments=", ".join(str(comment) for comment in scope.findings))
+    line = SCOPE_LINE.format(reviewed=_short(scope.reviewed), head=_short(order.head), files=len(scope.files))
+    text += SCOPE_RECORD.format(head=order.head, line=line)
+    touched = [f"- {path}" for path in scope.files] or ["- (none: no file of the pull request changed since then)"]
+    return "\n".join((prompt, text, "Touched files:", *touched))
+
+
 def _red(order: Order, repo: str) -> list[str]:
     """The steps of a red head: `fix_checks` - first ending a Review 1 that may still run (run 1, ADR-1478), with the
     findings of a Review 1 with defects (its comment, ADR-1478) - or `rerun` with the runs it names (ADR-1467), and with
@@ -227,9 +267,14 @@ def _dispatches(order: Order, repo: str, number: int) -> str:
 
 def _review(order: Order, repo: str, number: int) -> list[str]:
     run = cast(int, order.run)
-    prompt = REVIEW_PROMPT.format(title=RUN_TITLE[run], run=run, repo=repo, number=number, head=order.head)
+    prompt = review_prompt(order, repo, number)
     steps = []
-    if run == 1:
+    if run == 1 and order.scope is not None:
+        steps.append(
+            f"0. A later round: the hub scoped this Review 1 to the interdiff since head {_short(order.scope.reviewed)}"
+            " (ADR-1476); give the subagent the prompt below and run no agent a38 review-scope."
+        )
+    elif run == 1:
         steps.append(
             "0. If the pull request has a Review 2 without defects of an earlier head, first run agent a38"
             " review-scope as your rules say; for the class merge or markdown give the subagent the reduced review"
@@ -238,7 +283,13 @@ def _review(order: Order, repo: str, number: int) -> list[str]:
         if order.light:
             steps.append(LIGHT_STEP.format(calls=_dispatches(order, repo, number)))
     else:
-        steps.append(f"0. Review 1 of this head reports no defect (comment {order.comments[0]}).")
+        if order.carried[0] is not None:
+            steps.append(
+                f"0. Review 1 of head {_short(order.carried[0])} (comment {order.comments[0]}) carries over to this"
+                " head: the hub proved its own diff unchanged (ADR-1468)."
+            )
+        else:
+            steps.append(f"0. Review 1 of this head reports no defect (comment {order.comments[0]}).")
         if order.labels is not None:
             labels = ", ".join(f'"{label}"' for label in order.labels)
             steps.append(
@@ -284,14 +335,28 @@ def _ask(order: Order, repo: str, number: int) -> list[str]:
     ]
 
 
+CARRIED_LINE = (
+    "- Carried over: the A38 record {comment} of head {head}, whose own diff the hub proved unchanged (ADR-1468)"
+)
+"""The fact line of an A38 record the hub carried over to the closed head; a reader of the pull request and the
+measurement of ADR-1468 count carried heads by it."""
+
+
 def closing_comment(order: Order, repo: str, number: int) -> str:
     """The closing comment of the job `closing` (module docstring): one visible sentence, the facts in `<details>`. It
     links the two A38 records by their comment IDs and restates no review result: the platform refuses a comment that
-    reports review results outside a marked A38 record (`github.comment`, `comment_rules=review_unmarked`)."""
+    reports review results outside a marked A38 record (`github.comment`, `comment_rules=review_unmarked`). An A38
+    record of an older head that the hub carried over to the head is named with that head (`CARRIED_LINE`)."""
     review1, review2 = order.comments
+    carried = [
+        CARRIED_LINE.format(comment=comment, head=head)
+        for comment, head in zip(order.comments, order.carried, strict=True)
+        if head is not None
+    ]
+    where = "of this head" if not carried else "that count for this head"
     return "\n".join(
         (
-            f"Finished at head {_short(order.head)}: both A38 records of this head are posted above and every check of"
+            f"Finished at head {_short(order.head)}: both A38 records {where} are posted above and every check of"
             " the head passed.",
             "",
             "<details>",
@@ -300,6 +365,7 @@ def closing_comment(order: Order, repo: str, number: int) -> str:
             f"- Pull request: {repo}#{number}",
             f"- Head: {order.head}",
             f"- A38 records: comments {review1} and {review2}",
+            *carried,
             "- Checks: success",
             "- Written by the coordinator of agent.dfx.swiss from the hub's records.",
             "",

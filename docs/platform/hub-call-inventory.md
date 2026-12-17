@@ -35,9 +35,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Partly measured: 6 rows.
 - Not measured: 356 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
-- The newest entries: #1417 and #1419 [M10](#m10) to [M12](#m12), #1415 the violation V15 (since #1437 [M32](#m32)) and [M16](#m16) to [M21](#m21), #1397 [M22](#m22) to [M24](#m24) (their IDs since #1438), #1384 [M30](#m30) and [M31](#m31) (renumbered by #1446; #1440 had renumbered them as well, and its IDs are gone).
-- The newest entries: #1417 and #1419 [M10](#m10) to [M12](#m12), #1415 [M16](#m16) to [M21](#m21), #1437 [M32](#m32) (the violation V15 of #1415, repaired), #1397 [M22](#m22) to [M24](#m24), #1384 [M30](#m30) and [M31](#m31).
-- The newest entries: #1417 and #1419 [M10](#m10) to [M12](#m12), #1415 the violation V15 (since #1437 [M32](#m32)) and [M16](#m16) to [M21](#m21), #1397 [M22](#m22) to [M24](#m24), #1384 [M30](#m30) and [M31](#m31), #1394 [M26](#m26), #1478 the light check of [M31](#m31).
+- The newest entries: #1417 and #1419 [M10](#m10) to [M12](#m12), #1415 [M16](#m16) to [M21](#m21), #1437 [M32](#m32) (the violation V15 of #1415, repaired), #1397 [M22](#m22) to [M24](#m24) (their IDs since #1438), #1384 [M30](#m30) and [M31](#m31) (renumbered by #1446; #1440 had renumbered them as well, and its IDs are gone), #1394 [M26](#m26), #1478 the light check of [M31](#m31).
 
 ## Violations
 
@@ -282,6 +280,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - #1442 adds two conditions to the fix check `_FIX` (`agent_hub.tasks.obligations`), which runs behind the call; `test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_100_ms` (a page of 50 merged items with obligations in every state, its volume of `SEED`) on a work VM with 4 cores, 8 first and 30 repeated reports each.
 - Before #1442 (develop d8abf3ca): first reports 52.7 to 65.4 ms, repeated 19.3 to 35.4 ms.
 - After #1442 (head of its Review 2): first reports 57.8 to 86.7 ms, repeated 22.4 to 37.1 ms; 0 reports over 100 ms; the test of #1428 above in the same run: slowest page of 50 tasks 72.2 ms before, 69.9 ms after.
+- #1468 adds one indexed read behind the call, only for a merged item of a core pull request whose review facts are not complete and clean (`agent_hub.tasks.obligations.carried`, ADR-1468); every timing test of `test_merge_obligations_timing.py` passed before and after on a work VM with 4 cores.
+- Before #1468 (develop f5d7e83d): first reports 44.1 to 57.8 ms in two runs of `test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_100_ms`.
+- After #1468 (head 4484658e): first reports 38.3 to 50.2 ms in two runs of the same test; no report over 100 ms in any run.
 - Volume: the test's own seeded workgroup, not a production-like volume, except the #1428 test above.
 - State: a violation, because pages over 100 ms were measured on develop 5cd8232 and in CI on 60392bf9; the later passes (0 of 96 on 60392bf9, the test on 9893904f) are on the test's own volume and on single machines, so the entry stays until a measurement at production-like volume shows that the call holds.
 - Repair: none yet.

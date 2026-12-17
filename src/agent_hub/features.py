@@ -132,6 +132,18 @@ URGENCY_QUOTA_PAUSE = "urgency_quota_pause"
 """Tasks pause by their urgency while the free subscription quota of their organization is low (ADR-1148): the hold of
 `agent_hub.urgency.rule` over the access order, the hold of a task and the count of "My subscriptions". While it is off
 the hub holds nothing, the next look releases every open hold, and no answer names a hold."""
+COORDINATOR_REVIEW_CARRY = "coordinator_review_carry"
+"""The carry-over of Review 1 and Review 2 in the working mode `coordinator` (ADR-1468, `agent_hub.coordinator.carry`):
+the hub judges whether a new head of a pull request of a task in the mode has the same own diff as the head of its last
+clean review, records the judgement in the mode's driver state, and the machine counts a carried review as the head's.
+While it is off the hub judges nothing and the machine counts no judgement, so it works as ADR-1417 version 1; a
+judgement recorded while it was on stays in the driver state and keeps counting for the merge obligation of the head it
+names (ADR-1153)."""
+COORDINATOR_REVIEW1_SCOPE = "coordinator_review1_scope"
+"""The scope of Review 1 of a later round in the working mode `coordinator` (ADR-1476, `agent_hub.coordinator.scope`):
+the hub writes the interdiff since the last reviewed head, the touched files and the earlier findings into the mode's
+driver state, and the job `review_1` and its fixed prompt name them. While it is off the hub scopes nothing and every
+Review 1 reviews the whole diff, as ADR-1417 version 1; Review 2 always does."""
 COORDINATOR_CHECK_TRIAGE = "coordinator_check_triage"
 """The coordinator of the working mode `coordinator` triages a red check before it wakes the model (ADR-1467,
 `agent_hub.coordinator.checks`): it leaves out the failures of an older head on the head and has a red run re-run once.
@@ -163,6 +175,8 @@ FEATURES = (
     COORDINATOR_BASE_MERGE,
     START_DEVICE_CAPACITY,
     URGENCY_QUOTA_PAUSE,
+    COORDINATOR_REVIEW_CARRY,
+    COORDINATOR_REVIEW1_SCOPE,
     COORDINATOR_CHECK_TRIAGE,
     COORDINATOR_LIGHT_ON_PUSH,
 )

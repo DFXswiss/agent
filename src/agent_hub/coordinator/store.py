@@ -5,8 +5,13 @@
   `hub.core_review`, `hub.core_pull_task`) - and of its newest main session (`hub.session`). The task's pull request is
   the highest number among the pull requests it opened (`created`) or names in its title; a task without one, or one
   whose pull request the hub does not keep (a repository its reader does not list), has no facts. While the switch
-  `coordinator_base_merge` is on, a conflicting head also has the files both sides changed from its fresh facts
-  (`basemerge.taken`, ADR-1469), or is pending until they are built.
+  `coordinator_review_carry` is on and the hub's reader reads the public repository (no judgement comes otherwise), the
+  facts name the runs an older clean review could carry over to the head (`carry.candidates`), and always whether the
+  light checks have a run on the head (ADR-1468). While the switch `coordinator_review1_scope` is on and the reader
+  reads the repository, they name whether an earlier head has a clean Review 1, so the hub can scope Review 1 of the
+  head (ADR-1476; also in a private repository). While the switch `coordinator_base_merge` is on, a conflicting head
+  also has the files both sides changed from its fresh facts (`basemerge.taken`, ADR-1469), or is pending until they
+  are built.
 - `step`: one decision of one task in the caller's transaction: the mode's row of `hub.task_mode` is taken
   `FOR UPDATE SKIP LOCKED` (a row another transaction holds is decided by the next pass, nothing waits), the machine
   decides (`machine.decide`), a changed state is written to `driver_state` and a new step is audited
@@ -36,7 +41,13 @@ import psycopg
 from agent_hub.autofix import store as autofix
 from agent_hub.automerge import hubfacts
 from agent_hub.crypto.ids import uuid7
-from agent_hub.features import COORDINATOR_CHECK_TRIAGE, COORDINATOR_LIGHT_ON_PUSH, Switches
+from agent_hub.features import (
+    COORDINATOR_CHECK_TRIAGE,
+    COORDINATOR_LIGHT_ON_PUSH,
+    COORDINATOR_REVIEW1_SCOPE,
+    COORDINATOR_REVIEW_CARRY,
+    Switches,
+)
 from agent_hub.modes import store as modes
 from agent_hub.sessions.taskstate import TaskRow
 
@@ -46,16 +57,18 @@ Connection = psycopg.Connection[Any]
 MODE = "coordinator"
 TURN_ENDED = ("idle", "suspended")
 """The states of the task's newest main session in which its turn has ended."""
-_ROW = (
+ROW = (
     "SELECT tm.driver_state, t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason FROM hub.task_mode tm"
     " JOIN hub.task t ON t.id = tm.task_id WHERE tm.task_id = %s AND tm.mode = %s AND tm.state = 'on'"
     " AND t.state <> 'closed' FOR UPDATE OF tm SKIP LOCKED"
 )
+"""The mode's row of a task with its task, taken for one decision (module docstring, `step`); also the carry-over's
+write (`agent_hub.coordinator.carry.keep`)."""
 _PULL = (
     "SELECT p.id, r.full_name, p.number, p.state, p.head_sha, p.draft, p.labels, coalesce(r.private, true),"
     " p.mergeable,"
     " coalesce(p.mergeable IS NOT NULL AND p.mergeable_head_sha = p.head_sha AND p.mergeable_current, false),"
-    " p.repo_id, coalesce(f.checks_read, false),"
+    " p.repo_id, coalesce(f.checks_read, false), p.author,"
     # the inputs of auto-merge's own test whether its facts may be decided on (`hubfacts.fresh`)
     " f.head_sha, f.facts, f.failure, f.built_at, f.source_read_at, p.changed_at, r.reader, r.read_error,"
     " r.read_failure, p.head, p.base FROM hub.core_pull_task ct"
@@ -155,17 +168,28 @@ def facts(
     pull = connection.execute(_PULL, (task_id,)).fetchone()
     if pull is None:
         return None
-    pull_id, repo, number, state, head, draft, labels, private, mergeable, current, repo_id, read = pull[:12]
-    usable = read and hubfacts.fresh((head, *pull[12:21]), now)
-    kept = cast(dict[str, Any], pull[13]) if usable else None
+    pull_id, repo, number, state, head, draft, labels, private, mergeable, current, repo_id, read, author = pull[:13]
+    usable = read and hubfacts.fresh((head, *pull[13:22]), now)  # p.head and p.base follow (ADR-1478)
+    built = cast(dict[str, Any] | None, pull[14])
+    kept = built if usable else None
     triage = switches is not None and switches.enabled(COORDINATOR_CHECK_TRIAGE)
     ci = checks_of(kept, triage)
     rerun, stale = triage_of(kept, triage)
-    light_workflows = light_of(cast(dict[str, Any] | None, pull[13]), repo, switches)
+    light_workflows = light_of(built, repo, switches)
     reviews = {
         row[0]: machine.Review(result=row[1], comment_id=row[2], at=row[3])
         for row in connection.execute(_REVIEWS, (repo_id, number, head)).fetchall()
     }
+    carry_on = switches is not None and switches.enabled(COORDINATOR_REVIEW_CARRY)
+    scope_on = switches is not None and switches.enabled(COORDINATOR_REVIEW1_SCOPE)
+    reads = pull[19] == "ok" and pull[20] is None  # the reader reads the repository: a judgement can come
+    found_runs: frozenset[int] = frozenset()
+    if reads and ((carry_on and not private) or scope_on):
+        from . import carry  # noqa: PLC0415 - the carry-over reads this module
+
+        found_runs = frozenset(carry.candidates(connection, repo_id, number, head, author))
+    # a private repository carries nothing (its suite needs a comment of the head); a later Review 1 is scoped there too
+    carriable = found_runs if carry_on and not private else frozenset()
     session, device = connection.execute(_SESSION, (task_id,)).fetchone() or (None, None)
     merge = mergeable if current else "unknown"  # ADR-1137 keeps the last answer
     prepared = merge == "conflict" and basemerge.enabled(switches)  # ADR-1469: the files of both sides
@@ -183,28 +207,34 @@ def facts(
         review2=reviews.get(2),
         turn_ended=session in TURN_ENDED,
         fixer=merge == "conflict" and autofix.in_effect(connection, switches, pull_id),
-        overlap=basemerge.taken(cast(dict[str, Any], pull[13])) if prepared and usable else None,
+        carriable=carriable,
+        carry_on=carry_on,
+        # the light checks have a run on the head, whatever the freshness of the facts' other values (ADR-1468)
+        light_ran=pull[13] == head and built is not None and built.get("light_missing") is False,
+        scopable=scope_on and 1 in found_runs,
+        scope_on=scope_on,
+        overlap=basemerge.taken(kept) if prepared and kept is not None else None,
         overlap_pending=prepared and not usable,
         rerun=rerun,
         stale=stale,
         light=light_workflows,
-        branch=str(pull[21]),
-        base=str(pull[22]),
+        branch=str(pull[22]),
+        base=str(pull[23]),
     )
     return found, device
 
 
-def _now(now: datetime) -> datetime:
+def in_ms(now: datetime) -> datetime:
     """The time as the driver state keeps it (milliseconds, `format_time`)."""
     return now.replace(microsecond=now.microsecond // 1000 * 1000)
 
 
 def step(connection: Connection, task_id: UUID, now: datetime, switches: Switches | None) -> Stepped | None:
     """One decision of the task (module docstring); None when nothing changed or another transaction holds the row."""
-    row = connection.execute(_ROW, (task_id, MODE)).fetchone()
+    row = connection.execute(ROW, (task_id, MODE)).fetchone()
     if row is None:
         return None
-    now = _now(now)
+    now = in_ms(now)
     before = machine.State.of(row[0])
     read = facts(connection, task_id, switches, now)
     after = machine.decide(None if read is None else read[0], before, now, lambda: UUID(uuid7()))
@@ -222,14 +252,14 @@ def delivered(
     """The job `order_id` of the task reached the session: its `delivered_at` is set once and audited by the device
     (`task.mode_driver` with the current step); whether it changed (False: the mode is off, the job is no longer the
     task's current one, or it was delivered before)."""
-    row = connection.execute(_ROW.replace(" SKIP LOCKED", ""), (task_id, MODE)).fetchone()
+    row = connection.execute(ROW.replace(" SKIP LOCKED", ""), (task_id, MODE)).fetchone()
     if row is None:
         return False
     state = machine.State.of(row[0])
     order = state.order
     if order is None or order.id != order_id or order.delivered_at is not None:
         return False
-    order = replace(order, delivered_at=_now(now), session_id=session_id)
+    order = replace(order, delivered_at=in_ms(now), session_id=session_id)
     task = TaskRow(*row[1:])
     stored = {**row[0], "order": order.json()}
     modes.keep_hub_driver(connection, task, MODE, stored, now=now, audited=True, device=device)

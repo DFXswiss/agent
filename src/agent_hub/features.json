@@ -169,6 +169,22 @@
         "local": true
       }
     },
+    "coordinator_review_carry": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "coordinator_review1_scope": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "coordinator_check_triage": {
       "environments": {
         "dev": true,

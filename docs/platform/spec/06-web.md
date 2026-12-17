@@ -476,6 +476,9 @@ The public page at `/offers` ([E-84](../KONZEPT.md#e-84) point 8, [ADR-1085](../
   `{title, body, action}` in both languages; unknown codes render a generic message showing the code.
   A unit
   test enumerates the codes from `contracts/` and fails on a missing entry.
+  The texts of each locale (`core/i18n/errors.<locale>.json`) are a lazily loaded chunk of their own, not part of the first load (§12.2).
+  The start loads the texts of its locale next to the configuration check, and the app those of a locale it switches to; until they are there, and when their chunk cannot be loaded, an error shows the generic message with its code.
+  The first load keeps only the list of the codes (`core/i18n/errors.codes.json`, generated with the catalogs), from which a hub error is mapped onto a known code (§2.6).
 - Numbers, money (USD, 4 decimals below 1 USD) and dates via `Intl` with the active locale.
 
 ### 2.6 Signed requests and the session
@@ -5049,7 +5052,7 @@ agent of a user as a sub-principal in the membership logs at sign-in (ADR-082), 
 load; the confirmation of a pairing, the revocation, the job `agents` and the community check of agent authors load
 lazily; raised to 221 KiB by KOR-48: the error texts of six new operation codes, the navigation entry and the request
 kind of the pull-request view (its other texts load with its code, area `pulls`; decisions/KOR-48.md); the orchestrator
-dialog of KOR-57 stage b adds its texts in both languages (the catalogs stay in the first load, HOT-16 point 8) while its
+dialog of KOR-57 stage b adds its texts in both languages (the UI catalogs stay in the first load, HOT-16 point 8) while its
 code loads lazily.
 Raised to 224 KiB by KOR-56 (ADR-096): every client verifies support releases, support authors
 and wraps to support persons in the membership and platform logs at sign-in, and the background jobs offer the support
@@ -5057,6 +5060,11 @@ slots in catch-up and rotate released workgroups after a person left support –
 together with the packages merged at the same time; the support area, the release dialog and their texts load lazily.
 Raised to 225 KiB by KOR-74 (ADR-099): the settings entry "Mailboxes" and the mailbox fields of the credential
 reader (about 0.2 KiB gzip); the section's view, its core module and its texts (area `mailbox`) load lazily.
+On 2026-12-17 the first load had grown to 225.5 KiB gzip with the start-page and work-management changes of that day, and the release build of `develop` failed the guard.
+The guard stayed at 225 KiB: the error texts of both locales (about 20 KiB gzip) left the first load and became a lazily loaded chunk per locale (§2.5), which brought it to 207.3 KiB.
+This is the "next lever" of HOT-16 point 8, which kept the message catalogs in the first load because loading only the shown language adds a request round trip (about 0.56 s on "Fast 3G") after the scripts.
+For the error texts that round trip runs in parallel with the configuration check, which the start waits for anyway, so it adds no wait of its own; a person whose setting names the other locale waits for that chunk once before the app renders.
+The UI catalogs (`core/i18n/catalog/`) stay in the first load as HOT-16 point 8 decided.
 The guard runs in every package's gates (`npm run
 build:check`, the build tests and the E2E budget test), so growth of the first load is seen deterministically where it
 is caused, not later as a narrow timing failure.
