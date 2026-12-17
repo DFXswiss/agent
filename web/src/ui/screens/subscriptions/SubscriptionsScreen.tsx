@@ -81,7 +81,7 @@ import { UrgencyHoldsLine } from '../../subscriptions/UrgencyHolds';
 import { type TokenUse, TokenUseChart, useTokenUse } from '../../subscriptions/WorkspaceHoursChart';
 import '../../../core/i18n/lazy/subscription-login';
 
-const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4';
+const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8';
 const LINK = 'inline-flex min-h-11 items-center self-start text-blue-800 underline';
 /** The most subscriptions that need an action standing in the open below the charts, to keep the page short (ADR-796
  *  section 8 point 5); further ones are behind the closed line of the waiting list, in the hub's order. */
@@ -473,7 +473,7 @@ export function SubscriptionsScreen() {
   return (
     <main className={MAIN} data-testid="subscriptions.page">
       <header className="flex flex-col gap-1">
-        <h1 className="text-2xl font-bold tracking-tight">{t('subscriptions.title')}</h1>
+        <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('subscriptions.title')}</h1>
         <p className="text-sm text-gray-700">{t('subscriptions.intro')}</p>
         {/* "Who used how much" and, once there is something to switch, "Fable" on one row (owner, 2026-12-11) */}
         <div className="flex min-w-0 flex-wrap items-center gap-x-6">

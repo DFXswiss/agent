@@ -164,7 +164,7 @@ export function TaskHandlingScreen() {
   );
   const heading = (
     <div className="flex flex-col gap-1">
-      <h1 className="text-2xl font-bold tracking-tight" data-testid="task-handling.title">
+      <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="task-handling.title">
         {t('handling.settings.title')}
       </h1>
       <p className="text-sm text-gray-700">{t('handling.settings.intro')}</p>

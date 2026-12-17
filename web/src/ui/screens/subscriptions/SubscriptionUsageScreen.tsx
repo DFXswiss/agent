@@ -58,7 +58,7 @@ import {
 import { type SubscriptionsState, useSubscriptions } from '../../subscriptions/useSubscriptions';
 import { useUsage, useUsageNames, useUsagePeriod } from '../../subscriptions/useUsage';
 
-const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4';
+const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8';
 const BACK = 'inline-flex min-h-11 items-center gap-1 self-start text-sm text-blue-800 underline';
 
 /** The unlocked user's subscriptions and the clock of the page, or where a locked user is sent. */
@@ -97,7 +97,7 @@ function Waiting({ title, subs }: { readonly title: string; readonly subs: Subsc
         <span aria-hidden="true">←</span>
         {t('subusage.title')}
       </Link>
-      <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
+      <h1 className="text-[26px] leading-8 font-bold tracking-tight">{title}</h1>
       <SubscriptionsLoadState rows={subs.rows} error={subs.error} reload={subs.reload} />
     </main>
   );

@@ -65,7 +65,7 @@ import {
   useMilestoneName,
 } from './parts';
 
-const MAIN = 'mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4 p-4';
+const MAIN = 'mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8';
 const FIELD = 'min-h-11 min-w-0 rounded border border-gray-300 bg-white px-2';
 const LINK = 'inline-flex min-h-11 min-w-0 items-center text-blue-800 underline [overflow-wrap:anywhere]';
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/gi;
@@ -808,7 +808,7 @@ export function MilestoneScreen() {
         {back}
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
           <h1
-            className="min-w-0 text-2xl font-bold [overflow-wrap:anywhere] tracking-tight"
+            className="min-w-0 text-[26px] leading-8 font-bold [overflow-wrap:anywhere] tracking-tight"
             data-testid="milestone.title"
           >
             <NameWithId name={name(profile)} id={milestone.id} testId="milestone.name" />

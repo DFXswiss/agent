@@ -49,7 +49,7 @@ export function SettingsScreen({
       data-testid="settings.page"
       data-page={page}
     >
-      <h1 className="text-2xl font-bold tracking-tight">{t(PAGE_TITLES[page])}</h1>
+      <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t(PAGE_TITLES[page])}</h1>
       {page === 'account' && app.landingOrg() === null && <p data-testid="settings.no-org">{t('settings.no-org')}</p>}
       {shown.map(({ id, titleKey, Component }) => (
         <section

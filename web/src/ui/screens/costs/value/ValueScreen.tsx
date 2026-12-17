@@ -52,7 +52,7 @@ export function ValueScreen() {
     <main className={`${MAIN} lg:max-w-7xl`} data-testid="value.page">
       <div className="flex min-w-0 flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <header className="flex min-w-0 flex-col gap-1">
-          <h1 className="text-2xl font-bold tracking-tight" data-testid="value.title">
+          <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="value.title">
             {t('value.title')}
           </h1>
           <p className="text-sm text-gray-700">{t('value.intro')}</p>

@@ -85,7 +85,7 @@ function Landing({ org }: { readonly org: string }) {
       data-testid="repos.screen"
     >
       <header className="flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-2xl font-bold tracking-tight" data-testid="repos.title">
+        <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="repos.title">
           {t('repos.title')}
         </h1>
       </header>

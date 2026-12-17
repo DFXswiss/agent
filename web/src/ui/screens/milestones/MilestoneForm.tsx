@@ -23,7 +23,7 @@ import { PRIMARY } from '../members/ActionDialog';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { BackLink, Failure, Loading, milestonePath, useMilestoneDetail, useMilestoneName } from './parts';
 
-const MAIN = 'mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4 p-4';
+const MAIN = 'mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8';
 const FIELD = 'min-h-11 min-w-0 rounded border border-gray-300 bg-white px-2';
 /** The value of the scope choice for the organization. */
 const ORG_SCOPE = '';
@@ -235,7 +235,7 @@ export function NewMilestoneScreen() {
   return (
     <main className={MAIN} data-testid="milestone.new">
       <BackLink to={milestonePath(org)} label={t('milestone.title')} testId="milestone.new.back" />
-      <h1 className="text-2xl font-bold tracking-tight">{t('milestone.new.title')}</h1>
+      <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('milestone.new.title')}</h1>
       {scopes.length === 0 ? (
         <p className="text-gray-700" data-testid="milestone.new.none">
           {t('milestone.new.none')}
@@ -316,7 +316,7 @@ export function EditMilestoneScreen() {
   return (
     <main className={MAIN} data-testid="milestone.edit">
       {back}
-      <h1 className="text-2xl font-bold tracking-tight">{t('milestone.edit.title')}</h1>
+      <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('milestone.edit.title')}</h1>
       {!canManage(state, userId, milestone) ? (
         <p className="text-gray-700" data-testid="milestone.edit.forbidden">
           {t('milestone.edit.forbidden')}

@@ -64,7 +64,7 @@ export function UsageHeader() {
   const { t } = useTexts();
   return (
     <header className="flex flex-col gap-1">
-      <h1 id={USAGE_TITLE_ID} className="text-2xl font-bold tracking-tight">
+      <h1 id={USAGE_TITLE_ID} className="text-[26px] leading-8 font-bold tracking-tight">
         {t('subusage.title')}
       </h1>
       <p className="text-sm text-gray-700">{t('subusage.intro')}</p>

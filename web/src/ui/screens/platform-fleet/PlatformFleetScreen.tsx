@@ -104,7 +104,7 @@ export const VM_PAGE = 10;
 export const VM_MAX_ROWS = 100;
 
 const NAME_KINDS = [...PROFILE_KINDS, DEVICE_PROFILE];
-const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4';
+const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8';
 const LINK = 'inline-flex min-h-11 min-w-0 items-center font-medium text-blue-800 underline [overflow-wrap:anywhere]';
 const FLEET = '/platform/fleet';
 
@@ -660,7 +660,7 @@ export function PlatformFleetScreen() {
   return (
     <main className={MAIN} data-testid="platform-fleet.screen">
       <header className="flex flex-col gap-1">
-        <h1 className="text-2xl font-bold tracking-tight">{t('platform-fleet.title')}</h1>
+        <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('platform-fleet.title')}</h1>
         <p className="text-sm text-gray-700">{t('platform-fleet.intro')}</p>
       </header>
       {notice !== null && <RetiredNotice notice={notice} onClose={closeNotice} />}
@@ -1279,7 +1279,7 @@ export function PlatformFleetDeviceScreen() {
       <header className="flex flex-col gap-1">
         {back}
         <h1
-          className="text-2xl font-bold [overflow-wrap:anywhere] tracking-tight"
+          className="text-[26px] leading-8 font-bold [overflow-wrap:anywhere] tracking-tight"
           data-testid="platform-fleet.device.title"
         >
           {found === null ? t('platform-fleet.device.title') : found.name}

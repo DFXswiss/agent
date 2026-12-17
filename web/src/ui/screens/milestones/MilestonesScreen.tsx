@@ -43,7 +43,7 @@ import {
 /** The open milestones the overview shows: one read of ten (C3). */
 export const OVERVIEW_READ = 10;
 
-const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4';
+const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8';
 const LINK = 'inline-flex min-h-11 min-w-0 items-center font-medium text-blue-800 underline [overflow-wrap:anywhere]';
 const PRIMARY_LINK = 'inline-flex min-h-11 items-center self-start rounded bg-blue-700 px-4 text-white';
 
@@ -128,7 +128,7 @@ export function MilestonesScreen() {
   return (
     <main className={MAIN} data-testid="milestones.screen">
       <header className="flex flex-col gap-1">
-        <h1 className="text-2xl font-bold tracking-tight">{t('milestone.title')}</h1>
+        <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('milestone.title')}</h1>
         <p className="text-sm text-gray-700">{t('milestone.intro')}</p>
       </header>
       {page.ready && page.creatable.length > 0 && (

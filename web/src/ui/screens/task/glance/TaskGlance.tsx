@@ -390,7 +390,7 @@ export function TaskGlance(props: TaskGlanceProps) {
             </ol>
           </nav>
           <h1
-            className="break-words text-2xl font-bold leading-tight text-gray-900 tracking-tight"
+            className="break-words text-[26px] leading-8 font-bold leading-tight text-gray-900 tracking-tight"
             data-testid="task.title"
           >
             {heading}

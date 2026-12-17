@@ -170,7 +170,7 @@ export function ValueAssumptionsScreen() {
         {t('value.back')}
       </Link>
       <header className="flex min-w-0 flex-col gap-1">
-        <h1 className="text-2xl font-bold tracking-tight" data-testid="value.assumptions.title">
+        <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="value.assumptions.title">
           {t('value.assumptions.title')}
         </h1>
         <NotCharged />

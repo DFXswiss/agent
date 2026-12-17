@@ -31,7 +31,7 @@ import { useAppEnv } from '../../shell/context';
 export const MONITORS = '/monitors';
 export const MONITORS_ALL = '/monitors/all';
 
-const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4';
+const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8';
 
 /** What the store holds of a monitor's task: its number (from the task row) and its verified title (from the events of
  *  the monitor's workgroup); each null while not held. */
@@ -235,7 +235,7 @@ export function MonitorsScreen() {
   return (
     <main className={MAIN} data-testid="monitors.screen">
       <header className="flex flex-col gap-1">
-        <h1 className="text-2xl font-bold tracking-tight">{t('monitors.title')}</h1>
+        <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('monitors.title')}</h1>
         <p className="text-sm text-gray-700">{t('monitors.intro')}</p>
       </header>
       <Status read={read} again={again} />

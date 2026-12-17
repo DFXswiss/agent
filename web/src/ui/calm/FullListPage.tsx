@@ -165,7 +165,7 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
   return (
     // the marker tells the calm-page guard that this is a full-list sub-page, which may be long (`e2e/volume/calm.ts`)
     <main
-      className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-4 p-4"
+      className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
       data-calm-page="full-list"
       data-testid={testId}
     >
@@ -178,7 +178,7 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
           <span aria-hidden="true">←</span>
           {back.label}
         </Link>
-        <h1 className="text-2xl font-bold tracking-tight" data-testid={`${testId}.title`}>
+        <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid={`${testId}.title`}>
           {title}
         </h1>
       </header>

@@ -26,7 +26,7 @@ const cell = (style: CSSProperties | undefined) =>
   `border border-gray-300 px-2 py-1 align-top ${ALIGN[String(style?.textAlign)] ?? 'text-left'}`;
 
 const COMPONENTS: Components = {
-  h1: ({ children }) => <h1 className="text-lg font-bold tracking-tight">{children}</h1>,
+  h1: ({ children }) => <h1 className="text-lg font-semibold">{children}</h1>,
   h2: ({ children }) => <h2 className="text-base font-semibold">{children}</h2>,
   h3: ({ children }) => <h3 className="font-semibold">{children}</h3>,
   ul: ({ children }) => <ul className="list-disc pl-6">{children}</ul>,
