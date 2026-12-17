@@ -293,7 +293,7 @@ Size limits from `04-crypto.md` E8.
 - Table: `work_start` (WORK-START, hub migration `20261217193407_work_start_queue`, `contracts/changes/WORK-START.md`)
   - Columns: `seq` bigint identity PK (the order of the central queue), `session_id` FK `session`, `caller` FK `device` (the device that polls the ticket), `ticket` text CHECK 16 lowercase hex digits (chosen by the runner), `cpus` int CHECK 1..64, `kind` CHECK in (`work`,`ci`), `created_at`, `closed_at` NULL.
   - Column `memory_mib` int CHECK 1..1048576: derived by the hub from the device class and the cores.
-  - Columns `expires_at` (the lease, 30 s after the last poll), `retry_at` (when the ticket is judged again, 3 s after its last decision) and `target` FK `device` NULL (set while granted).
+  - Columns `expires_at` (the lease, 30 s after the last poll), `retry_at` (when the ticket is judged again: the time of its first poll, then 3 s after each decision) and `target` FK `device` NULL (set while granted).
   - CHECK `target` NULL or (`target` = `caller` and `closed_at` NULL): a grant is always on the caller's own device and never on a closed ticket.
   - UNIQUE (`session_id`,`ticket`,`caller`,`kind`).
   - Partial indexes `work_start_waiting` (`seq`) WHERE `closed_at` NULL AND `target` NULL (the waiting tickets in their order) and `work_start_granted` (`target`,`expires_at`) WHERE `closed_at` NULL AND `target` NOT NULL (the open grants of a device, which count in its occupancy and bookings).
@@ -1078,7 +1078,7 @@ board).
 - Table: `auto_merge_order`
   - Columns: `id` PK, `org_id`, `wg_id`, `person_id`, `repo` text (lower case `owner/name`), `base` text (never `staging` or `main`), `until` timestamptz NULL, `set_by`, `set_at`, `ended_by` uuid NULL, `ended_at` timestamptz NULL (both or neither); indexes (`wg_id`, `set_at` DESC, `id` DESC) and the open orders (`wg_id`, `person_id`, `repo`)
   - Notes: a merge order of a person (ADR-1433, hub migration `20261216200512_auto_merge_orders`): the hub merges every pull request of the tasks of `person_id` in `repo` into `base`, opened before `until`, once the mechanical conditions of auto-merge hold, without a class (`agent_hub.automerge.orders`).
-    An admin of the organization sets and ends it, never a session; at most 50 open per workgroup; ended, never deleted (rule E-66), every update kept in `row_history`
+    An admin of the organization sets and ends it, never a session but the admin's hosted orchestrator for the admin (ADR-1528); at most 50 open per workgroup; ended, never deleted (rule E-66), every update kept in `row_history`
 - Table: `log_query`
   - Columns: (`operation_id`, `attempt` 1–4) PK, `org_id`, `wg_id`, `task_id`, `session_id`, `owner_id`, `triggered_by` NULL, `device_id`, `logql` (1–2048), `range_start`, `range_end`, `row_limit` (1–1000), `direction` (`backward`/`forward`), `outcome` NULL (`ok`, `params_invalid`, `upstream_error`, `timeout`), `entries` NULL, `started_at`, `finished_at` NULL;
     indexes (`wg_id`, `started_at` DESC, `operation_id` DESC), (`owner_id`, `started_at` DESC), (`task_id`, `started_at` DESC), (`started_at`) WHERE unfinished

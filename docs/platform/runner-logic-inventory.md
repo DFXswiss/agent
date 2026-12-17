@@ -75,16 +75,18 @@ added what the first reading missed (the `additions-*` files):
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 142 | 10 | 4 | 156 |
-| medium | 195 | 24 | 13 | 232 |
+| medium | 195 | 23 | 13 | 231 |
 | low | 91 | 23 | 80 | 194 |
-| total | 428 | 57 | 97 | 582 |
+| total | 428 | 56 | 97 | 581 |
 
-582 items in 908 modules; 428 modules decide nothing (their line in the module table names why).
+581 items in 907 modules; 428 modules decide nothing (their line in the module table names why).
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
 The items of the device read of pull-request states (GB-21, GB-22) are removed with their code: the hub keeps the state of the pull requests itself (ADR-1137, ADR-1316 work package P2).
 Its module `src/agent_runner/github/pull_status.py` is gone and has no line in the module table.
+The item of the runner's copy of the hub's rule for the hosted orchestrator's requests (MI-21) is removed with its code: the hub alone decides which routes that agent calls (ADR-1528).
+Its module `src/agent_runner/orchestrator/scope.py` is gone and has no line in the module table.
 
 ## The five highest risks
 
@@ -2926,13 +2928,6 @@ covers that.
   - Where: `src/agent_runner/github/keeper.py` `watch` (1168), `_tell_conflict` (1189)
   - Decides: reads GitHub's `mergeable` each round and tells the conflict once per base tip; never merges into a fork.
   - Package: WP-28
-- ID: MI-21
-  - Risk: medium
-  - Verdict: removed
-  - Kind: policy-check, admit
-  - Where: `src/agent_runner/orchestrator/scope.py` `relay_allowed` (43), `ORCHESTRATION_WRITES` (24), `AGENT_ROUTES` (40); called in `src/agent_runner/orchestrator/journal.py` `hub_relay` (270-284)
-  - Decides: Which HTTP requests of a session with the profile `orchestrator` are forwarded to the hub at all (every GET, the agent routes, ten named writes); anything else is answered `refused` on the device.
-  - Package: WP-13
 - ID: MI-39
   - Risk: medium
   - Verdict: removed
@@ -5752,13 +5747,11 @@ covers that.
 - Module: `src/agent_runner/orchestrator/hints.py`
   - Items: none - wakes reconcile only
 - Module: `src/agent_runner/orchestrator/journal.py`
-  - Items: MI-21, MI-23
+  - Items: MI-23
 - Module: `src/agent_runner/orchestrator/moves.py`
   - Items: MI-22
 - Module: `src/agent_runner/orchestrator/reconcile.py`
   - Items: none - runs hub's items in order
-- Module: `src/agent_runner/orchestrator/scope.py`
-  - Items: MI-21
 - Module: `src/agent_runner/orchestrator/store.py`
   - Items: MI-24
 - Module: `src/agent_runner/orchestrator/vm_retire.py`

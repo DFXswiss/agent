@@ -12,8 +12,8 @@
   orchestrator (`403 device_not_assigned` otherwise, `agent_hub.requests.store._telegram_slot`) whose announced
   features (`features`, when set) name `telegram` (`409 peer_outdated` with the device otherwise); a follow-up is
   accepted only while its root is active and is itself no follow-up (`400 params_invalid`,
-  `agent_hub.requests.store`); a `telegram.link` of the user's agent is taken as the hub takes it (the hosted
-  orchestrator's agent, which the hub refuses at its gate, runs no command of the tool, `relay.SESSION_ALLOWED`);
+  `agent_hub.requests.store`); a `telegram.link` of the user's agent is taken as the hub takes it (also of the hosted
+  orchestrator's agent, which runs it for its user, ADR-1528);
 - `GET /v1/device-requests/{id}` (owner, else `404`): state, expiry, the responses in `seq` order and the relayed
   `picture` of a check for humans (`relay_picture`, `verify`; the hub's rule: only while the request is active and
   until the response after its `verify`, ADR-100 amendment of 2026-12-12);

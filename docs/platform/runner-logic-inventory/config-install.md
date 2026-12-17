@@ -35,8 +35,7 @@
 - `src/agent_runner/orchestrator/env.py` | none - collaborators (`RELAY_TIMEOUT_S` is a transport timeout)
 - `src/agent_runner/orchestrator/hints.py` | none - wakes reconcile only
 - `src/agent_runner/orchestrator/moves.py` | MI-22
-- `src/agent_runner/orchestrator/journal.py` | MI-21, MI-23
-- `src/agent_runner/orchestrator/scope.py` | MI-21
+- `src/agent_runner/orchestrator/journal.py` | MI-23
 - `src/agent_runner/orchestrator/reconcile.py` | none - runs hub's items in order
 - `src/agent_runner/orchestrator/store.py` | MI-24
 - `src/agent_runner/orchestrator/work.py` | MI-20, MI-24
@@ -367,20 +366,6 @@
 - adr538: P4 (the orchestrator's state moves) and P7 touch the area; the check itself is not moved
 - risk: medium
 
-### MI-21  The runner's own copy of the hub's rule for orchestrator requests
-- where: `src/agent_runner/orchestrator/scope.py` `relay_allowed` (43), `ORCHESTRATION_WRITES` (24), `AGENT_ROUTES` (40); called in `src/agent_runner/orchestrator/journal.py` `hub_relay` (270-284)
-- names: `agent_runner.orchestrator.scope:relay_allowed`, `agent_runner.orchestrator.scope:ORCHESTRATION_WRITES`, `agent_runner.orchestrator.scope:AGENT_ROUTES`, `agent_runner.orchestrator.journal:hub_relay`
-- kind: policy-check, admit
-- decides: Which HTTP requests of a session with the profile `orchestrator` are forwarded to the hub at all (every GET, the agent routes, ten named writes); anything else is answered `refused` on the device.
-- inputs: The session's effective profile name, method and target of the request.
-- hub knows today: The hub decides the same thing too: `src/agent_hub/agents/scope.py` `ORCHESTRATION_WRITES` (the module says a test holds both equal).
-  A request refused on the device never reaches the hub, so the hub does not see it.
-- two devices differ: After a release that adds a write, a device on the older version refuses what the hub allows; the same orchestrator works or not depending on its device.
-- verdict: removed
-- why: The hub judges every relayed request anyway; the device should forward the signed bytes unchanged and let the hub refuse.
-- adr538: none
-- risk: medium
-
 ### MI-22  Saving and restoring the orchestrator's state across a VM switch
 - where: `src/agent_runner/orchestrator/moves.py` `step` (268), `save` (177), `restore` (190), `measure` (243), `restore_ordered` (280), `_newest_cred` (97), `vouches` (304); `src/agent_runner/orchestrator/vm_retire.py` `flush` (41), `pause` (60), `checkpoints` (70)
 - names: `agent_runner.orchestrator.moves:step`, `agent_runner.orchestrator.moves:save`, `agent_runner.orchestrator.moves:restore`, `agent_runner.orchestrator.moves:measure`, `agent_runner.orchestrator.moves:restore_ordered`, `agent_runner.orchestrator.moves:_newest_cred`, `agent_runner.orchestrator.moves:vouches`, `agent_runner.orchestrator.vm_retire:flush`,
@@ -686,7 +671,7 @@
 
 - **Read scope.**
   Every `.py` file of the group was read completely.
-  Use sites of the config settings outside the group (`vm/`, `workvm/`, `contexts/`, `mac/`, `admission.py`, `sessions/service.py`, `github/merge.py`) were only located by search, not read; the items name them so the groups that own those files can attach the decision logic. "hub knows today" was checked in `src/agent_hub` only for MI-17, MI-21, MI-25 and MI-35;
+  Use sites of the config settings outside the group (`vm/`, `workvm/`, `contexts/`, `mac/`, `admission.py`, `sessions/service.py`, `github/merge.py`) were only located by search, not read; the items name them so the groups that own those files can attach the decision logic. "hub knows today" was checked in `src/agent_hub` only for MI-17, MI-25 and MI-35;
   elsewhere it rests on the runner's docstrings and is marked where unverified.
 - **Config is the root of most differences.**
   MI-01 to MI-09 and MI-12 need one common mechanism: a device settings section the hub sends (in `GET /v1/device/state` or per order) and the device applies, with `runner.env` reduced to MI-13.
@@ -703,7 +688,7 @@
 - **Fail-open defaults.**
   MI-31 (no section means every right), MI-29 (stale modes keep running) and MI-30 (no rules after 0.5 s) are the places where a missing answer of the hub silently widens or changes behaviour.
   Each should become fail-closed or an explicit statement of the hub.
-- **Hub code that already decides the same thing:** `src/agent_hub/agents/scope.py` `ORCHESTRATION_WRITES` (MI-21, the runner's copy can simply go); the hub's effective profile computation (MI-31, MI-32); the hub's signals `operation.finished` and `subagent.finished` (MI-17, the hub only has to write the ping row); `src/agent_hub/modes` holds the driver state and decides `chooser_left` (MI-25).
+- **Hub code that already decides the same thing:** the hub's effective profile computation (MI-31, MI-32); the hub's signals `operation.finished` and `subagent.finished` (MI-17, the hub only has to write the ping row); `src/agent_hub/modes` holds the driver state and decides `chooser_left` (MI-25).
 - **Driver items MI-25, MI-26, MI-27, MI-29 should be implemented together**, and before a second driver is added to `DRIVERS`: today only the test driver exists, so the move is cheap.
 - **Orchestrator items:** MI-22 is planned by ADR-538 P4.
   MI-24 (never suspend, never checkpoint) depends on `orchestrator.store.session_ids`, which the idle-suspend and checkpoint code of other groups reads; whoever moves the idle timeouts (MI-03) must carry this exemption as a per-session property from the hub.

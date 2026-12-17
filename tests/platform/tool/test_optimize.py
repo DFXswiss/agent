@@ -220,10 +220,11 @@ def test_the_hub_refusals_pass_through(tool: Tool, hub: HubFake, account: User) 
     assert tool.run("optimize", "--org", org)[1]["hub_error"] == "request_invalid"
 
 
-def test_the_orchestrator_in_a_session_neither_starts_nor_adopts() -> None:
-    """ADR-320 section 3: the main orchestrator in a session only captures tasks and manages sessions."""
-    assert relay.refused_in_session(["optimize", "--org", uuid7()])
-    assert relay.refused_in_session(["optimize", "adopt", "--task", uuid7()])
+def test_the_orchestrator_in_a_session_starts_and_adopts_for_its_user() -> None:
+    """ADR-1528: the orchestrator in a session runs every command its user may run, also an analysis and its
+    adoption; the hub judges the user's rights."""
+    assert not relay.refused_in_session(["optimize", "--org", uuid7()])
+    assert not relay.refused_in_session(["optimize", "adopt", "--task", uuid7()])
 
 
 # --- optimize adopt ---

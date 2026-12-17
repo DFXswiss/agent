@@ -616,7 +616,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
   - Right: wg:read / org:admin / org:admin
   - Request → Response: → `{orders:[merge_order], cut}` / `{person_id, repo, base?, until?}` → `merge_order` / → `merge_order`: the merge orders of a person (`hub.auto_merge_order`, `objects.json#/$defs/merge_order`); the hub merges every covered pull request once the mechanical conditions of auto-merge hold, without a class.
     The list holds every open order and the newest 100 ended ones, newest first, and `cut` says when older ended orders were left out (they stay, E-66).
-    Only an admin of the organization sets and ends one, never a session (`403 mode_needs_instruction`), not on an archived workgroup (`403`).
+    Only an admin of the organization sets and ends one, never a session (`403 mode_needs_instruction`) but the admin's hosted orchestrator for the admin (ADR-1528), not on an archived workgroup (`403`).
     `base` defaults to `develop` and is never `staging` or `main` (`400 request_invalid` at `/base`), `person_id` is an active member (`/person_id`), at most 50 orders are open (`400 request_invalid` at the root).
     The same open order again and ending an ended order change nothing; audit `workgroup.merge_order {person_id, until}` and `workgroup.merge_order_end {person_id, until}`; read audit `read.workgroup.merge_orders`
 - Endpoint: `GET /v1/workgroups/{wg}/mac-booking` / `POST …/mac-booking` / `PUT …/mac-booking/holder` / `POST …/mac-booking/end` **(ADR-1106, only while the switch `mac_booking` is on)**
@@ -705,7 +705,7 @@ The platform never writes an allowed-signers list: a retired key's line is remov
 - Endpoint: `PUT /v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` **(ADR-1088 §7; feature `auto_fix_conflicts`)**
   - Right: wg:write on the workgroup of the pull request's newest task link; org:admin for a pull request no task is linked to yet
   - Request → Response: `{setting}` (`on` or `off`) → the pull request's `auto_fix` (as the read above): a person switches auto-fix of one pull request of the hub's central state on or off (`hub.pr_fix_setting`, updated in place; a pull request without a row is `on`).
-    A session's request (an agent whose pairing belongs to a session) is `403 forbidden`.
+    A session's request (an agent whose pairing belongs to a session) is `403 forbidden`; the user's hosted orchestrator switches it for its user (ADR-1528).
     `off` outdates an open order that was not handed yet (never sent, it is cleared and uses up nothing); a handed one runs to its end.
     `on` again makes the hub's next decision order a conflict that is still open, also on the same head and base, unless an order of that head and base was handed before (ADR-1088 §4).
     The same setting changes nothing; audit `pr.auto_fix_setting {pull_id, setting}`; a person without the right `403 forbidden`; a pull request the central state does not hold in the organization `404`; while the switch is off the route does not exist (`404`).
@@ -3530,7 +3530,7 @@ derived from the class of every type (`contracts/ops/classes.json`), and `analys
 `orchestrator` (ADR-320 §3, ADR-912: only the read-only lookups of `profiles.model.ORCHESTRATOR_OPERATIONS` - GitHub
 reads, `github.checkout`, `browser.open`, `browser.close`, without the right `browser.input` - besides
 capturing tasks and managing other sessions through its
-agent tool, whose hub writes are limited to `agents/scope.ORCHESTRATION_WRITES`; the hosted orchestrator's task gets it
+agent tool, which calls every route of its user but `agents/scope.ORCHESTRATOR_EXCEPTIONS` (ADR-1528); the hosted orchestrator's task gets it
 at creation and keeps it, and no task with it changes or clears it), and `task_orchestrator` (ADR-1012 §2: the classes
 `read`, `delegate`, `ask`, `review`, `merge` and of `write` and `run` only `profiles.model.COORDINATION_WRITES`'
 coordinating types - never a commit, push, rebase, branch, pull request, test run, work VM, Mac, scan report,
@@ -3622,7 +3622,7 @@ The catalogue, the ways of choosing and the drivers are specified in [18-working
 - Method and path: `PUT /v1/tasks/{task}/monitor` **(ADR-940)**
   - Auth, right: browser, `wg:write` (`task:write`)
   - Answer: `{paused?, interval_s?, wakes_per_hour?, daily_cost_cap_micro_usd?}` (at least one) → `{monitor}`; pause (reason `person`) and resume (the next run at once; at the daily cost cap the cap counts afresh from the resume); `409 conflict` reason `monitor_off` while the mode is off or the task is closed (nothing is written);
-    the hosted orchestrator's agent sends only `paused` (`403 forbidden` reason `paused_only` for any other field, ADR-940 §7); audit `monitor.update` (the changed fields) and `monitor.state`; the task's devices get `reconcile {}`
+    the hosted orchestrator's agent sets every field for its user (ADR-1528); audit `monitor.update` (the changed fields) and `monitor.state`; the task's devices get `reconcile {}`
 - Method and path: `GET /v1/monitors` **(ADR-940)**
   - Auth, right: browser, `user`
   - Answer: `{monitors: [monitor], total, by_state: {running, degraded, stale, paused, off}, truncated}`: the monitors of the tasks the user reads (a record, or the mode on without one yet: the defaults, as the task route shows them), the newest change first, at most 100;

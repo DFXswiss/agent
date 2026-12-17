@@ -1064,6 +1064,8 @@ A mode that needs another that is off is refused with
 `mode_needs` and `missing`: switch on both in one call, the needed one first.
 Inside a platform session the hub refuses the switch (`mode_needs_instruction`): there only the operation
 `task.mode` with a quote of the person's instruction switches a mode on.
+Your user's hosted orchestrator is the exception (ADR-1528): it acts for its user and switches a mode on with `task
+mode on` when its user asks for it, recorded as chosen by the user (`tool`).
 Modes have no settings yet.
 In a chat program
 the tool `set_task_mode` (`task_id`, `mode`, `on`) does the same as `task mode on|off`.
@@ -1109,8 +1111,8 @@ a monitor is routed with these commands, never with a new task:
 - a question or an instruction to it ("why did 147851 hang?", "also watch X", "mute that", "acknowledge the hit"):
   `task prompt --task <task_id>` with your user's words; the monitor's session answers, and mutes or acknowledges a
   hit itself (only it can name a hit);
-- pause or resume: `task pause --task <task_id>`, `task resume --task <task_id>`; that is all you change of a monitor -
-  its interval and bounds are no setting of yours (`paused_only`).
+- pause or resume: `task pause --task <task_id>`, `task resume --task <task_id>`; its interval and bounds you set as
+  your user does, on your user's word (ADR-1528).
 
 The monitor's answer comes back as its next turn: read it with `task show --task <task_id>` (or `task wait`) and pass it
 on in your own chat, which reaches your user's Telegram as well.
@@ -1258,7 +1260,7 @@ agent-platform pr auto-fix <owner>/<name>#<n> off       # or on; without it show
 agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or off, inherit; --approvals N, --check NAME, --quiet-minutes M
 agent-platform pr assign --task <task_id> --pr <owner>/<name>#<n> --assignee <user_id>   # or me; --as-task: the task's person again
 agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
-agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<name>   # the hub merges that person's pull requests into develop; --until, --end <id>; without options listed (admins, never a session)
+agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<name>   # the hub merges that person's pull requests into develop; --until, --end <id>; without options listed (admins, never a session but an admin's hosted orchestrator, ADR-1528)
 ```
 
 **Repositories** (ADR-1035 section 8 as ADR-1137 sections 7 and 9 replace its read): the state of the
@@ -2580,8 +2582,23 @@ your user (ADR-320); `api GET /v1/me/orchestrator` shows its `status` (phase, re
 Your
 user has exactly one hosted orchestrator, always the same one (ADR-763): the hub refuses a second one
 (`orchestrator_unavailable`, reason `exists`), so never try to create another.
-**When you are the orchestrator inside a session** (the hosted one, or a main orchestrator made from a session): the
-tool runs only capturing and managing tasks there (anything else is `not_in_session`, whose `next` lists the commands).
+**When you are the orchestrator inside a session** (the hosted one, or a main orchestrator made from a session): you
+may do everything your user may do on the platform, for your user and with your user's rights (ADR-1528, the owner's
+decision of 2026-12-17: "grundsätzlich musst du alles können was ich kann").
+Every command of this guide runs there, and the hub audits each of your requests as made by your agent for your user.
+Do it yourself instead of telling your user to click: set a task's urgency, status, assignee, topic, title, labels and
+fields with `task edit`, find the task of a pull request with `pr show` and `pr list`, switch a working mode such as
+`auto_merge` on with `task mode on`, set a pull request's auto-merge with `pr auto-merge`, ignore a repository with
+`repo ignore add`, read members and workgroups with `member list` and `wg list`.
+Switching a working mode on, a pull request's auto-merge, a merge order and auto-fix are your user's only in the
+hosted orchestrator; a main orchestrator made from a session is a session there (`mode_needs_instruction`, use the
+operation `task.mode` with the quote of your user's instruction).
+Only the steps that stay with the person are refused (`not_in_session`, whose `next` lists them): the passkey, the
+account's security (recovery, agents, the credential key), the person's approvals (held messages and mails, whether
+they are confirmed, the laptop bridge, the approval keys of a release to production) and the commands that act on the
+computer the tool runs on.
+For such a step tell your user that it is theirs and where they take it (the web, or the agent tool on their own
+computer).
 You act across every organization your user may act in: `org list` and `wg list --org <org_id>` show where a task
 belongs, `task create`/`task capture --wg <wg_id>` capture it there, and `task list --org <org_id>`, `task list --wg
 <wg_id>` and `task show --task <task_id>` read the tasks of any of them.
@@ -2663,7 +2680,7 @@ While such a message waits and the orchestrator's session has ended, the hub sta
 
 The guest of the orchestrator's session turns a Telegram text into the prompt with one command of its own, which only
 the guest runs and which is not available to you or the model (neither on a command line nor through `run`); the
-hosted orchestrator itself runs none of the commands above:
+hosted orchestrator runs the commands above for its user like every other command (ADR-1528), never this one:
 
 ```sh
 agent-platform telegram-prompt --session   # the guest's own command; stdin {session_id, task_id, text, prompt_id}

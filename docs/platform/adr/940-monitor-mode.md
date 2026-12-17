@@ -6,6 +6,7 @@ Amended by work package P4 of ADR-1316 (rule E-88, pull request #1316): the hub 
 Amended by [ADR-1495](1495-monitor-self-heal-deadman.md) (pull request #1495): a monitor's main session that failed is placed again with a backoff and at most three monitor placements per hour, with one restart prompt (§3).
 ADR-1495 also tells a monitor without a successful run for its stale time to its owner as a plain German message that the hosted orchestrator passes on word for word with its notices of the kind `monitor`, places the orchestrator's main session again while its notices wait and that session has ended, and `POST /v1/me/telegram/test` orders a test message (§7, §8, §9); no new runner job.
 ADR-1495 §7 fixes the runner's resume for a monitor run, which stayed `resuming` until the watchdog failed it.
+Amended by [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) (2026-12-17, the owner's decision): the hosted orchestrator sets every field of `PUT /v1/tasks/{task}/monitor` for its user, its interval and bounds included; the limit of §7 to pause and resume and the reason `paused_only` are gone.
 
 - [KONZEPT](../KONZEPT.md): [E-32](../KONZEPT.md#e-32), [E-76](../KONZEPT.md#e-76), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-69](../KONZEPT.md#e-69), [§5 Punkt 2](../KONZEPT.md#k-5-b2), [§10 Punkt 3](../KONZEPT.md#k-10-b3)
 - Deviates from DESIGN.md: no
@@ -424,8 +425,7 @@ run:
   - The orchestrator gains **no working permission**.
     The one route it gets is pause/resume, and it is an
     orchestration write like stopping a session.
-    It joins `ORCHESTRATION_WRITES`, and the hub admits only `paused`
-    from the orchestrator's agent on it (any other field is `403 forbidden` with the reason `paused_only`).
+    Since ADR-1528 the orchestrator's agent sets every field of it for its user.
     The
     notices are prompts of the platform, not instructions of a person.
     ADR-706 §8 (no send tool, no added permission) holds.

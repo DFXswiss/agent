@@ -3,11 +3,10 @@ text of its user into a prompt of its own task, sealed and signed here with `"ch
 
 The guest's `orch.sock` and the runner are played by `test_session.RelayFake` (each relay line forwarded to the hub
 double unchanged); the hub double answers `GET /v1/me/orchestrator` as the hub does (`agent_hub.agents.hosted.view`).
-Also pinned here: the command adds no permission - the session's agent cannot run it (MCP `run`, session mode), and
-`relay.SESSION_ALLOWED` is exactly as before, the guest's withheld tools of the profile `orchestrator` are those of
-ADR-912 (read-only lookups, nothing for Telegram), and the hub's and the runner's orchestration writes gain only the
-upload of a prompt's attachments (ADR-908, the owner's decision of D-835-2: a Telegram picture or file;
-`test_telegram_files`)."""
+Also pinned here: the command adds no permission - the session's agent cannot run it (MCP `run`, session mode, it is
+in `relay.SESSION_REFUSED`), the guest's withheld tools of the profile `orchestrator` are those of ADR-912 (read-only
+lookups, nothing for Telegram), and the hub admits the Telegram and attachment routes to the orchestrator's agent as
+to every agent of its user (ADR-1528; ADR-908: a Telegram picture or file, `test_telegram_files`)."""
 
 from __future__ import annotations
 
@@ -29,7 +28,6 @@ from agent_platform import connector, relay, tasks, telegrambot, telegramprompt
 from agent_platform.commands import Context
 from agent_platform.errors import PlatformError
 from agent_runner.crypto.encoding import b64u_encode
-from agent_runner.orchestrator import scope
 
 from .conftest import Tool, make_tool
 from .hubfake import HubFake, User
@@ -519,96 +517,19 @@ def test_the_command_is_the_guests_own_and_not_in_the_allow_list() -> None:
         assert relay.refused_in_session(argv) is True
 
 
-def test_session_allowed_is_unchanged() -> None:
-    assert relay.SESSION_ALLOWED == (
-        ("guide",),
-        ("search",),
-        ("status",),
-        ("org", "list"),
-        ("wg", "list"),
-        ("task", "create"),
-        ("task", "capture"),
-        ("task", "start"),
-        ("task", "prompt"),
-        ("task", "queue"),
-        ("task", "show"),
-        ("task", "follow"),
-        ("task", "wait"),
-        ("task", "list"),
-        ("task", "overview"),
-        ("task", "close"),
-        ("session", "show"),
-        ("session", "stop"),
-        ("session", "interrupt"),
-        ("modes", "list"),
-        ("task", "mode"),
-        # added by ADR-940 section 7, not by the Telegram channel: a monitor's state and its pause and resume
-        ("monitor", "list"),
-        ("monitor", "show"),
-        ("task", "pause"),
-        ("task", "resume"),
-        ("telegram", "ask"),  # ADR-993: builds a question block, calls nobody
-        # added by ADR-1517 section 4, not by the Telegram channel: two reads of which task answers for a pull request
-        ("pr", "show"),
-        ("pr", "list"),
-    )
-
-
-ORCHESTRATION_WRITES = {
-    ("POST", "/v1/tasks"),
-    ("POST", "/v1/tasks/{task}/prompts"),
-    ("POST", "/v1/tasks/{task}/prompts/{event}/withdraw"),
-    ("POST", "/v1/tasks/{task}/close"),
-    ("POST", "/v1/sessions/{session}/control"),
-    ("PUT", "/v1/tasks/{task}/modes/{mode}"),
-    ("DELETE", "/v1/tasks/{task}/modes/{mode}"),
-    ("PUT", "/v1/tasks/{task}/monitor"),
-}
-"""The writes of the hosted orchestrator's agent as they were before the Telegram channel (ADR-320 section 3), plus
-pausing and resuming a monitor (ADR-940 section 7), which the Telegram channel does not add either."""
-ATTACHMENT_WRITES = {
-    ("PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"),
-    ("POST", "/v1/workgroups/{wg}/attachments/{object}/commit"),
-}
-"""The two writes ADR-908 adds (the owner's decision of D-835-2, option F1): the upload of a prompt's attachments, so a
-Telegram picture or file reaches the orchestrator and goes on to the task it creates (`--attach`)."""
-
-
-def test_the_hubs_rule_for_the_orchestrators_writes_adds_only_the_attachments() -> None:
-    """Read only: the hub admits the same writes of the orchestrator's agent and, since ADR-908, the upload of a
-    prompt's attachments; the Telegram routes add nothing else."""
-    assert set(hub_scope.ORCHESTRATION_WRITES) == ORCHESTRATION_WRITES | ATTACHMENT_WRITES
+def test_the_hub_admits_the_telegram_and_attachment_routes_to_the_orchestrator() -> None:
+    """ADR-1528: the hub admits the orchestrator's agent on every route of its user but the person's steps; the
+    Telegram channel's routes and the upload of a prompt's attachments (ADR-908) are no such step."""
     for method, route in (
+        ("PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"),
+        ("POST", "/v1/workgroups/{wg}/attachments/{object}/commit"),
         ("PUT", "/v1/me/credentials/{kind}"),
         ("DELETE", "/v1/me/credentials/{kind}"),
-        ("PUT", "/v1/device/telegram/{owner}"),
         ("POST", "/v1/device-requests"),
+        ("GET", "/v1/me/telegram"),
     ):
-        assert not hub_scope.orchestration_allowed(method, route, "browser"), (method, route)
-    assert hub_scope.orchestration_allowed("GET", "/v1/me/telegram", "browser")
-
-
-def test_the_runners_relay_rule_for_the_orchestrator_adds_only_the_attachments() -> None:
-    assert set(scope.ORCHESTRATION_WRITES) == ORCHESTRATION_WRITES | ATTACHMENT_WRITES
-    task = "0193000a-0000-7000-8000-00000000000e"
-    assert scope.relay_allowed("orchestrator", "POST", f"/v1/tasks/{task}/prompts")
-    assert scope.relay_allowed("orchestrator", "GET", "/v1/me/orchestrator")
-    files = f"/v1/workgroups/{task}/attachments/{OTHER}"
-    for index in ("0", "9", "31", "99"):
-        assert scope.relay_allowed("orchestrator", "PUT", f"{files}/chunks/{index}"), index
-    assert scope.relay_allowed("orchestrator", "POST", f"{files}/commit")
-    for method, target in (
-        ("PUT", "/v1/me/credentials/telegram_bot"),
-        ("POST", "/v1/me/telegram"),
-        ("POST", f"/v1/orgs/{task}/log"),
-        ("POST", "/v1/events"),
-        ("PUT", f"{files}/chunks/01"),  # not an index of the hub's form
-        ("PUT", f"{files}/chunks/100"),
-        ("PUT", f"{files}/commit"),
-        ("POST", f"{files}/chunks/0"),
-        ("DELETE", f"{files}"),
-    ):
-        assert not scope.relay_allowed("orchestrator", method, target), (method, target)
+        assert hub_scope.orchestration_allowed(method, route, "browser"), (method, route)
+    assert not hub_scope.orchestration_allowed("POST", "/v1/me/agents", "browser")
 
 
 def test_the_guests_withheld_tools_of_the_orchestrator_are_those_of_adr_912() -> None:

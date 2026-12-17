@@ -38,8 +38,8 @@ pipeline's windowed `request.write` or `request.refused` is its audit, ADR-063).
 A status the hub takes is answered `{"forwarded_group": {"gap_s", "wait_s"}}` (`FORWARDED_GROUP`, ADR-911): how the
 device groups the user's text with the messages forwarded with it.
 `GET /v1/me/telegram` answers `{"telegram": null}` without a record, else `{"telegram": {bot_id, state, state_at,
-refused, blocked}}` (read audit `read.me.telegram`). The routes add no write of the hosted orchestrator's agent
-(`agent_hub.agents.scope.ORCHESTRATION_WRITES`); its reads stay open as for every agent.
+refused, blocked}}` (read audit `read.me.telegram`). The hosted orchestrator's agent reads it as every agent of its
+user does (ADR-1528); the device's route stays the device's.
 
 The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
 orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the

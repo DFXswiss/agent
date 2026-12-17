@@ -1854,46 +1854,32 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 
 ## The hosted orchestrator
 
-The hosted orchestrator's agent (ADR-320 §3, the owner's decision of 2026-12-01: it captures tasks and manages other
-sessions, nothing else) is the one agent narrower than its person by a written exception.
-The hub recognizes it by
-its task's built-in profile `orchestrator`, which only the creation of a hosted orchestrator gives a task.
-It runs only the commands of
-`agent_platform.relay.SESSION_ALLOWED`; the hub (`agent_hub.agents.scope.ORCHESTRATION_WRITES`) and the runner
-(`agent_runner.orchestrator.scope`) admit only their writes.
-Rule E-49 holds inside that frame: what belongs to
-capturing a task and managing other sessions it does as its person does in the web.
+The hosted orchestrator's agent may do everything its user may do, for the user and with the user's rights
+([ADR-1528](adr/1528-the-hosted-orchestrator-may-do-what-its-user-may.md), the owner's decision of 2026-12-17, replacing
+the limit of ADR-320 §3).
+The hub recognizes it by its task's built-in profile `orchestrator`, which only the creation of a hosted orchestrator
+gives a task.
+The hub admits it on every route of its user but `agent_hub.agents.scope.ORCHESTRATOR_EXCEPTIONS`, the runner relays
+every request of its session unchanged, and the agent tool runs every command but those of
+`agent_platform.relay.SESSION_REFUSED`.
+Every request is audited with its agent for its user.
 
-- Actions: task-create, task-capture, task-start, task-prompt, task-queue, task-prompt-withdraw, task-view, task-modes-view, session-view, session-follow, session-control, task-close
-  - Hosted orchestrator: allowed
-  - Reason: ADR-320 §3 table
-- Actions: task-modes-choose
-  - Hosted orchestrator: allowed (`task create --mode`) for the modes its own task passes on; any other `403 mode_needs_instruction`
-  - Reason: as task-mode-on below
-- Actions: modes-catalogue
-  - Hosted orchestrator: allowed (`modes list`)
-  - Reason: a read; ADR-320 §3 leaves every read open (since KOR-75 refused by an omission of the command list, a defect by E-49)
-- Actions: task-mode-off
-  - Hosted orchestrator: allowed (`task mode off`, `set_task_mode`)
-  - Reason: a field of a task it manages; the hub lets every session agent switch off (ADR-098 §3)
-- Actions: task-mode-on
-  - Hosted orchestrator: allowed for the modes its own task passes on (`way: inherited`); any other `403 mode_needs_instruction`
-  - Reason: ADR-098 §3: a session and its agent switch a mode on only with the quote of the person's instruction (operation `task.mode`), which the profile `orchestrator` does not have; written exception in ADR-320 §3 (provisional, the orchestrator points the person to the web), decision open in KONZEPT part D (E-49)
-- Actions: monitors-list, monitor-view
-  - Hosted orchestrator: allowed (`monitor list`, `monitor show`)
-  - Reason: reads; ADR-940 §7: a status question needs no wake
-- Actions: monitor-pause
-  - Hosted orchestrator: allowed (`task pause`, `task resume`); only `paused`, the interval and the bounds `403 forbidden` `paused_only`
-  - Reason: ADR-940 §7: an orchestration write like stopping a session (`PUT /v1/tasks/{task}/monitor` in `ORCHESTRATION_WRITES`); §6: the interval and the bounds are a setting of persons
-- Actions: monitor-create
-  - Hosted orchestrator: allowed (`task create --monitor`) as task-modes-choose: the mode `monitor` only where its own task passes it on, any other `403 mode_needs_instruction`; an INTERVAL is refused (`403 forbidden` `paused_only`)
-  - Reason: as task-mode-on above
-- Actions: org-list, workgroups-list
-  - Hosted orchestrator: allowed (`org list`, `wg list --org`)
-  - Reason: reads (`GET`): where a task belongs; the ADR-320 §3 amendment of 2026-12-12 (the owner's requirement: it acts across the organizations its user may act in)
-- Actions: every other action (organization and workgroup changes, members, devices, whiteboards, credentials, billing, GitHub, tests, community, task-fields after the capture, task-agent-profile, the generic `api`)
-  - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden` for a write)
-  - Reason: ADR-320 §3
+- Actions: every action of the section "Actions" above that its user may take
+  - Hosted orchestrator: allowed, with the user's rights; among them task-fields (`task edit`: urgency, status, assignee, topic, title, description, labels, fields) and task-mode-on (way `tool`, chosen by the user)
+  - Also: the auto-merge of a pull request, merge orders, the interval and bounds of a monitor, `pr show`, `pr list`, `repo ignore`, members, organizations, workgroups, devices, whiteboards, billing and the generic `api`
+  - Reason: ADR-1528 §1 and §2
+- Actions: passkey-add, passkey-remove, the approval keys of a release to production, agents-pair (confirm), agents-revoke, recovery-new, credentials-rotate, the confirmation of a held message, session-orchestrator, the laptop bridge
+  - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`)
+  - Reason: ADR-1528 §3: the person's passkey, the account's security and the person's approvals stay with the person
+- Actions: org-trust (`org catch-up --trust`)
+  - Hosted orchestrator: refused (`not_in_session`; hub `403 forbidden` for a log batch with a `trust` entry from an agent paired to a session); `org catch-up` without `--trust` runs
+  - Reason: ADR-1528 §3, ADR-082 §9.1: the person's confirmation of an organization is the account's security
+- Actions: the person's steps of a subscription login (`subscriptions add --vnc`, `subscriptions login --vnc`, `subscriptions check --click`, `subscriptions mailbox --from-kas`)
+  - Hosted orchestrator: refused (`not_in_session`); the commands run without these options
+  - Reason: ADR-1528 §3: a check for humans is the person's (ADR-106 §1, E-39), and the provider's mailbox passwords are the owner's
+- Actions: the commands that act on the computer the tool runs on (pairing, registering, recovering, the Claude Code login and service, a program login, windows, the MCP server and its installation, the community key server, `device add` and `device remove` of this computer, VNC)
+  - Hosted orchestrator: refused (`not_in_session`)
+  - Reason: ADR-1528 §3: in a session that computer is the guest's account that holds the agent's keys
 
 ## Without a person
 
@@ -2018,6 +2004,9 @@ persons.
 - Step: next:not_own_account
   - Way without a person: the person's passkey approval of a further orchestrator of an account with a passkey (concept idea 34, E-49, ADR-432): `pair --remote`
   - Kind: person
+- Step: next:not_in_session
+  - Way without a person: the account's own agent tool outside a session runs the step a session refuses (`agents confirm`, `recovery new`, `vault decide`, `host on`; an account of an agent alone needs no passkey, ADR-563 §10); in the hosted orchestrator's session it stays refused (ADR-1528 §3)
+  - Kind: built
 - Step: next:remote.NEXT_WAITING
   - Way without a person: `agents confirm` (an account of an agent alone)
   - Kind: built

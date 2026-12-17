@@ -39,12 +39,12 @@ Decisions of the build: [decisions/KOR-75.md](../decisions/KOR-75.md).
 | Way | Who | Route | `way` |
 |---|---|---|---|
 | Web | a writer of the workgroup in the browser | `PUT /v1/tasks/{task}/modes/{mode}`, `modes` of `POST /v1/tasks` | `web` |
-| Agent tool, MCP `set_task_mode` | the person's agent outside the platform | the same routes | `tool` |
+| Agent tool, MCP `set_task_mode` | the person's agent outside the platform, or the person's hosted orchestrator (ADR-1528) | the same routes | `tool` |
 | Sentence | a session, with a quote of the verified instruction of its turn | operation `task.mode` → `PUT /v1/device/tasks/{task}/modes/{mode}` | `sentence` |
 | Passing on | an agent paired inside a session of a task that has the mode (`passes_on`), for a task it created | the person routes | `inherited` |
 
-- An agent whose pairing belongs to a session gets `403 mode_needs_instruction` on the person routes for anything
-  else.
+- An agent whose pairing belongs to a session, other than the hosted orchestrator, gets `403 mode_needs_instruction`
+  on the person routes for anything else.
   A mode whose `needs` are off is `409 mode_needs` with `detail.modes`; modes named together satisfy each other.
 - Switching off: `DELETE /v1/tasks/{task}/modes/{mode}` (every writer and every agent of a writer, also a session's
   agent) or `task.mode {on: false}` (any session, no quote).

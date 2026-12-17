@@ -909,11 +909,12 @@ def test_the_device_answer_of_a_link_is_checked() -> None:
 # --- the hosted orchestrator ----------------------------------------------------------------------------------------
 
 
-def test_the_hosted_orchestrator_runs_none_of_these_commands() -> None:
-    for command in ("status", "connect", "link", "unlink", "disconnect", "test"):
-        assert relay.refused_in_session(["telegram", command]) is True
-    # the only Telegram command of session mode builds a question block and calls nobody (ADR-993)
-    assert [allowed for allowed in relay.SESSION_ALLOWED if allowed[:1] == ("telegram",)] == [("telegram", "ask")]
+def test_the_hosted_orchestrator_runs_these_commands_for_its_user() -> None:
+    """ADR-1528: the orchestrator runs every command its user may run, also its own Telegram channel's; only the
+    guest's own command for a Telegram text stays the guest's."""
+    for command in ("status", "connect", "link", "unlink", "disconnect", "test", "ask"):
+        assert relay.refused_in_session(["telegram", command]) is False
+    assert [refused for refused in relay.SESSION_REFUSED if refused[0].startswith("telegram")] == [("telegram-prompt",)]
 
 
 def test_the_form_helpers() -> None:

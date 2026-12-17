@@ -200,8 +200,9 @@ def limactl_argv(context: Any, name: str, argv: Sequence[str]) -> list[str]:
 
 
 async def vm_shell(context: Any, name: str, argv: Sequence[str], seconds: float) -> tuple[int, bytes]:
-    """The helper's exit status and its output (at most `ANSWER_LIMIT` bytes are read); 124 after `seconds`. Like
-    `vm_spawn` it starts through `agent_runner.spawner` (`posix_spawn`)."""
+    """The helper's exit status and its output (at most `ANSWER_LIMIT` bytes are read); 124 after `seconds`, without
+    waiting for the process (`spawner.end`: the `ssh` of `limactl shell` may keep stdout open as long as the guest does
+    not answer). Like `vm_spawn` it starts through `agent_runner.spawner` (`posix_spawn`)."""
     process = await spawner.start(
         limactl_argv(context, name, argv),
         stdin=asyncio.subprocess.DEVNULL,
@@ -214,9 +215,7 @@ async def vm_shell(context: Any, name: str, argv: Sequence[str], seconds: float)
         output = await asyncio.wait_for(process.stdout.read(ANSWER_LIMIT), seconds)
         return await asyncio.wait_for(process.wait(), seconds), output
     except TimeoutError:
-        with contextlib.suppress(ProcessLookupError):
-            process.kill()
-        await process.wait()
+        spawner.end(process)
         return 124, b""
 
 
@@ -392,15 +391,14 @@ async def _placed(flow: Flow, follow: FollowUp, session: str, access: str, opts:
 
 
 async def _end(process: Any) -> None:
-    """Close the `sshd`'s standard input (it ends with it) and wait for it; kill it when it does not end."""
+    """Close the `sshd`'s standard input (it ends with it) and wait for it at most `END_WAIT`; when it does not end,
+    `spawner.end` ends it without waiting (a descendant of `limactl shell` may keep its pipes open)."""
     with contextlib.suppress(OSError):
         process.stdin.close()
     try:
         await asyncio.wait_for(asyncio.shield(process.wait()), END_WAIT)
     except TimeoutError:
-        with contextlib.suppress(ProcessLookupError):
-            process.kill()
-        await process.wait()
+        spawner.end(process)
 
 
 async def terminal_attach(flow: Flow) -> None:

@@ -1977,9 +1977,14 @@ describe('platform overview: live values first, short names and the total (after
     );
     expect(within(total()).getByTestId('platform-fleet.total.cores')).toHaveTextContent(/^212$/);
     expect(within(total()).getByTestId('platform-fleet.total.ram')).toHaveTextContent(/^1,376 GiB$/);
-    // the sums beside the word from md on, in sight without scrolling to their columns; a phone's card has their lines
+    // each sum once per width (06-web.md §12.3b): from md on below the word, in sight without scrolling, the column
+    // cells then empty; on a phone only the lines of the card
     expect(within(total()).getByTestId('platform-fleet.total.glance').className).toContain('hidden');
     expect(within(total()).getByTestId('platform-fleet.total.glance').className).toContain('md:flex');
+    for (const sum of ['cores', 'ram']) {
+      expect(within(total()).getByTestId(`platform-fleet.total.${sum}`).className).toContain('md:hidden');
+    }
+    expect(within(total()).queryByTestId('platform-fleet.total.glance.cores.reported')).toBeNull();
     // sums only: no share, no bar, no percentage in the row
     expect(within(total()).queryByRole('meter')).toBeNull();
     expect(total().textContent).not.toMatch(/%/);
@@ -2012,7 +2017,9 @@ describe('platform overview: live values first, short names and the total (after
       /^184reported by 8 of 9 devices$/,
     );
     expect(within(total()).getByTestId('platform-fleet.total.ram')).toHaveTextContent(/^–$/);
-    expect(within(total()).getByTestId('platform-fleet.total.glance')).toHaveTextContent(/^184 logical CPU cores$/);
+    expect(within(total()).getByTestId('platform-fleet.total.glance')).toHaveTextContent(
+      /^184 logical CPU coresreported by 8 of 9 devices$/,
+    );
     cleanup();
     // neither sum known: no line of sums beside the word
     await landing((w) =>
@@ -2039,6 +2046,10 @@ describe('platform overview: live values first, short names and the total (after
     expect(within(total()).getByTestId('platform-fleet.total.cores')).toHaveTextContent(/^–$/);
     expect(within(total()).getByTestId('platform-fleet.total.ram')).toHaveTextContent(/^1,376 GiB$/);
     expect(within(total()).getByTestId('platform-fleet.total.glance')).toHaveTextContent(/^1,376 GiB RAM$/);
+    // the dash stays in its column from md on (not below the word), the known sum moves below the word: once each
+    expect(within(total()).getByTestId('platform-fleet.total.cores').className).not.toContain('md:hidden');
+    expect(within(total()).getByTestId('platform-fleet.total.ram').className).toContain('md:hidden');
+    expect(within(total()).queryByTestId('platform-fleet.total.glance.cores')).toBeNull();
   });
 
   it('names a single listed device in the total', async () => {
@@ -2404,8 +2415,15 @@ describe('platform overview: device monitoring judges the physical host only (08
         deviceJson({
           online: false,
           stale: true,
-          // the runner sent no disk with this sample (`device.py`: no `df` answer)
-          latest: sample(old, { disk_used_bytes: null, disk_limit_bytes: null, disk_share: null }),
+          // the runner sent no disk with this sample (`device.py`: no `df` answer) and no memory (no `vm_stat` answer)
+          latest: sample(old, {
+            disk_used_bytes: null,
+            disk_limit_bytes: null,
+            disk_share: null,
+            mem_used_bytes: null,
+            mem_limit_bytes: null,
+            mem_share: null,
+          }),
           capacity: ROOM,
         }),
       ],
@@ -2423,8 +2441,35 @@ describe('platform overview: device monitoring judges the physical host only (08
     expect(within(device).getByTestId('platform-fleet.device.disk-free')).toHaveTextContent(
       /^Free disk \(VM volume\)90 GiB\(last report\)$/,
     );
+    // the memory the sample lacks stays a plain dash as well
+    const memory = within(device).getByTestId('platform-fleet.device.memory');
+    expect(memory).toHaveTextContent(/^Memory– of –$/);
+    expect(within(memory).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'false');
     // the values the old sample does carry are greyed
-    expect(within(device).getByTestId('platform-fleet.device.memory')).toHaveTextContent(/\(last report\)$/);
+    expect(within(device).getByTestId('platform-fleet.device.cpu')).toHaveTextContent(/\(last report\)$/);
+    expect(within(device).getByTestId('platform-fleet.device.uptime')).toHaveTextContent(/\(last report\)$/);
+  });
+
+  it('greys a memory of an old sample that names its total without the bytes in use', async () => {
+    const w = await adminWorld();
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    w.client.on(GET, () => ({
+      devices: [
+        deviceJson({
+          stale: true,
+          latest: sample(old, { mem_used_bytes: null, mem_limit_bytes: 8 * GIB, mem_share: null }),
+        }),
+      ],
+      vms: [],
+      orgs: [],
+      summary: { ...EMPTY_SUMMARY, devices: 1, online: 1 },
+    }));
+    mount(w, at, `/platform/fleet/${DEVICE}`);
+    const device = await screen.findByTestId('platform-fleet.device');
+    openDeviceValues();
+    const memory = within(device).getByTestId('platform-fleet.device.memory');
+    expect(memory).toHaveTextContent(/^Memory– of 8\.0 GiB\(last report\)$/);
+    expect(within(memory).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'true');
   });
 
   it('opens no device-only section for guest signals alone, only the VM groups', async () => {
