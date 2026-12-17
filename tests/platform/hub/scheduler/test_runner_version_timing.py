@@ -16,7 +16,13 @@ follow-up prompt to a resting main session on the old device (`POST /v1/tasks/{t
 failover sweep that continues it (`failover.sweep.sweep` with `failover.outdated.sweep`).
 
 With `E87_BASE=1` the same estate is measured on a hub from before the rule (the figures "before" of the pull
-request): the parts the rule adds are left out there."""
+request): the parts the rule adds are left out there.
+
+The HTTP calls are measured as ADR-1191 section 2 says, at the hub: from the request handed to the application (the
+outermost ASGI layer, `HubTime`) to the last byte of the answer handed to the transport, as the other timing tests of
+the hub measure theirs. The time at the client holds the test client's own work after the answer - the harness checks
+every answer against its contract with a JSON schema, most of the time of the first `GET /v1/me/devices` - so it is
+printed next to the figure (`client`), never held to the bound."""
 
 from __future__ import annotations
 
@@ -28,6 +34,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.central import store as central
 from agent_hub.credentials.eligibility import eligible_device_ids
@@ -155,6 +162,72 @@ def _slowest(call: Callable[[], object]) -> list[float]:
     return found
 
 
+class HubTime:
+    """ADR-1191 section 2 at the hub (as `test_central_transfers_timing.HubTime`): the time of every HTTP request from
+    the request handed to the application to the last byte of its answer handed to the transport, in order."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+        self.seconds: list[float] = []
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        begun = time.perf_counter()
+
+        async def timed_send(message: Message) -> None:
+            await send(message)
+            if message["type"] == "http.response.body" and not message.get("more_body", False):
+                self.seconds.append(time.perf_counter() - begun)
+
+        await self.app(scope, receive, timed_send)
+
+
+def _at_hub(hub_time: HubTime, call: Callable[[], object]) -> tuple[list[float], list[float]]:
+    """The durations at the hub of `TRIES` calls that make one HTTP request each (the figure held to the bound), and
+    their durations at the client (printed only, module docstring)."""
+    client: list[float] = []
+    hub: list[float] = []
+    for _ in range(TRIES):
+        before = len(hub_time.seconds)
+        started = time.perf_counter()
+        call()
+        client.append(time.perf_counter() - started)
+        assert len(hub_time.seconds) == before + 1, "a measured call makes exactly one request"
+        hub.append(hub_time.seconds[-1])
+    return hub, client
+
+
+def _http_figures(
+    desk: Desk, fleet: Fleet, task: str, monkeypatch: pytest.MonkeyPatch, figures: dict[str, list[float]]
+) -> dict[str, list[float]]:
+    """The HTTP calls of the module docstring, measured at the hub into `figures`; their durations at the client, by
+    name (printed only)."""
+    scene, hub = desk.scene, desk.hub
+    browser = scene.writer.browser
+    stack = hub.app.middleware_stack
+    assert stack is not None
+    hub_time = HubTime(stack)
+    monkeypatch.setattr(hub.app, "middleware_stack", hub_time)
+    client: dict[str, list[float]] = {}
+
+    def at_hub(name: str, call: Callable[[], object]) -> None:
+        figures[name], client[name] = _at_hub(hub_time, call)
+
+    at_hub("GET /v1/orgs/{org}/devices", lambda: _ok(browser.get(f"/v1/orgs/{desk.org}/devices")))
+    at_hub("GET /v1/platform/fleet", lambda: _ok(browser.get("/v1/platform/fleet")))
+    at_hub("GET /v1/me/devices", lambda: _ok(browser.get("/v1/me/devices")))
+    at_hub("GET /v1/device/state (old device)", lambda: _ok(fleet.client(scene.device).get("/v1/device/state")))
+
+    def prompted() -> None:
+        hub.clock.advance(1)
+        _ok(desk.prompt(scene.writer, task))
+
+    at_hub("POST /v1/tasks/{task}/prompts", prompted)
+    return client
+
+
 def _ok(response: Any) -> None:
     assert response.status_code == 200, response.text
 
@@ -237,19 +310,7 @@ def test_the_minimum_runner_version_answers_within_100_ms_at_production_volume(
             figures["failover.outdated.monitor_work"] = _slowest(
                 lambda: outdated.monitor_work(connection, resting, now)
             )
-    browser = scene.writer.browser
-    figures["GET /v1/orgs/{org}/devices"] = _slowest(lambda: _ok(browser.get(f"/v1/orgs/{desk.org}/devices")))
-    figures["GET /v1/platform/fleet"] = _slowest(lambda: _ok(browser.get("/v1/platform/fleet")))
-    figures["GET /v1/me/devices"] = _slowest(lambda: _ok(browser.get("/v1/me/devices")))
-    figures["GET /v1/device/state (old device)"] = _slowest(
-        lambda: _ok(fleet.client(scene.device).get("/v1/device/state"))
-    )
-
-    def prompted() -> None:
-        hub.clock.advance(1)
-        _ok(desk.prompt(scene.writer, task))
-
-    figures["POST /v1/tasks/{task}/prompts"] = _slowest(prompted)
+    client = _http_figures(desk, fleet, task, monkeypatch, figures)
     started = time.perf_counter()
     failover_sweep.sweep(hub.app.state.hub)
     figures["failover sweep pass (job)"] = [time.perf_counter() - started]
@@ -258,6 +319,12 @@ def test_the_minimum_runner_version_answers_within_100_ms_at_production_volume(
     print(
         "\n".join(
             f"{label} {name}: {max(found) * 1000:.1f} ms; every call ms {[round(value * 1000, 1) for value in found]}"
+            + (
+                ""
+                if name not in client
+                else f"; client {max(client[name]) * 1000:.1f} ms, every call ms"
+                f" {[round(value * 1000, 1) for value in client[name]]}"
+            )
             for name, found in figures.items()
         )
     )
