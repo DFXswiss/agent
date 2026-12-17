@@ -66,10 +66,12 @@ The owner answered the orchestrator's finding that open draft pull requests of D
 ### 5. Amendment by ADR-1490: a head the supervision woke or escalated is the supervision's
 
 - The owner's decision of 2026-12-17 (option A) keeps this guard and the supervision of unfinished pull request work of [ADR-1490](1490-the-hub-supervises-unfinished-pull-request-work.md) with both switches, and lets neither wake a session twice for one head.
-- While the switch `pull_supervision` is on, the guard leaves a pull request alone at a head for which the supervision of its responsible task has a `woken` or `escalated` row naming that pull request's row at exactly that head (`hub.task_supervision`), whatever row is the task's newest; the step is `left` with the reason `supervision`, and no order and no audit row is written for it.
+- While the switch `pull_supervision` is on, the guard leaves a pull request alone at a head for which the supervision of any task has a `woken` or `escalated` row naming that pull request's row at exactly that head (`hub.task_supervision`), whatever row is that task's newest; the step is `left` with the reason `supervision`, and no order and no audit row is written for it.
+- Any task, not only the responsible one: the supervision wakes the task that moved the head after a person's input, which may be another task than the one that created the pull request (section 1).
 - The skip is per head: a new head is decided again, unless the supervision woke or escalated that head too.
-- The guard reads those rows only under the task's row, which it takes without waiting, as the supervision does; ADR-1490 §5 describes the locks and the converse rule of the supervision.
-- With the switch `pull_supervision` off the guard reads no row of the supervision and acts as this ADR describes, whatever rows exist.
+- The guard reads those rows only under the pull request's lock (`PULL_LOCK` of `agent_hub.supervision.facts`, a transaction-level advisory lock keyed by the pull request's row), which it tries after the task's row and never waits for; the supervision takes the same lock before it reads the guard's orders, so two decisions of one pull request for different tasks never both wake a session.
+  A held lock makes the step `busy`, decided on the next pass; ADR-1490 §5 describes the lock order and the converse rule of the supervision.
+- With the switch `pull_supervision` off the guard reads no row of the supervision, takes no lock of the pull request and acts as this ADR describes, whatever rows exist.
 
 ## Consequences
 
