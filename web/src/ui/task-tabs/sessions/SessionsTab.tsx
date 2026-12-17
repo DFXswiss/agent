@@ -22,7 +22,7 @@ import { Link } from 'react-router-dom';
 import { taskNumber } from '../../../core/agents/name';
 import { OPERATION_KINDS } from '../../../core/operations/load';
 import { pullOnce } from '../../../core/tasks/pull';
-import { formatEventTime, formatMoney, formatNumber, localTimeZone } from '../../../core/i18n';
+import { formatEventTime, formatMoney, formatNumber, type I18n, localTimeZone } from '../../../core/i18n';
 import { parseTime } from '../../../core/encoding/time';
 import { formatDuration } from '../../../core/monitoring/units';
 import { runtimeRuns, runtimeSeconds } from '../../../core/sessions/runtime';
@@ -256,6 +256,14 @@ function StartedAt({ node }: { readonly node: SessionNode }) {
   );
 }
 
+/** The name of a session in the tree: "Main session #42", "Subagent #42.1" (the handle of ADR-095 where the task has a
+ *  number, else the position path); also the name of a session in the card "Sessions" of the session page. */
+export function sessionName(t: I18n['t'], node: Pick<SessionNode, 'depth' | 'path'>, handle: string | null): string {
+  return node.depth === 0
+    ? [t('task.sessions.main'), handle].filter((part) => part !== null).join(' ')
+    : t('task.chat.subagent', { path: handle ?? node.path.join('.') });
+}
+
 function Node({ item }: { readonly item: Item }) {
   const { t } = useI18n();
   const { node, org, handle } = item;
@@ -267,11 +275,7 @@ function Node({ item }: { readonly item: Item }) {
         to={`/o/${encodeURIComponent(org)}/s/${encodeURIComponent(id)}`}
         data-testid="sessions.link"
       >
-        <span className="font-medium">
-          {node.depth === 0
-            ? [t('task.sessions.main'), handle].filter((part) => part !== null).join(' ')
-            : t('task.chat.subagent', { path: handle ?? node.path.join('.') })}
-        </span>
+        <span className="font-medium">{sessionName(t, node, handle)}</span>
         <SessionState state={node.entry.row.state} />
         <StartedAt node={node} />
         <RoleBadge session={id} />

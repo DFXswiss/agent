@@ -1,15 +1,19 @@
 // The card "Sessions" at the top of the session page (06-web.md, the route `/o/:org/s/:session` of section 1; the DFX
-// Work design): the sessions above the page's own, from the main session of the task down, each a plain link (the page's
-// session itself is the page's heading). The whole tree of the task's sessions with their states keeps its one place,
-// the task tab "Sessions" (`task-tabs/sessions/SessionsTab.tsx`): "Show all" leads there, and "Back to the task" to the task. The path is read from the session rows the store holds
-// (`parent_session_id`, `core/sessions/tree.ts`); nothing is counted or derived here.
+// Work design): the sessions above the page's own, from the main session of the task down, each a plain link named as
+// the task tab "Sessions" names it (`sessionName`, with the handle where the task has a number; the page's session
+// itself is the page's heading). The whole tree of the task's sessions with their states keeps its one place, the task
+// tab "Sessions" (`task-tabs/sessions/SessionsTab.tsx`): "Show all" leads there, and "Back to the task" to the task.
+// The path is read from the session rows the store holds (`parent_session_id`, `core/sessions/tree.ts`); nothing is
+// counted or derived here.
 import { useId, useMemo } from 'react';
 import { Link } from 'react-router-dom';
-import { flatten, type SessionNode, sessionMeta, sessionTree } from '../../../core/sessions/tree';
+import { taskNumber } from '../../../core/agents/name';
+import { flatten, nodeHandle, type SessionNode, sessionMeta, sessionTree } from '../../../core/sessions/tree';
 import type { SessionEntry } from '../../../core/store/slices/tasks';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
+import { sessionName } from '../../task-tabs/sessions/SessionsTab';
 
 const ACT =
   'inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-blue-800 hover:underline md:min-h-8';
@@ -36,9 +40,12 @@ export function SessionGraph({ entry }: { readonly entry: SessionEntry }) {
   const sessions = useStore((state) => state.tasks.sessions, app.store);
   const path = useMemo(() => sessionPath(flatten(sessionTree(sessions, task)), current), [sessions, task, current]);
   const ancestors = path.slice(0, -1);
-  // the names of the task tab "Sessions", where the card's "Show all" leads
-  const label = (node: SessionNode) =>
-    node.depth === 0 ? t('task.sessions.main') : t('task.chat.subagent', { path: node.path.join('.') });
+  // the names of the task tab "Sessions", where the card's "Show all" leads: with the handle where the task has a number
+  const number = useStore((state) => {
+    const row = state.tasks.tasks[task];
+    return row === undefined ? null : taskNumber(row);
+  }, app.store);
+  const label = (node: SessionNode) => sessionName(t, node, nodeHandle(node, number));
   const taskPath = `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`;
   return (
     <section

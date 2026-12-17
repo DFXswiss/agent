@@ -1,12 +1,13 @@
-// U-WEB-session-graph (06-web.md section 5.5, the DFX Work design): the card "Sessions" of the session page shows the
-// path from the main session to the page's session from the rows the store holds, each earlier step a link and the
-// page's session with its state; "Show all" leads to the one place of the whole tree, the task tab "Sessions".
+// U-WEB-session-graph (06-web.md, the route `/o/:org/s/:session`; the DFX Work design): the card "Sessions" of the
+// session page shows the sessions above the page's own, from the rows the store holds, each a plain link named as the
+// task tab "Sessions" names it (with the handle where the task has a number); "Show all" leads to the one place of the
+// whole tree, the task tab "Sessions".
 import { cleanup, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import { flatten, sessionTree } from '../../src/core/sessions/tree';
-import { putSession, type SessionRow } from '../../src/core/store/slices/tasks';
+import { putSession, putTasks, type SessionRow, type TaskRow } from '../../src/core/store/slices/tasks';
 import { SessionGraph, sessionPath } from '../../src/ui/screens/session/SessionGraph';
-import { sessionRow, taskWorld } from '../core/tasks/world';
+import { sessionRow, taskRow, taskWorld } from '../core/tasks/world';
 import { mount } from './ticketing-kit';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
@@ -86,6 +87,16 @@ describe('the card "Sessions" of the session page', () => {
     cleanup();
     mount(t, <SessionGraph entry={entryOf(t, CHILD)} />, 'de');
     expect(screen.getByTestId('session.graph.step')).toHaveTextContent(/^Haupt-Session$/);
+  });
+
+  it('names the sessions with their handles where the task has a number, as the task tab does', async () => {
+    const t = await world();
+    putTasks(t.store, [taskRow(t, { task_id: TASK, number: 42 }) as unknown as TaskRow]);
+    mount(t, <SessionGraph entry={entryOf(t, GRANDCHILD)} />);
+    expect(screen.getAllByTestId('session.graph.step').map((step) => step.textContent)).toEqual([
+      'Main session #42',
+      'Subagent #42.1',
+    ]);
   });
 
   it('keeps the card with its links for a session outside the tree', async () => {
