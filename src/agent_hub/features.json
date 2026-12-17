@@ -200,6 +200,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "open_pull_guard": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
     }
   }
 }

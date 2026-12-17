@@ -1,0 +1,110 @@
+"""U-HUB-openpulls (timing, ADR-1191, ADR-1517): `GET /v1/device/notices` and every path of
+`POST /v1/device/notices/{id}` of the kind `pull` answer each call within 100 ms in the hub's process, on a real
+PostgreSQL, with 100 orders of the guard listed beside the volume of the monitor notices' timing test
+(`tests/platform/hub/monitorops/test_notices_timing.py`: 100 listed monitor notices, 220,000 delivered ones, 202,000
+ended main sessions and 2,000 hosted orchestrators of other users) and `ENDED_ORDERS` undelivered orders of sessions
+that ended (they stay stored, E-66, and the listing must not read them), measured by the same timer around the hub
+app's whole ASGI stack. `delivered` is measured from an undelivered order each time: the reset sets it undelivered
+again outside the timer."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from typing import Any
+
+import psycopg
+import pytest
+
+from agent_hub.crypto.ids import uuid7
+from tests.platform.hub.autofix.test_autofix_timing import ok
+from tests.platform.hub.monitorops.test_notices_timing import _measure, _seed
+from tests.platform.hub.openpulls.test_openpulls import LATER, _now, _session, _sweep
+from tests.platform.hub.operations.support import Ops
+
+ORDERS = 100
+ENDED_ORDERS = 20_000
+
+
+def _orders(ops: Ops) -> None:
+    """`ORDERS` tasks, each with its open pull request in one listed repository and an idle main session on the
+    measured device, swept once (each gets its notice), and `ENDED_ORDERS` undelivered orders of sessions that ended."""
+    now = _now(ops)
+    repo = str(uuid7())
+    ops.desk.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
+        " VALUES (%s, %s, 'invented-org/invented-volume', now(), 'ok', 60, false)",
+        repo,
+        ops.desk.org,
+    )
+    for number in range(1, ORDERS + 1):
+        task, session = ops.session()
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head,"
+            " head_sha, created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s,"
+            " %s, %s, %s, 'Invented change', 'dev-one', true, 'open', 'develop', 'feature', %s, now(), now(), 'draft',"
+            " true, false, false, now(), 'reconcile')",
+            str(uuid7()),
+            ops.desk.org,
+            repo,
+            number,
+            f"{number:040x}",
+        )
+        ops.desk.execute(
+            "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+            " VALUES (%s, %s, %s, %s, %s, 'title', now())",
+            str(uuid7()),
+            ops.desk.org,
+            repo,
+            number,
+            task,
+        )
+        _session(ops, session, "idle", now)
+    assert _sweep(ops, now + LATER) == {"notice": ORDERS}
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at)"
+        " SELECT (substr(md5('o' || n), 1, 12) || '7' || substr(md5('o' || n), 14, 3) || '8'"
+        " || substr(md5('o' || n), 18, 15))::uuid, %s, %s, n, lpad(to_hex(n), 40, '0'),"
+        " (substr(md5('t' || n), 1, 12) || '7' || substr(md5('t' || n), 14, 3) || '8'"
+        " || substr(md5('t' || n), 18, 15))::uuid, 'notice',"
+        " (substr(md5('s' || n), 1, 12) || '7' || substr(md5('s' || n), 14, 3) || '8'"
+        " || substr(md5('s' || n), 18, 15))::uuid, now() FROM generate_series(1000, 1000 + %s - 1) AS n",
+        ops.desk.org,
+        repo,
+        ENDED_ORDERS,
+    )
+
+
+@pytest.mark.timing
+def test_the_open_pull_notices_stay_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed(ops, owner, monkeypatch)
+    _orders(ops)
+    owner.execute("ANALYZE hub.core_pull_order")
+    device = ops.fleet.client(ops.device)
+    notices = ok(device.get("/v1/device/notices"))["notices"]
+    listed = [item for item in notices if item["kind"] == "pull"]
+    # one answer holds at most 100 notices: the monitor's one prompt and 99 of the 100 orders
+    assert (len(notices), len(listed)) == (100, ORDERS - 1)
+    order = listed[0]
+    path = f"/v1/device/notices/{order['id']}"
+
+    def post(outcome: str, state: str) -> Callable[[], Any]:
+        def call() -> None:
+            body = {"kind": "pull", "outcome": outcome, "session_id": order["session_id"], "covers": [order["id"]]}
+            assert ok(device.post(path, json=body)) == {"state": state}
+
+        return call
+
+    def undelivered() -> None:
+        ops.desk.execute(
+            "UPDATE hub.core_pull_order SET delivered_at = NULL, delivered_by = NULL WHERE id = %s", order["id"]
+        )
+
+    routes: dict[str, tuple[Callable[[], Any], Callable[[], Any]]] = {
+        "GET /v1/device/notices (pull)": (lambda: ok(device.get("/v1/device/notices")), lambda: None),
+        "POST /v1/device/notices/{id} pull held": (post("held", "open"), lambda: None),
+        "POST /v1/device/notices/{id} pull delivered": (post("delivered", "delivered"), undelivered),
+        "POST /v1/device/notices/{id} pull delivered (repeated)": (post("delivered", "delivered"), lambda: None),
+    }
+    _measure(ops, monkeypatch, routes)
