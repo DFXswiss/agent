@@ -3,7 +3,9 @@
 // - `loadLinks`: `GET /v1/workgroups/{wg}/pr-links?task=&cursor=&limit=` (newest first, `LIST_LIMIT` per page, the
 //   next page with the answer's `next_cursor`) into the `pulls` slice; failures are recorded in the list, never
 //   thrown. The workgroup's list asks only for the open links (`state=open`, contracts/changes/PR-LIST-OPEN.md); a
-//   task's list holds all of its links. Every row carries the merge state the platform keeps (`watch`, ADR-608),
+//   task's list holds all of its links. Only the newest read of a list writes it: a read that a later one of the same
+//   list overtook (a page that reads anew while an older read still opens its rows) writes neither its answer nor its
+//   failure, so a list never goes back to an older state of the hub. Every row carries the merge state the platform keeps (`watch`, ADR-608),
 //   which the row shows at once (`core/pulls/view.ts`). Which tasks have links, and how many, the hub says on the task row (`pr_links`, `pr_open`,
 //   contracts/changes/PR-LINKS.md): the situation view loads a task's own list only when its row names links (or its
 //   record is `blocked/conflict_untold`) and never reads the links of the whole workgroup to filter them per task. A
@@ -341,6 +343,21 @@ async function readPage(
   return { items, nextCursor: body.next_cursor as string | null, figures: { counts, stalePeople } };
 }
 
+/** The number of the newest read of each list of a store (module comment: only the newest read writes its list). */
+const newestReads = new WeakMap<Store, Map<string, number>>();
+
+/** Begins a read of the list `key`; the returned function tells whether it is still the newest read of that list. */
+function beginRead(store: Store, key: string): () => boolean {
+  let reads = newestReads.get(store);
+  if (reads === undefined) {
+    reads = new Map();
+    newestReads.set(store, reads);
+  }
+  const mine = (reads.get(key) ?? 0) + 1;
+  reads.set(key, mine);
+  return () => reads.get(key) === mine;
+}
+
 /**
  * The first page (`more` false) or the next page of the links of `wg` (of one task with `task`; with `obligations`
  * the workgroup's links whose merge obligation is open, under `obligationsKey`); a list that is loading or has no
@@ -361,16 +378,19 @@ export async function loadLinks(
   const known = store.getState().pulls.lists[key];
   if (more && (known === undefined || known.status === 'loading' || known.nextCursor === null)) return;
   const generation = store.generation;
+  const newest = beginRead(store, key);
+  // an answer after a sign-out, or of a read a newer read of the list overtook, writes nothing
+  const current = () => store.generation === generation && newest();
   listLoading(store, key);
   let page: Page;
   try {
     const cursor = more ? known!.nextCursor : null;
     page = await readPage(context, org, wg, obligations ? null : task, cursor, LIST_LIMIT, obligations);
   } catch (error) {
-    if (store.generation === generation) listFailed(store, key, sendErrorCode(error));
+    if (current()) listFailed(store, key, sendErrorCode(error));
     return;
   }
-  if (store.generation !== generation) return;
+  if (!current()) return;
   listPage(store, key, page.items, page.nextCursor, !more, page.figures);
   if (options.autoFix === true) await readAutoFix(context, org, pullsOf(page.items));
 }
