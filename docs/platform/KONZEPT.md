@@ -4466,6 +4466,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Offen über 100 ms bleibt der Befehl als Ganzes, durch das Werkzeug selbst; jede Anfrage des Hubs darin hält 100 ms.
     Offen für eigene Pull Requests: die festen Kosten jeder signierten Anfrage, ein Zwischenspeicher der Logs und Wraps im Werkzeug und ein Werkzeug, das nur die Module seines Befehls lädt.
     Die festen Kosten sind die Nonce (einfügen, alte löschen), die Prüfung der Orchestrator-Session beim Schlüssel und `last_used_at`: drei Transaktionen und 13 der 35 Anweisungen, die die Datenbank für eine Anfrage dieser Route protokolliert.
+    Seit DFXswiss/agent#1499 und #1510 ist die Nonce eine Anweisung im Autocommit, die nicht auf das Schreiben auf die Platte wartet und keine alten Nonces mehr löscht; offen bleiben die Prüfung beim Schlüssel und `last_used_at`.
   - Schließt: der Befehl in 100 ms, mit den drei offenen Pull Requests und Zahlen vorher und nachher nach ADR-1191 Abschnitt 6
 - Regel / Stelle: [E-34](#e-34), [A20](#a-20) CI-Runner
   - Gebauter Stand heute: Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss

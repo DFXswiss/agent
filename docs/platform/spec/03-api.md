@@ -4439,6 +4439,15 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     the device opens them, the hub keeps none in the clear) (absent: none, `next` the current end), oldest first, at most 500 (`more`: ask again after `next`), the epoch new deliveries are sealed for (top-level `epoch`, absent while none is certified: a device counts the hooks live only while it holds its key), and the owners of the active hooks with their last delivery (`delivered_at`;
     a runner of before the sealing reads `last_delivery_at` and so is never live against this hub, which is updated first) (§4.17); a malformed `after` `400 request_invalid` (read resource `device.github_events`).
     The hint `github_events` (§6.2) says that there is more
+- Endpoint: `POST /v1/device/work-start` **(WORK-START)**
+  - Right: device, `device` (a session of the device; for `ci` also a session of a workgroup the device is assigned to with a pull-request link, else `403 forbidden`)
+  - Request → Response: body `{session_id, ticket, cpus, kind, action}` (`ticket` 16 hex digits chosen by the runner, `cpus` an offered size of the device's class else `400 request_invalid`, `kind` `work` or `ci`, `action` `poll`, `refuse` or `close`) → `{state}` (`waiting`, `moving`, `grant` or `closed`).
+    A signed device polls a session-owned ticket, refuses its grant or closes it.
+    A work grant belongs to the session's device.
+    A CI caller on another device needs a workgroup assignment and a pull-request link of the session.
+    Each device can collect and close only its own tickets.
+    The hub derives the RAM from the device class and the requested cores.
+    Stored in `hub.work_start` (no audit row of its own: the generic `request.write`); see 13-work-vm.md §2 and §7.
 - Endpoint: `POST /v1/device/github-budgets` **(ADR-1051)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)
   - Request → Response: body `{budgets:[{identity, resource, limit, remaining, reset, seen, counted, held, longest, sessions}], apps?:[{slug, events}], owners?:[{owner, open}]}` (at most 64 budgets, 20 Apps, 100 owners;
@@ -4571,7 +4580,10 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     They are one prompt per session naming each task's number and its latest event (`text`, ending with the line that it is a notice of the platform), keyed by its newest notice (`id`); `covers` lists the newest undelivered notice of each task that the prompt carries.
     `prompt_id` is the same for every hand-over of the same notice (a UUIDv7 with the key's time and bits of SHA-256 over `monitor.notice:<id>`), `line` the sender line the device shows with it.
     `kind` `coordinator`: the current job of the working mode `coordinator` (ADR-1417 §5) of each task whose newest main session runs on the device and has ended its turn (`idle`, `suspended`), while the job is not delivered: one prompt per job with the hub's text, `id` and `covers` the job's ID, `prompt_id` derived from the job and the session (as an auto-fix order's).
-    The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep, a new job of `coordinator.sweep`); the device also fetches with the branch keeper's tick; read-logged `read.device.notices`.
+    `kind` `pull` (ADR-1517, only while the switch `open_pull_guard` is on): the undelivered orders `notice` and `start` of the guard of open pull requests whose session is the open task's newest main session, runs on the device and has ended its turn.
+    Such an order is listed only while it holds: its pull request is open at the ordered head, carries no label `waits-for:<login>`, and its task is not in the working mode `coordinator`.
+    Each is one prompt with the hub's text, `id` and `covers` the order's ID, `prompt_id` derived from the order and the session.
+    The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep, a new job of `coordinator.sweep`, a notice of `openpulls.sweep`); the device also fetches with the branch keeper's tick; read-logged `read.device.notices`.
     A notice is new work: a device whose runner is below the minimum runner version (KONZEPT E-89, ADR-1299) is listed none, and the failover sweep continues its resting orchestrator session elsewhere.
 - Endpoint: `POST /v1/device/notices/{id}` **(ADR-1316 P4)**
   - Right: device:any
@@ -4580,6 +4592,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A notice no live orchestrator session of the calling device takes now, another `session_id`, an unknown notice, notices of several owners or a path outside `covers` `404`; a repeat changes nothing.
     A device below the minimum runner version still reports the outcome of a notice it was handed before.
     `kind` `coordinator` (ADR-1417 §5): `delivered` marks the task's current job delivered once (audit `task.mode_driver {mode, step}` by the device); `held` and `refused` change nothing.
+    `kind` `pull` (ADR-1517): `delivered` sets the order's `delivered_at` and `delivered_by` once, in any state of the session (it starts its turn with the prompt), audited `pr.unattended` with the step `delivered`; `held` and `refused` change nothing.
+    An order that is not of the session and device, or whose session is no longer its open task's newest main session, is `404`; a repeat of a delivered one answers `delivered`.
     A job that is not the current job of a session the device runs is `404`, `covers` other than the job alone `400`; while another transaction holds the mode's row longer than 50 ms `503 unavailable` with `Retry-After: 1`.
 - Endpoint: `POST /v1/device/auto-merge-attempts` **(ADR-695)**
   - Right: device:wg
@@ -5600,7 +5614,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     500 or more `changed_files` are not Markdown-only without a read (the guard's ceiling, `readme_only.MAX_FILES`); a release pull request of the release automation (`develop` → `staging`, `staging` → `main` from the repository's own branch, opened by a bot) is exempt;
     a rule or file list that cannot be read is `upstream_error` (`FILES_UNREADABLE` for the files), a pull request GitHub does not know whose rule needs the sections `not_found`; `draft` `true` turns the pull request into a draft, `false` marks it ready for review;
     `false` on a draft passes only the Ready rule (ADR-1298, pre-check `text_gate.ready_checked` and again in the executor right before the mutation): a valid Review 1 and a clean Review 2 comment of exactly the current head
-    (Review 2 with `defects` 0 and the base's `review2_model` where the approval policy names one; `one_review_authors` waives nothing), never on a repository whose trusted `.github/pr-guard.json` sets `lifecycle.enabled` and `lifecycle.auto_ready`;
+    (Review 2 with `defects` 0 and the base's `review2_model` where the approval policy names one; `one_review_authors` waives nothing; or of a head the visual baseline carry of ADR-1525 keeps for it), never on a repository whose trusted `.github/pr-guard.json` sets `lifecycle.enabled` and `lifecycle.auto_ready`;
     otherwise `rights_denied` with `ready_rule=<code>: …` and the pointer `/params/draft` (`guard_owns_ready`, `guard_unreadable`, `review_unreadable`, `review1_missing`, `review_head_mismatch`, `review2_missing`, `review2_defects`, `review2_model`), a read that fails `upstream_error`;
     `labels` as for `github.update_issue` (replaces every label); no field closes, merges or approves – every other key is `params_invalid` (HOT-30)
   - Dedupe fields: – (setting values is idempotent)
@@ -5742,6 +5756,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     `rights_denied` with `comment_rules=<codes>: …` naming each broken part and the fix (`github.update_pull_request`), also each line of a section that is missing, repeated, unanswered or a `none` without its reason (ADR-702 second amendment of 2026-12-14), `upstream_error` when the rule or the changed-file list cannot be read; a release pull request of the release automation is exempt;
     the review rule of ADR-1153 decision 1, whatever the workgroup's criteria say, in the pre-check and again right before the merge call, on a base whose rule in the shipped approval policy asks for `a38` reviews: `rights_denied` with `review_rule=<code>`, the first that holds of `review_unreadable`, `review1_missing`, `review_head_mismatch`, `review2_missing`, `review2_defects`, `review2_model`;
     Review 1 and a Review 2 without any defect must both name exactly the merged head (ADR-1153 decision 1; a Review 2 the A38 guard carries over a merge of the base counts for Ready only, never for the merge);
+    the one exception is a head the visual baseline carry of ADR-1525 keeps: both reviews name the reviewed head, and an approved visual review by a poster with write access names the merged head;
     the light-check rule of ADR-1153 decision 10, whatever the workgroup's criteria say, in the pre-check and again right before the merge call: `rights_denied` with `checks_rule=<code>`, the first that holds of `light_unreadable`, `light_failed`, `light_pending`, `light_missing`;
     the light checks are judged on the newest run of each light check the repository's trusted `.github/pr-guard.json` names, on exactly the head
   - Hub check H3c (ADR-695 addendum of 2026-12-14): the hub refuses a release with `merge_release_base`, because a person merges releases.

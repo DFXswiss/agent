@@ -3846,6 +3846,11 @@ all still shown, in these places:
   Each row also shows its active work, the hub's `active` as "n sessions" and "n active VMs", and a dash where the hub sent none.
   Below the number of its VMs a row names the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped".
   A pool, stopped, set-aside or stale VM counts in the inventory only, never as active work: what is active the hub decides (`03-api.md` §4.11).
+  After the name a row shows the hardware in columns of its own: type, model, chip and variant of the hardware name, the CPU cores, the total RAM and the total disk.
+  Only a hardware name in the form a Mac reports it (`<type> [<model>] [<chip> [<variant>]]`, for example "Mac Studio M3 Ultra") is split; any other name stands whole in the column of the model where the shown name does not already say it, and is never guessed apart.
+  The CPU cores are the logical CPUs the runner reports (`capacity.cpus`), the total RAM is `capacity.memory_total_mib`, and the total disk is `disk_limit_bytes` of the newest device sample, the size of the volume that holds the VMs.
+  These totals stand apart from the bars of the use, and a value the device did not report is a dash.
+  From `md` on the table takes the width of its cells and scrolls sideways inside its frame (`data-scroll-ok`, §12.3c C12); a phone's card shows the hardware columns nowhere, the full list shows them in a line of each row.
   A click on a column orders the rows (a number with the most first, a second click turns it).
   "Show all {n}" leads to the full list.
   The sentence about memory alarms and what the hub cut stand above the rows.
@@ -3856,6 +3861,7 @@ all still shown, in these places:
   "needs attention first", name, most VMs, highest CPU use and highest memory use, and the filters state (visible),
   kind and "needs attention" (behind "More filters").
   The search also finds the hardware name and the ID of a device (pasted from its copy control); the order "most active sessions" follows the hub's `active`, and the filter state also offers "Paused".
+  Each row also shows the hardware of the landing page in one line, each known value with the name of its column, and the list may also be ordered by each hardware column.
 - **One device** `/platform/fleet/:device`: every value of the device listed below (kind, states, reachability, the
   capacity-low badge, the load score beside it ("Load 63%", the hub's `load`, ADR-819 §10, through the component of
   the device card; the landing page and the full list do not show it), the age of its values, version, uptime, the last contact as a relative time with the exact
@@ -5564,6 +5570,17 @@ A **sub-page** is a route below it that a person opens on purpose.
 The pages are built from the shared building blocks of `web/src/ui/calm/` (ADR-796 §3): the overview, the sub-page
 shell, the filter bar, the disclosure, the time label, the state label, the name with its ID on demand, the responsive
 table and the action group.
+
+**Collapsible monitoring sections with a lock.**
+A section or card that shows monitoring data (charts, measured values, groups of devices or VMs, usage) is the shared disclosure with a chevron and, beside it, a lock button of its own (`web/src/ui/calm/Disclosure.tsx`, `web/src/core/calm/collapse.ts`).
+Its heading, its summary figures and its warnings stay in sight while it is closed; links, controls, charts and the keyboard work as without it.
+It is closed while what it shows is calm and opens by itself while the page shows an existing warning or error of the hub for it; the client adds no threshold of its own.
+The exceptions of C6 above and the start page's device charts (ADR-1291) stay open while calm.
+The person's chevron choice stays over routine updates of the data; a new warning opens the section again.
+The lock pins the state shown at the moment it is locked, open or closed: while locked, neither the chevron (by mouse or keyboard) nor a warning changes it, across live updates, navigation and reloads.
+Unlocking resumes the automatic behaviour: a section with a warning opens, a calm one keeps its pinned state as the person's choice.
+The locks are a non-secret preference of this browser per signed-in user (`Prefs.collapseLocks`, `agent-platform.collapse-locks.<user>`), per section and per organization or device the section belongs to, followed across the tabs of the browser.
+The sections are those of `/subscriptions`, `/subscriptions/usage`, the start page `/o/:org`, `/o/:org/monitoring`, the device cards of `/o/:org/devices`, `/platform/fleet` and `/platform/fleet/:device`.
 
 A spec of the volume suite (`web/e2e/volume/`, with its large data set) opens every route at both sizes of C1 and
 checks C2, C3, C7, C8, C9 and C12 on what is visible; for C7 it fails on visible text that matches

@@ -573,6 +573,27 @@ def test_the_orchestrator_acts_in_the_organizations_and_workgroups_of_its_user(o
     assert connector.tool_run({"args": argv}, orch.env).get("error") != "not_in_session"
 
 
+PR_COMMANDS = [
+    ["pr", "show", "DFXswiss/agent#1"],
+    ["pr", "show", "https://github.com/DFXswiss/agent/pull/1", "--wg", "w", "--fresh"],
+    ["pr", "list", "--org", "o"],
+    ["pr", "list", "--task", "t", "--all"],
+    ["pr", "list", "--wg", "w", "--by-person"],
+    ["pr", "link", "DFXswiss/agent#1", "--task", "t"],
+    ["pr", "unlink", "DFXswiss/agent#1"],
+    ["pr", "fix-conflicts", "DFXswiss/agent#1"],
+    ["pr", "auto-fix", "DFXswiss/agent#1", "on"],
+]
+
+
+@pytest.mark.parametrize("argv", PR_COMMANDS, ids=" ".join)
+def test_the_orchestrator_finds_and_changes_the_task_of_a_pull_request(orch: Tool, argv: list[str]) -> None:
+    """ADR-1517 section 4 opened `pr show` and `pr list` (which task answers for a pull request); ADR-1528 opens the
+    pull request's other commands too, as its user has them; the hub judges the user's rights."""
+    assert relay.refused_in_session(argv) is False
+    assert connector.tool_run({"args": argv}, orch.env).get("error") != "not_in_session"
+
+
 def test_the_refusal_names_every_command_refused_in_a_session(monkeypatch: pytest.MonkeyPatch) -> None:
     """The `next` of `not_in_session` is read from `relay.SESSION_REFUSED` and `relay.PATH_OPTIONS`: a command another
     change adds to the table is named at once, without a second list to keep in step."""

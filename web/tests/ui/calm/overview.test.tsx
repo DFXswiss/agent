@@ -271,5 +271,27 @@ describe('ResponsiveTable', () => {
     expect(rows[1]).toHaveAttribute('data-sub', 's1');
     expect(rows[1]!.className).toContain('row-extra');
     expect(screen.getAllByTestId('subs.table.cell')).toHaveLength(6);
+    // without `scroll` there is no frame
+    expect(screen.queryByTestId('subs.table.frame')).toBeNull();
+    expect(screen.queryByRole('region')).toBeNull();
+  });
+
+  it('scrolls sideways inside its own frame from md on when asked, a phone keeps the cards', () => {
+    mount(
+      <ResponsiveTable label="Devices" columns={COLUMNS} rows={subs(2)} getKey={getKey} scroll testId="wide.table" />,
+    );
+    const frame = screen.getByRole('region', { name: 'Devices' });
+    expect(frame).toBe(screen.getByTestId('wide.table.frame'));
+    // marked on purpose for the guard of calm pages (06-web.md section 12.3c C12), reachable by keyboard
+    expect(frame).toHaveAttribute('data-scroll-ok', '');
+    expect(frame).toHaveAttribute('tabindex', '0');
+    expect(frame.className).toContain('md:overflow-x-auto');
+    expect(frame.className).not.toMatch(/(^| )overflow-x-auto/);
+    const table = within(frame).getByRole('table', { name: 'Devices' });
+    expect(table).toBe(screen.getByTestId('wide.table'));
+    // from md the table takes the width of its cells, at least the frame's; below md it stays a block of cards
+    expect(table.className).toContain('md:w-max md:min-w-full');
+    expect(table.className).toContain('block');
+    expect(screen.getAllByTestId('wide.table.row')).toHaveLength(2);
   });
 });

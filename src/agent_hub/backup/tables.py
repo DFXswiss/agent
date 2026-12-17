@@ -577,6 +577,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("pr_fix_setting", ORG_ROWS),
     TableRule("pr_fix", ORG_ROWS),
     TableRule("pr_fix_state", ORG_ROWS),
+    # the orders of the guard of open pull requests (ADR-1517): rows of the org
+    TableRule("core_pull_order", ORG_ROWS),
     # who took part in a pull request (ADR-650): rows of a workgroup, by their task
     TableRule("pr_involvement", WG_ROWS),
     # attachments of prompts (ADR-109): the chunks reference their object

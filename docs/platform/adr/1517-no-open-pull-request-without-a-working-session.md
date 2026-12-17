@@ -1,0 +1,71 @@
+# ADR-1517: No open pull request without a working session
+
+Status: Proposed (2026-12-17); amends [ADR-320](320-hosted-orchestrator.md) §3 (two reads more for the orchestrator), [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) P4 (a third kind of the hub's notices) and [ADR-1299](1299-no-work-for-a-device-below-the-minimum-runner-version.md) (runner version 4).
+
+- [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76), [E-83](../KONZEPT.md#e-83), [E-88](../KONZEPT.md#e-88), [E-89](../KONZEPT.md#e-89)
+- Deviates from DESIGN.md: no
+- Summary: The hub guarantees for every open pull request of a core repository it links to a task that a session works on it, or that the pull request waits for a named person recorded on it.
+  An idle task is woken by the hub's notice, an ended or closed one gets a new main session from the hub, at most once per pull request and head.
+  Behind the switch `open_pull_guard` (`src/agent_hub/features.json`).
+  The hosted orchestrator reads which task answers for a pull request (`pr show`, `pr list`), and `task list --org` with a filter applied in the tool reads every task.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Owner decision of 2026-12-17
+
+The owner answered the orchestrator's finding that open draft pull requests of DFXswiss/agent stood still and no open task worked on them, in the owner's words: "das darf nicht passieren".
+
+## Context
+
+- On 2026-12-17 six open draft pull requests of DFXswiss/agent had no activity for hours: their authoring tasks were idle, and one main session was suspended after it ended its turn with "prompt this task once subagents start again".
+- Earlier the same day about 17 pull requests stood still for about two hours: every `subagent.request` was refused with `workvm_unavailable`, the author tasks asked a question and their sessions ended; nothing woke them until a person did.
+- The hub keeps the pull requests of the core repositories in the clear with their task links (`hub.core_pull`, `hub.core_pull_task`, [ADR-1137](1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
+- The hub already starts sessions for a task on its own: HOT-51's attempts, the conflict watch ([ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md)) and auto-fix ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)).
+- The hub hands its own texts to sessions as prompts of the platform (`GET /v1/device/notices`, ADR-1316 P4); a device writes no text and decides nothing.
+- The hosted orchestrator could not map a pull request to its task: `pr show` and `pr list` were refused in a session (`not_in_session`), and `task list --org` read at most 20 pages of 50 tasks per workgroup before `--repo` and `--search`, which the tool applies, found anything (1,007 of 1,962 tasks).
+
+## Decision
+
+### 1. Who answers for a pull request
+
+- Every open pull request of a listed core repository with a responsible task, by the rule of ADR-1137 §6 that the read routes answer (`agent_hub.pulls.tasks.responsible`), the first that applies:
+  1. the task of the newest `created` link while it is open;
+  2. else the newest open task with a link in a working role (adopted, pushed, rebased, resolved conflicts, asked);
+  3. else the closed task of the newest `created` link;
+  4. else the task its title names.
+- A link by a read, a comment or a review names no responsible task: a reviewer is not the author.
+
+### 2. The rule (`agent_hub.openpulls.store`, job `openpulls.sweep` every minute)
+
+- A pull request is left alone while it waits for a named person: one of its labels is `waits-for:<GitHub login>`, set by a person or by the task's session, and the reason is a comment on it.
+- It is left alone while the task is in the working mode `coordinator` (its hub drives it), while an agent of the task works (a session of any depth in a running state, or an operation the session waits for), while the newest main session is `stopping`, and for ten minutes after it ended its turn or ended.
+- These rules hold for an open and a closed task alike.
+- Otherwise the hub orders once per pull request, head and session (`hub.core_pull_order`):
+  - `notice`: the newest main session of the open task has ended its turn (`idle`, `suspended`); the device hands the hub's notice to it, which starts its next turn.
+  - `start`: the task is closed, or its newest main session ended, or it has none; the hub starts a new main session with the reason `platform_open_pull`, reopening a closed task as a person's prompt does, and the notice goes to that session.
+  - `gave_up`: a session the hub started for this head ended again without a new head; no second start, recorded once, and the task's attention shows the failed session to its owner.
+- A person's stop and the close of the task do not hold the guard back: a person who wants a pull request to stand still records that on it with the label.
+- Each order is audited `pr.unattended {pull_id, number, step}` on the task, with the hub as actor (`pull_id` the hub's row of the pull request).
+- The device that hands the notice reports it delivered, audited `pr.unattended` with the step `delivered` and the device as actor.
+- The reason `platform_open_pull` is one of `prompts.RETRY_REASONS` (the new session takes over the prompts its predecessor did not deliver), and the conflict watch never starts a session after one the guard started.
+
+### 3. The notice (`agent_hub.notices.pull`, kind `pull`)
+
+- The text names the pull request and its head, asks the session to bring it to its finished state or close it with a reason, and says how to record a person-wait.
+- It says that a refused subagent or work VM start is no reason to stop or to ask a person: the session asks again later and goes on with what does not need it.
+- An undelivered order is handed only while it still holds: its pull request is open at the ordered head, waits for no person (no label `waits-for:<login>`) and its task is not in the working mode `coordinator`; an order that no longer holds is never handed.
+- The device's report `delivered` is taken in any state of the session, since the session starts its turn with the prompt before the device reports it.
+- A runner of version 3 drops a notice of an unknown kind, so the runner of this release names the kind and the runner version becomes 4 (`agent_runner.sync.ws.RUNNER_VERSION`, `agent_hub.device.runner_version.MINIMUM`).
+
+### 4. The orchestrator reads which task answers for a pull request
+
+- `pr show` and `pr list` run in a session (`agent_platform.relay.SESSION_ALLOWED`): both only read (`GET`), which the hub and the runner already admit for the orchestrator's agent; `pr link`, `unlink`, `fix-conflicts` and `auto-fix` stay refused.
+  Since [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) the session's deny-list `relay.SESSION_REFUSED` replaces that allow-list, and the hosted orchestrator runs every `pr` command its user may run.
+- `task list --org` with a filter the tool applies (`--search`, a sealed field such as `--repo`, a custom field) reads every page of each workgroup's list (`agent_platform.sessions.filtered_here`); a list without one keeps its bound.
+
+## Consequences
+
+- An open pull request linked to a task stands still for at most about ten minutes plus one pass, unless a person is named on it.
+- The hub deletes nothing (E-66): the orders stay, an overwritten row is kept by `hub.keep_row()`.
+- The release raises the runner version: its runners are released before its hub (`docs/platform/runbooks/platform-release.md` §1.2).
+- Not covered: a pull request of a repository that is no core repository, and one whose task the hub cannot read from a link or its title.

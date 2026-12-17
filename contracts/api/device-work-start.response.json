@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-work-start.response.json",
+  "title": "POST /v1/device/work-start response",
+  "description": "Hub admission for work VM starts (03-api.md section 6.1).",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "waiting",
+        "moving",
+        "grant",
+        "closed"
+      ]
+    }
+  },
+  "required": [
+    "state"
+  ],
+  "additionalProperties": false
+}

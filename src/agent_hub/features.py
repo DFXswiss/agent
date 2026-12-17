@@ -153,6 +153,11 @@ COORDINATOR_LIGHT_ON_PUSH = "coordinator_light_on_push"
 the coordinator's Review 1 job names their dispatch and a red light check stops the wait for Review 1, and the hub's
 check H4c admits the dispatch of a light check only for a task in the mode (`agent_hub.operations.dispatch`). Off, a
 light check starts only through the CI gate after Review 1 (ADR-902). No route is behind it."""
+OPEN_PULL_GUARD = "open_pull_guard"
+"""No open pull request without a working session (ADR-1517, `agent_hub.openpulls`): the job `openpulls.sweep` wakes
+the responsible task of an open pull request of a core repository whose session ended its turn or ended, unless the pull
+request waits for a named person (its label `waits-for:<login>`), and the device hands the hub's notice of the kind
+`pull`. Off, the job orders nothing and no notice of the kind is listed. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -179,6 +184,7 @@ FEATURES = (
     COORDINATOR_REVIEW1_SCOPE,
     COORDINATOR_CHECK_TRIAGE,
     COORDINATOR_LIGHT_ON_PUSH,
+    OPEN_PULL_GUARD,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

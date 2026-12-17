@@ -24,6 +24,7 @@ The decision text for this ADR, one sentence per line:
 ## Context
 
 - ADR-320 section 3 (the owner's decision of 2026-12-01) limited the hosted orchestrator to capturing tasks and managing other sessions, in three places: the agent tool's allow-list `relay.SESSION_ALLOWED`, the hub's `agents.scope.ORCHESTRATION_WRITES` and the runner relay's copy of it (`agent_runner.orchestrator.scope`).
+- ADR-1517 section 4 then opened `pr show` and `pr list` there, two reads.
 - So it could not set a task's urgency (`task edit`), find the task of a pull request (`pr show`, `pr list`), switch a working mode on (`mode_needs_instruction`), ignore a repository, read members or change anything else a person changes in the web.
 - Every agent of a user already has every route its user has (ADR-056 section 4); the hosted orchestrator's agent was the one exception.
 - The hub already writes every request of an agent with its agent's ID into the audit (`audit.chain.ACTING_AGENT`).

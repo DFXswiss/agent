@@ -7,10 +7,13 @@
 // sight, and the switch "Fable" in the address.
 // Every figure comes from the fake `GET /v1/me/subscriptions/summary`; the full list with its three levels is the
 // subject of `subscriptions.test.tsx`.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Prefs } from '../../src/core/account/prefs';
+import { type CollapseLocks, prefsCollapseLocks } from '../../src/core/calm/collapse';
 import { setPhase } from '../../src/core/store/slices/session';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
+import { CollapseLocksProvider } from '../../src/ui/calm/collapse';
 import { SubscriptionsAllScreen, SubscriptionsScreen } from '../../src/ui/screens/subscriptions/SubscriptionsScreen';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
@@ -151,6 +154,57 @@ beforeEach(() => vi.useFakeTimers({ now: NOW, toFake: ['Date'] }));
 afterEach(() => vi.useRealTimers());
 
 describe('My subscriptions: the landing page', () => {
+  it('keeps the charts a collapsible section: closed by hand and locked, across a reload, the figures in sight', async () => {
+    const t = await manyWorld();
+    const storage = new Map<string, string>();
+    const locksOf = () =>
+      prefsCollapseLocks(
+        new Prefs({
+          getItem: (key) => storage.get(key) ?? null,
+          setItem: (key, value) => void storage.set(key, value),
+          removeItem: (key) => void storage.delete(key),
+        }),
+        'user-test',
+      );
+    const pages = (locks: CollapseLocks) =>
+      PAGES.map((page) => ({
+        ...page,
+        element: <CollapseLocksProvider value={locks}>{page.element}</CollapseLocksProvider>,
+      }));
+    mount(t, pages(locksOf()), '/subscriptions');
+    await screen.findByTestId('subscriptions.overview.figures');
+    const section = await screen.findByTestId('subscriptions.charts.section');
+    // calm figures: open as the owner decided (2026-12-11), under a heading of its own, with its lock
+    expect(section).toHaveAttribute('data-open', 'true');
+    expect(section).toHaveAttribute('data-attention', 'false');
+    expect(screen.getByRole('heading', { level: 2, name: 'Net free over time and token use per hour' })).toBeVisible();
+    fireEvent.click(screen.getByTestId('subscriptions.charts.section.toggle'));
+    expect(section).toHaveAttribute('data-open', 'false');
+    expect(screen.queryByTestId('subscriptions.history')).toBeNull();
+    // the figures, the warnings and the way to the list stay
+    expect(figureOf('all')).toBeVisible();
+    expect(screen.getByTestId('subscriptions.rows')).toBeVisible();
+    fireEvent.click(screen.getByTestId('subscriptions.charts.section.lock'));
+    expect(locksOf().pin('subscriptions.charts')).toBe('closed');
+    // the list's own line has a lock of its own
+    expect(within(screen.getByTestId('subscriptions.more')).getByTestId('subscriptions.rows.lock')).toHaveAttribute(
+      'aria-pressed',
+      'false',
+    );
+    cleanup();
+    // a reload: still closed and locked; the chevron does nothing until it is unlocked
+    mount(t, pages(locksOf()), '/subscriptions');
+    const again = await screen.findByTestId('subscriptions.charts.section');
+    expect(again).toHaveAttribute('data-open', 'false');
+    expect(screen.getByTestId('subscriptions.charts.section.toggle')).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(screen.getByTestId('subscriptions.charts.section.toggle'));
+    expect(again).toHaveAttribute('data-open', 'false');
+    fireEvent.click(screen.getByTestId('subscriptions.charts.section.lock'));
+    fireEvent.click(screen.getByTestId('subscriptions.charts.section.toggle'));
+    expect(again).toHaveAttribute('data-open', 'true');
+    expect(await screen.findByTestId('subscriptions.history')).toBeVisible();
+  });
+
   it('opens with the figures and the open charts, the list closed behind one line', async () => {
     const t = await manyWorld();
     const { router } = mount(t, PAGES, '/subscriptions');

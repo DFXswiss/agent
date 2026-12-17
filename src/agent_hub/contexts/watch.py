@@ -125,7 +125,8 @@ itself. It decides centrally **who** watches what and keeps the result:
   (`autofix.store.fixing`); the device hands no conflict notice of its own only for a link whose pull request it opened
   an open order's `chat {repo, number}` names, and reports that link told by the session that took the order
   (`told_session_id`). A session auto-fix started
-  (`prompts.CONFLICT_FIX_REASON`) is never followed by a start of this watch (`_may_restart`).
+  (`prompts.CONFLICT_FIX_REASON`) is never followed by a start of this watch (`_may_restart`), nor is one the guard of
+  open pull requests started (`prompts.OPEN_PULL_REASON`, ADR-1517).
 - **Pull request text** (owner decision of 2026-12-14; CONTRIBUTING.md "Pull request text", ADR-702 as amended): an
   item may carry `text`, the codes of the rules the pull request's title and text break under the binding rule of its
   repository as the watching device judged them (`TEXT_CODES`; empty: they keep it) - also a text changed on GitHub
@@ -613,7 +614,7 @@ def _may_restart(connection: Connection, task: TaskRow, session: UUID) -> bool:
         " AND a.at >= s.created_at) FROM hub.session s WHERE s.id = %s",
         (session,),
     ).fetchone()
-    if row is None or row[2] in (WAKE_REASON, prompts.CONFLICT_FIX_REASON) or row[3]:
+    if row is None or row[2] in (WAKE_REASON, prompts.CONFLICT_FIX_REASON, prompts.OPEN_PULL_REASON) or row[3]:
         # a session the watch started, or one the closing of the task ended (a reopened task waits for a person)
         return False
     if row[0] != "failed":

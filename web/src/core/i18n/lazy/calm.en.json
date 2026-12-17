@@ -24,5 +24,11 @@
   "copy-id.copied": "ID copied",
   "copy-id.failed": "The ID could not be copied.",
   "table.sort": "Sort by {column}",
-  "actions.more": "More actions"
+  "actions.more": "More actions",
+  "lock.label": "Lock “{name}”",
+  "lock.label.plain": "Lock this section",
+  "lock.free": "Lock to keep this section open or closed as it is now",
+  "lock.pinned-open": "Locked open: stays open, also without a warning. Unlock to close it.",
+  "lock.pinned-closed": "Locked closed: stays closed, also on a warning. Unlock to open it.",
+  "lock.unlocked": "Unlocked: the section opens and closes by itself again."
 }

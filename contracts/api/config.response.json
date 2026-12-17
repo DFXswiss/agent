@@ -254,6 +254,10 @@
         "coordinator_light_on_push": {
           "type": "boolean",
           "description": "ADR-1478 (contracts/changes/ADR-1478.md): the light checks of a task in the working mode coordinator start on push, in parallel with Review 1, and the hub admits the dispatch of a light check only for such a task; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "open_pull_guard": {
+          "type": "boolean",
+          "description": "ADR-1517 (contracts/changes/ADR-1517.md): the hub wakes the responsible task of an open pull request of a core repository whose session ended its turn or ended, unless the pull request waits for a named person; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [
