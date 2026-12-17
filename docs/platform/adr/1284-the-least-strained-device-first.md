@@ -68,3 +68,13 @@ The device class does not enter the key: the counters already say what a device 
 
 - A runner older than the remote children of ADR-631 section 7 ignores `capacity_move` and cannot start a child whose parent is elsewhere; the runner of this tree carries that code (implementation step 4, `agent_runner.subagents.remote`), so this is no switch of the hub, only the protocol field a runner reads (`agent_runner.subagents.remote.moving`).
 - A session that waits on a full device for its own session VM (placed, no VM yet) is placed again only after the device refuses it (`capacity_exhausted`, ADR-819 section 5 point 7); with decisions 1 and 2 no new session is placed on such a device while another has a free slot.
+
+## Amendment of 2026-12-17 for a reported work queue
+
+A work VM can be waiting for disk quota while the device still reports free agent VM slots.
+When the heartbeat reports queued VMs and a fresh queue sample identifies a waiting work start, the hub considers its task for a move in the first rebalance round.
+The 60 s bound in point 5 still applies to full devices without a positive queue count.
+A hold, a future timestamp or a missing task ID cannot trigger an early move.
+The existing release protocol, cooldown, checks for external effects and per-round limits still apply.
+The workspace and the command channel stay with the session.
+The hub can move a session only when it can safely release it.

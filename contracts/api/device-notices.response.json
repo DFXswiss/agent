@@ -19,7 +19,8 @@
             "type": "string",
             "enum": [
               "monitor",
-              "coordinator"
+              "coordinator",
+              "pull"
             ]
           },
           "session_id": {

@@ -85,3 +85,19 @@ def committed(connection: psycopg.Connection[Any], noted: Sequence[Noted]) -> li
         )
     }
     return [row for row in noted if (row.seq, row.hash) in stored]
+
+
+_STORED = "SELECT 1 FROM hub.audit WHERE seq = %s AND hash = %s"
+
+
+def any_committed(connection: psycopg.Connection[Any], noted: Sequence[Noted]) -> bool:
+    """Whether one of the noted rows is stored (same `seq` and hash); no statement for none. The newest noted row is
+    probed first, by the primary key: the rows of one transaction commit together, so a request that appended a
+    hundred rows (`POST /v1/device/notices/{id}`) is answered by one probe instead of a read of all of them
+    (ADR-1191); only when that row is not stored are the others read (`committed`)."""
+    if not noted:
+        return False
+    newest = noted[-1]
+    if connection.execute(_STORED, (newest.seq, newest.hash)).fetchone() is not None:
+        return True
+    return bool(committed(connection, noted[:-1]))

@@ -18,6 +18,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 const A = '0190f000-0000-7000-8000-00000000000a';
 const B = '0190f000-0000-7000-8000-00000000000b';
@@ -171,7 +172,7 @@ function mount(t: TaskWorld) {
   const router = createMemoryRouter([{ path: '/o/:org/tasks/all', element: <OverviewScreen /> }], {
     initialEntries: [`/o/${t.org}/tasks/all?filters=1`],
   });
-  const app = { store: t.store, tasks: t.context } as never;
+  const app = appStandIn({ store: t.store, tasks: t.context });
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>

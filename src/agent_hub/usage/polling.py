@@ -71,17 +71,26 @@ _ELIGIBLE_OWNERS = (
     " JOIN hub.device dv ON dv.id = d.device_id AND dv.state = 'active'"
     " JOIN hub.principal p ON p.id = dv.id AND p.disabled_at IS NULL"
     " JOIN hub.credential c ON c.owner_id = a.user_id AND c.kind = ANY(%(kinds)s::text[])"
-    " WHERE d.unassigned_seq IS NULL AND (%(owner)s::uuid IS NULL OR a.user_id = %(owner)s::uuid)"
+    " WHERE d.unassigned_seq IS NULL AND {owner}"
 )
+"""The credentials of an owner are one probe of the index `credential_owner_kinds` (owner_id, kind) (hub migration
+`20261217172331_quota_push_indexes`): without it the read scanned every stored credential (100,000 rows at the volume
+of `tests/platform/hub/models/test_program_quota_timing.py`) on every quota push (ADR-1191). `{owner}` is the owner's
+condition: every owner (`EVERY_OWNER`) or one (`ONE_OWNER`). The read of one owner is a statement of its own, so the
+server keeps one plan for it; with `owner IS NULL OR ...` it planned the join of nine tables anew on every push."""
+EVERY_OWNER = "%(owner)s::uuid IS NULL"
+ONE_OWNER = "a.user_id = %(owner)s::uuid"
 # Per owner: with an eligible central executor only the online central executors and devices of an organization are
 # candidates, without one every online eligible device; the candidate with the smallest ID polls.
-_POLL_OWNERS = (
-    f"SELECT e.owner_id FROM ({_ELIGIBLE_OWNERS}) e GROUP BY e.owner_id"
+_POLL = (
+    "SELECT e.owner_id FROM ({eligible}) e GROUP BY e.owner_id"
     " HAVING CASE WHEN bool_or(e.central)"
     " THEN min(e.device_id::text) FILTER (WHERE e.online AND (e.central OR NOT e.platform))"
     " ELSE min(e.device_id::text) FILTER (WHERE e.online) END = %(device)s ORDER BY e.owner_id"
 )
-_CENTRAL_OWNER = f"SELECT 1 FROM ({_ELIGIBLE_OWNERS}) e WHERE e.central LIMIT 1"
+_POLL_OWNERS = _POLL.format(eligible=_ELIGIBLE_OWNERS.format(owner=EVERY_OWNER))
+_POLL_OWNER = _POLL.format(eligible=_ELIGIBLE_OWNERS.format(owner=ONE_OWNER))
+_CENTRAL_OWNER = f"SELECT 1 FROM ({_ELIGIBLE_OWNERS.format(owner=ONE_OWNER)}) e WHERE e.central LIMIT 1"
 
 
 def _params(
@@ -112,7 +121,8 @@ def poll_owners(
     """The owners whose subscription quota the device polls (module docstring), only `owner` when given; `central`:
     the central executors that take the measurement; `kinds` the kinds that make an owner (`subscription_kinds`)."""
     params = {**_params(now, window, owner, central, kinds), "device": str(UUID(str(device_id)))}
-    return [UUID(str(row[0])) for row in connection.execute(_POLL_OWNERS, params).fetchall()]
+    query = _POLL_OWNERS if owner is None else _POLL_OWNER
+    return [UUID(str(row[0])) for row in connection.execute(query, params).fetchall()]
 
 
 def polls_for(

@@ -33,6 +33,7 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { record } from '../core/attention/rows';
 import { idOf } from '../core/log/world';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const TOPIC = '0190f000-0000-7000-8000-0000000000c1';
@@ -41,7 +42,7 @@ function mount(t: TaskWorld, path: string, routes: { path: string; element: Reac
   const router = createMemoryRouter([...routes, { path: '*', element: <p data-testid="elsewhere" /> }], {
     initialEntries: [path],
   });
-  const app = { store: t.store, tasks: t.context } as never;
+  const app = appStandIn({ store: t.store, tasks: t.context });
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>

@@ -42,6 +42,7 @@ import { ENDED_AT, sealedRow, wgKey } from '../core/pulls/rows';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 import { names } from './org-world';
+import { appStandIn } from './app-stand-in';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
 const OTHER = '0190f000-0000-7000-8000-000000000002';
@@ -929,7 +930,7 @@ describe('situation view line', () => {
     );
     render(
       <AppEnvProvider
-        value={{ app: { store: t.store, tasks: t.context } as never, credentials: {} as never, origin: 'x' }}
+        value={{ app: appStandIn({ store: t.store, tasks: t.context }), credentials: {} as never, origin: 'x' }}
       >
         <I18nProvider value={createI18n(locale)}>
           <RouterProvider router={router} />
@@ -1154,7 +1155,7 @@ describe('situation view line', () => {
     const router = createMemoryRouter([{ path: '*', element: <Live /> }], { initialEntries: ['/'] });
     render(
       <AppEnvProvider
-        value={{ app: { store: t.store, tasks: t.context } as never, credentials: {} as never, origin: 'x' }}
+        value={{ app: appStandIn({ store: t.store, tasks: t.context }), credentials: {} as never, origin: 'x' }}
       >
         <I18nProvider value={createI18n('en')}>
           <RouterProvider router={router} />

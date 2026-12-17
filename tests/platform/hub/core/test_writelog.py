@@ -12,13 +12,14 @@ import pytest
 from fastapi.responses import StreamingResponse
 from psycopg_pool import ConnectionPool
 
-from agent_hub.audit.chain import AuditRow, append_audit, read_audit
+from agent_hub.audit.chain import AuditRow, append_audit, append_audits, read_audit
 from agent_hub.audit.recorder import Recording, deferred, recording, unchanged
 from agent_hub.auth.keys import ANONYMOUS, Principal
 from agent_hub.config import HubConfig
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.http import pipeline as pipeline_module
+from agent_hub.http import timing
 from agent_hub.http.context import Context
 from agent_hub.http.readlog import ReadLog
 from agent_hub.http.routing import HubRouter
@@ -200,6 +201,33 @@ def test_settle(hub_pool: ConnectionPool[psycopg.Connection[Any]], caplog: pytes
         ("request.write", "/v1/passkeys/login/begin"),
         ("request.write", "/v1/c"),
     ]
+
+
+def test_settle_probes_one_row_of_a_request_that_appended_many(
+    hub_pool: ConnectionPool[psycopg.Connection[Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A request that appended 100 rows in its transaction (`POST /v1/device/notices/{id}` delivered) is settled by one
+    probe of its newest row by the primary key, not by a read of all 100 (ADR-1191). Fails when `_recorded` reads every
+    noted row back (`committed`)."""
+    log = ReadLog(hub_pool)
+    user = Principal(kind="session", key_id="session." + "4" * 32, principal_id=uuid7(), actor_kind="user")
+    row = guard_row(user, method="POST", route="/v1/a", status=200, code="ok", path_params={}, query={}, at=FIXED_NOW)
+    with hub_pool.connection() as connection, recording() as many:
+        rows = [AuditRow(at=FIXED_NOW, actor_kind="hub", action="agent.pairing", result="ok") for _ in range(100)]
+        append_audits(connection, rows)
+    assert len(many.rows) == 100
+    reads: list[str] = []
+    done = timing.statement_done
+
+    def seen(query: Any, seconds: float, **options: Any) -> None:
+        text = timing.query_text(query)
+        if "FROM hub.audit" in text:
+            reads.append(text)
+        done(query, seconds, **options)
+
+    monkeypatch.setattr(timing, "statement_done", seen)
+    assert settle(hub_pool, log, many, row, status=200, query="") is False
+    assert reads == ["SELECT 1 FROM hub.audit WHERE seq = %s AND hash = %s"]
 
 
 def test_routes_with_their_own_rows_get_none(writes: HubHarness) -> None:

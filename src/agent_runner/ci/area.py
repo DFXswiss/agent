@@ -471,6 +471,7 @@ class Check:
     """When the check's VM was ready and its command began (wall clock, `format_time`)."""
     finished: str | None = None
     """When the check ended (wall clock, `format_time`)."""
+    hub_placed: bool = False
     image_max: int | None = None
     """A build (`Area.build`): the bound of its image archive; None: a check."""
     image_target: Path | None = None
@@ -765,6 +766,7 @@ class Area:
             owner,
             Spec(BUILD_NAME, build_command(sha), ".", cpus, timeout_seconds),
             head,
+            hub_placed=True,
             image_max=max_bytes,
             image_target=image,
         )
@@ -834,7 +836,11 @@ class Area:
         begun = self.clock()
         try:
             vm = await self.workvms.obtain(
-                bearer(found.owner, self.workvms.deps.now()), scope=CI_SCOPE, cpus=found.spec.cpus, kind=CI
+                bearer(found.owner, self.workvms.deps.now()),
+                scope=CI_SCOPE,
+                cpus=found.spec.cpus,
+                kind=CI,
+                hub_placed=found.hub_placed,
             )
         except asyncio.CancelledError:
             found.end("cancelled", reason=found.cancel or "stopped")

@@ -4,24 +4,37 @@ import { render } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { vi } from 'vitest';
+import type { CollapseLocks } from '../../src/core/calm/collapse';
 import { createI18n } from '../../src/core/i18n';
+import { CollapseLocksProvider } from '../../src/ui/calm/collapse';
 import { putEvents } from '../../src/core/store/slices/events';
 import { I18nProvider } from '../../src/ui/i18n';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import type { OrgWorld } from '../core/org/world';
+import { type AppParts, appStandIn } from './app-stand-in';
 
 export interface Mounted {
   readonly router: ReturnType<typeof createMemoryRouter>;
   readonly app: Record<string, unknown>;
 }
 
+/** The locks of a person who locked the measured values of every device card open (`DeviceCard.tsx`): the tests of
+ *  the values read them without opening each card first. */
+export const cardValuesOpen: CollapseLocks = {
+  pin: (id) => (id.endsWith(':card.values') ? 'open' : null),
+  setPin: () => undefined,
+  subscribe: () => () => undefined,
+};
+
 /** Renders `routes` at `path` with an app stub over the world's store, client and context, in `locale`. */
 export function mount(
   w: OrgWorld,
   routes: { path: string; element: ReactNode }[],
   path: string,
-  extra: object = {},
+  extra: AppParts = {},
   locale: Parameters<typeof createI18n>[0] = 'en',
+  /** The locks of the collapsible monitoring sections (`App` gives the user's; none by default). */
+  locks: CollapseLocks | null = null,
 ) {
   const router = createMemoryRouter([...routes, { path: '*', element: <p data-testid="elsewhere">elsewhere</p> }], {
     initialEntries: [path],
@@ -37,9 +50,11 @@ export function mount(
     ...extra,
   };
   render(
-    <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+    <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(locale)}>
-        <RouterProvider router={router} />
+        <CollapseLocksProvider value={locks}>
+          <RouterProvider router={router} />
+        </CollapseLocksProvider>
       </I18nProvider>
     </AppEnvProvider>,
   );

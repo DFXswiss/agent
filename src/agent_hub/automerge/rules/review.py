@@ -5,7 +5,8 @@
 hub's own copy of the guard's parser (`agent_hub.pulls.a38_reviews.parse_review_block`, ADR-1137 section 5). The
 device's words are kept and compared with it by `tests/platform/hub/automerge/rules/test_review_parity.py`.
 
-At exactly the merged head a Review 1 comment and a Review 2 comment exist and both name that head; Review 2 has the
+At exactly the merged head a Review 1 comment and a Review 2 comment exist and both name that head (or a head the
+visual baseline carry of ADR-1525 keeps for it, `carried`); Review 2 has the
 integer defects 0 and, where the base names a model, that model on every pass lane. `one_review_authors` waives nothing
 for a merge. The selection of the comments (the guard's first run and newest second run) is the caller's; this module
 judges what it selected.
@@ -114,11 +115,18 @@ def model_named(payload: Mapping[str, Any], model: str) -> bool:
     return bool(passes) and all(lane.get("model_number") == model for lane in passes)
 
 
-def review2_of(status: str, second: Mapping[str, Any] | None, model: str | None, *, head: str) -> str:
+def review2_of(
+    status: str,
+    second: Mapping[str, Any] | None,
+    model: str | None,
+    *,
+    head: str,
+    carried: frozenset[str] = frozenset(),
+) -> str:
     """`review2` of the guard's choice of the newest second run for a merge of `head` (no waiver; exactly the merged
-    head)."""
+    head, or a head of `carried` whose reviews the visual baseline carry keeps for it, ADR-1525)."""
     if status == "clear" and second is not None:
-        return _counted(second, model, head)
+        return _counted(second, model, head, carried)
     if status == "absent":
         return MISSING
     if status == ANCESTRY_UNAVAILABLE:
@@ -128,8 +136,9 @@ def review2_of(status: str, second: Mapping[str, Any] | None, model: str | None,
     return DEFECTS if status == "blocking" else MISSING
 
 
-def _counted(second: Mapping[str, Any], model: str | None, head: str) -> str:
-    """`review2` of a second run the guard counts as clear for a merge of `head`: its model, its defects, its head."""
+def _counted(second: Mapping[str, Any], model: str | None, head: str, carried: frozenset[str] = frozenset()) -> str:
+    """`review2` of a second run the guard counts as clear for a merge of `head`: its model, its defects, its head
+    (`head` itself or a head of `carried`)."""
     try:
         payload = parse_review_block(str(second.get("body") or ""))
     except ReviewError:
@@ -143,7 +152,7 @@ def _counted(second: Mapping[str, Any], model: str | None, head: str) -> str:
         return DEFECTS
     if not isinstance(named, str):
         return MISSING
-    return CLEAN if named.lower() == head.lower() else STALE
+    return CLEAN if named.lower() == head.lower() or named.lower() in carried else STALE
 
 
 def code(reviews: Reviews) -> str | None:

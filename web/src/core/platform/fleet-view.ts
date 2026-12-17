@@ -65,30 +65,140 @@ export function fleetCounts(fleet: Fleet): FleetCounts {
   };
 }
 
+// --- the hardware of a device ---
+//
+// The hub knows the hardware of a device only from what its runner reports (`agent_runner.hardware`,
+// `agent_runner.vm.lifecycle.report`, `agent_runner.metrics.device`):
+//
+// - the hardware name `name_hint`: on a Mac the profiler's "Model Name" and "Chip" without the maker's word ("Mac
+//   Studio M3 Ultra", "MacBook Pro M4 Max", "Mac mini M4"; an Intel Mac by its model alone), on Linux maker and model,
+//   else the host name. Only the form of a Mac is split into type, model, chip and variant; any other name stays whole
+//   and is never guessed apart (`hardwareOf`);
+// - the CPUs `capacity.cpus`: what the operating system counts (`os.cpu_count()`), the logical CPUs; on Apple silicon
+//   each is a physical core, on a CPU with simultaneous multithreading they are more than its cores;
+// - the installed RAM `capacity.memory_total_mib`;
+// - the size of the disk volume that holds the VMs, `disk_limit_bytes` of the newest device sample (`df`).
+//
+// A value the device did not report is null ("not known", a dash), never estimated.
+
+/** The parts of a Mac's hardware name; null where the name holds none (an Intel Mac has no chip, a base chip no
+ *  variant, an iMac no model). */
+export interface Hardware {
+  /** "Mac", "MacBook" or "iMac", as the name writes it. */
+  readonly type: string;
+  /** "Studio", "mini", "Pro", "Air" … – the words between the type and the chip. */
+  readonly model: string | null;
+  /** "M3" … */
+  readonly chip: string | null;
+  /** "Pro", "Max" or "Ultra". */
+  readonly variant: string | null;
+}
+
+// exactly as the profiler writes them: a host name such as "imac" or "macbook" is no hardware name of a Mac
+const MAC_TYPES = /^(?:Mac|MacBook|iMac)$/;
+const CHIP = /^M\d+$/;
+const VARIANTS = /^(?:Pro|Max|Ultra)$/;
+
+/** The parts of a hardware name in the form a Mac reports it (module comment): `<type> [<model>] [<chip>
+ *  [<variant>]]`. Null for every other name – a Linux model, a host name, a name with words after the variant –, which
+ *  the page then shows whole: nothing is guessed. */
+export function hardwareOf(hint: string | undefined): Hardware | null {
+  const words = (hint ?? '').trim().split(/\s+/);
+  const [type, ...rest] = words;
+  if (type === undefined || !MAC_TYPES.test(type)) return null;
+  const at = rest.findIndex((word) => CHIP.test(word));
+  const before = at === -1 ? rest : rest.slice(0, at);
+  // a model word that looks like a chip of another form ("M3Ultra") or a variant without a chip is no Mac name
+  if (before.some((word) => /^M\d/.test(word))) return null;
+  const model = before.length === 0 ? null : before.join(' ');
+  if (at === -1) return { type, model, chip: null, variant: null };
+  const after = rest.slice(at + 1);
+  if (after.length > 1 || (after.length === 1 && !VARIANTS.test(after[0]!))) return null;
+  return { type, model, chip: rest[at]!, variant: after[0] ?? null };
+}
+
+/** The size figures of a device's hardware (module comment); null where the device reported none. */
+export interface HardwareTotals {
+  /** The logical CPUs (`capacity.cpus`). */
+  readonly cores: number | null;
+  /** The installed RAM in bytes (`capacity.memory_total_mib`). */
+  readonly memoryBytes: number | null;
+  /** The size of the VM volume in bytes (`disk_limit_bytes` of the newest device sample). */
+  readonly diskBytes: number | null;
+}
+
+const MIB = 1024 * 1024;
+/** A reported figure greater than zero; a missing, malformed or zero figure is not known. */
+const positive = (value: unknown): number | null =>
+  Number.isSafeInteger(value) && (value as number) > 0 ? (value as number) : null;
+
+export function hardwareTotals(device: FleetDevice): HardwareTotals {
+  const memory = positive(device.capacity.memory_total_mib);
+  return {
+    cores: positive(device.capacity.cpus),
+    memoryBytes: memory === null ? null : memory * MIB,
+    diskBytes: positive(device.latest?.disk_limit_bytes),
+  };
+}
+
 /** The columns the device list may be ordered by. */
-export const DEVICE_SORTS = ['name', 'state', 'active', 'vms', 'cpu', 'memory'] as const;
+export const DEVICE_SORTS = [
+  'name',
+  'type',
+  'model',
+  'chip',
+  'variant',
+  'cores',
+  'ram',
+  'disk',
+  'state',
+  'active',
+  'vms',
+  'cpu',
+  'memory',
+] as const;
 export type DeviceSort = (typeof DEVICE_SORTS)[number];
 
 /** The columns that hold a number: a person orders them with the most first. */
-export const NUMERIC_SORTS: readonly DeviceSort[] = ['active', 'vms', 'cpu', 'memory'];
+export const NUMERIC_SORTS: readonly DeviceSort[] = ['cores', 'ram', 'disk', 'active', 'vms', 'cpu', 'memory'];
 
-/** The ascending order of the devices by a column: by name as the page shows it, by state (the ones that need
- *  attention first, then online before offline, then open before paused), by the hub's active work (its sessions,
- *  then its VMs; a device whose work the hub did not send before every other), by their VMs, and by the hub's shares
- *  of CPU and memory (a device without a share before every other). */
+/** The ascending order of the devices by a column: by name as the page shows it, by the parts of the hardware name
+ *  (a device without the part before every other; the chips by their number, "M3" before "M10"), by the hardware's
+ *  figures (a device without the figure before every other), by state (the ones that need attention first, then
+ *  online before offline, then open before paused), by the hub's active work (its sessions, then its VMs; a device
+ *  whose work the hub did not send before every other), by their VMs, and by the hub's shares of CPU and memory (a
+ *  device without a share before every other). The model is ordered by what its column shows (`model`, by default the
+ *  model of the hardware name): the page also shows a whole hardware name there that is not of a Mac's form. */
 export function deviceOrder(
   column: DeviceSort,
   name: (device: FleetDevice) => string,
   locale: string,
+  model: (device: FleetDevice) => string = (device) => hardwareOf(device.name_hint)?.model ?? '',
 ): (a: FleetDevice, b: FleetDevice) => number {
   const share = (value: number | null | undefined) => value ?? -1;
   const state = (device: FleetDevice) =>
     (deviceNeedsAttention(device) ? 0 : 1) * 4 + (device.online ? 0 : 1) * 2 + (device.pause === null ? 0 : 1);
   const active = (a: FleetDevice, b: FleetDevice) =>
     (a.active?.sessions ?? -1) - (b.active?.sessions ?? -1) || (a.active?.vms ?? -1) - (b.active?.vms ?? -1);
+  const text = (a: string, b: string) => a.localeCompare(b, locale, { numeric: true });
+  const part =
+    (key: keyof Hardware) =>
+    (a: FleetDevice, b: FleetDevice): number =>
+      text(hardwareOf(a.name_hint)?.[key] ?? '', hardwareOf(b.name_hint)?.[key] ?? '');
+  const figure =
+    (key: keyof HardwareTotals) =>
+    (a: FleetDevice, b: FleetDevice): number =>
+      (hardwareTotals(a)[key] ?? -1) - (hardwareTotals(b)[key] ?? -1);
   const orders: Readonly<Record<DeviceSort, (a: FleetDevice, b: FleetDevice) => number>> = {
     // numeric: the shown names carry numbers ("· no. 2" before "· no. 10")
-    name: (a, b) => name(a).localeCompare(name(b), locale, { numeric: true }),
+    name: (a, b) => text(name(a), name(b)),
+    type: part('type'),
+    model: (a, b) => text(model(a), model(b)),
+    chip: part('chip'),
+    variant: part('variant'),
+    cores: figure('cores'),
+    ram: figure('memoryBytes'),
+    disk: figure('diskBytes'),
     state: (a, b) => state(a) - state(b),
     active,
     vms: (a, b) => vmCount(a) - vmCount(b),

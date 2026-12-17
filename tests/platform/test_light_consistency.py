@@ -17,6 +17,7 @@ import re
 import runpy
 import subprocess
 import sys
+import sysconfig
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -86,6 +87,7 @@ LISTED = {
         "tests/platform/runner/requests/test_shape.py",
         "tests/platform/runner/test_model_credentials_never.py",
         "tests/platform/runner/test_vm_size.py",
+        "tests/platform/test_a38_visual_copy.py",
         "tests/platform/test_agent_ci_check.py",
         "tests/platform/test_agent_parity.py",
         "tests/platform/test_agent_person_parity.py",
@@ -265,7 +267,7 @@ def test_the_light_job_runs_every_listed_test() -> None:
     platform = step_index(steps, run=RUN["platform"])
     web = step_index(steps, run=RUN["web"])
     python = step_index(steps, uses="actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0")
-    install = step_index(steps, run='python3 -m pip install -q -e ".[platform,platform-test]"')
+    install = step_index(steps, run=TOOL.INSTALL.replace(" install ", " install -q ", 1))
     node = step_index(steps, uses="actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce")
     npm = step_index(steps, run="npm ci --prefix web")
     build = step_index(steps, name=BUILD_CHECK)
@@ -334,10 +336,128 @@ def test_main_runs_the_listed_tests_and_returns_their_exit_code(
         return subprocess.CompletedProcess(command, 3)
 
     monkeypatch.setattr(TOOL.subprocess, "run", run)
+    monkeypatch.setattr(TOOL, "unfit", lambda root: [])
     assert TOOL.main([suite]) == 3
     expected = TOOL.command(suite, LISTED[suite])
     assert runs == [(expected, ROOT if suite == "platform" else ROOT / "web", False)]
     assert capsys.readouterr().out == "+ " + " ".join(expected) + "\n"
+
+
+def _checkout(root: Path, packages: tuple[str, ...] = ("agent_x",), scripts: tuple[str, ...] = ("agent-x",)) -> Path:
+    """A checkout for `unfit`: `src/<package>/__init__.py` and the console scripts of its `pyproject.toml`."""
+    (root / ".git").mkdir(parents=True)
+    for package in packages:
+        (root / "src" / package).mkdir(parents=True)
+        (root / "src" / package / "__init__.py").write_text("", encoding="utf-8")
+    lines = [f'{name} = "{name.replace("-", "_")}:main"' for name in scripts]
+    (root / "pyproject.toml").write_text("\n".join(["[project.scripts]", *lines, ""]), encoding="utf-8")
+    return root
+
+
+def _spec_at(origins: dict[str, Path]) -> Any:
+    def find_spec(name: str) -> Any:
+        if name not in origins:
+            return None
+        return importlib.util.spec_from_file_location(name, origins[name])
+
+    return find_spec
+
+
+def _interpreter_scripts(monkeypatch: pytest.MonkeyPatch, scripts: Path, names: tuple[str, ...]) -> None:
+    """The scripts directory of this interpreter at `scripts`, holding executable `names`."""
+    scripts.mkdir(parents=True, exist_ok=True)
+    for name in names:
+        (scripts / name).write_text("#!/bin/sh\n", encoding="utf-8")
+        (scripts / name).chmod(0o755)
+    monkeypatch.setattr(TOOL, "scripts_dir", lambda: scripts)
+
+
+def test_the_scripts_directory_is_the_one_pip_installs_this_interpreters_scripts_into() -> None:
+    assert TOOL.scripts_dir() == Path(sysconfig.get_path("scripts"))
+    assert TOOL.scripts_dir().is_absolute()
+
+
+def test_an_environment_like_the_job_is_fit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _checkout(tmp_path / "repo")
+    monkeypatch.setattr(TOOL, "find_spec", _spec_at({"agent_x": root / "src/agent_x/__init__.py"}))
+    _interpreter_scripts(monkeypatch, tmp_path / "venv/bin", ("agent-x",))
+    monkeypatch.setenv("PATH", f"{tmp_path / 'venv/bin'}:/usr/bin:/bin")
+    assert TOOL.unfit(root) == []
+    # a package that is not importable at all is the tests' ImportError, a script the interpreter lacks theirs too
+    monkeypatch.setattr(TOOL, "find_spec", _spec_at({}))
+    (tmp_path / "venv/bin/agent-x").unlink()
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    assert TOOL.unfit(root) == []
+
+
+def test_a_checkout_without_git_is_unfit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The workspace's checkout of an agent session holds no `.git`: `git ls-files` of the tests fails there."""
+    root = _checkout(tmp_path / "repo")
+    (root / ".git").rmdir()
+    monkeypatch.setattr(TOOL, "find_spec", _spec_at({}))
+    _interpreter_scripts(monkeypatch, tmp_path / "venv/bin", ())
+    assert TOOL.unfit(root) == [
+        f"{root} is no git checkout (the tests read `git ls-files`): run in a git clone of the head;"
+        " in an agent Work VM a `git clone` of the `github.bundle`, not the workspace's checkout without `.git`"
+    ]
+
+
+def test_a_package_of_another_checkout_is_unfit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An editable install of another checkout (release/test_components resolves the modules inside this `src`)."""
+    root = _checkout(tmp_path / "repo", packages=("agent_x", "agent_y"))
+    other = _checkout(tmp_path / "other", packages=("agent_x",))
+    monkeypatch.setattr(
+        TOOL,
+        "find_spec",
+        _spec_at({"agent_x": other / "src/agent_x/__init__.py", "agent_y": root / "src/agent_y/__init__.py"}),
+    )
+    _interpreter_scripts(monkeypatch, tmp_path / "venv/bin", ())
+    assert TOOL.unfit(root) == [
+        f"agent_x imports from {(other / 'src/agent_x/__init__.py').resolve()}, not from {(root / 'src').resolve()}:"
+        f" {TOOL.INSTALL} in this checkout"
+    ]
+
+
+def test_a_console_script_path_does_not_find_first_is_unfit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The interpreter of a virtual environment called without its `bin` in `PATH` (test_skeleton runs the console
+    scripts through `PATH`), or another environment's script first in `PATH`."""
+    root = _checkout(tmp_path / "repo", scripts=("agent-x", "agent-y"))
+    monkeypatch.setattr(TOOL, "find_spec", _spec_at({}))
+    scripts = tmp_path / "venv/bin"
+    _interpreter_scripts(monkeypatch, scripts, ("agent-x", "agent-y"))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    remedy = f"put {scripts} first in PATH (activate its virtual environment)"
+    assert TOOL.unfit(root) == [
+        f"PATH finds no agent-x, not {scripts / 'agent-x'} of this interpreter: {remedy}",
+        f"PATH finds no agent-y, not {scripts / 'agent-y'} of this interpreter: {remedy}",
+    ]
+    elsewhere = tmp_path / "other/bin"
+    elsewhere.mkdir(parents=True)
+    (elsewhere / "agent-y").write_text("#!/bin/sh\n", encoding="utf-8")
+    (elsewhere / "agent-y").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{elsewhere}:{scripts}")
+    assert TOOL.unfit(root) == [
+        f"PATH finds {elsewhere / 'agent-y'} agent-y, not {scripts / 'agent-y'} of this interpreter: {remedy}"
+    ]
+
+
+def test_an_unfit_environment_runs_no_test(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """`platform` ends with 2 before any test runs and names every difference; `web` does not check it."""
+    runs: list[list[str]] = []
+
+    def run(command: list[str], *, cwd: Path, check: bool) -> subprocess.CompletedProcess[str]:
+        runs.append(command)
+        return subprocess.CompletedProcess(command, 0)
+
+    monkeypatch.setattr(TOOL.subprocess, "run", run)
+    monkeypatch.setattr(TOOL, "unfit", lambda root: ["one", "two"])
+    assert TOOL.main(["platform"]) == 2
+    assert runs == []
+    assert capsys.readouterr().err == (
+        "the environment differs from the job `check` of platform-pr-check.yml:\n- one\n- two\n"
+    )
+    assert TOOL.main(["web"]) == 0
+    assert len(runs) == 1
 
 
 @pytest.mark.parametrize(

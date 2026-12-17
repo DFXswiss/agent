@@ -84,7 +84,7 @@ from agent_hub.device import runner_version
 from agent_hub.errors import HubError
 from agent_hub.platform import log as platform_log
 from agent_hub.platformjoin.sql import self_joined
-from agent_hub.platformjoin.store import certified_seq
+from agent_hub.platformjoin.store import certified_seq, certified_seqs
 
 Connection = psycopg.Connection[Any]
 REQUESTS, OPERATIONS, PULL_OUTCOMES, MEASUREMENT = "requests", "operations", "pull_outcomes", "measurement"
@@ -141,9 +141,22 @@ def _valid(connection: Connection, device: UUID, seq: int, root_key: bytes) -> b
     return since is not None and since <= seq
 
 
+EXECUTORS = (
+    "SELECT c.device_id, c.seq, d.certified_seq FROM (SELECT DISTINCT ON (device_id) device_id, seq"
+    " FROM hub.central_certificate ORDER BY device_id, seq DESC) c"
+    " LEFT JOIN hub.device d ON d.id = c.device_id AND d.kind = 'platform' AND d.state = 'active' ORDER BY c.device_id"
+)
+"""The newest stored certificate of every device with the `certified_seq` of the device's row as `certified_seq` reads
+it (`executors`): one statement for all of them, not two per device (ADR-1191)."""
+
+
 def executors(connection: Connection, root_key: bytes) -> list[UUID]:
-    """The devices named in a valid central certificate, by ID (module docstring)."""
-    return [device for device, seq, _sig in _stored(connection) if _valid(connection, device, seq, root_key)]
+    """The devices named in a valid central certificate, by ID (module docstring): every stored certificate and its
+    device's certification in one statement (`EXECUTORS`), the verified platform log read once for all of them
+    (`certified_seqs`)."""
+    rows = [(cast(UUID, row[0]), int(row[1]), row[2]) for row in connection.execute(EXECUTORS).fetchall()]
+    since = certified_seqs(connection, [(device, certified) for device, _seq, certified in rows], root_key)
+    return [device for device, seq, _certified in rows if device in since and since[device] <= seq]
 
 
 def is_executor(connection: Connection, device: UUID, root_key: bytes) -> bool:
@@ -178,10 +191,24 @@ def current(connection: Connection, devices: Iterable[UUID]) -> list[UUID]:
     return [cast(UUID, row[0]) for row in rows]
 
 
+def taking(connection: Connection, devices: Iterable[UUID], feature: str) -> list[UUID]:
+    """Those of `devices` that announced `feature` and whose runner meets the minimum runner version, by ID:
+    `_announced` and `current` in one statement."""
+    wanted = sorted(set(devices))
+    if not wanted:
+        return []
+    rows = connection.execute(
+        "SELECT d.id FROM hub.device d WHERE d.id = ANY(%s::uuid[]) AND %s = ANY(d.features)"
+        f" AND {runner_version.meets_sql('d')} ORDER BY d.id",
+        (wanted, feature),
+    ).fetchall()
+    return [cast(UUID, row[0]) for row in rows]
+
+
 def serving(connection: Connection, root_key: bytes, function: str) -> list[UUID]:
     """The valid central executors that take `function` (their runner announced its feature and meets the minimum
-    runner version, `current`), by ID."""
-    return current(connection, _announced(connection, executors(connection, root_key), FEATURES[function]))
+    runner version, `current`), by ID (`taking`)."""
+    return taking(connection, executors(connection, root_key), FEATURES[function])
 
 
 def online(connection: Connection, devices: Iterable[UUID], *, now: datetime, online_seconds: int) -> list[UUID]:
