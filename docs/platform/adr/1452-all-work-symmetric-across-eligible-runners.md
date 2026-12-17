@@ -87,7 +87,9 @@ A second placement waits for the first one's commit and counts it.
 It is the audit lock, not a lock of its own: every placement path appends its audit row in the same transaction and takes that lock anyway; a second lock would be taken in either order by different paths and could deadlock.
 The one lock order of the hub puts the audit lock last, after the rows `append_events` locks (`agent_hub.workitems.store.LOCK_ORDER`), so a placement decides only after that step.
 The creation of a task therefore appends its events first and places its main session after them (`agent_hub.tasks.service.create_task`, recorded by `tests/platform/hub/workitems/test_lock_order.py`), as a follow-up prompt already did.
-The candidates themselves are read without the lock, because some paths read them before their row locks (`capacity.rebalance.prepare`).
+The candidates themselves carry no occupancy (`load.candidates` counts nothing), so a placement runs the count once, under the lock (`load.refreshed`).
+A plan made before its row locks (`capacity.room.plan`, for example in `capacity.rebalance.prepare`) reads the count without the lock (`load.refreshed(locked=False)`) and only orders its targets by it.
+The count is one read per table for all candidates, over partial indexes of only the counted rows (`session_device_occupying`, `central_build_device`, migration `20261216220500_central_build_device`).
 
 ### 4. What stays
 
@@ -129,7 +131,7 @@ At most one such request per source device and round, never in a round in which 
 
 - No feature switch: the owner's objective is the order of every environment; placing work unevenly while an equal device is idle is the defect this decision fixes.
 - The audit lock is held from the count to the commit of each placement, a little longer than before; under a burst placements queue behind it as audited writes already do.
-  The hub's bound of 100 ms per call (ADR-1191) is measured with it in the volume suite before a release that carries this change.
+  The hub's bound of 100 ms per call (ADR-1191) was measured with the volume test on one machine, before and after (`docs/platform/hub-call-inventory.md`, V6 and V7, runs 12 to 14).
 - The balancing moves end idle sessions and start them again elsewhere from their checkpoint: a person who writes to such a task sees its next turn start on another device, as after every move of ADR-631.
 - Devices of an older runner without `capacity.move` keep their sessions; they take new work by the order as every other device.
 

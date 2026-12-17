@@ -74,21 +74,29 @@ BUILD_STATES = ("building", "upload")
 HANDED_STATES = ("booked", "running")
 """The states of a handed run that has not ended (`hub.ci_handover`)."""
 
+
+def _literals(states: Sequence[str]) -> str:
+    """The states as an SQL list of literals (`'a', 'b'`): the predicate of a partial index, so a generic plan of the
+    prepared statement uses the index as well (a parameter would not match the predicate)."""
+    return ", ".join(repr(state) for state in states)
+
+
 COUNTS = (
-    "SELECT d.id::text,"
-    " (SELECT count(*) FROM hub.session s WHERE s.device_id = d.id AND s.state = ANY(%(occupying)s))"
-    # the states as literals, the predicate of the partial index `central_build_device`, so a generic plan of the
-    # prepared statement uses it as well (a parameter would not match the predicate)
-    " + (SELECT count(*) FROM hub.central_build b WHERE b.device_id = d.id"
-    f" AND b.state IN ({', '.join(repr(state) for state in BUILD_STATES)})"
-    " AND NOT EXISTS (SELECT 1 FROM hub.central_build n WHERE n.id = b.id AND n.seq > b.seq))"
-    " + (SELECT count(*) FROM hub.ci_handover h WHERE h.target_id = d.id AND h.state = ANY(%(handed)s))"
-    " FROM unnest(%(devices)s::uuid[]) AS d(id)"
+    "SELECT u.device_id::text, count(*) FROM ("
+    " SELECT s.device_id FROM hub.session s WHERE s.device_id = ANY(%(devices)s::uuid[])"
+    f" AND s.state IN ({_literals(OCCUPYING)})"
+    " UNION ALL SELECT b.device_id FROM hub.central_build b WHERE b.device_id = ANY(%(devices)s::uuid[])"
+    f" AND b.state IN ({_literals(BUILD_STATES)})"
+    " AND NOT EXISTS (SELECT 1 FROM hub.central_build n WHERE n.id = b.id AND n.seq > b.seq)"
+    " UNION ALL SELECT h.target_id FROM hub.ci_handover h WHERE h.target_id = ANY(%(devices)s::uuid[])"
+    f" AND h.state IN ({_literals(HANDED_STATES)})"
+    ") u(device_id) GROUP BY u.device_id"
 )
-"""One row per device: its work units (module docstring). The sessions are read through the device's index
-(`session_device`, children included), the builds through `central_build_device` (migration
-`20261216220500_central_build_device`, only the rows of a running build) and the check for a newer row of a build
-through the primary key, the handed runs through `ci_handover_target`."""
+"""The work units of the devices that have any (module docstring), in one read of each table for all devices: the
+sessions through `session_device_occupying`, the builds through `central_build_device` (both partial indexes of
+migration `20261216220500_central_build_device`, only the rows that count) with the primary key for a newer row of a
+build, the handed runs through `ci_handover_target`. The volume test measured the earlier form of one subquery per
+device and table at 9.4 ms in a placement of 42 devices (`docs/platform/hub-call-inventory.md`, V7)."""
 
 
 def lock(connection: Connection) -> None:
@@ -104,15 +112,8 @@ def counts(connection: Connection, device_ids: Sequence[str], *, locked: bool = 
         return {}
     if locked:
         lock(connection)
-    rows = connection.execute(
-        COUNTS,
-        {
-            "occupying": list(OCCUPYING),
-            "handed": list(HANDED_STATES),
-            "devices": list(device_ids),
-        },
-    ).fetchall()
-    return {str(row[0]): int(row[1]) for row in rows}
+    found = {str(row[0]): int(row[1]) for row in connection.execute(COUNTS, {"devices": list(device_ids)}).fetchall()}
+    return {str(device): found.get(str(device), 0) for device in device_ids}
 
 
 def cores(capacity: object) -> int:
