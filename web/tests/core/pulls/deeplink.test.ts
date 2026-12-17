@@ -301,7 +301,8 @@ describe('the lookup of the deep link (findPull)', () => {
     expect(await findPull(t.context, EXAMPLE, [t.org])).toMatchObject({ hits: [], unverified: 1 });
     oneRead(t, [{ wg: t.wg, org: t.org, tag: link.tag, link: { ...link, sealed: null } }]);
     expect(await findPull(t.context, EXAMPLE, [t.org])).toMatchObject({ hits: [], unverified: 1 });
-    // a link of another form is no link: nothing to count, nothing to show
+    // a link of another form is no link row: it is never shown, and it is counted as unverified (`responsibleOf`
+    // counts every link of an answer that does not open as this pull request)
     oneRead(t, [{ wg: t.wg, org: t.org, tag: link.tag, link: { task_id: 'x' } }]);
     expect(await findPull(t.context, EXAMPLE, [t.org])).toMatchObject({ hits: [], unverified: 1 });
   });
