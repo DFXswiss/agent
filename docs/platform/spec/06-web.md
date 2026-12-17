@@ -3842,7 +3842,7 @@ all still shown, in these places:
   The figure VMs reads "VMs in total" with "with reserve, stopped and set aside" below it: the hub's `summary.vms`, the whole inventory.
   Beside online or offline a row says "Paused" for a device with a `pause`.
   Each row also shows its active work, the hub's `active` as "n sessions" and "n active VMs", and a dash where the hub sent none.
-  Below the number of its VMs a row names the groups that hold any in words, for example "1 agent · 4 reserve · 2 stopped".
+  Below the number of its VMs a row names the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped".
   A pool, stopped, set-aside or stale VM counts in the inventory only, never as active work: what is active the hub decides (`03-api.md` §4.11).
   A click on a column orders the rows (a number with the most first, a second click turns it).
   "Show all {n}" leads to the full list.
@@ -3861,7 +3861,7 @@ all still shown, in these places:
   with its count that is closed unless the group needs attention – it holds a VM set aside, or a VM whose memory
   raised an alarm – or the address names it (`?pool=1`); a search (kind, state, organization, workgroup) and a filter
   by state apply to all groups, and a group with a match opens.
-  Its values also show its active work and all its VMs as in its row, the runner's hardware name ("Hardware") where the hub knows one, and for a paused device since when and the reason the operator wrote (never the operator's ID).
+  Its values also show its active work, the number of all its VMs (without the groups, which its disclosures count), the runner's hardware name ("Hardware") for a device named by its label, and for a paused device since when and the reason the operator wrote (never the operator's ID).
   The VMs of a group are a windowed list (list
   `platform.fleet.vms`, three at first, the rest by its control).
   A VM is one line – what it is in words ("Agent

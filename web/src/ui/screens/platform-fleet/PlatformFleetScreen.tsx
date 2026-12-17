@@ -427,18 +427,24 @@ function DeviceName({ item }: { readonly item: DeviceItem }) {
   );
 }
 
-/** The device's VMs as the hub lists them – the whole inventory – with its groups that hold any, in words. */
-function VmTotal({ device }: { readonly device: FleetDevice }) {
+/** The device's VMs as the hub lists them – the whole inventory – with its groups that hold any, in words; without
+ *  them (`groups` false) on the device page, whose group disclosures carry the same counts (06-web.md §12.3b). */
+function VmTotal({ device, groups = true }: { readonly device: FleetDevice; readonly groups?: boolean }) {
   const { t } = useI18n();
   const units = useUnits();
-  const held = GROUPS.filter((group) => device.group_counts[group] > 0);
+  const held = groups ? GROUPS.filter((group) => device.group_counts[group] > 0) : [];
   return (
     <span className="flex min-w-0 flex-col" data-testid="platform-fleet.device.vms" data-total={vmCount(device)}>
       <span>{units.number(vmCount(device))}</span>
       {held.length > 0 && (
         <span className="text-xs text-gray-600" data-testid="platform-fleet.device.vms.groups">
           {held
-            .map((group) => t(`platform-fleet.inventory.${group}`, { count: units.number(device.group_counts[group]) }))
+            .map((group) => {
+              const count = device.group_counts[group];
+              return count === 1
+                ? t(`platform-fleet.inventory.${group}.one`)
+                : t(`platform-fleet.inventory.${group}.many`, { count: units.number(count) });
+            })
             .join(' · ')}
         </span>
       )}
@@ -1071,9 +1077,10 @@ const DEVICE_KEYS = [SEARCH_KEY, 'state'];
 function DeviceDetail({
   device,
   name,
+  shown,
   fleet,
   names,
-}: Omit<DeviceItem, 'shown'> & { readonly fleet: Fleet; readonly names: KnownNames }) {
+}: DeviceItem & { readonly fleet: Fleet; readonly names: KnownNames }) {
   const { t, locale } = useI18n();
   const units = useUnits();
   const latest = device.latest;
@@ -1155,10 +1162,10 @@ function DeviceDetail({
             <ActiveWork device={device} />
           </Metric>
           <Metric label={t('platform-fleet.col.vms')} testId="platform-fleet.device.inventory">
-            <VmTotal device={device} />
+            <VmTotal device={device} groups={false} />
           </Metric>
-          {/* the hardware name the runner proposed: beside a label it tells the model, without one it is the name */}
-          {device.name_hint !== undefined && (
+          {/* the hardware name the runner proposed, beside a label only: without a label it is the page's title */}
+          {shown.source === 'label' && device.name_hint !== undefined && (
             <Metric label={t('platform-fleet.hardware')} testId="platform-fleet.device.hardware">
               {device.name_hint}
             </Metric>
@@ -1414,7 +1421,13 @@ export function PlatformFleetDeviceScreen() {
         </p>
       )}
       {page.fleet !== null && found !== null && (
-        <DeviceDetail device={found.device} name={found.name} fleet={page.fleet} names={page.names} />
+        <DeviceDetail
+          device={found.device}
+          name={found.name}
+          shown={found.shown}
+          fleet={page.fleet}
+          names={page.names}
+        />
       )}
       {page.fleet !== null && found !== null && retire && <RetireSection device={found.device} name={found.name} />}
     </main>

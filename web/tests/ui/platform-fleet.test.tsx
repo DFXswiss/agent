@@ -266,7 +266,7 @@ describe('platform overview: the landing page', () => {
     expect(within(studio).getByTestId('platform-fleet.device.active')).toHaveTextContent(/^3 sessions2 active VMs$/);
     expect(within(studio).getByTestId('platform-fleet.device.vms')).toHaveAttribute('data-total', '5');
     expect(within(studio).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(
-      /^2 agent · 1 reserve · 1 work · 1 set aside$/,
+      /^2 agent VMs · 1 reserve VM · 1 work VM · 1 set aside$/,
     );
     // its hardware name is no other listed device's: no number
     expect(within(studio).getByTestId('platform-fleet.device.link')).toHaveAttribute('data-source', 'hint');
@@ -1363,7 +1363,7 @@ describe('platform overview: devices of one model and their work', () => {
     const row = (device: string) => devices().find((item) => item.dataset.device === device)!;
     expect(within(row(DEVICE)).getByTestId('platform-fleet.device.vms')).toHaveAttribute('data-total', '8');
     expect(within(row(DEVICE)).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(
-      /^1 agent · 4 reserve · 2 stopped · 1 set aside$/,
+      /^1 agent VM · 4 reserve VMs · 2 stopped · 1 set aside$/,
     );
     expect(within(row(DEVICE)).getByTestId('platform-fleet.device.active')).toHaveTextContent(
       /^2 sessions1 active VM$/,
@@ -1421,7 +1421,16 @@ describe('platform overview: devices of one model and their work', () => {
     // the operator who paused it is never named by an ID
     expect(pause.textContent).not.toContain(OWNER);
     expect(screen.getByTestId('platform-fleet.device.work')).toHaveTextContent('0 sessions');
-    expect(screen.getByTestId('platform-fleet.device.inventory')).toHaveTextContent('6 reserve');
+    // the number of all its VMs, without the groups: its group disclosures below count them (one level only)
+    expect(screen.getByTestId('platform-fleet.device.inventory')).toHaveTextContent(/^All VMs7$/);
+    expect(screen.queryByTestId('platform-fleet.device.vms.groups')).toBeNull();
+    cleanup();
+    // a device named by its hardware name shows no "Hardware": the name is the page's title already
+    const hinted = await adminWorld();
+    hinted.client.on(GET, () => model(hinted));
+    mount(hinted, at, `/platform/fleet/${OTHER_DEVICE}`);
+    expect(await screen.findByTestId('platform-fleet.device.title')).toHaveTextContent(/^Mac mini M4 · no. 2$/);
+    expect(screen.queryByTestId('platform-fleet.device.hardware')).toBeNull();
     cleanup();
     // a device without a hardware name and without a pause shows neither
     const other = await adminWorld();
@@ -1446,12 +1455,49 @@ describe('platform overview: devices of one model and their work', () => {
     const row = devices().find((item) => item.dataset.device === DEVICE)!;
     expect(within(row).getByTestId('platform-fleet.device.active')).toHaveTextContent(/^2 Sessions1 aktive VM$/);
     expect(within(row).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(
-      /^1 Agent · 4 Reserve · 2 gestoppt · 1 beiseitegestellt$/,
+      /^1 Agenten-VM · 4 Reserve-VMs · 2 gestoppt · 1 beiseitegestellt$/,
     );
     expect(
       within(screen.getByRole('table'))
         .getAllByRole('columnheader')
         .map((header) => header.textContent),
     ).toEqual(['Gerät', 'Zustand', 'Aktive Arbeit', 'Alle VMs', 'Hinweis', 'CPU', 'Arbeitsspeicher']);
+  });
+
+  it('says one session and one active VM in the singular, in English and German', async () => {
+    const single = (w: OrgWorld) =>
+      fleetBody(w, {
+        devices: [
+          deviceJson({
+            group_counts: { ...NO_GROUPS, agent: 3, pool: 2, work: 1, ci: 1, stopped: 1 },
+            active: { sessions: 1, vms: 1 },
+          }),
+        ],
+        vms: [],
+        summary: { devices: 1, online: 1, paused: 0, vms: 8, memory_alarms: 0, active_vms: 1, active_sessions: 1 },
+      });
+    for (const [locale, figureText, cell, groups] of [
+      [
+        'en',
+        /^Active sessions11 active VM$/,
+        /^1 session1 active VM$/,
+        /^3 agent VMs · 2 reserve VMs · 1 work VM · 1 CI VM · 1 stopped$/,
+      ],
+      [
+        'de',
+        /^Aktive Sessions11 aktive VM$/,
+        /^1 Session1 aktive VM$/,
+        /^3 Agenten-VMs · 2 Reserve-VMs · 1 Work-VM · 1 CI-VM · 1 gestoppt$/,
+      ],
+    ] as const) {
+      const w = await adminWorld();
+      w.client.on(GET, () => single(w));
+      mount(w, at, '/platform/fleet', {}, locale);
+      await waitFor(() => expect(devices()).toHaveLength(1));
+      expect(figure('active')).toHaveTextContent(figureText);
+      expect(within(devices()[0]!).getByTestId('platform-fleet.device.active')).toHaveTextContent(cell);
+      expect(within(devices()[0]!).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(groups);
+      cleanup();
+    }
   });
 });

@@ -189,6 +189,23 @@ describe('the orders of the devices', () => {
     expect(sorted('active')).toEqual([THIRD, OTHER, DEVICE]);
     // all three are fine and online: the open ones before the paused one
     expect(sorted('state')).toEqual([OTHER, THIRD, DEVICE]);
+    // two devices of an older hub, without the figure: equal to each other, both before every device with one, in
+    // both directions of the comparison
+    const FOURTH = '01930014-0000-7000-8000-000000000017';
+    const older = parseFleet({
+      ...EMPTY,
+      devices: [
+        deviceJson({ device_id: THIRD }),
+        deviceJson({ device_id: OTHER, active: { sessions: 0, vms: 0 } }),
+        deviceJson({ device_id: FOURTH }),
+      ],
+    }).devices;
+    const compare = deviceOrder('active', () => '', 'en');
+    expect(compare(older[0]!, older[2]!)).toBe(0);
+    expect(compare(older[2]!, older[0]!)).toBe(0);
+    expect(compare(older[0]!, older[1]!)).toBeLessThan(0);
+    expect(compare(older[1]!, older[2]!)).toBeGreaterThan(0);
+    expect([...older].sort(compare).map((device) => device.device_id)).toEqual([THIRD, FOURTH, OTHER]);
   });
 });
 
