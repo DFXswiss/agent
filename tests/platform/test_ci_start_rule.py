@@ -5988,7 +5988,7 @@ def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> No
     recipe = makefile.split("\nplatform-static-web:\n")[1].split("\n\n")[0].split("\n")
     assert tuple(recipe) == WEB_STATIC_RECIPE
     assert "npm run lint && npm run typecheck" in makefile.split("\nplatform-web:\n")[1].split("\n\n")[0]
-    # the same commands as the heavy suite of the E2E harness, so the light job checks what the release gate checks
+    # the same commands as the local `make platform-e2e`, so the light job checks what that target checks
     e2e = makefile.split("\nplatform-e2e:\n")[1].split("\n\n")[0]
     assert WEB_STATIC_RECIPE[2] in e2e.split("\n")
     assert "\tcd $(E2E) && ruff check . && ruff format --check . && MYPYPATH=.:tests mypy --strict " in e2e
