@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import uuid
 from pathlib import Path
 
+import psycopg
 import pytest
 
 from agent_cli.pg import PgError, create_database, require_loopback_dsn
@@ -279,6 +281,301 @@ def test_apply_replica_row_updates_own_ping_ack(tmp_path: Path) -> None:
         }
     )
     assert store.row("ping", pid)["acked_at"] == "2026-08-13T12:00:01Z"
+
+
+def _own_ping(store: Store, pid: str, acked_at: str | None = None) -> dict:
+    payload = {
+        "id": pid,
+        "from_login": "alice",
+        "to_login": "bob",
+        "kind": "review-request",
+        "task_id": "task-1",
+        "body": "please review",
+        "created_at": "2026-08-13T12:00:00Z",
+        "acked_at": acked_at,
+    }
+    store.write("ping", "insert", pid, payload)
+    return payload
+
+
+def _own_snapshot(store: Store, pid: str, payload: object) -> dict:
+    return {
+        "table": "ping",
+        "row_id": pid,
+        "origin_device_id": store.device_id(),
+        "payload": payload,
+        "updated_at": "2099-01-01T00:00:00Z",
+    }
+
+
+def _stored(store: Store, pid: str) -> dict:
+    row = store.row("ping", pid)
+    assert row is not None
+    row.pop("_origin_device_id")
+    return row
+
+
+def test_own_ping_snapshot_without_local_row_is_dropped(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    store.apply_replica_row(
+        _own_snapshot(
+            store,
+            "fabricated",
+            {"id": "fabricated", "from_login": "alice", "to_login": "bob", "acked_at": "2026-08-13T12:00:01Z"},
+        )
+    )
+    assert store.row("ping", "fabricated") is None
+
+
+def test_own_ping_snapshot_does_not_touch_a_foreign_row_with_the_same_id(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    foreign = {"id": "p", "from_login": "carol", "to_login": "alice", "acked_at": None}
+    store.apply_replica_row(
+        {
+            "table": "ping",
+            "row_id": "p",
+            "origin_device_id": "sender-device",
+            "payload": foreign,
+            "updated_at": "2026-08-13T12:00:00Z",
+        }
+    )
+    store.apply_replica_row(_own_snapshot(store, "p", {**foreign, "acked_at": "2026-08-13T12:00:01Z"}))
+    row = store.row("ping", "p")
+    assert row["acked_at"] is None
+    assert row["_origin_device_id"] == "sender-device"
+
+
+def test_own_ping_snapshot_applies_only_acked_at(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    original = _own_ping(store, "p")
+    store.apply_replica_row(
+        _own_snapshot(
+            store,
+            "p",
+            {
+                "id": "p",
+                "from_login": "mallory",
+                "to_login": "eve",
+                "kind": "question",
+                "task_id": "task-evil",
+                "body": "rewritten",
+                "created_at": "2000-01-01T00:00:00Z",
+                "injected": True,
+                "acked_at": "2026-08-13T12:00:01Z",
+            },
+        )
+    )
+    assert _stored(store, "p") == {**original, "acked_at": "2026-08-13T12:00:01Z"}
+
+
+def test_own_ping_snapshot_never_clears_or_moves_ack_backwards(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    original = _own_ping(store, "p", acked_at="2026-08-13T12:00:05Z")
+    for stale in (None, "", "2026-08-13T12:00:01Z", "2026-08-13T12:00:05Z", "not a time", 17):
+        store.apply_replica_row(_own_snapshot(store, "p", {**original, "acked_at": stale}))
+        assert _stored(store, "p")["acked_at"] == "2026-08-13T12:00:05Z"
+    store.apply_replica_row(_own_snapshot(store, "p", {**original, "body": "x"}))
+    assert _stored(store, "p") == original
+    # The same instant written with an offset is not newer either.
+    store.apply_replica_row(_own_snapshot(store, "p", {**original, "acked_at": "2026-08-13T14:00:05+02:00"}))
+    assert _stored(store, "p")["acked_at"] == "2026-08-13T12:00:05Z"
+    store.apply_replica_row(_own_snapshot(store, "p", {**original, "acked_at": "2026-08-13T12:00:09Z"}))
+    assert _stored(store, "p")["acked_at"] == "2026-08-13T12:00:09Z"
+
+
+def test_own_ping_snapshot_compares_a_naive_ack_as_utc(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    original = _own_ping(store, "p", acked_at="2026-08-13T12:00:05")
+    store.apply_replica_row(_own_snapshot(store, "p", {**original, "acked_at": "2026-08-13T12:00:04Z"}))
+    assert _stored(store, "p")["acked_at"] == "2026-08-13T12:00:05"
+    store.apply_replica_row(_own_snapshot(store, "p", {**original, "acked_at": "2026-08-13T12:00:06Z"}))
+    assert _stored(store, "p")["acked_at"] == "2026-08-13T12:00:06Z"
+
+
+def test_own_ping_snapshot_keeps_a_malformed_local_ack(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    original = _own_ping(store, "p", acked_at="garbled")
+    store.apply_replica_row(_own_snapshot(store, "p", {**original, "acked_at": "2026-08-13T12:00:06Z"}))
+    assert _stored(store, "p")["acked_at"] == "garbled"
+
+
+def test_own_ping_snapshot_drops_non_object_payloads(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    original = _own_ping(store, "p")
+    store.apply_replica_row(_own_snapshot(store, "p", ["acked_at", "2026-08-13T12:00:06Z"]))
+    assert _stored(store, "p") == original
+    store.conn.execute(
+        "UPDATE row_data SET payload = %s WHERE table_name = 'ping' AND row_id = 'p'", ('"text"',)
+    )
+    store.apply_replica_row(_own_snapshot(store, "p", {**original, "acked_at": "2026-08-13T12:00:06Z"}))
+    found = store.conn.execute(
+        "SELECT payload FROM row_data WHERE table_name = 'ping' AND row_id = 'p'"
+    ).fetchone()
+    assert found["payload"] == '"text"'
+
+
+def test_own_snapshot_of_another_table_is_still_dropped(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    store.write("task", "insert", "t1", {"id": "t1", "title": "mine"})
+    store.apply_replica_row(
+        {
+            "table": "task",
+            "row_id": "t1",
+            "origin_device_id": store.device_id(),
+            "payload": {"id": "t1", "title": "hub"},
+            "updated_at": "2099-01-01T00:00:00Z",
+        }
+    )
+    store.apply_replica_row(
+        {
+            "table": "task",
+            "row_id": "t2",
+            "origin_device_id": store.device_id(),
+            "payload": {"id": "t2", "title": "hub"},
+            "updated_at": "2099-01-01T00:00:00Z",
+        }
+    )
+    assert store.row("task", "t1")["title"] == "mine"
+    assert store.row("task", "t2") is None
+
+
+def test_foreign_ping_snapshot_behaviour_is_unchanged(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+
+    def snapshot(payload: object, updated_at: str) -> dict:
+        return {
+            "table": "ping",
+            "row_id": "p",
+            "origin_device_id": "sender-device",
+            "payload": payload,
+            "updated_at": updated_at,
+        }
+
+    base = {"id": "p", "from_login": "carol", "to_login": "alice", "body": "hi", "acked_at": None}
+    store.apply_replica_row(snapshot(base, "2026-08-13T12:00:00Z"))
+    assert store.row("ping", "p")["body"] == "hi"
+    # The sender may edit its ping; an older snapshot time still applies for pings.
+    store.apply_replica_row(snapshot({**base, "body": "edited"}, "2026-08-13T11:00:00Z"))
+    assert store.row("ping", "p")["body"] == "edited"
+    store.apply_replica_row(snapshot({**base, "acked_at": "2026-08-13T12:01:00Z"}, "2026-08-13T12:01:00Z"))
+    assert store.row("ping", "p")["acked_at"] == "2026-08-13T12:01:00Z"
+    # A snapshot without an ack keeps the stored ack but takes the other fields.
+    store.apply_replica_row(snapshot({**base, "body": "again"}, "2026-08-13T12:02:00Z"))
+    row = store.row("ping", "p")
+    assert row["acked_at"] == "2026-08-13T12:01:00Z"
+    assert row["body"] == "again"
+    # A non-object payload is stored as before, and a later merge fails loud on it.
+    store.apply_replica_row(snapshot("raw", "2026-08-13T12:03:00Z"))
+    with pytest.raises(StoreError, match="not an object"):
+        store.apply_replica_row(snapshot(base, "2026-08-13T12:04:00Z"))
+
+
+def test_apply_replica_row_remaining_paths(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    with pytest.raises(StoreError, match="missing table"):
+        store.apply_replica_row({"row_id": "x", "origin_device_id": "teammate", "payload": {}})
+    store.write("session", "insert", "mine", {"id": "mine", "kind": "human", "status": "active"})
+
+    def mail(row_id: str, inner: dict, kind: str = "message") -> dict:
+        return {
+            "table": "activity",
+            "row_id": row_id,
+            "origin_device_id": "teammate",
+            "payload": {"id": row_id, "type": kind, "session_id": "theirs", "payload": inner},
+            "updated_at": "2026-08-13T12:00:00Z",
+        }
+
+    # Without a relay login no `_github_login` is set; wake=False claims the owned wake.
+    store.apply_replica_row(mail("owned", {"to_session": "mine"}), wake=False)
+    assert "_github_login" not in store.row("activity", "owned")
+    store.apply_replica_row(mail("foreign", {"to_session": "theirs"}), wake=False)
+    store.apply_replica_row(mail("no-target", {}), wake=False)
+    store.apply_replica_row(mail("other-type", {"to_session": "mine"}, kind="note"), wake=False)
+    queued = store.conn.execute(
+        "SELECT activity_id, delivered_at FROM wake_queue ORDER BY activity_id"
+    ).fetchall()
+    assert [row["activity_id"] for row in queued] == ["owned"]
+    assert queued[0]["delivered_at"] is not None
+
+
+def _hold_ping_row(store: Store, pid: str, payload: dict):
+    """Another process: an uncommitted write of the ping that holds its row lock."""
+    other = psycopg.connect(store.dsn, autocommit=False)
+    other.execute(
+        "UPDATE row_data SET payload = %s WHERE table_name = 'ping' AND row_id = %s",
+        (json.dumps(payload), pid),
+    )
+    return other
+
+
+def _run_blocked(call) -> threading.Thread:
+    errors: list[BaseException] = []
+
+    def run() -> None:
+        try:
+            call()
+        except BaseException as exc:  # pragma: no cover - surfaced by the assert below
+            errors.append(exc)
+
+    worker = threading.Thread(target=run, daemon=True)
+    worker.errors = errors  # type: ignore[attr-defined]
+    worker.start()
+    worker.join(0.5)
+    assert worker.is_alive(), "the merge must wait for the other process's transaction"
+    return worker
+
+
+def test_foreign_ping_ack_merge_waits_for_a_concurrent_ack(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    base = {"id": "p", "from_login": "carol", "to_login": "alice", "body": "hi", "acked_at": None}
+    store.apply_replica_row(
+        {
+            "table": "ping",
+            "row_id": "p",
+            "origin_device_id": "sender-device",
+            "payload": base,
+            "updated_at": "2026-08-13T12:00:00Z",
+        }
+    )
+    other = _hold_ping_row(store, "p", {**base, "acked_at": "2026-08-13T12:01:00Z"})
+    try:
+        worker = _run_blocked(
+            lambda: store.apply_replica_row(
+                {
+                    "table": "ping",
+                    "row_id": "p",
+                    "origin_device_id": "sender-device",
+                    "payload": base,
+                    "updated_at": "2026-08-13T12:02:00Z",
+                }
+            )
+        )
+        other.commit()
+    finally:
+        other.close()
+    worker.join(10)
+    assert not worker.is_alive()
+    assert worker.errors == []  # type: ignore[attr-defined]
+    assert store.row("ping", "p")["acked_at"] == "2026-08-13T12:01:00Z"
+
+
+def test_own_ping_ack_merge_waits_for_a_concurrent_newer_ack(tmp_path: Path) -> None:
+    store = Store(tmp_path)
+    original = _own_ping(store, "p")
+    other = _hold_ping_row(store, "p", {**original, "acked_at": "2026-08-13T12:00:09Z"})
+    try:
+        worker = _run_blocked(
+            lambda: store.apply_replica_row(
+                _own_snapshot(store, "p", {**original, "acked_at": "2026-08-13T12:00:05Z"})
+            )
+        )
+        other.commit()
+    finally:
+        other.close()
+    worker.join(10)
+    assert not worker.is_alive()
+    assert worker.errors == []  # type: ignore[attr-defined]
+    assert _stored(store, "p")["acked_at"] == "2026-08-13T12:00:09Z"
 
 
 def test_replica_mail_preserves_only_relay_authenticated_github_login(tmp_path: Path) -> None:
