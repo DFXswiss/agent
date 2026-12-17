@@ -388,7 +388,9 @@ describe('Who used how much', () => {
       hub(undefined, () => ({ ...RUNNER_USAGE, pending: PENDING })),
     );
     const note = await screen.findByTestId('monitoring.runners.pending');
-    expect(note.textContent).toMatch(/^The use from \S.* to \S.* is still being computed and is not yet in these figures\.$/);
+    expect(note.textContent).toMatch(
+      /^The use from \S.* to \S.* is still being computed and is not yet in these figures\.$/,
+    );
     // the figures stay the hub's
     expect(screen.getByTestId('monitoring.runners.overview.figure.people')).toHaveTextContent('2');
   });

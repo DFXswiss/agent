@@ -315,15 +315,16 @@ describe('the decision of the hub as the client reads it', () => {
     expect(found?.chosen?.measuredAt).toBe(Date.parse('2026-12-04T09:55:00.000Z'));
   });
 
-  it('reads the owner\'s own subscription as a candidate without a name (ADR-818 amendment 2026-12-16)', () => {
+  it("reads the owner's own subscription as a candidate without a name (ADR-818 amendment 2026-12-16)", () => {
     const refused = candidate(null, { source: 'own', eligible: false, reason: 'blocked' });
     const competed = candidate(32.5, { source: 'own' });
     const found = accessDecision(decision(candidate(36), { candidates: [competed, refused] }))!;
-    expect(found.candidates.map((item) => [item.source, item.subscriptionId, item.label, item.eligible, item.reason]))
-      .toEqual([
-        ['own', null, null, true, null],
-        ['own', null, null, false, 'blocked'],
-      ]);
+    expect(
+      found.candidates.map((item) => [item.source, item.subscriptionId, item.label, item.eligible, item.reason]),
+    ).toEqual([
+      ['own', null, null, true, null],
+      ['own', null, null, false, 'blocked'],
+    ]);
     expect(found.candidates[0]!.freePercent).toBe(32.5);
   });
 
