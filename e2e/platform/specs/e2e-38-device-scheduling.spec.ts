@@ -90,7 +90,7 @@ const allowedBy = (rows: readonly Unit[]): string[] => {
 const OCCUPYING = `('requested', 'vm_assigning', 'vm_ready', 'sandbox_ready', 'agent_starting', 'prompt_delivering',
   'working', 'idle', 'resuming', 'stopping')`;
 
-test('@E2E-38 @R-0.3 @R-0.4 @R-3.3 @R-7.8 @R-14.6 @R-P.5 @needs-vm the scheduler places by the lowest stored load score, a running VM attracts nothing and only assigned devices are candidates', async ({
+test('@E2E-38 @R-0.3 @R-0.4 @R-3.3 @R-7.8 @R-14.6 @R-P.5 @needs-vm the scheduler places by the fewest work units, then the lowest stored load score, a running VM attracts nothing and only assigned devices are candidates', async ({
   page,
   e2e,
   orchestrator,
