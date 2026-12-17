@@ -503,6 +503,7 @@ jobs:
                           start(repo, SUITES, head, lambda: release_runs(repo, head))
                           return
                       time.sleep(poll_seconds())
+                      check_superseded(repo)
                   return
               for workflow in HEAVY:
                   if counted_runs(repo, workflow, head):
