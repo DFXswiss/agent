@@ -5,6 +5,7 @@ hub's process, on a real PostgreSQL."""
 
 from __future__ import annotations
 
+import json
 import statistics
 import time
 from collections.abc import Callable
@@ -108,14 +109,14 @@ def test_every_read_stays_below_100_ms_at_the_95th_percentile(owner: psycopg.Con
     counted = sum(1 for n in range(1, PULLS + 1) if n % 7 != 6) - sum(1 for n in range(1, IGNORED + 1) if n % 7 != 6)
     assert summary["totals"]["open"] == REPOS * counted
     assert summary["ignored"] == REPOS * IGNORED
-    assert len(read.pulls(owner, ORG, USER, read.Filter())["pulls"]) == read.PULLS_MAX
-    assert len(read.pulls(owner, ORG, USER, read.Filter(ignored=True))["pulls"]) == REPOS * IGNORED
+    assert len(json.loads(read.pulls(owner, ORG, USER, read.Filter()))["pulls"]) == read.PULLS_MAX
+    assert len(json.loads(read.pulls(owner, ORG, USER, read.Filter(ignored=True)))["pulls"]) == REPOS * IGNORED
     # `task=none` answers exactly the open non-release pull requests the rule names no task for (all on one page)
     every = owner.execute("SELECT repo_id, number FROM hub.core_pull WHERE org_id = %s", (ORG,)).fetchall()
     responsible = tasks.responsible(owner, ORG, [(row[0], row[1]) for row in every])
     numbers = {pull[1] for pull, found in responsible.items() if found is None}
     assert numbers == set(range(NO_TASK_EVERY, PULLS + 1, NO_TASK_EVERY))
-    none = read.pulls(owner, ORG, USER, read.Filter(no_task=True))
+    none = json.loads(read.pulls(owner, ORG, USER, read.Filter(no_task=True)))
     assert not none["more"]
     assert {(item["repo"], item["number"]) for item in none["pulls"]} == {
         (f"dfxswiss/repo-{r}", n) for r in range(1, REPOS + 1) for n in numbers if n % 7 != 6

@@ -32,7 +32,7 @@ from datetime import datetime
 from typing import Annotated, Any, cast
 from uuid import UUID
 
-from fastapi import Query
+from fastapi import Query, Response
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
 from agent_hub.audit.chain import AuditRow, append_audit
@@ -186,7 +186,7 @@ async def get_pulls(
     task: str | None = None,
     ignored: str | None = None,
     after: str | None = None,
-) -> dict[str, Any]:
+) -> Response:
     found = read.Filter(
         repo=None if repo is None else cast(str, _match("repo", repo, REPO_RE, ALIAS_RE)).lower(),
         state=_choice("state", state, STATES) or "open",
@@ -199,9 +199,11 @@ async def get_pulls(
         ignored=_flag("ignored", ignored) is True,
         after=_id("after", after),
     )
-    return await _read(
+    # the body comes encoded from the statement (`read.pulls`): its up to 1,000 objects are neither decoded nor encoded
+    body = await _read(
         context, principal, org, "pulls", lambda connection, org_id, user: read.pulls(connection, org_id, user, found)
     )
+    return Response(body, media_type="application/json")
 
 
 @router.get("/v1/orgs/{org}/pulls/changes", auth="browser", right="org:member", read_resource="org.pull_changes")

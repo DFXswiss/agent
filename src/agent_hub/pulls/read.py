@@ -3,7 +3,8 @@
 The routes (`agent_hub.pulls.routes`) check the right first and then call one of these functions, which runs exactly
 one statement over the columns written at write time (class, `counted`, `merge_ready`, `ci`, `mergeable`) and only
 formats what it read: the hub answers from no copy in memory, and the client computes no figure (E-58, CONTRIBUTING
-"The frontend shows what the database holds").
+"The frontend shows what the database holds"). A pull request of `pulls` and `pull` is formatted by the statement
+itself (`pull_object`); `pulls` answers the encoded body.
 
 - `summary`: per listed repository of the organization its facts, its reader state with its details, its listed
   branches with their CI, `blocked` (a red `develop` or `staging`, ADR-1035 section 6) and the counts of its open
@@ -35,7 +36,8 @@ release or not) and only their changes. Each pull request says whether the calle
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, LiteralString
@@ -53,17 +55,38 @@ COUNTS = ("open", "draft", "conflict", "red", "merge_ready", "superseded", "rele
 BLOCKING = ("develop", "staging")
 """A red CI on one of these branches blocks every merge there (ADR-1035 section 6)."""
 
-PULL_COLUMNS: LiteralString = (
-    "p.id, r.full_name, r.alias, p.number, p.title, p.author, p.draft, p.labels, p.state, p.base, p.head, p.head_sha,"
-    " p.merged_by, p.created_at, p.updated_at, p.merged_at, p.closed_at, p.review_decision, p.mergeable,"
-    " p.mergeable_head_sha, p.mergeable_base_sha, p.mergeable_current, p.mergeable_pending_since, p.ci, p.ci_counts,"
-    " p.review1_count, p.review1_result, p.review1_head_sha, p.review1_on_head, p.review2_count, p.review2_result,"
-    " p.review2_head_sha, p.review2_on_head, p.comments, p.comment_id, p.comment_author, p.comment_at, p.class,"
-    " p.counted, p.merge_ready, p.release, p.read_at, p.written_by, p.delivery_seq, " + tasks.RESPONSIBLE_COLUMNS
+_REVIEW = (
+    "json_build_object('count', p.{n}_count, 'result', p.{n}_result, 'head_sha', p.{n}_head_sha,"
+    " 'on_head', p.{n}_on_head)"
 )
-"""The columns of a pull request with its repository and responsible task (`_pull` reads them in this order)."""
-PULL_WIDTH = 52
-"""The number of `PULL_COLUMNS`: 44 of the pull request, 8 of its task (`tasks.RESPONSIBLE_COLUMNS`)."""
+
+
+def pull_object(ignored: LiteralString) -> LiteralString:
+    """A pull request `p` of the repository `r` with its responsible task (`TASK_JOIN`, `tasks.RESPONSIBLE_OBJECT`) and
+    `ignored` (an SQL truth value) as the routes answer it (03-api.md section 4.20): one JSON object built in the
+    statement, with every stored field of section 4 and the times as `format_time` writes them (`tasks.json_time`).
+    The list formats its up to 1,000 rows in the statement and only joins their texts (ADR-1191 section 6: decoding
+    52 columns per row and formatting them in Python cost the list its 100 ms in the timing test of release #1434)."""
+    time = tasks.json_time
+    return (
+        "json_build_object('id', p.id, 'repo', r.full_name, 'alias', r.alias, 'number', p.number, 'title', p.title,"
+        " 'author', p.author, 'draft', p.draft, 'labels', p.labels, 'state', p.state, 'base', p.base, 'head', p.head,"
+        " 'head_sha', p.head_sha, 'merged_by', p.merged_by, 'created_at', " + time("p.created_at") + ","
+        " 'updated_at', " + time("p.updated_at") + ", 'merged_at', " + time("p.merged_at") + ","
+        " 'closed_at', " + time("p.closed_at") + ", 'review_decision', p.review_decision, 'mergeable', p.mergeable,"
+        " 'mergeable_for', CASE WHEN p.mergeable_head_sha IS NOT NULL THEN json_build_object('head_sha',"
+        " p.mergeable_head_sha, 'base_sha', p.mergeable_base_sha) END, 'mergeable_current', p.mergeable_current,"
+        " 'mergeable_pending_since', " + time("p.mergeable_pending_since") + ", 'ci', p.ci, 'ci_counts', p.ci_counts,"
+        " 'review1', " + _REVIEW.format(n="review1") + ", 'review2', " + _REVIEW.format(n="review2") + ","
+        " 'comments', p.comments, 'comment', CASE WHEN p.comment_id IS NOT NULL THEN json_build_object('id',"
+        " p.comment_id, 'author', p.comment_author, 'at', " + time("p.comment_at") + ") END, 'class', p.class,"
+        " 'counted', p.counted, 'merge_ready', p.merge_ready, 'release', p.release, 'read_at', "
+        + time("p.read_at")
+        + ","
+        " 'written_by', p.written_by, 'delivery_seq', p.delivery_seq, 'task', " + tasks.RESPONSIBLE_OBJECT + ","
+        " 'ignored', " + ignored + ")"
+    )
+
 
 TASK_JOIN: LiteralString = tasks.responsible_join(repo="p.repo_id", number="p.number", title="p.title")
 """The responsible task of `p` (`agent_hub.pulls.tasks.responsible_join`, ADR-1137 section 6)."""
@@ -104,7 +127,7 @@ SUMMARY: LiteralString = (
 
 PULL: LiteralString = (
     "SELECT "
-    + PULL_COLUMNS
+    + pull_object(IGNORED)
     + ", (SELECT coalesce(jsonb_agg(jsonb_build_object('kind', c.kind, 'name', c.name, 'workflow', c.workflow,"
     " 'status', c.status, 'conclusion', c.conclusion, 'github_id', c.github_id, 'started_at', c.started_at,"
     " 'completed_at', c.completed_at, 'updated_at', c.updated_at, 'heavy', c.heavy, 'read_at', c.read_at)"
@@ -113,9 +136,8 @@ PULL: LiteralString = (
     " (SELECT coalesce(jsonb_agg(jsonb_build_object('comment_id', v.comment_id, 'run', v.run, 'head_sha', v.head_sha,"
     " 'result', v.result, 'defects', v.defects, 'author', v.author, 'at', v.at, 'read_at', v.read_at)"
     " ORDER BY v.at, v.comment_id), '[]'::jsonb)"
-    " FROM hub.core_review v WHERE v.repo_id = p.repo_id AND v.number = p.number), "
-    + IGNORED
-    + " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
+    " FROM hub.core_review v WHERE v.repo_id = p.repo_id AND v.number = p.number)"
+    " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
     + TASK_JOIN
     + " WHERE r.org_id = %(org)s AND r.unlisted_at IS NULL AND r.full_name = %(name)s AND p.number = %(number)s"
 )
@@ -182,65 +204,6 @@ def _json_time(value: str | None) -> str | None:
     return None if value is None else format_time(datetime.fromisoformat(value))
 
 
-def _task(row: Sequence[Any]) -> dict[str, Any] | None:
-    """The responsible task as the routes answer it (03-api.md section 4.20): the fields ADR-1137 section 6 names."""
-    found = tasks.answer(row)
-    if found is None:
-        return None
-    return {
-        "id": found["task_id"],
-        **{name: found[name] for name in ("number", "state", "last_activity_at", "living", "via", "source", "role")},
-    }
-
-
-def _review(count: int, result: str | None, head_sha: str | None, on_head: bool) -> dict[str, Any]:
-    return {"count": int(count), "result": result, "head_sha": head_sha, "on_head": on_head}
-
-
-def _pull(row: Sequence[Any]) -> dict[str, Any]:
-    """One pull request of `PULL_COLUMNS` (its first `PULL_WIDTH` values)."""
-    mergeable_for = None if row[19] is None else {"head_sha": row[19], "base_sha": row[20]}
-    comment = None if row[34] is None else {"id": int(row[34]), "author": row[35], "at": _time(row[36])}
-    return {
-        "id": str(row[0]),
-        "repo": row[1],
-        "alias": row[2],
-        "number": int(row[3]),
-        "title": row[4],
-        "author": row[5],
-        "draft": row[6],
-        "labels": list(row[7]),
-        "state": row[8],
-        "base": row[9],
-        "head": row[10],
-        "head_sha": row[11],
-        "merged_by": row[12],
-        "created_at": _time(row[13]),
-        "updated_at": _time(row[14]),
-        "merged_at": _time(row[15]),
-        "closed_at": _time(row[16]),
-        "review_decision": row[17],
-        "mergeable": row[18],
-        "mergeable_for": mergeable_for,
-        "mergeable_current": row[21],
-        "mergeable_pending_since": _time(row[22]),
-        "ci": row[23],
-        "ci_counts": row[24],
-        "review1": _review(row[25], row[26], row[27], row[28]),
-        "review2": _review(row[29], row[30], row[31], row[32]),
-        "comments": int(row[33]),
-        "comment": comment,
-        "class": row[37],
-        "counted": row[38],
-        "merge_ready": row[39],
-        "release": row[40],
-        "read_at": _time(row[41]),
-        "written_by": row[42],
-        "delivery_seq": None if row[43] is None else int(row[43]),
-        "task": _task(row[44:PULL_WIDTH]),
-    }
-
-
 def _branch(item: Mapping[str, Any]) -> dict[str, Any]:
     return {**item, "read_at": _json_time(item["read_at"])}
 
@@ -303,8 +266,10 @@ def _release(found: Filter) -> bool | None:
     return found.pull_class == "release"
 
 
-def pulls(connection: Any, org: UUID, user: UUID, found: Filter) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/pulls` (module docstring): the list of `user`."""
+def pulls(connection: Any, org: UUID, user: UUID, found: Filter) -> bytes:
+    """`GET /v1/orgs/{org}/pulls` (module docstring): the list of `user`, as the JSON body of the answer
+    (`{"pulls", "more", "next"}`): each pull request is the text of its object built by the statement
+    (`pull_object`), joined into the body without decoding it."""
     _after(connection, KNOWN_PULL, org, found.after)
     clauses: list[LiteralString] = [
         "r.org_id = %(org)s",
@@ -335,18 +300,19 @@ def pulls(connection: Any, org: UUID, user: UUID, found: Filter) -> dict[str, An
     # the page first, the responsible task only of its rows: joined over the filter, the planner may find the task of
     # every pull request of the organization before it filters (`ignored=1`: 50,000 for 500, ADR-1137 section 7)
     query: LiteralString = (
-        "SELECT "
-        + PULL_COLUMNS
-        + " FROM (SELECT p.* FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id WHERE "
+        "SELECT p.id, "
+        + pull_object("true" if found.ignored else "false")
+        + "::text FROM (SELECT p.* FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id WHERE "
         + " AND ".join(clauses)
         + " ORDER BY p.repo_id DESC, p.number DESC LIMIT %(limit)s) p JOIN hub.core_repo r ON r.id = p.repo_id"
         + TASK_JOIN
         + " ORDER BY p.repo_id DESC, p.number DESC"
     )
     rows = connection.execute(query, params).fetchall()
-    items = [{**_pull(row), "ignored": found.ignored} for row in rows[:PULLS_MAX]]
     more = len(rows) > PULLS_MAX
-    return {"pulls": items, "more": more, "next": items[-1]["id"] if more else None}
+    tail = {"more": more, "next": str(rows[PULLS_MAX - 1][0]) if more else None}
+    items = ",".join(row[1] for row in rows[:PULLS_MAX])
+    return f'{{"pulls":[{items}],{json.dumps(tail, separators=(",", ":"))[1:]}'.encode()
 
 
 def pull(connection: Any, org: UUID, user: UUID, full_name: str, number: int) -> dict[str, Any]:
@@ -355,17 +321,16 @@ def pull(connection: Any, org: UUID, user: UUID, full_name: str, number: int) ->
     row = connection.execute(PULL, {"org": org, "user": user, "name": full_name, "number": number}).fetchone()
     if row is None:
         raise HubError("not_found")
-    item = _pull(row)
-    item["ignored"] = row[PULL_WIDTH + 2]
+    item: dict[str, Any] = row[0]
     item["checks"] = [
         {
             **check,
             **{name: _json_time(check[name]) for name in ("started_at", "completed_at", "updated_at", "read_at")},
         }
-        for check in row[PULL_WIDTH]
+        for check in row[1]
     ]
     item["reviews"] = [
-        {**review, **{name: _json_time(review[name]) for name in ("at", "read_at")}} for review in row[PULL_WIDTH + 1]
+        {**review, **{name: _json_time(review[name]) for name in ("at", "read_at")}} for review in row[2]
     ]
     return item
 

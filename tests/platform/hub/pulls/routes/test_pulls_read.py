@@ -453,7 +453,7 @@ def test_a_title_names_the_task_before_the_reader_wrote_its_row(desk: Desk, seed
 
 
 def test_a_task_lives_by_its_main_session_not_by_a_subagent(desk: Desk, seed: Seed) -> None:
-    """Fails when `living` reads the newest session of any depth (`agent_hub.pulls.read.PULL_COLUMNS`)."""
+    """Fails when `living` reads the newest session of any depth (`agent_hub.pulls.tasks.RESPONSIBLE_OBJECT`)."""
     ids = estate(desk, seed)
     scene = desk.scene
     task = seed.task(scene.wg, scene.writer.id, state="working", session="stopped")

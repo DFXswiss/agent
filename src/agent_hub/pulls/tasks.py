@@ -282,6 +282,30 @@ RESPONSIBLE_COLUMNS: LiteralString = (
     " ORDER BY s.created_at DESC, s.id DESC LIMIT 1)"
 )
 """The 8 columns of the responsible task of `responsible_join`, in the order `answer` takes them."""
+
+TIME_FORMAT: LiteralString = '\'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"\''
+"""`agent_hub.crypto.encoding.format_time` as a `to_char` pattern: UTC, milliseconds cut (not rounded), `Z`."""
+
+
+def json_time(column: str) -> str:
+    """The SQL text of the timestamptz `column` as `format_time` writes it (`TIME_FORMAT`), null for null."""
+    return f"to_char({column} AT TIME ZONE 'UTC', {TIME_FORMAT})"
+
+
+_ENDING = ", ".join(f"'{state}'" for state in sorted(ENDING))
+_VIA = "COALESCE(tk.via, CASE WHEN tm.n = 1 THEN 'title' END)"
+RESPONSIBLE_OBJECT: LiteralString = (
+    "CASE WHEN t.id IS NOT NULL THEN json_build_object('id', t.id, 'number', t.number, 'state', t.state,"
+    " 'last_activity_at', " + json_time("t.last_activity_at") + ", 'living', t.state <> 'closed' AND COALESCE("
+    "(SELECT s.state FROM hub.session s WHERE s.task_id = t.id AND s.depth = 0"
+    f" ORDER BY s.created_at DESC, s.id DESC LIMIT 1) NOT IN ({_ENDING}), false),"
+    f" 'via', {_VIA}, 'source', CASE WHEN {_VIA} = 'title' THEN 'title' ELSE 'operation' END, 'role', tk.role) END"
+)
+"""The responsible task of `responsible_join` as the read routes answer it (03-api.md section 4.20), a JSON object
+built in the statement, null without a task: what `answer` gives for `RESPONSIBLE_COLUMNS` without `at`, under the
+key `id` for `task_id` (`agent_hub.pulls.read.PULL_OBJECT`). The list of 1,000 pull requests formats them in the
+statement, not per row in Python (ADR-1191 section 6: 105 ms at the 95th percentile in the timing test of release
+#1434)."""
 RESPONSIBLE: LiteralString = (
     "WITH wanted(repo_id, number) AS (SELECT * FROM unnest(%(repos)s::uuid[], %(numbers)s::int[]))"
     " SELECT w.repo_id, w.number, "

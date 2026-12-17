@@ -4,7 +4,7 @@
 // request `github.pull_status` is gone).
 //
 // - `isHubPull`: a row of `GET /v1/orgs/{org}/pulls/{owner}/{name}/{number}` as far as the view reads it
-//   (`agent_hub.pulls.read._pull`; the route answers more): `state` `open`/`merged`/`closed`, `mergeable`
+//   (`agent_hub.pulls.read.pull_object`; the route answers more): `state` `open`/`merged`/`closed`, `mergeable`
 //   `clean`/`conflict`/null and whether it is current for the head and base (`mergeable_current`), and the `checks`
 //   of its head.
 // - `fromHub`: that row in the view's form `PullState`: `mergeable` null ("being checked", never "no conflict") while

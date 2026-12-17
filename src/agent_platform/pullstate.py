@@ -58,7 +58,7 @@ FRESH_NOTE = (
     " low); it has no read on request, so this is its current row, read at pull.read_at"
 )
 PULL_KEYS = frozenset({"repo", "number", "state", "draft", "head", "head_sha", "mergeable", "mergeable_current"})
-"""The fields of a row the tool reads (the route answers more, `agent_hub.pulls.read._pull`)."""
+"""The fields of a row the tool reads (the route answers more, `agent_hub.pulls.read.pull_object`)."""
 READ_ERROR_WORDS = {
     "not_installed": "the hub's GitHub App is not installed on it",
     "forbidden": "GitHub refuses the hub's GitHub App",

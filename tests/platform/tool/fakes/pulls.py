@@ -362,8 +362,8 @@ def keep_core(
 
 
 def core_pull(hub: HubFake, org: str, repo: str, number: int, **changes: Any) -> Json:
-    """The hub's row of a core pull request (`agent_hub.pulls.read._pull`, the fields the tool reads and a few more):
-    an open conflict whose merge state is current, changed by `changes`."""
+    """The hub's row of a core pull request (`agent_hub.pulls.read.pull_object`, the fields the tool reads and a few
+    more): an open conflict whose merge state is current, changed by `changes`."""
     row: Json = {
         "id": uuid7(),
         "repo": repo.lower(),
