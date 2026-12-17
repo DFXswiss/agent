@@ -311,6 +311,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/monitors/all`
   - Screen: its full list: every monitor the hub lists with search, order and the state filter (§5.1d, ADR-796)
   - Right: user
+- Route: `/github/:owner/:repo/pull/:number`
+  - Screen: the overview of one pull request by the path of its address on GitHub: its links in every organization and workgroup the user reads, who is responsible and who else took part (§5.6b, PR-DEEP-LINK); outside the navigation tree, reached by its address
+  - Right: user (every link: wg:read; actions: wg:write)
+- Route: `/github/:owner/:repo/pull/:number/all`
+  - Screen: its full list: every link of that pull request with search and the orders newest and oldest first (§5.6b, ADR-796)
+  - Right: user (every link: wg:read; actions: wg:write)
 - Route: `/settings`
   - Screen: account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section)
   - Right: user
@@ -3467,6 +3473,28 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   `ci.run.open`, `ci.run.replaced`, `ci.run.newest`, `ci.all`, `ci.check` (`data-check`, `data-state`, `data-failed`), `ci.check.state`,
   `ci.check.reason`, `ci.check.exit`, `ci.check.summary`, `ci.check.started`, `ci.check.duration`, `ci.check.log`,
   `ci.loading`, `ci.empty`, `ci.failed` (the shared `LoadError` of §12.6 with its "Try again").
+
+### 5.6b Deep link of a pull request (`/github/:owner/:repo/pull/:number`, PR-DEEP-LINK)
+
+- Purpose: the address of a pull request on GitHub with the host of the platform (`https://agent.dfx.swiss/github/DFXswiss/agent/pull/1526` for `https://github.com/DFXswiss/agent/pull/1526`) opens the overview of exactly that pull request inside the app.
+- Address: owner, name and number follow the rules of a pasted address (§5.6, `parsePullAddress`); owner and name are compared without case, the static segments are matched without case, and a trailing slash is accepted.
+- A malformed address (a name GitHub would not allow, a number with a leading zero or beyond the tag's bound) shows "This is not a pull request address" in the frame of the error pages (§12.6) with the way into the app of "not available" and reads nothing.
+- Sign-in: the route needs the unlocked identity (`ui/shell/guard.ts`); a locked or anonymous browser goes to `/login?next=<the address>` and comes back to it after the sign-in or the unlock.
+- Lookup: per organization of the user, independent of the selected one, the one read of `GET /v1/me/pr-involvement` (ADR-930) names the pull request's tag under every held epoch of every workgroup the user reads (`core/pulls/deeplink.ts`).
+- An organization whose log is not verified yet is verified first; one that stays unverified, is blocked or whose read fails is counted in one line with "Try again", and the other organizations are still shown.
+- Every link of an answer is opened with the key of its epoch and counts only when its sealed body names exactly this repository and number; a link that does not open, has no body or names another pull request is counted as unverified and never shown.
+- The page: the heading `Pull request <owner>/<name>#<n>` with "Open on GitHub", then the verified links newest first, each with its organization and workgroup and its one row of §5.6 (`PullRow`: state, merged or closed as the hub keeps it, conflict, linked task, responsible person, verdict, auto-merge, actions by the user's rights).
+- The overview shows the first ten links and then "Show all {n}" to the sub-page `/github/:owner/:repo/pull/:number/all`.
+- The sub-page lists every link in the shared sub-page shell (list `pulls.deeplink`), newest first or oldest first (`?sort=oldest`), with the same lines of what could not be searched; its way back leads to the overview, which has "Try again".
+- Its search matches the names a row shows - the organization, the workgroup and the task's title as the browser holds them - and the task's number; the text stands in the fragment `#q=`.
+- Then, per organization that names the pull request, the responsible task and person and every other task that took part (`ResponsibleAnswer`, §5.6).
+- A pull request no task of a readable workgroup touched and one the user cannot read show the same sentence, so the page never tells whether an inaccessible workgroup knows it.
+- Readable workgroups without any key of the browser yet are counted in one line ("still being unlocked") and not searched.
+- Each of these lines says a count of one in the singular.
+- The hub serves both pages with status 200 for their routes and for every spelling of them the client accepts (`DEEP_LINK` of `agent_hub.static_routes`); their figures are M40 of the hub call inventory.
+- The view type of the UI health report is `other` for both; the volume gate measures both routes and the list with a linked pull request of the volume workgroup (`e2e/volume/github-pull.spec.ts`).
+- Test IDs of the overview: `deeplink.screen` (`data-pull`, `data-status`), `deeplink.title`, `deeplink.github`, `deeplink.loading`, `deeplink.none`, `deeplink.links`, `deeplink.overview` (`.show-all`), `deeplink.list` (`.item`), `deeplink.hit` (`data-org`, `data-wg`, `data-task`), `deeplink.place`, `deeplink.tasks`, `deeplink.org`.
+- Test IDs of the lines, the malformed address and the sub-page: `deeplink.unverified`, `deeplink.locked`, `deeplink.unchecked`, `deeplink.retry`, `deeplink.invalid` (`.title`, `.body`), `deeplink.home`, `deeplink.all` (`.back`, `.title`, `.intro`, `.count`, `.sort`, `.rows`, `.empty`).
 
 ## 6. Whiteboards and notifications
 

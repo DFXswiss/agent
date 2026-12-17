@@ -9,6 +9,9 @@ const PROTECTED = [
   /^\/support(\/|$)/,
   // the hosted orchestrator (ADR-320): the unlocked identity is its approval, an expired sign-in signs in again
   /^\/orchestrator(\/|$)/,
+  // the GitHub-shaped deep link of a pull request (PR-DEEP-LINK): only the unlocked browser can compute its tags; any
+  // spelling of the first segment, as the router matches it without case
+  /^\/github\//i,
 ];
 
 export function needsUnlock(pathname: string): boolean {
