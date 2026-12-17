@@ -232,11 +232,12 @@ export function CommunityScreen() {
   if (!unlocked) return <Navigate to={loginTarget(location.pathname, location.search, location.hash)} replace />;
   const failed = typeof visit.read === 'object' ? visit.read.code : null;
   return (
-    // the chat card fills the window down to its bottom edge (the DFX Work design): the page is at least the window
-    // below the 64 px header high, and the card takes what the head leaves; a longer conversation lets the page scroll,
-    // so the conversation keeps following its newest message
+    // the chat card fills the window down to its bottom edge (the DFX Work design): the page is at least as high as the
+    // shell's content column (below the header and the notices, above a phone's bottom navigation), and the card takes
+    // what the head leaves; a longer conversation lets the page scroll, so the conversation keeps following its newest
+    // message
     <main
-      className="mx-auto flex min-h-[calc(100dvh-4rem)] w-full max-w-3xl flex-col gap-4 p-4 md:gap-6 md:px-8 md:pt-6"
+      className="mx-auto flex min-h-full w-full max-w-3xl flex-col gap-4 p-4 md:gap-6 md:px-8 md:pt-6"
       data-testid="community.screen"
       data-phase={phase}
       data-read={visit.read === 'read'}
