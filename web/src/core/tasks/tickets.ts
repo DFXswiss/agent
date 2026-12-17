@@ -251,13 +251,15 @@ export async function sendCapture(context: TasksContext, prepared: PreparedCaptu
 /** `PUT /v1/tasks/{task}/fields` with the given hub fields; the answer's row enters the store. */
 export async function putFields(context: TasksContext, task: TaskRow, fields: HubFields): Promise<TaskRow> {
   if (Object.keys(fields).length === 0) return task;
+  const generation = context.store.generation;
   const answer = await context.client.request('PUT', `/v1/tasks/${encodeURIComponent(task.task_id)}/fields`, {
     body: fields,
   });
   if (!isRecord(answer) || !isTaskRow(answer.task) || answer.task.task_id !== task.task_id) {
     throw new HubError('unavailable', 200);
   }
-  putTasks(context.store, [answer.task]);
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation === generation) putTasks(context.store, [answer.task]);
   return answer.task;
 }
 
