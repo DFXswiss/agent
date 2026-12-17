@@ -101,10 +101,10 @@ export function HomeNetFreeScreen() {
         <Disclosure
           summary={
             <span data-testid={devices ? 'home.netfree.heading' : undefined}>
-              {t(devices ? 'subscriptions.start.heading' : 'subscriptions.charts')}
+              {t(devices ? 'subscriptions.start.heading' : 'subscriptions.history.title')}
             </span>
           }
-          name={t(devices ? 'subscriptions.start.heading' : 'subscriptions.charts')}
+          name={t(devices ? 'subscriptions.start.heading' : 'subscriptions.history.title')}
           heading={2}
           attention={countsNeedAttention(counts!)}
           lockId={orgSection(org, 'home.subscriptions')}
