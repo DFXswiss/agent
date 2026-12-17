@@ -154,8 +154,12 @@ describe('renameOrg', () => {
     const { w } = await setup();
     names(w, 'Example', 'Example');
     w.client.on(`GET /v1/scopes/${w.org}/events`, () => {
-      // a sign-out while the profiles are pulled
+      // a sign-out while the profiles are pulled, and the next sign-in (here the same admin) before the answer: the
+      // admin check would pass on the new store, only the generation tells the pull belongs to the old one
+      const { me, orgs } = w.store.getState();
       w.store.reset();
+      w.store.update('me', () => me);
+      w.store.update('orgs', () => orgs);
       return { events: [], next_after: null };
     });
     await expect(renameOrg(w.context, w.org, 'Example Labs')).rejects.toMatchObject({ code: 'unauthorized' });

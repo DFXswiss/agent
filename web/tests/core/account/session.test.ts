@@ -488,6 +488,28 @@ describe('AppSession: stay signed in (rule E-40)', () => {
     expect(hub.renewals).toHaveLength(1);
   });
 
+  it('keeps no device-key entry when a sign-out comes during a passkey unlock', async () => {
+    const { again, registration } = await staying();
+    const remember = vi.fn(async () => ({ userId: registration.userId, createdAt: T0 }));
+    // no entry on this browser: the start-up stays locked, the person unlocks with the passkey
+    const reloaded = again({
+      device: async () => ({ remember, unlock: async () => null, forget: async () => undefined }),
+    });
+    await reloaded.restore();
+    expect(reloaded.store.getState().session.phase).toBe('locked');
+    const loadMe = reloaded.loadMe.bind(reloaded);
+    vi.spyOn(reloaded, 'loadMe').mockImplementationOnce(async () => {
+      const me = await loadMe();
+      // a sign-out while the profile of the unlock is read
+      await reloaded.signOut();
+      return me;
+    });
+    await expect(reloaded.unlock(registration.identity)).resolves.toBeUndefined();
+    expect(remember).not.toHaveBeenCalled();
+    expect(reloaded.staysSignedIn).toBe(false);
+    expect(reloaded.store.getState().session.phase).toBe('anonymous');
+  });
+
   it('starts and stops renewing when the settings change the entry, and not without a session', async () => {
     const { app, manual, hub } = await staying();
     app.noteRemembered(false);

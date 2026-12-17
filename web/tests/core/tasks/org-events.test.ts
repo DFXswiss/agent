@@ -1,7 +1,7 @@
 // ADR-455 (sealed org-scope events): `writeOrgEvent` seals under the org key with the header `ref`, sends, reads the
 // event into the store and refuses without identity, log, membership or key; `refEntries` and `newestByRef` group the
 // verified entries of a kind by `ref` in `scope_seq` order and stay the same while the scope is unchanged.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { openEvent } from '../../../src/core/crypto/event';
@@ -396,6 +396,32 @@ describe('writeOrgEvent', () => {
     expect(await rejects(readRefToStart(t.context, t.org, 'view.profile', REF))).toBe('unauthorized');
     expect(t.store.getState().pages).toBe(pages);
     expect(t.context.ingest).toHaveBeenCalledTimes(2);
+  });
+
+  it('reads nothing in when the next sign-in started the same read to the start before the old page arrived', async () => {
+    const t = await taskWorld({ member: true });
+    const stored = { scope_seq: 4, received_at: null, event: { header: { ref: REF } } };
+    const nextReads: Promise<number>[] = [];
+    const releases: (() => void)[] = [];
+    let calls = 0;
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => {
+      calls += 1;
+      // the next read's page comes only after the old read ended: until then its list stays at its first boundary
+      if (calls > 1) {
+        return new Promise((resolve) => releases.push(() => resolve({ events: [], next_before: null })));
+      }
+      // a sign-out, and the next sign-in starts the same read: its list has the same key and the same boundary
+      t.store.reset();
+      nextReads.push(loadKindToStart(t.context, t.org, 'label.profile'));
+      return { events: [stored], next_before: null };
+    });
+    expect(await loadKindToStart(t.context, t.org, 'label.profile')).toBe(0);
+    await vi.waitFor(() => expect(releases).toHaveLength(1));
+    releases[0]!();
+    expect(await Promise.all(nextReads)).toEqual([0]);
+    expect(t.ingested.flatMap((item) => item.items)).toEqual([]);
+    // the next person's read ended as its own
+    expect(readToStart(t.store.getState(), t.org, 'label.profile')).toBe(true);
   });
 
   it('reads no kind to the start into the store when the hub answers after a sign-out', async () => {
