@@ -131,6 +131,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Volume test run 7 on 55c30f5: 0 of 370, 75.7 ms, 52.0 ms / 0 of 5, 44.1 ms, 3.3 ms.
 - Volume test run 8 on 65aabb8 (one transition of a session of its own on another device): 0 of 20, 85.1 ms, 48.7 ms / 0 of 5, 50.2 ms, 4.0 ms.
 - Volume test run 9 on 65aabb8: 0 of 20, 55.1 ms, 7.2 ms / 0 of 5, 49.5 ms, 3.8 ms.
+- The `quota` item of a further program's family (`tests/platform/hub/models/test_program_quota_timing.py`) went over 100 ms on staging run 50105205581; two of its reads scanned whole tables (every stored credential, every session order).
+- #1504 gives both an index (hub migration `20261217172331_quota_push_indexes`) and the owner's eligibility read a statement of its own; 20 pushes each on one 4-core work VM with PostgreSQL 16, base 250e7d1: slowest 35.3 → 18.1 ms, median about 25 → 11 ms; a push that shows the subscription used up slowest 43.0 → 24.8 ms.
 - Volume test run 10 on 539a5dc: 0 of 20, 60.9 ms, 8.0 ms / 0 of 5, 51.9 ms, 3.3 ms.
 - Volume test run 11 on 539a5dc: 0 of 20, 59.3 ms, 8.6 ms / 0 of 5, 48.7 ms, 3.1 ms.
 - Read on no rows in the volume test's scene: `operation`, `pr_link`, `task_key`, `task_mode`, `monitor`, `work_log`, `urgency_hold`, `org_device` and `vm` (production has rows, how many is not known here).
