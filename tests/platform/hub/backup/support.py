@@ -813,6 +813,11 @@ class Estate:
                 (org, writer.id, now),
             ),
             (
+                # the organization's list of the open pull request overview (ADR-1516 section 1)
+                "INSERT INTO hub.core_pull_overview (org_id, repos, set_by, set_at) VALUES (%s, %s, %s, %s)",
+                (org, ["example-org/app", "example-org/docs"], writer.id, now),
+            ),
+            (
                 "INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id,"
                 " triggered_by, device_id, logql, range_start, range_end, row_limit, direction, outcome, entries,"
                 " started_at, finished_at) VALUES (%s, 1, %s, %s, %s, %s, %s, %s, %s, '{app=\"api\"}', %s, %s, 100,"

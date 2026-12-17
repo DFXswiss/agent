@@ -836,9 +836,10 @@ ones."""
 
 
 def core_repo(connection: Connection, org_id: UUID, full_name: str) -> UUID | None:
-    """The listed core repository of an organization a device's report names (`pull`), None for another one."""
+    """The listed core repository of an organization a device's report names (`pull`), None for another one (also
+    for a repository the hub reads only for the overview of ADR-1516, which takes no part in coordination)."""
     found = connection.execute(
-        "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL",
+        "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = %s AND unlisted_at IS NULL AND coordinated",
         (org_id, full_name.lower()),
     ).fetchone()
     return None if found is None else cast(UUID, found[0])
@@ -851,7 +852,7 @@ def core_repos(connection: Connection, orgs: Collection[UUID]) -> list[str]:
         return []
     rows = connection.execute(
         "SELECT DISTINCT full_name FROM hub.core_repo WHERE org_id = ANY(%s) AND unlisted_at IS NULL"
-        " AND full_name IS NOT NULL ORDER BY full_name",
+        " AND full_name IS NOT NULL AND coordinated ORDER BY full_name",
         (sorted(orgs),),
     ).fetchall()
     return [str(row[0]) for row in rows]

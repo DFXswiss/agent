@@ -68,5 +68,22 @@
   "pull.unignore": "Nicht mehr ignorieren",
   "pull.ignore.named": "Ignorieren #{number} {title}",
   "pull.unignore.named": "Nicht mehr ignorieren #{number} {title}",
-  "pull.ignore.failed": "Die Änderung wurde abgelehnt: {error}"
+  "pull.ignore.failed": "Die Änderung wurde abgelehnt: {error}",
+  "open.label": "Offene Pull Requests je Repository",
+  "open.column.repo": "Repository",
+  "open.column.open": "Offene PRs",
+  "setting.title": "Übersicht offener Pull Requests",
+  "setting.intro": "Die Repositories der Seite «Offene Pull Requests», in ihrer Reihenfolge. Der Hub liest sie bei GitHub und hält ihre Zahlen aktuell.",
+  "setting.field": "Repositories (ein owner/name pro Zeile)",
+  "setting.loading": "Die Einstellung wird gelesen…",
+  "setting.load-failed": "Die Einstellung konnte nicht gelesen werden: {error}",
+  "setting.reload": "Neu lesen",
+  "setting.not-stored": "Noch ist kein Repository eingetragen.",
+  "setting.stored": "Geändert",
+  "setting.save": "Speichern",
+  "setting.saved": "Gespeichert. Die Seite und der Leser des Hubs folgen sofort.",
+  "setting.failed": "Die Änderung wurde abgelehnt: {error}",
+  "setting.invalid": "Zeilen, die kein owner/name sind oder ein Repository doppelt nennen: {lines}",
+  "setting.readonly": "Nur ein Admin der Organisation ändert diese Liste.",
+  "setting.page": "Zu den offenen Pull Requests"
 }

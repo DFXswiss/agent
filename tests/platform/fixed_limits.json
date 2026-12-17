@@ -2334,6 +2334,9 @@
   },
   "src/agent_hub/automerge/orders.py": {
    "MAX_OPEN": "open"
+  },
+  "src/agent_hub/pulls/overview.py": {
+   "MAX_REPOS": "setting"
   }
  },
  "slices": {
@@ -4572,6 +4575,22 @@
   },
   "contracts/api/workgroup-merge-orders.response.json": {
    "/properties/orders/maxItems": "page"
+  },
+  "contracts/api/org-pull-overview-put.request.json": {
+   "/properties/repos/maxItems": "setting"
+  },
+  "contracts/api/org-pull-overview-put.response.json": {
+   "/properties/repos/maxItems": "setting"
+  },
+  "contracts/api/org-pull-overview.response.json": {
+   "/properties/repos/maxItems": "setting"
+  },
+  "contracts/api/pulls-open-counts.response.json": {
+   "/properties/repos/maxItems": "setting"
+  },
+  "contracts/audit/org.pull_overview.json": {
+   "/properties/before_count/maximum": "setting",
+   "/properties/count/maximum": "setting"
   }
  }
 }
