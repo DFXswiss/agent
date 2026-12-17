@@ -19,7 +19,7 @@ import gc
 import time
 from collections.abc import Callable
 from datetime import timedelta
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -27,6 +27,7 @@ import pytest
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.notices.supervision import LIST_WINDOW
+from agent_hub.openpulls import store as guard
 from agent_hub.supervision import facts, store
 from agent_hub.supervision.jobs import SWEEP_LIMIT
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, CALLS, WARM, figures, ok
@@ -195,7 +196,8 @@ def test_the_statements_of_the_sweep_stay_below_100_ms(
 ) -> None:
     """The sweep is a job, no request, but its statements hold rows a request may wait for: the candidates
     (`store.candidates`, `_CANDIDATES`, a whole pass of `SWEEP_LIMIT`) and the facts of one woken task (`facts.read`:
-    its task, session, attention inputs and pull requests), each within 100 ms on the same volume."""
+    its task, session, attention inputs and pull requests, with the guard's orders of ADR-1490 section 5), each within
+    100 ms on the same volume; and the guard's rule 5 of ADR-1517 (`openpulls.store.supervised`) for a woken head."""
     _wakes(ops)
     session, _listed = _seed(ops, owner, monkeypatch)
     _volume(ops, owner, session)
@@ -203,15 +205,28 @@ def test_the_statements_of_the_sweep_stay_below_100_ms(
     [(task,)] = ops.desk.rows(
         "SELECT task_id FROM hub.task_supervision WHERE event = 'woken' AND key <> %s ORDER BY at, id LIMIT 1", KEY
     )
+    [(repo_id, number)] = ops.desk.rows(
+        "SELECT p.repo_id, p.number FROM hub.core_pull p JOIN hub.core_pull_task ct ON ct.repo_id = p.repo_id"
+        " AND ct.number = p.number WHERE ct.task_id = %s AND ct.role = 'created' AND p.state = 'open'"
+        " ORDER BY ct.at DESC LIMIT 1",
+        task,
+    )
     now = _now(ops)
     statements: dict[str, Callable[[Any], Any]] = {
         "sweep _CANDIDATES (store.candidates)": lambda connection: store.candidates(connection, SWEEP_LIMIT, now),
-        "sweep facts (facts.read, woken task)": lambda connection: facts.read(connection, task, now),
+        "sweep facts (facts.read, woken task)": lambda connection: facts.read(connection, task, now, guard=True),
+        "sweep facts without the guard's orders": lambda connection: facts.read(connection, task, now),
+        "guard rule 5 (openpulls.store.supervised)": lambda connection: guard.supervised(
+            connection, cast(guard.Pull, guard.read_pull(connection, repo_id, number)), task
+        ),
     }
     measured: dict[str, list[float]] = {}
     with ops.hub.pool.connection() as connection:
         assert len(store.candidates(connection, SWEEP_LIMIT, now)) >= WAKES
         assert facts.read(connection, task, now) is not None
+        found_pull = guard.read_pull(connection, repo_id, number)
+        assert found_pull is not None
+        assert guard.supervised(connection, found_pull, task)  # the woken head is named
         for name, statement in statements.items():
             for _ in range(WARM):
                 statement(connection)
