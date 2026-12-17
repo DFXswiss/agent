@@ -1,8 +1,6 @@
 // i18n of the web client (06-web.md section 2.5): area catalogs discovered from `catalog/<area>.<locale>.json`
 // (ADR-027 section 4) and the generated error catalog.
 import { buildCatalogs, translate, type Catalog, type Params } from './catalog';
-import errorsDe from './errors.de.json';
-import errorsEn from './errors.en.json';
 import { errorMessage, type ErrorCatalog, type ErrorMessage } from './errors';
 import type { Locale } from './locale';
 
@@ -23,7 +21,40 @@ export {
 export const catalogs: Record<Locale, Catalog> = buildCatalogs(
   import.meta.glob('./catalog/*.json', { eager: true, import: 'default' }),
 );
-export const errorCatalogs: Record<Locale, ErrorCatalog> = { de: errorsDe, en: errorsEn };
+
+/**
+ * The error texts of each locale (`errors.<locale>.json`): a lazily loaded chunk per locale, not part of the first load
+ * (06-web.md section 12.2), filled by `loadErrorTexts`. Until then a locale's catalog is empty and `error()` gives the
+ * generic message with the code.
+ */
+export const errorCatalogs: Record<Locale, ErrorCatalog> = { de: {}, en: {} };
+
+/** The error texts of a locale as a module. */
+export type ErrorTexts = () => Promise<{ readonly default: ErrorCatalog }>;
+
+const ERROR_TEXTS: Record<Locale, ErrorTexts> = {
+  de: () => import('./errors.de.json'),
+  en: () => import('./errors.en.json'),
+};
+
+/** Whether the error texts of `locale` are loaded. */
+export function errorTextsLoaded(locale: Locale): boolean {
+  return Object.keys(errorCatalogs[locale]).length > 0;
+}
+
+/**
+ * Loads the error texts of `locale` into `errorCatalogs`; true once they are there. A chunk that cannot be loaded
+ * leaves the generic message with the code and gives false; the next call tries again.
+ */
+export async function loadErrorTexts(locale: Locale, load: ErrorTexts = ERROR_TEXTS[locale]): Promise<boolean> {
+  if (errorTextsLoaded(locale)) return true;
+  try {
+    errorCatalogs[locale] = (await load()).default;
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export interface I18n {
   readonly locale: Locale;

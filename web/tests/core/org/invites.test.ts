@@ -174,6 +174,19 @@ describe('createInvite', () => {
     await expect(createInvite(w.context, w.org, fresh)).rejects.toMatchObject({ code: 'unavailable' });
   });
 
+  it('keeps no log when the hub answers the invitation after a sign-out, and still returns it', async () => {
+    const { w, input } = await setup();
+    w.client.on(`POST /v1/orgs/${w.org}/invites`, (raw) => {
+      // a sign-out while the invitation is created
+      w.store.reset();
+      const entry = (raw as { entry: { body: { invite_id: string; seq: number } } }).entry.body;
+      return { invite_id: entry.invite_id, seq: entry.seq };
+    });
+    const created = await createInvite(w.context, w.org, input({ kind: 'user', role: 'member', wgs: {}, hours: 72 }));
+    expect(created.code).toBe((await createInviteCode()).code);
+    expect(w.store.getState().orgs.byId[w.org]).toBeUndefined();
+  });
+
   it('offers the expiries of ADR-005 and invites only into workgroups whose key it holds', async () => {
     const { w, one, hidden } = await setup();
     expect(EXPIRY_HOURS[0]).toBe(1);
@@ -407,5 +420,24 @@ describe('open invitations and revocation', () => {
     await expect(revokeInvite(w.context, w.org, again.inviteId)).rejects.toMatchObject({ code: 'unavailable' });
     const member = await setup('bob');
     await expect(revokeInvite(member.w.context, member.w.org, 'x')).rejects.toMatchObject({ code: 'forbidden' });
+  });
+
+  it('keeps no log when the hub answers the revocation after a sign-out', async () => {
+    const { w, a, input } = await setup();
+    const created = await createInvite(w.context, w.org, input({ kind: 'user', role: 'member', wgs: {}, hours: 72 }));
+    w.client.on(`POST /v1/orgs/${w.org}/invites/${created.inviteId}/revoke`, async (body) => {
+      // a sign-out while the invitation is revoked
+      w.store.reset();
+      const result = await w.hub.append(a.ada!.id, {
+        expected_seq: (body as { entry: { body: { seq: number } } }).entry.body.seq,
+        entries: [(body as { entry: never }).entry],
+        wraps: [],
+        events: [],
+      });
+      return { seq: result.head.seq };
+    });
+    await revokeInvite(w.context, w.org, created.inviteId);
+    expect(w.world.state.invites.get(created.inviteId)!.revokedSeq).toBe(w.world.log!.head.seq);
+    expect(w.store.getState().orgs.byId[w.org]).toBeUndefined();
   });
 });

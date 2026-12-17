@@ -4,13 +4,16 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import pytest
 from psycopg.types.json import Jsonb
 
+from agent_hub import features
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.automerge import hubfacts
 from agent_hub.coordinator import jobs, machine, store, texts
@@ -99,11 +102,15 @@ def _checks(
     red: bool = False,
     head: str = HEAD,
     failure: str | None = None,
+    more: dict[str, Any] | None = None,
+    triage: dict[str, Any] | None = None,
 ) -> None:
     """Auto-merge's facts of the head as the hub built them at `built` (`hub.core_pull_facts`, ADR-1316 P5), with a
-    later build's `failure` beside them when one is given; `source_read_at` is the row's newest read or change, as the
-    build records it (`hubfacts._DUE`)."""
-    facts = Jsonb({"checks": checks, "light_missing": light_missing, "red_checks": red})
+    later build's `failure` beside them when one is given, `more` facts (the list of ADR-1469) and the fact `triage` of
+    ADR-1467 when given; `source_read_at` is the row's newest read or change, as the build records it
+    (`hubfacts._DUE`)."""
+    kept: dict[str, Any] = {"checks": checks, "light_missing": light_missing, "red_checks": red, **(more or {})}
+    facts = Jsonb(kept if triage is None else {**kept, "triage": triage})
     ops.desk.execute(
         "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, failure,"
         " built_at, source_read_at) SELECT %s, %s, %s, %s, 'develop', %s, true, %s, %s,"
@@ -268,13 +275,126 @@ def test_a_conflict_waits_for_auto_fix_or_is_given_to_the_session(ops: Ops) -> N
         ops.desk.org,
         ops.scene.writer.id,
     )
+    listed = {"conflict_paths": {"paths": ["src/a.py"], "total": 1}}
+    _checks(ops, repo, "pending", built=now, more=listed)  # ADR-1469: the build of the head listed both sides' files
     assert _sweep(ops, now) == 1
-    assert _state(ops, task).order.kind == "conflict"  # type: ignore[union-attr]
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.paths, order.overlap) == ("conflict", ("src/a.py",), 1)
+    assert "Both sides changed 1 file(s) since the merge base (the hub's read): src/a.py." in texts.text(
+        order, REPO, NUMBER
+    )
     _set(ops, repo, mergeable_current=False)  # GitHub's answer is no longer current for the head
     with ops.hub.pool.connection() as connection:
         found = store.facts(connection, UUID(task), None, now)
     assert found is not None
     assert (found[0].mergeable, found[0].fixer, str(found[1])) == ("unknown", False, str(ops.device.id))
+
+
+def test_a_conflict_job_waits_a_while_for_the_list_and_a_hub_without_the_switch_lists_nothing(ops: Ops) -> None:
+    """ADR-1469: without fresh facts of the conflicting head the job waits in `conflict` (`PREPARE_WAIT`), then goes
+    without the list; facts of the head without a list (cut or unread) give the job without it at once; with the switch
+    off the facts name no list and nothing waits."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task, mergeable="conflict", mergeable_head_sha=HEAD, mergeable_current=True)
+    [(pull,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s", repo)
+    with ops.hub.pool.connection() as connection:
+        found = store.facts(connection, UUID(task), ops.hub.app.state.hub.config.features, now)
+        switched_off = store.facts(connection, UUID(task), None, now)
+    assert found is not None
+    assert switched_off is not None
+    assert (found[0].overlap, found[0].overlap_pending) == (None, True)
+    assert (switched_off[0].overlap, switched_off[0].overlap_pending) == (None, False)
+    ops.desk.execute(
+        "INSERT INTO hub.pr_fix_setting (pull_id, org_id, setting, set_by, set_at) VALUES (%s, %s, 'off', %s, now())",
+        pull,
+        ops.desk.org,
+        ops.scene.writer.id,
+    )
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 0
+    assert (_state(ops, task).step, _state(ops, task).order) == ("conflict", None)
+    assert _sweep(ops, now + machine.PREPARE_WAIT) == 0
+    assert _sweep(ops, now + machine.PREPARE_WAIT + timedelta(seconds=1)) == 1
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.paths) == ("conflict", None)
+    _checks(ops, repo, "pending", built=now, more={"conflict_paths": None})  # the list did not read
+    with ops.hub.pool.connection() as connection:
+        unread = store.facts(connection, UUID(task), ops.hub.app.state.hub.config.features, now)
+    assert unread is not None
+    assert (unread[0].overlap, unread[0].overlap_pending) == (None, False)
+
+
+def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting_head(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1469: the due pull request of a task in the mode whose current head GitHub reports as conflicting is built
+    with the list of the files both sides changed, kept with its facts; with the switch off, or for a head without a
+    current conflict, the build is auto-merge's alone (GitHub mocked)."""
+    now = _now(ops)
+    task, _session = _on(ops)
+    repo = _pull(ops, task, mergeable="conflict", mergeable_head_sha=HEAD, mergeable_current=True)
+
+    def due(prepared: bool = True) -> dict[tuple[str, int], bool]:
+        with ops.hub.pool.connection() as connection:
+            found = hubfacts.due(connection, now, 100, prepared=prepared)
+        assert all(item.coordinated for item in found if str(item.repo_id) == repo)  # ADR-1467's column stays read
+        return {(str(item.repo_id), item.number): item.conflicted for item in found}
+
+    assert due()[(repo, NUMBER)] is True
+    assert due(prepared=False)[(repo, NUMBER)] is False  # the switch off: the statement of before, nothing asked
+    assert hubfacts._DUE_CONFLICTED.replace(f", coalesce({hubfacts._CONFLICTED}, false)", "") == hubfacts._DUE
+    _set(ops, repo, mergeable_head_sha="d" * 40)  # GitHub's answer is for another head
+    assert due()[(repo, NUMBER)] is False
+    _set(ops, repo, mergeable_head_sha=HEAD)
+
+    answers = {
+        f"/repos/{REPO}/compare/develop...{HEAD}": {"files": [{"filename": "src/a.py"}, {"filename": "b.md"}]},
+        f"/repos/{REPO}/compare/{HEAD}...develop": {"files": [{"filename": "src/a.py"}, {"filename": "c.py"}]},
+    }
+    asked: list[str] = []
+
+    class App:
+        async def rest(self, path: str, params: Any = None) -> Any:
+            asked.append(path)
+            return SimpleNamespace(data=answers[path], has_next=False)
+
+    raised: list[Exception] = []
+
+    async def build(_read: Any, name: str, number: int, *, protected: Any, now: Any, triage: bool) -> hubfacts.Built:
+        assert (name, number, triage) == (REPO, NUMBER, True)  # the coordinator's pull request: the triage of 1467 too
+        if raised:
+            raise raised.pop()
+        return hubfacts.Built(HEAD, "develop", {"checks": "pending"}, hubfacts.Checked(True))
+
+    monkeypatch.setattr(hubfacts, "build", build)
+
+    def run(switches: Any) -> dict[str, Any]:
+        older = "UPDATE hub.core_pull_facts SET built_at = built_at - interval '1 hour' WHERE repo_id = %s"
+        ops.desk.execute(older, repo)  # due again
+        context = SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=SimpleNamespace(features=switches))
+        app: Any = App()
+        assert asyncio.run(hubfacts.build_due(context, app, {UUID(repo): UUID(str(ops.desk.org))})) == 1
+        [(facts, failure)] = ops.desk.rows("SELECT facts, failure FROM hub.core_pull_facts WHERE repo_id = %s", repo)
+        return {"facts": facts, "failure": failure}
+
+    assert run(None) == {"facts": {"checks": "pending"}, "failure": None}
+    assert asked == []
+    switches = ops.hub.app.state.hub.config.features
+    kept = run(switches)
+    assert kept["facts"] == {"checks": "pending", "conflict_paths": {"paths": ["src/a.py"], "total": 1}}
+    assert asked == list(answers)
+    with ops.hub.pool.connection() as connection:
+        found = store.facts(connection, UUID(task), switches, now)
+    assert found is not None
+    assert (found[0].overlap, found[0].overlap_pending) == ((("src/a.py",), 1), False)
+    # a build that cannot be built or whose head moved keeps its failure, and nothing of both sides is read
+    for error, code in ((hubfacts.Unbuilt("pull_invalid"), "pull_invalid"), (hubfacts.Moved(), "moved")):
+        raised.append(error)
+        assert run(switches)["failure"] == code
+    assert asked == list(answers)
 
 
 def test_a_mode_switched_off_rests_and_on_again_starts_over(ops: Ops) -> None:
@@ -343,14 +463,76 @@ def test_the_checks_are_read_as_auto_merge_judges_them() -> None:
     assert store.checks_of({"checks": "pending", "red_checks": False, "light_missing": False}) == "pending"
 
 
+def test_the_triage_is_read_only_with_its_switch() -> None:
+    """ADR-1467 section 4: with the switch, `red` and `checks` of the fact `triage` decide where the build wrote it;
+    the runs to re-run and the left-out failures reach the machine only then."""
+    stale = {"stale": 2, "red": False, "checks": "success", "rerun": []}
+    found = {"checks": "failure", "red_checks": True, "light_missing": False, "triage": stale}
+    assert store.checks_of(found) == "failure"  # off: as ADR-1417
+    assert store.checks_of(found, True) == "success"
+    assert store.checks_of({**found, "triage": {**stale, "checks": "pending"}}, True) == "pending"
+    assert store.checks_of({**found, "triage": {**stale, "red": True}}, True) == "failure"
+    assert store.checks_of({**found, "triage": None}, True) == "failure"  # a build without the mode's triage
+    going = {**stale, "red": True, "checks": "failure", "going": True}  # Review 2 of #1467: waits for the run's end
+    assert store.checks_of({**found, "triage": going}, True) == "pending"
+    assert store.checks_of(None, True) == "pending"
+    assert store.triage_of(found, True) == ((), 2)
+    assert store.triage_of({**found, "triage": {"red": True, "rerun": [[5, 1], [6, 2]]}}, True) == (((5, 1), (6, 2)), 0)
+    assert store.triage_of(found, False) == ((), 0)
+    assert store.triage_of(None, True) == ((), 0)
+    assert store.triage_of({"checks": "success"}, True) == ((), 0)
+
+
+def test_a_stale_failure_wakes_nobody_and_a_red_run_is_re_run_once(ops: Ops) -> None:
+    """ADR-1467 on the real path: the failure of an older head on the head is left out (the head waits for its checks,
+    the count kept), a red run the hub may re-run gets the job `rerun` once, the same attempt still red waits, and
+    after a re-run that failed again comes `fix_checks`; the switch off reads the checks as before."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "idle")
+    _review(ops, repo, 1, "no_defect", comment=601, at=now)
+    _review(ops, repo, 2, "no_defect", comment=602, at=now)
+    stale = {"stale": 1, "red": False, "checks": "pending", "rerun": []}
+    _checks(ops, repo, "failure", built=now, red=True, triage=stale)
+    assert _sweep(ops, now) == 0
+    state = _state(ops, task)
+    assert (state.step, state.order, state.stale) == ("checks", None, 1)
+    red = {"stale": 1, "red": True, "checks": "failure", "rerun": [[77, 1]]}
+    _checks(ops, repo, "failure", built=now, red=True, triage=red)
+    assert _sweep(ops, now) == 1
+    rerun = _state(ops, task)
+    assert rerun.order is not None
+    assert (rerun.step, rerun.order.kind, rerun.order.runs, rerun.reran, rerun.rounds) == (
+        "rerun",
+        "rerun",
+        ((77, 1),),
+        ((77, 1),),
+        0,
+    )
+    [job] = _jobs(ops)
+    assert f'{{"repo": "{REPO}", "run_id": 77}} (attempt 1)' in job["text"]
+    _post(ops, job["id"], session)
+    assert _sweep(ops, now + timedelta(minutes=5)) == 0  # the re-run has not shown yet
+    with ops.hub.pool.connection() as connection:
+        off = store.facts(connection, UUID(task), features.Switches("prd"), now)
+    assert off is not None
+    assert (off[0].ci, off[0].rerun, off[0].stale) == ("failure", (), 0)
+    _checks(ops, repo, "failure", built=now + timedelta(minutes=6), red=True, triage={**red, "rerun": [[77, 2]]})
+    assert _sweep(ops, now + timedelta(minutes=6)) == 1  # the re-run failed again
+    fixing = _state(ops, task)
+    assert fixing.order is not None
+    assert (fixing.step, fixing.order.kind, fixing.rounds) == ("fixing", "fix_checks", 1)
+
+
 def test_auto_merge_builds_the_facts_of_the_coordinator_s_pull_request(ops: Ops) -> None:
     """A pull request the coordinator serves gets its facts built like an auto-merge candidate, also when only its
     title links it to the task (no involvement row); without the mode it is not due."""
     task, _session = _on(ops)
     repo = _pull(ops, task)
     with ops.hub.pool.connection() as connection:
-        due = [(str(pull.repo_id), pull.number) for pull in hubfacts.due(connection, _now(ops), limit=100)]
-    assert (repo, NUMBER) in due
+        found = {(str(pull.repo_id), pull.number): pull for pull in hubfacts.due(connection, _now(ops), limit=100)}
+    assert found[(repo, NUMBER)].coordinated is True  # its build reads the triage of ADR-1467
     _off(ops, task)
     with ops.hub.pool.connection() as connection:
         due = [(str(pull.repo_id), pull.number) for pull in hubfacts.due(connection, _now(ops), limit=100)]

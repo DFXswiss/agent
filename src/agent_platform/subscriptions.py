@@ -1381,11 +1381,17 @@ def _number(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool)
 
 
+CANDIDATE_SOURCES = ("own", "shared", "file")
+"""The sources of a candidate (`session_access_candidate.source`): `own` is the session owner's own subscription,
+which the hub lists without a name - excluded as refused or needing a login, or eligible when it competed with the
+organization's subscriptions and lost (ADR-818 amendments 2026-12-16)."""
+
+
 def _candidate_valid(item: object) -> bool:
     """One subscription of a decision as `contracts/api/objects.json` `session_access_candidate` describes it."""
     return (
         isinstance(item, dict)
-        and item.get("source") in ("shared", "file")
+        and item.get("source") in CANDIDATE_SOURCES
         and all(item.get(name) is None or isinstance(item.get(name), str) for name in CANDIDATE_TEXTS)
         and isinstance(item.get("eligible"), bool)
         and all(item.get(name) is None or _number(item.get(name)) for name in ("free_percent", "rank"))

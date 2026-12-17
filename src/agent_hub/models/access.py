@@ -80,8 +80,9 @@ free access:
   since that version was stored, `NEEDS_LOGIN`) is no access for every session - a start, a child session, a session
   on another access and a decision made again alike (`own_step`, `walk`; ADR-818 amendment of 2026-12-16): the
   incident of 2026-12-16 placed three review children on such a record, and each failed with `401`. It is no access
-  until its record changes (a renewal or a login stores a new version) or, for a block, a readable reading of the
-  current version shows the token works again (`limits.read`). Like a missing record it puts the owner into no class
+  until its record changes (a renewal or a login stores a new version) or, for a block that is not confirmed, a
+  readable reading of the current version shows the token works again (`limits.read`, `limits._OWN_WORKS`: a confirmed
+  block ends only with the next version). Like a missing record it puts the owner into no class
   `own`, so it never bars the free subscriptions of the organization; the paid DFX access keeps its gate - only with
   the setting `fallback_own_to_dfx` or the task's consent (`barred` with `refused`). A running session on it moves at
   its next decision and keeps its order only while nothing is allowed and free (`_holds`). The decision log
@@ -269,7 +270,8 @@ REFUSED = "refused"
 version needs a login (`NEEDS_LOGIN`): no access for any session until its record changes (`walk`, module
 docstring)."""
 OWN_CANDIDATE = "own"
-"""The key and source of the owner's own subscription in the decision log while it is refused (`Reader.logged`)."""
+"""The key and source of the owner's own subscription in the decision log (`Reader.logged`): excluded while it is
+refused or needs a login, or eligible when it competed with the organization's subscriptions and lost."""
 NOT_ELIGIBLE, NOT_RELEASED, TOKEN, BLOCKED, DEFERRED = "not_eligible", "not_released", "token", "blocked", "deferred"
 REFUSES_MODEL, RUNNER_REFUSED = "refuses_model", "runner_refused"
 REASONS = (USED_UP, BLOCKED, DEFERRED, REFUSES_MODEL, TOKEN, NOT_RELEASED, NOT_ELIGIBLE, RUNNER_REFUSED)
@@ -1374,9 +1376,9 @@ measuring device made since its newest version was stored. A renewal or a login 
 def own_refusal(connection: Connection, owner: UUID, held: Iterable[limits.Limit]) -> str | None:
     """Why the owner's own subscription is no access for any session (module docstring), None while it may serve:
     `blocked` while its provider's refusal of its current version holds (`held`: the limits of `limits.own_key` that
-    hold now; a block ends with the record's next version, `limits.renewed`, or a readable reading of the current
-    one, `limits.read`), else `token` while its current version needs a login (`OWN_NEEDS_LOGIN`). The one check of
-    the decision (`own_step`) and the model picker (`agent_hub.models.choice`)."""
+    hold now; a block ends with the record's next version, `limits.renewed`, or - while it is not confirmed - a
+    readable reading of the current one, `limits.read`), else `token` while its current version needs a login
+    (`OWN_NEEDS_LOGIN`). The one check of the decision (`own_step`) and the model picker (`agent_hub.models.choice`)."""
     if any(limit.kind == limits.BLOCKED for limit in held):
         return BLOCKED
     return TOKEN if connection.execute(OWN_NEEDS_LOGIN, (owner,)).fetchone() is not None else None

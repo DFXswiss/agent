@@ -1,6 +1,10 @@
 """U-HUB-scheduler (balance, ADR-819): the three platform devices of 2026-12-04 through the real `choose`, placed by
 their stored load score alone. It is the successor of the simulation of ADR-626 and runs the same world.
 
+Its candidates carry no occupancy (every `Candidate.occupancy` is 0), so it shows the load-score part of the order on
+its own - what decides between devices of equal occupancy since ADR-1452. The occupancy part, the spread of a burst and
+the measured distributions before and after are in `test_symmetric.py`.
+
 The case: device A (36 cores) runs 47 sessions at 97 % CPU, device B (36 cores) 35 sessions at 72 %, device C
 (12 cores, 32 GiB: three session VMs of 8 GiB) none. Every session costs 0.74 cores once it works (A's figure: 47
 sessions and their work VMs at 0.97 x 36 cores) and works two ticks after its placement. A tick is one heartbeat

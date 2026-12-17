@@ -128,7 +128,9 @@ def _linked(reader: Reader, args: tuple[Any, ...]) -> tuple[str, list[Any]]:
 
 
 def _day_function(edge: Any, unit: str) -> QueryFunction:
-    return QueryFunction(TIME, args=(DURATION,), optional=1, reader=True, value=_edge(edge, unit))
+    return QueryFunction(
+        TIME, args=(DURATION,), optional=1, reader=True, value=_edge(edge, unit), ends=edge is days.end_of
+    )
 
 
 FUNCTIONS = {

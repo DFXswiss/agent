@@ -72,6 +72,21 @@ def test_an_answer_without_etag_is_not_kept_and_a_query_is_part_of_the_address(a
     assert github.requests[3].url.params["page"] == "2"
 
 
+def test_a_read_that_keeps_nothing_sends_no_etag_and_keeps_no_answer(app: GitHubApp, github: GitHub) -> None:
+    """`keep` false (ADR-1468, E-67): an answer that carries code is read without the ETag and never stays in the
+    cache, also where the address was read and kept before."""
+    github.token()
+    github.queue(PULL, answer({"a": 1}), answer({"a": 2}))
+    run(app.rest(PULL))
+    assert run(app.rest(PULL, keep=False)).data == {"a": 2}
+    assert "if-none-match" not in github.requests[2].headers
+    assert app.etags[(PULL, ())][1] == {"a": 1}  # the kept answer is not replaced by the one read without keeping
+    compare = "/repos/o/r/compare/develop...abc"
+    github.queue(compare, answer({"files": []}))
+    assert run(app.rest(compare, keep=False)).data == {"files": []}
+    assert [key[0] for key in app.etags] == [PULL]
+
+
 def test_the_etag_cache_keeps_the_newest_addresses(
     app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch
 ) -> None:

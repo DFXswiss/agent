@@ -37,6 +37,27 @@ REVIEW_PROMPT = (
 )
 """The fixed prompt of a review run: Review 1 runs until it finds no defect and only then posts its comment, as today
 (images/harness/RULES.md before ADR-1417); the same holds for Review 2."""
+SCOPE_LINE = "Scope: interdiff {reviewed}..{head}, {files} touched files of the pull request (ADR-1476)"
+"""The line a scoped Review 1 writes into the record of its A38 comment, after the `Runs` line (docs/a38.md, "Scoped
+Review 1 of a later round"); a reader of the pull request and the measurement count scoped Review 1 comments by it."""
+SCOPE_PROMPT = (
+    "Scope of this Review 1, a later round, given by the hub (ADR-1476): the last reviewed head is {reviewed} (its"
+    " Review 1 comment {comment}). Review the interdiff {reviewed}...{head} in the touched files of the pull request"
+    " listed below, together with the context they need (their callers, their tests and the rules the changed lines"
+    " touch), and the pull request text as always; the parts of the diff outside the interdiff were reviewed at"
+    " {reviewed}, and Review 2 reviews the whole diff."
+)
+"""The scope paragraph of the fixed prompt of a scoped Review 1 (`review_prompt`); it keeps the sentences every pass
+lane's prompt carries (`REMINDER`, `QUALITY`)."""
+BASE_MOVED = (
+    " The merge base moved from {base_from} to {base_to}: what came in with the base branch is no change of this pull"
+    " request; review only how the merge touched the files of the pull request."
+)
+FINDINGS = " Check that the findings of the earlier review comments {comments} are fixed."
+SCOPE_RECORD = (
+    " Your A38 comment names the full head {head} and counts as Review 1 of this head, as always; its record carries"
+    " the line `{line}` right after the `Runs` line."
+)
 REASON_TEXT = {
     machine.ROUNDS_REASON: f"it took {machine.ROUNDS} rounds of fixes (review findings, red checks, conflicts)"
     " without finishing",
@@ -68,12 +89,76 @@ FIX_CHECKS_STEPS = (
     "3. A failure the change did not cause: re-run its run with github.rerun. A red approval gate that waits for the"
     " local CI report of a private repository: post that report of this head.",
 )
+RERUN_STEPS = (
+    "2. Change nothing, push nothing and read no logs: the hub reads the result of the re-run and gives a fix job only"
+    " when a check of this head fails again.",
+    "3. A refused re-run (for example a run still going or too old): say so with the refusal and end your turn.",
+)
+"""The job `rerun` (ADR-1467): the cheapest bounded job that re-runs a red run once, as long as the hub cannot re-run it
+itself (ADR-1417 section 6, open decision D-1 of ADR-1316)."""
 CONFLICT_STEPS = (
     "2. Resolve every listed conflict, keeping the intent of both sides; run the targeted tests of the files the merge"
     " changed.",
     "3. Commit with merge: true and push to the same branch. A refusal (merge_unsupported for a fork head): use"
     " github.rebase of the task's own fork branch, and when that is refused too, say so with the refusal.",
 )
+PATHS_SHOWN = 30
+"""The files of both sides a conflict job names at most; the count names all (ADR-1469)."""
+PREPARED_CALL = (
+    "2. Call github.merge_base with {call}. workspace_dirty: commit and push the named files when they belong to the"
+    " change, then call it once more; replace them (discard: true) only after the person agreed (human.question)."
+    " merge_unsupported: the head is in a fork this task does not write - use github.rebase of the task's own fork"
+    " branch once, and when that is refused too, say so with both refusals; never call github.merge_base again for this"
+    " head."
+)
+PREPARED_RESOLVE = (
+    "3. Resolve only the conflicts github.merge_base lists, keeping the intent of both sides, and remove every conflict"
+    " marker. Leave every other file as the merge prepared it: a merged file you change on purpose needs a decision"
+    ' "edited" in the commit (else conflicts_unresolved). Run the targeted tests of the files you resolved.'
+)
+PREPARED_COMMIT = (
+    "4. Commit with merge: true and without paths, before any other commit (a normal commit while the merge waits is"
+    " merge_pending), and push to the same branch. merge_outdated: the base or the branch moved - call"
+    " github.merge_base again and resolve anew."
+)
+CLEAN = (
+    "3. When github.merge_base lists no conflict, change nothing and run no tests: commit with merge: true and without"
+    " paths, and push to the same branch at once. When it lists conflicts, resolve only those, keeping the intent of"
+    " both sides, remove every conflict marker and run the targeted tests of the files you resolved; leave every other"
+    ' file as the merge prepared it (a merged file you change on purpose needs a decision "edited").'
+)
+CLEAN_COMMIT = (
+    "4. Commit with merge: true and without paths before any other commit, and push to the same branch."
+    " merge_outdated: call github.merge_base again."
+)
+
+
+def _printable(path: str) -> str:
+    """A path as a job names it: one line of printable characters."""
+    return "".join(char if char.isprintable() else "?" for char in path)
+
+
+def _conflict(order: Order, call: str) -> list[str]:
+    """The conflict job: with the hub's list of the files both sides changed (ADR-1469), else that of ADR-1417."""
+    if order.paths is None:
+        return [f"1. GitHub reports a merge conflict: call github.merge_base with {call}.", *CONFLICT_STEPS]
+    paths, total = order.paths, cast(int, order.overlap)
+    calling = PREPARED_CALL.format(call=call)
+    if not paths:
+        first = (
+            "1. GitHub reports a merge conflict, but no file was changed on both sides since the merge base (the hub's"
+            " read): the merge is expected to be clean."
+        )
+        return [first, calling, CLEAN, CLEAN_COMMIT]
+    shown = ", ".join(_printable(path) for path in paths[:PATHS_SHOWN])
+    more = f" and {total - min(len(paths), PATHS_SHOWN)} more" if total > PATHS_SHOWN else ""
+    first = (
+        f"1. GitHub reports a merge conflict. Both sides changed {total} file(s) since the merge base (the hub's read):"
+        f" {shown}{more}. The conflicts are among them; no other file needs a decision."
+    )
+    return [first, calling, PREPARED_RESOLVE, PREPARED_COMMIT]
+
+
 READY = (
     "2. Ready follows the repository's own rules, as today: where its trusted .github/pr-guard.json on the default"
     " branch gives Ready to its guard (lifecycle.auto_ready), request nothing - the guard or a person marks it ready;"
@@ -99,28 +184,65 @@ def _steps(order: Order, repo: str, number: int) -> list[str]:
         title = RUN_TITLE[cast(int, order.run)]
         first = f"1. {title} of this head found defects: its review comment {order.comment_id} lists them"
         return [f'{first} (github.get_pull_request with "brief": false).', *FIX_REVIEW_STEPS]
-    if kind == machine.FIX_CHECKS:
-        return list(FIX_CHECKS_STEPS)
+    if kind in (machine.FIX_CHECKS, machine.RERUN):
+        return _red(order, repo)
     if kind == machine.CONFLICT:
-        call = f'{{"repo": "{repo}", "number": {number}}}'
-        return [f"1. GitHub reports a merge conflict: call github.merge_base with {call}.", *CONFLICT_STEPS]
+        return _conflict(order, f'{{"repo": "{repo}", "number": {number}}}')
     if kind == machine.CLOSING:
         return [CLOSING_STEPS[0], closing_comment(order, repo, number), CLOSING_STEPS[1]]
     return _ask(order, repo, number)
 
 
-def _review(order: Order, repo: str, number: int) -> list[str]:
+def review_prompt(order: Order, repo: str, number: int) -> str:
+    """The fixed prompt of the review run of `order`; for a scoped Review 1 the fixed prompt with the hub's scope
+    (`SCOPE_PROMPT`, the moved merge base, the earlier findings, the record line and the touched files, one a line)."""
     run = cast(int, order.run)
     prompt = REVIEW_PROMPT.format(title=RUN_TITLE[run], run=run, repo=repo, number=number, head=order.head)
+    scope = order.scope
+    if scope is None:
+        return prompt
+    text = SCOPE_PROMPT.format(reviewed=scope.reviewed, comment=scope.comment_id, head=order.head)
+    if scope.base_from is not None and scope.base_to is not None and scope.base_from != scope.base_to:
+        text += BASE_MOVED.format(base_from=scope.base_from, base_to=scope.base_to)
+    if scope.findings:
+        text += FINDINGS.format(comments=", ".join(str(comment) for comment in scope.findings))
+    line = SCOPE_LINE.format(reviewed=_short(scope.reviewed), head=_short(order.head), files=len(scope.files))
+    text += SCOPE_RECORD.format(head=order.head, line=line)
+    touched = [f"- {path}" for path in scope.files] or ["- (none: no file of the pull request changed since then)"]
+    return "\n".join((prompt, text, "Touched files:", *touched))
+
+
+def _red(order: Order, repo: str) -> list[str]:
+    """The steps of a red head: `fix_checks`, or `rerun` with the runs it names (ADR-1467)."""
+    if order.kind == machine.FIX_CHECKS:
+        return list(FIX_CHECKS_STEPS)
+    runs = ", ".join(f'{{"repo": "{repo}", "run_id": {run}}} (attempt {attempt})' for run, attempt in order.runs)
+    return [f"1. A check of this head failed: re-run its run once with github.rerun, each of: {runs}.", *RERUN_STEPS]
+
+
+def _review(order: Order, repo: str, number: int) -> list[str]:
+    run = cast(int, order.run)
+    prompt = review_prompt(order, repo, number)
     steps = []
-    if run == 1:
+    if run == 1 and order.scope is not None:
+        steps.append(
+            f"0. A later round: the hub scoped this Review 1 to the interdiff since head {_short(order.scope.reviewed)}"
+            " (ADR-1476); give the subagent the prompt below and run no agent a38 review-scope."
+        )
+    elif run == 1:
         steps.append(
             "0. If the pull request has a Review 2 without defects of an earlier head, first run agent a38"
             " review-scope as your rules say; for the class merge or markdown give the subagent the reduced review"
             " prompt it writes instead of the prompt below."
         )
     else:
-        steps.append(f"0. Review 1 of this head reports no defect (comment {order.comments[0]}).")
+        if order.carried[0] is not None:
+            steps.append(
+                f"0. Review 1 of head {_short(order.carried[0])} (comment {order.comments[0]}) carries over to this"
+                " head: the hub proved its own diff unchanged (ADR-1468)."
+            )
+        else:
+            steps.append(f"0. Review 1 of this head reports no defect (comment {order.comments[0]}).")
         if order.labels is not None:
             labels = ", ".join(f'"{label}"' for label in order.labels)
             steps.append(
@@ -166,14 +288,28 @@ def _ask(order: Order, repo: str, number: int) -> list[str]:
     ]
 
 
+CARRIED_LINE = (
+    "- Carried over: the A38 record {comment} of head {head}, whose own diff the hub proved unchanged (ADR-1468)"
+)
+"""The fact line of an A38 record the hub carried over to the closed head; a reader of the pull request and the
+measurement of ADR-1468 count carried heads by it."""
+
+
 def closing_comment(order: Order, repo: str, number: int) -> str:
     """The closing comment of the job `closing` (module docstring): one visible sentence, the facts in `<details>`. It
     links the two A38 records by their comment IDs and restates no review result: the platform refuses a comment that
-    reports review results outside a marked A38 record (`github.comment`, `comment_rules=review_unmarked`)."""
+    reports review results outside a marked A38 record (`github.comment`, `comment_rules=review_unmarked`). An A38
+    record of an older head that the hub carried over to the head is named with that head (`CARRIED_LINE`)."""
     review1, review2 = order.comments
+    carried = [
+        CARRIED_LINE.format(comment=comment, head=head)
+        for comment, head in zip(order.comments, order.carried, strict=True)
+        if head is not None
+    ]
+    where = "of this head" if not carried else "that count for this head"
     return "\n".join(
         (
-            f"Finished at head {_short(order.head)}: both A38 records of this head are posted above and every check of"
+            f"Finished at head {_short(order.head)}: both A38 records {where} are posted above and every check of"
             " the head passed.",
             "",
             "<details>",
@@ -182,6 +318,7 @@ def closing_comment(order: Order, repo: str, number: int) -> str:
             f"- Pull request: {repo}#{number}",
             f"- Head: {order.head}",
             f"- A38 records: comments {review1} and {review2}",
+            *carried,
             "- Checks: success",
             "- Written by the coordinator of agent.dfx.swiss from the hub's records.",
             "",

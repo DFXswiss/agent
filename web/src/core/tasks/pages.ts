@@ -86,6 +86,8 @@ export function openNewest(context: TasksContext, list: PagedList, force: boolea
       // the boundary moves to the new page before its events arrive: nothing below it is shown any more
       setPage(store, key, { before: page.nextBefore });
       await context.ingest(list.org, list.scope, page.events);
+      // an answer after a sign-out writes nothing into the next person's store (also one during the ingest)
+      if (store.generation !== generation) return;
       const oldest = page.events[0]?.scope_seq;
       if (oldest !== undefined && page.nextBefore !== null) {
         dropEvents(
@@ -117,6 +119,8 @@ export function loadEarlier(context: TasksContext, list: PagedList): Promise<voi
       // next "Earlier" reads from the raised boundary)
       if (store.getState().pages[key]!.before === known.before) setPage(store, key, { before: page.nextBefore });
       await context.ingest(list.org, list.scope, page.events);
+      // an answer after a sign-out writes nothing into the next person's store (also one during the ingest)
+      if (store.generation !== generation) return;
       setPage(store, key, { earlier: false });
     } catch (error) {
       if (store.generation === generation) setPage(store, key, { earlier: false, code: codeOf(error) });

@@ -92,14 +92,15 @@ export async function readAutoFix(context: TasksContext, org: string, refs: read
   }
 }
 
-/** Sets the auto-fix of the pull request `ref` in organization `org` (module comment); the hub's answer is stored and
- *  returned. */
+/** Sets the auto-fix of the pull request `ref` in organization `org` (module comment); the hub's answer is stored (not
+ *  after a sign-out) and returned. */
 export async function setAutoFix(
   context: TasksContext,
   org: string,
   ref: PullRef,
   setting: AutoFixSetting,
 ): Promise<AutoFix> {
+  const generation = context.store.generation;
   const [owner, name] = ref.repo.split('/') as [string, string];
   const answer = await context.client.request(
     'PUT',
@@ -108,6 +109,8 @@ export async function setAutoFix(
   );
   const parsed = parseAutoFix(answer);
   if (parsed === null || parsed === undefined) throw new HubError('unavailable', 200);
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation !== generation) return parsed;
   setAutoFixes(context.store, org, [[ref, parsed]]);
   return parsed;
 }

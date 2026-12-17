@@ -20,6 +20,9 @@
   the bookings (`room.pick`). A task's need counts only the fresh samples of its work VMs on its own device
   (`room.need_mib`, `room.FRESH_SAMPLE`), so a long unused task is not held back, and blocks no other move, by work
   VMs torn down long ago or by CI VMs of another device.
+- **Balancing moves** (ADR-1452, `agent_hub.capacity.balance`): after the steps above, each round asks at most one
+  idle main session per device to move where that makes the occupancy clearly more even, with the same locks, the
+  same cooldown and the same protocol; never a running turn, a live work VM, a bound or operator-chosen task.
 - **The prompt path** (`prepare` before `append_events`, `on_prompt` after `lock_task`, called by
   `agent_hub.tasks.service.add_prompt`): a prompt to an `idle` or `suspended` main session on a short device asks for
   the release right away, without the cooldown, and is held back with the session's other prompts; the room is computed
@@ -237,7 +240,10 @@ def run(context: Any) -> int:
                 count += consider(connection, device, pair, context.clock(), online=online, effects=effects)
             effects.flush()
         asked += count
-    return moved + asked
+    # ADR-1452: then the balancing moves of idle work, after every move for room (`agent_hub.capacity.balance`)
+    from agent_hub.capacity import balance  # noqa: PLC0415 - balance builds on this module's locks and checks
+
+    return moved + asked + balance.run(context)
 
 
 @dataclass(frozen=True)

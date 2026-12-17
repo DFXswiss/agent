@@ -1,16 +1,23 @@
 // Drag and drop with its keyboard equivalent and its pending state (ADR-906 section 10; work package WM-06): the one
 // behaviour of every place where a person moves work - the board's columns and rank (WM-20), the backlog's ranking and
-// sprint planning (WM-21), the timeline's bars (WM-22) and, from this package on, the status groups of the task list.
-// No package builds a second one. Its state is `core/work/dnd.ts`; this module gives a page:
+// sprint planning (WM-21), the timeline's bars (WM-22), the status groups of the task list and, on the task page
+// (WM-08), the status button and the children's rank arrows. No package builds a second one. Its state is
+// `core/work/dnd.ts`; this module gives a page:
 //
-// - `useDragDrop`: the state, the move (`onMove`, the page's write of the hub) and what to announce;
+// - `useDragDrop`: the state, the move (`onMove`, the page's write of the hub) and what to announce; a place may name
+//   the targets that still need something (`blocked`), a step it asks before a move (`asks`, then `answer` or
+//   `withdraw`), its own words for a move (`words`) and its own reading of a refusal (`refusal`);
 // - `DragHandle`: the control that lifts an item - by pointer and touch (it follows the pointer, a drop target under it
 //   is marked) and by keyboard (Space or Enter lifts and drops, the arrow keys choose the target, Escape puts it back);
-// - `MoveMenu`: "Move to …", the same move by a list of the targets, for every person and every device;
+// - `MoveMenu`: "Move to …", the same move by a list of the targets, for every person and every device - also a
+//   button with a face of its own (the status button) and a menu that says what it reads meanwhile (`notice`);
+// - `KeyboardMenu`: the keyboard menu of `MoveMenu`, the one behaviour of every menu of choices (also a field's);
 // - `dropZone`: the attributes of a target;
 // - `Announcer`: the live region that says each step, the hub's answer and a refusal in words;
 // - `PendingMark` and `Refusal`: the mark of an item on its way and the hub's refusal beside the item, back at its old
-//   place.
+//   place;
+// - `RefusalBox`: the refusal box `Refusal` shows, also for a write of a place that is no move (a field of the task
+//   page, WM-08); `Announcer` says its words in the shared live region (`ui/a11y/LiveRegion.tsx`), as such a field does.
 //
 // After a drop the item holds its drop place with the pending mark until the hub answers; the page shows it there
 // (`placeOf`) and changes no figure meanwhile. Accepted: the store holds the hub's answer and the item stands there.
@@ -23,6 +30,7 @@ import {
   type KeyboardEvent,
   type PointerEvent,
   type ReactNode,
+  type RefObject,
   useCallback,
   useEffect,
   useId,
@@ -32,6 +40,7 @@ import {
 } from 'react';
 import { keepMove } from '../../core/store/slices/work';
 import { type DragAction, type DragState, dragReducer, IDLE, refusalOf, stepTarget } from '../../core/work/dnd';
+import { LiveRegion } from '../a11y/LiveRegion';
 import { useI18n } from '../i18n';
 import { useAppEnvOrNull } from '../shell/context';
 import '../../core/i18n/lazy/work';
@@ -46,8 +55,11 @@ export interface DragDropOptions {
   readonly targetName: (target: string) => string;
   /** The name of an item in words (its key and title). */
   readonly itemName: (item: string) => string;
-  /** The page's write of the move; it resolves once the store holds the hub's answer, and throws the hub's refusal. */
-  readonly onMove: (item: string, to: string) => Promise<void>;
+  /**
+   * The page's write of the move; it resolves once the store holds the hub's answer, and throws the hub's refusal.
+   * `detail`: the answer of the step the place asked before the move (`asks`), absent without one.
+   */
+  readonly onMove: (item: string, to: string, detail?: string) => Promise<void>;
   /**
    * The place's name in the store (the organization and the list): a move that waits or that the hub refused is kept
    * there while the place is not shown, and the place shows it again when it is shown again - also a refusal that
@@ -61,27 +73,70 @@ export interface DragDropOptions {
    * Never the page's body; without it the focus stays where it is.
    */
   readonly focusFallback?: (item: string) => HTMLElement | null;
+  /**
+   * The conditions a move of `item` to `target` still needs, which no choice of the move can give (the hub's answer):
+   * the menu shows such a target with what it needs and offers no choice of it. Without it every target can be chosen.
+   */
+  readonly blocked?: (item: string, target: string) => readonly string[];
+  /**
+   * Whether a move of `item` to `target` asks the place a step first (a resolution): the menu then opens the step
+   * (`asking`) instead of moving, and the step moves with its answer (`answer`) or goes back (`withdraw`).
+   */
+  readonly asks?: (item: string, target: string) => boolean;
+  /** The place's own words for a move that waits and one the hub accepted (default: "moved to …", "is now in …"). */
+  readonly words?: {
+    readonly pending: (item: string, to: string) => string;
+    readonly accepted: (item: string, to: string) => string;
+  };
+  /** The place's own reading of a failed move and its words (default: `refusalOf` and `refusalText`). */
+  readonly refusal?: {
+    readonly of: (error: unknown) => { readonly reason: string; readonly conditions: readonly string[] };
+    readonly text: (reason: string, conditions: readonly string[], item: string, target: string) => string;
+  };
+}
+
+/** A move that waits for the step its place asks first (option `asks`). */
+export interface Asking {
+  readonly item: string;
+  readonly from: string;
+  readonly to: string;
 }
 
 export interface DragDrop {
   readonly state: DragState;
   /** What the live region says now. */
   readonly message: string;
+  /** The number of the message: each message stands in a node of its own, so the same words said again are heard. */
+  readonly round: number;
+  /** The move whose step the place shows now (option `asks`), else null. */
+  readonly asking: Asking | null;
+  /** Opens the step of a move (option `asks`); nothing while a move waits. */
+  readonly ask: (item: string, from: string, to: string) => void;
+  /** Moves with the step's answer. */
+  readonly answer: (detail: string) => void;
+  /** Closes the step without a move; the focus goes back to the menu the move came from. */
+  readonly withdraw: () => void;
+  /** A refusal in words: the place's own (option `refusal`) or the shared ones. */
+  readonly refusedWords: (reason: string, conditions: readonly string[], item: string, to: string) => string;
   readonly lift: (item: string, from: string) => void;
   readonly over: (target: string) => void;
   readonly drop: (target?: string) => void;
   readonly cancel: () => void;
   readonly dismiss: () => void;
-  /** The whole move at once: the menu's choice. */
-  readonly move: (item: string, from: string, to: string) => void;
+  /**
+   * The whole move at once: the menu's choice, or a control that moves an item one place (`via`, its kind: a rank
+   * arrow). `detail`: the answer of the step the place asked first.
+   */
+  readonly move: (item: string, from: string, to: string, via?: ControlKind, detail?: string) => void;
   /** The ref of an item's control (its handle or its "Move to …"): the focus rule finds it at its new place. */
   readonly control: (kind: ControlKind, item: string) => (node: HTMLElement | null) => void;
   readonly options: DragDropOptions;
 }
 
-/** The controls of an item that move it - the focus returns to the one the move came from - and the control of a
- *  target that hides its items (`target`, keyed by the target: a collapsed group's header). */
-export type ControlKind = 'handle' | 'menu' | 'target';
+/** The controls of an item that move it - the focus returns to the one the move came from: its handle, its menu, its
+ *  rank arrows (`up`, `down`) - and the control of a target that hides its items (`target`, keyed by the target: a
+ *  collapsed group's header). */
+export type ControlKind = 'handle' | 'menu' | 'up' | 'down' | 'target';
 
 /** Whether the focus is lost: on the page's body (or nowhere), as after the focused control was unmounted. */
 const focusLost = (): boolean => document.activeElement === null || document.activeElement === document.body;
@@ -89,7 +144,11 @@ const focusLost = (): boolean => document.activeElement === null || document.act
 /** The state and the move of one place (module comment). */
 export function useDragDrop(options: DragDropOptions): DragDrop {
   const { t } = useI18n();
-  const { itemName, targetName, onMove } = options;
+  const { itemName, targetName, onMove, words, refusal } = options;
+  const refusedWords = (reason: string, conditions: readonly string[], item: string, to: string) =>
+    refusal === undefined
+      ? refusalText(t, reason, conditions, itemName(item), targetName(to))
+      : refusal.text(reason, conditions, item, to);
   // The kept move (option `place`): the place starts from it, keeps every waiting or refused move in the store, and
   // follows the hub's answer to a move it waited for before it was shown again.
   const env = useAppEnvOrNull();
@@ -100,13 +159,12 @@ export function useDragDrop(options: DragDropOptions): DragDrop {
   );
   // A refusal kept from before is said once the place is shown: a live region that already holds its text when it
   // mounts is not announced, so the text is set after the mount.
-  const [message, setMessage] = useState('');
+  const [said, setSaid] = useState({ message: '', round: 0 });
+  const setMessage = useCallback((message: string) => setSaid((was) => ({ message, round: was.round + 1 })), []);
   const kept = useRef(state);
   useEffect(() => {
     const first = kept.current;
-    if (first.phase === 'refused') {
-      setMessage(refusalText(t, first.reason, first.conditions, itemName(first.item), targetName(first.to)));
-    }
+    if (first.phase === 'refused') setMessage(refusedWords(first.reason, first.conditions, first.item, first.to));
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only the state the place started from, once
   }, []);
   const latest = useRef(state);
@@ -115,9 +173,9 @@ export function useDragDrop(options: DragDropOptions): DragDrop {
     if (store !== null) keepMove(store, place, state);
   }, [store, place, state]);
   // the hub answered a move this place waited for before it was shown again: it follows the kept move
-  const said = useRef({ t, itemName, targetName });
+  const latestWords = useRef(refusedWords);
   useEffect(() => {
-    said.current = { t, itemName, targetName };
+    latestWords.current = refusedWords;
   });
   useEffect(() => {
     if (store === null) return undefined;
@@ -132,14 +190,11 @@ export function useDragDrop(options: DragDropOptions): DragDrop {
       if (current.phase !== 'pending' || now === current) return;
       if (now === undefined) dispatch({ type: 'accepted' });
       else if (now.phase === 'refused') {
-        const words = said.current;
         dispatch({ type: 'refused', reason: now.reason, conditions: now.conditions });
-        setMessage(
-          refusalText(words.t, now.reason, now.conditions, words.itemName(now.item), words.targetName(now.to)),
-        );
+        setMessage(latestWords.current(now.reason, now.conditions, now.item, now.to));
       }
     });
-  }, [store, place]);
+  }, [store, place, setMessage]);
   // The focus rule: a move keeps the keyboard where it was. A dropped item is shown at another place (and a refused one
   // back at its old place), so its control is mounted anew and the focus would fall to the page's body; the control
   // the move came from - the handle, or "Move to …" for a move from the menu - takes it again at its new place, once
@@ -214,8 +269,12 @@ export function useDragDrop(options: DragDropOptions): DragDrop {
     }
   }, [state]);
 
-  const send = (item: string, to: string) => {
-    setMessage(t('work.dnd.pending', { task: itemName(item), target: targetName(to) }));
+  const send = (item: string, to: string, detail?: string) => {
+    setMessage(
+      words === undefined
+        ? t('work.dnd.pending', { task: itemName(item), target: targetName(to) })
+        : words.pending(item, to),
+    );
     // the hub's answer reaches the kept move also after the place was left - never a store of a later sign-in
     const generation = store?.generation;
     const settle = (action: DragAction) => {
@@ -224,17 +283,21 @@ export function useDragDrop(options: DragDropOptions): DragDrop {
         keepMove(store, place, dragReducer(now, action));
       }
     };
-    onMove(item, to).then(
+    (detail === undefined ? onMove(item, to) : onMove(item, to, detail)).then(
       () => {
         settle({ type: 'accepted' });
         dispatch({ type: 'accepted' });
-        setMessage(t('work.dnd.accepted', { task: itemName(item), target: targetName(to) }));
+        setMessage(
+          words === undefined
+            ? t('work.dnd.accepted', { task: itemName(item), target: targetName(to) })
+            : words.accepted(item, to),
+        );
       },
       (error: unknown) => {
-        const refusal = refusalOf(error);
-        settle({ type: 'refused', ...refusal });
-        dispatch({ type: 'refused', ...refusal });
-        setMessage(refusalText(t, refusal.reason, refusal.conditions, itemName(item), targetName(to)));
+        const found = refusal === undefined ? refusalOf(error) : refusal.of(error);
+        settle({ type: 'refused', ...found });
+        dispatch({ type: 'refused', ...found });
+        setMessage(refusedWords(found.reason, found.conditions, item, to));
       },
     );
   };
@@ -269,17 +332,61 @@ export function useDragDrop(options: DragDropOptions): DragDrop {
     }
     dispatch({ type: 'dismiss' });
   };
-  const move = (item: string, from: string, to: string) => {
+  const move = (item: string, from: string, to: string, via: ControlKind = 'menu', detail?: string) => {
     if (state.phase === 'pending' || to === from) return;
-    wanted.current = `menu ${item}`;
+    wanted.current = `${via} ${item}`;
     dispatch({ type: 'lift', item, from });
     dispatch({ type: 'drop', target: to });
-    send(item, to);
+    send(item, to, detail);
   };
-  return { state, message, lift, over, drop, cancel, dismiss, move, control, options };
+  // the step a place asks before a move (option `asks`): it holds the focus itself while it is open; its answer moves
+  // (the focus rule then gives the focus back to the menu the move came from), and going back gives it back at once
+  const [asking, setAsking] = useState<Asking | null>(null);
+  const ask = (item: string, from: string, to: string) => {
+    if (state.phase !== 'pending') setAsking({ item, from, to });
+  };
+  const answer = (detail: string) => {
+    if (asking === null) return;
+    setAsking(null);
+    move(asking.item, asking.from, asking.to, 'menu', detail);
+  };
+  const withdraw = () => {
+    if (asking === null) return;
+    setAsking(null);
+    controls.current.get(`menu ${asking.item}`)?.focus();
+  };
+  const { message, round } = said;
+  return {
+    state,
+    message,
+    round,
+    asking,
+    ask,
+    answer,
+    withdraw,
+    refusedWords,
+    lift,
+    over,
+    drop,
+    cancel,
+    dismiss,
+    move,
+    control,
+    options,
+  };
 }
 
 type Translate = (key: string, values?: Record<string, string | number>) => string;
+
+/** The conditions of the workflow a move needs, in words: each known one by its name, any other as one of the workflow. */
+export function conditionWords(t: Translate, conditions: readonly string[]): string {
+  const named = conditions.map((code) =>
+    ['assignee_required', 'resolution_required', 'children_done'].includes(code)
+      ? t(`work.condition.${code}`)
+      : t('work.condition.other'),
+  );
+  return named.length > 0 ? named.join(', ') : t('work.condition.other');
+}
 
 /** The hub's refusal in words. */
 export function refusalText(
@@ -289,16 +396,7 @@ export function refusalText(
   task: string,
   target: string,
 ): string {
-  const named = conditions.map((code) =>
-    ['assignee_required', 'resolution_required', 'children_done'].includes(code)
-      ? t(`work.condition.${code}`)
-      : t('work.condition.other'),
-  );
-  return t(`work.dnd.refused.${reason}`, {
-    task,
-    target,
-    conditions: named.length > 0 ? named.join(', ') : t('work.condition.other'),
-  });
+  return t(`work.dnd.refused.${reason}`, { task, target, conditions: conditionWords(t, conditions) });
 }
 
 /** The attributes of a drop target: its name for the pointer's search and whether the lifted item is over it. */
@@ -419,23 +517,115 @@ export function DragHandle({
   );
 }
 
+/** The items of a menu of `KeyboardMenu`: the ones it focuses and steps through. */
+const MENU_ITEMS = '[role="menuitem"],[role="menuitemradio"]';
+
+/**
+ * The keyboard menu of "Move to …", the one behaviour of every menu of choices (also a field's): it takes the focus
+ * when it opens - its checked item, else its first one - and again when `focusKey` changes (what it shows was read
+ * meanwhile); the arrow keys step through its items (round at the ends), Home and End go to the first and the last;
+ * Escape closes it and gives the focus back to its button (`onClose(true)`); it closes when the focus leaves it for
+ * anything but its button (`onClose(false)`), whose click closes it itself.
+ */
+export function KeyboardMenu({
+  id,
+  label,
+  button,
+  onClose,
+  focusKey = '',
+  busy,
+  className,
+  testId,
+  children,
+}: {
+  readonly id: string;
+  readonly label: string;
+  readonly button: RefObject<HTMLButtonElement | null>;
+  readonly onClose: (focus: boolean) => void;
+  readonly focusKey?: string | undefined;
+  readonly busy?: boolean | undefined;
+  readonly className: string;
+  readonly testId: string;
+  readonly children: ReactNode;
+}) {
+  const menu = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const items = [...menu.current!.querySelectorAll<HTMLElement>(MENU_ITEMS)];
+    (items.find((item) => item.getAttribute('aria-checked') === 'true') ?? items[0])?.focus();
+  }, [focusKey]);
+  const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
+    const items = [...event.currentTarget.querySelectorAll<HTMLElement>(MENU_ITEMS)];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const steps: Record<string, number> = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: items.length - 1 };
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      onClose(true);
+    } else if (event.key in steps) {
+      event.preventDefault();
+      items[(steps[event.key]! + items.length) % items.length]?.focus();
+    }
+  };
+  return (
+    <ul
+      ref={menu}
+      id={id}
+      role="menu"
+      aria-label={label}
+      aria-busy={busy}
+      className={className}
+      onKeyDown={onKeyDown}
+      onBlur={(event) => {
+        const to = event.relatedTarget as Node | null;
+        if (!event.currentTarget.contains(to) && to !== button.current) onClose(false);
+      }}
+      data-testid={testId}
+    >
+      {children}
+    </ul>
+  );
+}
+
+/** What a menu says in place of its targets while it has none to offer yet (they are read, their read failed, none). */
+export interface MenuNotice {
+  /** Changes when the notice does: the menu gives the focus to its first item again. */
+  readonly key: string;
+  /** Whether the targets are being read (`aria-busy`). */
+  readonly busy: boolean;
+  /** The items of the notice (`li` elements of the menu). */
+  readonly content: ReactNode;
+}
+
 /** "Move to …": the same move as a drag, by a list of the targets (module comment). */
 export function MoveMenu({
   drag,
   item,
   from,
   testId = 'work.dnd.menu',
+  face,
+  name,
+  notice,
+  onReach,
+  onOpenChange,
 }: {
   readonly drag: DragDrop;
   readonly item: string;
   readonly from: string;
   readonly testId?: string;
+  /** What the button shows in place of "Move to …" (the status's lozenge), framed as a field. */
+  readonly face?: ReactNode;
+  /** The button's accessible name in place of "Move to … – {task}" (it starts with the words `face` shows). */
+  readonly name?: string;
+  /** What the menu says in place of the targets (`MenuNotice`); while there is one the button opens the menu. */
+  readonly notice?: MenuNotice | undefined;
+  /** The person reaches for the button - its focus, the pointer over it, a click (`opening` the click that opens). */
+  readonly onReach?: (opening: boolean) => void;
+  /** The menu opened or closed. */
+  readonly onOpenChange?: (open: boolean) => void;
 }) {
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const menuId = useId();
   const button = useRef<HTMLButtonElement | null>(null);
-  const menu = useRef<HTMLUListElement>(null);
   const choices = drag.options.targets.filter((target) => target !== from);
   const busy = drag.state.phase === 'pending';
   const register = drag.control('menu', item);
@@ -447,88 +637,100 @@ export function MoveMenu({
     },
     [register],
   );
+  const show = (next: boolean) => {
+    setOpen(next);
+    onOpenChange?.(next);
+  };
   const close = (focus: boolean) => {
-    setOpen(false);
+    show(false);
     if (focus) button.current?.focus();
   };
-  useEffect(() => {
-    if (open) menu.current?.querySelector<HTMLButtonElement>('button')?.focus();
-  }, [open]);
-  const onMenuKey = (event: KeyboardEvent<HTMLUListElement>) => {
-    const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button')];
-    const at = items.indexOf(document.activeElement as HTMLButtonElement);
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      close(true);
-    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      const step = event.key === 'ArrowDown' ? 1 : -1;
-      items[(at + step + items.length) % items.length]?.focus();
-    }
+  const blockedBy = (target: string) => drag.options.blocked?.(item, target) ?? [];
+  const choose = (target: string) => {
+    // a target that still needs something is shown with it and cannot be chosen
+    if (blockedBy(target).length > 0) return;
+    // a move that asks a step first: the step takes the focus itself
+    const asks = drag.options.asks?.(item, target) === true;
+    close(!asks);
+    if (asks) drag.ask(item, from, target);
+    else drag.move(item, from, target);
   };
   return (
     <span className="relative inline-flex">
       <button
         ref={attach}
         type="button"
-        className="min-h-11 rounded px-2 text-sm text-theme-accent-text hover:bg-theme-surface-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus disabled:opacity-50 aria-disabled:opacity-50"
+        className={
+          face === undefined
+            ? 'min-h-11 rounded px-2 text-sm text-theme-accent-text hover:bg-theme-surface-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus disabled:opacity-50 aria-disabled:opacity-50'
+            : 'inline-flex min-h-11 items-center gap-1 rounded border border-theme-border px-2 hover:bg-theme-surface-sunken focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus aria-disabled:cursor-progress'
+        }
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        aria-label={t('work.dnd.menu.label', { task: drag.options.itemName(item) })}
+        aria-label={name ?? t('work.dnd.menu.label', { task: drag.options.itemName(item) })}
         // while a move waits the button stays focusable (a disabled control would drop the focus) and opens nothing
         aria-disabled={busy || undefined}
-        disabled={choices.length === 0}
+        disabled={notice === undefined && choices.length === 0}
+        onFocus={() => onReach?.(false)}
+        onPointerEnter={() => onReach?.(false)}
         onClick={() => {
-          if (!busy) setOpen((was) => !was);
+          onReach?.(!open);
+          if (busy) return;
+          // the button closes the step a move of its item asked for
+          if (drag.asking?.item === item) drag.withdraw();
+          show(!open);
         }}
         data-testid={testId}
       >
-        {t('work.dnd.menu')}
+        {face ?? t('work.dnd.menu')}
       </button>
       {open && (
-        <ul
-          ref={menu}
+        <KeyboardMenu
           id={menuId}
-          role="menu"
-          aria-label={t('work.dnd.menu.list', { task: drag.options.itemName(item) })}
+          label={t('work.dnd.menu.list', { task: drag.options.itemName(item) })}
+          button={button}
+          onClose={close}
+          focusKey={notice?.key}
+          busy={notice?.busy}
           className="absolute left-0 top-full z-40 mt-1 flex min-w-[12rem] flex-col rounded-lg border border-theme-border bg-theme-surface py-1 shadow-lg"
-          onKeyDown={onMenuKey}
-          onBlur={(event) => {
-            if (!event.currentTarget.contains(event.relatedTarget as Node | null)) close(false);
-          }}
-          data-testid={`${testId}.list`}
+          testId={`${testId}.list`}
         >
-          {choices.map((target) => (
-            <li key={target} role="none">
-              <button
-                type="button"
-                role="menuitem"
-                className="flex min-h-11 w-full items-center px-3 text-left text-sm text-theme-text hover:bg-theme-surface-sunken focus-visible:bg-theme-accent-surface focus-visible:outline-none"
-                onClick={() => {
-                  close(true);
-                  drag.move(item, from, target);
-                }}
-                data-testid={`${testId}.item`}
-                data-target={target}
-              >
-                {drag.options.targetName(target)}
-              </button>
-            </li>
-          ))}
-        </ul>
+          {notice !== undefined
+            ? notice.content
+            : choices.map((target) => {
+                const needs = blockedBy(target);
+                const named = drag.options.targetName(target);
+                return (
+                  <li key={target} role="none">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className={`flex min-h-11 w-full items-center px-3 text-left text-sm text-theme-text hover:bg-theme-surface-sunken focus-visible:bg-theme-accent-surface focus-visible:outline-none${needs.length > 0 ? ' aria-disabled:text-theme-text-muted aria-disabled:hover:bg-transparent' : ''}`}
+                      aria-disabled={needs.length > 0 || undefined}
+                      onClick={() => choose(target)}
+                      data-testid={`${testId}.item`}
+                      data-target={target}
+                    >
+                      {needs.length > 0
+                        ? t('work.dnd.menu.blocked', { target: named, conditions: conditionWords(t, needs) })
+                        : named}
+                    </button>
+                  </li>
+                );
+              })}
+        </KeyboardMenu>
       )}
     </span>
   );
 }
 
-/** The live region of a place: it says each step of a move, the hub's answer and a refusal. */
+/**
+ * The live region of a place: it says each step of a move, the hub's answer and a refusal - each in a node of its own,
+ * so the same words said again (the same refusal twice) are heard again.
+ */
 export function Announcer({ drag, testId = 'work.dnd.live' }: { readonly drag: DragDrop; readonly testId?: string }) {
-  return (
-    <span className="sr-only" aria-live="polite" role="status" data-testid={testId}>
-      {drag.message}
-    </span>
-  );
+  return <LiveRegion text={drag.message} round={drag.round} testId={testId} />;
 }
 
 /** The mark of an item whose move waits for the hub. */
@@ -569,7 +771,6 @@ export function showAboveBottomNav(element: HTMLElement | null): void {
 /** The hub's refusal of a move, beside the item at its old place, with "Dismiss". It brings itself into view when it
  *  appears - the hub's answer, or the place shown again with a kept refusal - above a phone's bottom navigation. */
 export function Refusal({ drag, testId = 'work.dnd.refused' }: { readonly drag: DragDrop; readonly testId?: string }) {
-  const { t } = useI18n();
   const box = useRef<HTMLDivElement>(null);
   const shown = drag.state.phase === 'refused' ? `${drag.state.item} ${drag.state.to} ${drag.state.reason}` : '';
   useEffect(() => {
@@ -577,8 +778,36 @@ export function Refusal({ drag, testId = 'work.dnd.refused' }: { readonly drag: 
   }, [shown]);
   if (drag.state.phase !== 'refused') return null;
   const { item, to, reason, conditions } = drag.state;
-  const { itemName, targetName } = drag.options;
   // shown, not announced: the place's live region (`Announcer`) says the refusal once
+  return (
+    <RefusalBox
+      box={box}
+      text={drag.refusedWords(reason, conditions, item, to)}
+      reason={reason}
+      item={item}
+      onDismiss={drag.dismiss}
+      testId={testId}
+    />
+  );
+}
+
+/** A refusal in words with "Dismiss" (`onDismiss`): the box of `Refusal`, also beside a control whose write is no move. */
+export function RefusalBox({
+  text,
+  reason,
+  item,
+  onDismiss,
+  testId,
+  box,
+}: {
+  readonly text: string;
+  readonly reason: string;
+  readonly item?: string;
+  readonly onDismiss: () => void;
+  readonly testId: string;
+  readonly box?: RefObject<HTMLDivElement>;
+}) {
+  const { t } = useI18n();
   return (
     <div
       ref={box}
@@ -587,13 +816,11 @@ export function Refusal({ drag, testId = 'work.dnd.refused' }: { readonly drag: 
       data-reason={reason}
       data-item={item}
     >
-      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-        {refusalText(t, reason, conditions, itemName(item), targetName(to))}
-      </span>
+      <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{text}</span>
       <button
         type="button"
         className="min-h-11 rounded px-2 underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-theme-focus"
-        onClick={drag.dismiss}
+        onClick={onDismiss}
         data-testid={`${testId}.dismiss`}
       >
         {t('work.dnd.dismiss')}
