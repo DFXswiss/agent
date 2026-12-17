@@ -16,11 +16,14 @@ Each is read here and nowhere else:
   the record just before the order: `CentralSecrets.settled`); after such a read, or on an installation that holds no
   central secrets, it is refused `record_missing`. `keep` forgets the builds no longer ordered.
 - `channel_ready` - the archive channel of this executor carries archives (ADR-538 section 4b point 3). Its transport,
-  the executor's TLS front of D-538-6, is not built: `channel_ready` is False, so the executor announces no
-  `central.builds` (`agent_runner.central.buildrun.configured`) and the hub orders it no step, whatever the rules say.
-- `fetch_head`, `upload_image`, `run_build` - the runner device's side of a build (`agent_runner.ci.central_build`):
-  the head archive down and the image archive up over that channel, and the CI area's build without a repository;
-  they come with the channel's transport, and until then the device announces no `ci.central_build`.
+  the executor's TLS front of D-538-6 (task #1589 on agent.dfx.swiss), is not built: `channel_ready` is False, so the
+  executor announces no `central.builds` (`agent_runner.central.buildrun.configured`) and the hub orders it no step,
+  whatever the rules say.
+- `fetch_head`, `upload_image` - the runner device's side of that channel (`agent_runner.ci.central_build`): the head
+  archive down and the image archive up; they come with the channel's transport (D-538-6, task #1589 on
+  agent.dfx.swiss), and until then the device announces no `ci.central_build`.
+- `run_build` - the CI area's build without a repository (`agent_runner.ci.central_build.build`), built: the seams
+  are wired and the device builds; only the transport of the archive channel is missing.
 """
 
 from __future__ import annotations
@@ -81,7 +84,8 @@ def keep(context: Any, builds: Iterable[str]) -> None:
 
 
 def channel_ready(context: Any) -> bool:
-    """The archive channel carries archives (module docstring): never, while its transport is not built."""
+    """The archive channel carries archives (module docstring): never, while its transport (D-538-6, task #1589 on
+    agent.dfx.swiss) is not built."""
     del context
     return False
 
@@ -89,21 +93,23 @@ def channel_ready(context: Any) -> bool:
 async def fetch_head(context: Any, order: Mapping[str, Any], target: Path) -> None:
     """The head archive of a build from the executor the hub named, over its archive channel (kind `ci_head`, sealed
     to this device's key, each part signed by the executor), into `target` (module docstring); the channel's transport
-    is not built."""
+    (D-538-6, task #1589 on agent.dfx.swiss) is not built."""
     del context, order, target
     raise Missing("archive_channel")
 
 
 async def upload_image(context: Any, order: Mapping[str, Any], path: Path) -> None:
     """The image archive of a build to the executor over its archive channel (kind `ci_image`, sealed to the
-    executor's key, each request signed by this device); the channel's transport is not built."""
+    executor's key, each request signed by this device); the channel's transport (D-538-6, task #1589 on
+    agent.dfx.swiss) is not built."""
     del context, order, path
     raise Missing("archive_channel")
 
 
 async def run_build(context: Any, order: Mapping[str, Any], head: Path) -> Any:
-    """The CI area's build of the platform's fixed command in a fresh CI VM of scope `ci` with the order's cores and
-    limits (`agent_runner.ci.area.Area.build` without a repository); `agent_runner.ci.central_build.Built`. Comes with
-    the archive channel's transport: before it no head reaches the device."""
-    del context, order, head
-    raise Missing("archive_channel")
+    """The CI area's build without a repository (`agent_runner.ci.central_build.build`, `Area.build_head`): the
+    platform's fixed command in a fresh CI VM of scope `ci` with the order's cores and limits, from the head archive
+    `head` in the device's spool; `agent_runner.ci.central_build.Built`."""
+    from agent_runner.ci import central_build  # noqa: PLC0415 - the device's build job imports these seams
+
+    return await central_build.build(context, order, head)

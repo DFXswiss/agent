@@ -79,6 +79,13 @@ pull request into the base branch (`agent_runner.contexts.obligations`), and nam
 next report (`instructed`). An obligation the hub opened reaches the task this way once a device reports the task's
 link of that pull request.
 
+**Carried** (`carried`, ADR-1468; the owner's amendment of ADR-1153 of 2026-12-17): where the hub carried Review 1 or
+Review 2 over to the merged head of a core pull request in the working mode `coordinator` - it proved the task's own
+diff unchanged against the head of a clean review (`agent_hub.coordinator.carry`) -, that run counts as the review of
+the merged head: a word `missing` or `stale` of that run becomes `ok` (Review 1) or `clean` (Review 2), in the facts of
+either source, before they open or change an obligation. Every other word stays, and the words a device reported are
+kept as they were read (`hub.merge_review`).
+
 **Visible** (`views`): the pull-request list of a workgroup (`GET /v1/workgroups/{wg}/pr-links`) shows each link's
 obligation - its state, when it opened and the fix pull request - and `?state=obligation` lists the links whose
 obligation is open.
@@ -462,6 +469,8 @@ def observe(
         _remember(link, facts, now, state)
         if facts.unknown or facts.exempt:
             facts = None
+        elif pull is not None:
+            facts = carried(connection, pull, facts)
     found = _observed(connection, link, facts, now, pull, found=state.obligations.get(_key(link)))
     if found is not None:
         state.obligations[_key(link)] = found
@@ -617,6 +626,14 @@ def main_session(connection: Connection, task_id: UUID, device: UUID) -> UUID | 
     return main_sessions(connection, [task_id], device)[task_id]
 
 
+def carried(connection: Connection, pull: Pull, facts: Facts) -> Facts:
+    """The review facts of a merged core pull request with the runs the hub carried over to its merged head counted
+    (module docstring, "Carried"; `agent_hub.coordinator.carry.covered`)."""
+    from agent_hub.coordinator import carry  # noqa: PLC0415 - the coordinator imports the tasks area
+
+    return Facts(*carry.covered(connection, pull, facts.review1, facts.review2))
+
+
 def core_facts(row: Sequence[Any]) -> Facts:
     """The hub's facts of a core pull request from its review state (ADR-1137 section 5): `(review1_count,
     review1_result, review1_on_head, review2_count, review2_result, review2_on_head)` of `hub.core_pull`, at its
@@ -663,7 +680,7 @@ def observe_core(connection: Connection, pull: Pull, now: datetime) -> Obligatio
     row = connection.execute(_CORE_PULL, pull).fetchone()
     if row is None or row[0] != "merged" or row[2] or row[1] not in REVIEWED_BASES or not row[10]:
         return None
-    facts = core_facts(row[4:10])
+    facts = carried(connection, pull, core_facts(row[4:10]))
     found = find_pull(connection, pull)
     if found is None:
         if not facts.decisive:

@@ -35,6 +35,8 @@ export const LIST_IDS = [
   // section 6.3)
   'monitoring.runners',
   'task.charges',
+  // the full list of the children of a task by rank (work management, WM-08; ADR-796 C4)
+  'task.children',
   // the breakdown of the consumption of a task per session and work VM (ADR-477)
   'task.consumption',
   'task.queue',
@@ -45,6 +47,8 @@ export const LIST_IDS = [
   'task.pulls',
   // the full list of the pull requests of the task at a glance (TASK-GLANCE, at most 100, calm pages C4)
   'task.glance.pulls',
+  // every link of one pull request opened by its GitHub-shaped address (PR-DEEP-LINK), the sub-page of its overview
+  'pulls.deeplink',
   // the history of a task (ADR-455 section 1)
   'task.history',
   // the links of a task (ADR-455 section 4, at most 1000)

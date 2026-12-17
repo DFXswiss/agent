@@ -2256,6 +2256,7 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    A newer head of the pull request ends every check of the older head in the
    same poll (`superseded`, step 6).
 5. **Run** (`area.py`, op `check`).
+   The narrow exception of [ADR-1478](../adr/1478-coordinator-light-checks-on-push.md) concerns only the GitHub Actions light workflows a task in the working mode `coordinator` dispatches on push; the controller's checks stay held as follows.
    A check, light or heavy, starts only once the defect-free Review 1 comment of its head exists ([ADR-902](../adr/902-no-ci-before-review-1.md), "No CI before Review 1": the label `ci` does not lift that, a new head needs its own comment; a release rule's head is not held;
    this replaces "a light check needs none" of ADR-889 and the queuing of step 4a only decides which checks wait) ([E-59](../KONZEPT.md#e-59), [ADR-655](../adr/655-full-suite-after-review-1.md);
    target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a, rule [E-62](../KONZEPT.md#e-62), last steps of P7: the central executor, which runs `github.comment` from P4, gives the controller the `review` answer): the controller asks the runner's `review` (repository, head SHA;
@@ -2895,7 +2896,7 @@ GitHub Actions stays off (D-2 (e)); the DEV and STG hosts of a product repositor
    The checks and the push are those of `agent_runner.ci.publish` (`check_archive`, `Publisher.state`, `Publisher.retag`, `Publisher.publish`).
    The loop of the build rules at the hub, the credential steps of the central executor on the hub's orders, the build VM and the archives over the archive channel are ADR-538 section 4c points 2 to 5: the loop, the executor's steps and the device's build job are built (#1419, [central-executor.md section 10](../runbooks/central-executor.md#10-image-builds-the-loop-at-the-hub-p4-q3-part-b)).
    Their seams read the records of point 1 (`agent_hub.centralbuilds.seams`, `agent_runner.central.buildseams`): the hub reads the branch heads only of the rules the root signed, and orders a step only of an executor that announces `central.builds` and reported its channel.
-   The archive channel's transport (the executor's TLS front of D-538-6) and the CI area's build without a repository are not built, so no executor announces `central.builds` and no image is built yet.
+   The CI area's build without a repository is built (#1461); only the archive channel's transport (the executor's TLS front of D-538-6, task #1589 on agent.dfx.swiss) is not built, so no executor announces `central.builds` and no image is built yet.
 
 Tests:
 - `tests/platform/hub/central/test_build_secrets.py`: the two secrets, the operator's command and the executor's refusals;

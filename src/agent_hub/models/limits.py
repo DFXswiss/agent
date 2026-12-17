@@ -28,8 +28,9 @@ of it as `effect`):
 - `model_not_in_plan` of a subscription: `refused_model` for that model until `at + REFUSED_MODEL`, and for a record
   only while its version is the refused one;
 - `429` of an own subscription counts towards its streak; a `401`/`403` of it blocks it (`blocked`, ADR-081 section
-  4 point 7) until its record changes (`renewed`: a new version or the removal of the record ends the block) or a
-  readable reading of the current version taken after the block shows its token works (`read`) -
+  4 point 7) until its record changes (`renewed`: a new version or the removal of the record ends the block) or -
+  while the block is not confirmed (`_OWN_WORKS`) - a readable reading of the current version taken after the block
+  shows its token works (`read`) -
   unless the record was written within `GRACE` before the refusal or after it: that request may still have carried
   the token the renewal revoked. A refusal that names the record version its gateway held (`record_version`) is
   judged by it, as for a record of the organization below (`_own_replaced`): one that names another version than the
@@ -729,8 +730,10 @@ def _works(connection: Connection, key: str, at: datetime, cause: str) -> int:
 def read(connection: Connection, key: str, fetched: datetime, *, full: bool) -> int:
     """A readable reading of the access `key` taken at `fetched` (module docstring): it ends the block of a token
     file made before it, the block of a record that is not confirmed and was made before it of the record's version
-    written before it, when it shows the access used up (`full`) a streak mark made before it, and when it shows the
-    access free a mark from a provider's `retry_after` made before it. The number of limits it ended."""
+    written before it, the block of the owner's own subscription that is not confirmed and was made before it while
+    the primary record's current version was written before it (`_OWN_WORKS`), when it shows the access used up
+    (`full`) a streak mark made before it, and when it shows the access free a mark from a provider's `retry_after`
+    made before it. The number of limits it ended."""
     kinds = [*([BLOCKED] if key.startswith(OPERATOR) else []), *([EXHAUSTED] if full else [])]
     ended = 0
     if kinds:
@@ -750,20 +753,43 @@ def read(connection: Connection, key: str, fetched: datetime, *, full: bool) -> 
     elif key.startswith(OWN):
         family, owner = owned(key)
         kind = FIRST_SUBSCRIPTION if family is None else f"{family}_subscription"
-        values = {"at": fetched, "cause": ENDED_BY_READING, "key": key, "owner": owner, "kind": kind}
+        values = {
+            "at": fetched,
+            "cause": ENDED_BY_READING,
+            "key": key,
+            "owner": owner,
+            "kind": kind,
+            "within": CONFIRMED_WITHIN,
+        }
         ended += connection.execute(_OWN_WORKS, values).rowcount
     return ended
 
 
 _OWN_WORKS = (
-    "UPDATE hub.access_limit l SET ended_at = %(at)s, ended_by = %(cause)s WHERE l.access_key = %(key)s"
-    " AND l.kind = 'blocked' AND l.ended_at IS NULL AND l.at < %(at)s AND EXISTS (SELECT 1 FROM hub.credential c"
-    " WHERE c.owner_id = %(owner)s AND c.kind = %(kind)s AND c.is_primary AND c.updated_at < %(at)s)"
+    "UPDATE hub.access_limit l SET ended_at = %(at)s, ended_by = %(cause)s FROM hub.credential c"
+    " WHERE l.access_key = %(key)s AND l.kind = 'blocked' AND l.ended_at IS NULL AND l.at < %(at)s"
+    " AND c.owner_id = %(owner)s AND c.kind = %(kind)s AND c.is_primary AND c.updated_at < %(at)s"
+    " AND NOT EXISTS (SELECT 1 FROM hub.access_limit p WHERE p.access_key = l.access_key AND p.kind = 'blocked'"
+    " AND p.ended_by IS NOT NULL AND p.ended_at <= l.at AND p.ended_at > l.at - %(within)s"
+    " AND p.ended_at >= c.updated_at AND (SELECT o.decided_at FROM hub.access_decision o"
+    " WHERE o.session_id = l.session_id AND o.decided_at <= l.at ORDER BY o.decided_at DESC, o.seq DESC LIMIT 1)"
+    " >= p.ended_at)"
 )
 """End the blocks of the owner's own subscription whose primary record's current version worked at `at` (a readable
 reading of it, `read`): made before `at`, while that version was written before `at`. The usage endpoint accepted the
 token of the current version, so a block made of one wrong `401`/`403` keeps no session of the owner away beyond the
-next reading - since the amendment of 2026-12-16 of ADR-818 section 2 the block counts for every session."""
+next reading - since the amendment of 2026-12-16 of ADR-818 section 2 the block counts for every session.
+
+Only a block that is not confirmed, by the rule of a record of the organization (`_UNCONFIRMED`, "Bounded flapping"
+of the module docstring): a block made within `CONFIRMED_WITHIN` after a reading ended an earlier block of the same
+version - ended since the record's current version was written, which stands for the version an own block does not
+carry; no answered request ends an own block (`worked` reads records only) - is confirmed when the refused session
+ran on an order the hub made since that end, and only the next version (a renewal or a login, `renewed`) ends it. A
+session on an older order may still hold a token a renewal revoked, so its refusal makes an ordinary block that the
+next reading ends. The own key has no probation (`probation` reads records only), so an own subscription whose usage
+endpoint answers while its requests are refused costs, per version and 24 hours, one round: every session placed on
+it between the end by a reading and the first refusal of such a session, which confirms the block - not one round
+after every reading (Review 2 of #1426)."""
 
 
 _IN_EFFECT = (
@@ -933,6 +959,10 @@ _UNSERVED = (
     "SELECT 1 FROM hub.session_access a JOIN hub.session s ON s.id = a.session_id"
     " WHERE a.kind IS NULL AND s.state NOT IN ('stopped', 'failed') LIMIT 1"
 )
+"""The orders without an access are read from the partial index `session_access_unserved` (hub migration
+`20261217172331_quota_push_indexes`), which holds only them: without it the read walked every order ever kept
+(one per session, ended ones included: 300,000 at the volume of `test_program_limits_timing.py`) to find that none is
+unserved, on every quota push that ends a limit (ADR-1191)."""
 
 
 def unserved(connection: Connection) -> bool:

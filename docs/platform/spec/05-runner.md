@@ -632,6 +632,10 @@ Steps (each idempotent):
   always returned.
   A newly assigned device therefore starts at the events of its own epochs, and its cursor moves past
   the older ones with the first page.
+  A workgroup scope the device gets for the first time (no cursor) begins at its present position (ADR-538 §6a): the device loads the state kinds (`settings.workgroup`, `task.meta`, `task.agent_name`, the whiteboard kinds) up to the position the hub names with them (`heads=true`), sets its cursor there and keeps it in `inbox_start`; it loads no history.
+  What lies below the position is fetched only as something names it (`Inbox.fetch`, the same checks and consumers): a routed prompt by its `scope_seq`, a child's `operation.params` and an operation's `operation.result` by `ref`, a task's chat by `task` (`queries.refetch`).
+  A fetch that fails never stands for "nothing there".
+  The org scope holds only state and is pulled from its start; a scope with a cursor is never begun again.
   One kind comes of every epoch: `settings.skills` of the org scope (ADR-433
   §1), which the consumer `skills.settings` keeps also unopened (`Consumer.unopened`), so a skill source this device
   cannot read fails the organization's starts loudly instead of being missing.
@@ -1260,8 +1264,8 @@ The measurement starts no thread and no process and waits for nothing, so it run
 heartbeat.
 The runner only measures and reports (E-62): it computes no score and compares the figures with nothing.
 **What the hub places by** (`03-api.md` §4.6.2): the hub computes the device's load score, the larger of the two
-figures, stores every measurement and places a new session on the eligible device with the lowest stored score, the
-smallest device ID among equal scores.
+figures, stores every measurement and places a new session on the eligible device with the smallest occupancy once it
+takes the work, then the lowest stored score, then in turn (ADR-1452); the runner reports and decides none of it.
 A device whose heartbeat carries no measurement keeps its older score, which
 stops being fresh after 30 seconds; such a device takes no new session until it measures again.
 
@@ -1522,7 +1526,16 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   Every deletion is a `workvm.state` `deleted` event with its reason: nothing goes silently.
 - **New VMs** take the free slot with the fewest stopped VMs (then the lowest number), so the own slot of a stopped VM
   is mostly free when it is needed.
-- **Queue** (`WORKVM_QUEUE_SECONDS`, 13 §2): requests wait in the order of their place.
+- **Central admission** (WORK-START, 13 §2, 03-api.md §6.1): a runner connected to the hub keeps no queue of its own for the new work, browser, test run or CI VM of a task's session.
+  The request holds a ticket at the hub (`WorkVms._central_start`, `POST /v1/device/work-start`) and polls it every 2 s with `poll`; the runner reserves no place, slot or RAM while it waits (`WorkVms.hub_calls` keeps only the handle to cancel it).
+  On `grant` the runner makes one physical check with its own admission (below, §3.8); a start that does not fit gives the grant back with `refuse`, and the hub decides again.
+  On `moving` the hub has asked to release the task's session to another device (§6.7), and the request waits for that.
+  A poll the hub does not answer (transport, 429, 5xx) is asked again with the same ticket and action; a refusal of the hub (an older hub without the route answers 404) ends the request with `workvm_unavailable`, retryable.
+  At `WORKVM_QUEUE_SECONDS` the request answers `timeout` (retryable, `retry_after` `WORKVM_QUEUE_SECONDS` + 61 s); a cancel, a failure or the end of the boot closes the ticket with `close`.
+  A request that can start only on this device - the resume of a stopped VM in its own slot, a login VM - gets one physical check without a ticket; without room it answers `timeout`, retryable, and a stopped VM keeps its disk.
+  A central image build carries the hub's placement already and reports a refusal through the build protocol.
+  Places, the estimate, the `runner.workvm_wait` mirror and the FIFO order below remain only for a runner without a hub (`Deps.start_request` None, the harnesses).
+- **Queue** of a runner without a hub (`WORKVM_QUEUE_SECONDS`, 13 §2): requests wait in the order of their place.
   The place belongs to the task
   or session (`workvm.manager.Place`), not to the request: a request that timed out keeps it for the wait its answer
   asks for before the next request (`retry_after`, `WORKVM_QUEUE_SECONDS` + 61 s) and another `WORKVM_QUEUE_SECONDS`
@@ -1633,10 +1646,11 @@ use it up to 100 %.
   first refusal until the hub's next attempt starts here, or a placement of the task ends with a VM without a new one
   (a stay of §3.3.1, the older-golden fallback of §3.3: then no next attempt follows; `ensure_vm`)
   (`refused`/`started`, at most `REFUSAL_HOLD_S`, 120 s).
+  Since WORK-START the hub keeps the order of the starts of a task's sessions: a refused session start of a task (or of a dedicated VM) leaves no hold here (`admission.requesting` with `central`), and a work VM request of a connected runner holds a ticket only for its one physical check after the hub's grant (§3.7).
   A new
   request may start only with the RAM the waiting requests ahead of it leave (`ahead_mib`, reason `turn`); with room
   for all, all start.
-  Within a kind its own queue keeps the order (work VMs FIFO); CI requests carry a group
+  Within a kind its own queue keeps the order (work VMs FIFO on a runner without a hub, else the hub's order, §3.7); CI requests carry a group
   (organisation, class) and the same rule holds between the groups.
 - **One transaction**: the workgroup VM area and the work VM area take the same lock (`Admission.lock`;
   `Pool.slot_lock` and `WorkVms.slot_lock` are this lock) from the check to the row that holds the capacity.
@@ -1673,8 +1687,9 @@ use it up to 100 %.
   minute while the host's really free memory is below its reserve (`WorkVms.pressure_pass`, ADR-364).
 - A workgroup VM refused here fails its session with `capacity_exhausted` (`memory`, `disk`, `turn`, `macos` or no slot; never `cpu`), the hub
   places the next attempt - here or on another device where it fits - unless the session takes a VM of an older
-  golden (§3.3, §3.3.1); a work VM request waits in its queue (§3.7).
-  A session start refused for a refusal that passes on its own (`PASSING`: `disk`, `turn`; the CPU refuses no
+  golden (§3.3, §3.3.1); a work VM request of a connected runner gives its grant back to the hub (§3.7).
+  The start of a session of a task or of a dedicated VM goes back to the hub at its first `capacity_exhausted` (WORK-START, `VmManager` with `central`): the hub places the next attempt by its central order, here or on a device with room, so the device's own wait below would only hold the attempt back.
+  Only a start without a task or dedicated VM, where the hub has no order to keep, still waits as follows: a refusal that passes on its own (`PASSING`: `disk`, `turn`; the CPU refuses no
   session's VM) chooses again every 2 s for up to 60 s first
   (`vm.lifecycle.SLOT_WAIT_S`, `runner.vm.slot_wait`), outside the workgroup's lock, so the workgroup's resumes and
   starts on a VM with room go on meanwhile (Release 44, 2026-12-02: a golden build refused three starts for 30 s with
@@ -1691,7 +1706,7 @@ use it up to 100 %.
   was refused for capacity is not restarted against the same refusal (the restart needs the same slot).
   A waiting work,
   browser, test or CI VM logs why it waits when it begins and every 30 s: `runner.workvm admission_wait ticket= kind=
-  waited_s= reason=` - `queue` (its turn in the FIFO), `slot`, or the admission's last refusal of its kind with its
+  waited_s= reason=` - `queue` (its turn in the FIFO of a runner without a hub), `slot`, `disk`, or the admission's last refusal of its kind with its
   numbers.
   `agent-runner status` shows per kind the active, the waiting and the longest wait (`status.admission …
   waited_s=`); the metric `agent_runner_admission_wait_seconds{kind}` and the alert `agent-runner-admission-wait`
@@ -4247,6 +4262,7 @@ Hermetic tests only (login-CLI double
 > Built with step P2 (§10.6b): the hub
 > prefers a central executor for the logins and their screen (`subscription_screen`, 03-api.md §4.1), and its
 > installation keeps the login VMs.
+> On the hub host each login runs in a container of its own (a target of ADR-538 P4, not built yet, proposed by pull request #1448 and open for the owner's confirmation, ADR-538 §2), never in a nested VM.
 > `session` and `mac` stay on the runner device.
 > Target of ADR-538 §4a (last steps of P7): the tunnel key of kind
 > `session` is sealed to the browser VM guest's boot key and the runner splices ciphertext; kind `mac` stays readable
@@ -5584,7 +5600,8 @@ The runner's part of the operation protocol of ADR-538 §4b; the formats are 04-
 It applies to a platform device only (devices of an organization: ADR-538 §6, D-538-1).
 It is a target of step P4 and not built yet; until it is, §12 and §12.1 hold for every session.
 The central executor's side is built in `agent_runner.central.operations` (part 3 of P4) and not wired yet, since no reconcile step calls it: it answers the pre-checks of `central.checks`, delivers a result and its git metadata answer sealed and signed with its own copies, posts a result whose post failed again from its copy, and serves `central.redeliveries` from them.
-Until the execution of a handed-over operation follows, it answers every pre-check without a central pre-check of its type `rejected` with `upstream_error`, keeps its copies only in the daemon's memory, and refuses what needs the archive channel; the execution part adds its reconcile step, after the persistent table of the copies.
+Until the execution of a handed-over operation follows, it answers every pre-check without a central pre-check of its type `rejected` with `upstream_error` and refuses what needs the archive channel; the execution part adds its reconcile step.
+It keeps its copies and the items of its pre-checks sealed in its store (`runner.central_kept_copy`, `runner.central_kept_params`, 02-data-model.md §4), so a restart loses none of them; a copy goes 30 minutes after the hub no longer lists its operation, the items 30 minutes after they came.
 
 - **Which session.**
   The runner hands a session's credential operations over only while its guest reported a boot key (`runner.session.boot_key`) and runs the guest change `ADR-538-P4-transfer`, and only towards a hub with `limits.api` 6, which it then announces `central.handover` to.

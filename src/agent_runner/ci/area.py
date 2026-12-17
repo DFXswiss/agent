@@ -46,6 +46,11 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   `result` names it: `image` = `{"name", "bytes", "sha256"}` (the file's name in `images`, its size and SHA-256). The
   build gets no credential. The CI controller orders no build any more (ADR-538 section 4c point 8); the builds the
   hub orders for the central executor are ADR-538 section 4c points 3 and 4.
+- **central build** (`build_head`, ADR-538 section 4c point 3, called by `agent_runner.ci.central_build.build`, not
+  over the socket): the same build without a repository and without a controller - the head archive is a file of the
+  device's spool (where the executor's archive channel puts it), the owner is the rule's fixed task with its
+  organization, workgroup and main session as the hub's order names them, so the credit check and the credit's cancel
+  of a check apply and the VM is billed to that session; the archive goes to the file the order's upload takes.
 
 - **app**: the controller reads its app's slug from GitHub (`GET /app` with the app's JWT) and names it every tick;
   the area keeps `<slug>[bot]` in memory, so after a restart of the runner the merge gate refuses until the next tick
@@ -466,6 +471,7 @@ class Check:
     """When the check's VM was ready and its command began (wall clock, `format_time`)."""
     finished: str | None = None
     """When the check ended (wall clock, `format_time`)."""
+    hub_placed: bool = False
     image_max: int | None = None
     """A build (`Area.build`): the bound of its image archive; None: a check."""
     image_target: Path | None = None
@@ -743,6 +749,40 @@ class Area:
         # the cores the build's VM gets on this device (a former size name read by its class, ADR-1085 D4)
         return {"check_id": found.check_id, "cpus": spec.cpus}
 
+    async def build_head(
+        self, owner: Owner, sha: str, *, cpus: int, timeout_seconds: int, max_bytes: int, head: Path, image: Path
+    ) -> Check:
+        """A central image build without a repository (module docstring, **central build**; ADR-538 section 4c point
+        3): the head archive `head` (a file of the device's spool) unpacked into a fresh CI VM of scope `ci` billed to
+        `owner`, the platform's fixed command for `sha` with the order's cores and time limit, the OCI archive copied to
+        `image` with at most `max_bytes` bytes. Runs to its end and answers the ended check. The VM is deleted on every
+        path: at the build's end, and when the caller is cancelled (the hub no longer orders the build, the daemon
+        stops) the build's task is cancelled and awaited, so its `_finish` deletes the VM before the cancel goes on; a
+        build without its archive leaves no file at `image`."""
+        await bulkio.run(image.unlink, missing_ok=True)  # a former attempt's archive: the copy creates it anew
+        found = Check(
+            "ck-" + secrets.token_hex(6),
+            "central-" + secrets.token_hex(6),
+            owner,
+            Spec(BUILD_NAME, build_command(sha), ".", cpus, timeout_seconds),
+            head,
+            hub_placed=True,
+            image_max=max_bytes,
+            image_target=image,
+        )
+        self.checks[found.check_id] = found
+        self.log(f"runner.ci central_build_started check_id={found.check_id} task_id={owner.task_id}")
+        self._start(found)
+        task = found.task
+        assert task is not None  # `_start` made it
+        try:
+            await asyncio.wait({task})  # its end in every way, also a cancelled task (`_settled`)
+        except asyncio.CancelledError:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)  # `_finish` deleted the VM (shielded in `_run`)
+            raise
+        return found
+
     async def _check(
         self, key: str, owner: Owner, spec: Spec, path: Path, head: dict[str, Any] | None
     ) -> Mapping[str, Any]:
@@ -796,7 +836,11 @@ class Area:
         begun = self.clock()
         try:
             vm = await self.workvms.obtain(
-                bearer(found.owner, self.workvms.deps.now()), scope=CI_SCOPE, cpus=found.spec.cpus, kind=CI
+                bearer(found.owner, self.workvms.deps.now()),
+                scope=CI_SCOPE,
+                cpus=found.spec.cpus,
+                kind=CI,
+                hub_placed=found.hub_placed,
             )
         except asyncio.CancelledError:
             found.end("cancelled", reason=found.cancel or "stopped")

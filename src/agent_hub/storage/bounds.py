@@ -204,7 +204,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "request_nonce": (
             "retention",
-            "request nonces leave the replay window after 600 s (request_nonce.purge and every insert); deleted without"
+            "request nonces leave the replay window after 600 s (request_nonce.purge; a use again past the window"
+            " replaces its own row); deleted without"
             " a copy since decision B of 2026-12-14 (history.NOT_ARCHIVED), request_nonce_removed keeps the rows"
             " archived before (20261215011719_empty_six_archives emptied it on 2026-12-15) until the class"
             " nonce-archive removes them",
@@ -407,6 +408,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per work log of a task, a voided or replaced log kept (E-66); at most 2000 live per task (ADR-906)",
         ),
+        "task_due_day": ("entity", "one per task and UTC day its due day was reached (ADR-906 section 9)"),
         # milestones (ADR-1049 section 1): a person creates them; links and items are ended, never deleted (E-66)
         "milestone": (
             "entity",
@@ -501,7 +503,13 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " head and reason it blocked (ADR-1088)",
         ),
         "pr_fix_state": ("entity", "one per pull request the hub decided auto-fix of (ADR-1088)"),
+        "core_pull_order": (
+            "record",
+            "at most one per pull request, head, kind and session the guard of open pull requests ordered, and one"
+            " `gave_up` per pull request and head (ADR-1517)",
+        ),
         "auto_merge_release": ("entity", "one per workgroup with an auto-merge switch (ADR-695)"),
+        "auto_merge_order": ("entity", "the merge orders a person set for a workgroup, at most 50 open (ADR-1433)"),
         "pr_involvement": (
             "entity",
             "one per succeeded operation that touched a pull request, or per request of a person",

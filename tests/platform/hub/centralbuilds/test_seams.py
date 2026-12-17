@@ -21,6 +21,12 @@ from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor
 
 AT = datetime(2026, 12, 16, 11, 0, tzinfo=UTC)
+SESSION_ID = "01a27e33-0000-7000-8000-0000000000f3"
+MAIN_SESSION = (
+    "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+    " created_at) SELECT %s, id, org_id, wg_id, owner_id, NULL, NULL, 0, 'stopped', now() FROM hub.task WHERE id = %s"
+)
+"""The main session of the rule's fixed task, so a build of it has owners and is placed (`store.with_owners`)."""
 executor, runner, records = built.executor, built.runner, built.records  # the fixtures of the build loop
 
 
@@ -64,6 +70,7 @@ def test_the_orders_carry_the_stored_version_and_the_recorded_channel(
     with records(executor, *kinds) as connection:
         connection.execute("SET TIME ZONE 'UTC'")  # as every session of the hub (`agent_hub.db.pool.SESSION`)
         me, now = UUID(executor.id), desk.hub.clock()
+        connection.execute(MAIN_SESSION, (SESSION_ID, TASK_ID))
         channel.record(connection, me, CHANNEL, AT)
         store.decide(connection, root_public(), {RULE_ID: store.Read(HEAD)}, now, ONLINE_SECONDS)
         [build] = [order["build_id"] for order in store.executor_orders(connection, me)]
@@ -79,6 +86,7 @@ def test_the_orders_carry_the_stored_version_and_the_recorded_channel(
         assert placed["build_id"] == build
         assert (placed["executor"], placed["channel"]) == (executor.id, CHANNEL)  # the channel the executor recorded
         assert (placed["task_id"], placed["cpus"], placed["timeout_seconds"]) == (TASK_ID, 4, 3600)  # version 1
+        assert placed["session_id"] == SESSION_ID  # the fixed task's main session bears the build's VM
 
 
 def test_a_device_state_reads_each_executors_channel_once_and_older_versions_in_one_read(
@@ -109,6 +117,8 @@ def test_a_device_state_reads_each_executors_channel_once_and_older_versions_in_
     monkeypatch.setattr(store, "newest", lambda connection, rules: builds)
     monkeypatch.setattr(seams, "items", items)
     monkeypatch.setattr(seams, "channel", channel_of)
+    owned = {"org_id": TASK_ID, "wg_id": TASK_ID, "session_id": SESSION_ID}
+    monkeypatch.setattr(store, "owners", lambda connection, tasks: dict.fromkeys(tasks, owned))
     orders = store.device_orders(cast(Any, None), UUID(device))
     assert [order["build_id"] for order in orders] == ["b0", "b1"]  # b2's version is not held
     assert {order["channel"] for order in orders} == {"https://e.test"}

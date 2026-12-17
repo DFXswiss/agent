@@ -26,6 +26,8 @@ export interface TaskReader {
   readonly task_id: string;
   readonly watching?: boolean;
   readonly children?: TaskChildren;
+  /** Whether the task is overdue on the reader's day of the read's `tz` (ADR-906 section 5, WM-09). */
+  readonly overdue?: boolean;
   /** The fields of later packages, kept unread. */
   readonly [field: string]: unknown;
 }
@@ -73,6 +75,7 @@ export function isTaskReader(value: unknown): value is TaskReader {
     isRecord(value) &&
     typeof value.task_id === 'string' &&
     (value.watching === undefined || typeof value.watching === 'boolean') &&
+    (value.overdue === undefined || typeof value.overdue === 'boolean') &&
     (value.children === undefined || isTaskChildren(value.children))
   );
 }

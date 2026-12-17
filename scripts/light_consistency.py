@@ -5,7 +5,8 @@
 A consistency test checks files of the repository - closed lists, contracts, ADR anchors, documentation, hygiene, pins -
 alone, together with the code they describe or through a double on the loopback interface, and needs no PostgreSQL,
 browser, Docker or internet, so it runs in seconds. The heavy suites
-(`platform-runner`, `platform-web`) start by hand only; the job `check` of `platform-pr-check.yml`, the required check
+(`platform-runner`, `platform-web`) start by hand only (on the newest staging head the release gate starts them,
+ADR-1065 section 8); the job `check` of `platform-pr-check.yml`, the required check
 of every pull request, runs every test of `tests/platform/light-consistency.json` with this script before a merge into
 develop.
 
@@ -15,15 +16,26 @@ develop.
 - `web`: the listed Vitest files of `web/tests` in the project `node` (no jsdom), after `npm ci` in `web/`.
 
 Every listed file must exist (a renamed test would otherwise drop out of the run unnoticed); the exit code is the one of
-the test run, 2 for a missing file or a wrong argument. `tests/platform/test_light_consistency.py` keeps the list, this
-script and the workflow in step.
+the test run, 2 for a missing file, a wrong argument or an unfit environment. `tests/platform/test_light_consistency.py`
+keeps the list, this script and the workflow in step.
+
+The job runs `platform` in a git checkout, after `pip install -e ".[platform,platform-test]"` of that checkout into the
+Python whose `bin` is first in `PATH` (actions/setup-python). A run elsewhere - an agent's Work VM, a laptop - needs the
+same, or some tests fail for the setup alone (`unfit`): `test_hygiene` and `release/test_components` read
+`git ls-files`, `release/test_components` resolves the platform modules inside this checkout's `src`, and
+`test_skeleton` runs the console scripts through `PATH`. So `platform` first checks these three and, when one differs,
+names it with its remedy and ends with 2 before any test runs; it changes no test and skips none.
 """
 
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
+import sysconfig
+import tomllib
+from importlib.util import find_spec
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,6 +44,8 @@ SCHEMA = "light-consistency/v1"
 SUITES = ("platform", "web")
 WEB = ROOT / "web"
 PYTEST_WORKERS = "4"
+INSTALL = 'python3 -m pip install -e ".[platform,platform-test]"'
+"""The install step of the job `check` (`tests/platform/test_light_consistency.py` keeps both equal)."""
 
 
 def listed() -> dict[str, list[str]]:
@@ -61,6 +75,48 @@ def file_of(test: str) -> str:
 def missing(suite: str, tests: list[str]) -> list[str]:
     """The listed tests of `suite` whose file does not exist."""
     return [test for test in tests if not (base(suite) / file_of(test)).is_file()]
+
+
+def scripts_dir() -> Path:
+    """Where `pip install` of this interpreter puts the console scripts (`bin` of its virtual environment)."""
+    return Path(sysconfig.get_path("scripts"))
+
+
+def unfit(root: Path) -> list[str]:
+    """How the environment of a `platform` run differs from the job's where tests fail for that alone, each with its
+    remedy; empty when it does not (module docstring). A platform package that is not importable at all is left to the
+    tests, whose ImportError names it."""
+    problems: list[str] = []
+    try:
+        (root / ".git").stat()
+    except FileNotFoundError:
+        problems.append(
+            f"{root} is no git checkout (the tests read `git ls-files`): run in a git clone of the head; in an agent"
+            " Work VM a `git clone` of the `github.bundle`, not the workspace's checkout without `.git`"
+        )
+    src = (root / "src").resolve()
+    for package in sorted(path.parent.name for path in (root / "src").glob("*/__init__.py")):
+        spec = find_spec(package)
+        if spec is None or spec.origin is None:
+            continue
+        origin = Path(spec.origin).resolve()
+        if not origin.is_relative_to(src):
+            problems.append(f"{package} imports from {origin}, not from {src}: {INSTALL} in this checkout")
+    scripts = scripts_dir()
+    names = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["scripts"]
+    for name in sorted(names):
+        script = scripts / name
+        try:
+            script.stat()
+        except FileNotFoundError:
+            continue
+        found = shutil.which(name)
+        if found is None or Path(found).resolve() != script.resolve():
+            problems.append(
+                f"PATH finds {found or 'no'} {name}, not {script} of this interpreter: put {scripts} first in PATH"
+                " (activate its virtual environment)"
+            )
+    return problems
 
 
 def command(suite: str, tests: list[str]) -> list[str]:
@@ -95,6 +151,12 @@ def main(argv: list[str]) -> int:
     if absent:
         for test in absent:
             print(f"{LIST.relative_to(ROOT)}: {suite}: {test} does not exist", file=sys.stderr)
+        return 2
+    problems = unfit(ROOT) if suite == "platform" else []
+    if problems:
+        print("the environment differs from the job `check` of platform-pr-check.yml:", file=sys.stderr)
+        for problem in problems:
+            print(f"- {problem}", file=sys.stderr)
         return 2
     run = command(suite, tests)
     print("+ " + " ".join(run), flush=True)

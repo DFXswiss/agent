@@ -3520,6 +3520,64 @@
     },
     {
       "method": "GET",
+      "path": "/v1/workgroups/{wg}/merge-orders",
+      "name": "workgroup-merge-orders",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "wg:read"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/workgroup-merge-orders.request.json",
+      "response": "api/workgroup-merge-orders.response.json",
+      "read_resource": "workgroup.merge_orders",
+      "streaming": false,
+      "owner": "ADR-1433"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/merge-orders",
+      "name": "workgroup-merge-orders-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "wg": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-merge-orders-post.request.json",
+      "response": "api/workgroup-merge-orders-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1433"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/workgroups/{wg}/merge-orders/{order}/end",
+      "name": "workgroup-merge-order-end-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "wg": "uuid",
+        "order": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/workgroup-merge-order-end-post.request.json",
+      "response": "api/workgroup-merge-order-end-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1433"
+    },
+    {
+      "method": "GET",
       "path": "/v1/workgroups/{wg}/mac-booking",
       "name": "workgroup-mac-booking",
       "section": "4.5",
@@ -4635,6 +4693,23 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-1051"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/work-start",
+      "name": "device-work-start",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-work-start.request.json",
+      "response": "api/device-work-start.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WORK-START"
     },
     {
       "method": "GET",
@@ -7787,6 +7862,26 @@
       "read_resource": null,
       "streaming": false,
       "owner": "WM-05"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/topics/{topic}/timeline",
+      "name": "topic-timeline",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "topic": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/topic-timeline.request.json",
+      "response": "api/topic-timeline.response.json",
+      "read_resource": "org.topic.timeline",
+      "streaming": false,
+      "owner": "WM-09"
     }
   ]
 }

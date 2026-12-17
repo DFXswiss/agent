@@ -12,6 +12,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { OrchestratorScreen } from '../../src/ui/screens/orchestrator/OrchestratorScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { taskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 configure({ asyncUtilTimeout: 10_000 });
 
@@ -20,6 +21,10 @@ vi.mock('../../src/core/agents/hosted', async (original) => ({
   ...(await original<typeof import('../../src/core/agents/hosted')>()),
   startHosted: mocks.startHosted,
   loadHosted: mocks.loadHosted,
+}));
+// the task page itself is tested with the task's tabs; here: which task the orchestrator page shows, if any
+vi.mock('../../src/ui/screens/task/TaskScreen', () => ({
+  TaskScreen: ({ taskId }: { taskId?: string }) => <div data-testid="hosted.task" data-task={taskId} />,
 }));
 
 const TASK = '01a22cd6-b129-723e-b1b6-1149bfc846bc';
@@ -42,7 +47,9 @@ interface Run {
 
 async function mount(strict: boolean) {
   const t = await taskWorld();
-  const app = { store: t.store, tasks: t.context, client: t.client, userId: t.me.id, rootKey: 'k', prefs: {} };
+  // `show` runs the live channel of the shown orchestrator's organization (AppSession.show); no stream here
+  const show = vi.fn(() => () => undefined);
+  const app = { store: t.store, tasks: t.context, client: t.client, userId: t.me.id, rootKey: 'k', prefs: {}, show };
   const router = createMemoryRouter(
     [
       { path: '/orchestrator', element: <OrchestratorScreen /> },
@@ -51,14 +58,14 @@ async function mount(strict: boolean) {
     { initialEntries: ['/orchestrator'] },
   );
   const page = (
-    <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+    <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>
         <RouterProvider router={router} />
       </I18nProvider>
     </AppEnvProvider>
   );
   render(strict ? <StrictMode>{page}</StrictMode> : page);
-  return { t, router };
+  return { t, router, show };
 }
 
 const runs: Run[] = [];
@@ -75,7 +82,7 @@ beforeEach(() => {
 
 describe('OrchestratorScreen starts', () => {
   it('runs only the newest start when the page mounts twice', async () => {
-    const { t, router } = await mount(true);
+    const { t, router, show } = await mount(true);
     await waitFor(() => expect(runs).toHaveLength(2));
     const [stale, newest] = runs;
     expect(stale!.live()).toBe(false);
@@ -85,11 +92,18 @@ describe('OrchestratorScreen starts', () => {
     expect(screen.queryByTestId('hosted.reason')).toBeNull();
     await act(async () => stale!.settle.resolve({ orgId: t.org, taskId: TASK, sessionId: SESSION }));
     expect(router.state.location.pathname).toBe('/orchestrator');
-    // the newest one does
+    expect(router.state.location.search).toBe('');
+    expect(screen.queryByTestId('hosted.task')).toBeNull();
+    expect(show).not.toHaveBeenCalled();
+    // the newest one does: the orchestrator's task opens at the page's own address (OrchestratorScreen, ADR-763)
     act(() => newest!.progress('resume', TASK, ENDED));
     expect(screen.getByTestId('hosted.step')).toHaveTextContent('Continuing the orchestrator');
     await act(async () => newest!.settle.resolve({ orgId: t.org, taskId: TASK, sessionId: SESSION }));
-    await waitFor(() => expect(screen.getByTestId('task.page')).toBeVisible());
+    await waitFor(() => expect(screen.getByTestId('hosted.task')).toHaveAttribute('data-task', TASK));
+    expect(router.state.location.pathname).toBe('/orchestrator');
+    expect(router.state.location.search).toBe('?tab=terminal');
+    expect(screen.queryByTestId('task.page')).toBeNull();
+    expect(show).toHaveBeenCalledWith(t.org);
   });
 
   it('makes an earlier start stale on "Try again"', async () => {

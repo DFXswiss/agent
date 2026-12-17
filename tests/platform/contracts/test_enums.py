@@ -315,6 +315,9 @@ WM16A_AUDIT = "task.watch task.unwatch task.mention"
 # ADR-906 section 9 (contracts/changes/WM-16b.md): work was logged on a task (also an edit, which voids the log it
 # replaces), a work log was voided; the read comes from INDEX.json.
 WM16B_AUDIT = "task.worklog task.worklog_void"
+# ADR-906 section 9 (contracts/changes/WM-09.md): the job dates.due recorded that a task's due day was reached; the read
+# of the timeline comes from INDEX.json.
+WM09_AUDIT = "task.due"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
@@ -605,9 +608,14 @@ PR_AGE_RESPONSIBLE_AUDIT = "pr.assignee"
 ADR1106_AUDIT = "mac_booking.end mac_booking.book mac_booking.assign"
 """A member books a dedicated Mac for an agent, gives it to another agent or ends it after its minimum period
 (ADR-1106)."""
+ADR1433_AUDIT = "workgroup.merge_order workgroup.merge_order_end"
+"""An admin of the organization sets or ends a merge order of a person (ADR-1433, contracts/changes/ADR-1433.md)."""
 URGENCY_HOLD_AUDIT = "session.urgency_held session.urgency_released"
 """ADR-1148 section 8 (contracts/changes/URGENCY-HOLD.md): the hub held a main session by its task's urgency while
 the free subscription quota of its organization was low, and released it."""
+ADR1517_AUDIT = "pr.unattended"
+"""The guard of open pull requests ordered a notice, a start or gave up on a head, or a device reported its notice
+delivered (ADR-1517, contracts/changes/ADR-1517.md)."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

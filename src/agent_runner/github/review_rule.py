@@ -19,16 +19,18 @@ of these. The base's `review2_model` names the model Review 2 must run with.
 
 **The facts** (`read_sync`, synchronous: in a worker thread with the guard's interface): the pull request as the guard
 reads it (`a38_guard.fetch_pull`), its comments, whether it is Markdown-only, whether `REVIEW.md` binds at its base, the
-head's commit time and the heads a review still covers (`a38_review._covering_review_heads`: the head itself, or an
-older commit of the pull request with only `.md` changes after it, CONTRIBUTING.md "Ready for review" point 2); then
+head's commit time and the heads a review still covers (`a38_review._covering_review_heads`: the head itself, an
+older commit of the pull request with only `.md` changes after it, CONTRIBUTING.md "Ready for review" point 2, or one
+the visual baseline carry keeps, ADR-1525, collected in `visual`); then
 the guard's choice of the first run (`select_review_comment`) and of the newest second run (`_second_run_selection`),
 without the reduced review's cover (`_reduced_review_cover`, ADR-1193).
 Only comments of the pull request's author count, as the guard counts them; no comment is skipped as a guard's own
 (`NO_GUARD`), whoever reads.
 
 **Exactly the merged head** (owner decision of 2026-12-14, ADR-1153 decision 1): at exactly the head being merged, a
-Review 1 comment and a Review 2 comment exist, and both name that head. A Review 2 the guard carries over a head that
-only merged the base counts for Ready only, never for a merge: such a head needs Review 1 and Review 2 naming it.
+Review 1 comment and a Review 2 comment exist, and both name that head, or both name a head the visual baseline carry
+keeps for it ("Visual baselines" below). A Review 2 the guard carries over a head that only merged the base counts for
+Ready only, never for a merge: such a head needs Review 1 and Review 2 naming it.
 
 - `review1`: `ok` (a valid first run covers the head), `stale` (the newest declaration names an older head with code
   changes after it, or a head that is not this pull request), else `missing`.
@@ -39,6 +41,11 @@ only merged the base counts for Ready only, never for a merge: such a head needs
   older head before a merge of the base, refused `review_head_mismatch`), else `missing`.
   An `n_a` second run of a Markdown-only pull request has no pass lane, and the guard counts an `n_a` lane only without
   a model number: where the base names a model it is `model` too (fail closed; the refusal asks for pass lanes).
+- **Visual baselines** (ADR-1525): the one carry a merge takes besides exactly the head. When every file changed since
+  the head a Review 1 and Review 2 name is an approved screenshot baseline PNG of the repository and a visual review of
+  exactly the merged head approved every one of them (`a38_visual.cover`, read by `_covering_review_heads` into
+  `visual`), both reviews of that earlier head count for the merge (`carried` of `review2_of`). A Markdown carry or the
+  reduced review's cover still counts for no Review 2 of a merge.
 - A fact that does not read is `unread` (fail closed), also the guard's `review ancestry unavailable`
   (`ANCESTRY_UNAVAILABLE`) for either run; a transient GitHub failure is raised (`Transient`).
 
@@ -141,13 +148,20 @@ def model_named(payload: Mapping[str, Any], model: str) -> bool:
     return bool(passes) and all(lane.get("model_number") == model for lane in passes)
 
 
-def review2_of(status: str, second: Mapping[str, Any] | None, model: str | None, *, head: str) -> str:
+def review2_of(
+    status: str,
+    second: Mapping[str, Any] | None,
+    model: str | None,
+    *,
+    head: str,
+    carried: frozenset[str] = frozenset(),
+) -> str:
     """`review2` of the guard's choice of the newest second run for a merge of `head` (module docstring; no waiver, "No
-    waiver"; "Exactly the merged head")."""
+    waiver"; "Exactly the merged head"; `carried`: "Visual baselines")."""
     from agent_cli.a38_review import is_stale_review_reason  # noqa: PLC0415
 
     if status == "clear" and second is not None:
-        return _counted(second, model, head)
+        return _counted(second, model, head, carried)
     if status == "absent":
         return MISSING
     if status == ANCESTRY_UNAVAILABLE:
@@ -157,12 +171,13 @@ def review2_of(status: str, second: Mapping[str, Any] | None, model: str | None,
     return DEFECTS if status == "blocking" else MISSING
 
 
-def _counted(second: Mapping[str, Any], model: str | None, head: str) -> str:
+def _counted(second: Mapping[str, Any], model: str | None, head: str, carried: frozenset[str] = frozenset()) -> str:
     """`review2` of a second run the guard counts as clear (no blocking defect) for a merge of `head`: its model, its
     defects and its head - the one rule of `github.merge` and auto-merge (`automerge.review2_of`). Defects that are no
     integer are no result (`MISSING`: `false == 0` and `0.0 == 0` in Python); any other count than the integer 0 is
     `DEFECTS`, whichever head the run names; the integer 0 is `CLEAN` only when the block names exactly `head` (without
-    case) - a run of an older head the guard lets cover it is `STALE`, a block without a head `MISSING`."""
+    case) or a head of `carried`, whose reviews the visual baseline carry keeps for `head` (ADR-1525) - a run of an
+    older head the guard lets cover it otherwise is `STALE`, a block without a head `MISSING`."""
     from agent_cli.a38_review import ReviewError, parse_review_block  # noqa: PLC0415
 
     try:
@@ -178,7 +193,7 @@ def _counted(second: Mapping[str, Any], model: str | None, head: str) -> str:
         return DEFECTS
     if not isinstance(named, str):
         return MISSING
-    return CLEAN if named.lower() == head.lower() else STALE
+    return CLEAN if named.lower() == head.lower() or named.lower() in carried else STALE
 
 
 def read_sync(api: Any, repo: str, number: int, head: str, *, model: str | None = None) -> Reviews:
@@ -195,8 +210,16 @@ def read_sync(api: Any, repo: str, number: int, head: str, *, model: str | None 
         committed_at = a38_review._head_committed_at(api, repo, head)
         if rules_bound is None or committed_at is None or snap.head_sha != head:
             return UNREAD_FACTS
+        visual: set[str] = set()
         covered, unavailable, stale = a38_review._covering_review_heads(
-            api, repo, head, comments, base_sha=snap.base_sha, author_id=snap.author_id, guard_user_id=NO_GUARD
+            api,
+            repo,
+            head,
+            comments,
+            base_sha=snap.base_sha,
+            author_id=snap.author_id,
+            guard_user_id=NO_GUARD,
+            visual=visual,
         )
         covered[head] = committed_at
         args: dict[str, Any] = {
@@ -212,7 +235,7 @@ def read_sync(api: Any, repo: str, number: int, head: str, *, model: str | None 
         }
         first, reasons = a38_review.select_review_comment(comments, **args)
         status, second = a38_review._second_run_selection(comments, **args)
-        review2 = review2_of(status, second, model, head=head)
+        review2 = review2_of(status, second, model, head=head, carried=frozenset(found.lower() for found in visual))
         named = a38_review._second_run_heads(comments, author_id=snap.author_id, guard_user_id=NO_GUARD)
         if status == "absent" and any(found != head for found in named):
             review2 = STALE  # a second run names another head only (module docstring, "Exactly the merged head")

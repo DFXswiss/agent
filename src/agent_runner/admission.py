@@ -154,18 +154,21 @@ async def host_cpu_sample(
     return CpuSample(round(max(count - loadavg()[0], 0.0), 2), count, "load")
 
 
+_CENTRAL: ContextVar[bool] = ContextVar("central_admission", default=False)
 _TASK: ContextVar[str | None] = ContextVar("admission_task", default=None)
 """The task whose VM start the current asyncio task requests (`requesting`), for the holds of `refused`."""
 
 
 @contextlib.contextmanager
-def requesting(task_id: str | None) -> Iterator[None]:
+def requesting(task_id: str | None, *, central: bool = False) -> Iterator[None]:
     """Name the task whose VM start runs inside: a hold `refused` creates meanwhile carries it (VM-QUEUE)."""
+    mode = _CENTRAL.set(central)
     token = _TASK.set(task_id)
     try:
         yield
     finally:
         _TASK.reset(token)
+        _CENTRAL.reset(mode)
 
 
 def known_reason(reason: str | None) -> str | None:
@@ -345,6 +348,9 @@ class Admission:
     async def refused(self, kind: str, memory_mib: int, *, cpus: int | None = None, reason: str | None = None) -> None:
         """A request of `kind` was refused for lack of capacity (`reason`, kept when one of `REASONS`); the next attempt
         of the same task (`requesting`) keeps the age of its first refusal."""
+        if kind == SESSION and _CENTRAL.get():
+            # The next attempt is assigned centrally. Never publish a transient local hold.
+            return
         found = self.hold(kind)
         if found is None:
             found = self.ticket(kind, memory_mib, task_id=_TASK.get(), cpus=cpus)

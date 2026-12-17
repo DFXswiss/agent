@@ -51,6 +51,7 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding, rsa
 
 from agent_hub.config import GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_KEY, ConfigError
+from agent_hub.http import timing
 
 API_URL = "https://api.github.com"
 API_VERSION = "2022-11-28"
@@ -427,12 +428,15 @@ class GitHubApp:
         url = f"{self._api_url}{path}"
         body = payload if method == "POST" else None
         try:
-            async with (
-                asyncio.timeout(TIMEOUT_SECONDS),
-                httpx.AsyncClient(timeout=TIMEOUT_SECONDS, transport=self._transport, follow_redirects=False) as client,
-                client.stream(method, url, headers=headers, json=body, params=dict(params or {})) as response,
-            ):
-                return response.status_code, response.headers, await _body(response)
+            with timing.outbound_call():  # its time counts as an outbound call of the request or job
+                async with (
+                    asyncio.timeout(TIMEOUT_SECONDS),
+                    httpx.AsyncClient(
+                        timeout=TIMEOUT_SECONDS, transport=self._transport, follow_redirects=False
+                    ) as client,
+                    client.stream(method, url, headers=headers, json=body, params=dict(params or {})) as response,
+                ):
+                    return response.status_code, response.headers, await _body(response)
         except (TimeoutError, httpx.TimeoutException):
             raise GitHubAppError("timeout") from None
         except httpx.TransportError:
@@ -534,20 +538,22 @@ class GitHubApp:
             raise self._refusal(status, headers, body)
         return self._answer(status, body)
 
-    async def rest(self, path: str, params: Mapping[str, str | int] | None = None) -> RestAnswer:
+    async def rest(self, path: str, params: Mapping[str, str | int] | None = None, *, keep: bool = True) -> RestAnswer:
         """One `GET` of GitHub's REST API with the installation token (ADR-1316 P5: the facts of auto-merge), as a
         conditional request: the answer of the same address and query read before is sent back with its ETag
         (`If-None-Match`), and GitHub's `304` - which counts against no budget - answers from the kept body (`etags`,
         at most `ETAGS_MAX` addresses, the oldest dropped first). The guard refuses it `throttled` before any request
         while the budget is paused or held, like `graphql`; every other status than `200` and `304` is the
-        `GitHubAppError` of `_refusal` (a rate limit holds the reader), a body that is no JSON `invalid_answer`."""
+        `GitHubAppError` of `_refusal` (a rate limit holds the reader), a body that is no JSON `invalid_answer`.
+        `keep` false reads without the ETag and keeps nothing of the answer: an answer that carries code (a comparison's
+        patches, ADR-1468) never stays in the process beyond its caller (E-67)."""
         if not path.startswith("/") or "?" in path:
             raise ValueError("a REST path of the reader starts with / and carries no query")
         self._admitted()
         token = await self.token()
         self._admitted()
         key = (path, tuple(sorted((name, str(value)) for name, value in (params or {}).items())))
-        kept = self.etags.get(key)
+        kept = self.etags.get(key) if keep else None
         status, headers, body = await self._send(
             path, f"Bearer {token}", None, method="GET", params=params, etag=None if kept is None else kept[0]
         )
@@ -564,7 +570,7 @@ class GitHubApp:
             raise GitHubAppError("invalid_answer", status)
         link = headers.get("link") or ""
         etag = headers.get("etag")
-        if etag is not None:
+        if etag is not None and keep:
             self.etags[key] = (etag, data, link)
             self.etags.move_to_end(key)
             while len(self.etags) > ETAGS_MAX:

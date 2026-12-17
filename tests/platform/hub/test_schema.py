@@ -405,7 +405,13 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("remaining_seconds", INT),
         # the rank in the one order of the organization (ADR-906 section 3, migration 20261214072649_boards)
         ("rank", T),
+        # the start and the due date (ADR-906 section 5, migration 20261216091853_work_dates)
+        ("start_date", "date"),
+        ("due_date", "date"),
     ],
+    # the due days the job reached, the record of "once" and the event of the rules (ADR-906 section 9, migration
+    # 20261216091853_work_dates); append-only by grant
+    "task_due_day": [("task_id", U), ("day", "date"), ("org_id", U), ("wg_id", U), ("at", TS)],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     # ... and the last head of its tasks with how far its heads run ahead of the clock, the source of the rank of a new
     # task (ADR-906 section 3, migration 20261214072649_boards)
@@ -1164,6 +1170,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("settled_at", TS),
     ],
     "pr_fix_state": [("pull_id", U), ("org_id", U), ("version", BI), ("decided_at", TS)],
+    # the guard of open pull requests (ADR-1517, migration 20261217203000_core_pull_orders): the hub's orders
+    "core_pull_order": [
+        ("id", U),
+        ("org_id", U),
+        ("repo_id", U),
+        ("number", INT),
+        ("head_sha", T),
+        ("task_id", U),
+        ("kind", T),
+        ("session_id", U),
+        ("ordered_at", TS),
+        ("delivered_at", TS),
+        ("delivered_by", U),
+    ],
     "log_query": [
         ("operation_id", U),
         ("attempt", INT),
@@ -2848,6 +2868,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "urgency_figure": ("org_id", "variant"),
     # every key a task was given in a topic: a number is the topic's, never reused (ADR-906 section 2)
     "task_key": ("topic_id", "number"),
+    # one row per task and due day the job reached (ADR-906 section 9, migration 20261216091853_work_dates)
+    "task_due_day": ("task_id", "day"),
     # a held send per operation and subject (vault item or mailbox): each subject's user confirms an own hold (ADR-904
     # stages S2b and S2a, migration 20261212090949_hold_subjects)
     "vault_send": ("operation_id", "subject_id"),
@@ -3023,6 +3045,9 @@ PLAINTEXT_ALLOWED = {
     # the facts of auto-merge the hub builds (ADR-1316 P5, migration 20261215213012_core_pull_facts): the repository's
     # row ID, never a name
     ("core_pull_facts", "repo_id"),
+    # the orders of the guard of open pull requests (ADR-1517, migration 20261217203000_core_pull_orders): the
+    # repository's row ID, never a name
+    ("core_pull_order", "repo_id"),
     # the core repository row of a merge obligation (ADR-1153, migration 20261214132141_merge_obligation), an ID of
     # `core_repo` and never a name
     ("merge_obligation", "repo_id"),
@@ -3386,6 +3411,12 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
             " AND (settled_at IS NULL))",
         ),
         ("pr_fix", "(session_id) WHERE (state = ANY (ARRAY['ordered'::text, 'handed'::text]))"),
+        # ADR-1517, migration 20261217203000_core_pull_orders
+        (
+            "core_pull_order",
+            "(repo_id, number, head_sha, kind, COALESCE(session_id, '00000000-0000-0000-0000-000000000000'::uuid))",
+        ),
+        ("core_pull_order", "(session_id, ordered_at) WHERE (delivered_at IS NULL)"),
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),
         ("task", "(org_id, owner_id, last_activity_at DESC, id DESC) WHERE (state <> 'closed'::text)"),  # KOR-52
@@ -3424,6 +3455,12 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         # with their seconds for the sums
         ("work_log", "(task_id, created_at DESC, id DESC)"),
         ("work_log", "(task_id) INCLUDE (seconds) WHERE (voided_at IS NULL)"),
+        # ADR-906 sections 5 and 9, migration 20261216091853_work_dates: a date within the workgroup of the task list,
+        # the open tasks of a due day for the job, the due days in the order a rule reads them
+        ("task", "(wg_id, due_date) WHERE (due_date IS NOT NULL)"),
+        ("task", "(wg_id, start_date) WHERE (start_date IS NOT NULL)"),
+        ("task", "(due_date, id) WHERE ((due_date IS NOT NULL) AND (status <> 'completed'::text))"),
+        ("task_due_day", "(at, task_id)"),
         # ADR-818, migration 20261210100509_access_decisions: the placements on a subscription, and the decisions of an
         # organization by time
         ("session_access", "(key) WHERE ((key IS NOT NULL) AND applied)"),
@@ -3510,6 +3547,10 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("prompt_route_start", "(task_id, created_at, session_id)"),
         ("event", "(task_id, received_at) INCLUDE (id, scope_id, scope_seq, author_id) WHERE (kind = 'prompt'::text)"),
         ("event", "(task_id, scope_id, scope_seq) INCLUDE (received_at) WHERE (kind = 'prompt'::text)"),
+        # rule E-87, migration 20261217172331_quota_push_indexes: an owner's credentials by kind (the device that polls
+        # the owner, `agent_hub.usage.polling`) and the orders without an access (`agent_hub.models.limits._UNSERVED`)
+        ("credential", "(owner_id, kind)"),
+        ("session_access", "(session_id) WHERE (kind IS NULL)"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
@@ -3826,6 +3867,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "pr_fix_setting",
             "pr_fix",
             "pr_fix_state",
+            "core_pull_order",  # never deleted (E-66, migration 20261217203000_core_pull_orders)
             "monitor_notice",
             "cost_hour",
             "unheld_cost_hour",
@@ -3883,10 +3925,10 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "job_memory":
             # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)
             assert granted == {"SELECT", "INSERT"}, table
-        elif table in ("github_delivery", "task_mention"):
+        elif table in ("github_delivery", "task_mention", "task_due_day"):
             # a verified GitHub delivery, append-only by its grant (E-66, ADR-798 A1.1, 0100_github_webhooks); a
             # mention is stored once and kept, append-only by its grant (E-66; ADR-906 section 9, migration
-            # 20261211180947_work_watchers)
+            # 20261211180947_work_watchers); a due day the job reached likewise (20261216091853_work_dates)
             assert granted == {"SELECT", "INSERT"}, table
         elif table in ("github_hook", "github_delivery_count"):
             # a hook is retired, never deleted; the daily counters only grow (E-66, ADR-798 A1.2)

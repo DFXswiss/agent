@@ -40,7 +40,7 @@ export interface PullQuery {
 
 /**
  * Reads the newest page of the query (`PAGE_MAX` events; `pages` pages at most, newest first) and hands it to the
- * reader; returns the number of events read. Never every page (ADR-086 section 1): lists that need older events page
+ * reader (not after a sign-out); returns the number of events read. Never every page (ADR-086 section 1): lists that need older events page
  * with `core/tasks/pages.ts`.
  */
 export async function pullEvents(
@@ -70,14 +70,17 @@ export async function pullPages(
     ...(query.task !== undefined && { task: query.task }),
     ...(query.ref !== undefined && { ref: query.ref }),
   };
+  const generation = context.store.generation;
   let before: number | null = NEWEST;
   let count = 0;
   for (let page = 0; page < (query.pages ?? 1) && before !== null; page += 1) {
     // a kind of ADR-455 an older hub does not know is `ticketing_unsupported` (`readEvents`)
     const read = await readEvents(context, scopeId, filter, before, PAGE_MAX);
-    await context.ingest(org, scopeId, read.events);
     count += read.events.length;
     before = read.nextBefore;
+    // an answer after a sign-out writes nothing into the next person's store (and reads no further page)
+    if (context.store.generation !== generation) break;
+    await context.ingest(org, scopeId, read.events);
   }
   return { count, cut: before !== null };
 }

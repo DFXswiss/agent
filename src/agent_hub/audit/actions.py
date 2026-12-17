@@ -114,6 +114,8 @@ AUDIT_ACTIONS = frozenset(
         "host.release",
         "read.me.host",
         "workgroup.auto_merge",
+        "workgroup.merge_order",  # ADR-1433
+        "workgroup.merge_order_end",  # ADR-1433
         "mac_booking.book",
         "mac_booking.assign",
         "mac_booking.end",
@@ -181,6 +183,8 @@ AUDIT_ACTIONS = frozenset(
         "task.worklog",
         "task.worklog_void",
         "read.task.worklogs",
+        "task.due",
+        "read.org.topic.timeline",
         "task.model_consent",
         "task.model",
         "task.handling",
@@ -329,6 +333,7 @@ AUDIT_ACTIONS = frozenset(
         "platform.user_invite",
         "pr.assignee",
         "pr.conflict",
+        "pr.unattended",
         "pr.linked",
         "pr.outcome",
         "pr.involved",
@@ -462,6 +467,7 @@ AUDIT_ACTIONS = frozenset(
         "read.workgroup.placement",
         "read.workgroup.logs",
         "read.workgroup.auto_merge",
+        "read.workgroup.merge_orders",  # ADR-1433
         "read.workgroup.mac_booking",
         "read.workgroup.pr_link",
         "read.workgroup.pr_involvement",

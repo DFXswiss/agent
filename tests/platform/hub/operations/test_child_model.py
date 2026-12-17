@@ -68,6 +68,7 @@ def _parent_on_old(ops: Ops, *, model: bool = True) -> tuple[str, str]:
     ops.desk.measure(old, 1, 1)
     ops.desk.measure(new, 90, 20)
     task, parent = ops.session()
+    ops.occupy(new, 2)  # NEW is also the more occupied one (ADR-1452)
     if model:
         _choose_model(ops, task)
     return task, parent

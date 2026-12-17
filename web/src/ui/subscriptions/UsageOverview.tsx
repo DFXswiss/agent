@@ -18,6 +18,7 @@ import { formatPercent } from '../../core/monitoring/units';
 import type { SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { formatTokens } from '../../core/subscriptions/usage';
 import { usageCounts } from '../../core/subscriptions/usage-view';
+import { Disclosure } from '../calm/Disclosure';
 import { type Figure, Overview, OverviewList } from '../calm/Overview';
 import { useStore } from '../hooks/useStore';
 import { useAppEnv } from '../shell/context';
@@ -132,15 +133,28 @@ export function UsageOverview({ rows }: { readonly rows: readonly SubscriptionRo
       )}
       {answer !== null && items.length > 0 && (
         <Overview figures={figures} total={items.length} allTo={people} testId="subusage.overview">
-          <UnitNote range={range} />
-          <OverviewList
-            items={items}
-            getKey={personOverallKey}
-            Row={PersonOverallRow}
-            label={t('subusage.people.list')}
-            rowAttributes={personOverallAttributes}
-            testId="subusage.list"
-          />
+          {/* the people as a collapsible section with its lock (`calm/Disclosure.tsx`): open, as the page is about
+              them (the owner's decision of 2026-12-11), the figures and "Show all" in sight while closed; the usage
+              carries no warning, so nothing reopens it by itself */}
+          <Disclosure
+            summary={t('subusage.people.list')}
+            heading={2}
+            defaultOpen
+            lockId="subscriptions.usage.people"
+            testId="subusage.people"
+          >
+            <div className="flex min-w-0 flex-col gap-3">
+              <UnitNote range={range} />
+              <OverviewList
+                items={items}
+                getKey={personOverallKey}
+                Row={PersonOverallRow}
+                label={t('subusage.people.list')}
+                rowAttributes={personOverallAttributes}
+                testId="subusage.list"
+              />
+            </div>
+          </Disclosure>
         </Overview>
       )}
       {answer !== null && answer.subscriptions.length > 0 && (

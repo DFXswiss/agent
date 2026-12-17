@@ -1383,6 +1383,73 @@ def test_a_block_of_an_own_subscription_ends_by_its_record_or_a_reading_never_by
     assert ended == [("reading",)]
 
 
+def test_a_confirmed_block_of_an_own_subscription_ends_only_by_the_next_version(keys: Keys) -> None:
+    """Bounded flapping of an own subscription (Review 2 of #1426, the rule of a record of the organization,
+    `limits._OWN_WORKS`): a block of the same version made within `CONFIRMED_WITHIN` after an end by a reading - an end
+    since the record's current version was written - by a session placed since that end is confirmed; a reading does
+    not end it, the next version does. Each condition decides one step below."""
+    meter, writer = keys.bill.meter, keys.bill.scene.writer
+    meter.subscribe(writer)
+    own = limits.own_key(writer.id)
+
+    def placed() -> str:
+        """A session placed on the own subscription now, past `GRACE` of its order."""
+        found, order = _placed(keys)
+        assert order == Order("subscription", "own")
+        _wait(keys, 120)
+        return found
+
+    def refused(session: str, status: str = "401") -> None:
+        """The session's refusal blocks the own subscription."""
+        assert _observe(keys, session, status) == ("ok", None)
+        assert _held(keys, own)[-1] == ("blocked", None, None)
+
+    def reading() -> datetime:
+        """A readable reading of the own subscription by its measuring device; its time."""
+        meter.desk.online(meter.low)
+        at = _wait(keys, 5)
+        assert meter.quota(writer.id, window("five_hour", 20, format_time(LATER)), fetched=format_time(at)) == (
+            "ok",
+            None,
+        )
+        return at
+
+    session = placed()
+    refused(session)
+    at = reading()
+    assert _held(keys, own) == [("blocked", None, at)]
+    # a refusal of a session on an order older than that end may still carry a revoked token - its block is
+    # ordinary, the next reading ends it
+    _wait(keys, 120)
+    refused(session)
+    again = reading()
+    assert _held(keys, own)[-1] == ("blocked", None, again)
+    # a session placed on it since that end confirms the block of the same version within `CONFIRMED_WITHIN`: the
+    # next reading does not end it, only the next version does
+    refused(placed())
+    reading()
+    assert _held(keys, own)[-1] == ("blocked", None, None)
+    # the next version (a renewal): its stored record ends the block (an end without a cause), and a block of the new
+    # version by a session placed since the renewal is ended by a reading again - neither the ends by readings before
+    # the version was written nor the end by the renewal itself confirm anything of the new version
+    keys.execute(
+        "UPDATE hub.credential SET version = version + 1, updated_at = %s WHERE owner_id = %s AND is_primary",
+        _wait(keys, 1),
+        writer.id,
+    )
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        limits.renewed(connection, writer.id, _now(keys))
+    assert all(row[2] is not None for row in _held(keys, own))
+    refused(placed(), "403")
+    fresh = reading()
+    assert _held(keys, own)[-1] == ("blocked", None, fresh)
+    # more than `CONFIRMED_WITHIN` after that end, a block by a session placed since the end is ordinary again
+    _wait(keys, limits.CONFIRMED_WITHIN.total_seconds() + 60)
+    refused(placed())
+    last = reading()
+    assert _held(keys, own)[-1] == ("blocked", None, last)
+
+
 def test_a_refusal_is_judged_by_the_record_version_its_gateway_held(keys: Keys) -> None:
     """ADR-818 section 6, amendment 2026-12-14: a renewal of a record of the organization revokes the former token at
     once, and requests that still carry it are refused - measured on production from 91 s before the hub's write of

@@ -25,7 +25,9 @@ pass at a time. A pass:
    `store.write_pull`; a repository or a branch by a reconciliation of the repository. GitHub's merge state
    `UNKNOWN` is read again after 2, 4, 8, 16 and 30 seconds and then every 30 seconds (reason `mergeable`);
 4. builds the facts of auto-merge of the due pull requests (`agent_hub.automerge.hubfacts.build_due`, ADR-1316 P5:
-   after the reader wrote a pull request again, its head moved, or the build aged; a few per pass);
+   after the reader wrote a pull request again, its head moved, or the build aged; a few per pass), then the carry-over
+   of reviews of the tasks in the working mode `coordinator` (`agent_hub.coordinator.carry.judge_due`, ADR-1468) and
+   the scope of their later Review 1 (`agent_hub.coordinator.scope.judge_due`, ADR-1476);
 5. sends the frame `pulls` (`{org_id}`, `frames.send`) to the readers of every organization whose stored answer
    changed.
 
@@ -134,9 +136,15 @@ class Reader:
             from agent_hub.automerge import hubfacts  # noqa: PLC0415 - auto-merge imports the pulls area
 
             await hubfacts.build_due(context, self.app, {repo.id: repo.org_id for repo in readable})
+            # the carry-over of reviews in the working mode coordinator, on the same loop and budget (ADR-1468)
+            from agent_hub.coordinator import carry, scope  # noqa: PLC0415 - the coordinator imports the pulls area
+
+            await carry.judge_due(context, self.app)
+            # then the scope of a later Review 1 (ADR-1476), after the carry-over, which may spare the review
+            await scope.judge_due(context, self.app)
         except Held:
             self.was_held = True
-        except GitHubAppError as error:  # a build the budget held (`hubfacts.build_due` raises only those)
+        except GitHubAppError as error:  # a read the budget held (`build_due` and `judge_due` raise only those)
             if error.code not in HOLDING:
                 raise
             self.was_held = True

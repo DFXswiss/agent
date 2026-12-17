@@ -398,6 +398,19 @@ describe('ensureDevice', () => {
     });
     expect(await rejects(ensureDevice(still.context, still.org, still.wg))).toBe('already_assigned');
   });
+
+  it('writes no log into the store when the hub accepts the batch after a sign-out', async () => {
+    const t = await taskWorld();
+    assignable(t);
+    t.client.on(LOG_POST(t), async (body) => {
+      const head = await headOf(t, body);
+      // a sign-out while the batch is posted
+      t.store.reset();
+      return { head };
+    });
+    expect(await ensureDevice(t.context, t.org, t.wg)).toBe(0);
+    expect(t.store.getState().orgs.byId[t.org]?.log ?? null).toBeNull();
+  });
 });
 
 /** Makes the fake hub answer the head of the batch the client built (after `conflicts` refused attempts). */
@@ -539,6 +552,21 @@ describe('sendTask', () => {
     t.client.on('POST /v1/tasks', () => created(t, prepared, { events: 'x' }));
     expect((await sendTask(t.context, prepared)).estimateMs).toBe(2500);
   });
+
+  it('writes neither the row, the launch nor the own events when the hub answers after a sign-out', async () => {
+    const t = await taskWorld();
+    const prepared = await prepareTask(t.context, { org: t.org, wg: t.wg, prompt: 'x' });
+    t.client.on(WG_PATH(t), () => ({ devices: [{}] }));
+    t.client.on('POST /v1/tasks', () => {
+      // a sign-out while the task is created
+      t.store.reset();
+      return created(t, prepared);
+    });
+    expect(await sendTask(t.context, prepared)).toMatchObject({ sessionId: 's1', estimateMs: 2500, replayed: false });
+    expect(t.store.getState().tasks.tasks[prepared.taskId]).toBeUndefined();
+    expect(t.store.getState().tasks.launches[prepared.taskId]).toBeUndefined();
+    expect(t.ingested).toEqual([]);
+  });
 });
 
 describe('loadTask', () => {
@@ -637,6 +665,21 @@ describe('follow-ups and Retry', () => {
     expect(await rejects(sendFollowUp(t.context, task, sealed))).toBe('unavailable');
     t.client.on(`POST /v1/tasks/${task.task_id}/prompts`, () => null);
     expect(await rejects(sendFollowUp(t.context, task, sealed))).toBe('unavailable');
+  });
+
+  it('writes neither the launch nor the own prompt when the hub answers after a sign-out', async () => {
+    const t = await taskWorld();
+    const task = taskRow(t) as TaskRow;
+    stored(t, task);
+    const sealed = await prepareFollowUp(t.context, task, 'Again');
+    t.client.on(`POST /v1/tasks/${task.task_id}/prompts`, () => {
+      // a sign-out while the prompt is sent
+      t.store.reset();
+      return { scope_seq: 9, session_id: 's9' };
+    });
+    expect(await sendFollowUp(t.context, task, sealed)).toBe('s9');
+    expect(t.store.getState().tasks.launches[task.task_id]).toBeUndefined();
+    expect(t.ingested).toEqual([]);
   });
 
   it('re-sends the same sealed prompt after a failed Retry and seals anew after a success or a sign-out', async () => {

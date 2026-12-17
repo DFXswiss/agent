@@ -16,10 +16,13 @@
     `move_after_turn`) is not asked again (`refused_cut`): it moves after its end, and the round neither holds its
     prompts nor refuses its operations nor counts it against `REBALANCE_PER_ROUND`.
   Both compute the candidates and their room first, without a lock (`room.plan`), then take the audit lock and the
-  task and session rows `FOR UPDATE SKIP LOCKED` (as `failover.sweep`: the job never waits on a row) and only re-read
-  the bookings (`room.pick`). A task's need counts only the fresh samples of its work VMs on its own device
+  task and session rows `FOR UPDATE SKIP LOCKED` (as `failover.sweep`: the job never waits on a row) and re-read
+  occupancy and bookings (`room.pick`). A task's need counts only the fresh samples of its work VMs on its own device
   (`room.need_mib`, `room.FRESH_SAMPLE`), so a long unused task is not held back, and blocks no other move, by work
   VMs torn down long ago or by CI VMs of another device.
+- **Balancing moves** (ADR-1452, `agent_hub.capacity.balance`): after the steps above, each round asks at most one
+  idle main session per device to move where that makes the occupancy clearly more even, with the same locks, the
+  same cooldown and the same protocol; never a running turn, a live work VM, a bound or operator-chosen task.
 - **The prompt path** (`prepare` before `append_events`, `on_prompt` after `lock_task`, called by
   `agent_hub.tasks.service.add_prompt`): a prompt to an `idle` or `suspended` main session on a short device asks for
   the release right away, without the cooldown, and is held back with the session's other prompts; the room is computed
@@ -119,12 +122,16 @@ def _locked(connection: Connection, device: room.Device, pair: tuple[UUID, UUID]
     return str(session[0])
 
 
-def _cut(connection: Connection, device: room.Device, pair: tuple[UUID, UUID], now: datetime) -> str | None:
+def _cut(
+    connection: Connection, device: room.Device, pair: tuple[UUID, UUID], now: datetime, *, queued: bool
+) -> str | None:
     """The prompt of a working main session's turn to cut (section 6), None when there is no waiting start of the
     task, when the task waits for its move after this turn already (`refused_cut`), or when the bound does not hold -
     then the task gets `move_after_turn`."""
     task_id, session_id = pair
-    if str(task_id) not in room.waiting_work(device.queue) or refused_cut(connection, task_id, session_id):
+    if not queued and str(task_id) not in room.waiting_work(device.queue):
+        return None
+    if refused_cut(connection, task_id, session_id):
         return None
     prompt = marks.cut_prompt(connection, task_id, session_id)
     if prompt is None:
@@ -174,6 +181,7 @@ def consider(
     """Ask the device to release the main session of `pair` (task, session) (module docstring, the job); whether it
     was asked. `chosen` is the room the caller computed already (the queue rule of ADR-953, `stuck`)."""
     task_id, session_id = pair
+    queued = chosen is not None  # stuck.consider verified a live work start of this task
     if chosen is None:  # a move of ADR-631: only between devices that announced `capacity.move` (`room.for_moves`)
         chosen = room.for_moves(connection, room.plan(connection, _task(connection, task_id), device, now, online))
     state = _locked(connection, device, pair, now) if chosen.candidates else None
@@ -181,7 +189,7 @@ def consider(
         return False
     prompt = None
     if state == "working":
-        prompt = _cut(connection, device, pair, now)
+        prompt = _cut(connection, device, pair, now, queued=queued)
         due = prompt is not None
     else:
         due = state in WAITING and marks.busy(connection, task_id) is None
@@ -237,7 +245,10 @@ def run(context: Any) -> int:
                 count += consider(connection, device, pair, context.clock(), online=online, effects=effects)
             effects.flush()
         asked += count
-    return moved + asked
+    # ADR-1452: then the balancing moves of idle work, after every move for room (`agent_hub.capacity.balance`)
+    from agent_hub.capacity import balance  # noqa: PLC0415 - balance builds on this module's locks and checks
+
+    return moved + asked + balance.run(context)
 
 
 @dataclass(frozen=True)

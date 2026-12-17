@@ -692,6 +692,14 @@ agent-platform task log-work --task <task_id> --time "1h 30m" --note "reproduced
 agent-platform task worklogs --task <task_id> [--void <worklog_id>]   # the logs with their notes, or void one
 # a void leaves the remaining estimate unless --remaining <time> sets it in the same step
 agent-platform task estimate --task <task_id>   # the task's time and the hub's sums over its children
+agent-platform task dates --task <task_id> --start 2026-12-01 --due 2026-12-24   # none clears a date
+# answers both dates and whether the task is overdue: due before your day and not completed - your day is the day of
+# --tz (default this machine's zone); the hub refuses a start after the due date (dates_order)
+agent-platform timeline show --org <org_id> --topic <topic_id> [--epic <task_id>]   # the epics, or one epic's children
+# each row: its dates, its span (its own dates, else its children's), the progress of its children and whether it is
+# overdue; the blocks links between two rows of the same page and whether each is late (a link between rows of two
+# pages is in neither page, also with --all); the summary; --from/--to (a window of at most 731 days), --tz,
+# --limit, --cursor <next_cursor>, --all (every page)
 agent-platform task history --task <task_id>    # who changed which field when, old and new value, oldest first
 ```
 
@@ -1225,6 +1233,7 @@ agent-platform pr auto-fix <owner>/<name>#<n> off       # or on; without it show
 agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or off, inherit; --approvals N, --check NAME, --quiet-minutes M
 agent-platform pr assign --task <task_id> --pr <owner>/<name>#<n> --assignee <user_id>   # or me; --as-task: the task's person again
 agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
+agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<name>   # the hub merges that person's pull requests into develop; --until, --end <id>; without options listed (admins, never a session)
 ```
 
 **Repositories** (ADR-1035 section 8 as ADR-1137 sections 7 and 9 replace its read): the state of the
@@ -1263,6 +1272,8 @@ Since the owner's rule of 2026-12-15 (ADR-1276, corrected by the owner on 2026-1
 that changes nothing in production - tests only, a bug fix with its test, or a feature behind a feature switch that
 stays off on staging and production -, whatever the pull request's setting or the task's working mode `auto_merge`
 (`task create --auto-merge`) say.
+A pull request a person's merge order covers (ADR-1433, `wg merge-orders`) needs no class: the hub merges it on the
+same conditions.
 A bug fix or a switched feature declares its class in the pull request's text, inside `<details>`: one line
 `Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with one line `Feature flag: <name>` per switch of
 `src/agent_hub/features.json`.
@@ -1560,8 +1571,9 @@ that is not `fresh` is older than 30 seconds, and the hub places no new session 
 `session_limit` (sessions per VM of an older runner, null without a limit).
 Read them; do not work them out from
 `capacity`.
-A new session goes to the eligible device with the lowest `score_pct`, the smallest device ID among equal
-scores.
+A new session goes to the eligible device with the fewest active and reserved work units, counted across every
+organization (per CPU core when every device reports its cores); `score_pct` decides only between devices with the
+same count, and equal devices take turns.
 
 **Credentials and connections**
 
@@ -2337,6 +2349,8 @@ the devices counted per step (`available`) and per device its own free percent (
 hub cut its device list, `device_points` false when more devices are listed than the chart draws lines for, each
 device's `points` then empty); `monitoring --runner-usage` gives per person the measured CPU in core-seconds of sessions and
 work VMs with the mean cores and the share (`people`, most first) and the `total`, null where nothing was measured.
+While the hub's rollup pass lags more than an hour, `pending` names the span (`from`, `to`) it has not computed yet:
+the use of that span is in no figure of the answer; `pending` is null when the figures count the whole range.
 `monitoring --runner-hours` (while the hub has `start_device_capacity` on) gives per UTC hour of the range everybody's
 core-seconds (`hours`), one line per kind (`kinds`: `session`, `workvm`, `ci`) and the people of the start page's bars
 (`people`: all while at most four used capacity, else the three who used most and `people_rest`, with `people_count`);
@@ -2346,6 +2360,7 @@ window) have null figures.
 `group` and `memory_share` (its footprint over its RAM), each device `group_counts`, `cpu_share` and `pause` (null, or
 since when, which operator and why it is closed for new sessions: `device pause`), and a `summary` of the whole
 platform counted before the lists are cut.
+Each device's `active` and the summary's `active_sessions` and `active_vms` count only the work its VMs carry now (a fresh sample, an agent VM with an occupying session or a running work VM); pool, stopped, set-aside and stale VMs count in `group_counts` and `vms` only, and `paused` counts the paused devices.
 
 Claude subscriptions (rule E-31): each subscription has its own login on a platform device, is measured and renewed
 there and never comes to a computer of your user.
@@ -2545,6 +2560,9 @@ tool runs only capturing and managing tasks there (anything else is `not_in_sess
 You act across every organization your user may act in: `org list` and `wg list --org <org_id>` show where a task
 belongs, `task create`/`task capture --wg <wg_id>` capture it there, and `task list --org <org_id>`, `task list --wg
 <wg_id>` and `task show --task <task_id>` read the tasks of any of them.
+`task list --org <org_id>` with `--search` or `--repo` reads every task of each workgroup, not only the newest ones.
+`pr show <owner>/<name>#<n>` names the task and the sessions that work on a pull request, and `pr list --org <org_id>`
+lists the open pull requests linked to tasks with their tasks (ADR-1517); both only read.
 The platform tools `list_tasks` and `get_task`
 of the session read only the session's own workgroup: for a task of another workgroup or organization use these
 commands.

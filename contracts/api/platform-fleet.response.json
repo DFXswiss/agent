@@ -173,6 +173,25 @@
               "broken"
             ],
             "additionalProperties": false
+          },
+          "active": {
+            "type": "object",
+            "description": "the work the listed VMs of the device carry now (agent_hub.platform.fleet.active_of): a VM is active when its newest sample is fresh, it is neither broken nor stopping or stopped, and it is an agent VM with an occupying session or a work VM whose sample is running; pool, stopped, broken and stale VMs are inventory only",
+            "properties": {
+              "sessions": {
+                "$ref": "../common.json#/$defs/count",
+                "description": "the occupying sessions of the device's active agent VMs"
+              },
+              "vms": {
+                "$ref": "../common.json#/$defs/count",
+                "description": "the device's active agent and work VMs"
+              }
+            },
+            "required": [
+              "sessions",
+              "vms"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -193,7 +212,8 @@
           "latest",
           "stale",
           "cpu_share",
-          "group_counts"
+          "group_counts",
+          "active"
         ],
         "additionalProperties": false
       },
@@ -419,7 +439,7 @@
     },
     "summary": {
       "type": "object",
-      "description": "counted by the hub over the whole platform before any cap: devices, those online, VMs (workgroup, pool and work VMs), VMs whose fresh memory sample raised an alarm",
+      "description": "counted by the hub over the whole platform before any cap: devices, those online, those paused, VMs (workgroup, pool and work VMs: the whole inventory), VMs whose fresh memory sample raised an alarm, and the active work by the rule of a device's active (active VMs, occupying sessions of the active agent VMs)",
       "properties": {
         "devices": {
           "$ref": "../common.json#/$defs/count"
@@ -427,18 +447,31 @@
         "online": {
           "$ref": "../common.json#/$defs/count"
         },
+        "paused": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "devices closed for new sessions (pause set), online or not"
+        },
         "vms": {
           "$ref": "../common.json#/$defs/count"
         },
         "memory_alarms": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "active_vms": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "active_sessions": {
           "$ref": "../common.json#/$defs/count"
         }
       },
       "required": [
         "devices",
         "online",
+        "paused",
         "vms",
-        "memory_alarms"
+        "memory_alarms",
+        "active_vms",
+        "active_sessions"
       ],
       "additionalProperties": false
     }

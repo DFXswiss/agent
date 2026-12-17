@@ -21,6 +21,7 @@ import { WorkvmPanel } from '../../src/ui/screens/session/WorkvmPanel';
 import { ascii, buildLog, logPath, logWorld, OBJECT, REF, type LogWorld } from '../core/logs/world';
 import { jobBody, jobSummary } from '../core/monitoring/fixtures';
 import { MAIN, mount, TASK, verified } from './chat-world';
+import { appStandIn } from './app-stand-in';
 
 // the uPlot chart of the memory timeline is covered in the browser; here its title and labels stand for it
 vi.mock('../../src/ui/charts/UPlotChart', () => ({
@@ -87,7 +88,7 @@ const vm = (overrides: Record<string, unknown> = {}) => ({
 
 function renderAlone(item: typeof testItem, body: unknown) {
   const { Component } = item;
-  const app = { store: createStore() } as never;
+  const app = appStandIn({ store: createStore() });
   return render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>

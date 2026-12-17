@@ -45,6 +45,7 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 
 TARGET = "/v1/device/central-builds/steps"
 SPOOL = "central-builds"
+"""The executor's spool below its home; the building device's is another one (`agent_runner.ci.central_build.SPOOL`)."""
 API_URL, WEB_URL = "https://api.github.com", "https://github.com"
 CONTENTS_READ = {"contents": "read"}
 

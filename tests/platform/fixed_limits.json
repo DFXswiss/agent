@@ -24,6 +24,12 @@
   "src/agent_hub/coordinator/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
+  "src/agent_hub/openpulls/jobs.py": {
+   "SWEEP_LIMIT": "page"
+  },
+  "src/agent_hub/coordinator/checks.py": {
+   "MAX_ATTEMPT": "retry"
+  },
   "src/agent_hub/pulls/core_repos.py": {
    "MAX_FILE_BYTES": "size",
    "MAX_SUITE_CHARS": "size"
@@ -407,6 +413,7 @@
    "MAX_LIST": "page",
    "MAX_LOG_KEEP": "setting",
    "MAX_REFUSAL_HOLD_SECONDS": "time",
+   "MAX_SLOW_REQUEST_MS": "setting",
    "MAX_SUBAGENT_RUNTIME_SECONDS": "time",
    "MAX_SUBAGENT_SETTING": "time",
    "MAX_TOKENS": "size",
@@ -2254,6 +2261,13 @@
    "MAX_APPROVALS": "external",
    "MAX_FILES": "external"
   },
+  "src/agent_hub/coordinator/carry.py": {
+   "MAX_FILES": "external"
+  },
+  "src/agent_hub/coordinator/scope.py": {
+   "FILES_MAX": "size",
+   "FINDINGS_MAX": "answer"
+  },
   "src/agent_hub/automerge/rules/gate.py": {
    "BRANCH_MAX": "size",
    "COMMAND_MAX": "size",
@@ -2268,6 +2282,11 @@
   },
   "src/agent_hub/automerge/rules/guard_copy.py": {
    "MAX_FILES": "external"
+  },
+  "src/agent_hub/automerge/rules/visual_copy.py": {
+   "MAX_BASELINES": "answer",
+   "MAX_BLOB_BYTES": "size",
+   "MAX_PATH": "size"
   },
   "src/agent_hub/automerge/rules/migrations.py": {
    "MAX_DECLARATION_BYTES": "size",
@@ -2297,6 +2316,12 @@
   "src/agent_runner/notices/delivery.py": {
    "TEXT_MAX": "size"
   },
+  "src/agent_hub/dates/timeline.py": {
+   "LINKS_MAX": "answer",
+   "PAGE_MAX": "page",
+   "WINDOW_MAX": "time"
+  },
+
   "src/agent_hub/device/ci.py": {
    "PAGE_MAX": "page"
   },
@@ -2306,6 +2331,9 @@
   },
   "src/agent_runner/queries/tools/get_task.py": {
    "MAX_SEQ": "integer"
+  },
+  "src/agent_hub/automerge/orders.py": {
+   "MAX_OPEN": "open"
   }
  },
  "slices": {
@@ -3463,6 +3491,9 @@
   "contracts/audit/session.pr_resealed.json": {
    "/properties/epoch/maximum": "integer"
   },
+  "contracts/audit/pr.unattended.json": {
+   "/properties/number/maximum": "integer"
+  },
   "contracts/audit/session.urgency_held.json": {
    "/properties/threshold/maximum": "integer"
   },
@@ -4530,6 +4561,17 @@
   },
   "contracts/api/device-task-ci.response.json": {
    "/properties/events/maxItems": "page"
+  },
+  "contracts/api/topic-timeline.response.json": {
+   "/properties/links/maxItems": "answer",
+   "/properties/readers/maxItems": "page",
+   "/properties/rows/maxItems": "page"
+  },
+  "contracts/audit/task.due.json": {
+   "/properties/notified/maximum": "integer"
+  },
+  "contracts/api/workgroup-merge-orders.response.json": {
+   "/properties/orders/maxItems": "page"
   }
  }
 }

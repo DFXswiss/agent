@@ -10,7 +10,10 @@ each (production holds a handful of rules; this is far more), `hub.central_secre
 route runs `RUNS` times, each request measured as ADR-1191 section 2 says, at the hub: from the request handed to the
 application (the outermost ASGI layer, `HubTime`) to the last byte of the answer handed to the transport. The bound is
 asserted for every single request, never a percentile; the figures and the plans of the statements are printed
-(`pytest -s`) for the pull request.
+(`pytest -s`) for the pull request. The seeded tables are quieted before the first timed call
+(`tests/platform/hub/quiet.py`, CONTRIBUTING): without it the server's checkpoint and autovacuum of the million seeded
+audit rows and the 100,000 tasks fell into the measured writes (on a disk whose flush takes 10 ms, `POST` of a rule
+reached 109 ms where its median was 26 ms).
 
 Marked `timing` like the other volume tests of the hub: it runs without the coverage tracer.
 """
@@ -27,9 +30,10 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from agent_hub.central import build_rules, buildrule, secretformat
-from tests.platform.hub.conftest import root_private_key
+from tests.platform.hub.conftest import HubDatabase, root_private_key
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.quiet import quiet
 
 from .test_build_rules import RULE, TASK_ID, _task
 from .test_build_secrets import REGISTRY, TOKEN, fields
@@ -45,6 +49,8 @@ BOUND_S = 0.100
 RULES = "/v1/platform/build-rules"
 SECRETS_PATH = "/v1/platform/central-secrets"
 MEASURED = (("POST", RULES), ("GET", RULES), ("POST", SECRETS_PATH))
+SEEDED = ("hub.build_rule", "hub.central_secret", "hub.task", "hub.audit")
+"""The tables `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 SEED_RULES = """
 INSERT INTO hub.build_rule (id, version, label, removed, rule, created_at, sig, stored_at)
 SELECT (substr(md5('rule-' || n), 1, 12) || '7' || substr(md5('rule-' || n), 14, 3) || '8'
@@ -132,7 +138,9 @@ def _figures(name: str, seconds: list[float]) -> None:
 
 
 @pytest.mark.timing
-def test_the_routes_of_the_build_records_hold_the_bound(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_routes_of_the_build_records_hold_the_bound(
+    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
     _seed(desk)
     executor: Actor = desk.fleet.platform_device()[0]
     post(desk, certificate(desk, executor))
@@ -140,6 +148,7 @@ def test_the_routes_of_the_build_records_hold_the_bound(desk: Desk, monkeypatch:
     kem = X25519PrivateKey.generate().public_key().public_bytes_raw()
     assert "Seq Scan" not in _plan(desk, build_rules.HELD, "seeded-1", RULE["task"])
     assert "Seq Scan" not in _plan(desk, build_rules.LABELS, "01a27e33-0000-7000-8000-0000000000d1")
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoint and autovacuum before the first timed call
     stack = desk.hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)

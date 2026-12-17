@@ -44,24 +44,24 @@
     "ai_value": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
     "multi_agent": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
     "task_handling": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
@@ -108,8 +108,8 @@
     "task_glance": {
       "environments": {
         "dev": true,
-        "stg": false,
-        "prd": false,
+        "stg": true,
+        "prd": true,
         "local": true
       }
     },
@@ -140,6 +140,14 @@
     "auto_fix_conflicts": {
       "environments": {
         "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "coordinator_base_merge": {
+      "environments": {
+        "dev": true,
         "stg": false,
         "prd": false,
         "local": true
@@ -154,6 +162,46 @@
       }
     },
     "urgency_quota_pause": {
+      "environments": {
+        "dev": true,
+        "stg": true,
+        "prd": true,
+        "local": true
+      }
+    },
+    "coordinator_review_carry": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "coordinator_review1_scope": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "coordinator_check_triage": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "coordinator_light_on_push": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
+    "open_pull_guard": {
       "environments": {
         "dev": true,
         "stg": false,

@@ -9,6 +9,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import figures from '../../../contracts/fixtures/api/platform-fleet.response/valid/figures.json';
+import { Prefs } from '../../src/core/account/prefs';
+import { deviceSection, prefsCollapseLocks } from '../../src/core/calm/collapse';
 import { VerifiedPlatformLog } from '../../src/core/log/platform';
 import { pairKey } from '../../src/core/log/state';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -80,14 +82,18 @@ function orgProfile(w: OrgWorld, name: string) {
 
 const EMPTY_SUMMARY = { devices: 0, online: 0, vms: 0, memory_alarms: 0 };
 
+/** A platform operator closed the device for new sessions (the operator's ID is never shown). */
+const PAUSE = { at: '2026-12-16T08:00:00.000Z', by: OWNER, reason: 'firmware update' };
+
 function fleetBody(w: OrgWorld, extra: Record<string, unknown> = {}) {
   return {
     devices: [
       deviceJson({
         org_ids: [w.org, PRIVATE, TEAM],
         org_ids_truncated: true,
-        // the hub's counts of the device's VMs per group
+        // the hub's counts of the device's VMs per group, and the work they carry now
         group_counts: { agent: 2, pool: 1, work: 1, ci: 0, stopped: 0, broken: 1 },
+        active: { sessions: 3, vms: 2 },
       }),
       deviceJson({
         device_id: OTHER_DEVICE,
@@ -103,6 +109,8 @@ function fleetBody(w: OrgWorld, extra: Record<string, unknown> = {}) {
         latest: null,
         stale: true,
         cpu_share: null,
+        active: { sessions: 0, vms: 0 },
+        pause: PAUSE,
       }),
     ],
     vms: [
@@ -157,8 +165,8 @@ function fleetBody(w: OrgWorld, extra: Record<string, unknown> = {}) {
       { org_id: PRIVATE, private: true, owner_id: OWNER },
       { org_id: TEAM, private: false, owner_id: null },
     ],
-    // the hub's counts of the whole platform, before any cap
-    summary: { devices: 2, online: 1, vms: 5, memory_alarms: 1 },
+    // the hub's counts of the whole platform, before any cap: the inventory apart from the active work
+    summary: { devices: 2, online: 1, paused: 1, vms: 5, memory_alarms: 1, active_vms: 2, active_sessions: 3 },
     ...extra,
   };
 }
@@ -175,6 +183,9 @@ async function adminWorld(): Promise<OrgWorld> {
 }
 
 const figure = (name: string) => screen.getByTestId(`platform-fleet.overview.figure.${name}`);
+/** The chevron of the devices of the landing page and of the values of a device (collapsible sections). */
+const devicesToggle = () => screen.getByTestId('platform-fleet.devices.section.toggle');
+const valuesToggle = () => screen.getByTestId('platform-fleet.device.values.toggle');
 const devices = () => screen.getAllByTestId('platform-fleet.device');
 const group = (name: string) =>
   screen.getAllByTestId('platform-fleet.group').find((node) => node.dataset.group === name)!;
@@ -227,11 +238,14 @@ describe('platform overview: the landing page', () => {
     expect(screen.getByTestId('platform-fleet.live')).toHaveTextContent('every 15 s');
     // the summary first: the hub's counts; the VMs that need attention are its count of memory alarms alone (rule
     // E-58: the VM set aside on a listed device is not added to it)
-    expect(screen.getByTestId('platform-fleet.overview.figures').children).toHaveLength(5);
+    expect(screen.getByTestId('platform-fleet.overview.figures').children).toHaveLength(6);
     expect(figure('devices')).toHaveTextContent('Devices2');
-    expect(figure('online')).toHaveTextContent('Online1');
+    // the paused device beside the presence: it may be online or not, it only takes no new sessions
+    expect(figure('online')).toHaveTextContent(/^Online11 paused for new sessions$/);
     expect(within(figure('online')).getByText('1')).toHaveAttribute('data-tone', 'warn');
-    expect(figure('vms')).toHaveTextContent('VMs5');
+    // the work the devices carry now, apart from the inventory of every VM
+    expect(figure('active')).toHaveTextContent(/^Active sessions32 active VMs$/);
+    expect(figure('vms')).toHaveTextContent(/^VMs in total5with reserve, stopped and set aside$/);
     expect(figure('attention')).toHaveTextContent('VMs that need attention1');
     expect(within(figure('attention')).getByText('1')).toHaveAttribute('data-tone', 'bad');
     expect(figure('low')).toHaveTextContent('Devices with low capacity1');
@@ -242,7 +256,22 @@ describe('platform overview: the landing page', () => {
       within(table)
         .getAllByRole('columnheader')
         .map((header) => header.textContent),
-    ).toEqual(['Device', 'State', 'VMs', 'Notice', 'CPU', 'Memory']);
+    ).toEqual([
+      'Name',
+      'Type',
+      'Model',
+      'Chip',
+      'Variant',
+      'CPU cores (logical)',
+      'Total memory',
+      'Total disk',
+      'State',
+      'Active work',
+      'All VMs',
+      'Notice',
+      'CPU',
+      'Memory',
+    ]);
     const [studio, other] = devices() as [HTMLElement, HTMLElement];
     const link = within(studio).getByTestId('platform-fleet.device.link');
     expect(link).toHaveTextContent(/^Mac Studio M5 Ultra$/);
@@ -251,7 +280,17 @@ describe('platform overview: the landing page', () => {
     expect(within(studio).getByTestId('platform-fleet.device.online')).toHaveTextContent(/^Online$/);
     expect(within(studio).getByTestId('platform-fleet.device.online')).toHaveAttribute('data-tone', 'good');
     expect(within(studio).queryByTestId('platform-fleet.device.state')).toBeNull();
-    expect(within(studio).getByTestId('platform-fleet.device.vms')).toHaveTextContent(/^5$/);
+    expect(within(studio).queryByTestId('platform-fleet.device.paused')).toBeNull();
+    expect(studio).toHaveAttribute('data-paused', 'false');
+    // its active work apart from its inventory, which keeps every group the hub counts
+    expect(within(studio).getByTestId('platform-fleet.device.active')).toHaveTextContent(/^3 sessions2 active VMs$/);
+    expect(within(studio).getByTestId('platform-fleet.device.vms')).toHaveAttribute('data-total', '5');
+    expect(within(studio).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(
+      /^2 agent VMs · 1 reserve VM · 1 work VM · 1 set aside$/,
+    );
+    // its hardware name is no other listed device's: no number
+    expect(within(studio).getByTestId('platform-fleet.device.link')).toHaveAttribute('data-source', 'hint');
+    expect(within(studio).getByTestId('platform-fleet.device.link')).not.toHaveAttribute('data-number');
     expect(within(studio).getByTestId('platform-fleet.device.broken')).toHaveTextContent('1 VM set aside');
     expect(within(studio).getByRole('meter', { name: 'CPU use of Mac Studio M5 Ultra' })).toHaveAttribute(
       'aria-valuetext',
@@ -261,8 +300,19 @@ describe('platform overview: the landing page', () => {
       'aria-valuetext',
       '75%',
     );
-    // the second device: no name the admin reads, waiting for certification, offline, low capacity, no values
-    expect(within(other).getByTestId('platform-fleet.device.link')).toHaveTextContent('Device without a readable name');
+    // the second device: no name the admin reads (its number among the unnamed devices tells it apart, never its ID), waiting for certification,
+    // offline and paused, low capacity, no values, no active work
+    const unnamed = within(other).getByTestId('platform-fleet.device.link');
+    expect(unnamed).toHaveTextContent(/^Device without a readable name · no. 1$/);
+    expect(unnamed).toHaveAttribute('data-source', 'none');
+    expect(unnamed).toHaveAttribute('data-number', '1');
+    expect(
+      within(other).getByRole('button', { name: /Copy the ID of Device without a readable name · no. 1/ }),
+    ).toBeVisible();
+    expect(within(other).getByTestId('platform-fleet.device.paused')).toHaveTextContent(/^Paused$/);
+    expect(within(other).getByTestId('platform-fleet.device.paused')).toHaveAttribute('data-tone', 'warn');
+    expect(other).toHaveAttribute('data-paused', 'true');
+    expect(within(other).getByTestId('platform-fleet.device.active')).toHaveTextContent(/^0 sessions0 active VMs$/);
     expect(within(other).getByTestId('platform-fleet.device.online')).toHaveTextContent(/^Offline$/);
     expect(within(other).getByTestId('platform-fleet.device.online')).toHaveAttribute('data-tone', 'bad');
     expect(within(other).getByTestId('platform-fleet.device.state')).toHaveTextContent('Waiting for certification');
@@ -292,6 +342,14 @@ describe('platform overview: the landing page', () => {
       }),
     );
     mount(w, at, '/platform/fleet');
+    // every device is calm: the devices are a closed section, the figures stay in sight (06-web.md section 12.3c)
+    await waitFor(() => expect(devicesToggle()).toHaveAttribute('aria-expanded', 'false'));
+    expect(screen.queryByTestId('platform-fleet.device')).toBeNull();
+    expect(figure('devices')).toHaveTextContent('Devices2');
+    expect(screen.getByRole('heading', { level: 2, name: /Devices of the platform/ })).toContainElement(
+      devicesToggle(),
+    );
+    fireEvent.click(devicesToggle());
     await waitFor(() => expect(devices()).toHaveLength(2));
     const order = () => devices().map((row) => row.dataset.device);
     const sortBy = (column: string) =>
@@ -353,7 +411,10 @@ describe('platform overview: the landing page', () => {
     await waitFor(() => expect(devices()).toHaveLength(10));
     expect(figure('devices')).toHaveTextContent('Devices12,000');
     expect(figure('online')).toHaveTextContent('Online11,000');
-    expect(figure('vms')).toHaveTextContent('VMs30,000');
+    expect(figure('vms')).toHaveTextContent('VMs in total30,000');
+    // an older hub counts no active work: not known, never zero
+    expect(figure('active')).toHaveTextContent(/^Active sessions–$/);
+    expect(figure('online')).toHaveTextContent(/^Online11,000$/);
     expect(screen.getByTestId('platform-fleet.memory-warning')).toHaveTextContent(/^2 VMs need attention:/);
     expect(screen.getByTestId('platform-fleet.devices-truncated')).toHaveTextContent('newest 12 devices');
     expect(screen.getByTestId('platform-fleet.vms-truncated')).toBeVisible();
@@ -547,7 +608,7 @@ describe('platform overview: one device', () => {
     // its values are a detail of the row
     expect(within(vm).queryByTestId('platform-fleet.vm.size')).toBeNull();
     openValues(vm);
-    expect(within(vm).getByTestId('platform-fleet.vm.size')).toHaveTextContent('4 vCPU · 8.0 GiB RAM · 50 GiB disk');
+    expect(within(vm).getByTestId('platform-fleet.vm.size')).toHaveTextContent('4 vCPU · 8.0 GiB memory · 50 GiB disk');
     // the footprint lies a little above the configured RAM: no share of values that do not fit together
     expect(within(vm).getByTestId('platform-fleet.vm.memory')).toHaveTextContent(
       /^Host \(VM process\)8\.2 GiB of 8\.0 GiB$/,
@@ -564,7 +625,7 @@ describe('platform overview: one device', () => {
     expect(within(vm).getByTestId('platform-fleet.vm.uptime')).toHaveTextContent('1 h');
     const small = within(group('agent')).getAllByTestId('platform-fleet.vm')[1]!;
     openValues(small);
-    expect(within(small).getByTestId('platform-fleet.vm.size')).toHaveTextContent('– vCPU · 4.0 GiB RAM · – disk');
+    expect(within(small).getByTestId('platform-fleet.vm.size')).toHaveTextContent('– vCPU · 4.0 GiB memory · – disk');
     expect(within(small).getByTestId('platform-fleet.vm.memory')).toHaveTextContent('1.0 GiB of 4.0 GiB (25%)');
     // without values from inside the VM: no light, and it says so
     expect(within(small).queryByTestId('platform-fleet.vm.memory-state')).toBeNull();
@@ -792,7 +853,7 @@ describe('platform overview: one device', () => {
     const [m6, other] = devices() as [HTMLElement, HTMLElement];
     const badge = within(m6).getByTestId('platform-fleet.device.capacity-low');
     // the fleet has no queue line: its badge gives the number
-    expect(badge).toHaveTextContent(/^VMs waiting for memory: 2$/);
+    expect(badge).toHaveTextContent(/^VM starts queued: 2$/);
     expect(badge).toHaveAttribute('data-tone', 'amber');
     expect(within(m6).getByTestId('platform-fleet.device.broken')).toHaveTextContent('3 VMs set aside');
     const red = within(other).getByTestId('platform-fleet.device.capacity-low');
@@ -805,9 +866,7 @@ describe('platform overview: one device', () => {
     expect(figure('attention')).toHaveTextContent('VMs that need attention0');
     void view.router.navigate(`/platform/fleet/${DEVICE}`);
     const device = await screen.findByTestId('platform-fleet.device');
-    expect(within(device).getByTestId('platform-fleet.device.capacity-low')).toHaveTextContent(
-      /^VMs waiting for memory: 2$/,
-    );
+    expect(within(device).getByTestId('platform-fleet.device.capacity-low')).toHaveTextContent(/^VM starts queued: 2$/);
     // the hub counts VMs set aside it did not list: the group needs attention and is open
     expect(within(group('broken')).getByTestId('platform-fleet.group.vms')).toHaveAttribute('data-open', 'true');
     expect(within(group('broken')).getByTestId('platform-fleet.group.none')).toBeVisible();
@@ -946,7 +1005,7 @@ describe('platform overview: retiring a device (ADR-1006)', () => {
     expect(screen.queryByTestId('platform-fleet.retire.online')).toBeNull();
     fireEvent.click(open);
     const dialog = screen.getByTestId('platform-fleet.retire.dialog');
-    expect(dialog).toHaveTextContent('Retire Device without a readable name for good');
+    expect(dialog).toHaveTextContent('Retire Device without a readable name · no. 1 for good');
     expect(dialog).toHaveTextContent('disappears from every list, its sessions end and it can never connect again');
     expect(dialog).toHaveTextContent('Nothing is deleted');
     expect(screen.getByTestId('platform-fleet.retire.owed')).toHaveTextContent(
@@ -1003,7 +1062,7 @@ describe('platform overview: retiring a device (ADR-1006)', () => {
     ]);
     const notice = await screen.findByTestId('platform-fleet.retired');
     expect(notice).toHaveAttribute('data-device', OTHER_DEVICE);
-    expect(notice).toHaveTextContent('Device without a readable name is retired.');
+    expect(notice).toHaveTextContent('Device without a readable name · no. 1 is retired.');
     expect(within(notice).getByTestId('platform-fleet.retired.org')).toHaveTextContent(
       'An admin of its organization must still remove the device',
     );
@@ -1051,7 +1110,7 @@ describe('platform overview: retiring a device (ADR-1006)', () => {
     await waitFor(() => expect(router.state.location.pathname).toBe('/platform/fleet'));
     const notice = await screen.findByTestId('platform-fleet.retired');
     expect(notice).toHaveAttribute('data-changed', 'false');
-    expect(notice).toHaveTextContent('Device without a readable name was already retired.');
+    expect(notice).toHaveTextContent('Device without a readable name · no. 1 was already retired.');
     expect(within(notice).getByTestId('platform-fleet.retired.nothing')).toBeVisible();
   });
 
@@ -1170,14 +1229,19 @@ describe('platform overview: live', () => {
     });
     mount(w, at, `/platform/fleet/${DEVICE}`);
     await screen.findByTestId('platform-fleet.device');
-    expect(screen.getByTestId('platform-fleet.device.network')).toHaveTextContent('total');
+    // a calm device: its values are a closed section until asked for, the age of its sample in sight
+    expect(valuesToggle()).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByTestId('platform-fleet.device.network')).toBeNull();
     expect(screen.getByTestId('platform-fleet.device.age')).toBeVisible();
+    fireEvent.click(valuesToggle());
+    expect(screen.getByTestId('platform-fleet.device.network')).toHaveTextContent('total');
     await act(async () => {
       await vi.advanceTimersByTimeAsync(POLL_MS);
     });
-    // the second read gives the hub's rate (the first one only the totals)
+    // the second read gives the hub's rate (the first one only the totals); the person's choice stays open over it
     await waitFor(() => expect(screen.getByTestId('platform-fleet.device.network')).not.toHaveTextContent('total'));
     expect(screen.getByTestId('platform-fleet.device.network')).toHaveTextContent('/s');
+    expect(valuesToggle()).toHaveAttribute('aria-expanded', 'true');
     expect(w.client.of(GET).length).toBeGreaterThanOrEqual(2);
     // a hidden page reads nothing; a failed read keeps the last overview and says so
     const hidden = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
@@ -1193,6 +1257,71 @@ describe('platform overview: live', () => {
     });
     await waitFor(() => expect(screen.getByTestId('platform-fleet.error')).toHaveAttribute('data-code', 'unavailable'));
     expect(screen.getByTestId('platform-fleet.device')).toBeVisible();
+  });
+
+  it('opens a group that needs attention with a later read, keeps the locked ones as pinned, per device', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const w = await orgWorld();
+    role(w, 'inviter');
+    let broken = false;
+    w.client.on(GET, () => {
+      const ts = new Date().toISOString();
+      return {
+        devices: [deviceJson({ org_ids: [], group_counts: { ...NO_GROUPS, agent: 1, broken: broken ? 1 : 0 } })],
+        vms: [
+          vmJson('vm-00000001', { org_id: null, wg_id: null, latest: sample(ts) }),
+          ...(broken
+            ? [vmJson('vm-00000005', { state: 'stopped', broken: true, org_id: null, wg_id: null, group: 'broken' })]
+            : []),
+        ],
+        orgs: [],
+        summary: { ...EMPTY_SUMMARY, devices: 1, online: 1, vms: broken ? 2 : 1 },
+      };
+    });
+    const storage = new Map<string, string>();
+    // the preferences of this browser: a reload makes new ones over the same storage
+    const page = () =>
+      new Prefs({
+        getItem: (key) => storage.get(key) ?? null,
+        setItem: (key, value) => void storage.set(key, value),
+        removeItem: (key) => void storage.delete(key),
+      });
+    const locks = prefsCollapseLocks(page(), w.me.id);
+    mount(w, at, `/platform/fleet/${DEVICE}`, {}, 'en', locks);
+    await screen.findByTestId('platform-fleet.device');
+    const shown = (name: string) => within(group(name)).getByTestId('platform-fleet.group.vms');
+    const lockOf = (name: string) => within(group(name)).getByTestId('platform-fleet.group.vms.lock');
+    // calm: every group closed, each with its own lock
+    expect(shown('agent')).toHaveAttribute('data-open', 'false');
+    expect(shown('broken')).toHaveAttribute('data-open', 'false');
+    expect(lockOf('agent')).toHaveAttribute('aria-pressed', 'false');
+    // the agent VMs opened and locked open, the set-aside ones locked closed
+    openGroup('agent');
+    fireEvent.click(lockOf('agent'));
+    fireEvent.click(lockOf('broken'));
+    expect(locks.pin(deviceSection(DEVICE, 'group.agent'))).toBe('open');
+    expect(locks.pin(deviceSection(DEVICE, 'group.broken'))).toBe('closed');
+    // a later read sets a VM aside: the locked group stays closed although it needs attention now
+    broken = true;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(POLL_MS);
+    });
+    await waitFor(() => expect(group('broken')).toHaveAttribute('data-attention', 'true'));
+    expect(shown('broken')).toHaveAttribute('data-open', 'false');
+    fireEvent.click(within(group('broken')).getByTestId('platform-fleet.group.vms.toggle'));
+    expect(shown('broken')).toHaveAttribute('data-open', 'false');
+    expect(shown('agent')).toHaveAttribute('data-open', 'true');
+    // unlocked, it opens by itself
+    fireEvent.click(lockOf('broken'));
+    expect(shown('broken')).toHaveAttribute('data-open', 'true');
+    expect(within(group('broken')).getByTestId('platform-fleet.vm')).toHaveAttribute('data-broken', 'true');
+    // leaving the page and coming back: the pin of the agent VMs holds, the other device's groups are not locked
+    cleanup();
+    mount(w, at, `/platform/fleet/${DEVICE}`, {}, 'en', prefsCollapseLocks(page(), w.me.id));
+    await screen.findByTestId('platform-fleet.device');
+    expect(shown('agent')).toHaveAttribute('data-open', 'true');
+    expect(lockOf('agent')).toHaveAttribute('aria-pressed', 'true');
+    expect(locks.pin(deviceSection(OTHER_DEVICE, 'group.agent'))).toBeNull();
   });
 
   it('verifies the log of an own org that is not verified yet before it reads its names', async () => {
@@ -1226,5 +1355,470 @@ describe('platform overview: live', () => {
     const one = await adminWorld();
     mount(one, routes as never, `/platform/fleet/${DEVICE}`);
     expect(await screen.findByTestId('platform-fleet.device.screen')).toBeVisible();
+  });
+});
+
+describe('platform overview: devices of one model and their work', () => {
+  const THIRD = '01930014-0000-7000-8000-000000000016';
+  const FOURTH = '01930014-0000-7000-8000-000000000017';
+
+  /** A verified label of a device in the world's org (`device.profile`), as the pulled device profiles give it. */
+  function deviceLabel(w: OrgWorld, device: string, label: string, seq: number) {
+    putEvents(w.store, w.org, [
+      {
+        org: w.org,
+        scopeId: w.org,
+        scopeSeq: seq,
+        receivedAt: null,
+        event: {},
+        status: 'verified' as const,
+        code: null,
+        header: { kind: 'device.profile', ref: device, author: w.me.id, wg: '', id: `label-${seq}` },
+        body: { label },
+      },
+    ]);
+  }
+
+  /** Three devices of one model (the runner's hardware name), one without a name, and their work. */
+  function model(w: OrgWorld) {
+    return fleetBody(w, {
+      devices: [
+        deviceJson({
+          name_hint: 'Mac mini M4',
+          group_counts: { ...NO_GROUPS, agent: 1, pool: 4, stopped: 2, broken: 1 },
+          active: { sessions: 2, vms: 1 },
+        }),
+        deviceJson({
+          device_id: OTHER_DEVICE,
+          name_hint: 'Mac mini M4',
+          group_counts: { ...NO_GROUPS, agent: 3 },
+          active: { sessions: 5, vms: 3 },
+        }),
+        deviceJson({
+          device_id: THIRD,
+          name_hint: 'Mac mini M4',
+          group_counts: { ...NO_GROUPS, pool: 6, work: 1 },
+          // its one running work VM is active work: a work VM runs no session of its own
+          active: { sessions: 0, vms: 1 },
+          pause: PAUSE,
+        }),
+        deviceJson({ device_id: FOURTH, name_hint: undefined, online: false, latest: null, stale: true }),
+      ],
+      vms: [],
+      summary: { devices: 4, online: 3, paused: 1, vms: 17, memory_alarms: 0, active_vms: 4, active_sessions: 7 },
+    });
+  }
+
+  const link = (device: string) =>
+    within(devices().find((row) => row.dataset.device === device)!).getByTestId('platform-fleet.device.link');
+
+  it('tells devices of one model and a device without a name apart by their number in the order of enrolment, never by an ID, and follows a label', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, () => model(w));
+    mount(w, at, '/platform/fleet');
+    await waitFor(() => expect(devices()).toHaveLength(4));
+    expect(devices().map((row) => within(row).getByTestId('platform-fleet.device.link').textContent)).toEqual([
+      'Mac mini M4 · no. 3',
+      'Mac mini M4 · no. 2',
+      'Mac mini M4 · no. 1',
+      'Device without a readable name · no. 1',
+    ]);
+    // each name is also the accessible name of its bars and of its copy control
+    expect(screen.getByRole('meter', { name: 'CPU use of Mac mini M4 · no. 2' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Copy the ID of Mac mini M4 · no. 1' })).toBeVisible();
+    // the label its organization gives a device comes first, as soon as the admin's client verified it
+    act(() => deviceLabel(w, DEVICE, 'Rack A', 300));
+    await waitFor(() => expect(link(DEVICE)).toHaveTextContent(/^Rack A$/));
+    expect(link(DEVICE)).toHaveAttribute('data-source', 'label');
+    // the other two still share the hardware name, numbered anew
+    expect(link(OTHER_DEVICE)).toHaveTextContent(/^Mac mini M4 · no. 2$/);
+    // a second label the same as the first: both tell themselves apart again
+    act(() => deviceLabel(w, OTHER_DEVICE, 'rack a', 301));
+    await waitFor(() => expect(link(OTHER_DEVICE)).toHaveTextContent(/^rack a · no. 1$/));
+    expect(link(DEVICE)).toHaveTextContent(/^Rack A · no. 2$/);
+    // the label changes: the newest verified one counts, and the numbers go
+    act(() => deviceLabel(w, OTHER_DEVICE, 'Rack B', 302));
+    await waitFor(() => expect(link(OTHER_DEVICE)).toHaveTextContent(/^Rack B$/));
+    expect(link(DEVICE)).toHaveTextContent(/^Rack A$/);
+    // now one device of the model is left with its hardware name: no number needed
+    expect(link(THIRD)).toHaveTextContent(/^Mac mini M4$/);
+    expect(screen.getByTestId('platform-fleet.screen').textContent).not.toMatch(UUID);
+    // no part of an ID either (calm pages C9)
+    expect(screen.getByTestId('platform-fleet.screen').textContent).not.toMatch(/001[4-7]/);
+  });
+
+  it('shows the active work apart from the inventory and orders by it; paused beside online', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, () => model(w));
+    mount(w, at, '/platform/fleet');
+    await waitFor(() => expect(devices()).toHaveLength(4));
+    // the owner's case: the first device holds 8 VMs, but only one carries work
+    expect(figure('active')).toHaveTextContent(/^Active sessions74 active VMs$/);
+    expect(figure('vms')).toHaveTextContent(/^VMs in total17/);
+    expect(figure('online')).toHaveTextContent(/^Online31 paused for new sessions$/);
+    const row = (device: string) => devices().find((item) => item.dataset.device === device)!;
+    expect(within(row(DEVICE)).getByTestId('platform-fleet.device.vms')).toHaveAttribute('data-total', '8');
+    expect(within(row(DEVICE)).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(
+      /^1 agent VM · 4 reserve VMs · 2 stopped · 1 set aside$/,
+    );
+    expect(within(row(DEVICE)).getByTestId('platform-fleet.device.active')).toHaveTextContent(
+      /^2 sessions1 active VM$/,
+    );
+    // a pool of six VMs is no work; its running work VM is, and it runs no session: the two figures stand apart
+    expect(within(row(THIRD)).getByTestId('platform-fleet.device.active')).toHaveTextContent(/^0 sessions1 active VM$/);
+    expect(within(row(THIRD)).getByTestId('platform-fleet.device.vms')).toHaveAttribute('data-total', '7');
+    expect(within(row(THIRD)).getByTestId('platform-fleet.device.online')).toHaveTextContent(/^Online$/);
+    expect(within(row(THIRD)).getByTestId('platform-fleet.device.paused')).toHaveTextContent(/^Paused$/);
+    // a device of an older hub: its work is not known, never zero
+    expect(within(row(FOURTH)).getByTestId('platform-fleet.device.active')).toHaveTextContent(/^–$/);
+    const order = () => devices().map((item) => item.dataset.device);
+    const sortBy = (column: string) =>
+      fireEvent.click(
+        screen.getAllByTestId('platform-fleet.devices.sort').find((button) => button.dataset.column === column)!,
+      );
+    sortBy('active');
+    expect(order()).toEqual([OTHER_DEVICE, DEVICE, THIRD, FOURTH]);
+    sortBy('active');
+    expect(order()).toEqual([FOURTH, THIRD, DEVICE, OTHER_DEVICE]);
+    // by VMs the inventory decides: the reserve of six counts there
+    sortBy('vms');
+    expect(order()).toEqual([DEVICE, THIRD, OTHER_DEVICE, FOURTH]);
+    // by name the shown names, with their numbers
+    sortBy('name');
+    expect(order()).toEqual([FOURTH, THIRD, OTHER_DEVICE, DEVICE]);
+  });
+
+  it('finds a device by its ID and filters the paused ones on the full list', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, () => model(w));
+    mount(w, at, '/platform/fleet/all');
+    await waitFor(() => expect(devices()).toHaveLength(4));
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search devices' }), { target: { value: '0016' } });
+    expect(devices().map((row) => row.dataset.device)).toEqual([THIRD]);
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    fireEvent.change(screen.getByLabelText('State'), { target: { value: 'paused' } });
+    expect(devices().map((row) => row.dataset.device)).toEqual([THIRD]);
+    fireEvent.change(screen.getByTestId('platform-fleet.all.sort'), { target: { value: 'active' } });
+    fireEvent.change(screen.getByLabelText('State'), { target: { value: '' } });
+    expect(devices().map((row) => row.dataset.device)).toEqual([OTHER_DEVICE, DEVICE, THIRD, FOURTH]);
+    expect(within(devices()[0]!).getByTestId('platform-fleet.device.active')).toHaveTextContent('5 sessions');
+  });
+
+  it('shows on the page of a device its hardware name, its pause and its work beside its inventory', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, () => model(w));
+    deviceLabel(w, THIRD, 'Spare', 300);
+    mount(w, at, `/platform/fleet/${THIRD}`);
+    expect(await screen.findByTestId('platform-fleet.device.title')).toHaveTextContent(/^Spare$/);
+    // paused, nothing wrong: its values are closed until asked for
+    expect(valuesToggle()).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(valuesToggle());
+    expect(screen.getByTestId('platform-fleet.device.hardware')).toHaveTextContent(/^HardwareMac mini M4$/);
+    const pause = screen.getByTestId('platform-fleet.device.pause');
+    expect(pause).toHaveTextContent('Paused');
+    expect(within(pause).getByTestId('platform-fleet.device.pause.reason')).toHaveTextContent(/^firmware update$/);
+    // the operator who paused it is never named by an ID
+    expect(pause.textContent).not.toContain(OWNER);
+    expect(screen.getByTestId('platform-fleet.device.work')).toHaveTextContent('0 sessions');
+    // the number of all its VMs, without the groups: its group disclosures below count them (one level only)
+    expect(screen.getByTestId('platform-fleet.device.inventory')).toHaveTextContent(/^All VMs7$/);
+    expect(screen.queryByTestId('platform-fleet.device.vms.groups')).toBeNull();
+    cleanup();
+    // a device named by its hardware name shows no "Hardware": the name is the page's title already
+    const hinted = await adminWorld();
+    hinted.client.on(GET, () => model(hinted));
+    mount(hinted, at, `/platform/fleet/${OTHER_DEVICE}`);
+    expect(await screen.findByTestId('platform-fleet.device.title')).toHaveTextContent(/^Mac mini M4 · no. 2$/);
+    if (valuesToggle().getAttribute('aria-expanded') === 'false') fireEvent.click(valuesToggle());
+    expect(screen.getByTestId('platform-fleet.device.version')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.device.hardware')).toBeNull();
+    cleanup();
+    // a device without a hardware name and without a pause shows neither
+    const other = await adminWorld();
+    other.client.on(GET, () => model(other));
+    mount(other, at, `/platform/fleet/${FOURTH}`);
+    expect(await screen.findByTestId('platform-fleet.device.title')).toHaveTextContent(
+      /^Device without a readable name · no. 1$/,
+    );
+    if (valuesToggle().getAttribute('aria-expanded') === 'false') fireEvent.click(valuesToggle());
+    expect(screen.getByTestId('platform-fleet.device.version')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.device.hardware')).toBeNull();
+    expect(screen.queryByTestId('platform-fleet.device.pause')).toBeNull();
+  });
+
+  it('speaks German', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, () => model(w));
+    mount(w, at, '/platform/fleet', {}, 'de');
+    await waitFor(() => expect(devices()).toHaveLength(4));
+    expect(figure('active')).toHaveTextContent(/^Aktive Sessions74 aktive VMs$/);
+    expect(figure('vms')).toHaveTextContent(/^VMs insgesamt17mit Reserve, gestoppten und beiseitegestellten$/);
+    expect(figure('online')).toHaveTextContent(/^Online31 für neue Sessions pausiert$/);
+    expect(link(FOURTH)).toHaveTextContent(/^Gerät ohne lesbaren Namen · Nr. 1$/);
+    const row = devices().find((item) => item.dataset.device === DEVICE)!;
+    expect(within(row).getByTestId('platform-fleet.device.active')).toHaveTextContent(/^2 Sessions1 aktive VM$/);
+    expect(within(row).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(
+      /^1 Agenten-VM · 4 Reserve-VMs · 2 gestoppt · 1 beiseitegestellt$/,
+    );
+    expect(
+      within(screen.getByRole('table'))
+        .getAllByRole('columnheader')
+        .map((header) => header.textContent),
+    ).toEqual([
+      'Name',
+      'Typ',
+      'Modell',
+      'Chip',
+      'Variante',
+      'CPU-Kerne (logisch)',
+      'Arbeitsspeicher gesamt',
+      'Platte gesamt',
+      'Zustand',
+      'Aktive Arbeit',
+      'Alle VMs',
+      'Hinweis',
+      'CPU',
+      'Arbeitsspeicher',
+    ]);
+    // the parts and the figures in the German number format
+    expect(within(row).getByTestId('platform-fleet.device.model')).toHaveTextContent(/^mini$/);
+    expect(row.querySelector('[data-column="disk"]')).toHaveTextContent(/^100 GiB$/);
+  });
+
+  it('says one session and one active VM in the singular, in English and German', async () => {
+    const single = (w: OrgWorld) =>
+      fleetBody(w, {
+        devices: [
+          deviceJson({
+            group_counts: { ...NO_GROUPS, agent: 3, pool: 2, work: 1, ci: 1, stopped: 1 },
+            active: { sessions: 1, vms: 1 },
+          }),
+        ],
+        vms: [],
+        summary: { devices: 1, online: 1, paused: 0, vms: 8, memory_alarms: 0, active_vms: 1, active_sessions: 1 },
+      });
+    for (const [locale, figureText, cell, groups] of [
+      [
+        'en',
+        /^Active sessions11 active VM$/,
+        /^1 session1 active VM$/,
+        /^3 agent VMs · 2 reserve VMs · 1 work VM · 1 CI VM · 1 stopped$/,
+      ],
+      [
+        'de',
+        /^Aktive Sessions11 aktive VM$/,
+        /^1 Session1 aktive VM$/,
+        /^3 Agenten-VMs · 2 Reserve-VMs · 1 Work-VM · 1 CI-VM · 1 gestoppt$/,
+      ],
+    ] as const) {
+      const w = await adminWorld();
+      w.client.on(GET, () => single(w));
+      mount(w, at, '/platform/fleet', {}, locale);
+      // one calm device: the section of the devices opens on request
+      fireEvent.click(await screen.findByTestId('platform-fleet.devices.section.toggle'));
+      await waitFor(() => expect(devices()).toHaveLength(1));
+      expect(figure('active')).toHaveTextContent(figureText);
+      expect(within(devices()[0]!).getByTestId('platform-fleet.device.active')).toHaveTextContent(cell);
+      expect(within(devices()[0]!).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(groups);
+      cleanup();
+    }
+  });
+});
+
+describe('platform overview: the hardware of every device', () => {
+  const THIRD = '01930014-0000-7000-8000-000000000016';
+  const FOURTH = '01930014-0000-7000-8000-000000000017';
+  const FIFTH = '01930014-0000-7000-8000-000000000018';
+  const BASE = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 4, vm_slots_free: 4, pool_ready: 1 };
+  const TIB = 1024 * GIB;
+
+  /** A verified label of a device in the world's org (`device.profile`). */
+  function label(w: OrgWorld, device: string, text: string, seq: number) {
+    putEvents(w.store, w.org, [
+      {
+        org: w.org,
+        scopeId: w.org,
+        scopeSeq: seq,
+        receivedAt: null,
+        event: {},
+        status: 'verified' as const,
+        code: null,
+        header: { kind: 'device.profile', ref: device, author: w.me.id, wg: '', id: `hw-label-${seq}` },
+        body: { label: text },
+      },
+    ]);
+  }
+
+  /** The owner's example (a Mac Studio named dfx05), a MacBook Pro named by its hardware name, a Linux model under a
+   *  custom name, a device that reported nothing and one named by its host name. */
+  function hardware(w: OrgWorld) {
+    return fleetBody(w, {
+      devices: [
+        deviceJson({
+          name_hint: 'Mac Studio M3 Ultra',
+          capacity: { ...BASE, cpus: 28, memory_total_mib: 96 * 1024 },
+          latest: sample(new Date().toISOString(), { disk_limit_bytes: 2 * TIB }),
+        }),
+        deviceJson({
+          device_id: OTHER_DEVICE,
+          name_hint: 'MacBook Pro M4 Max',
+          capacity: { ...BASE, cpus: 14, memory_total_mib: 36 * 1024 },
+        }),
+        deviceJson({ device_id: THIRD, name_hint: 'Dell PowerEdge R640' }),
+        deviceJson({ device_id: FOURTH, name_hint: undefined, capacity: BASE, latest: null, stale: true }),
+        deviceJson({ device_id: FIFTH, name_hint: 'dfx-host', capacity: { ...BASE, cpus: 8 } }),
+      ],
+      vms: [],
+      summary: { devices: 5, online: 5, paused: 0, vms: 0, memory_alarms: 0, active_vms: 0, active_sessions: 0 },
+    });
+  }
+
+  const row = (device: string) => devices().find((item) => item.dataset.device === device)!;
+  const cell = (device: string, column: string) => row(device).querySelector(`[data-column="${column}"]`)!;
+  const hardwareCells = (device: string) =>
+    ['type', 'model', 'chip', 'variant', 'cores', 'ram', 'disk'].map((column) => cell(device, column).textContent);
+
+  async function landing() {
+    const w = await adminWorld();
+    w.client.on(GET, () => hardware(w));
+    label(w, DEVICE, 'dfx05', 400);
+    label(w, THIRD, 'builder', 401);
+    mount(w, at, '/platform/fleet');
+    // the devices are a collapsible section: opened here when they are calm (06-web.md section 12.3c)
+    const toggle = await screen.findByTestId('platform-fleet.devices.section.toggle');
+    if (toggle.getAttribute('aria-expanded') === 'false') fireEvent.click(toggle);
+    await waitFor(() => expect(devices()).toHaveLength(5));
+    await waitFor(() =>
+      expect(within(row(DEVICE)).getByTestId('platform-fleet.device.link')).toHaveTextContent('dfx05'),
+    );
+    return w;
+  }
+
+  it('splits the hardware name into its columns beside the custom name, with the figures in readable units', async () => {
+    await landing();
+    // the owner's example: dfx05 | Mac | Studio | M3 | Ultra, and the figures apart from the use
+    expect(within(row(DEVICE)).getByTestId('platform-fleet.device.link')).toHaveTextContent(/^dfx05$/);
+    expect(hardwareCells(DEVICE)).toEqual(['Mac', 'Studio', 'M3', 'Ultra', '28', '96 GiB', '2.0 TiB']);
+    // the use stays a bar of its own
+    expect(within(row(DEVICE)).getByRole('meter', { name: 'Memory use of dfx05' })).toHaveAttribute(
+      'aria-valuetext',
+      '75%',
+    );
+    // named by its hardware name: the name stays whole and its parts stand in their columns too
+    expect(within(row(OTHER_DEVICE)).getByTestId('platform-fleet.device.link')).toHaveTextContent(
+      /^MacBook Pro M4 Max$/,
+    );
+    expect(hardwareCells(OTHER_DEVICE)).toEqual(['MacBook', 'Pro', 'M4', 'Max', '14', '36 GiB', '100 GiB']);
+    // a name that is no Mac's is never guessed apart: under a custom name it stands whole as the model
+    expect(within(row(THIRD)).getByTestId('platform-fleet.device.link')).toHaveTextContent(/^builder$/);
+    expect(hardwareCells(THIRD)).toEqual(['–', 'Dell PowerEdge R640', '–', '–', '24', '–', '100 GiB']);
+    expect(within(row(THIRD)).getByTestId('platform-fleet.device.model')).toHaveAttribute('data-raw');
+    // a device that reported nothing: a dash in every column, never a zero
+    expect(hardwareCells(FOURTH)).toEqual(['–', '–', '–', '–', '–', '–', '–']);
+    // named by its host name already: not repeated as a model
+    expect(within(row(FIFTH)).getByTestId('platform-fleet.device.link')).toHaveTextContent(/^dfx-host$/);
+    expect(hardwareCells(FIFTH)).toEqual(['–', '–', '–', '–', '8', '–', '100 GiB']);
+    expect(within(row(FIFTH)).getByTestId('platform-fleet.device.model')).not.toHaveAttribute('data-raw');
+    // the link and the copy control stay, and still no ID on the page
+    expect(within(row(DEVICE)).getByTestId('platform-fleet.device.link')).toHaveAttribute(
+      'href',
+      `/platform/fleet/${DEVICE}`,
+    );
+    expect(within(row(DEVICE)).getByRole('button', { name: 'Copy the ID of dfx05' })).toBeInTheDocument();
+    expect(screen.getByTestId('platform-fleet.screen').textContent).not.toMatch(UUID);
+  });
+
+  it('scrolls sideways inside its frame from md on, a phone keeps its cards, and orders by the new columns', async () => {
+    await landing();
+    const frame = screen.getByRole('region', { name: 'Devices of the platform' });
+    expect(frame).toBe(screen.getByTestId('platform-fleet.devices.frame'));
+    expect(frame).toHaveAttribute('data-scroll-ok');
+    expect(frame).toHaveAttribute('tabindex', '0');
+    expect(frame.className).toContain('md:overflow-x-auto');
+    expect(within(frame).getByRole('table').className).toContain('md:w-max');
+    // the hardware stands in the table from md on; the card of a phone keeps its short form
+    expect(cell(DEVICE, 'chip').className).toContain('hidden md:table-cell');
+    expect(cell(DEVICE, 'chip').classList.contains('hidden')).toBe(true);
+    expect(cell(DEVICE, 'name').classList.contains('hidden')).toBe(false);
+    const order = () => devices().map((item) => item.dataset.device);
+    const sortBy = (column: string) =>
+      fireEvent.click(
+        screen.getAllByTestId('platform-fleet.devices.sort').find((button) => button.dataset.column === column)!,
+      );
+    const header = (column: string) =>
+      screen.getAllByRole('columnheader').find((item) => item.dataset.column === column)!;
+    // a figure with the most first, a device without it last
+    sortBy('cores');
+    expect(header('cores')).toHaveAttribute('aria-sort', 'descending');
+    expect(order()).toEqual([DEVICE, THIRD, OTHER_DEVICE, FIFTH, FOURTH]);
+    sortBy('ram');
+    expect(order().slice(0, 2)).toEqual([DEVICE, OTHER_DEVICE]);
+    sortBy('disk');
+    expect(order()[0]).toBe(DEVICE);
+    expect(order().at(-1)).toBe(FOURTH);
+    // a part from its start: a device without it first, the chips by their number
+    sortBy('chip');
+    expect(header('chip')).toHaveAttribute('aria-sort', 'ascending');
+    expect(order().slice(-2)).toEqual([DEVICE, OTHER_DEVICE]);
+    sortBy('chip');
+    expect(order().slice(0, 2)).toEqual([OTHER_DEVICE, DEVICE]);
+    // the model by what its column shows: the whole Linux model sorts among the Mac models
+    await waitFor(() =>
+      expect(within(row(THIRD)).getByTestId('platform-fleet.device.model')).toHaveAttribute('data-raw'),
+    );
+    sortBy('model');
+    expect(order()).toEqual([FOURTH, FIFTH, THIRD, OTHER_DEVICE, DEVICE]);
+    for (const column of ['type', 'variant']) {
+      sortBy(column);
+      expect(header(column)).toHaveAttribute('aria-sort', 'ascending');
+    }
+  });
+
+  it('shows the hardware in a line of every row of the full list, finds a device by it and orders by it', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, () => hardware(w));
+    label(w, DEVICE, 'dfx05', 400);
+    label(w, THIRD, 'builder', 401);
+    mount(w, at, '/platform/fleet/all');
+    await waitFor(() => expect(devices()).toHaveLength(5));
+    const line = (device: string) => within(row(device)).queryByTestId('platform-fleet.device.hardware-line');
+    await waitFor(() =>
+      expect(line(DEVICE)).toHaveTextContent(
+        /^Type: Mac · Model: Studio · Chip: M3 · Variant: Ultra · CPU cores \(logical\): 28 · Total memory: 96 GiB · Total disk: 2\.0 TiB$/,
+      ),
+    );
+    expect(line(THIRD)).toHaveTextContent(
+      /^Model: Dell PowerEdge R640 · CPU cores \(logical\): 24 · Total disk: 100 GiB$/,
+    );
+    expect(line(FIFTH)).toHaveTextContent(/^CPU cores \(logical\): 8 · Total disk: 100 GiB$/);
+    // a device that reported nothing has no line
+    expect(line(FOURTH)).toBeNull();
+    // the search finds a device by its hardware name, also under a custom name
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search devices' }), { target: { value: 'studio' } });
+    expect(devices().map((item) => item.dataset.device)).toEqual([DEVICE]);
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    const sort = screen.getByTestId('platform-fleet.all.sort');
+    expect(within(sort).getByRole('option', { name: 'most CPU cores' })).toBeInTheDocument();
+    fireEvent.change(sort, { target: { value: 'cores' } });
+    expect(devices().map((item) => item.dataset.device)).toEqual([DEVICE, THIRD, OTHER_DEVICE, FIFTH, FOURTH]);
+    fireEvent.change(sort, { target: { value: 'chip' } });
+    expect(
+      devices()
+        .map((item) => item.dataset.device)
+        .slice(-2),
+    ).toEqual([DEVICE, OTHER_DEVICE]);
+  });
+
+  it('speaks German in the line of the full list', async () => {
+    const w = await adminWorld();
+    w.client.on(GET, () => hardware(w));
+    mount(w, at, '/platform/fleet/all', {}, 'de');
+    await waitFor(() => expect(devices()).toHaveLength(5));
+    expect(within(row(OTHER_DEVICE)).getByTestId('platform-fleet.device.hardware-line')).toHaveTextContent(
+      /^Typ: MacBook · Modell: Pro · Chip: M4 · Variante: Max · CPU-Kerne \(logisch\): 14 · Arbeitsspeicher gesamt: 36 GiB · Platte gesamt: 100 GiB$/,
+    );
+    expect(
+      within(screen.getByTestId('platform-fleet.all.sort')).getByRole('option', { name: 'grösste Platte' }),
+    ).toBeInTheDocument();
   });
 });

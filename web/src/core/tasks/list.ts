@@ -28,6 +28,7 @@ import { selectTitle, TITLE_KIND } from './directory';
 import { filterParams } from './filters';
 import { sendErrorCode } from './send';
 import { putListReaders } from '../work/reader';
+import { readWithZone } from '../work/zone';
 
 /** Rows per page (the hub's default list size, 03-api.md section 1). */
 export const PAGE_SIZE = 50;
@@ -51,14 +52,18 @@ export const selectListRows =
     return rows;
   };
 
-/** The request target of a page. */
-export function listTarget(wg: string, filter: string | null, before: string | null): string {
+/**
+ * The request target of a page; `tz` the reader's time zone of the readers the page brings (`core/work/zone.ts`),
+ * named only while the hub has work management on.
+ */
+export function listTarget(wg: string, filter: string | null, before: string | null, tz: string | null = null): string {
   const params = new URLSearchParams();
   filterParams(filter, params);
   if (before !== null) params.set('before', before);
   params.set('limit', String(PAGE_SIZE));
   // the order of the key (ADR-108 section 2), else the latest activity (KOR-32)
   if (!params.has('order')) params.set('order', 'activity');
+  if (tz !== null) params.set('tz', tz);
   return `/v1/workgroups/${encodeURIComponent(wg)}/tasks?${params.toString()}`;
 }
 
@@ -82,7 +87,10 @@ export async function loadTasks(
   const generation = store.generation;
   if (!refresh) listLoading(store, wg, filter);
   try {
-    const body = await context.client.request('GET', listTarget(wg, filter, more ? list.nextBefore : null));
+    const before = more ? list.nextBefore : null;
+    const body = await readWithZone(store.getState(), (tz) =>
+      context.client.request('GET', listTarget(wg, filter, before, tz)),
+    );
     const valid =
       isRecord(body) &&
       Array.isArray(body.tasks) &&

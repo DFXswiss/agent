@@ -422,6 +422,15 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 changed=True,
                 suffix="history_time",
             ),
+            # the start and the due date (ADR-906 section 5): overwritten by the fields route, a cleared date included;
+            # every overwrite is kept (20261216091853_work_dates)
+            Kept(
+                (("task", "id"),),
+                ("id",),
+                watched=("start_date", "due_date"),
+                events="UPDATE",
+                suffix="history_dates",
+            ),
         ),
         # --- workflows, statuses, transitions and resolutions (ADR-906 section 1): archived, never deleted ---
         "workflow": (Kept(ORG, ("id",)),),
@@ -523,10 +532,14 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "auto_merge_release": (Kept(WG, ("wg_id",)),),
         "pr_link_auto_merge": (Kept(WG, ("wg_id", "epoch", "tag")),),
         "auto_merge_state": (Kept(WG, ("wg_id", "epoch", "tag")),),
+        # the merge orders of a person (ADR-1433, 20261216200512_auto_merge_orders): ended, never deleted
+        "auto_merge_order": (Kept(WG, ("id",)),),
         # auto-fix of conflicts (ADR-1088, 20261214082911_pr_auto_fix): the setting of a pull request, overwritten by
         # a person's next change, and the hub's orders, which end by their state (autofix/store.py)
         "pr_fix_setting": (Kept(ORG, ("pull_id",)),),
         "pr_fix": (Kept(ORG, ("id",), bumped=("checked_at",)),),
+        # the orders of the guard of open pull requests (ADR-1517, 20261217203000_core_pull_orders): delivered once
+        "core_pull_order": (Kept(ORG, ("id",)),),
         "pr_involvement": (Kept(WG, ("id",)),),
         # the pull requests of the core repositories (ADR-1137 section 4, 20261214110324_core_pulls): the sync job and
         # the reader overwrite the current rows; a re-read that changes nothing but its time and source keeps nothing;
@@ -632,7 +645,8 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "request_nonce": (
             "not-archived",
-            f"{_DECISION_B}: a request nonce outside the replay window of 600 s (request_nonce.purge and every insert);"
+            f"{_DECISION_B}: a request nonce outside the replay window of 600 s (request_nonce.purge; a use again past"
+            " the window replaces its own row);"
             " the replay check reads only the live table. A nonce is a random value of the signer that guards against"
             " a replay; with its key and time it records only that a key signed a request, which for a read is no"
             f" other trace. Decision B names the nonces; {NARROWED_BY} dropped the copy trigger; request_nonce_removed"
@@ -829,6 +843,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted or changed: a void sets voided_at and voided_by once, an edit adds the log that replaces it,"
             " the trigger work_log_kept refuses every other change, and every log and void is audited (task.worklog,"
             " task.worklog_void; 20261214072516_work_logs, worklogs/store.py)",
+        ),
+        "task_due_day": (
+            "kept",
+            "never deleted or changed: the writer may only insert, one row per task and UTC day its due day was"
+            " reached, a second insert changes nothing (ON CONFLICT DO NOTHING) and every row is audited (task.due;"
+            " 20261216091853_work_dates, dates/due.py)",
         ),
         "telegram_bot_use": (
             "kept",

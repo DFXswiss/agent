@@ -86,6 +86,7 @@ async def main(image: str, prefix: str) -> dict[str, Any]:  # noqa: PLR0915 - on
         return img
 
     deps = Deps(
+        start_request=None,
         db=db,
         settings=Settings(
             slots=2,

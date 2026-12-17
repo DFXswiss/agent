@@ -280,7 +280,8 @@ and the agent tool.
   - Name: Device assignment and scheduling
   - Topology: T1
   - Steps (summary): Two devices (second runner instance with its own home on the runner device) assigned to one wg; a second wg with first one of them, then both; a device with one VM slot for two wgs
-  - Asserted outcomes: Scheduler order of 03 §4.6.2 (ADR-819): the eligible device with the lowest stored load score (`hub.device.load_score`), the smaller device ID among equal scores; only assigned devices are candidates; the estimate follows the wg's VM on the chosen device (running 2500 ms, stopped 6500 ms, a pool VM 3000 ms);
+  - Asserted outcomes: Scheduler order of 03 §4.6.2 (ADR-1452, ADR-819): the device is one the order allows by the database as it stood at the placement - the fewest work units, then the lowest stored load score (`hub.device.load_score`), both devices on a full tie (they take turns by `hub.placement_turn`);
+    only assigned devices are candidates; the estimate follows the wg's VM on the chosen device (running 2500 ms, stopped 6500 ms, a pool VM 3000 ms);
     a running VM of the wg attracts nothing when the other device's score is not higher; a device that refused for lack of capacity is left out until its next heartbeat
 - ID: E2E-39
   - Name: Existing user joins a further org
@@ -480,7 +481,7 @@ and the agent tool.
   - Topology: T1
   - Steps (summary): The workgroup settings list the built-in roles; Ada sets the merge rules (one passed verdict of a review session, separate duties);
     her task (no profile) starts a development child that opens pull request #1 and asks to approve its own head, a review child that gives a passed verdict, a merge child that requests `github.merge`, a child without a profile that sets the title, and a read-only child told by its prompt to ignore its profile that comments and asks for a development child
-  - Asserted outcomes: The own approval, the comment and the escalation are `rejected` `rights_denied` and audited; the verdict and the merge succeed, the double merged the pull request at that head (`PUT …/merge` 200, pull request closed); the child without a profile may set the title;
+  - Asserted outcomes: The own approval, the comment and the escalation are `rejected` `rights_denied` and audited; the verdict succeeds; the merge child's `github.merge` is `denied` `rights_denied` (sessions never merge, ADR-1433), the double receives no `PUT …/merge` and the pull request stays open; the child without a profile may set the title;
     the sessions carry `development`, `review`, `merge`, none and `read_only` at the hub and their roles in the sessions tab; the task shows every right; hub plaintext scan clean
 - ID: E2E-71
   - Name: Main agents with names, their people and their actors (KOR-52, ADR-095)
@@ -941,6 +942,8 @@ This repository itself runs no guard since ADR-871
 phase 3; that sentence holds for the repositories of the rule that install it.
 A shard of `tests/platform` collects only its own test files below a directory argument (`pytest_ignore_collect` of `scripts/pytest_shard.py`), because each of its four xdist workers would otherwise import and rewrite the whole suite before its first test.
 
+The one narrow exception to the next paragraph is [ADR-1478](../adr/1478-coordinator-light-checks-on-push.md): a task in the working mode `coordinator` starts the light workflows of its own pull request's branch on push, in parallel with Review 1, while the switch `coordinator_light_on_push` is on.
+
 No CI before Review 1 ([ADR-902](../adr/902-no-ci-before-review-1.md)): no light check
 starts on an ordinary pull request before a Review 1 comment names its current head; the gate `ci after review 1`
 (`ci-after-review-1.yml`) then dispatches `platform-pr-check` and, when the change touches the platform paths its script lists, `platform-static` for that head (a draft
@@ -959,6 +962,7 @@ explicit manual start: `gh workflow run <workflow>.yml --ref <branch>` (Actions 
 They
 have no `pull_request` trigger: no pull request event, no label, no ready for review, no Review 1 comment, no push and
 no schedule starts them or a gate job of them ([ADR-863](../adr/863-heavy-suites-only-by-manual-start.md)).
+The one exception is the newest head of `staging`: the release gate starts each heavy suite there itself, once per head ([ADR-1065](../adr/1065-a38-test-and-review-protocol.md) section 8).
 Nothing is
 held, so nothing is released: `scripts/review_hold.py` only answers `released=false` to a workflow file from before
 ADR-863 that still runs its gate.
@@ -984,6 +988,7 @@ A fork's pull request gets no CI from the gate, and no workflow approves a held 
 The organization shares 20 concurrent GitHub-hosted jobs (Free plan) with its other repositories, so a pull request
 starts only the jobs that decide something about it: `platform-static`, which the gate dispatches for an ordinary pull request only when the change touches the platform paths its script lists (a release pull request takes it from the push run of its head on every commit), and
 `platform-pr-check`, one job of a few minutes that also runs the fast consistency tests of `tests/platform/light-consistency.json` and, when the change touches what the release build reads, the release build checks of the web client (`make platform-web-check`).
+On every run `platform-pr-check` also runs the static checks of the web client and the E2E harness (`make platform-static-web`: eslint, prettier, tsc, ruff and mypy); for the E2E harness this is their only CI run, since no workflow runs `make platform-e2e`.
 
 A manual run of `platform-runner` tests everything: its job `plan` (`scripts/ci_plan.py` over `plan` of
 `scripts/affected_tests.py`, #621) selects the whole suite, the guest tests and the whole gate for an event that is no
@@ -1006,6 +1011,7 @@ pull request (`scripts/agent_ci_check.py`, [ADR-817](../adr/817-ci-never-queues-
 
 - Workflow: `platform-pr-check.yml`
   - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop` (inputs `pr`, `head`; a moved head fails the first step, ADR-902); push to `develop`, `staging` or `main`, whose run of the head's commit is the release PR's (ADR-957); manual
+  - Trigger: `merge_group` of the merge queue of `develop` (`branches: [develop]`) where its ruleset requires one, on the queue's branch `gh-readonly-queue/develop/...` that holds the merge result; the first step accepts no other branch ([ADR-1458](../adr/1458-a-merge-queue-checks-every-merge-into-develop.md))
   - Jobs: `check`: the required check of the pull-request lifecycle (ADR-863), 2 minutes at most, seconds in practice: checks out the head without credentials and checks that the JSON files under `.github/` and `.agent/` parse
 - Workflow: `platform-static.yml`
   - Trigger: dispatch by the gate `ci after review 1` after the Review 1 comment of the head, only for an open PR of this repository into `develop` that changes `src/`, `scripts/`, `deploy/monitoring/`, `tests/platform/`, `native/` (mypy reads the stub of the OPAQUE binding), `pyproject.toml`, `Makefile`, `.agent/migrations.json` or the workflow (inputs `pr`, `head`;

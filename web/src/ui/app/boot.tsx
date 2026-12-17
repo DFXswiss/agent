@@ -2,7 +2,9 @@
 // support, the persistence and the stored session (a reload is `locked`, or `unlocked` by the device key of a browser
 // that stays signed in, rule E-40), then the app
 // with its router – or the blocking error page / the unsupported-browser page. Once the hub is known, the long-task
-// early warning starts (ADR-086 section 5), signed in or not; its code is a lazy chunk (not in the first load).
+// early warning starts (ADR-086 section 5), signed in or not; its code is a lazy chunk (not in the first load). The
+// error texts of the locale are a lazy chunk as well: requested with the configuration check, awaited only by the
+// blocking error page; the app renders without them and again once they are there (App, also for the person's locale).
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { Credentials } from '../../core/account/ceremony';
@@ -10,7 +12,7 @@ import { Prefs, type PrefStorage } from '../../core/account/prefs';
 import { AppSession, exclusiveOf } from '../../core/account/session';
 import { checkConfig, type ConfigResult } from '../../core/config/check';
 import type { LiveShare } from '../../core/net/shared';
-import { createI18n, pickLocale } from '../../core/i18n';
+import { createI18n, loadErrorTexts, pickLocale } from '../../core/i18n';
 import { Persist } from '../../core/persist';
 import { appStore, type Store } from '../../core/store';
 import { setConfig } from '../../core/store/slices/config';
@@ -74,8 +76,12 @@ export async function boot(input: BootInput): Promise<ConfigResult> {
       </StrictMode>,
     );
   page(<BootLoader />);
+  // requested now, waited for only by the blocking error page: the configuration is preloaded with the page, so a wait
+  // here would add the chunk's round trip to every first load (06-web.md section 12.2)
+  const errorTexts = loadErrorTexts(i18n.locale);
   const result = await checkConfig({ fetch, rootKey, origin });
   if (!result.ok) {
+    await errorTexts;
     page(<ErrorPage code={result.code} />);
     return result;
   }

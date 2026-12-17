@@ -378,9 +378,15 @@ def test_the_backfill_of_the_migration_stores_only_true_starts(
         assert _same(writer, history.tasks) == len(history.sessions)
 
 
+LATER_REASONS = (prompts.OPEN_PULL_REASON,)
+"""The reasons of `prompts.RETRY_REASONS` added after the backfill ran: no session of the history the backfill read
+carries one (ADR-1517 came later), and a migration on the base branch never changes."""
+
+
 def test_the_backfill_names_the_reasons_of_the_attempts_that_take_over() -> None:
     reasons = re.findall(r"'([a-z_]+)'", _backfill().split("ARRAY[")[1].split("]")[0])
-    assert reasons == list(prompts.RETRY_REASONS)
+    assert reasons == [reason for reason in prompts.RETRY_REASONS if reason not in LATER_REASONS]
+    assert set(LATER_REASONS) <= set(prompts.RETRY_REASONS)
 
 
 # --- the hub's own flows ----------------------------------------------------------------------------------------------
@@ -396,6 +402,7 @@ def _start_rows(desk: Desk, task: str) -> list[str]:
 
 
 def test_the_hub_stores_a_start_after_an_end_that_hands_nothing_on(desk: Desk) -> None:
+    desk.offline(desk.scene.other_device)  # one device: every session of the task reports from it (ADR-1452)
     task, first = desk.started()
     desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle")
     desk.transition(first, "stopped")

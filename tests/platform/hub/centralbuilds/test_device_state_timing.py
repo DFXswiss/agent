@@ -67,19 +67,33 @@ FROM generate_series(1, %(rules)s) r CROSS JOIN generate_series(1, %(builds)s) b
   CROSS JOIN generate_series(1, %(rows)s) s
 """
 RULE_IDS = "SELECT DISTINCT rule_id FROM hub.central_build WHERE label LIKE 'seeded-%%'"
+FIXED_TASK = "01a27e33-0000-7000-8000-0000000000e2"
+FIXED_SESSIONS = 2000
+"""The main sessions of the rules' fixed task (a long-lived fixed task restarts its main session often); the hub names
+the newest in every order of a runner device (`store.with_owners`)."""
+SEED_FIXED_TASK = """
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
+VALUES (%(task)s, %(task)s, %(task)s, %(task)s, 'idle', now(), now(), now())
+"""
+SEED_FIXED_SESSIONS = f"""
+INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state, created_at)
+SELECT {UUID7.format("'fixed-session-' || i")}, %(task)s, %(task)s, %(task)s, %(task)s, NULL, NULL, 0, 'stopped',
+  now() - make_interval(secs => i)
+FROM generate_series(1, %(sessions)s) i
+"""
 STORED = os.environ.get("E87_SEAMS") == "stored"
 VERSIONS = 10
 CHANNELS = 1000
 SEED_RULES = """
 INSERT INTO hub.build_rule (id, version, label, removed, rule, created_at, sig, stored_at)
 SELECT DISTINCT ON (b.rule_id, v) b.rule_id, v, b.label, false,
-  jsonb_build_object('task', '01a27e33-0000-7000-8000-0000000000e2', 'repo', 'example-org/api', 'branch', 'develop',
+  jsonb_build_object('task', %(task)s::text, 'repo', 'example-org/api', 'branch', 'develop',
     'app', 'example-builds', 'registry', 'registry-1.docker.io', 'image', 'example-org/api', 'tag', 'beta', 'cpus', 4,
     'timeout_seconds', 3600, 'max_bytes', 8589934592),
   now(), decode(repeat('ab', 64), 'hex'), now()
 FROM hub.central_build b CROSS JOIN generate_series(1, %(versions)s) v WHERE b.label LIKE 'seeded-%%'
 """
-SEEDED = ("hub.audit", "hub.central_build", "hub.build_rule", "hub.central_channel")
+SEEDED = ("hub.audit", "hub.central_build", "hub.build_rule", "hub.central_channel", "hub.session", "hub.task")
 """The tables the estate seeds, vacuumed and analyzed by the test server's superuser before the first timed request
 (`tests.platform.hub.quiet`): the writer pool owns none of them, so an `ANALYZE` of its own is skipped, and autovacuum
 would work off the seed during the timed requests."""
@@ -130,13 +144,15 @@ def _builds(desk: Desk, executor: Actor, runner: Actor, monkeypatch: pytest.Monk
         values = {"rules": RULES, "builds": BUILDS, "rows": ROWS, "executor": executor.id, "device": runner.id}
         connection.execute(SEED_BUILDS, values)
         ids = [str(row[0]) for row in connection.execute(RULE_IDS).fetchall()]
+        connection.execute(SEED_FIXED_TASK, {"task": FIXED_TASK})  # the owners of every order, also of stored rules
+        connection.execute(SEED_FIXED_SESSIONS, {"task": FIXED_TASK, "sessions": FIXED_SESSIONS})
         if STORED:
-            connection.execute(SEED_RULES, {"versions": VERSIONS})
+            connection.execute(SEED_RULES, {"versions": VERSIONS, "task": FIXED_TASK})
             connection.execute(SEED_CHANNELS, {"executor": executor.id, "count": CHANNELS})
     if STORED:
         return
     rule = {
-        "task": "01a27e33-0000-7000-8000-0000000000e2",
+        "task": FIXED_TASK,
         "repo": "example-org/api",
         "branch": "develop",
         "app": "example-builds",

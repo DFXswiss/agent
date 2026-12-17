@@ -56,7 +56,8 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
   `mac.request` or `mac.release`, which the pipeline keeps with the checks (`MAC_BOOKING`) for the executor.
 - `dispatch_pull` (ADR-1259 section 3, rule E-76): for a `github.workflow_dispatch` that passed the local checks, the
   workgroup's current epoch, the link tags of the open pull requests of its branch and the fact `workflow` (the file
-  on the head against the default branch: `same`, `changed`, `new`) that its pre-check read
+  on the head against the default branch: `same`, `changed`, `new`) and, for a light check of the CI gate, the fact
+  `light` (ADR-1478) that its pre-check read
   (`github.dispatch_facts.registration`), only towards a hub with `limits.api` 4 or more (`dispatch_facts`,
   `dispatch_facts.hub_takes_facts`). The hub decides from its own links of the task whether the branch belongs to one
   of them and whether the workflow may run, and answers the tag it matched (`dispatch_pull`, `Decision.dispatch_pull`),
@@ -499,6 +500,7 @@ def dispatch_fields(
         workgroup_key=workgroup_key,
         epoch=epoch,
         workflow=workflow if isinstance(workflow, str) else None,
+        light=noted.get(dispatch_pull.LIGHT) is True,
     )
     return {dispatch_pull.DATA: facts}
 

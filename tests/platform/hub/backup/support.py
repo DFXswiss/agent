@@ -522,6 +522,12 @@ class Estate:
                 (new_id(), org, core_repo, self.task, now),
             ),
             (
+                # an order of the guard of open pull requests, delivered (ADR-1517)
+                "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id,"
+                " ordered_at, delivered_at, delivered_by) VALUES (%s, %s, %s, 7, %s, %s, 'notice', %s, %s, %s, %s)",
+                (new_id(), org, core_repo, "1" * 40, self.task, self.session, now, now, new_id()),
+            ),
+            (
                 # the stage the merged pull request reached and the pull request that reverted it (TASK-GLANCE)
                 "INSERT INTO hub.core_pull_stage (id, org_id, repo_id, number, branch, state, via, reached_at,"
                 " carrier_sha, checked_at) VALUES (%s, %s, %s, 7, 'staging', 'reached', 'ancestor', %s, %s, %s)",
@@ -565,6 +571,11 @@ class Estate:
                 "INSERT INTO hub.work_log (id, org_id, task_id, user_id, started_at, seconds, created_at, created_by)"
                 " VALUES (%s, %s, %s, %s, %s, 3600, %s, %s)",
                 (new_id(), org, self.task, writer.id, now, now, writer.id),
+            ),
+            (
+                # the task's due day was reached (ADR-906 section 9): the record of the job dates.due
+                "INSERT INTO hub.task_due_day (task_id, day, org_id, wg_id, at) VALUES (%s, %s, %s, %s, %s)",
+                (self.task, now.date(), org, wg, now),
             ),
             (
                 "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"

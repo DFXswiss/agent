@@ -34,11 +34,16 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/notifications': 'the bell of the header and the bottom bar',
   '/o/:org/t/:task': 'a task, below the lists of the category "Tasks"',
   '/o/:org/t/:task/pulls': 'the full list of the pull requests of the task at a glance, below its task page',
+  '/o/:org/t/:task/children':
+    'the full list of the children of a task (work management, WM-08), below its task page: "Show all {n} children"',
   '/o/:org/s/:session': 'a session, below its task',
   '/support/:org/:wg': 'a released workgroup, below the support page',
   '/support/:org/:wg/:task': 'a task of a released workgroup, below the support page',
   '/monitors': 'the monitors of the user (ADR-940 P4), the link "All monitors" of a task\'s monitor block',
   '/monitors/all': 'the full list of the monitors, below the page "Monitors"',
+  '/github/:owner/:repo/pull/:number':
+    'the GitHub-shaped deep link of one pull request (PR-DEEP-LINK), reached by its address, which a person pastes',
+  '/github/:owner/:repo/pull/:number/all': 'every link of that pull request, below its overview: "Show all {n}"',
 };
 
 /** Each view and the one module that renders it. */
@@ -69,6 +74,11 @@ const VIEWS: Readonly<Record<string, string>> = {
   // calculator, what the public hub route answers, on the page `/offers` only
   VmOffers: 'src/ui/screens/offers/OffersScreen.tsx',
   TaskModel: 'src/ui/task-tabs/details/DetailsTab.tsx',
+  // WM-08 (ADR-906 section 10): the tab "Details" in two columns - the children of a task with their progress and the
+  // detail column, on that tab only; the full list of the children is its sub-page
+  TaskChildren: 'src/ui/screens/task/work/WorkDetails.tsx',
+  DetailColumn: 'src/ui/screens/task/work/WorkDetails.tsx',
+  ChildrenPage: 'src/ui/screens/task/work/ChildrenScreen.tsx',
   // ADR-1012: how a task is handled, its one line and change on the tab "Details"
   TaskHandling: 'src/ui/task-tabs/details/DetailsTab.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
@@ -665,6 +675,11 @@ const SUB_PAGES: Readonly<
     landing: '/o/:org/t/:task',
     module: 'src/ui/screens/task/glance/GlancePullsScreen.tsx',
   },
+  // every child of a task by rank (WM-08): the tab "Details" shows the first ten
+  '/o/:org/t/:task/children': {
+    landing: '/o/:org/t/:task',
+    module: 'src/ui/screens/task/work/ChildrenScreen.tsx',
+  },
   // the task pages (calm pages WP-1): each full list in the shared shell around a body of its own
   '/o/:org/situation': {
     landing: '/o/:org',
@@ -723,6 +738,11 @@ const SUB_PAGES: Readonly<
   '/o/:org/milestones/:milestone/items': {
     landing: '/o/:org/milestones/:milestone',
     module: 'src/ui/screens/milestones/MilestoneScreen.tsx',
+  },
+  // every link of one pull request opened by its GitHub-shaped address (PR-DEEP-LINK): its overview shows the first ten
+  '/github/:owner/:repo/pull/:number/all': {
+    landing: '/github/:owner/:repo/pull/:number',
+    module: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
   },
   // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository and one repository's pull requests
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },

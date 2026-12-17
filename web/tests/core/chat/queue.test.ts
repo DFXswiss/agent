@@ -233,6 +233,23 @@ describe('loadQueue and withdrawPrompt', () => {
     });
     await expect(withdrawPrompt(context, TASK, 'e1')).rejects.toMatchObject({ code: 'peer_outdated' });
   });
+
+  it('writes nothing and reads no queue when the person signed out while the hub withdrew', async () => {
+    const { store, client, context } = world();
+    const route = `POST /v1/tasks/${TASK}/prompts/e1/withdraw`;
+    const next = { prompts: taskQueue({ prompts: [prompt('e1')] })!.prompts, withdrawals: [] };
+    client.on(route, () => {
+      store.reset();
+      // the next person's store already holds a queue of the same task
+      putQueue(store, TASK, next);
+      return { state: 'withdrawn' };
+    });
+    client.on(`GET /v1/tasks/${TASK}/queue`, () => ({ prompts: [], withdrawals: [] }));
+    putQueue(store, TASK, { prompts: next.prompts, withdrawals: [] });
+    expect(await withdrawPrompt(context, TASK, 'e1')).toBe('withdrawn');
+    expect(store.getState().queue.byTask[TASK]).toEqual(next);
+    expect(client.of(`GET /v1/tasks/${TASK}/queue`)).toHaveLength(0);
+  });
 });
 
 describe('queueInputs and promptCount', () => {

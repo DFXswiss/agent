@@ -18,13 +18,14 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { Bell } from '../../src/ui/shell/header/bell';
 import { record } from '../core/attention/rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 const empty = { events: [], next_after: null, head: 0 };
 
 function mount(t: TaskWorld, element: ReactNode, path: string, pattern: string) {
   const router = createMemoryRouter([{ path: pattern, element }], { initialEntries: [path] });
   const loadMe = vi.fn(async () => ({}));
-  const app = { store: t.store, tasks: t.context, loadMe } as never;
+  const app = appStandIn({ store: t.store, tasks: t.context, loadMe, userId: null });
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>

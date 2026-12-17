@@ -1,6 +1,7 @@
 # ADR-1284: When every device is strained, the least strained one takes the session
 
 Status: Accepted (2026-12-15; order of the task owner).
+Amended by [ADR-1452](1452-all-work-symmetric-across-eligible-runners.md) (2026-12-16): after the strain the order is the occupancy, then the score, then a turn of the devices (decision 2), and a child stays with its parent only while the parent's device is also as little occupied as the best other candidate (decision 3).
 Amends [ADR-910](910-a-strained-device-takes-no-new-session-while-another-has-room.md), [ADR-819](819-one-load-score-per-device.md) section 4, [ADR-953](953-free-memory-as-macos-counts-it-and-the-hub-moves-a-stuck-work-start.md) and [ADR-631](631-a-task-moves-off-a-device-short-of-room.md) (its gate is removed).
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71)
@@ -67,3 +68,13 @@ The device class does not enter the key: the counters already say what a device 
 
 - A runner older than the remote children of ADR-631 section 7 ignores `capacity_move` and cannot start a child whose parent is elsewhere; the runner of this tree carries that code (implementation step 4, `agent_runner.subagents.remote`), so this is no switch of the hub, only the protocol field a runner reads (`agent_runner.subagents.remote.moving`).
 - A session that waits on a full device for its own session VM (placed, no VM yet) is placed again only after the device refuses it (`capacity_exhausted`, ADR-819 section 5 point 7); with decisions 1 and 2 no new session is placed on such a device while another has a free slot.
+
+## Amendment of 2026-12-17 for a reported work queue
+
+A work VM can be waiting for disk quota while the device still reports free agent VM slots.
+When the heartbeat reports queued VMs and a fresh queue sample identifies a waiting work start, the hub considers its task for a move in the first rebalance round.
+The 60 s bound in point 5 still applies to full devices without a positive queue count.
+A hold, a future timestamp or a missing task ID cannot trigger an early move.
+The existing release protocol, cooldown, checks for external effects and per-round limits still apply.
+The workspace and the command channel stay with the session.
+The hub can move a session only when it can safely release it.

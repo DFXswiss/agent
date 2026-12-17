@@ -81,10 +81,14 @@ export async function loadOperation(context: TasksContext, operation: string): P
   return body.operation;
 }
 
-/** Pulls the events of one operation (its newest page; an operation has a few) into the reader; returns the count. */
+/** Pulls the events of one operation (its newest page; an operation has a few) into the reader (not after a
+ *  sign-out); returns the count. */
 export async function pullOperationEvents(context: TasksContext, row: OperationRow): Promise<number> {
+  const generation = context.store.generation;
   const query = { ref: row.operation_id, kinds: OPERATION_KINDS };
   const page = await eventsBefore(context.client, row.wg_id, query, NEWEST, PAGE_MAX);
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation !== generation) return page.events.length;
   await context.ingest(row.org_id, row.wg_id, page.events);
   return page.events.length;
 }

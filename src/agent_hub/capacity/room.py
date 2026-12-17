@@ -6,10 +6,11 @@ hub process judges alike.
   ahead, judged by the database, `fresh_queues`) holds a work start (kind `work`) that
   had waited longer than `SLOW_QUEUE_SECONDS` (the runner's alarm bound) when the device sampled it, judged per entry
   (`waited_long`). "Short" is ADR-631's term for moving what a task already has; it is no key of the placement, which
-  orders the devices by their load score alone (ADR-819).
+  orders the devices by their occupancy, then their load score (ADR-1452, ADR-819).
 - A device **has room for a task** when it is one of the scheduler's candidates for the task without the
   task's device (`agent_hub.scheduler.load.elsewhere`, the candidates `failover.sweep.target` judges; each one is
-  tested, in scheduler order: the lowest load score first), it is eligible for the task as the scheduler judges it
+  tested, in scheduler order: the smallest occupancy first, ADR-1452), it is eligible for the task as the scheduler
+  judges it
   (`eligible`, `agent_hub.scheduler.core.judge`: a fresh load score among the points), its capacity warning is off,
   and its free RAM (`has_room`) covers the task's work VMs at their sizes
   (`need_mib`: the newest `mem_limit_bytes` sample of each live work VM of the task that its session's own device took
@@ -25,8 +26,8 @@ without a fresh load score is not eligible and so never has room, whatever its R
 the former order of the devices (the CPU over its bound with the starts in flight, the headroom step) are gone.
 
 Both writers of a mark compute the candidates and their room first (`plan`, no lock), and only then, under the global
-audit lock, re-read the bookings and take the first candidate that still has room (`pick`): no round and no hub
-process counts the same room twice.
+audit lock, refresh the occupancy and bookings and take the first candidate that still has room (`pick`): no round and
+no hub process counts the same room twice.
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.features import CAPACITY_MOVE, announced, outdated_devices
 from agent_hub.monitoring.read import SESSION_GRACE, STALE_SECONDS
 from agent_hub.monitoring.vm_queue import queues
-from agent_hub.scheduler import load
+from agent_hub.scheduler import load, occupancy
 from agent_hub.scheduler.core import Candidate, Capacity, Fit, Placement, judge
 
 Connection = psycopg.Connection[Any]
@@ -130,8 +131,9 @@ def is_short(device: Device, kinds: frozenset[str] = WORK_KINDS) -> bool:
 
 
 def eligible(candidates: Iterable[Candidate], now: datetime) -> list[tuple[Candidate, Fit]]:
-    """The candidates that are eligible at `now` as the scheduler judges them, in its order (the lowest stored load
-    score, then the device ID; `agent_hub.scheduler.core.judge`), each with its fit."""
+    """The candidates that are eligible at `now` as the scheduler judges them, in its order (the smallest occupancy
+    once it takes the work, then the lowest stored load score, then the turn of the round, ADR-1452;
+    `agent_hub.scheduler.core.judge`), each with its fit."""
     return [(item, fit) for _score, item, fit in judge(candidates, now).eligible]
 
 
@@ -254,7 +256,13 @@ def booked_mib(connection: Connection, device_id: str, now: datetime, *, without
         (device_id, device_id),
     ).fetchall()
     moves = sum(need_mib(connection, row[0], now) for row in tasks if without is None or str(row[0]) != str(without))
-    return moves + unstarted_mib(connection, device_id, now)
+    granted = connection.execute(
+        "SELECT COALESCE(sum(memory_mib), 0) FROM hub.work_start WHERE target=%s"
+        " AND closed_at IS NULL AND expires_at>%s",
+        (device_id, now),
+    ).fetchone()
+    assert granted is not None
+    return moves + int(granted[0]) + unstarted_mib(connection, device_id, now)
 
 
 def unstarted_mib(connection: Connection, device_id: str, now: datetime) -> int:
@@ -298,7 +306,9 @@ def plan(connection: Connection, task: Any, source: Device, now: datetime, onlin
         model=model,
     )
     need = need_mib(connection, task.id, now)
-    ordered = [(item, fit) for item, fit in eligible(found.candidates, now) if has_room(item, need, 0)]
+    # ADR-1452: the targets in the occupancy order, read without a lock (this plan is made before the row locks)
+    counted = load.refreshed(connection, found.candidates, locked=False)
+    ordered = [(item, fit) for item, fit in eligible(counted, now) if has_room(item, need, 0)]
     return Plan(
         str(task.id),
         source.device_id,
@@ -339,9 +349,15 @@ def pick(connection: Connection, chosen: Plan, now: datetime, *, prefer: str | N
     with the model and the release jobs (`agent_hub.capacity.rebalance`, `agent_hub.capacity.stuck`) ask no release."""
     if load.task_model(connection, chosen.task_id) != chosen.model:
         return None
-    pairs = list(zip(chosen.candidates, chosen.judged, strict=True))
-    pairs.sort(key=lambda pair: pair[0].device_id != prefer)
-    for placement, item in pairs:
+    # Recheck the order under the placement lock. A concurrent release can reserve
+    # the lightest device even when its remaining RAM covers both requests.
+    targets = {entry.device_id: entry for entry in chosen.candidates}
+    units = occupancy.counts(connection, list(targets))
+    current = [replace(item, occupancy=units[item.device_id]) for item in chosen.judged]
+    ranked = eligible(current, now)
+    ranked.sort(key=lambda pair: pair[0].device_id != prefer)
+    for item, _fit in ranked:
+        placement = targets[item.device_id]
         booked = booked_mib(connection, placement.device_id, now, without=chosen.task_id)
         if has_room(item, chosen.need_mib, booked):
             return placement

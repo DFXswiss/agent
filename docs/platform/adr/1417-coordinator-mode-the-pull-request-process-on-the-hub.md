@@ -1,6 +1,7 @@
 # ADR-1417: Working mode `coordinator` - the hub runs the pull-request process of a task as a static state machine
 
 Status: Proposed (2026-12-16); supersedes [ADR-840](840-coordinator-mode-first-slice.md); amends [ADR-098](098-working-modes.md) §5 (the row `coordinator`).
+Amended by [ADR-1469](1469-coordinator-the-hub-prepares-the-base-merge.md) (2026-12-17): with the switch `coordinator_base_merge` the job `conflict` names the files both sides changed and the steps that avoid the known refusals.
 
 - [KONZEPT](../KONZEPT.md): [E-88](../KONZEPT.md#e-88), [E-76](../KONZEPT.md#e-76), [E-32](../KONZEPT.md#e-32), [E-60](../KONZEPT.md#e-60), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: no
@@ -96,6 +97,8 @@ The steps, in the order of today's process:
 
 A round that would exceed `ROUNDS` asks the person (`rounds`) instead of waking the session.
 Every new head goes through both review runs again, as today; the reduced review of a merge-only or Markdown-only head (ADR-1193) is part of the job `review_1`, as it is part of the session's work today.
+With the switch `coordinator_review_carry` on, a run the hub carried over to the head - its own diff proved unchanged against the head of a clean review - needs no review job ([ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md)).
+With the switch `coordinator_review1_scope` on, Review 1 of a later head reviews the interdiff the hub names; Review 2 stays a full review ([ADR-1476](1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md)).
 
 ### 4. The constants of version 1
 
@@ -143,6 +146,18 @@ The session does not decide the next step; it ends its turn after each job.
 - The review rule, the CI rule (ADR-902, ADR-655), the Ready rule (ADR-1298), the merge rules and auto-merge (ADR-695, ADR-1276) are unchanged; the mode only moves who sequences them.
 - No new rule, refusal or gate.
 - The session brief is unchanged in version 1; a follow-up pull request gives the tasks in this mode a short brief instead of the pull-request sections of `images/harness/RULES.md`.
+
+## Addendum 2026-12-17: the triage of red checks (ADR-1467)
+
+- Behind the switch `coordinator_check_triage` (`src/agent_hub/features.json`), the step `checks` of section 3 reads `red_checks` and `checks` without the failures of an older head on the head (the CI gate's "the branch moved after the gate's check"), from the fact `triage` of auto-merge's build ([ADR-1467](1467-coordinator-triage-of-red-checks.md) §1).
+- A red head whose red runs the hub may re-run gets the job `rerun` once before `fix_checks` (ADR-1467 §2 and §3); the job counts no round.
+- The owner's decision of 2026-12-17 and the measurement are in ADR-1467.
+
+## Addendum 2026-12-17: light checks on push (ADR-1478)
+
+- Behind the switch `coordinator_light_on_push`, the first job `review_1` of a head names the dispatch of its light checks with `github.workflow_dispatch`, so they run in parallel with Review 1 ([ADR-1478](1478-coordinator-light-checks-on-push.md) §1).
+- A red check of such a head before Review 2 ends the wait for the reviews: `rerun` (ADR-1467) or `fix_checks`, which tells the session to end a Review 1 still running (ADR-1478 §2).
+- The mode's operations gain `github.workflow_dispatch` and `subagent.stop`.
 
 ## Later
 

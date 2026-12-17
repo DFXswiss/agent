@@ -23,6 +23,21 @@
     },
     "limit": {
       "$ref": "../common.json#/$defs/q_limit_log"
+    },
+    "task": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "description": "only the events of this task (ADR-538 section 6a: the runner fetches what a session start or a read names)"
+    },
+    "ref": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "description": "only the events whose header ref is this ID, for example the operation of an operation.params or operation.result (ADR-538 section 6a)"
+    },
+    "heads": {
+      "type": "string",
+      "enum": ["true"],
+      "description": "add heads: the present scope_seq of every requested scope, read with the page (ADR-538 section 6a)"
     }
   },
   "required": [],

@@ -14,7 +14,7 @@ Corrected on 2026-12-14 (decision of the owner, [Correction](#correction-2026-12
 the two approvals are exactly two valid approvals from whitelisted keys, with no requirement of two different devices
 or two persons.
 Extended by [ADR-1065](1065-a38-test-and-review-protocol.md) (2026-12-12, decision of the owner): before every merge of
-the release pull request `staging` -> `main`, every heavy suite (started by hand), a release review and the Cloudflare
+the release pull request `staging` -> `main`, every heavy suite (started by hand or, in `DFXswiss/agent`, by the release gate, ADR-1065 section 8), a release review and the Cloudflare
 security review have passed on its head.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-19](../KONZEPT.md#e-19)

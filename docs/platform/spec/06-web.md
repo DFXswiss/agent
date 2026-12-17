@@ -218,7 +218,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: task:read
 - Route: `/o/:org/s/:session`
   - Screen: session detail: terminal (§5.5), chat of that session, children; below its facts the Claude subscriptions that served it, each named as in §5.2c with its tokens, requests, share and first and last use, the one in use now, or "now on no subscription (<access>)" (`session.subscriptions`, ADR-103 §5);
-    below that one line why it runs on its model access (`session.access`, `SessionAccess.tsx`, ADR-818 §8, from `subscriptions.decision` of the detail answer): "Runs on <name> – 72.5% free, the most of the subscriptions it may use." - the figure "net free" the hub decided with, written as "My subscriptions" writes it;
+    below that one line why it runs on its model access (`session.access`, `SessionAccess.tsx`, ADR-818 §8, from `subscriptions.decision` of the detail answer): "Runs on <name> – 72.5% free, the most of the subscriptions it may use." - the figure the hub decided with, written as "My subscriptions" writes a figure
+    (`free_percent`: for an eligible candidate the selection figure of ADR-818 §3, the product of its 5-hour and week share, since 2026-12-16);
     "the most" only when the hub says so (`most_free`); for a decision logged before the amendment of 2026-12-16 of ADR-818 whose starts in flight decided (`in_flight`, false for every newer one) "Another subscription it may use had more free quota; the sessions started on that one since its reading were counted against it";
     else "It keeps the subscription it runs on while that stays usable"; a session that waits on a subscription says why instead of "Runs on" ("The subscription it waits on, <name>, is used up" / "does not cover its model right now" / "cannot be used right now");
     the owner's own subscription or API key, DFX platform access and "Waits for model quota until <time>" with their own sentences - a session that waits on its owner's own subscription or on DFX access says why it waits on that access, never that it runs on it:
@@ -312,6 +313,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/monitors/all`
   - Screen: its full list: every monitor the hub lists with search, order and the state filter (§5.1d, ADR-796)
   - Right: user
+- Route: `/github/:owner/:repo/pull/:number`
+  - Screen: the overview of one pull request by the path of its address on GitHub: its links in every organization and workgroup the user reads, who is responsible and who else took part (§5.6b, PR-DEEP-LINK); outside the navigation tree, reached by its address
+  - Right: user (every link: wg:read; actions: wg:write)
+- Route: `/github/:owner/:repo/pull/:number/all`
+  - Screen: its full list: every link of that pull request with search and the orders newest and oldest first (§5.6b, ADR-796)
+  - Right: user (every link: wg:read; actions: wg:write)
 - Route: `/settings`
   - Screen: account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section)
   - Right: user
@@ -477,6 +484,10 @@ The public page at `/offers` ([E-84](../KONZEPT.md#e-84) point 8, [ADR-1085](../
   `{title, body, action}` in both languages; unknown codes render a generic message showing the code.
   A unit
   test enumerates the codes from `contracts/` and fails on a missing entry.
+  The texts of each locale (`core/i18n/errors.<locale>.json`) are a lazily loaded chunk of their own, not part of the first load (§12.2).
+  The start requests the texts of its locale together with the configuration check and waits for them only before the blocking error page.
+  The app renders without waiting for them and renders again once they are there, also for the person's own locale and for a locale it switches to; until then, and when their chunk cannot be loaded, an error shows the generic message with its code.
+  The first load keeps only the list of the codes (`core/i18n/errors.codes.json`, generated with the catalogs), from which a hub error is mapped onto a known code (§2.6).
 - Numbers, money (USD, 4 decimals below 1 USD) and dates via `Intl` with the active locale.
 
 ### 2.6 Signed requests and the session
@@ -2639,6 +2650,146 @@ The task list links here
   it: the metadata stays visible; the title shows as loading and the panel's sealed fields (description, GitHub
   organisation, repository) as "–", as the panel shows them on the other tabs (one status line, not two).
 - Phone: one column, long values wrap; the tab never scrolls sideways at 375 px.
+- While the hub has work management on, the tab is in two columns (§5.2e); this section describes it while the switch
+  is off, as before.
+
+### 5.2e The tab Details in two columns (work management, WM-08; [ADR-906](../adr/906-work-management.md) §§1, 2, 10)
+
+Only while the hub publishes the feature `work_management` (`useWorkOn`, ADR-906 §11).
+Off, and for a hub from before
+the switch, the task page is exactly §5.2 and §5.2b - compared as markup by `web/tests/ui/task-page/off-markup.test.tsx`
+against the files written on the base - and the page requests nothing of this section.
+The parts are in
+`web/src/ui/screens/task/work/`, their reads in `web/src/core/work/` (`transitions.ts`, `resolutions.ts`,
+`children.ts`, `parents.ts`, `offer.ts`); they are built from the shared parts of WM-06 (§12.3a) and the calm building
+blocks (§12.3c).
+
+- **Layout.**
+  The page is `max-w-6xl` on the tab "Details" (`max-w-3xl` on every other tab, as before).
+  On a wide
+  screen (from `lg`) the content stands on the left (`task.details.content`, two thirds): the fields panel without the
+  status, person, topic and GitHub (`TaskFields` with `content`) - the description, then the children
+  (`task.children`), the custom fields and labels, the links, "Start agent" -, then the model, the monitor, the
+  handling, the way to the pull requests and the milestones.
+  On the right (`lg:col-start-3`): the status with the
+  agent's state beside it (`task.details.status`, the agent's state with "Agent:" for a screen reader), below it the
+  detail column (`task.detail`) and the facts of the task (`task.details.summary` without the agent's state and the
+  creator, which the column and the status say).
+  On a phone one column in the order of reading: the status, the
+  content, the details; nothing scrolls sideways at 390 px.
+  Every other tab keeps the fields panel above it, with the
+  status button in place of the status choice.
+- **The status button** (`task.status`): the lozenge of the status (an own status by its sealed name, the category
+  for a default status and for a reader without the organization key, ADR-906 §12 invariant 16).
+  The moves are the shared drag and drop of WM-06 (§12.3a, `web/src/ui/work/DragDrop.tsx`): the button is its
+  "Move to …" (`MoveMenu` with the lozenge as its face), a move is a move of `useDragDrop`, and no part of the page
+  builds a second one.
+  A writer opens its keyboard menu (`KeyboardMenu`, `role="menu"`; arrows, Home, End, Escape; it closes when the focus
+  leaves it) of the moves the hub answers
+  (`GET /v1/tasks/{task}/transitions`, read once the person reaches for the button - its focus, the pointer over it, a
+  click - and again when the task's state, status, own status, person, topic or resolution changes; an answer for an
+  earlier version of the task is dropped): each by its transition's sealed name, else by its target status; a move whose conditions still fail
+  stands with what it needs ("Done – needs a person, all children completed", the blocked targets of `useDragDrop`)
+  and cannot be chosen; a move that needs a resolution (`resolution_required`) asks for one of the organization's live
+  resolutions first (the step `useDragDrop` asks before a move; `GET /v1/orgs/{org}/resolutions`, read when asked for;
+  names from the sealed `resolution.profile`, "Resolution n" for a reader without them) and moves with it.
+  No client judges a transition.
+  A move is `PUT /v1/tasks/{task}/fields` with `status_id` (an own status) or `status` alone (the default status of a
+  category) and `resolution_id` where one was chosen; it is pending until the hub answers (the pending mark of WM-06,
+  the button stays focusable with `aria-disabled` and opens nothing), then the store holds the hub's row.
+  A refusal (`409 conflict` with `transition`, `condition` and its codes, `hierarchy`, `moving`; `400`, `403`, `404`,
+  `413`; a failure of the network) is said in words beside the button with "Dismiss" (the `Refusal` of WM-06).
+- **The detail column** (`DetailColumn`, sections in the order of `DETAIL_SECTIONS`; a later package appends its own -
+  watchers and time WM-17, sprint and points WM-21, the dates WM-22, the offer of a rule WM-15): the person with the
+  avatar, who created the task, the type, the urgency with its priority icon, the parent, the epic (an epic's colour),
+  the key, the topic, the GitHub organization and repository.
+  Changes of the person, the urgency and the topic stay in
+  the one ticket form ("Edit").
+- **Type** (`task.type`): the type icon and name (an own type by its sealed name, by the built-in label of its level for
+  a reader without the organization key).
+  A writer who is a member changes it in the keyboard menu of WM-06 (`KeyboardMenu`, its choices radio items with
+  the type the task holds checked; no native select, whose arrow keys would write on every step) of the types the
+  task's topic offers
+  (`GET /v1/orgs/{org}/topics/{topic}/types`; a topic without a list, a task without a topic and a list that offers
+  only own types archived since offer the five built-in types and the live own types of
+  `GET /v1/orgs/{org}/issue-types?archived=true`), the type the task holds always among them;
+  `PUT …/fields` with `issue_type` (and `type_id` for an own type).
+  `400` reads "its topic does not offer …", `409 hierarchy` "… would break the hierarchy of its parent and children".
+- **Parent** (`task.parent`): the parent as the shared part that names a task, a link; "An epic has no parent."; a
+  parent the store does not hold is read with `GET /v1/tasks/{task}` (`loadTask`), and a failed read is said with
+  "Read the parent again".
+  "Change the parent" opens the picker: the hub's tasks
+  one level above (an epic above a standard task, a standard task above a sub-task, built-in and own types of that
+  level) in the task's workgroup other than the task itself - the task list with the hub part of a query, 50 a page, at
+  most 4 pages ("Search further", "N tasks one level above searched.", "Every task one level above was searched.") -
+  filtered by a word of the title (titles are sealed: D-906-11 case 1), a number (`12`, `#12`: the hub's query) or a
+  key (resolved through the hub, §5.2e "Keys"); a key of another level or workgroup says so, a former key is named
+  one.
+  How far its search went is said by the shared status of a bounded search (`ScanStatus` of the task lists), which keeps "Search further" while a page of the picker is read.
+  "Remove the parent" for a standard task; a sub-task always keeps one.
+  `PUT …/fields` with `parent_id`; `409 hierarchy` reads "… is not one level above it in the same workgroup."
+- **Epic** (`task.epic`, `task.color`): on an epic, a writer chooses its colour among the eight label colours (buttons
+  with `aria-pressed`, each named in words, drawn with the theme's tokens); `PUT …/fields` with `color`.
+  The choice is the switch of a closed list of values (`ToggleGroup`, `web/src/ui/responsive/ToggleGroup.tsx`), each
+  colour with its swatch in a grid of two columns, busy while the hub has not answered.
+  Any other task
+  shows the badge of its epic (`epic_id`, derived by the hub).
+- **Key** (`task.key.field`): the key `<prefix>-<number>` - for a task without a key and for a reader without the
+  organization key the handle `#<number>`, labelled "Number" - with the copy control of the calm building blocks.
+  The heading names the task by its key before its title (WM-06).
+- **Children** (`task.children`): the progress of the per-reader object (`children`, the hub's count) and the first ten
+  children by rank (`GET /v1/workgroups/{wg}/tasks?query={"where":{"field":"parent","op":"=","value":<task>}}&order=rank`,
+  the rank never answered, its cursor opaque), each with the shared parts (type icon, key and title as the link, the
+  lozenge, the person's avatar, its own progress); "Show all {n} children" leads to the full list
+  `/o/:org/t/:task/children` (a route of the feature: the not-found page while it is off) in the sub-page shell of
+  §12.3c - pages of 200 by the cursor ("Load more"), search over key and title, the order by rank or by status, the
+  windowed list `task.children`.
+  The list is read again when the hub's count changes.
+  A writer moves a child up or down by anchor (`POST /v1/tasks/rank` with `before_task_id` or `after_task_id`), a
+  move of the shared drag and drop (`useDragDrop`, the arrows its controls `up` and `down`): the move is pending until
+  the hub answers, the list is then read again, and by its focus rule the arrow it came from keeps the focus at the
+  child's new place; a refusal is said in words (its `Refusal`), and its "Dismiss" gives the focus back to that arrow,
+  to the first child's link where the child is no longer listed, and to the section where no child is.
+  A sub-task shows no children.
+  An empty list says what to do next.
+- **Keys in the link form** (§5.2b "Links"): a key (`PAY-12`, any case) picks the task it names, resolved through the
+  hub (`GET /v1/orgs/{org}/topics/{topic}/keys/{number}` through the topic that holds the prefix now, then one that held
+  it before; `resolveKey` of WM-06), the task read with `GET /v1/tasks/{task}`; a key of no task and a key of a task the
+  reader cannot read say the same words ("PAY-9 names no task you can read."), two topics that hold the prefix alike
+  are ambiguous, a former key is named one; a key is not searched as a title.
+  For a reader without the organization key and while the switch is off a key is searched as any text, as before.
+- **Focus and announcements**: the control a write came from keeps the focus through the pending state, after the
+  hub's answer and after "Dismiss" of a refusal; a picker or menu that closes gives it back to its button; the focus
+  never falls to the body.
+  A control that reads again keeps the focus while it reads or hands it on before it goes: "Read the parent again"
+  stays (`aria-disabled`) until the parent arrives and then gives it to the parent's link; "Search again" of a number
+  gives it to the picker's search field; "Search further" stays (`aria-disabled`) while a page is read and, gone after
+  the last or the fourth page, gives it to the search field; "Read the children again" stays until the children are
+  read and then gives it to the section; "Try again" of the full list's first page gives it to the page's search field.
+  The step that asks for a resolution takes the focus on its group while the resolutions are read, the retry when
+  their read failed ("Read the resolutions again"), the first resolution once they arrive while the focus is still in
+  the step; Escape cancels it from anywhere in it and gives the focus back to the status button.
+  The focus of a move of the status and of a child follows the focus rule of the drag and drop (§12.3a, `useDragDrop`).
+  Each event (pending, accepted, refused) is said once by the part's polite live region (for the status and the
+  children the `Announcer` of the drag and drop), also an event that says the same as the one before (its text stands
+  in a node of its own); a refusal is no alert.
+  A field (type, colour, parent) says its events in the shared live region (`web/src/ui/a11y/LiveRegion.tsx`), as the drag and drop's `Announcer` does, and shows a refusal in the drag and drop's refusal box (`RefusalBox`, which its `Refusal` shows).
+  A move is said in the words of the drag and drop ("… moved to …, waiting for confirmation.", "… is now in ….") by
+  the status it leads to, as the lozenge shows it, never by the transition's name; a type, a colour and a parent are
+  said in words of their own change.
+  An open status menu keeps its items until it closes, also when the task changes meanwhile; a move chosen from it the
+  hub judges again.
+  The parent picker's live region says where a search stands once the typing rested, never "Searching" with every key.
+  While the children are read their block keeps the space of the rows the hub counted (the per-reader object), so the
+  page below does not jump.
+  Motion follows `prefers-reduced-motion` (the pending mark of WM-06).
+- **Reads**: the page waits for nothing new: the children and the types are read beside the page's reads, each part
+  shows its own loading state, and the content stands as before.
+  The moves of the status button are read once the person reaches for it (its focus, the pointer over it, a click), so
+  they never run beside the reads the page shows its content with (section 12.2a); the menu says it reads them meanwhile.
+  Caches: the organization's own types and
+  names once per sign-in and organization (WM-06); the moves, the topic's offer and the children per mount of the task
+  page, which is keyed by the task, so an answer of a previous task never lands on the next.
 
 ### 5.2c Consumption (`/o/:org/t/:task?tab=consumption`, tab Consumption, [ADR-477](../adr/477-what-every-task-has-consumed.md))
 
@@ -3143,6 +3294,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   `enums/auto-merge-reasons.json` in the user's language (for example "release branch, a person merges it",
   "protected path, a person merges it", "A38 is not approved (the guard, or the approval gate where the guard is removed)") and the refused attempts of the head.
   `inherit` is the default since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default"): the hub merges the pull request once it is finished, since ADR-1276 only when its head is in a class that changes nothing in production, which the hub decides itself for every setting and mode (ADR-1316 P5, ADR-1276 addendum of 2026-12-16).
+  A pull request a person's merge order covers needs no class (ADR-1433): the hub merges it on the mechanical conditions alone, and the link's `auto_merge` names the order (`merge_order`).
   A head in no class shows "Auto-merge: waiting – not eligible: <class_reason>" (`pulls.auto-merge.reason.not_eligible.why` with `pulls.auto-merge.class-reason.<class_reason>`, the hub's `class_reason`; without it the rule itself, `pulls.auto-merge.reason.not_eligible`).
   The line is left out for a link with the setting `inherit` only while the hub has it not in effect and gives no state (for example its task is closed or its pull request ended without the hub's merge); an open link the hub decides on always shows its state.
   Writers of the workgroup get "Auto-merge settings" in the row of an open link, closed until asked for (C6): on,
@@ -3323,6 +3475,28 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   `ci.run.open`, `ci.run.replaced`, `ci.run.newest`, `ci.all`, `ci.check` (`data-check`, `data-state`, `data-failed`), `ci.check.state`,
   `ci.check.reason`, `ci.check.exit`, `ci.check.summary`, `ci.check.started`, `ci.check.duration`, `ci.check.log`,
   `ci.loading`, `ci.empty`, `ci.failed` (the shared `LoadError` of §12.6 with its "Try again").
+
+### 5.6b Deep link of a pull request (`/github/:owner/:repo/pull/:number`, PR-DEEP-LINK)
+
+- Purpose: the address of a pull request on GitHub with the host of the platform (`https://agent.dfx.swiss/github/DFXswiss/agent/pull/1526` for `https://github.com/DFXswiss/agent/pull/1526`) opens the overview of exactly that pull request inside the app.
+- Address: owner, name and number follow the rules of a pasted address (§5.6, `parsePullAddress`); owner and name are compared without case, the static segments are matched without case, and a trailing slash is accepted.
+- A malformed address (a name GitHub would not allow, a number with a leading zero or beyond the tag's bound) shows "This is not a pull request address" in the frame of the error pages (§12.6) with the way into the app of "not available" and reads nothing.
+- Sign-in: the route needs the unlocked identity (`ui/shell/guard.ts`); a locked or anonymous browser goes to `/login?next=<the address>` and comes back to it after the sign-in or the unlock.
+- Lookup: per organization of the user, independent of the selected one, the one read of `GET /v1/me/pr-involvement` (ADR-930) names the pull request's tag under every held epoch of every workgroup the user reads (`core/pulls/deeplink.ts`).
+- An organization whose log is not verified yet is verified first; one that stays unverified, is blocked or whose read fails is counted in one line with "Try again", and the other organizations are still shown.
+- Every link of an answer is opened with the key of its epoch and counts only when its sealed body names exactly this repository and number; a link that does not open, has no body or names another pull request is counted as unverified and never shown.
+- The page: the heading `Pull request <owner>/<name>#<n>` with "Open on GitHub", then the verified links newest first, each with its organization and workgroup and its one row of §5.6 (`PullRow`: state, merged or closed as the hub keeps it, conflict, linked task, responsible person, verdict, auto-merge, actions by the user's rights).
+- The overview shows the first ten links and then "Show all {n}" to the sub-page `/github/:owner/:repo/pull/:number/all`.
+- The sub-page lists every link in the shared sub-page shell (list `pulls.deeplink`), newest first or oldest first (`?sort=oldest`), with the same lines of what could not be searched; its way back leads to the overview, which has "Try again".
+- Its search matches the names a row shows - the organization, the workgroup and the task's title as the browser holds them - and the task's number; the text stands in the fragment `#q=`.
+- Then, per organization that names the pull request, the responsible task and person and every other task that took part (`ResponsibleAnswer`, §5.6).
+- A pull request no task of a readable workgroup touched and one the user cannot read show the same sentence, so the page never tells whether an inaccessible workgroup knows it.
+- Readable workgroups without any key of the browser yet are counted in one line ("still being unlocked") and not searched.
+- Each of these lines says a count of one in the singular.
+- The hub serves both pages with status 200 for their routes and for every spelling of them the client accepts (`DEEP_LINK` of `agent_hub.static_routes`); their figures are M40 of the hub call inventory.
+- The view type of the UI health report is `other` for both; the volume gate measures both routes and the list with a linked pull request of the volume workgroup (`e2e/volume/github-pull.spec.ts`).
+- Test IDs of the overview: `deeplink.screen` (`data-pull`, `data-status`), `deeplink.title`, `deeplink.github`, `deeplink.loading`, `deeplink.none`, `deeplink.links`, `deeplink.overview` (`.show-all`), `deeplink.list` (`.item`), `deeplink.hit` (`data-org`, `data-wg`, `data-task`), `deeplink.place`, `deeplink.tasks`, `deeplink.org`.
+- Test IDs of the lines, the malformed address and the sub-page: `deeplink.unverified`, `deeplink.locked`, `deeplink.unchecked`, `deeplink.retry`, `deeplink.invalid` (`.title`, `.body`), `deeplink.home`, `deeplink.all` (`.back`, `.title`, `.intro`, `.count`, `.sort`, `.rows`, `.empty`).
 
 ## 6. Whiteboards and notifications
 
@@ -3688,13 +3862,25 @@ Anyone else gets the neutral "not available" page (§12.6); the hub refuses them
 **A calm page with two sub-pages** ([ADR-796](../adr/796-calm-pages.md), §12.3c); what the two points below list is
 all still shown, in these places:
 
-- **The landing page** `/platform/fleet`: five figures – devices, online, VMs (the hub's `summary`), VMs that need
+- **The landing page** `/platform/fleet`: six figures – devices, online, active sessions, VMs (the hub's `summary`), VMs that need
   attention (the hub's count of memory alarms, `summary.memory_alarms`, the count the page always showed; no sum of
   the page's own, rule E-58) and devices with low capacity (the listed devices the hub flags `capacity_low`) – and at most ten devices as one row each: name with the copy control of its ID (or "Device
   without a readable name"), the state in words (online or offline, and a certification state other than active),
   the number of its VMs (the sum of the hub's `group_counts` over its six groups, the counts the device page shows
   per group; a row value, not a summary figure), a notice (unreachable, the capacity-low badge, "n VMs set aside") and CPU and memory as bars
   of the hub's shares.
+  Below the figure online stands the hub's `summary.paused` as "n paused for new sessions".
+  The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "n active VMs" (agent VMs with a session and running work VMs, which run no session of their own).
+  The figure VMs reads "VMs in total" with "with reserve, stopped and set aside" below it: the hub's `summary.vms`, the whole inventory.
+  Beside online or offline a row says "Paused" for a device with a `pause`.
+  Each row also shows its active work, the hub's `active` as "n sessions" and "n active VMs", and a dash where the hub sent none.
+  Below the number of its VMs a row names the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped".
+  A pool, stopped, set-aside or stale VM counts in the inventory only, never as active work: what is active the hub decides (`03-api.md` §4.11).
+  After the name a row shows the hardware in columns of its own: type, model, chip and variant of the hardware name, the CPU cores, the total memory and the total disk.
+  Only a hardware name in the form a Mac reports it (`<type> [<model>] [<chip> [<variant>]]`, for example "Mac Studio M3 Ultra") is split; any other name stands whole in the column of the model where the shown name does not already say it, and is never guessed apart.
+  The CPU cores are the logical CPUs the runner reports (`capacity.cpus`), the total memory is `capacity.memory_total_mib`, and the total disk is `disk_limit_bytes` of the newest device sample, the size of the volume that holds the VMs.
+  These totals stand apart from the bars of the use, and a value the device did not report is a dash.
+  From `md` on the table takes the width of its cells and scrolls sideways inside its frame (`data-scroll-ok`, §12.3c C12); a phone's card shows the hardware columns nowhere, the full list shows them in a line of each row.
   A click on a column orders the rows (a number with the most first, a second click turns it).
   "Show all {n}" leads to the full list.
   The sentence about memory alarms and what the hub cut stand above the rows.
@@ -3704,6 +3890,8 @@ all still shown, in these places:
   hub's order, the newest enrolment first (the default, "newest first"), with a search by name, the further orders
   "needs attention first", name, most VMs, highest CPU use and highest memory use, and the filters state (visible),
   kind and "needs attention" (behind "More filters").
+  The search also finds the hardware name and the ID of a device (pasted from its copy control); the order "most active sessions" follows the hub's `active`, and the filter state also offers "Paused".
+  Each row also shows the hardware of the landing page in one line, each known value with the name of its column, and the list may also be ordered by each hardware column.
 - **One device** `/platform/fleet/:device`: every value of the device listed below (kind, states, reachability, the
   capacity-low badge, the load score beside it ("Load 63%", the hub's `load`, ADR-819 §10, through the component of
   the device card; the landing page and the full list do not show it), the age of its values, version, uptime, the last contact as a relative time with the exact
@@ -3711,6 +3899,7 @@ all still shown, in these places:
   with its count that is closed unless the group needs attention – it holds a VM set aside, or a VM whose memory
   raised an alarm – or the address names it (`?pool=1`); a search (kind, state, organization, workgroup) and a filter
   by state apply to all groups, and a group with a match opens.
+  Its values also show its active work, the number of all its VMs (without the groups, which its disclosures count), the runner's hardware name ("Hardware") for a device named by its label, and for a paused device since when and the reason the operator wrote (never the operator's ID).
   The VMs of a group are a windowed list (list
   `platform.fleet.vms`, three at first, the rest by its control).
   A VM is one line – what it is in words ("Agent
@@ -3751,15 +3940,18 @@ The data behind these three pages, as the hub delivers it (where each value stan
   badge, the load score ("Load 63%", the hub's `load`, ADR-819), version, uptime, last seen, CPU as cores used of the CPUs present (with the hub's `cpu_share`), memory and
   disk as used of present, network (the hub's rate of the newest sample, else totals), the owning org of an org device
   or the orgs a platform device serves.
+  A device whose name is missing, or whose name more than one listed device shows without regard to case, carries its number among the listed devices of that name in the order of their enrolment, the oldest first: "Mac mini M4 · no. 2" (never a part of its ID, C9).
+  A device enrolled later takes the next number, so the numbers of the others stay; only a device that leaves the list moves the numbers of the devices of its name enrolled after it.
   The hub's `summary`: devices, online, VMs of the whole platform, counted
   before any cap; its figures stand at the top of `/platform/fleet`.
+  The summary also counts the paused devices and the active VMs and sessions, and each device carries its active work (`active`) and its `pause`; an older hub without them shows a dash, never a zero.
 - Per device its VMs in the groups the hub gives them (`group`, with the hub's `group_counts`): agent VMs, reserve /
   pool, work VMs, CI VMs (empty until a runner reports them), stopped, set aside (`runner.vm_broken`).
   Each group is a
   disclosure on the device page, closed unless it needs attention (above).
   Per VM: its kind in words with the copy
-  control of its ID, state, size (vCPU / RAM / disk), actual CPU and memory (the host footprint against the
-  configured RAM), uptime, org, workgroup, occupying sessions or, for a work VM, "one session" with the copy control
+  control of its ID, state, size (vCPU / memory / disk), actual CPU and memory (the host footprint against the
+  configured memory), uptime, org, workgroup, occupying sessions or, for a work VM, "one session" with the copy control
   of its session ID.
 - Memory inside each workgroup VM and work VM (`08-monitoring.md` §1.1): the light "Enough reserve" / "Memory tight" /
   "Memory at the limit" with its reasons, MemAvailable as number and share of the RAM the VM's kernel sees (`MemTotal`, a little below the allocated RAM),
@@ -4429,9 +4621,12 @@ the client shows nothing of this section and sends no `handling`.
   The open state and the range of each stand in the address (`capacity`, `capacity_range`, `runners`, `runners_range`), and each reads its answer only while it is open, for the chosen range, again every minute and on "Load again".
   Both have the range switch of "My subscriptions" (1 h, 5 h, 24 h, 7 d, 30 d, 90 d; default 24 h).
   "Net free over time" (`GET /v1/monitoring/capacity`) draws the hub's free device capacity in percent 0 to 100: the total line and, for at most three devices, one line per device named by its `name_hint` (else "Device n"), with legend, tooltip and data table; a step the hub answers as null is a gap.
+  The total line and its column of the data table are named "All devices (weighted by cores)" ("Alle Geräte (nach Kernen gewichtet)"): the hub's average of the devices weighted by their CPU cores (`08-monitoring.md` §6.3).
+  The intro above the chart says how the figure is formed, and a second sentence says that it is measured headroom, not schedulable capacity (`monitoring.capacity.headroom`); the start page shows both with the chart (ADR-1291).
   With more devices the chart shows the total line only and says so; a cut device list (`devices_truncated`) is named in one sentence.
   "Who used how much" (`GET /v1/monitoring/runner-usage`) shows the hub's total as figures (people, core hours, mean cores, sessions, work VMs, who used most), then the ten people who used most in the hub's order, each named by the member list ("you" for oneself) with the hub's `share` as a bar, the core hours and the sessions and work VMs.
   "Show all n" leads to the full list `/o/:org/monitoring/runner-usage` (windowed list `monitoring.runners`, search by name, order "used most" or by name, the range kept in the address, a link back to the opened chart).
+  A span the hub names as `pending` is said in one sentence above the figures and above the full list: its use is still being computed and not yet in these figures (`monitoring.runners.pending`), as the hourly charts say theirs.
   View type of the UI health report: `monitoring.runners`.
   The client computes no figure: core hours are the hub's core-seconds shown in hours.
 - Used device capacity per hour (`08-monitoring.md` §6.3a, feature `start_device_capacity`, ADR-1291): while the switch is on, the page shows below the two charts "Used device capacity per hour", closed until asked for like them (`hours`, its range `hours_range`).
@@ -4907,7 +5102,7 @@ agent of a user as a sub-principal in the membership logs at sign-in (ADR-082), 
 load; the confirmation of a pairing, the revocation, the job `agents` and the community check of agent authors load
 lazily; raised to 221 KiB by KOR-48: the error texts of six new operation codes, the navigation entry and the request
 kind of the pull-request view (its other texts load with its code, area `pulls`; decisions/KOR-48.md); the orchestrator
-dialog of KOR-57 stage b adds its texts in both languages (the catalogs stay in the first load, HOT-16 point 8) while its
+dialog of KOR-57 stage b adds its texts in both languages (the UI catalogs stay in the first load, HOT-16 point 8) while its
 code loads lazily.
 Raised to 224 KiB by KOR-56 (ADR-096): every client verifies support releases, support authors
 and wraps to support persons in the membership and platform logs at sign-in, and the background jobs offer the support
@@ -4915,6 +5110,12 @@ slots in catch-up and rotate released workgroups after a person left support –
 together with the packages merged at the same time; the support area, the release dialog and their texts load lazily.
 Raised to 225 KiB by KOR-74 (ADR-099): the settings entry "Mailboxes" and the mailbox fields of the credential
 reader (about 0.2 KiB gzip); the section's view, its core module and its texts (area `mailbox`) load lazily.
+On 2026-12-17 the first load had grown to 225.5 KiB gzip with the start-page and work-management changes of that day, and the release build of `develop` failed the guard.
+The guard stayed at 225 KiB: the error texts of both locales (about 20 KiB gzip) left the first load and became a lazily loaded chunk per locale (§2.5), which brought it to 207.3 KiB.
+This is the "next lever" of HOT-16 point 8, which kept the message catalogs in the first load because loading only the shown language adds a request round trip (about 0.56 s on "Fast 3G") after the scripts.
+The configuration is preloaded with the page (WEB-13 decision 10), so a start that waits for the error texts waits for that round trip on every first load: the first such start (#1481) took the first screen from 2739 to 2760 ms to 3206 to 3272 ms on the phone profile, over its 3 s budget.
+The start therefore never waits for the error texts before the app's first page: it requests them with the configuration check, only the blocking error page waits for them, and the app renders again once they are there (§2.5), which measured 2581 to 2609 ms.
+The UI catalogs (`core/i18n/catalog/`) stay in the first load as HOT-16 point 8 decided.
 The guard runs in every package's gates (`npm run
 build:check`, the build tests and the E2E budget test), so growth of the first load is seen deterministically where it
 is caused, not later as a narrow timing failure.
@@ -5015,6 +5216,7 @@ The budget has three parts; a page held to it that exceeds a bound fails its che
 
 **The check.**
 The volume gate (`web/e2e/volume/page-budget.ts`) holds the pages of `HELD`, each by the id its spec measures it with in `openView` and a CSS selector of its content.
+The id is a route (`route:/community`) or, for a page whose tabs are measured one by one, a tab (`tab:details`, the tab "Details" of the task page); the visit opens the path the spec measured, the tab's included.
 After that measurement it opens the page a second time inside the app: from `/settings` (or `/notifications` for a page of the settings) through the app's router, as a link or back and forward do.
 It times the visit in the page, to the frame, until the selector is visible, and reads the hub's time of every API request that started and ended within it from `Server-Timing`.
 A held page fails when the visit took longer than its bound or a request took longer than 50 ms at the hub, both scaled by the calibrated slowdown of the test device like every time bound of the gate (`speed.ts`).
@@ -5022,6 +5224,8 @@ Each visit is printed (`PAGE-BUDGET <project> <page>: in-app <ms> ms (bound <ms>
 A page enters `HELD` with the pull request that brings it under the bound, with its numbers before and after; the pages not yet held are measured with the same visit by that pull request.
 A held page reads what it shows at the visit: a visit that reads nothing from the hub, and a request whose answer names no hub time, fail the check, so the hub's bound is never passed blindly.
 `/community` is held: a visit of its running client reads `GET /v1/community` and the newest page of messages again, side by side, and the check waits for `data-read` of the screen, set once that read is back (`14-community.md` §6).
+The full list of a task's children (`route:/o/:org/t/:task/children`) is held with work management on (WM-08): each visit reads the children by rank again, and the check waits for a child of the list.
+The tab "Details" of the task page (`tab:details`) is measured with the same visit and not held yet: it reads the children beside the base's reads of the page (its links, the GitHub accounts, the scope's events), which side by side take 48 to 58 ms at the hub.
 
 **Measuring production.**
 A signed-in member measures a page in any environment with the developer tools of the browser, reading only:
@@ -5209,10 +5413,16 @@ The parts live in `web/src/ui/work/`, their state in
   through the client's one throttle (`throttled` of `core/attention/load.ts`, one round per second, at most 50
   `GET /v1/tasks/{task}` per round; `core/work/refresh.ts`), never the value read before.
   The client checks only the
-  fields it reads (`watching`, `children`) and keeps every other field of a reader as it came, for the later package
-  that reads it (WM-16b's time sums, WM-07, WM-09): a reader with a field the client does not know is stored, never
+  fields it reads (`watching`, `children`, `overdue`) and keeps every other field of a reader as it came, for the later
+  package that reads it (WM-16b's time sums, WM-07): a reader with a field the client does not know is stored, never
   dropped and read again.
-  WM-09 adds the time zone of the request to these two reads.
+- **The reader's time zone** (`core/work/zone.ts`, WM-09; ADR-906 §12 invariant 15): while the hub has work management
+  on, the two reads that bring readers name the browser's zone in `tz` (`Intl`, asked anew for every read), so
+  `overdue` is the hub's state for the reader's day; the client compares no date with its clock.
+  A zone of another form than the hub takes (`UTC` or a region's zone, `Europe/Zurich`) is sent as `UTC`, and a read the
+  hub refuses at `/tz` (a name its zone database does not list, such as the old `Asia/Calcutta`) is made once more
+  without `tz`, for the UTC day.
+  With the switch off and from an older hub both reads stay exactly as before: no `tz`, nothing new requested.
 - **Names, and what a reader without the organization key sees** (`core/work/names.ts`, `core/work/naming.ts`, the
   one place of invariant 16): the key prefix (`topic.key`), the name of an own type (`type.profile`) and of an own
   status (`workflow.profile`) are pulled once per sign-in (five pages each kind) by a member whose verified log gives
@@ -5299,6 +5509,16 @@ The parts live in `web/src/ui/work/`, their state in
   The first place that uses it is the task list grouped by status: a row moves to
   another status category through `PUT /v1/tasks/{task}/fields` with `status`; while a row is lifted every status
   is a target, also one no loaded row has, and while one waits the group it left keeps its header and count.
+  The task page (§5.2e, WM-08) uses it for the status button and the children's rank arrows, with what a place may add
+  without changing the behaviour above: targets that still need something (`blocked`: shown in the menu with what they
+  need, not chosen), a step before a move (`asks`, then `answer` or `withdraw`: the resolution), its own words for a
+  waiting and an accepted move (`words`), its own reading of a refusal (`refusal`), controls that move an item one
+  place (`up`, `down`), a button with a face of its own and a menu that says what it reads meanwhile (`MoveMenu` with
+  `face` and `notice`).
+  The menu of "Move to …" is `KeyboardMenu`, the one keyboard menu of every menu of choices (also the type field's):
+  the arrows step round, Home and End go to the ends, Escape closes it with the focus back on its button, and it closes
+  when the focus leaves it for anything but its button, whose click closes it.
+  The live region puts each message into a node of its own, so the same words said twice are heard twice.
 - **With the feature off** (and on a hub from before it) none of this is shown or read: the rows, cards, texts and
   groups are those of before (`tests/ui/work/row.test.tsx`, `names.test.tsx`, `status-groups.test.tsx`).
 
@@ -5407,6 +5627,17 @@ A **sub-page** is a route below it that a person opens on purpose.
 The pages are built from the shared building blocks of `web/src/ui/calm/` (ADR-796 §3): the overview, the sub-page
 shell, the filter bar, the disclosure, the time label, the state label, the name with its ID on demand, the responsive
 table and the action group.
+
+**Collapsible monitoring sections with a lock.**
+A section or card that shows monitoring data (charts, measured values, groups of devices or VMs, usage) is the shared disclosure with a chevron and, beside it, a lock button of its own (`web/src/ui/calm/Disclosure.tsx`, `web/src/core/calm/collapse.ts`).
+Its heading, its summary figures and its warnings stay in sight while it is closed; links, controls, charts and the keyboard work as without it.
+It is closed while what it shows is calm and opens by itself while the page shows an existing warning or error of the hub for it; the client adds no threshold of its own.
+The exceptions of C6 above and the start page's device charts (ADR-1291) stay open while calm.
+The person's chevron choice stays over routine updates of the data; a new warning opens the section again.
+The lock pins the state shown at the moment it is locked, open or closed: while locked, neither the chevron (by mouse or keyboard) nor a warning changes it, across live updates, navigation and reloads.
+Unlocking resumes the automatic behaviour: a section with a warning opens, a calm one keeps its pinned state as the person's choice.
+The locks are a non-secret preference of this browser per signed-in user (`Prefs.collapseLocks`, `agent-platform.collapse-locks.<user>`), per section and per organization or device the section belongs to, followed across the tabs of the browser.
+The sections are those of `/subscriptions`, `/subscriptions/usage`, the start page `/o/:org`, `/o/:org/monitoring`, the device cards of `/o/:org/devices`, `/platform/fleet` and `/platform/fleet/:device`.
 
 A spec of the volume suite (`web/e2e/volume/`, with its large data set) opens every route at both sizes of C1 and
 checks C2, C3, C7, C8, C9 and C12 on what is visible; for C7 it fails on visible text that matches

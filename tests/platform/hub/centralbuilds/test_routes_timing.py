@@ -7,7 +7,10 @@ rules), `hub.audit` with `AUDIT_ROWS` rows (every report that changes a state ap
 chain's head). Then `RUNS` executor reports (each one moves a build from `judge` to `fetch`) and `RUNS` device reports
 (each one moves a build from `building` to `upload`) run, each request measured as ADR-1191 section 2 says, at the hub:
 from the request handed to the application (the outermost ASGI layer, `HubTime`) to the last byte of the answer handed
-to the transport. The bound is asserted for every single request; the figures are printed (`pytest -s`).
+to the transport. The bound is asserted for every single request; the figures are printed (`pytest -s`). The seeded
+tables are quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING): without it the server's
+checkpoint and autovacuum of the million seeded audit rows fell into the measured reports (on a disk whose flush takes
+10 ms, `reports` reached 117 ms where its median was 24 ms).
 
 Marked `timing` like the other volume tests of the hub: it runs without the coverage tracer.
 """
@@ -25,10 +28,14 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from agent_hub.centralbuilds import loop, store
 from tests.platform.hub.central.test_central import certificate, features, post
 from tests.platform.hub.central.test_renewals import online
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.quiet import quiet
 
 RULES, BUILDS, ROWS = 200, 50, 6
+SEEDED = ("hub.central_build", "hub.audit")
+"""The tables `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 AUDIT_ROWS = 1_000_000
 RUNS = 100
 BOUND_S = 0.100
@@ -116,7 +123,9 @@ def _figures(name: str, seconds: list[float]) -> None:
 
 
 @pytest.mark.timing
-def test_the_reports_of_the_builds_hold_the_bound(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_reports_of_the_builds_hold_the_bound(
+    desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
     executor: Actor = desk.fleet.platform_device()[0]
     post(desk, certificate(desk, executor))
     features(desk, executor, store.FEATURE)
@@ -124,6 +133,7 @@ def test_the_reports_of_the_builds_hold_the_bound(desk: Desk, monkeypatch: pytes
     device: Actor = desk.fleet.platform_device()[0]
     features(desk, device, store.DEVICE_FEATURE)
     judged, built = _seed(desk, executor, device)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoint and autovacuum before the first timed call
     stack = desk.hub.app.middleware_stack
     assert stack is not None
     hub_time = HubTime(stack)

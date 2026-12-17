@@ -3,6 +3,7 @@
 Status: Accepted (2026-12-11; the owner took the decisions of §9 as proposed, built as §10 says)
 Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): "the hub decides and the watching device carries the merge out" (§5, §10) becomes "the hub decides and merges itself"; the facts are read on the hub (work package P5), and the hub merges itself once it holds a write credential (P6, which waits for the owner's open decision D-1).
 The condition `criteria` is checked right before the merge call, by the pre-merge check under the merge lock (decision D-7 of ADR-1316).
+Amended by [ADR-1471](1471-a-merge-queue-on-develop.md) (2026-12-17, section 3): a `merge_queue` rule active on the base allows no merge method, so the hub orders no direct merge there.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-59](../KONZEPT.md#e-59), [E-32](../KONZEPT.md#e-32), [E-11](../KONZEPT.md#e-11), [E-05](../KONZEPT.md#e-05), [A2](../KONZEPT.md#a-2)
 - Deviates from DESIGN.md: yes (§2, §16, §19, §19.1, §19.5, §19.6, §19.7, §20, §21.1, §21.5, §21.6, §25.18)
@@ -11,6 +12,7 @@ The condition `criteria` is checked right before the merge call, by the pre-merg
   It never merges into a release branch (`staging`, `main`) and never a change of the merge gate itself: people watch the releases and merge the release pull requests by hand.
   Since the owner decision of 2026-12-14 ("Owner decision of 2026-12-14: merge by default" below) no person switches it on: the hub merges every finished pull request into `develop` by itself, and a link set `off` is the opt-out.
   Since the rule of 2026-12-15 ([ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), addendum below) only a head in a class that changes nothing in production; a person merges every other one.
+  Since [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (2026-12-16) a pull request a person's merge order covers needs no class, and no session merges.
 
 The owner, 2026-12-05: "ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können
 dass er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die
@@ -501,6 +503,7 @@ Then the hub orders the merge at once, with the head and the method in the attem
    A missing status passes only when the head changes no `.sql` file of a declared series (`migration_files` false); the attempt runs the migration check against the base's tip right before the call anyway (ADR-855).
 5. **The merge method.**
    The device measures the methods GitHub allows on the base: the repository's `allow_*` settings and the `allowed_merge_methods` of every `pull_request` rule active on the base.
+   A `merge_queue` rule active on the base allows no method: GitHub refuses a direct merge call there ([ADR-1471](1471-a-merge-queue-on-develop.md) section 3).
    The hub chooses a merge commit when allowed, else a squash, never a rebase, and sends the method in the attempt; with neither the hub orders nothing.
    For DFXswiss/agent that is a squash.
 6. **Missing light checks.**

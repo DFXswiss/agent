@@ -6,6 +6,10 @@
 // a table laid out as blocks would lose them. A header may order the rows (`aria-sort`, a button); a cell may hold a
 // `UsageBar`. The table is for the bounded rows of a landing page (at most `limit`, 10) and marks its body with
 // `data-calm-list`; a longer list is a sub-page (`FullListPage`).
+//
+// A table of many columns may ask to scroll sideways (`scroll`): from `md` it then takes the width its cells need and
+// scrolls inside its own frame, which is marked `data-scroll-ok` on purpose (06-web.md section 12.3c C12) and can be
+// scrolled by keyboard; the page itself never scrolls sideways, and below `md` the rows stay stacked cards.
 import '../../core/i18n/lazy/calm';
 import type { ReactNode } from 'react';
 import { useI18n } from '../i18n';
@@ -44,6 +48,8 @@ export interface ResponsiveTableProps<T> {
   readonly sort?: TableSort;
   readonly onSort?: (column: string) => void;
   readonly rowAttributes?: (row: T) => RowAttributes;
+  /** From `md` the table takes the width of its cells and scrolls sideways inside its frame `<testId>.frame`. */
+  readonly scroll?: boolean;
   /** The test id of the table; its rows are `<testId>.row`, cells `<testId>.cell`, sort buttons `<testId>.sort`. */
   readonly testId?: string;
 }
@@ -88,10 +94,16 @@ export function SortArrow({ direction }: { readonly direction: 'asc' | 'desc' | 
 }
 
 export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
-  const { label, columns, rows, getKey, limit = OVERVIEW_LIMIT, sort, onSort, testId = 'calm.table' } = props;
+  const { label, columns, rows, getKey, limit = OVERVIEW_LIMIT, sort, onSort, scroll = false } = props;
+  const { testId = 'calm.table' } = props;
   const { t } = useI18n();
-  return (
-    <table role="table" aria-label={label} className="block w-full min-w-0 text-sm md:table" data-testid={testId}>
+  const table = (
+    <table
+      role="table"
+      aria-label={label}
+      className={`block w-full min-w-0 text-sm md:table${scroll ? ' md:w-max md:min-w-full' : ''}`}
+      data-testid={testId}
+    >
       <thead role="rowgroup" className="hidden md:table-header-group">
         <tr role="row">
           {columns.map((column) => {
@@ -158,5 +170,19 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
         })}
       </tbody>
     </table>
+  );
+  if (!scroll) return table;
+  return (
+    // a keyboard reaches the frame to scroll it; its name is the table's
+    <div
+      role="region"
+      aria-label={label}
+      tabIndex={0}
+      className="min-w-0 md:overflow-x-auto"
+      data-scroll-ok=""
+      data-testid={`${testId}.frame`}
+    >
+      {table}
+    </div>
   );
 }

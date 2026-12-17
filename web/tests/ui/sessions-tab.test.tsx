@@ -20,6 +20,7 @@ import {
 } from '../../src/ui/task-tabs/sessions/SessionsTab';
 import { sessionRow, SMALL_FIGURES, taskRow, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK } from './chat-world';
+import { appStandIn } from './app-stand-in';
 
 const OTHER_TASK = '0190f000-0000-7000-8000-000000000002';
 
@@ -183,7 +184,7 @@ describe('facts of the windowed rows', () => {
     const show = (row: Record<string, unknown>) =>
       render(
         <AppEnvProvider
-          value={{ app: { store: t.store, tasks: t.context } as never, credentials: {} as never, origin: '' }}
+          value={{ app: appStandIn({ store: t.store, tasks: t.context }), credentials: {} as never, origin: '' }}
         >
           <I18nProvider value={createI18n('en')}>
             <MemoryRouter>

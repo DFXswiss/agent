@@ -55,6 +55,11 @@ describe('chunk groups', () => {
     expect(screens.test(`${web}/src/core/i18n/lazy/landing.ts`)).toBe(false);
     expect(screens.test(`${web}/src/core/i18n/lazy/landing.de.json`)).toBe(false);
     expect(screens.test(`${web}/src/core/i18n/lazy/pulls.ts`)).toBe(true);
+    // the error texts of each locale are a chunk of their own, loaded by the start; their codes stay in the first load
+    expect(screens.test(`${web}/src/core/i18n/errors.de.json`)).toBe(false);
+    expect(screens.test(`${web}/src/core/i18n/errors.en.json`)).toBe(false);
+    expect(screens.test(`${web}/src/core/i18n/errors.codes.json`)).toBe(true);
+    expect(screens.test(`${web}/src/core/i18n/errors.ts`)).toBe(true);
     // the texts of the area `github` are added by the lazily loaded parts that show them, not by the first load
     expect(screens.test(`${web}/src/core/i18n/lazy/github.ts`)).toBe(true);
   });

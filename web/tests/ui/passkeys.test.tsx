@@ -429,7 +429,7 @@ describe('the recovery code without an unlocked identity', () => {
   it('reads no slot and offers no code while the identity is locked', async () => {
     const { w } = await admitWorld({ as: 'ada' });
     act(() => setIdentity(w.store, null));
-    const recoveryBundle = vi.fn(async () => null);
+    const recoveryBundle = vi.fn(async () => 'bundle');
     mount(w, [{ path: '/s', element: <RecoveryCode /> }], '/s', { recoveryBundle });
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
     expect(screen.getByTestId('passkeys.recovery')).toHaveAttribute('data-status', 'loading');

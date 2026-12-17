@@ -102,6 +102,19 @@ def loads(raw: str) -> Any:
     return json.loads(raw)
 
 
+def _ack_time(value: Any) -> datetime | None:
+    """Parse a ping ``acked_at``; None for a missing or malformed value."""
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed
+
+
 class StoreError(SystemExit):
     pass
 
@@ -113,7 +126,8 @@ class StoreConnectionError(StoreError):
     silently retry or swallow the latter."""
 
 
-def _wrap_pg_errors(fn: Callable[..., Any]) -> Callable[..., Any]:
+@contextmanager
+def _translated_pg_errors() -> Iterator[None]:
     """A lost/reset postgres connection raises psycopg.OperationalError or
     psycopg.InterfaceError - plain Exception subclasses, not caught by callers
     (e.g. cmd_sync's reconnect loop) that only handle StoreConnectionError.
@@ -122,15 +136,21 @@ def _wrap_pg_errors(fn: Callable[..., Any]) -> Callable[..., Any]:
     genuine data/query problem, not a connection issue - it becomes a plain
     StoreError so it still fails loud with a clean message instead of an uncaught
     traceback, but is never mistaken for something safe to retry."""
+    try:
+        yield
+    except (psycopg.OperationalError, psycopg.InterfaceError) as exc:
+        raise StoreConnectionError(f"postgres error: {exc}") from exc
+    except psycopg.Error as exc:
+        raise StoreError(f"postgres error: {exc}") from exc
+
+
+def _wrap_pg_errors(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """Run ``fn`` under :func:`_translated_pg_errors`."""
 
     @functools.wraps(fn)
     def wrapper(*args: Any, **kwargs: Any) -> Any:
-        try:
+        with _translated_pg_errors():
             return fn(*args, **kwargs)
-        except (psycopg.OperationalError, psycopg.InterfaceError) as exc:
-            raise StoreConnectionError(f"postgres error: {exc}") from exc
-        except psycopg.Error as exc:
-            raise StoreError(f"postgres error: {exc}") from exc
 
     return wrapper
 
@@ -390,6 +410,21 @@ class Store:
         self._maybe_work(event)
         return event
 
+    @contextmanager
+    def apply_batch(self) -> Iterator[None]:
+        """Apply a whole pulled or restored batch all-or-nothing.
+
+        The origin_seq gap check and the foreign row-ownership check can only run
+        against live state while each item is applied. Holding the store lock and
+        one outer transaction around the whole batch turns the per-item
+        transactions of ``apply_remote``/``apply_replica_row`` into savepoints, so
+        any error - a StoreError, a ``die`` or anything else - rolls back every
+        ledger insert, row change, wake and origin cursor of the batch together.
+        A wake's notification is only sent when the batch commits. An error at
+        commit is translated like every other postgres error of the store."""
+        with self._lock, _translated_pg_errors(), self.conn.transaction():
+            yield
+
     @_wrap_pg_errors
     def apply_remote(self, event: dict[str, Any], *, wake: bool = True) -> None:
         with self._lock, self.conn.transaction():
@@ -512,7 +547,9 @@ class Store:
     def apply_replica_row(self, row: dict[str, Any], *, wake: bool = True) -> None:
         if row.get("table") is None:
             raise StoreError("replica row missing table")
-        if row["origin_device_id"] == self.device_id() and row.get("table") != "ping":
+        if row["origin_device_id"] == self.device_id():
+            if row.get("table") == "ping":
+                self._apply_own_ping_ack(row)
             return
         payload = row["payload"]
         # The relay authenticates the GitHub account that published a replica
@@ -531,11 +568,13 @@ class Store:
             relay_login = row.get("github_login")
             if isinstance(relay_login, str) and relay_login:
                 payload["_github_login"] = relay_login.casefold()
-        if row.get("table") == "ping" and isinstance(payload, dict):
-            current = self.row("ping", row["row_id"])
-            if isinstance(current, dict) and current.get("acked_at") and not payload.get("acked_at"):
-                payload = {**payload, "acked_at": current["acked_at"]}
         with self._lock, self.conn.transaction():
+            if row.get("table") == "ping" and isinstance(payload, dict):
+                # Read the stored ack inside the write transaction, serialized per
+                # ping across processes, so a concurrent ack is never reverted.
+                current = self._lock_ping_payload(row["row_id"])
+                if isinstance(current, dict) and current.get("acked_at") and not payload.get("acked_at"):
+                    payload = {**payload, "acked_at": current["acked_at"]}
             self._upsert_row(
                 row["table"],
                 row["row_id"],
@@ -560,6 +599,65 @@ class Store:
                     if target is not None and self._owns_session(target):
                         self.enqueue_wake(event["row_id"], target)
                         self.claim_wake(event["row_id"])
+
+    def _lock_ping_merge(self, row_id: str) -> None:
+        self.conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", ("ping:" + row_id,))
+
+    def _lock_ping_payload(self, row_id: str) -> dict[str, Any] | None:
+        """Serialize ping merges per row across processes; call inside a transaction.
+
+        The advisory lock orders every replica merge of this ping, also while the row
+        does not exist yet; ``FOR UPDATE`` orders the read against any other writer
+        of an existing row. Returns the stored payload of the ping (any origin)."""
+        self._lock_ping_merge(row_id)
+        found = self.conn.execute(
+            "SELECT payload FROM row_data WHERE table_name = 'ping' AND row_id = %s FOR UPDATE",
+            (row_id,),
+        ).fetchone()
+        if found is None:
+            return None
+        payload = loads(found["payload"])
+        if not isinstance(payload, dict):
+            raise StoreError(f"ping {row_id} payload is not an object")
+        return payload
+
+    def _apply_own_ping_ack(self, row: dict[str, Any]) -> None:
+        """Take only a newer ``acked_at`` from a snapshot of a ping this device sent.
+
+        A ping is owned by the sender's device (DESIGN.md §10); the hub only reports
+        the recipient's ack back. So a snapshot with this device's origin never creates
+        a ping, never changes any field but ``acked_at``, and never clears an ack or
+        moves it backwards. Anything else is dropped."""
+        incoming = row.get("payload")
+        if not isinstance(incoming, dict):
+            return
+        acked_at = incoming.get("acked_at")
+        incoming_time = _ack_time(acked_at)
+        if incoming_time is None:
+            return
+        with self._lock, self.conn.transaction():
+            self._lock_ping_merge(row["row_id"])
+            found = self.conn.execute(
+                "SELECT payload FROM row_data WHERE table_name = 'ping' AND row_id = %s "
+                "AND origin_device_id = %s FOR UPDATE",
+                (row["row_id"], self.device_id()),
+            ).fetchone()
+            if found is None:
+                return
+            current = loads(found["payload"])
+            if not isinstance(current, dict):
+                return
+            stored = current.get("acked_at")
+            if stored is not None:
+                stored_time = _ack_time(stored)
+                if stored_time is None or incoming_time <= stored_time:
+                    return
+            current["acked_at"] = acked_at
+            self.conn.execute(
+                "UPDATE row_data SET payload = %s WHERE table_name = 'ping' AND row_id = %s "
+                "AND origin_device_id = %s",
+                (dumps(current), row["row_id"], self.device_id()),
+            )
 
     @_wrap_pg_errors
     def pending_events(self) -> list[dict[str, Any]]:

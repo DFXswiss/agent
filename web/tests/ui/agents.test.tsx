@@ -17,6 +17,7 @@ import { AgentsSection, section } from '../../src/ui/settings/sections/agents';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { ensureOrg } from '../../src/core/store/slices/orgs';
 import { AGENT, agentWorld, type Handler, OTHER, USER } from '../core/agents/world';
+import { appStandIn } from './app-stand-in';
 
 // the passkey flows run real WebCrypto: allow them time on a loaded machine
 configure({ asyncUtilTimeout: 10_000 });
@@ -28,7 +29,7 @@ type World = Awaited<ReturnType<typeof agentWorld>>;
 
 function mount(w: World, element: ReactNode, path = '/settings') {
   const router = createMemoryRouter([{ path: '/settings', element }], { initialEntries: [path] });
-  const app = { store: w.store, tasks: { ...w.context, now: () => Date.parse(T) }, client: w.client } as never;
+  const app = appStandIn({ store: w.store, tasks: { ...w.context, now: () => Date.parse(T) }, client: w.client });
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>
@@ -224,7 +225,7 @@ describe('AgentsSection', () => {
     });
     const app = { store: w.store, tasks: { ...w.context, refreshLog, now: () => Date.parse(T) }, client: w.client };
     render(
-      <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+      <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={createI18n('en')}>
           <RouterProvider router={router} />
         </I18nProvider>

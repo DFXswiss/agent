@@ -22,6 +22,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { Overview } from '../../src/ui/screens/home/Overview';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { useOpenerPulls, usePeopleCounts } from '../../src/ui/screens/tasks/usePeopleCounts';
+import { HubError } from '../../src/core/net/signedFetch';
 import { setPage } from '../../src/core/store/slices/pages';
 import { groupKeys, UNKNOWN } from '../../src/core/tasks/grouping';
 import { titleList } from '../../src/core/tasks/list';
@@ -31,6 +32,7 @@ import { PERSON } from '../../src/core/tasks/people';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { CONFIG } from '../core/account/hub';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+import { appStandIn } from './app-stand-in';
 
 const A = '0190f000-0000-7000-8000-00000000000a';
 const C = '0190f000-0000-7000-8000-00000000000c';
@@ -149,7 +151,7 @@ function mount(t: TaskWorld, search = '') {
   const router = createMemoryRouter([{ path: '/o/:org/tasks/all', element: <OverviewScreen /> }], {
     initialEntries: [`/o/${t.org}/tasks/all${search === '' ? '?filters=1' : `${search}&filters=1`}`],
   });
-  const app = { store: t.store, tasks: t.context } as never;
+  const app = appStandIn({ store: t.store, tasks: t.context });
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>
@@ -440,7 +442,7 @@ describe('a title event the hub names after every title page was read', () => {
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
     const late = taskRow(t, { task_id: G, title_event_id: 'late-meta' }) as TaskRow;
     const rows = [late];
-    const app = { store: t.store, tasks: t.context } as never;
+    const app = appStandIn({ store: t.store, tasks: t.context });
     const wrapper = ({ children }: { readonly children: ReactNode }) => (
       <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
         {children}
@@ -468,7 +470,7 @@ describe('a title event the hub names after every title page was read', () => {
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
     const late = taskRow(t, { task_id: G, title_event_id: 'late-meta' }) as TaskRow;
     const later = taskRow(t, { task_id: F, title_event_id: 'later-meta' }) as TaskRow;
-    const app = { store: t.store, tasks: t.context } as never;
+    const app = appStandIn({ store: t.store, tasks: t.context });
     const wrapper = ({ children }: { readonly children: ReactNode }) => (
       <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
         {children}
@@ -507,7 +509,7 @@ describe('the figures of chosen workgroups and of several organizations', () => 
       'GET /v1/me/tasks/counts',
       (_body, target) => (asked.push(target), { people: withMe(PEOPLE, t.me.id) }),
     );
-    const app = { store: t.store, tasks: t.context } as never;
+    const app = appStandIn({ store: t.store, tasks: t.context });
     const wrapper = ({ children }: { readonly children: ReactNode }) => (
       <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
         {children}
@@ -534,13 +536,37 @@ describe('the figures of chosen workgroups and of several organizations', () => 
     expect(pending.result.current).toEqual({ people: null, failed: false });
     expect(asked).toHaveLength(2);
   });
+
+  it('drops a read that answers after the hook left, figures and a failure alike', async () => {
+    const t = await world();
+    let answered = 0;
+    t.client.on('GET /v1/me/tasks/counts', () => {
+      answered += 1;
+      if (answered === 2) throw new HubError('unavailable', 503);
+      return { people: withMe(PEOPLE, t.me.id) };
+    });
+    const app = appStandIn({ store: t.store, tasks: t.context });
+    const wrapper = ({ children }: { readonly children: ReactNode }) => (
+      <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+        {children}
+      </AppEnvProvider>
+    );
+    for (const reads of [1, 2]) {
+      // the hook leaves before its read answers: neither the figures nor the failure reach what it showed
+      const hook = renderHook(() => usePeopleCounts(true, ['a', 'b'], null, ['w1'], ['w1'], []), { wrapper });
+      hook.unmount();
+      await waitFor(() => expect(answered).toBe(reads));
+      await act(async () => undefined);
+      expect(hook.result.current).toEqual({ people: null, failed: false });
+    }
+  });
 });
 
 describe('the start page link', () => {
   async function home(on: boolean) {
     const t = await taskWorld();
     setConfig(t.store, { ...CONFIG, features: { [WORK_MANAGEMENT]: on } });
-    const app = { store: t.store, tasks: t.context } as never;
+    const app = appStandIn({ store: t.store, tasks: t.context });
     render(
       <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={createI18n('en')}>

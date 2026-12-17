@@ -7,6 +7,8 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Prefs } from '../../src/core/account/prefs';
+import { type CollapseLocks, orgSection, prefsCollapseLocks } from '../../src/core/calm/collapse';
 import type { PlatformConfig } from '../../src/core/config/check';
 import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
@@ -15,6 +17,7 @@ import { setConfig } from '../../src/core/store/slices/config';
 import { putEvents } from '../../src/core/store/slices/events';
 import { DEVICE_CAPACITY_CHARTS } from '../../src/core/work/features';
 import { I18nProvider } from '../../src/ui/i18n';
+import { CollapseLocksProvider } from '../../src/ui/calm/collapse';
 import { MonitoringScreen } from '../../src/ui/screens/monitoring/MonitoringScreen';
 import { RunnerUsageScreen } from '../../src/ui/screens/monitoring/RunnerUsageScreen';
 import { POLL_MS } from '../../src/ui/screens/monitoring/view';
@@ -24,10 +27,12 @@ import {
   CAPACITY,
   capacityWithoutDevicePoints,
   ORG,
+  PENDING,
   RUNNER_USAGE,
   USER_A,
   USER_B,
 } from '../core/monitoring/capacity-fixtures';
+import { appStandIn } from './app-stand-in';
 
 const OVERVIEW = {
   devices: [],
@@ -49,7 +54,11 @@ const hub =
     return { events: [], next_after: null, head: 0 };
   };
 
-function open(path: string, answer: Answer = hub(), options: { on?: boolean; locale?: 'en' | 'de' } = {}) {
+function open(
+  path: string,
+  answer: Answer = hub(),
+  options: { on?: boolean; locale?: 'en' | 'de'; locks?: CollapseLocks } = {},
+) {
   const store = createStore();
   setConfig(store, {
     ...CONFIG,
@@ -86,9 +95,11 @@ function open(path: string, answer: Answer = hub(), options: { on?: boolean; loc
     { initialEntries: [path] },
   );
   const view = render(
-    <AppEnvProvider value={{ app: app as never, credentials: {} as never, origin: 'https://hub.example' }}>
+    <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n(options.locale ?? 'en')}>
-        <RouterProvider router={router} />
+        <CollapseLocksProvider value={options.locks ?? null}>
+          <RouterProvider router={router} />
+        </CollapseLocksProvider>
       </I18nProvider>
     </AppEnvProvider>,
   );
@@ -123,6 +134,45 @@ function deferred() {
   });
   return { promise, resolve, reject };
 }
+
+describe('the charts as collapsible monitoring sections (06-web.md section 12.3c)', () => {
+  it('open the net free chart by itself while the hub reports low capacity, each with its own lock', async () => {
+    const storage = new Map<string, string>();
+    const locks = prefsCollapseLocks(
+      new Prefs({
+        getItem: (key) => storage.get(key) ?? null,
+        setItem: (key, value) => void storage.set(key, value),
+        removeItem: (key) => void storage.delete(key),
+      }),
+      USER_A,
+    );
+    let low = 1;
+    const answer: Answer = (target) =>
+      target.startsWith('/v1/monitoring/overview')
+        ? { ...OVERVIEW, summary: { ...OVERVIEW.summary, capacity_low: low } }
+        : hub()(target);
+    const t = open(MONITORING, answer, { locks });
+    await screen.findByTestId('monitoring.capacity-warning');
+    const capacity = screen.getByTestId('monitoring.capacity.disclosure');
+    const runners = screen.getByTestId('monitoring.runners.disclosure');
+    await waitFor(() => expect(capacity).toHaveAttribute('data-open', 'true'));
+    expect(capacity).toHaveAttribute('data-attention', 'true');
+    expect(runners).toHaveAttribute('data-open', 'false');
+    // the warning stays in sight above, each section has a lock of its own
+    // the toggles carry no heading of their own: the charts inside name themselves
+    expect(screen.queryByRole('heading', { level: 2 })).toBeNull();
+    await waitFor(() => expect(t.reads('capacity').length).toBeGreaterThan(0));
+    expect(t.reads('runner-usage')).toEqual([]);
+    // locked closed: the chart stays closed, its address key does not reopen it
+    fireEvent.click(screen.getByTestId('monitoring.capacity.disclosure.toggle'));
+    fireEvent.click(screen.getByTestId('monitoring.capacity.disclosure.lock'));
+    expect(locks.pin(orgSection(ORG, 'monitoring.capacity'))).toBe('closed');
+    expect(locks.pin(orgSection(ORG, 'monitoring.runners'))).toBeNull();
+    fireEvent.click(screen.getByTestId('monitoring.capacity.disclosure.toggle'));
+    expect(capacity).toHaveAttribute('data-open', 'false');
+    low = 0;
+  });
+});
 
 describe('the switch', () => {
   it('shows neither chart and reads nothing while the hub has the feature off', async () => {
@@ -159,7 +209,16 @@ describe('Net free over time', () => {
     const heads = within(table)
       .getAllByRole('columnheader')
       .map((cell) => cell.textContent);
-    expect(heads).toEqual(['Time', 'Total', 'Mac Studio M5 Ultra', 'Device 2']);
+    // the total is the hub's average of the devices weighted by their cores, and its column says so
+    expect(heads).toEqual(['Time', 'All devices (weighted by cores)', 'Mac Studio M5 Ultra', 'Device 2']);
+    expect(screen.getByTestId('monitoring.capacity.intro')).toHaveTextContent(
+      'in total the average of the devices that sent measurements in the step, each weighted by its CPU cores',
+    );
+    expect(screen.getByTestId('monitoring.capacity.intro')).not.toHaveTextContent('product');
+    // measured headroom, told apart from what the scheduler can still place
+    expect(screen.getByTestId('monitoring.capacity.headroom')).toHaveTextContent(
+      'This is measured headroom, not schedulable capacity',
+    );
     // newest first: the gap step of the total and the first device, then the measured one
     const rows = within(table).getAllByTestId('monitoring.chart.table.row');
     expect(
@@ -292,7 +351,12 @@ describe('Net free over time', () => {
       within(screen.getByTestId('monitoring.chart.table'))
         .getAllByRole('columnheader')
         .map((cell) => cell.textContent),
-    ).toEqual(['Zeit', 'Gesamt', 'Mac Studio M5 Ultra', 'Gerät 2']);
+    ).toEqual(['Zeit', 'Alle Geräte (nach Kernen gewichtet)', 'Mac Studio M5 Ultra', 'Gerät 2']);
+    expect(screen.getByTestId('monitoring.capacity.intro')).toHaveTextContent('jedes nach seinen CPU-Kernen gewichtet');
+    expect(screen.getByTestId('monitoring.capacity.intro')).not.toHaveTextContent('Produkt');
+    expect(screen.getByTestId('monitoring.capacity.headroom')).toHaveTextContent(
+      'Das ist gemessener Spielraum, keine planbare Kapazität',
+    );
   });
 });
 
@@ -367,6 +431,36 @@ describe('Who used how much', () => {
     expect(t.search()).toBe('?runners=1&runners_range=1h');
   });
 
+  it('says the span the hub has not computed yet above the figures', async () => {
+    open(
+      `${MONITORING}?runners=1`,
+      hub(undefined, () => ({ ...RUNNER_USAGE, pending: PENDING })),
+    );
+    const note = await screen.findByTestId('monitoring.runners.pending');
+    expect(note.textContent).toMatch(
+      /^The use from \S.* to \S.* is still being computed and is not yet in these figures\.$/,
+    );
+    // the figures stay the hub's
+    expect(screen.getByTestId('monitoring.runners.overview.figure.people')).toHaveTextContent('2');
+  });
+
+  it('says the pending span in German', async () => {
+    open(
+      `${MONITORING}?runners=1`,
+      hub(undefined, () => ({ ...RUNNER_USAGE, pending: PENDING })),
+      { locale: 'de' },
+    );
+    expect((await screen.findByTestId('monitoring.runners.pending')).textContent).toMatch(
+      /^Die Nutzung von \S.* bis \S.* wird noch berechnet und ist in diesen Zahlen noch nicht enthalten\.$/,
+    );
+  });
+
+  it('says nothing is pending when the hub counted the whole window', async () => {
+    open(`${MONITORING}?runners=1`);
+    await screen.findByTestId('monitoring.runners.overview');
+    expect(screen.queryByTestId('monitoring.runners.pending')).toBeNull();
+  });
+
   it('shows a dash for totals the hub could not measure', async () => {
     open(
       `${MONITORING}?runners=1`,
@@ -426,6 +520,15 @@ describe('the full list of the runner usage', () => {
     await waitFor(() => expect(names()).toEqual(['Bob Builder', 'you']));
     fireEvent.change(screen.getByTestId('monitoring.runners.page.sort'), { target: { value: 'consumed' } });
     await waitFor(() => expect(names()).toEqual(['you', 'Bob Builder']));
+  });
+
+  it('says the span the hub has not computed yet above the list', async () => {
+    open(
+      `${FULL}?runners_range=5h`,
+      hub(undefined, () => ({ ...RUNNER_USAGE, pending: PENDING })),
+    );
+    await waitFor(() => expect(screen.getAllByTestId('monitoring.runners.row')).toHaveLength(2));
+    expect(screen.getByTestId('monitoring.runners.pending')).toHaveTextContent('is still being computed');
   });
 
   it('keeps the hub order among people of the same name', async () => {

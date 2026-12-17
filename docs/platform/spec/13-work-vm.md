@@ -99,30 +99,26 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   Unchanged: the cores of one VM at most (`WORKVM_MAX_CPUS`) and the time limits of one request.
 - Device without the work boundary (§6) or without a ready work image: `workvm_unavailable` (new code,
   `retryable:false`).
-- Capacity (§7): when the VM does not fit now the executor waits in a FIFO queue up to
-  `WORKVM_QUEUE_SECONDS` (default 900 s; the MCP call answers `pending` after 20 s, the `operation.finished` ping
-  follows); then `timeout` (`retryable:true`).
-  The place in the queue belongs to the task (its task VM) or the session
-  (its own VM, test runs, browser): the `timeout` message names the device (the label of its `device.profile` in the
-  request's organization, as `list_members` shows it, else "this device"), the place, how many wait and an estimate
-  from the work VMs admitted in the last 30 minutes (or says that there is none), and for how long the place is kept:
-  the wait the answer asks for before the next request (`retry_after`, `WORKVM_QUEUE_SECONDS` + 61 s) and another
-  `WORKVM_QUEUE_SECONDS` (31 minutes by default) - the next request of the task or session within that time continues
-  from it instead of joining at the back (2026-12-02: under lasting load a task that asked again stood at the back
-  every time; 2026-12-07: a place kept only as long as the wait before asking again was gone when the session asked).
-  A kept place holds nobody back while no request of it waits; a request made while another one of the same task or
-  session still waits gets a place of its own.
-  An implicit start (§3) has the same place as `workvm.request` of its
-  scope; when it timed out while no call waited, the next call gets its answer, and the place is kept for the same
-  time again from that answer on (once, only while it is still kept).
-  An implicit start cancelled for a larger one of
-  its scope (ADR-390) hands its place on to that one.
-  Places live in the runner's memory, like the queue: a runner
-  restart forgets both.
-  The `starting` answer of an implicit start that still waits names its place among the
-  waiting requests, the device and the same estimate.
-  The device's name in these texts is printable ASCII (accents
-  dropped, other letters outside ASCII left out).
+- Capacity (§7, WORK-START).
+  The hub orders cold work and CI requests globally by ticket sequence (`POST /v1/device/work-start`, 03-api.md §6.1).
+  The authenticated session identifies the caller.
+  A waiting ticket has no target.
+  A blocked request yields for three seconds.
+  Polls keep waiting tickets alive for thirty seconds, and every answer renews the lease.
+  The eligible devices are ordered as ADR-1452 orders a placement: the smallest occupancy first, the fresh load score only between equal devices.
+  A remote choice requires a safe session release (ADR-631).
+  When no other device is better or no release is possible, the caller's own device gets the grant even while it reports no free slot or RAM, because the runner can free room at the start (idle VMs give way, ADR-364).
+  A grant permits one immediate physical check, and a refusal returns the request to the hub.
+  Cancellation and boot completion close the ticket.
+  A lost runner leaves a bounded lease.
+  A hub that does not answer one poll costs only that poll: the runner keeps polling the same ticket until `WORKVM_QUEUE_SECONDS`, then answers `timeout` (`retryable:true`).
+  A CI check is judged only on its controller device: online, the offered size, no other open grant there and its room.
+  Commands and workspace data stay on runners.
+  Login and local disk resumes can only try immediately on the owning device.
+  Central image builds already carry a hub placement.
+  Their runner checks physical capacity once and reports a refusal through the build protocol.
+  A PR check with an archive on its controller waits centrally for that controller.
+  The hub checks the active workgroup assignment and pull-request link for a controller outside the session's device.
 - `workvm.release` deletes the VM (`limactl delete -f`), its jobs and its mirror.
   A subagent's release reaches only
   its own `session` VM, whatever `scope` it names (it never works in the task VM).
@@ -920,22 +916,12 @@ machine-id at first boot (cloud-init new instance-id).
   of about 1–2 cores and 1 core for a session's start above the 1 core its boot takes, Release 44 -, disk
   quota, no session waiting), never by a fixed number - also browser VMs (§13) and test run VMs (§12); sessions come
   first - idle task and session VMs give way when a workgroup VM needs their RAM, running work is never ended for it.
-- Queue: requests wait FIFO per device; a freed slot wakes them at once, and a stopped VM waiting for its own slot
-  does not hold up the requests behind it (05-runner.md §3.7).
-  No fixed share per organization (the former, never
-  built `WORKVM_ORG_RAM_SHARE` is dropped, ADR-075 addendum 2).
-  A work VM still runs on the device of its session
-  (ADR-059 decision 11), but since ADR-631 (always since ADR-1284, which also moves a start on a full device after 60 s) a start that waits on a
-  device short of room no longer only waits while another device has room: the hub moves the task there - a turn that
-  waits for the start and has had no effect outside the platform is cut and repeated on that device (the waiting
-  `workvm.request` or `browser.open` ends `failed` with `device_short`, an implicit start is cancelled; 05-runner.md
-  §6.7), another turn runs to its end and the task moves right after it -, a new subagent starts there and a test run
-  runs there (§12.2a).
-  The move ends the task's work VMs on the old device, running and stopped ones (`session_ended`);
-  the next session requests new ones.
-  Without that gate one case moves as well (ADR-953 decision 4): a start that
-  has waited 600 s, before the runner's time-out of 900 s, moves its task to a device with room, at most once in 30
-  minutes; without room anywhere it keeps waiting and the task's audit row `task.queue_wait` says why.
+- The hub owns the waiting list (§2).
+  A runner keeps cancellation handles for calls awaiting a hub decision.
+  It reserves no local memory or slot while waiting.
+  On a safe release (ADR-631) the old session withdraws its request and the successor requests a fresh grant.
+  A busy session retains its workspace.
+  The hub never forwards commands or workspace content to another runner.
 - **Slots** (ADR-059 addendum 4, 05-runner.md §3.7): a slot is held only by a VM that is not stopped.
   An idle VM (no
   call, no call in progress and no running job for `WORKVM_IDLE_SECONDS`, default 600) is **stopped**
@@ -1051,7 +1037,7 @@ machine-id at first boot (cloud-init new instance-id).
   allocated disk of all live work VMs plus the disk of a pool entry (60 GiB) per pool entry plus the request must stay within it as well; a request
   that does not fit waits like RAM, and a ready pool entry gives its disk back first; the pool starts an entry only
   when two disks of a pool entry still fit.
-- The organization RAM share is not built (decisions #31): one FIFO queue per device; the per-task, -organization
+- The organization RAM share is not built (decisions #31): one central queue; the per-task, -organization
   and -owner VM counts bound one organization.
 - Warm pool (stage b, built): `WORKVM_POOL_SIZE` (default 1, 0…16) started, unassigned clones of **4 cores** (`POOL_CPUS`, 8 GiB) of the
   current image in `runner.workvm_pool` (`starting` → `ready`).
@@ -1093,11 +1079,11 @@ machine-id at first boot (cloud-init new instance-id).
   the admission's bound) holds a work VM back only while
   another start boots - the starts go one after the other at the host's pace; a workgroup VM, a CI VM and the pool
   refill keep the hard bound.
-  The device's heartbeat reports the RAM of its waiting work VMs (`memory_queued_mib`), and
+  During rollout an older device's heartbeat reports the RAM of its waiting work VMs (`memory_queued_mib`), and
   the hub leaves it out of the device's free RAM for the capacity warning only: the warning then names the queue
   (`queued`, CAPACITY-STATE) - not the memory while the RAM itself is free.
   The queue orders nothing: a new session goes
-  to the eligible device with the lowest load score (ADR-819 §4).
+  to the eligible device with the smallest occupancy, then the lowest load score (ADR-1452, ADR-819 §4).
   But a device with VMs in its queue (`vms_queued`
   above 0 or the reason `queued`) is *strained* and gets no new session while another eligible device is not strained
   (ADR-819 §5 point 8, ADR-910); the work of the tasks already on it stays there unless ADR-631 moves them.
@@ -1334,8 +1320,7 @@ The work VM stays unrestricted (E-08).
   ended run_id= state= exit_code= output_bytes=`.
 
 ### 12.2a A run stays on the device of its session (ADR-631, addendum of 2026-12-12)
-A run executes on the device of its session, where its workspace is, and waits there for room (the device's queue,
-§2).
+A run executes on the device of its session, where its workspace is, and obtains its grant from the central queue (§2).
 It is never handed to another device:
 the hub stores no copy of a workspace, also not encrypted (owner decision of 2026-12-12; ADR-631 section 8 is
 withdrawn).

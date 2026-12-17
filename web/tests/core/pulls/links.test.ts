@@ -2,7 +2,7 @@
 // epoch (legacy rows, missing keys, bodies bound to another task, origin or pull request), the paged lists of a
 // workgroup and of a task, the hub's outcome on every row (PR-LINKS), the lookup under every held epoch, linking under
 // the current epoch and unlinking a person's link – against the core task world with real keys and sealed bodies.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { prLinkBodyKey, prLinkKey, prLinkTag, sealPrLink } from '../../../src/core/crypto/context';
 import { Secret } from '../../../src/core/crypto/secret';
 import { epochKey, WG } from '../../../src/core/log/state';
@@ -21,7 +21,7 @@ import {
 } from '../../../src/core/pulls/links';
 import { UNTOLD_REASONS } from '../../../src/core/store/slices/pulls';
 import { addKeys } from '../../../src/core/store/slices/orgs';
-import { linkList, listKey, type PullLink } from '../../../src/core/pulls/state';
+import { linkList, listKey, listPage, type PullLink } from '../../../src/core/pulls/state';
 import { taskWorld, type TaskWorld } from '../tasks/world';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
@@ -285,6 +285,50 @@ describe('loadLinks', () => {
     }
   });
 
+  it('lets only the newest read of a list write it, whichever answer comes last', async () => {
+    const t = await taskWorld();
+    const own = await row(t);
+    const key = listKey(t.wg, null);
+    // each read waits for the test to answer it, in the order the test chooses
+    const answers: { resolve: (value: unknown) => void; reject: (error: unknown) => void }[] = [];
+    t.client.on(listRoute(t), () => new Promise((resolve, reject) => answers.push({ resolve, reject })));
+    const asked = async (count: number) => {
+      await vi.waitFor(() => expect(answers).toHaveLength(count));
+    };
+    // an older read that answers rows after a newer one failed: the list keeps the newer failure
+    const older = loadLinks(t.context, t.org, t.wg, null);
+    await asked(1);
+    const newer = loadLinks(t.context, t.org, t.wg, null);
+    await asked(2);
+    answers[1]!.reject(new HubError('unavailable', 503));
+    await newer;
+    expect(linkList(t.store.getState().pulls, key)).toMatchObject({ status: 'error', code: 'unavailable' });
+    answers[0]!.resolve({ items: [own], next_cursor: null });
+    await older;
+    expect(linkList(t.store.getState().pulls, key)).toMatchObject({ status: 'error', code: 'unavailable', ids: [] });
+    // an older read that fails after a newer one answered rows: the list keeps the newer rows
+    const failing = loadLinks(t.context, t.org, t.wg, null);
+    await asked(3);
+    const answering = loadLinks(t.context, t.org, t.wg, null);
+    await asked(4);
+    answers[3]!.resolve({ items: [own], next_cursor: 'c1' });
+    await answering;
+    answers[2]!.reject(new HubError('forbidden', 403));
+    await failing;
+    expect(linkList(t.store.getState().pulls, key)).toMatchObject({ status: 'ready', nextCursor: 'c1' });
+    expect(linkList(t.store.getState().pulls, key).ids).toHaveLength(1);
+    // a next page a new first read overtook adds nothing to the new first page
+    const next = loadLinks(t.context, t.org, t.wg, null, true);
+    await asked(5);
+    const first = loadLinks(t.context, t.org, t.wg, null);
+    await asked(6);
+    answers[5]!.resolve({ items: [], next_cursor: null });
+    await first;
+    answers[4]!.resolve({ items: [await row(t, { ref: { repo: 'a/b', number: 2 } })], next_cursor: null });
+    await next;
+    expect(linkList(t.store.getState().pulls, key)).toMatchObject({ status: 'ready', ids: [], nextCursor: null });
+  });
+
   it('writes nothing after a sign-out', async () => {
     const t = await taskWorld();
     t.client.on(listRoute(t), () => {
@@ -420,6 +464,36 @@ describe('linkPull', () => {
     }));
     expect(await linkPull(t.context, t.org, t.wg, TASK, REF)).toMatchObject({ status: 'created' });
   });
+
+  it('returns the created link but adds no row and reads no figures when the answer comes after a sign-out', async () => {
+    const t = await taskWorld();
+    const counts = { open: 0, conflict: 0, untold: 0, waiting: 0, stale: 0 };
+    const lists = () => {
+      listPage(t.store, listKey(t.wg, null), [], null, true, { counts, stalePeople: null });
+      listPage(t.store, listKey(t.wg, TASK), [], null, true);
+    };
+    lists();
+    let reads = 0;
+    t.client.on(listRoute(t), () => {
+      reads += 1;
+      return { items: [], next_cursor: null, counts: { ...counts, open: 1 } };
+    });
+    t.client.on(`POST /v1/workgroups/${t.wg}/pr-links`, (body) => {
+      // a sign-out while the link is created; the next person's store holds the same lists
+      t.store.reset();
+      lists();
+      return {
+        created: true,
+        link: { ...(body as object), session_id: null, linked_by: t.me.id, created_at: AT, ...OPEN },
+      };
+    });
+    expect(await linkPull(t.context, t.org, t.wg, TASK, REF)).toMatchObject({ status: 'created' });
+    const state = t.store.getState().pulls;
+    expect(state.links).toEqual({});
+    expect(linkList(state, listKey(t.wg, null))).toMatchObject({ ids: [], counts });
+    expect(linkList(state, listKey(t.wg, TASK)).ids).toEqual([]);
+    expect(reads).toBe(0);
+  });
 });
 
 describe('unlinkPull', () => {
@@ -470,5 +544,19 @@ describe('unlinkPull', () => {
     const refused = await unlinkPull(t.context, link(t, null)).catch((error: unknown) => error);
     expect(linkErrorCode(refused)).toBe('id_conflict');
     expect(linkErrorCode(new HubError('forbidden', 403))).toBe('forbidden');
+  });
+
+  it('removes nothing from the store when the answer comes after a sign-out', async () => {
+    const t = await taskWorld();
+    const own = link(t, t.me.id);
+    t.client.on(`DELETE /v1/workgroups/${t.wg}/pr-links/1/tag_1`, () => {
+      // a sign-out while the link is removed; the next person's store holds the same link
+      t.store.reset();
+      listPage(t.store, listKey(t.wg, null), [own], null, true);
+      return { deleted: true };
+    });
+    await expect(unlinkPull(t.context, own)).resolves.toBeUndefined();
+    expect(t.store.getState().pulls.links[`${t.wg} 1 tag_1`]).toEqual(own);
+    expect(linkList(t.store.getState().pulls, listKey(t.wg, null)).ids).toEqual([`${t.wg} 1 tag_1`]);
   });
 });

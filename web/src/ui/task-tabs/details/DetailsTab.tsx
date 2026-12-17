@@ -50,6 +50,9 @@ import { TaskHandling } from './TaskHandling';
 import { TaskModel } from './TaskModel';
 import { TaskMonitor } from './TaskMonitor';
 import { chargesLink, HIDDEN, useTaskCharges } from './charges';
+import { WorkDetails } from '../../screens/task/work/WorkDetails';
+import { useWorkOn } from '../../work/hooks';
+import { useTaskLabel } from '../../work/TaskName';
 import '../../../core/i18n/lazy/tickets';
 
 /** One field of the summary: its label and value. */
@@ -174,8 +177,18 @@ function ConsumptionGlance({ row }: { readonly row: TaskRow }) {
 }
 
 /** Number, title, workgroup, creation, last change, the agent's state, the charges and what the task has consumed
- * (`ConsumptionGlance`; module comment). */
-function Summary({ row, directory }: { readonly row: TaskRow; readonly directory: Directory }) {
+ * (`ConsumptionGlance`; module comment). `work`: the tab in two columns (work management, WM-08), whose detail column
+ * names the creator, and the number of a task it names by its handle, and whose status shows the agent's state beside
+ * it - not again here. */
+function Summary({
+  row,
+  directory,
+  work = false,
+}: {
+  readonly row: TaskRow;
+  readonly directory: Directory;
+  readonly work?: boolean;
+}) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const id = useId();
@@ -187,6 +200,9 @@ function Summary({ row, directory }: { readonly row: TaskRow; readonly directory
   const changed = lastChange(row);
   // the head of the page shows the task at a glance: its fields are not repeated here (06-web.md section 12.3b)
   const glance = useGlanceShown();
+  // in two columns the detail column names a task without a key by its handle `#<number>`: not again here
+  const label = useTaskLabel(row);
+  const handled = work && label !== null && label.kind === 'handle';
   return (
     <section
       className="flex min-w-0 flex-col gap-3 rounded border border-gray-200 p-3"
@@ -196,12 +212,15 @@ function Summary({ row, directory }: { readonly row: TaskRow; readonly directory
       <h2 id={id} className="font-semibold">
         {t('task.details.heading')}
       </h2>
-      <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
+      {/* in the narrow detail column of two columns, one value below the other */}
+      <dl className={work ? 'grid grid-cols-1 gap-2 text-sm' : 'grid grid-cols-1 gap-2 text-sm sm:grid-cols-2'}>
         {!glance && (
           <>
-            <Item label={t('task.details.number')} testId="task.details.number">
-              {row.number === undefined ? t('tickets.panel.none') : `#${row.number}`}
-            </Item>
+            {!handled && (
+              <Item label={t('task.details.number')} testId="task.details.number">
+                {row.number === undefined ? t('tickets.panel.none') : `#${row.number}`}
+              </Item>
+            )}
             <Item label={t('task.details.title')} testId="task.details.title" state={title.status}>
               {title.status === 'verified' && title.text}
               {title.status === 'missing' && t('tasks.title.loading')}
@@ -210,13 +229,17 @@ function Summary({ row, directory }: { readonly row: TaskRow; readonly directory
             <Item label={t('task.details.workgroup')} testId="task.details.workgroup">
               {directory.workgroups.get(row.wg_id) ?? t('names.workgroup.unknown')}
             </Item>
-            <Item label={t('task.details.agent')} testId="task.details.agent" state={agent}>
-              {/* the one state in the words of the start page's card (06-web.md section 4.0) */}
-              <AgentStateLine attention={record} now={now} testId="task.details.agent" />
-            </Item>
-            <Item label={t('task.details.created-by')} testId="task.details.created-by">
-              {knownPersonName(t, directory, owner) ?? t('tasks.owner.unknown')}
-            </Item>
+            {!work && (
+              <Item label={t('task.details.agent')} testId="task.details.agent" state={agent}>
+                {/* the one state in the words of the start page's card (06-web.md section 4.0) */}
+                <AgentStateLine attention={record} now={now} testId="task.details.agent" />
+              </Item>
+            )}
+            {!work && (
+              <Item label={t('task.details.created-by')} testId="task.details.created-by">
+                {knownPersonName(t, directory, owner) ?? t('tasks.owner.unknown')}
+              </Item>
+            )}
             <Item label={t('task.details.created')} testId="task.details.created">
               <TimeLabel at={parseTime(row.created_at)} testId="task.details.created.time" />
             </Item>
@@ -244,6 +267,7 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
   const row = useStore((state) => state.tasks.tasks[taskId], app.store);
   const { state, userId } = useOrgView(orgId);
   const directory = useDirectory(orgId, state !== null);
+  const work = useWorkOn();
   if (row === undefined)
     return (
       <p className="text-sm text-gray-600" data-testid="task.details.loading">
@@ -251,10 +275,8 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
       </p>
     );
   const writer = state !== null && userId !== null && state.canWriteWg(userId, row.wg_id);
-  return (
-    <div className="flex min-w-0 flex-col gap-4" data-testid="task.details" data-writer={writer}>
-      <Summary row={row} directory={directory} />
-      <TaskFields row={row} writer={writer} directory={directory} />
+  const rest = (
+    <>
       <TaskModel row={row} writer={writer && row.state !== 'closed'} />
       <TaskMonitor row={row} writer={writer && row.state !== 'closed'} />
       {/* how the task is handled (ADR-1012; only while the hub has the feature on) */}
@@ -270,6 +292,43 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
       </Link>
       {/* the milestones the task belongs to, as links to their one place (ADR-1049 section 9) */}
       <TaskMilestones org={orgId} task={taskId} />
+    </>
+  );
+  // work management on: the tab in two columns (ADR-906 section 10; WM-08), with the same parts
+  if (work) return <WorkTab row={row} writer={writer} directory={directory} rest={rest} />;
+  return (
+    <div className="flex min-w-0 flex-col gap-4" data-testid="task.details" data-writer={writer}>
+      <Summary row={row} directory={directory} />
+      <TaskFields row={row} writer={writer} directory={directory} />
+      {rest}
     </div>
+  );
+}
+
+/** The tab in two columns while work management is on (`screens/task/work/WorkDetails.tsx`). */
+function WorkTab({
+  row,
+  writer,
+  directory,
+  rest,
+}: {
+  readonly row: TaskRow;
+  readonly writer: boolean;
+  readonly directory: Directory;
+  readonly rest: ReactNode;
+}) {
+  const { app } = useAppEnv();
+  const now = useNow(false);
+  const record = useStore((state) => state.attention.rows[row.task_id] ?? null, app.store);
+  return (
+    <WorkDetails
+      row={row}
+      writer={writer}
+      directory={directory}
+      agent={<AgentStateLine attention={record} now={now} testId="task.details.agent" />}
+      fields={(after) => <TaskFields row={row} writer={writer} directory={directory} content={after} />}
+      summary={<Summary row={row} directory={directory} work />}
+      rest={rest}
+    />
   );
 }
