@@ -47,8 +47,10 @@ Status: Proposed (2026-12-17); amends [ADR-940](940-monitor-mode.md) §3 (the pl
   A pause of a cap (`wake_cap`, `cost_cap`) counts as down.
 - **Messages**, German and plain, ordered by the hub:
   - up -> down: `Monitor #<n> läuft seit <HH:MM Europe/Zurich of the time counted from> nicht mehr: <Grund>. Neustart <läuft|gescheitert>.`
-  - while down: nothing more, except once when the restart state goes from `läuft` to `gescheitert`: `Monitor #<n>: Neustart gescheitert, bitte prüfen.` It does not go back to `läuft` while down.
+  - while down: nothing more, except once when the restart state goes from `läuft` to `gescheitert`: `Monitor #<n>: Neustart gescheitert, bitte prüfen.`
+    It does not go back to `läuft` while down.
   - down -> up by a successful run: `Monitor #<n> läuft wieder.`
+    The hub decides it from why the monitor is no longer down (`deadman.recovered`: not paused by a person, its check has a version, and its newest successful run, not before a person's resume, is within the stale time), never by comparing `last_ok_at` with `down_since`: a run reported just before the sweep told the monitor down still ends the episode with this message.
   - A monitor that is no longer down without a successful run (a person paused or resumed it, its check lost its version) ends its told state without a message: the person acted on it.
 - **Reasons**, without jargon:
   - the newest main session failed `stalled` -> `die Sitzung hängt`;
@@ -67,7 +69,7 @@ Status: Proposed (2026-12-17); amends [ADR-940](940-monitor-mode.md) §3 (the pl
   - `POST /v1/device/notices/{id}` with `delivered` for that prompt (the messages' IDs in `covers`; the key may be a notice or a message) sets each listed message `delivered` once, audited `monitor.message`.
   - **Never superseded**: the messages live in their own table.
     A newer notice of the task (for example `turn_end`) never takes a message's place, and a message never takes a notice's; each message is handed on its own line, in the same prompt as the others or in a later one, and none is dropped (E-66).
-- **The task's number only**: the hub cannot read task titles (sealed, E-62), so a message names the number, a time and fixed words.
+- **The task's number only**: the hub cannot read task titles (sealed in the event `task.meta`, [04-crypto.md](../spec/04-crypto.md) §4.3 and §7), so a message names the number, a time and fixed words.
 - The `stale` and `recovered` notices to the orchestrator stay as they are.
 
 ### 3. The orchestrator is placed again for waiting notices (amends ADR-940 §7)
@@ -89,7 +91,7 @@ Status: Proposed (2026-12-17); amends [ADR-940](940-monitor-mode.md) §3 (the pl
 ### 5. No runner change (E-62, E-78, E-88)
 
 - A first draft let the device that serves the owner's Telegram channel send the hub's texts with the bot token, as a new notice kind `telegram`.
-  That would give the runner a new job with a token in plaintext, which the open deviation of ADR-706 / ADR-538 (D-538-3, KONZEPT part D, row "Telegram-Brücke") does not cover and E-62, E-78 and E-88 forbid widening.
+  That would give the runner a new job with a token in plaintext, which the named, open deviation of [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md) (variant A, decided 2026-12-15; [KONZEPT](../KONZEPT.md) part D, row "E-62 Telegram-Brücke des gehosteten Orchestrators") does not cover and E-62, E-78 and E-88 forbid widening.
 - So the runner is not changed: the restart prompt and the dead-man messages go through the notice kind `monitor`, which every runner of ADR-1316 P4 already hands to a session, and the text reaches Telegram only as the orchestrator's own answer through the existing mirror.
   `RUNNER_VERSION` and its minimum stay.
 - The price: a message needs a live orchestrator session and its model turn.

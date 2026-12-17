@@ -26,7 +26,8 @@ is not live the message waits, and the sweep places that session again (`agent_h
   pausiert`; `cost_cap` -> `Tageskostengrenze erreicht, pausiert`; a check that keeps failing (`degraded`) -> `die
   Prüfung schlägt fehl`; otherwise `keine Prüfung gemeldet`. "Neustart gescheitert" when the hub places no further
   session by itself and none still starts or runs (`agent_hub.monitorops.placement.restart_state`).
-- The hub cannot read task titles (sealed, KONZEPT E-62), so a message names the task's number only.
+- The hub cannot read task titles (sealed in the event `task.meta`, 04-crypto.md sections 4.3 and 7), so a message
+  names the task's number only.
 - A message is ordered only while the owner has a hosted orchestrator (`messages.order_orchestrator`); without one the
   in-app notification `monitor.alert` stays the owner's channel. The told state is kept all the same, and cleared
   when the monitor may no longer run (`agent_hub.monitor.store.end_orphans`). The stale and recovered notices to the
@@ -121,6 +122,20 @@ def judge(connection: Connection, monitor: monitors.Monitor, now: datetime) -> D
     return Down(since, reason(connection, monitor), restart)
 
 
+def recovered(monitor: monitors.Monitor, now: datetime) -> bool:
+    """A monitor that `judge` no longer finds down is up again through a successful run: a person has not paused it,
+    its check has a version, and its newest successful run (`last_ok_at`, not before a person's resume `cap_since`)
+    is within the stale time. Decided from why it is no longer down, never by comparing `last_ok_at` (the report's
+    time) with `down_since` (the sweep's time): a run that succeeded just before the sweep told it down still ends the
+    episode with `Monitor #<n> läuft wieder.`"""
+    if monitor.check_version is None or (monitor.state, monitor.reason) == (monitors.PAUSED, monitors.PERSON):
+        return False
+    ok = monitor.last_ok_at
+    if ok is None or (monitor.cap_since is not None and ok < monitor.cap_since):
+        return False
+    return ok + rules.stale_after(monitor.interval_s) > now
+
+
 def _number(connection: Connection, task_id: UUID) -> str:
     found = connection.execute("SELECT number FROM hub.task WHERE id = %s", (task_id,)).fetchone()
     return "?" if found is None or found[0] is None else str(found[0])
@@ -158,7 +173,7 @@ def sweep(connection: Connection, task_id: UUID, now: datetime) -> list[UUID]:
         event = (messages.DOWN, down_text(number, down))
     elif down_since is not None and down is None:
         _tell(connection, task, None, None)
-        if monitor.last_ok_at is not None and monitor.last_ok_at >= down_since:
+        if recovered(monitor, now):
             event = (messages.UP, up_text(number))
     elif down is not None and down_restart == RUNNING and down.restart == FAILED:
         _tell(connection, task, down_since, FAILED)

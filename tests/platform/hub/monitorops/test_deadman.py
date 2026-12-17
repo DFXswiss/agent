@@ -140,6 +140,42 @@ def _handed_in_one_prompt(ops: Ops, orchestrator: str, task: str, texts: list[st
     assert {row["delivery_id"] for row in delivered_rows} == {listed["id"]}
 
 
+def test_up_when_the_run_that_ended_the_episode_was_reported_just_before_the_down(ops: Ops) -> None:
+    """Review 1, second round, point 2: a run that succeeded just before the sweep told the monitor down (its report's
+    `last_ok_at` written after the sweep read the monitor, so `last_ok_at` < `down_since`) still ends the episode with
+    the `up` message: the hub decides it from why the monitor is no longer down, not from comparing the two times."""
+    now = _now(ops)
+    _orchestrator(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    number = _number(ops, task)
+    _ok_at(ops, task, now - timedelta(minutes=20))
+    _sweep(ops, now)
+    assert [event for event, _text, _outcome in _messages(ops, task)] == ["down"]
+    [(since,)] = ops.desk.rows("SELECT down_since FROM hub.monitor WHERE task_id = %s", task)
+    reported = since - timedelta(seconds=2)
+    _ok_at(ops, task, reported)
+    _sweep(ops, now + timedelta(seconds=15))
+    assert _messages(ops, task)[1] == ("up", f"Monitor #{number} läuft wieder.", None)
+    assert ops.desk.rows("SELECT down_since FROM hub.monitor WHERE task_id = %s", task) == [(None,)]
+
+
+def test_no_up_when_a_person_resumed_without_a_run(ops: Ops) -> None:
+    """A monitor that is no longer down only because a person resumed it (`cap_since` after its last successful run)
+    ends its told state without the `up` message."""
+    now = _now(ops)
+    _orchestrator(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    _ok_at(ops, task, now - timedelta(minutes=20))
+    _sweep(ops, now)
+    assert [event for event, _text, _outcome in _messages(ops, task)] == ["down"]
+    ops.desk.execute("UPDATE hub.monitor SET cap_since = %s WHERE task_id = %s", now + timedelta(seconds=5), task)
+    _sweep(ops, now + timedelta(seconds=15))
+    assert [event for event, _text, _outcome in _messages(ops, task)] == ["down"]
+    assert ops.desk.rows("SELECT down_since FROM hub.monitor WHERE task_id = %s", task) == [(None,)]
+
+
 def test_a_message_is_never_superseded_by_a_notice_nor_a_notice_by_a_message(ops: Ops) -> None:
     """A `down` message and a newer `turn_end` notice of the same task are both listed and both delivered; a notice
     ordered after the report lists again, and the delivered message stays delivered."""

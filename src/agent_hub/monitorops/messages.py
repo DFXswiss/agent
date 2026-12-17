@@ -24,9 +24,10 @@ Two channels, both handed through the hub's notices of the kind `monitor` (`GET 
   main session is not live the message waits, and the monitor sweep places that orchestrator's main session again
   (`agent_hub.monitorops.orchestrator`).
 
-The hub reads no task title (they are sealed, KONZEPT E-62): every text names the task's number, times and fixed words
-only (04-crypto.md section 7). Every order and every outcome is audited `monitor.message` (actor the hub, the device,
-or the user of the test route; target the task, or the user for the test message).
+The hub reads no task title (sealed in the event `task.meta`, 04-crypto.md section 4.3): every text names the task's
+number, times and fixed words only (04-crypto.md section 7). Every order and every outcome is audited
+`monitor.message` (actor the hub, the device, or the user of the test route; target the task, or the user for the test
+message).
 
 Every function runs in the caller's transaction.
 """
