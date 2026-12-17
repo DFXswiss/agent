@@ -4,6 +4,7 @@ Status: Accepted (2026-12-11); amends [ADR-902](902-no-ci-before-review-1.md) (s
 workflows' release trigger, the cancellers and the guard's `workflow_run`)
 Amended by [ADR-1458](1458-a-merge-queue-checks-every-merge-into-develop.md): `platform-pr-check` also runs on the merge queue of develop (`merge_group`), and the canceller leaves out the merge queue's `gh-readonly-queue/**`.
 Amended by the addendum "A push to develop, staging or main starts no canceller run" below: the canceller's push trigger also leaves out exactly `develop`, `staging` and `main`.
+Amended by the addendum "No canceller run on a release commit" below: the push trigger runs only for a push that changes a file, and the close of a pull request into `staging` or `main` starts no run.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -195,3 +196,68 @@ The six groups stay one per target, a heavy suite a person started on develop, s
 No job name is a required check, and the merge queue keeps its run of `check`.
 The release pull request's light checks remain the push runs of its head, which no canceller touched before either.
 `tests/platform/test_ci_start_rule.py` pins the trigger, models GitHub's push filter (the last matching pattern decides, `*` stops at `/`, a filter of branches alone takes no tag) and checks which refs start a canceller run.
+
+## Addendum: no canceller run on a release commit
+
+### Context
+
+The exclusion above still let the six cancel checks onto release pull requests.
+A workflow run's check runs land on the commit the run ran for (its `head_sha`), and a job skipped by `if` is still a check run there, so no job condition hides them.
+Release pull request #1537 (`develop -> staging`, head `5518400`, the squash commit of #1530) carried four sets of the six skipped `cancel older runs (<target>) / nothing to run` checks, for example run 50164700882 of a push to `fix/agent-parity-github-pull-screen`.
+Each came from the creation of a feature branch at the tip of `develop`: GitHub runs the push workflows of a new branch on the commit it points at, and `ci-cancel.yml` matched every feature branch.
+The same happened at `33315c9` and `191b1ac`, the tips of `develop` before it.
+It does not matter who creates the branch: the platform's `github.create_branch`, `git push origin develop:<branch>` or the branch button of GitHub's web page.
+
+What else puts a canceller run on a commit (observed on GitHub in the runs named here):
+
+- The close of a pull request runs on the pull request's head commit, also when it was merged, not on the merge commit on its base: the close of #1498 (merged as `33315c9`) ran on its head `8c75672` (run 50168044018).
+  For a feature pull request that commit is the branch's own; for a release pull request it is the tip of `develop` or `staging`, the head of the release pull request itself.
+- A push of new commits runs on its newest commit, which no release pull request has as its head.
+
+### Options considered
+
+1. `pull_request` (`opened`, `synchronize`, `reopened`) instead of `push`.
+   Its runs also land on the pull request's head commit, not on the synthetic merge commit.
+   GitHub starts no `pull_request` run while a pull request has a merge conflict (`RELEASE_CONFLICT_RULE` in `tests/platform/test_ci_start_rule.py`), and none before a pull request exists, so a newer commit of a branch in conflict or without a pull request would cancel nothing.
+   The `branches` filter of `pull_request` names the base only, so a back-merge pull request whose head is `main` would get the checks on each new commit.
+   Rejected: it loses coverage and adds a new place for the checks.
+2. `pull_request_target`: the rule of this repository forbids it (`FORBIDDEN_EVENTS`; `docs/a38-guard.md`, "Installation without pull_request_target"), since allowing it on a public repository allows a write token for every such workflow.
+   Rejected.
+3. A schedule, `workflow_run`, `create` or `delete` canceller: such runs land on the tip of the default branch, `develop`, which is the head of the release pull request.
+   Rejected.
+4. A path filter on the push trigger (chosen).
+
+### Decision
+
+- The push trigger keeps its branches and gets `paths: ["**", ".*", ".*/**", "**/.*", "**/.*/**"]`, which matches every file, dot files included.
+  With a path filter GitHub starts a push run only when the push changes at least one file.
+  The creation of a branch at an existing commit changes none, so it starts no run, whoever creates the branch and at whatever commit.
+  A push with new commits changes files and runs on its newest commit, as before: the six groups, their keys and the cancellation of a branch's older runs are unchanged, also before a pull request exists, while it has a merge conflict, and for a branch whose pull request comes from a fork.
+- The close trigger gets `branches-ignore: [staging, main]`, so the close of a pull request into a release base starts no run.
+  Every pull request into `staging` or `main` so far was a release pull request of the bot (heads `develop` or `staging`).
+  Its close keyed its own `refs/pull/<n>/merge`, and no light workflow or heavy suite runs in such a group (they run on `push` of the long-lived branches, `workflow_dispatch`, `merge_group` and, for a heavy suite, `workflow_call` of the release suites on the push to `staging` only), so that close cancelled nothing.
+  The close of every other pull request, feature, fork or back-merge, cancels as before.
+
+### What a push without a changed file no longer does
+
+A push that changes no file - an empty commit pushed onto an existing branch, or a forced push to a commit with the same tree - starts no canceller run, so it no longer cancels the older runs of its branch at once.
+Such a push changes nothing a run tests; the older run goes on to its end, the next push with a change, the close of the pull request or a newer run of the same target in its own group still cancels it, and the guard reads only the checks of the current head.
+The signed empty initial commit of a new task branch is one of these pushes; nothing runs on a new branch yet, so nothing is lost there.
+
+### What stays
+
+A push that moves an existing feature branch to a commit that is or becomes a release head - a fast-forward of a branch without commits of its own to the tip of `develop`, or a forced reset to it - changes files and runs on that commit.
+No trigger of GitHub can tell such a push apart; it is rare and needs a person to move a branch onto `develop` on purpose.
+The checks already on a commit stay there; the change prevents new ones.
+GitHub documents that a workflow with a path filter does not run when a push changes no file; that the creation of a branch without a new commit is such a push is GitHub's observed behaviour (confirmed on this repository by the pull request of this addendum, below), not a sentence of the documentation, so `tests/platform/test_ci_start_rule.py` pins the filter and models it.
+
+### Verification
+
+The pull request of this addendum checked it on GitHub (its text names the runs, commits and probe branches):
+
+- The push of its commit that changed files started a canceller run.
+- The push of an empty commit on top started none.
+- A probe branch created at that empty commit started none; that alone proves little, since the commit changes no file against its parent.
+- The decisive probe: a branch created at an existing commit of the pull request that changes six files against its parent and carries the filter started no run either, while the pushes of other branches kept starting theirs.
+  So GitHub compares a new branch without a new commit as no change at all, not the commit with its parent.
+`tests/platform/test_ci_start_rule.py` pins both triggers, models GitHub's path filter (a run only when a changed file matches; a new branch without a new commit and an empty commit change none) and checks which pushes and closes start a canceller run.
