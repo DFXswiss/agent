@@ -2,12 +2,12 @@
 // 08-monitoring.md section 6.2), as a calm page with its sub-pages (ADR-796):
 //
 // - `/platform/fleet` (`PlatformFleetScreen`), the landing page: the figures – devices, online (with the paused ones),
-//   active sessions (with the active VMs), every VM (the inventory, with reserve, stopped and set aside), VMs that need
-//   attention (the hub's count of memory alarms), devices with low capacity – and at most ten devices as one row each
-//   (name; the hardware in columns of their own – type, model, chip and variant of the hardware name, the logical CPUs,
-//   the installed RAM and the size of the VM volume, `fleet-view.ts` "the hardware of a device" –; online and paused
-//   state in words, active work, every VM with its groups, warning, CPU and memory use as bars), ordered by a click on
-//   a column; the table scrolls sideways inside its frame from `md` on;
+//   active sessions (with the active VMs), every VM (the inventory, with reserve, stopped and set aside), devices with
+//   low capacity – and at most ten devices as one row each (name; the hardware in columns of their own – type, model,
+//   chip and variant of the hardware name, the logical CPUs, the installed RAM and the size of the VM volume,
+//   `fleet-view.ts` "the hardware of a device" –; online and paused state in words, active work, every VM with its
+//   groups in neutral words, the notice of the host, CPU and memory use of the host as bars), ordered by a click on a
+//   column; the table scrolls sideways inside its frame from `md` on;
 // - `/platform/fleet/all` (`PlatformFleetAllScreen`), every device with search, order and filters, its hardware in a
 //   line of its row;
 // - `/platform/fleet/:device` (`PlatformFleetDeviceScreen`), one device: its values (kind, state, reachability,
@@ -16,6 +16,13 @@
 //   (`runner.vm_broken`) –, each group closed unless it needs attention, with a search and a filter by state. Each VM
 //   shows its state in words, size (vCPU / RAM / disk), actual CPU and memory, uptime, organization and workgroup,
 //   its sessions or, for a work VM, its session.
+//
+// Device monitoring judges the physical host only (08-monitoring.md section 1.2): what these pages say about a device -
+// its figures, notice, bars, "needs attention", order and filters - comes from its host. A VM's memory light and alarms
+// and a VM set aside are VM monitoring: they show only on the page of one device, in the VM's group and line (the
+// drill-down), never on the landing page or the full list, never as a value of the device. The page of one device
+// names each host value as measured on the host, the macOS memory pressure and the host's swap as not measured (no
+// runner reports them), and the room for VMs apart from what the hub promised and queued for them (`hostValues`).
 //
 // Platform admins – the verified platform log grants them the role `operator` or `inviter` – see every device of the
 // platform (platform and org devices of every org). Anyone else gets the neutral "not available" page (06-web.md
@@ -42,7 +49,7 @@ import { meOrgs } from '../../../core/account/session';
 import { SEARCH_KEY, searchMatches } from '../../../core/calm/query';
 import { netRates } from '../../../core/monitoring/overview';
 import { actionErrorCode } from '../../../core/org/batch';
-import { DEVICE_PROFILE } from '../../../core/org/devices';
+import { DEVICE_PROFILE, memoryFigures } from '../../../core/org/devices';
 import {
   decertifyCommand,
   DEVICE_RETIREMENT,
@@ -74,6 +81,7 @@ import {
   hardwareOf,
   hardwareTotals,
   type HardwareTotals,
+  hostValues,
   NUMERIC_SORTS,
   vmCount,
   vmStateKey,
@@ -340,14 +348,13 @@ function DeviceState({ device }: { readonly device: FleetDevice }) {
   );
 }
 
-/** What is wrong with a device, in words: its hub cannot reach it, its capacity is low, VMs were set aside. Nothing
- *  for a device without any of them, so its card on a phone has no line "Notice" with nothing beside it. */
+/** What is wrong with the host of a device, in words: its hub cannot reach it, its capacity is low. Nothing for a
+ *  device without either, so its card on a phone has no line "Notice" with nothing beside it. A VM set aside is no
+ *  notice of its device (08-monitoring.md section 1.2): the row counts it among its VMs in neutral words (`VmTotal`). */
 function DeviceWarnings({ device }: { readonly device: FleetDevice }) {
   const { t } = useI18n();
-  const units = useUnits();
-  const broken = device.group_counts.broken;
   const reachable = device.latest?.reachable ?? null;
-  if (reachable !== false && !device.capacity_low && broken === 0) return null;
+  if (reachable !== false && !device.capacity_low) return null;
   return (
     <span
       className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm"
@@ -365,13 +372,6 @@ function DeviceWarnings({ device }: { readonly device: FleetDevice }) {
           plain="monitoring.capacity-low"
           testId="platform-fleet.device.capacity-low"
         />
-      )}
-      {broken > 0 && (
-        <span className="text-red-800" data-testid="platform-fleet.device.broken">
-          {broken === 1
-            ? t('platform-fleet.broken.one')
-            : t('platform-fleet.broken.many', { count: units.number(broken) })}
-        </span>
       )}
     </span>
   );
@@ -617,13 +617,8 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       value: units.number(counts.vms),
       hint: t('platform-fleet.figure.vms.hint'),
     },
-    // rule E-58: the hub's count of the VMs with a memory alarm, the one the warning below names – no sum of the page
-    {
-      id: 'attention',
-      label: t('platform-fleet.figure.attention'),
-      value: units.number(counts.alarms),
-      ...(counts.alarms > 0 && { tone: 'bad' as const }),
-    },
+    // no figure of VMs with a memory alarm: that is VM monitoring, shown at the VM on the device's page (08-monitoring.md
+    // section 1.2)
     {
       id: 'low',
       label: t('platform-fleet.figure.low'),
@@ -708,13 +703,6 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
   ];
   return (
     <>
-      {counts.alarms > 0 && (
-        <p className="rounded bg-red-50 p-3 text-red-900" role="status" data-testid="platform-fleet.memory-warning">
-          {counts.alarms === 1
-            ? t('platform-fleet.alarms.one')
-            : t('platform-fleet.alarms.many', { count: units.number(counts.alarms) })}
-        </p>
-      )}
       <Truncated fleet={fleet} />
       {items.length === 0 ? (
         <p className="text-gray-600" data-testid="platform-fleet.empty">
@@ -1190,6 +1178,91 @@ function Group(props: {
 
 const DEVICE_KEYS = [SEARCH_KEY, 'state'];
 
+/** The host values beside CPU, memory and disk (`hostValues`, 08-monitoring.md section 1.2): the free storage of the
+ *  VM volume the runner reports (a dash where it reports none), and the macOS memory pressure and the host's swap as
+ *  not measured – never a value of a VM in their place. */
+function HostOnly({ device }: { readonly device: FleetDevice }) {
+  const { t } = useI18n();
+  const units = useUnits();
+  const host = hostValues(device);
+  return (
+    <>
+      <Metric label={t('platform-fleet.host.disk-free')} testId="platform-fleet.device.disk-free">
+        {orNone(host.diskFreeBytes, units.bytes)}
+      </Metric>
+      <Metric label={t('platform-fleet.host.pressure')} testId="platform-fleet.device.pressure">
+        <span className="text-gray-600" data-measured="false">
+          {t('platform-fleet.host.not-measured')}
+        </span>
+      </Metric>
+      <Metric label={t('platform-fleet.host.swap')} testId="platform-fleet.device.swap">
+        <span className="text-gray-600" data-measured="false">
+          {t('platform-fleet.host.not-measured')}
+        </span>
+      </Metric>
+    </>
+  );
+}
+
+/** MiB of the hub's capacity figures as bytes. */
+const mibBytes = (mib: number): number => mib * 1024 * 1024;
+
+/** The room for VMs on the host as the runner reports it and the hub judges it (CAPACITY-STATE): the RAM really free
+ *  for VMs (a measurement) apart from the RAM promised to the VMs and the VMs waiting in the queue (reservations, not
+ *  use). Each figure only where the runner reports it; nothing at all for an older runner that reports none. An
+ *  offline device's figures are its last report, and the block says so. */
+function VmRoom({ device }: { readonly device: FleetDevice }) {
+  const { t } = useI18n();
+  const units = useUnits();
+  const headingId = useId();
+  const figures = memoryFigures(device.capacity);
+  const free = figures.measuredFree ?? figures.roomFree;
+  if (free === null && figures.promised === null && figures.queued === null) return null;
+  return (
+    <section
+      className="flex min-w-0 flex-col gap-2"
+      aria-labelledby={headingId}
+      data-testid="platform-fleet.device.room"
+    >
+      <h3 id={headingId} className="text-sm font-semibold">
+        {t('platform-fleet.room.title')}
+      </h3>
+      {!device.online && (
+        <p className="text-sm text-gray-700" data-testid="platform-fleet.device.room.offline">
+          {t('platform-fleet.room.offline')}
+        </p>
+      )}
+      <dl className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
+        {free !== null && (
+          <Metric label={t('platform-fleet.room.free')} testId="platform-fleet.device.room.free">
+            <span data-kind="measured">{units.bytes(mibBytes(free))}</span>
+          </Metric>
+        )}
+        {figures.promised !== null && (
+          <Metric label={t('platform-fleet.room.promised')} testId="platform-fleet.device.room.promised">
+            <span data-kind="reserved">
+              {t('platform-fleet.memory.value', {
+                used: units.bytes(mibBytes(figures.promised.used)),
+                total: units.bytes(mibBytes(figures.promised.max)),
+              })}
+            </span>
+          </Metric>
+        )}
+        {figures.queued !== null && (
+          <Metric label={t('platform-fleet.room.queued')} testId="platform-fleet.device.room.queued">
+            <span data-kind="reserved">
+              {t('platform-fleet.room.queued.value', {
+                count: units.number(figures.queued.vms),
+                memory: units.bytes(mibBytes(figures.queued.memory)),
+              })}
+            </span>
+          </Metric>
+        )}
+      </dl>
+    </section>
+  );
+}
+
 /** The values of a device (what its card showed) and its VMs in their groups. */
 function DeviceDetail({
   device,
@@ -1274,6 +1347,9 @@ function DeviceDetail({
           <LoadFigure load={device.load} testId="platform-fleet.device.load" />
           <Age item={device} testId="platform-fleet.device.age" />
         </div>
+        <p className="text-sm text-gray-700" data-testid="platform-fleet.device.host-note">
+          {t('platform-fleet.host.note')}
+        </p>
         <dl className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
           <Metric label={t('platform-fleet.col.active')} testId="platform-fleet.device.work">
             <ActiveWork device={device} />
@@ -1331,6 +1407,7 @@ function DeviceDetail({
               latest?.disk_share ?? null,
             )}
           </Metric>
+          <HostOnly device={device} />
           <Network item={device} testId="platform-fleet.device.network" />
           <Metric
             label={t(device.owner_org === null ? 'platform-fleet.orgs' : 'platform-fleet.owner')}
@@ -1354,6 +1431,7 @@ function DeviceDetail({
             )}
           </Metric>
         </dl>
+        <VmRoom device={device} />
       </section>
       <h2 className="font-semibold">{t('platform-fleet.vms')}</h2>
       <FilterBar
