@@ -2415,8 +2415,15 @@ describe('platform overview: device monitoring judges the physical host only (08
         deviceJson({
           online: false,
           stale: true,
-          // the runner sent no disk with this sample (`device.py`: no `df` answer)
-          latest: sample(old, { disk_used_bytes: null, disk_limit_bytes: null, disk_share: null }),
+          // the runner sent no disk with this sample (`device.py`: no `df` answer) and no memory (no `vm_stat` answer)
+          latest: sample(old, {
+            disk_used_bytes: null,
+            disk_limit_bytes: null,
+            disk_share: null,
+            mem_used_bytes: null,
+            mem_limit_bytes: null,
+            mem_share: null,
+          }),
           capacity: ROOM,
         }),
       ],
@@ -2434,8 +2441,35 @@ describe('platform overview: device monitoring judges the physical host only (08
     expect(within(device).getByTestId('platform-fleet.device.disk-free')).toHaveTextContent(
       /^Free disk \(VM volume\)90 GiB\(last report\)$/,
     );
+    // the memory the sample lacks stays a plain dash as well
+    const memory = within(device).getByTestId('platform-fleet.device.memory');
+    expect(memory).toHaveTextContent(/^Memory– of –$/);
+    expect(within(memory).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'false');
     // the values the old sample does carry are greyed
-    expect(within(device).getByTestId('platform-fleet.device.memory')).toHaveTextContent(/\(last report\)$/);
+    expect(within(device).getByTestId('platform-fleet.device.cpu')).toHaveTextContent(/\(last report\)$/);
+    expect(within(device).getByTestId('platform-fleet.device.uptime')).toHaveTextContent(/\(last report\)$/);
+  });
+
+  it('greys a memory of an old sample that names its total without the bytes in use', async () => {
+    const w = await adminWorld();
+    const old = new Date(Date.now() - 3_600_000).toISOString();
+    w.client.on(GET, () => ({
+      devices: [
+        deviceJson({
+          stale: true,
+          latest: sample(old, { mem_used_bytes: null, mem_limit_bytes: 8 * GIB, mem_share: null }),
+        }),
+      ],
+      vms: [],
+      orgs: [],
+      summary: { ...EMPTY_SUMMARY, devices: 1, online: 1 },
+    }));
+    mount(w, at, `/platform/fleet/${DEVICE}`);
+    const device = await screen.findByTestId('platform-fleet.device');
+    openDeviceValues();
+    const memory = within(device).getByTestId('platform-fleet.device.memory');
+    expect(memory).toHaveTextContent(/^Memory– of 8\.0 GiB\(last report\)$/);
+    expect(within(memory).getByTestId('platform-fleet.host-value')).toHaveAttribute('data-stale', 'true');
   });
 
   it('opens no device-only section for guest signals alone, only the VM groups', async () => {
