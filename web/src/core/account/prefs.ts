@@ -6,6 +6,8 @@
 // name – no secret keys, no other names, no content (those stay in memory or in the IndexedDB entries of `persist/`).
 // The bandwidth choice of the live browser picture (06-web.md section 5.4b) and the choice "Stay signed in" of the
 // sign-in page (rule E-40, on unless switched off) are kept here as well (one value for every user of this browser).
+// The locks of the collapsible monitoring sections (`core/calm/collapse.ts`) are kept per user: section ID → `open` or
+// `closed`, no content. A change of them is told to the listeners of `onCollapseLocks` of this page.
 // A storage that refuses access (private mode, quota) behaves as empty.
 export interface PrefStorage {
   getItem(key: string): string | null;
@@ -15,8 +17,12 @@ export interface PrefStorage {
 
 const PREFIX = 'agent-platform.';
 
+/** The key of the collapse locks of `userId` in the storage (the `storage` event of another tab names it). */
+export const collapseLocksKey = (userId: string): string => `${PREFIX}collapse-locks.${userId}`;
+
 export class Prefs {
   readonly #storage: PrefStorage | null;
+  readonly #lockListeners = new Set<() => void>();
 
   constructor(storage: PrefStorage | null) {
     this.#storage = storage;
@@ -123,5 +129,28 @@ export class Prefs {
 
   setBrowserBandwidth(value: string): void {
     this.#set('browser-bandwidth', value);
+  }
+
+  /** The locked collapsible sections of a user: section ID → `open` or `closed` (malformed data is empty). */
+  collapseLocks(userId: string): Record<string, string> {
+    return this.#record(`collapse-locks.${userId}`);
+  }
+
+  setCollapseLocks(userId: string, locks: Readonly<Record<string, string>>): void {
+    this.#set(`collapse-locks.${userId}`, Object.keys(locks).length === 0 ? null : JSON.stringify(locks));
+    this.collapseLocksChanged();
+  }
+
+  /** Tells the listeners that the collapse locks changed (here, or in another tab: its `storage` event). */
+  collapseLocksChanged(): void {
+    for (const listener of [...this.#lockListeners]) listener();
+  }
+
+  /** Listens to changes of the collapse locks; returns the end of listening. */
+  onCollapseLocks(listener: () => void): () => void {
+    this.#lockListeners.add(listener);
+    return () => {
+      this.#lockListeners.delete(listener);
+    };
   }
 }

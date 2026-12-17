@@ -6807,6 +6807,63 @@
     },
     {
       "method": "GET",
+      "path": "/v1/orgs/{org}/pulls/open-counts",
+      "name": "pulls-open-counts",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/pulls-open-counts.request.json",
+      "response": "api/pulls-open-counts.response.json",
+      "read_resource": "org.pull_open_counts",
+      "streaming": false,
+      "owner": "ADR-1516"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/pull-overview",
+      "name": "org-pull-overview",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-pull-overview.request.json",
+      "response": "api/org-pull-overview.response.json",
+      "read_resource": "org.pull_overview",
+      "streaming": false,
+      "owner": "ADR-1516"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/pull-overview",
+      "name": "org-pull-overview-put",
+      "section": "4.20",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-pull-overview-put.request.json",
+      "response": "api/org-pull-overview-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1516"
+    },
+    {
+      "method": "GET",
       "path": "/v1/orgs/{org}/pulls",
       "name": "pulls",
       "section": "4.20",

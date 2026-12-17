@@ -253,10 +253,12 @@ The review does not change files.
   Whether the ruleset is active is the owner's switch on GitHub; ADR-1471 names the command that switches it on and off.
 - **A merge never waives Review 2 or any fix** (owner decision of 2026-12-14, [ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), in the owner's words: „dir ist schon klar dass ein merge nicht bedeutet auf review 2 und allfällige fixes zu verzichten?“
   Before a merge, the Review 1 and Review 2 comments name exactly the head that is merged, and Review 2 reports zero defects.
+  The one exception is the visual baseline carry of ADR-1525 (below), whose reviews name the reviewed head and whose visual review names the merged head.
   The owner's amendment of 2026-12-17 ([ADR-1468](docs/platform/adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md)), in the owner's words: „macht das alles sinn? falls ja dann go“.
   For a task in the working mode `coordinator`, a carry-over record the hub wrote while its switch `coordinator_review_carry` was on counts as that run's comment of the merged head: the hub proved the task's own diff unchanged against the head of a clean review (the same tree on the same merge base, or the same patch-id of the own diff against the merge base).
   `github.merge`, auto-merge and the Ready rule still need comments of the head itself (ADR-1468 section 6); a person's merge of such a head leaves no obligation for a carried run.
   A review of an older head counts only where the A38 rule keeps it: every file changed after it ends with `.md` (point 2 of "Ready for review").
+  The one carry that counts for both runs of a merge is the visual baseline carry ([ADR-1525](docs/platform/adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)): only approved screenshot baseline PNGs of a pinned adopter changed after the reviewed head, and a visual review of exactly the merged head approved every one of them.
   A Review 2 the A38 guard carries over a head that only merged the base branch ([ADR-1193](docs/platform/adr/1193-reduced-review-of-merge-only-and-markdown-only-heads.md)) counts for Ready only, never for the merge: such a head needs a Review 1 and a Review 2 that both name it.
   Where the approval policy names a model for Review 2 of the base (`review2_model`), a Review 2 of another model does not count.
   An `n_a` Review 2 of a Markdown-only pull request names no model (its lanes carry none), so on such a base it does not count either: the merge is refused with `review2_model`, and a Review 2 with pass lanes of that model is needed.
@@ -295,6 +297,7 @@ The review does not change files.
   the owner's words: "du musst sicherstellen dass das vom agent hub gemacht wird, wenn du es machen musst ist es ein bug!"
   Where this file says "a human merges", the hub merges instead, by default and without any setting, every finished pull request into an allowed base (`develop`) - never a session or a model, only with the organization's separate merge account.
   Finished means, on exactly the current head: a Review 1 and a Review 2 comment of exactly that head without any defect (the same Review 2 as **Merge** above), every check ran and passed with the light checks included, no conflict, no draft and no draft hold, no current change request, a pull request text that keeps "Pull request text" below, and every other condition of ADR-695 §3.
+  The comments of a head the visual baseline carry keeps for the current head count as comments of that head (ADR-1525, **A merge never waives Review 2 or any fix** above).
   Every check run and status of the head and of GitHub's merge commit must have run and concluded success: a skipped, neutral or cancelled check fails.
   Left out are only the runs of the workflows the trusted `.github/pr-guard.json` lists in `lifecycle.ignored_workflows` (matched by check suite, whatever their conclusion) and, for a run without a check suite, the cancellers' skipped `nothing to run` job, plus the unexpanded matrix placeholder.
   A head with nothing but such runs does not pass (`none`), and workflow runs that do not read keep `failure`.
@@ -498,6 +501,17 @@ The runbook `docs/platform/runbooks/ci-controller.md` describes it.
   - What it is: The Playwright suite of the web client against the real hub with the merged browser coverage gate (up to 90 minutes).
   - Start by hand: `gh workflow run platform-web-e2e.yml --ref <branch>` (Actions -> platform-web-e2e -> Run workflow)
 
+### Default CI budget
+
+All automatic CI triggered by one push to a branch or one pull request update must use **at most 10 runner-minutes in total**.
+Sum the running time of all jobs across workflows, including parallel jobs and automatic follow-ups.
+Queue time does not count.
+
+Choose automatic checks by the risk of the change, the value of early feedback and the runner time they cost.
+Prioritize fast checks that catch consequential failures and avoid duplicate work.
+Move all work beyond the budget to manually triggered workflows.
+Required checks remain required even when run manually.
+
 ## Local CI report (A38)
 
 Pull requests in this repository follow the A38 process defined in
@@ -558,6 +572,7 @@ Ready for review requires all of:
 1. Signed commits on a branch in this repository or a fork of it, based on `develop`.
 2. The first review run is required.
    A later commit keeps that review when the current head still contains the reviewed commit, that commit is after the pull request base, and every file changed between it and the current head ends with `.md`.
+   It also keeps both review runs when every file changed after the reviewed commit is an approved screenshot baseline and a visual review of exactly the current head approved each ([docs/a38.md](docs/a38.md#visual-review-of-screenshot-baselines), ADR-1525).
    Quality/conformance reads this file and `REVIEW.md` first.
    The session that authored the diff does not sit those reviews.
    Two review runs are required.
@@ -607,6 +622,7 @@ Ready for review requires all of:
    That first comment stays valid for a later commit that still contains its head when that head is after the pull request base and every file changed between it and the current head ends with `.md`.
    Then mark the GitHub pull request ready for review (`isDraft=false`).
    The platform never takes that step without both reviews ([ADR-1298](docs/platform/adr/1298-no-ready-before-review-1-and-review-2.md)): `github.update_pull_request` with `draft` false, every path of the platform and `web.request` are refused with `rights_denied` and `ready_rule=<code>` unless a valid Review 1 and a clean Review 2 comment of exactly the current head exist.
+   A Review 1 and a Review 2 of a head the visual baseline carry keeps for the current head count as such (ADR-1525, point 2).
    For Ready through the platform `one_review_authors` waives no Review 2 either, and where the trusted .github/pr-guard.json sets `lifecycle.auto_ready` (as here) the platform never marks ready: a person does.
    The pull requests of a task are always opened as drafts (`new_pull_not_draft`); only the release pull requests of the CI controller are not (ADR-1298 decision 6).
    When spine and pr-review are attached, `agent allow --action pr-ready` only checks task state (`pushing` or `pr-review`); it is not the leave-draft verdict.

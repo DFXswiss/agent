@@ -246,6 +246,7 @@ The review follows item 4:
    A new head invalidates the local CI report.
    A review declaration stays valid when its head is the current head, or a commit after the pull request base that the current head still contains, every file changed between that commit and the current head ends with `.md`, and the comment was created after that named commit.
    The base commit itself, an older commit, an unrelated head, a diverged head, and an ancestor with a non-markdown change after it do not stay valid.
+   The one other change a declaration stays valid over is screenshot baselines of a pinned adopter, approved by a visual review of exactly the current head ([Visual review of screenshot baselines](#visual-review-of-screenshot-baselines)).
    If the guard cannot read that ancestry or the change list, the declaration does not count.
    A compare file list that is missing, malformed, or 300 entries long (GitHub's cap without a truncation flag) fails closed; an empty readable list counts as no changed files.
    A stale first-run declaration fails with `review head <a> is not the current head <b>`, naming both short heads; the return-to-draft comment keeps that sentence.
@@ -270,6 +271,43 @@ The review follows item 4:
 `agent allow --action pr-ready` only checks task state when spine is attached; it is not itself the leave-draft verdict.
 Leaving draft is **Ready for review**, not pull-request completion.
 
+### Visual review of screenshot baselines
+
+The workflow for a head that only refreshes screenshot baselines after both reviews passed ([ADR-1525](platform/adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md), [a38.md](a38.md#visual-review-of-screenshot-baselines)):
+
+1. Both code reviews of the reviewed head are clean: a Review 1 and a Review 2 comment with `defects` 0 that name it; without both nothing is carried.
+2. The new baselines come from the repository's own baseline workflow on the pull request's branch, in a commit that changes nothing else (in `DFXswiss/app` `visual-update.yml`, started with `github.workflow_dispatch` where its contract lists it, else by a person).
+3. A review session that did not author the change fetches the branch (`github.bundle`) and runs `agent a38 visual-record --repo <clone> --repository <owner/name> --reviewed <reviewed head> --head <new head> --images <dir>`.
+   The command reads git alone, refuses a range the gates would not carry (exit 2 with the reason: code, Markdown or configuration beside the baselines, a mode, symlink or executable bit, a file that is no whole PNG, a head that does not contain the reviewed head), and writes the image of each changed baseline at both heads into `<dir>`.
+4. The reviewer looks at every image pair; no build and no test suite runs for it.
+5. It runs the command again with `--result approved` (or `--result rejected --defects <n>`) and `--output <file>` and returns the file's text; a review session may not post comments.
+   The main session of the task posts it unchanged with `github.comment`, from the pull request author's account, as it posts the A38 review comments; findings of a rejection go into the comment's visible text or a second comment, never into the record.
+   When Review 1 and Review 2 name two different heads, each needs its own visual review, since each compares another range.
+6. The gates then count the Review 1 and Review 2 of the reviewed head for the new head: the approval gate and the guard for Ready, `github.merge`, the platform's Ready rule and auto-merge for the merge.
+   They count the visual review only when its poster is the platform's App `dfx-agent[bot]` or a person with write access to the repository (read from GitHub at each judgement), so the author of a fork or any account without write access never approves baselines.
+7. The light checks of the new head must run and pass, as for every head (next section).
+
+The carry ends with the next push: a head with new baselines needs a new visual review, and a head with any other change needs both code reviews.
+
+#### Starting the light checks of a carried head
+
+The CI gate of ADR-902 starts the light checks only for a Review 1 comment that names exactly the current head, and a visual review is none; in `DFXswiss/app` `.github/workflows/ci-after-review-1.yml` checks exactly that, also when it is run by hand.
+So, until the companion change below exists, the light checks of a carried head start in one of two ways:
+
+- A person starts the light workflow for exactly the head: `gh workflow run pr.yml --repo DFXswiss/app --ref <branch> -f pr=<number> -f head=<head sha> -f base=develop` (its first step fails a run whose branch moved).
+- A task in the working mode `coordinator`, while its switch is on, starts them with `github.workflow_dispatch` ([ADR-1478](platform/adr/1478-coordinator-light-checks-on-push.md)); every other task is refused (`light_not_coordinated`).
+
+No Review 1 comment is ever posted for a carried head to start its CI: that would present a code review that did not happen.
+
+#### Companion adoption in DFXswiss/app
+
+`DFXswiss/app` adopts the carry only with a change of its own, made by a person in that repository:
+
+- `.github/workflows/a38-guard.yml` pins the guard action to a commit of this repository (today `4893350b5f6317a3f04a7a2607b44e03187acc10`); the guard's status `A38 / report (develop)`, which the approval policy requires, carries nothing until the pin moves to a release that holds ADR-1525.
+- `.github/workflows/ci-after-review-1.yml` would start the light checks for a visual review of the current head only after a change that accepts the marker `<!-- A38-VISUAL-REVIEW:v1 -->` with the head, `approved` and `defects` 0, from a poster with write access or `dfx-agent[bot]`, while the guard counts the carry.
+  Until then the start is the person's or the coordinator's (above).
+- The guard workflow runs on A38 review and report comments, on a completed `PR CI` run and on its sweep; a visual review comment alone does not start it, so it judges a carried head after the light checks or at the next sweep.
+
 ## Merge / completion
 
 The client never merges.
@@ -281,6 +319,7 @@ The classes are tests only, a bug fix with its test, and a feature behind a feat
 A bug fix or a switched feature is declared in the pull request's text (`Auto-merge class: bugfix`, or `Auto-merge class: feature_off` with `Feature flag: <name>`), confirmed by Review 1 and Review 2 of the head (`Auto-merge class confirmed: <class>`) and checked by the hub on mechanical facts only.
 Finished means, on exactly its current head: Review 1 and Review 2 without a defect, checks that ran on it and all passed (the light checks among them), no conflict, no draft and no draft hold, no current change request, a pull request text that keeps the rule of CONTRIBUTING.md, and every other condition of ADR-695 §3.
 Both review comments name exactly that head and report the integer defects 0; every check run and status of the head and of GitHub's merge commit ran and concluded success, so a skipped, neutral or cancelled check fails.
+The one exception to the head the comments name is the visual baseline carry ([Visual review of screenshot baselines](#visual-review-of-screenshot-baselines)): the comments name the reviewed head, and the approved visual review names the merged head.
 Left out are only the runs of the workflows the trusted `.github/pr-guard.json` lists in `lifecycle.ignored_workflows` (matched by check suite, whatever their conclusion) and, for a run without a check suite, the cancellers' skipped `nothing to run` job, plus the unexpanded matrix placeholder.
 A head with nothing but such runs does not pass (`none`), and workflow runs that do not read keep `failure`.
 The hub merges with the method the base allows (a merge commit, else a squash; DFXswiss/agent: a squash) and tells the task's session when it merged, when GitHub or the device's own check right before the merge call refused it, and why a finished head cannot be merged.

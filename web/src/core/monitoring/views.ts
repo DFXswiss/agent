@@ -79,6 +79,7 @@ export const VIEW_PATTERNS = {
     '/o/:org/billing',
     '/o/:org/skills',
     '/o/:org/settings/task-handling',
+    '/o/:org/settings/pull-overview',
   ],
   'platform-invites': ['/platform/invites'],
   'platform-fleet': ['/platform/fleet', '/platform/fleet/all', '/platform/fleet/:device'],
@@ -102,6 +103,7 @@ export const VIEW_PATTERNS = {
     '/app',
     '/o/:org/repos',
     '/o/:org/repos/all',
+    '/o/:org/open-pulls',
     '/o/:org/repos/:owner/:name',
     '/o/:org/repos/:former',
     '/o/:org/messages',
@@ -122,6 +124,9 @@ export const VIEW_PATTERNS = {
     '/o/:org/t/:task/children',
     // the public page of the offers and prices (KONZEPT E-84 point 8)
     '/offers',
+    // the GitHub-shaped deep link of one pull request (PR-DEEP-LINK)
+    '/github/:owner/:repo/pull/:number',
+    '/github/:owner/:repo/pull/:number/all',
   ],
 } as const satisfies Record<string, readonly string[]>;
 

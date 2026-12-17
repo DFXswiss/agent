@@ -2323,6 +2323,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["prices", "assignments"],
     },
+    "org.pull_overview": {
+        "properties": {
+            "before_count": [{"type": "integer", "minimum": 0, "maximum": 50}],
+            "count": [{"type": "integer", "minimum": 0, "maximum": 50}],
+        },
+        "required": ["before_count", "count"],
+    },
     "org.task_handling": {
         "properties": {
             "orchestrator_model": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}],
@@ -2970,6 +2977,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.pull": {"properties": {}, "required": []},
     "read.org.pull_changes": {"properties": {}, "required": []},
     "read.org.pull_ignores": {"properties": {}, "required": []},
+    "read.org.pull_open_counts": {"properties": {}, "required": []},
+    "read.org.pull_overview": {"properties": {}, "required": []},
     "read.org.pulls": {"properties": {}, "required": []},
     "read.org.pulls_auto_fix": {"properties": {}, "required": []},
     "read.org.pulls_summary": {"properties": {}, "required": []},

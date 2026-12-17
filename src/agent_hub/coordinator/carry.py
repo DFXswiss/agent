@@ -84,7 +84,7 @@ TASK_PULL = (
     " p.number, p.head_sha, p.base, p.author, p.state, coalesce(r.private, true) AS private FROM hub.core_pull_task ct"
     " JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE ct.task_id = tm.task_id AND (ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL"
-    " AND r.unlisted_at IS NULL ORDER BY p.number DESC, p.read_at DESC LIMIT 1) x ON true"
+    " AND r.unlisted_at IS NULL AND r.coordinated ORDER BY p.number DESC, p.read_at DESC LIMIT 1) x ON true"
     " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND x.state = 'open'"
     " AND tm.driver_state->>'head' = x.head_sha AND tm.task_id > %s"
 )

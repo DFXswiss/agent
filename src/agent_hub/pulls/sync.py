@@ -22,6 +22,15 @@ alias has no mapping (`read_error` `alias_unmapped`: kept, never skipped). A pas
 
 Without `AGENT_HUB_CORE_REPOS_ORG` nothing is written. No GitHub call: the reader (ADR-1137 sections 2 and 3) fills
 the GitHub facts of these rows.
+
+The overview setting of that organization (`hub.core_pull_overview`, ADR-1516 section 2) adds the repositories it names
+that no entry of the file takes (a named entry or a mapped alias, compared in lower case): each is one more pair
+`(None, owner/name)` without branches, listed with `coordinated` false, so the reader reads it and no coordination of
+A38 takes it. Every pair of the file is `coordinated`; a repository that moves between the file and the setting keeps
+its row and only changes `coordinated`. A repository the setting no longer names is unlisted like one the file drops.
+The setting of any other organization lists nothing: the reader reads with the App of the core organization only.
+`sync_in` writes the list inside a caller's transaction, so an admin's change of the setting reaches the reader at once,
+without waiting for the next pass.
 """
 
 from __future__ import annotations
@@ -31,10 +40,11 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+from uuid import UUID
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
-from agent_hub.pulls import core_repos
+from agent_hub.pulls import core_repos, overview
 from agent_hub.pulls.core_repos import CoreRepo
 
 LOG = logging.getLogger("agent_hub.pulls")
@@ -86,9 +96,29 @@ def targets(entries: Sequence[CoreRepo], aliases: Mapping[str, str]) -> list[tup
     return found
 
 
-def _list_repo(connection: Any, org_id: str, pair: Pair, listed: Mapping[Pair, str], now: datetime) -> tuple[str, str]:
-    """The listed row of `pair` (`id`, how it came): `kept`, `relisted` or `listed` (module docstring, step 3)."""
+def overview_entries(names: Sequence[str], wanted: Sequence[tuple[CoreRepo, Pair]]) -> list[CoreRepo]:
+    """The repositories of the overview setting that no pair of the file takes (module docstring), each once, in the
+    setting's order, as entries without branches."""
+    taken = {full_name for _, (_, full_name) in wanted if full_name is not None}
+    found: list[CoreRepo] = []
+    for name in names:
+        lower = name.lower()
+        if lower not in taken:
+            taken.add(lower)
+            found.append(CoreRepo(lower, None, (), ()))
+    return found
+
+
+def _list_repo(
+    connection: Any, org_id: str, pair: Pair, listed: Mapping[Pair, str], now: datetime, *, coordinated: bool
+) -> tuple[str, str]:
+    """The listed row of `pair` (`id`, how it came): `kept`, `relisted` or `listed` (module docstring, step 3), with
+    `coordinated` as given."""
     if pair in listed:
+        connection.execute(
+            "UPDATE hub.core_repo SET coordinated = %s WHERE id = %s AND coordinated <> %s",
+            (coordinated, listed[pair], coordinated),
+        )
         return listed[pair], "kept"
     alias, full_name = pair
     again = connection.execute(
@@ -97,13 +127,16 @@ def _list_repo(connection: Any, org_id: str, pair: Pair, listed: Mapping[Pair, s
         (org_id, alias, full_name),
     ).fetchone()
     if again is not None:
-        connection.execute("UPDATE hub.core_repo SET listed_at = %s, unlisted_at = NULL WHERE id = %s", (now, again[0]))
+        connection.execute(
+            "UPDATE hub.core_repo SET listed_at = %s, unlisted_at = NULL, coordinated = %s WHERE id = %s",
+            (now, coordinated, again[0]),
+        )
         return str(again[0]), "relisted"
     row_id = new_id(now)
     connection.execute(
-        "INSERT INTO hub.core_repo (id, org_id, full_name, alias, listed_at, read_error)"
-        " VALUES (%s, %s, %s, %s, %s, %s)",
-        (row_id, org_id, full_name, alias, now, ALIAS_UNMAPPED if full_name is None else None),
+        "INSERT INTO hub.core_repo (id, org_id, full_name, alias, listed_at, read_error, coordinated)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        (row_id, org_id, full_name, alias, now, ALIAS_UNMAPPED if full_name is None else None, coordinated),
     )
     return row_id, "listed"
 
@@ -130,11 +163,21 @@ def _list_branches(connection: Any, org_id: str, repo_id: str, branches: Sequenc
 
 
 def write_list(
-    connection: Any, org_id: str, entries: Sequence[CoreRepo], aliases: Mapping[str, str], now: datetime
+    connection: Any,
+    org_id: str,
+    entries: Sequence[CoreRepo],
+    aliases: Mapping[str, str],
+    now: datetime,
+    *,
+    overview_names: Sequence[str] = (),
 ) -> SyncResult:
-    """Write `entries` for `org_id` (module docstring) in the caller's transaction."""
+    """Write `entries` and the repositories of the overview setting `overview_names` for `org_id` (module docstring) in
+    the caller's transaction."""
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_KEY,))
-    wanted = targets(entries, aliases)
+    core = targets(entries, aliases)
+    extra = [(entry, (None, str(entry.repo))) for entry in overview_entries(overview_names, core)]
+    wanted = [*core, *extra]
+    coordinated = {pair: True for _, pair in core} | {pair: False for _, pair in extra}
     pairs = {pair for _, pair in wanted}
     listed: dict[Pair, str] = {}
     unlisted: list[str] = []
@@ -156,7 +199,7 @@ def write_list(
     added: list[str] = []
     relisted: list[str] = []
     for entry, pair in wanted:
-        row_id, how = _list_repo(connection, org_id, pair, listed, now)
+        row_id, how = _list_repo(connection, org_id, pair, listed, now, coordinated=coordinated[pair])
         if how == "listed":
             added.append(entry.key)
         elif how == "relisted":
@@ -173,7 +216,44 @@ def sync_repos(context: Any) -> SyncResult | None:
         return None
     entries = core_repos.load()
     with transaction(context.pool) as connection:
-        result = write_list(connection, org_id, entries, context.config.core_repo_aliases, context.clock())
+        result = write_list(
+            connection,
+            org_id,
+            entries,
+            context.config.core_repo_aliases,
+            context.clock(),
+            overview_names=_locked_setting(connection, org_id),
+        )
+    _log(result)
+    return result
+
+
+def _locked_setting(connection: Any, org_id: UUID | str) -> list[str]:
+    """The overview setting of `org_id`, read under the lock of the list: a change of the setting that commits while a
+    pass waits for the lock is the one the pass writes, never an older setting read before it (the lock is reentrant
+    within the transaction, so `write_list` takes it again without waiting)."""
+    connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK_KEY,))
+    return overview.setting(connection, org_id)
+
+
+def sync_in(connection: Any, config: Any, org_id: UUID, now: datetime) -> SyncResult | None:
+    """Write the list of the core organization inside the caller's transaction after a change of its overview
+    setting (module docstring); None for every other organization and without `AGENT_HUB_CORE_REPOS_ORG`."""
+    if config.core_repos_org is None or str(org_id) != str(config.core_repos_org):
+        return None
+    result = write_list(
+        connection,
+        str(org_id),
+        core_repos.load(),
+        config.core_repo_aliases,
+        now,
+        overview_names=_locked_setting(connection, org_id),
+    )
+    _log(result)
+    return result
+
+
+def _log(result: SyncResult) -> None:
     if result.listed or result.relisted or result.unlisted:
         LOG.info(
             "pulls.sync listed=%d relisted=%d unlisted=%d",
@@ -181,4 +261,3 @@ def sync_repos(context: Any) -> SyncResult | None:
             len(result.relisted),
             len(result.unlisted),
         )
-    return result

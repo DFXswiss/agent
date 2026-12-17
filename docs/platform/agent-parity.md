@@ -880,6 +880,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/pulls, screens/task ("Who worked on it" of a row and "Who worked on a pull request?" of the workgroup view: every task and session that took part in a pull request with its roles and times, ADR-650; the responsible task and person first, PR-LIST-OPEN)
   - Command: `pr show --wg --no-status` (its field involved), `pr who` (who made it, in every readable workgroup at once, ADR-930), `pr responsible` (the responsible task and person, then the other tasks, PR-LIST-OPEN)
   - State: done
+- Action: pr-deep-link
+  - Screen: screens/github-pull (the overview of one pull request opened by its GitHub-shaped address `/github/:owner/:repo/pull/:number` and its sub-page of every link `.../all`: its links in every organization and workgroup the user reads with their rows, the responsible task and person, PR-DEEP-LINK)
+  - Command: `pr show` (the pull request by its address; without a workgroup every workgroup the person reads, with the links and their state), `pr responsible` (the responsible task and person, then the other tasks)
+  - State: done
 - Action: pr-link-address
   - Screen: screens/pulls, screens/task (paste a pull-request address: link it to a task; an existing link is shown with its task, never moved)
   - Command: `pr link --task`
@@ -1215,6 +1219,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 - Action: repo-overview
   - Screen: screens/repos (the central repository overview: per core repository open pull requests, drafts, conflicts, red CI, ready to merge, open issues, CI of develop / staging / main, the reader's state, the total row; one repository's pull requests with filters and pages; live; ADR-1035 section 7, ADR-1137 sections 7 and 9; `repo watch`, retired there, has no screen)
   - Command: `repo overview --org --repo --summary --fields --class --author --no-task --release --since`, `repo watch list --org`, `repo watch add --org --wg`, `repo watch remove --org`
+  - State: done
+- Action: open-pulls
+  - Screen: screens/open-pulls (the open pull request overview: only the table of the repositories of the organization's setting with GitHub's open pull requests, a dash where the hub holds no count; live; ADR-1516 section 4)
+  - Command: `api GET /v1/orgs/{org}/pulls/open-counts`
+  - State: done
+- Action: pull-overview-setting
+  - Screen: screens/pull-overview (the organization's list of the repositories of that overview, one `owner/name` per line; an admin saves it, a member reads it; ADR-1516 section 1)
+  - Command: `api GET /v1/orgs/{org}/pull-overview`, `api PUT /v1/orgs/{org}/pull-overview --body -`
   - State: done
 - Action: pull-ignores
   - Screen: screens/repos ("Ignore", "Unignore" and "Show ignored" on a repository's page: a person's own list of ignored core pull requests, left out of that person's lists, counts and changes; ADR-1035 amendment 1 as ADR-1137 re-keys it)
@@ -1587,6 +1599,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: repo-overview
 - Route: `GET /v1/orgs/{org}/pulls/ignores`
   - Actions: pull-ignores
+- Route: `GET /v1/orgs/{org}/pulls/open-counts`
+  - Actions: open-pulls
+- Route: `GET /v1/orgs/{org}/pull-overview`
+  - Actions: pull-overview-setting
+- Route: `PUT /v1/orgs/{org}/pull-overview`
+  - Actions: pull-overview-setting
 - Route: `POST /v1/orgs/{org}/pulls/ignores`
   - Actions: pull-ignores
 - Route: `POST /v1/orgs/{org}/pulls/ignores/{id}/remove`

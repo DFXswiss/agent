@@ -41,6 +41,9 @@ const OUTSIDE: Readonly<Record<string, string>> = {
   '/support/:org/:wg/:task': 'a task of a released workgroup, below the support page',
   '/monitors': 'the monitors of the user (ADR-940 P4), the link "All monitors" of a task\'s monitor block',
   '/monitors/all': 'the full list of the monitors, below the page "Monitors"',
+  '/github/:owner/:repo/pull/:number':
+    'the GitHub-shaped deep link of one pull request (PR-DEEP-LINK), reached by its address, which a person pastes',
+  '/github/:owner/:repo/pull/:number/all': 'every link of that pull request, below its overview: "Show all {n}"',
 };
 
 /** Each view and the one module that renders it. */
@@ -78,6 +81,11 @@ const VIEWS: Readonly<Record<string, string>> = {
   ChildrenPage: 'src/ui/screens/task/work/ChildrenScreen.tsx',
   // ADR-1012: how a task is handled, its one line and change on the tab "Details"
   TaskHandling: 'src/ui/task-tabs/details/DetailsTab.tsx',
+  // ADR-1516: GitHub's open pull requests per repository of the organization's setting, on its own page only (the
+  // narrow exception to E-61 of ADR-1516 section 4: the repositories page keeps its own count "Open"), and the
+  // setting on its page of the category "Organization"
+  OpenPullsScreen: 'src/ui/screens/open-pulls/routes.tsx',
+  PullOverviewScreen: 'src/ui/screens/pull-overview/routes.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   // ADR-695: the auto-merge switch and merge account of a workgroup, and the auto-merge of one linked pull request
@@ -504,6 +512,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
   '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
   '/o/:org/devices': ['src/ui/screens/home/Actions.tsx', 'src/ui/screens/monitoring/MonitoringScreen.tsx'],
+  // the open pull request overview (ADR-1516): from the page of its setting, whose list it shows
+  '/o/:org/open-pulls': ['src/ui/screens/pull-overview/PullOverviewScreen.tsx'],
   // the monitoring page: from the device capacity on the start page (ADR-1291), and the way back of its sub-page of
   // the entries assigned to no device
   '/o/:org/monitoring': [
@@ -732,6 +742,11 @@ const SUB_PAGES: Readonly<
   '/o/:org/milestones/:milestone/items': {
     landing: '/o/:org/milestones/:milestone',
     module: 'src/ui/screens/milestones/MilestoneScreen.tsx',
+  },
+  // every link of one pull request opened by its GitHub-shaped address (PR-DEEP-LINK): its overview shows the first ten
+  '/github/:owner/:repo/pull/:number/all': {
+    landing: '/github/:owner/:repo/pull/:number',
+    module: 'src/ui/screens/github-pull/PullDeepLinkScreen.tsx',
   },
   // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository and one repository's pull requests
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },

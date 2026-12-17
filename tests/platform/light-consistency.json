@@ -22,6 +22,7 @@
     "tests/platform/hub/outbox/test_cut_transition_schema.py",
     "tests/platform/hub/pulls/test_a38_review_parity.py",
     "tests/platform/hub/pulls/test_core_repos_doc.py",
+    "tests/platform/hub/pulls/test_coordinated_reads.py",
     "tests/platform/hub/telemetry/test_views.py",
     "tests/platform/images/test_files.py",
     "tests/platform/images/test_harness_rules.py",
@@ -44,6 +45,7 @@
     "tests/platform/runner/requests/test_shape.py",
     "tests/platform/runner/test_model_credentials_never.py",
     "tests/platform/runner/test_vm_size.py",
+    "tests/platform/test_a38_visual_copy.py",
     "tests/platform/test_agent_ci_check.py",
     "tests/platform/test_agent_parity.py",
     "tests/platform/test_agent_person_parity.py",
@@ -112,6 +114,7 @@
     "tests/core/work/types.test.ts",
     "tests/scripts/calm-allow.test.ts",
     "tests/scripts/calm-c2.test.ts",
+    "tests/scripts/calm-c3.test.ts",
     "tests/scripts/list-markup.test.ts",
     "tests/scripts/page-budget.test.ts",
     "tests/scripts/volume-completeness.test.ts"
