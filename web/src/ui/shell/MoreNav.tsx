@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'react-router-dom';
 import { useI18n } from '../i18n';
 import type { NavEntry } from '../nav';
-import { Sheet } from '../responsive/Sheet';
+import { DialogActions, Sheet } from '../responsive/Sheet';
 import { NavBadge, useMenuLinks } from './Nav';
 
 const BAR_IDS = ['home', 'orchestrator', 'work'];
@@ -45,14 +45,16 @@ export default function MoreNav({
           </li>
         ))}
       </ul>
-      <button
-        type="button"
-        className="mt-auto min-h-11 rounded border border-gray-300 px-4"
-        onClick={onClose}
-        data-testid="shell.more.close"
-      >
-        {t('shell.more.close')}
-      </button>
+      <DialogActions>
+        <button
+          type="button"
+          className="min-h-11 rounded border border-gray-200 bg-white px-4 font-medium text-gray-900 hover:border-gray-400"
+          onClick={onClose}
+          data-testid="shell.more.close"
+        >
+          {t('shell.more.close')}
+        </button>
+      </DialogActions>
     </Sheet>,
     document.body,
   );

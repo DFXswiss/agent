@@ -40,7 +40,7 @@ async function visit(page: Page, path: string): Promise<void> {
 
 async function showBoardCard(page: Page, title: string, column: 'waiting' | 'working' | 'no_agent' | 'closed') {
   const chooser = page.getByRole('group', { name: 'Board column' });
-  const phone = page.viewportSize()!.width < 768;
+  const phone = page.viewportSize()!.width < 861;
   if (phone) {
     await expect(chooser).toBeVisible();
     const labels = {
@@ -286,7 +286,7 @@ test('a member sees the tasks of the workgroups they can read, never those of an
     ['closed', 'Completed'],
   ] as const;
   const chooser = page.getByRole('group', { name: 'Board column' });
-  const phone = page.viewportSize()!.width < 768;
+  const phone = page.viewportSize()!.width < 861;
   if (phone) {
     await expect(chooser).toBeVisible();
     const buttons = chooser.getByRole('button');
@@ -322,7 +322,7 @@ test('a member sees the tasks of the workgroups they can read, never those of an
     await expect(workingCard).toContainText('Research');
     await expect(noAgentCard).toContainText(longTitle);
   }
-  for (const width of [360, 768, 1024]) {
+  for (const width of [360, 861, 1100]) {
     await page.setViewportSize({ width, height: 900 });
     const card = await showBoardCard(page, longTitle, 'no_agent');
     await expect(card).toBeVisible();

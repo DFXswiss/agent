@@ -97,7 +97,7 @@ export function Nav({ entries = navEntries() }: { readonly entries?: readonly Na
           return (
             <li key={link.id}>
               <Link
-                className="flex min-h-11 min-w-11 items-center justify-center gap-3 rounded font-medium text-gray-600 hover:bg-gray-50 hover:text-gray-900 aria-[current=page]:bg-blue-50 aria-[current=page]:text-blue-800 lg:justify-start lg:px-3"
+                className="flex min-h-11 min-w-11 items-center justify-center gap-4 rounded font-medium text-gray-600 hover:text-gray-900 aria-[current=page]:bg-blue-50 aria-[current=page]:text-blue-800 lg:justify-start lg:px-4"
                 to={link.to}
                 title={link.label}
                 aria-labelledby={label}

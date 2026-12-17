@@ -116,7 +116,7 @@ test('every signed-in route passes the layout, touch-target and accessibility ch
   const invite = await layoutProblems(page);
   if (invite.length > 0) problems['members invite dialog'] = invite;
   await page.keyboard.press('Escape');
-  if (page.viewportSize()!.width < 768) {
+  if (page.viewportSize()!.width < 861) {
     await page.getByTestId('shell.bottom.more').click();
     await expect(page.getByTestId('shell.more')).toBeVisible();
     const more = await layoutProblems(page);

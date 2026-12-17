@@ -4866,7 +4866,7 @@ The long-task monitor
   Pages outside the tree are reached from the page they belong to, each named with how it is reached in the list of
   pages outside the main navigation of `one-place.test.tsx`; among them the page "Monitors" and its full list (§5.1d),
   reached from the link "All monitors" of a task's monitor block.
-- Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px.
+- Mobile-first Tailwind; breakpoints `sm` 640, `md` 861, `lg` 1100 px (the widths of the DFX Work design: the phone layout up to 860 px, the icon rail from 861 px, the full sidebar from 1100 px).
   Below `md`: a white bottom navigation with a
   24 px icon above each label (Home, Orchestrator (the hosted orchestrator, ADR-320), Tasks (the overview of §5.1a, the
   category "Tasks"), Notifications, More); the other top-level items – AI subscriptions, Community, Organization,
