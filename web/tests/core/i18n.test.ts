@@ -1,10 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
+import errorCodes from '../../src/core/i18n/errors.codes.json';
 import {
   buildCatalogs,
   catalogs,
   createI18n,
   errorCatalogs,
   errorMessage,
+  errorTextsLoaded,
+  loadErrorTexts,
   formatEventTime,
   formatCompact,
   formatCompactCount,
@@ -76,7 +79,46 @@ describe('catalogs', () => {
   });
 });
 
+describe('error texts, a lazy chunk per locale (06-web.md section 12.2)', () => {
+  it('are empty until loaded, then hold every code of errors.codes.json', async () => {
+    const saved = errorCatalogs.de;
+    errorCatalogs.de = {};
+    try {
+      expect(errorTextsLoaded('de')).toBe(false);
+      expect(createI18n('de').error('unavailable')).toMatchObject({ known: false, title: 'Unerwarteter Fehler' });
+      expect(await loadErrorTexts('de')).toBe(true);
+      expect(errorTextsLoaded('de')).toBe(true);
+      expect(Object.keys(errorCatalogs.de)).toEqual(errorCodes);
+      expect(createI18n('de').error('unavailable')).toMatchObject({ known: true, title: 'Dienst nicht verfügbar' });
+    } finally {
+      errorCatalogs.de = saved;
+    }
+  });
+
+  it('load once: a loaded locale does not load again', async () => {
+    await loadErrorTexts('en');
+    const load = () => Promise.reject(new Error('must not load'));
+    expect(await loadErrorTexts('en', load)).toBe(true);
+  });
+
+  it('keep the generic message when the chunk cannot be loaded, and load on the next call', async () => {
+    const saved = errorCatalogs.en;
+    errorCatalogs.en = {};
+    try {
+      expect(await loadErrorTexts('en', () => Promise.reject(new Error('chunk unavailable')))).toBe(false);
+      expect(errorTextsLoaded('en')).toBe(false);
+      expect(createI18n('en').error('unavailable')).toMatchObject({ code: 'unavailable', known: false });
+      expect(await loadErrorTexts('en', () => Promise.resolve({ default: saved }))).toBe(true);
+      expect(errorCatalogs.en).toBe(saved);
+    } finally {
+      errorCatalogs.en = saved;
+    }
+  });
+});
+
 describe('error messages', () => {
+  beforeAll(() => Promise.all([loadErrorTexts('de'), loadErrorTexts('en')]));
+
   it('returns the catalog entry of a known code', () => {
     expect(errorMessage(errorCatalogs, catalogs.de, 'de', 'platform_root_mismatch')).toEqual({
       code: 'platform_root_mismatch',
@@ -138,6 +180,8 @@ describe('formats', () => {
 });
 
 describe('createI18n', () => {
+  beforeAll(() => loadErrorTexts('de'));
+
   it('binds translation and errors to the locale', () => {
     const i18n = createI18n('de');
     expect(i18n.locale).toBe('de');

@@ -30,14 +30,19 @@ describe('gen-errors', () => {
   it('writes, then confirms up-to-date catalogs', () => {
     const { dir, enums, texts } = scratch();
     const options = { enumsDir: enums, textsFile: texts, outDir: dir };
-    expect(generate({ ...options, check: true })).toHaveLength(2);
-    expect(generate(options)).toHaveLength(2);
+    expect(generate({ ...options, check: true })).toHaveLength(3);
+    expect(generate(options)).toHaveLength(3);
     expect(generate({ ...options, check: true })).toEqual([]);
     expect(JSON.parse(readFileSync(join(dir, 'errors.de.json'), 'utf8'))).toEqual({
       a_code: TEXT,
       b_code: TEXT,
       c_code: TEXT,
     });
+    // the codes alone, for the first load (the texts are lazy chunks)
+    expect(JSON.parse(readFileSync(join(dir, 'errors.codes.json'), 'utf8'))).toEqual(['a_code', 'b_code', 'c_code']);
+    // a stale list of codes alone is found as well
+    writeFileSync(join(dir, 'errors.codes.json'), '[]\n');
+    expect(generate({ ...options, check: true })).toEqual([join(dir, 'errors.codes.json')]);
   });
 
   it('refuses missing, invalid and unknown texts', () => {
