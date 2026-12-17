@@ -340,6 +340,18 @@ def test_a_later_review_1_waits_for_its_scope_and_names_it() -> None:
     assert (second.order.kind, second.order.scope) == ("review_2", None)  # Review 2 stays a full review
 
 
+def test_a_carried_head_that_needs_its_own_review_1_gets_the_scope() -> None:
+    """A carried Review 1 whose light checks did not start falls back to the head's own Review 1 (ADR-1468): that job
+    names the hub's scope (ADR-1476); while the carried Review 1 counts, the scope is not used."""
+    both = replace(observed(judged(1), judged(2)), scope=scoped())
+    found = facts(carriable=frozenset({1, 2}), scopable=True, scope_on=True, ci="pending")
+    waiting = step(found, both)
+    assert (waiting.step, waiting.order) == ("checks", None)  # the carried reviews count: no review job
+    own = step(found, waiting, machine.LIGHT_WAIT + timedelta(seconds=1))
+    assert own.order is not None
+    assert (own.own_review1, own.order.kind, own.order.scope) == (True, "review_1", scoped())
+
+
 def test_a_scope_survives_the_json_and_an_older_state_reads() -> None:
     state = replace(observed(), scope=scoped(base_from="1" * 40, base_to="2" * 40, findings=(52, 41)))
     assert State.of(state.json(NOW)) == state

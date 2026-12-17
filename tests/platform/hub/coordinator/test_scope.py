@@ -158,7 +158,7 @@ def _context(ops: Ops, now: datetime, switches: Switches = ON) -> Any:
 
 def test_a_later_head_is_due_with_its_reviewed_head_and_findings(ops: Ops) -> None:
     """Due: the last clean Review 1 of the author on another head, the review comments with defects since it on other
-    heads; not due once the head has its own Review 1 or the hub carried Review 1 over."""
+    heads; also with a carried Review 1, not once the head has its own Review 1."""
     task, _session_id, repo, now = _observed(ops)
     earlier = now - timedelta(hours=1)
     _reviewed(ops, repo, 2, "defects", comment=303, head="d" * 40, at=earlier + timedelta(minutes=5), author="dev-x")
@@ -178,7 +178,8 @@ def test_a_later_head_is_due_with_its_reviewed_head_and_findings(ops: Ops) -> No
     carried = machine.Carry(1, "carried", OLD, 301, store.in_ms(now), "tree", "1" * 40)
     with ops.hub.pool.connection() as connection, connection.transaction():
         assert carry.keep(connection, UUID(task), HEAD, [carried], now)
-        assert scope.due(connection) == ([], store.FIRST)  # Review 1 is carried: nothing to scope
+        # a carried Review 1 is scoped too: its head may yet need its own Review 1 (`own_review1`)
+        assert scope.due(connection) == ([item], store.FIRST)
     _reviewed(ops, repo, 1, "no_defect", comment=305, head=HEAD, at=now, author="dev-four")
     with ops.hub.pool.connection() as connection:
         assert scope.due(connection) == ([], store.FIRST)  # a Review 1 comment of the head

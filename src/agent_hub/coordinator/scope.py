@@ -6,9 +6,11 @@ reviewed head, the touched files and the open findings; Review 2 stays a full re
 
 - **Due** (`due`, `judge_due`): in the reader's pass after the carry-over (`agent_hub.coordinator.carry`), on its loop
   and budget, at most every `carry.PASS_SECONDS` and `carry.PER_PASS` tasks at a time, while the switch is on: the tasks
-  with the mode on whose state is at the pull request's current head in the step `observe`, with no scope yet, no Review
-  1 comment of the head, no carried Review 1, and an earlier head with a clean Review 1 of the pull request's author
-  (`carry.candidates`: the last reviewed head). Each pass goes on after the last task it looked at.
+  with the mode on whose state is at the pull request's current head (not `done` or `closed`), with no scope yet, no
+  Review 1 comment of the head, and an earlier head with a clean Review 1 of the pull request's author
+  (`carry.candidates`: the last reviewed head). A head whose Review 1 the hub carried over is scoped too: when its light
+  checks do not start, it gets its own Review 1 (`machine.State.own_review1`), and that job names the scope. Each pass
+  goes on after the last task it looked at.
 - **Findings** (`findings`): the review comments with defects on other heads of the pull request since that Review 1,
   newest first, at most `FINDINGS_MAX` - a Review 2 that found defects, or a record a person posted; Review 1 posts only
   clean records, so its findings went to the session in the review job and are fixed in the head.
@@ -49,7 +51,7 @@ from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
 from agent_hub.sessions.taskstate import TaskRow
 
 from . import carry, store
-from .machine import CARRIED, FULL, OBSERVE, SCOPED, Scope, State
+from .machine import FULL, SCOPED, Scope, State
 
 Connection = psycopg.Connection[Any]
 FILES_MAX = 100
@@ -60,8 +62,8 @@ CUT, WIDE, UNREAD = "cut", "wide", "unread"
 REASONS = (CUT, WIDE, UNREAD)
 """Why a scope is `full` (module docstring, "Judged")."""
 _DUE = (
-    carry.TASK_PULL
-    + " AND tm.driver_state->>'step' = %s AND coalesce(tm.driver_state->'scope', 'null'::jsonb) = 'null'::jsonb"
+    carry.TASK_PULL + " AND tm.driver_state->>'step' NOT IN ('done', 'closed')"
+    " AND coalesce(tm.driver_state->'scope', 'null'::jsonb) = 'null'::jsonb"
     " ORDER BY tm.task_id LIMIT %s"
 )
 _FINDINGS = (
@@ -92,13 +94,12 @@ def due(connection: Connection, limit: int = carry.PER_PASS, after: UUID = store
     """The due tasks among at most `limit` tasks from the one after `after` on (module docstring, "Due"), and where the
     next pass goes on: after the last task looked at when `limit` were looked at, else from the first."""
     found: list[Due] = []
-    rows = connection.execute(_DUE, (store.MODE, after, OBSERVE, limit)).fetchall()
+    rows = connection.execute(_DUE, (store.MODE, after, limit)).fetchall()
     for row in rows:
-        task_id, state, repo, repo_id, number, head, base, author = row
-        judged = State.of(state).judged(1)
+        task_id, _state, repo, repo_id, number, head, base, author = row
         own = {int(run[0]) for run in connection.execute(carry.OWN, (repo_id, number, head)).fetchall()}
         reviewed = carry.candidates(connection, repo_id, number, head, author).get(1)
-        if reviewed is None or 1 in own or (judged is not None and judged.outcome == CARRIED):
+        if reviewed is None or 1 in own:
             continue
         noted = findings(connection, repo_id, number, head, cast(datetime, reviewed.at))
         found.append(Due(cast(UUID, task_id), str(repo), str(base), head, reviewed, noted))

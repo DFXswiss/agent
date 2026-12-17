@@ -36,7 +36,8 @@ The decision, as the task's order states it: from round 2 on, Review 1 gets its 
 - The open findings are the review comments with defects on other heads since the reviewed Review 1, newest first, at most 20: a Review 2 that found defects, or a record a person posted.
 - A Review 1 run posts only clean records; its findings went to the session in the review job and are fixed in the head the scope reviews.
 - The scope is `full` - Review 1 reviews the whole diff as before - when a comparison may be cut (300 files, a further page) or is out of form, when more than 100 files are touched, or when a read failed; a transient failure records nothing, and the next pass reads again.
-- A head whose Review 1 the hub carried over (ADR-1468), or that has its own Review 1 comment, gets no scope.
+- A head that has its own Review 1 comment gets no scope.
+- A head whose Review 1 the hub carried over (ADR-1468) is scoped as well: while the carried Review 1 counts, the scope is not used; when the head's light checks do not start and it gets its own Review 1 (`own_review1`), that job names the scope.
 
 ### 2. The record
 
