@@ -27,12 +27,13 @@ A declared head of a clean Review 1 or Review 2 still covers the current head wh
 - Every changed file is a screenshot baseline: its status is `added`, `modified`, `removed` or `renamed` (a rename only inside the same approved directory), its path lies below an approved directory of the repository and its file name ends with `.png`.
 - A path with an empty, `.` or `..` segment, a segment that starts with a dot, a character outside `A-Z a-z 0-9 . _ -`, another case of the directory or another extension is no baseline.
 - A mode or type change (`changed`), a copy, a rename across the directory boundary, and any file outside it - code, configuration, tests, Markdown - make the diff mixed: the carry does not apply.
-- Each baseline is a regular file (git mode `100644`, a blob) at both ends, read from the git trees of the head and of the declared head: no symlink, no executable bit, no submodule; the head's blob is the one the compare names.
-- The head's blob of every added, modified or renamed baseline starts with the PNG signature and its `IHDR` chunk.
-- At most 100 baselines change; a larger set is incomplete evidence.
-- A visual review of exactly the current head against exactly the declared head approved every changed baseline (section 3).
+- Each baseline is a regular file (git mode `100644`, a blob) at both ends, read from the git trees of the head and of the declared head: no symlink, no executable bit, no submodule; the head's blob is the one the compare names, and so is the declared head's blob of a removed file.
+- Every blob of a changed baseline, at the head and at the declared head (also of a removed and of a replaced file), is a whole PNG file of at most 10 MiB: its stated size, the signature, `IHDR` of 13 bytes first, every chunk with a correct CRC, `IEND` last and nothing after it.
+- At most 100 baselines change; a larger set is incomplete evidence, while a readable change of any other file makes the diff mixed first.
+- A visual review of exactly the current head against exactly the declared head approved every changed baseline, posted by a trusted account (section 3).
+- The carry keeps reviews that exist: a missing or defective Review 1 or Review 2 of the declared head stays missing or defective.
 
-When the evidence does not read completely (a compare that may be cut, a tree that is truncated or does not read, a blob that does not read, the head's commit time), the gate fails closed as for a history it cannot read (`review ancestry unavailable`, `review_unreadable`).
+When the evidence does not read completely (a compare that may be cut, a tree that is truncated or does not read, a blob or a permission that does not read, the head's commit time), the gate fails closed as for a history it cannot read (`review ancestry unavailable`, `review_unreadable`).
 Every other miss makes the declared head stale, exactly as a code change after it does.
 
 ### 2. Who may use it: pinned adopters
@@ -48,15 +49,22 @@ The visual review is one comment on the pull request, posted with the pull reque
 
 - One visible summary sentence, then the record between `<!-- A38-VISUAL-REVIEW:v1 -->` and `<!-- /A38-VISUAL-REVIEW:v1 -->`, inside `<details>`, as one fenced JSON object of the schema `a38-visual-review/v1`.
 - The record names `head` (the full current head), `base` (the full declared head of the code reviews it keeps), `result` (`approved` or `rejected`), the integer `defects` and `files`: every changed baseline with its `status`, `path`, the blob `sha` the compare names and, for a rename, `previous`.
-- `agent_cli.a38_visual.record_body` writes this text from the compare.
+- `agent a38 visual-record` (`agent_cli.a38_visual_record`) checks the range in a clone from git alone, refuses what the gates would not carry, exports the image of each changed baseline at both heads and writes this text with `agent_cli.a38_visual.record_body`.
+- The record holds no other key: the findings of a rejection go into the comment's visible text.
 - It counts only when it was created after the head's commit time, so a comment written for an earlier head can never count for a later one, also not after an edit.
+- Its poster is the pull request's author account (the poster of every A38 review) and is trusted.
+- A trusted poster is the platform's App `dfx-agent[bot]`, the one bot the CI gate of ADR-902 trusts, or a person whose association is `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` and whose permission on the repository is `write`, `maintain` or `admin`, read from GitHub at each judgement (`/collaborators/{login}/permission`).
+- So the author of a fork, a first-time contributor and every other account without write access never authorize their own baselines, and every other bot is refused.
+- That a review session other than the author wrote it is a rule of the process the gates cannot check, exactly as for the two code reviews: the platform posts every review with the author's account, and its model check (`a38_models`) cannot tell the review subagent from another subagent of the task.
+  Whether the platform should refuse a visual review that the authoring session posts is an open decision of the owner.
 - Of the records that name the current head and the declared head, the newest decides: a later rejection withdraws an earlier approval.
 - It counts only with `result` `approved`, `defects` 0 and exactly the changed baselines, each once - an addition, a deletion, a rename or a blob it leaves out or names wrongly makes it incomplete.
 - A comment that also holds a code review or a local CI report marker is neither.
 - A new push needs a new visual review for its head; one with code beside the baselines needs both code reviews again.
 
-The reviewer compares the image of each changed baseline at the declared head with the one at the current head (GitHub shows both in the pull request's file view, and the blobs read with the commit SHAs), and judges whether each change is the intended rendering.
+The reviewer compares the image of each changed baseline at the declared head with the one at the current head (the files `agent a38 visual-record --images` writes, or GitHub's file view of the pull request), and judges whether each change is the intended rendering.
 No build and no test suite runs for the visual review.
+The steps and the start of the light checks of a carried head are in `docs/pull-request-lifecycle.md`, section "Visual review of screenshot baselines".
 
 ### 4. Where the carry counts
 
@@ -75,15 +83,17 @@ No build and no test suite runs for the visual review.
 ## Rollout
 
 - The gates run the code of the platform release that holds this change; until then nothing is carried.
-- Repositories that run the A38 guard as a workflow pinned to a version of this repository (`examples/`) carry only after their pin moves to a release that holds this change.
 - `DFXswiss/app` is the one adopter; another needs a reviewed change of `ADOPTERS`.
-- In a repository that starts its light checks only after a Review 1 comment of the head (ADR-902), a carried head needs its light checks started another way (a person's start, or the coordinator's light dispatch of ADR-1478) before it can merge.
-- Where a local CI report is required after the Review 1 comment of the head, a carried head has none until a Review 1 comment of the head exists, so such a repository gains Ready and merge only once its report rule takes the visual review as that anchor, which this change does not do.
+- `DFXswiss/app` runs the A38 guard as a workflow pinned to a commit of this repository (`.github/workflows/a38-guard.yml`, today `4893350b5f6317a3f04a7a2607b44e03187acc10`), whose status `A38 / report (develop)` the approval policy requires: it carries nothing until a person moves that pin, in `DFXswiss/app`, to a release that holds this change.
+- `DFXswiss/app` starts its light checks only for a Review 1 comment of exactly the current head (`.github/workflows/ci-after-review-1.yml`, also by hand).
+- Until a person changes that gate in `DFXswiss/app` to accept a counted visual review, a carried head gets its light checks from a person's `gh workflow run pr.yml --ref <branch> -f pr=<n> -f head=<sha> -f base=develop` or from a coordinated task (ADR-1478), and cannot merge before they passed.
+- Its pull requests need no local CI report (`public_ci_on_github` of its trusted `.github/pr-guard.json`); where a repository requires one after the Review 1 comment of the head, a carried head has none, so such a repository gains Ready and merge only once its report rule takes the visual review as that anchor, which this change does not do.
+- `docs/pull-request-lifecycle.md` (section "Companion adoption in DFXswiss/app") names both companion changes; this repository's change makes none of them.
 
 ## Consequences
 
 - A head that only refreshes screenshot baselines costs one visual review instead of two full code reviews.
-- Each judgement of an adopter's pull request with such a head reads up to four git trees per directory and side and one blob per changed baseline.
+- Each judgement of an adopter's pull request with such a head reads the poster's permission, up to four git trees per directory and side, and every blob of a changed baseline at both heads; without an approved visual review it reads only the head's commit.
 - A wrong approval of an image is the visual reviewer's defect, as a missed defect is a code reviewer's.
 
 ## Alternatives considered

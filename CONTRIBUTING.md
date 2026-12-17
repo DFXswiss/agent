@@ -253,6 +253,7 @@ The review does not change files.
   Whether the ruleset is active is the owner's switch on GitHub; ADR-1471 names the command that switches it on and off.
 - **A merge never waives Review 2 or any fix** (owner decision of 2026-12-14, [ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)), in the owner's words: „dir ist schon klar dass ein merge nicht bedeutet auf review 2 und allfällige fixes zu verzichten?“
   Before a merge, the Review 1 and Review 2 comments name exactly the head that is merged, and Review 2 reports zero defects.
+  The one exception is the visual baseline carry of ADR-1525 (below), whose reviews name the reviewed head and whose visual review names the merged head.
   The owner's amendment of 2026-12-17 ([ADR-1468](docs/platform/adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md)), in the owner's words: „macht das alles sinn? falls ja dann go“.
   For a task in the working mode `coordinator`, a carry-over record the hub wrote while its switch `coordinator_review_carry` was on counts as that run's comment of the merged head: the hub proved the task's own diff unchanged against the head of a clean review (the same tree on the same merge base, or the same patch-id of the own diff against the merge base).
   `github.merge`, auto-merge and the Ready rule still need comments of the head itself (ADR-1468 section 6); a person's merge of such a head leaves no obligation for a carried run.

@@ -5,7 +5,8 @@
 hub's own copy of the guard's parser (`agent_hub.pulls.a38_reviews.parse_review_block`, ADR-1137 section 5). The
 device's words are kept and compared with it by `tests/platform/hub/automerge/rules/test_review_parity.py`.
 
-At exactly the merged head a Review 1 comment and a Review 2 comment exist and both name that head; Review 2 has the
+At exactly the merged head a Review 1 comment and a Review 2 comment exist and both name that head (or a head the
+visual baseline carry of ADR-1525 keeps for it, `carried`); Review 2 has the
 integer defects 0 and, where the base names a model, that model on every pass lane. `one_review_authors` waives nothing
 for a merge. The selection of the comments (the guard's first run and newest second run) is the caller's; this module
 judges what it selected.

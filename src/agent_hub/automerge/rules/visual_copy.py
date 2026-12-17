@@ -14,6 +14,8 @@ import base64
 import binascii
 import json
 import re
+import struct
+import zlib
 from collections.abc import Generator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -31,7 +33,16 @@ COMPARE_CAP = 300
 MAX_BASELINES = 100
 """More changed baselines than this are not carried (incomplete evidence): the reads per gate stay bounded."""
 PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
+MAX_BLOB_BYTES = 10 * 1024 * 1024
+"""A larger baseline is not carried: no screenshot baseline is that large, and every gate reads each blob whole."""
 REGULAR = "100644"
+APP_LOGINS = frozenset({"dfx-agent[bot]"})
+"""The one bot whose visual review counts: the platform's App, which posts the reviews of the pull requests it opens
+(the same allowlist as the CI gate of ADR-902). Every other bot is refused, whatever its association."""
+TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR"})
+"""The associations whose poster the permission read then checks (a member with private membership is CONTRIBUTOR)."""
+WRITE_PERMISSIONS = frozenset({"admin", "maintain", "write"})
+_LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
 """The only git mode a carried baseline has, at both ends: no executable bit, no symlink, no submodule."""
 VISUAL_BEGIN = "<!-- A38-VISUAL-REVIEW:v1 -->"
 VISUAL_END = "<!-- /A38-VISUAL-REVIEW:v1 -->"
@@ -107,8 +118,9 @@ def baseline_root(roots: Sequence[str], path: object) -> str | None:
 
 def visual_changes(repo: str, files: object) -> tuple[Change, ...] | str:  # noqa: PLR0911, PLR0912
     """The changed baselines of a compare's file list, or `MIXED` (a file that is no carried baseline change, also an
-    empty list and every list of a repository that is no adopter) or `INCOMPLETE` (a list that may be cut or is out of
-    form)."""
+    empty list and every list of a repository that is no adopter) or `INCOMPLETE` (a list that may be cut, is out of
+    form or holds more than `MAX_BASELINES` baselines). A readable entry that is no baseline change makes the list
+    `MIXED` before any other answer, so a large change of code stays a stale review, never an unreadable one."""
     roots = roots_of(repo)
     if not roots:
         return MIXED
@@ -116,15 +128,16 @@ def visual_changes(repo: str, files: object) -> tuple[Change, ...] | str:  # noq
         return INCOMPLETE
     if not files:
         return MIXED
-    if len(files) > MAX_BASELINES:
-        return INCOMPLETE
     found: list[Change] = []
+    incomplete = False
     for item in files:
         if not isinstance(item, Mapping):
-            return INCOMPLETE
+            incomplete = True
+            continue
         status, name, sha = item.get("status"), item.get("filename"), item.get("sha")
         if not isinstance(status, str) or not isinstance(name, str) or not name:
-            return INCOMPLETE
+            incomplete = True
+            continue
         if status not in STATUSES:
             return MIXED  # `changed` is a mode or type change, `copied` and the rest are never carried
         root = baseline_root(roots, name)
@@ -134,15 +147,17 @@ def visual_changes(repo: str, files: object) -> tuple[Change, ...] | str:  # noq
         if status == "renamed":
             before = item.get("previous_filename")
             if not isinstance(before, str) or not before:
-                return INCOMPLETE
+                incomplete = True
+                continue
             if baseline_root(roots, before) != root:
                 return MIXED  # a rename across the boundary of the directory
             previous = before
         if not isinstance(sha, str) or not _SHA.fullmatch(sha):
-            return INCOMPLETE
+            incomplete = True
+            continue
         found.append(Change(status, name, sha, previous))
     paths = [change.path for change in found] + [change.previous for change in found if change.previous]
-    if len(set(paths)) != len(paths):
+    if incomplete or len(found) > MAX_BASELINES or len(set(paths)) != len(paths):
         return INCOMPLETE
     return tuple(sorted(found))
 
@@ -184,45 +199,117 @@ def tree_entries(data: object) -> dict[str, tuple[str, str, str]] | None:
     return found
 
 
-def modes_hold(changes: Sequence[Change], trees: Mapping[tuple[str, str], Mapping[str, tuple[str, str, str]]]) -> bool:
-    """Whether every changed baseline is a regular file (`REGULAR`, a blob) at both ends, and the head's file is the
-    blob GitHub's compare named."""
+Trees = Mapping[tuple[str, str], Mapping[str, tuple[str, str, str]]]
+
+
+def _entry(trees: Trees, side: str, path: str) -> tuple[str, str, str] | None:
+    return trees.get((side, _directory(path)), {}).get(path.rpartition("/")[2])
+
+
+def _before(change: Change) -> str | None:
+    """The path of the file at the reviewed head, None for an addition."""
+    if change.status == "added":
+        return None
+    return change.previous if change.status == "renamed" else change.path
+
+
+def modes_hold(changes: Sequence[Change], trees: Trees) -> bool:
+    """Whether every changed baseline is a regular file (`REGULAR`, a blob) at both ends, the head's file is the blob
+    GitHub's compare named, and a removed file is the blob the compare named for it."""
 
     def regular(side: str, path: str, sha: str | None) -> bool:
-        entry = trees.get((side, _directory(path)), {}).get(path.rpartition("/")[2])
-        if entry is None or entry[0] != REGULAR or entry[1] != "blob":
+        entry = _entry(trees, side, path)
+        if entry is None or entry[0] != REGULAR or entry[1] != "blob" or not _SHA.fullmatch(entry[2]):
             return False
         return sha is None or entry[2] == sha
 
     for change in changes:
         if change.status != "removed" and not regular(HEAD_SIDE, change.path, change.sha):
             return False
-        if change.status in {"modified", "removed"} and not regular(BASE_SIDE, change.path, None):
-            return False
-        if change.status == "renamed" and not regular(BASE_SIDE, change.previous, None):
+        before = _before(change)
+        if before is not None and not regular(BASE_SIDE, before, change.sha if change.status == "removed" else None):
             return False
     return True
 
 
-def blob_reads(changes: Sequence[Change]) -> list[str]:
-    """The blob SHAs at the head whose content must be a PNG image (every change but a removal)."""
-    return sorted({change.sha for change in changes if change.status != "removed"})
+def blob_reads(changes: Sequence[Change], trees: Trees) -> list[str]:
+    """Every blob whose content must be a PNG image: the head's file of every change but a removal, and the reviewed
+    head's file of every change but an addition (a removed or replaced baseline was an image as well). Call it only
+    after `modes_hold`."""
+    found = {change.sha for change in changes if change.status != "removed"}
+    for change in changes:
+        before = _before(change)
+        entry = None if before is None else _entry(trees, BASE_SIDE, before)
+        if entry is not None:
+            found.add(entry[2])
+    return sorted(found)
+
+
+def png_valid(raw: bytes) -> bool:
+    """Whether `raw` is a whole PNG file: the signature, an `IHDR` chunk of 13 bytes first, every chunk with its CRC,
+    an `IEND` chunk last and nothing after it."""
+    if len(raw) < 8 + 25 + 12 or raw[:8] != PNG_MAGIC:
+        return False
+    at, first = 8, True
+    while at + 12 <= len(raw):
+        length, kind = struct.unpack(">I4s", raw[at : at + 8])
+        end = at + 12 + length
+        if end > len(raw):
+            return False
+        (crc,) = struct.unpack(">I", raw[end - 4 : end])
+        if zlib.crc32(raw[at + 4 : end - 4]) != crc:
+            return False
+        if first and (kind != b"IHDR" or length != 13):
+            return False
+        first = False
+        if kind == b"IEND":
+            return bool(length == 0 and end == len(raw))
+        at = end
+    return False
 
 
 def is_png(data: object, sha: str) -> bool | None:
-    """Whether a blob answer (`GET /repos/{repo}/git/blobs/{sha}`) is that blob and starts with the PNG signature and
-    its `IHDR` chunk; None for an answer out of form."""
+    """Whether a blob answer (`GET /repos/{repo}/git/blobs/{sha}`) is that blob, of its stated size and at most
+    `MAX_BLOB_BYTES`, and a whole PNG file (`png_valid`); None for an answer out of form."""
     if not isinstance(data, Mapping) or data.get("sha") != sha or data.get("encoding") != "base64":
         return None
-    content = data.get("content")
-    if not isinstance(content, str):
+    content, size = data.get("content"), data.get("size")
+    if not isinstance(content, str) or type(size) is not int or size < 0:
         return None
-    head = "".join(content[:256].split())[:32]
+    if size > MAX_BLOB_BYTES:
+        return False
     try:
-        raw = base64.b64decode(head, validate=True)
+        raw = base64.b64decode("".join(content.split()), validate=True)
     except (binascii.Error, ValueError):
         return None
-    return len(raw) >= 16 and raw[:8] == PNG_MAGIC and raw[12:16] == b"IHDR"
+    if len(raw) != size:
+        return None
+    return png_valid(raw)
+
+
+def poster_check(comment: Mapping[str, Any]) -> str | None:
+    """How the poster of a visual review is trusted: `""` for the platform's App (`APP_LOGINS`), the login whose
+    write permission must still be read for a person with a trusted association, None for every other poster (another
+    bot, an association like `NONE` or `FIRST_TIME_CONTRIBUTOR`, a login out of form)."""
+    user = comment.get("user")
+    if not isinstance(user, Mapping):
+        return None
+    login, kind = user.get("login"), user.get("type")
+    if not isinstance(login, str):
+        return None
+    if kind == "Bot":
+        return "" if login in APP_LOGINS else None
+    if comment.get("author_association") not in TRUSTED_ASSOCIATIONS or not _LOGIN.fullmatch(login):
+        return None
+    return login
+
+
+def may_write(data: object) -> bool | None:
+    """Whether a permission answer (`GET /repos/{repo}/collaborators/{login}/permission`) gives write access; None for
+    an answer out of form."""
+    if not isinstance(data, Mapping) or not isinstance(data.get("permission"), str):
+        return None
+    return data["permission"] in WRITE_PERMISSIONS
 
 
 def _stamp(value: object) -> datetime | None:
@@ -291,19 +378,21 @@ def verdict(
     base: str,
     committed_at: str,
     changes: Sequence[Change],
-) -> str:
-    """The visual review of `head` against the reviewed head `base`: `OK`, `MISSING`, `REJECTED` or `MISMATCH`.
+) -> tuple[str, Mapping[str, Any] | None]:
+    """The visual review of `head` against the reviewed head `base`: `OK`, `MISSING`, `REJECTED` or `MISMATCH`, with
+    the comment that decided (None for `MISSING`).
 
     Only comments of the pull request's author count (the A38 guard's poster of every review), never the guard's own
     user, and only one created after the head's commit time: a comment written before the head existed cannot have
     seen it. Of the records that name exactly `head` and `base`, the newest decides, so a later rejection withdraws an
     earlier approval. It is `OK` only with `result` `approved`, `defects` 0 and exactly the changed baselines - every
-    addition, modification, removal and rename with the blob SHA GitHub's compare names - each once.
+    addition, modification, removal and rename with the blob SHA GitHub's compare names - each once. Whether its
+    poster may approve is `cover`'s question (`poster_check`).
     """
     since = _stamp(committed_at)
     if since is None or author_id == guard_user_id:
-        return MISSING
-    newest: tuple[datetime, int, dict[str, Any]] | None = None
+        return MISSING, None
+    newest: tuple[datetime, int, dict[str, Any], Mapping[str, Any]] | None = None
     for comment in comments:
         user = comment.get("user") if isinstance(comment, Mapping) else None
         if not isinstance(user, Mapping) or type(user.get("id")) is not int or user.get("id") != author_id:
@@ -315,18 +404,18 @@ def verdict(
         if record["head"] != head or record["base"] != base:
             continue
         ident = comment.get("id")
-        key = (created, ident if type(ident) is int else 0, record)
+        key = (created, ident if type(ident) is int else 0, record, comment)
         if newest is None or key[:2] > newest[:2]:
             newest = key
     if newest is None:
-        return MISSING
-    record = newest[2]
+        return MISSING, None
+    record, chosen = newest[2], newest[3]
     if record["result"] != "approved" or record["defects"] != 0:
-        return REJECTED
+        return REJECTED, chosen
     named = [_file_of(entry) for entry in record["files"]]
     if len(set(named)) != len(named) or set(named) != set(changes):
-        return MISMATCH
-    return OK
+        return MISMATCH, chosen
+    return OK, chosen
 
 
 def record_body(head: str, base: str, changes: Sequence[Change], *, approved: bool, defects: int = 0) -> str:
@@ -378,6 +467,24 @@ def _tree(
     return entries
 
 
+def _poster(repo: str, comment: Mapping[str, Any]) -> Generator[str, tuple[int, Any], str]:
+    """Whether the poster of the deciding visual review may approve: the platform's App, or a person with write
+    access to the repository, read from GitHub (`may_write`); a pull request author without it never authorizes
+    their own baselines."""
+    login = poster_check(comment)
+    if login is None:
+        return STALE
+    if login == "":
+        return COVERED
+    status, data = yield f"/repos/{repo}/collaborators/{login}/permission"
+    if status == 404:
+        return STALE  # no collaborator of the repository
+    allowed = may_write(data) if status == 200 else None
+    if allowed is None:
+        return UNAVAILABLE
+    return COVERED if allowed else STALE
+
+
 def cover(  # noqa: PLR0911
     repo: str,
     reviewed: str,
@@ -391,7 +498,9 @@ def cover(  # noqa: PLR0911
     """Whether the reviews of `reviewed` still cover `head`, whose compare `reviewed...head` listed `files` (complete,
     `head` a descendant of `reviewed`): `COVERED`, `STALE` or `UNAVAILABLE` (module docstring). A file list that is no
     baseline change costs no read, and the only read before the comments are judged is the head's commit time, so a
-    pull request without a visual review costs one read."""
+    pull request without a visual review costs one read. The poster of the deciding visual review must be trusted
+    (`_poster`), every changed baseline a regular file at both ends (`modes_hold`) and every blob before and after a
+    whole PNG (`blob_reads`, `is_png`)."""
     changes = visual_changes(repo, files)
     if changes == MIXED:
         return STALE
@@ -403,7 +512,7 @@ def cover(  # noqa: PLR0911
     committed_at = _committed_at(data) if status == 200 else None
     if committed_at is None:
         return UNAVAILABLE
-    found = verdict(
+    found, chosen = verdict(
         comments,
         author_id=author_id,
         guard_user_id=guard_user_id,
@@ -412,8 +521,11 @@ def cover(  # noqa: PLR0911
         committed_at=committed_at,
         changes=changes,
     )
-    if found != OK:
+    if found != OK or chosen is None:
         return STALE
+    trusted = yield from _poster(repo, chosen)
+    if trusted != COVERED:
+        return trusted
     trees: dict[tuple[str, str], Mapping[str, tuple[str, str, str]]] = {}
     for side, directory in tree_reads(changes):
         entries = yield from _tree(repo, head if side == HEAD_SIDE else reviewed, directory)
@@ -422,7 +534,7 @@ def cover(  # noqa: PLR0911
         trees[(side, directory)] = entries
     if not modes_hold(changes, trees):
         return STALE
-    for sha in blob_reads(changes):
+    for sha in blob_reads(changes, trees):
         status, data = yield f"/repos/{repo}/git/blobs/{sha}"
         png = is_png(data, sha) if status == 200 else None
         if png is None:

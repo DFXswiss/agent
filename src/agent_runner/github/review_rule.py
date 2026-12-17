@@ -19,16 +19,18 @@ of these. The base's `review2_model` names the model Review 2 must run with.
 
 **The facts** (`read_sync`, synchronous: in a worker thread with the guard's interface): the pull request as the guard
 reads it (`a38_guard.fetch_pull`), its comments, whether it is Markdown-only, whether `REVIEW.md` binds at its base, the
-head's commit time and the heads a review still covers (`a38_review._covering_review_heads`: the head itself, or an
-older commit of the pull request with only `.md` changes after it, CONTRIBUTING.md "Ready for review" point 2); then
+head's commit time and the heads a review still covers (`a38_review._covering_review_heads`: the head itself, an
+older commit of the pull request with only `.md` changes after it, CONTRIBUTING.md "Ready for review" point 2, or one
+the visual baseline carry keeps, ADR-1525, collected in `visual`); then
 the guard's choice of the first run (`select_review_comment`) and of the newest second run (`_second_run_selection`),
 without the reduced review's cover (`_reduced_review_cover`, ADR-1193).
 Only comments of the pull request's author count, as the guard counts them; no comment is skipped as a guard's own
 (`NO_GUARD`), whoever reads.
 
 **Exactly the merged head** (owner decision of 2026-12-14, ADR-1153 decision 1): at exactly the head being merged, a
-Review 1 comment and a Review 2 comment exist, and both name that head. A Review 2 the guard carries over a head that
-only merged the base counts for Ready only, never for a merge: such a head needs Review 1 and Review 2 naming it.
+Review 1 comment and a Review 2 comment exist, and both name that head, or both name a head the visual baseline carry
+keeps for it ("Visual baselines" below). A Review 2 the guard carries over a head that only merged the base counts for
+Ready only, never for a merge: such a head needs Review 1 and Review 2 naming it.
 
 - `review1`: `ok` (a valid first run covers the head), `stale` (the newest declaration names an older head with code
   changes after it, or a head that is not this pull request), else `missing`.

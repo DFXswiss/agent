@@ -14,8 +14,8 @@ judged it. This module is that check; `ready_shapes` and the GitHub client make 
    A file that does not read in the guard's schema is `guard_unreadable`.
 2. The A38 review comments of the head, read with the merge's own rule (`review_rule.facts` and `review_rule.code`, the
    A38 guard's selection and parser, no parser of this module): a valid Review 1 and a Review 2 with `defects` 0 that
-   both name exactly the head, and, where the approval policy's base names `review2_model`, that model on every pass
-   lane. The codes are those of the merge (`review_unreadable`, `review1_missing`, `review_head_mismatch`,
+   both name exactly the head (or a head the visual baseline carry of ADR-1525 keeps for it), and, where the approval
+   policy's base names `review2_model`, that model on every pass lane. The codes are those of the merge (`review_unreadable`, `review1_missing`, `review_head_mismatch`,
    `review2_missing`, `review2_defects`, `review2_model`).
    Every repository and base is judged (`need_of`): where the approval policy serves neither (no `a38` reviews there),
    the rule still asks for both reviews, without a model - for Ready, "no rule" never means "allowed" (fail closed).

@@ -1,27 +1,39 @@
-"""The visual baseline carry of the A38 reviews (ADR-1525): `agent_cli.a38_visual`, the guard's covering heads
-(`a38_review._covering_review_heads`), the review rule of every merge and Ready (`agent_runner.github.review_rule`) and
-the hub's auto-merge facts (`agent_hub.automerge.rules.guard_reviews`), on the same answers of GitHub.
+"""The visual baseline carry of the A38 reviews (ADR-1525): `agent_cli.a38_visual` and its hub copy, the guard's
+covering heads (`a38_review._covering_review_heads`, also through the approval gate's `evaluate_review_gate`), the
+review rule of every merge and Ready (`agent_runner.github.review_rule`), the hub's auto-merge facts
+(`agent_hub.automerge.rules.guard_reviews`) and the reviewer's command `agent a38 visual-record`, on the same answers
+of GitHub.
 
 The scene: a clean Review 1 and Review 2 name the reviewed head; the head changed only screenshot baselines of the
-pinned adopter after it (one modified, one added, one removed); a visual review of exactly the head approved each.
-Every negative case changes one fact of that scene and must take the carry away (stale) or fail closed (unread).
+pinned adopter after it (one modified, one added, one removed); a visual review of exactly the head, posted by the
+author's account with write access, approved each. Every negative case changes one fact of that scene and must take
+the carry away (stale) or fail closed (unread).
 """
 
 from __future__ import annotations
 
+import argparse
 import asyncio
 import base64
+import contextlib
+import io
 import json
+import struct
+import subprocess
+import zlib
 from collections.abc import Callable
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
 
 from agent_cli import a38_review as guard
 from agent_cli import a38_visual as visual
+from agent_cli import a38_visual_record as record_cli
 from agent_hub.automerge.rules import guard_reviews as hub
 from agent_hub.automerge.rules import review as hub_review
+from agent_hub.automerge.rules import visual_copy
 from agent_runner.github import review_rule
 from tests.platform.hub.automerge.rules.test_guard_reviews_parity import Api, RateLimit
 
@@ -30,16 +42,41 @@ FIXTURE_HEAD = "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0"
 REPO, NUMBER = "DFXswiss/app", 7
 ROOT = "e2e/screenshots/baseline"
 HEAD, NEWER, REVIEWED, BASE = "a" * 40, "e" * 40, "b" * 40, "0" * 40
-SHA_A, SHA_B, SHA_C, OLD_A = "1" * 40, "2" * 40, "3" * 40, "9" * 40
+SHA_A, SHA_B, SHA_C, OLD_A, BAD = "1" * 40, "2" * 40, "3" * 40, "9" * 40, "4" * 40
 AUTHOR, GUARD, STRANGER = 11, 99, 12
-REVIEWED_AT, HEAD_AT = "2026-12-15T08:00:00Z", "2026-12-15T10:00:00Z"
-PNG = base64.b64encode(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + b"\x00" * 17).decode()
-JPEG = base64.b64encode(b"\xff\xd8\xff\xe0" + b"\x00" * 30).decode()
+REVIEWED_AT, HEAD_AT, VISUAL_AT = "2026-12-15T08:00:00Z", "2026-12-15T10:00:00Z", "2026-12-15T11:00:00Z"
+MODULES = [visual, visual_copy]
+
+
+def chunk(kind: bytes, data: bytes, crc: int | None = None) -> bytes:
+    found = zlib.crc32(kind + data) if crc is None else crc
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", found)
+
+
+IHDR = chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 0, 0, 0, 0))
+IDAT = chunk(b"IDAT", zlib.compress(b"\x00\x00"))
+IEND = chunk(b"IEND", b"")
+PNG_BYTES = visual.PNG_MAGIC + IHDR + IDAT + IEND
+JPEG_BYTES = b"\xff\xd8\xff\xe0" + b"\x00" * 60
 CHANGES = (
     visual.Change("added", f"{ROOT}/b.png", SHA_B),
     visual.Change("modified", f"{ROOT}/a.png", SHA_A),
     visual.Change("removed", f"{ROOT}/c.png", SHA_C),
 )
+
+
+def changes_in(module: ModuleType, changes: tuple[Any, ...] = CHANGES) -> tuple[Any, ...]:
+    """`changes` as the `Change` objects of `module` (the two copies' classes do not compare with each other)."""
+    return tuple(module.Change(change.status, change.path, change.sha, change.previous) for change in changes)
+
+
+def png(text: bytes) -> bytes:
+    """A whole PNG file that differs by a text chunk."""
+    return visual.PNG_MAGIC + IHDR + chunk(b"tEXt", text) + IDAT + IEND
+
+
+def blob(sha: str, raw: bytes = PNG_BYTES) -> tuple[int, Any]:
+    return 200, {"sha": sha, "encoding": "base64", "content": base64.encodebytes(raw).decode(), "size": len(raw)}
 
 
 def body(name: str, head: str) -> str:
@@ -76,8 +113,29 @@ def commit(date: str) -> tuple[int, Any]:
     return 200, {"commit": {"committer": {"date": date}}}
 
 
-def comment(ident: int, text: str, created: str, user: int = AUTHOR) -> dict[str, Any]:
-    return {"id": ident, "user": {"id": user, "type": "User"}, "created_at": created, "body": text}
+PERMISSION = f"/repos/{REPO}/collaborators/author/permission"
+
+
+def comment(
+    ident: int,
+    text: str,
+    created: str,
+    user: int = AUTHOR,
+    *,
+    association: str = "MEMBER",
+    kind: str = "User",
+    login: str = "author",
+) -> dict[str, Any]:
+    return {
+        "id": ident,
+        "user": {"id": user, "type": kind, "login": login},
+        "author_association": association,
+        "created_at": created,
+        "body": text,
+    }
+
+
+APPROVED = visual.record_body(HEAD, REVIEWED, CHANGES, approved=True)
 
 
 def scene() -> tuple[dict[str, Any], list[dict[str, Any]]]:
@@ -90,15 +148,16 @@ def scene() -> tuple[dict[str, Any], list[dict[str, Any]]]:
         f"/repos/{REPO}/commits/{REVIEWED}": commit(REVIEWED_AT),
         f"/repos/{REPO}/commits/{HEAD}": commit(HEAD_AT),
         f"/repos/{REPO}/contents/REVIEW.md?ref={BASE}": (200, {}),
-        f"/repos/{REPO}/git/blobs/{SHA_A}": (200, {"sha": SHA_A, "encoding": "base64", "content": PNG}),
-        f"/repos/{REPO}/git/blobs/{SHA_B}": (200, {"sha": SHA_B, "encoding": "base64", "content": PNG}),
+        PERMISSION: (200, {"permission": "write"}),
     }
+    for sha in (SHA_A, SHA_B, SHA_C, OLD_A):
+        answers[f"/repos/{REPO}/git/blobs/{sha}"] = blob(sha)
     answers |= trees(HEAD, {"a.png": ("100644", "blob", SHA_A), "b.png": ("100644", "blob", SHA_B)}, "c")
     answers |= trees(REVIEWED, {"a.png": ("100644", "blob", OLD_A), "c.png": ("100644", "blob", SHA_C)}, "d")
     comments = [
         comment(1, body("first-no-defect", REVIEWED), "2026-12-15T09:00:00Z"),
         comment(2, body("second-no-defect", REVIEWED), "2026-12-15T09:30:00Z"),
-        comment(3, visual.record_body(HEAD, REVIEWED, CHANGES, approved=True), "2026-12-15T11:00:00Z"),
+        comment(3, APPROVED, VISUAL_AT),
     ]
     return answers, comments
 
@@ -132,6 +191,7 @@ Cover = tuple[dict[str, str], frozenset[str], frozenset[str]]
 COVERED: Cover = ({REVIEWED: REVIEWED_AT}, frozenset(), frozenset())
 STALE: Cover = ({}, frozenset(), frozenset({REVIEWED}))
 UNREAD: Cover = ({}, frozenset({REVIEWED}), frozenset())
+Change = Callable[[dict[str, Any], list[dict[str, Any]]], None]
 
 
 def test_only_approved_baselines_after_the_review_keep_both_reviews() -> None:
@@ -140,50 +200,80 @@ def test_only_approved_baselines_after_the_review_keep_both_reviews() -> None:
     assert hub_cover(answers, comments) == (COVERED, {REVIEWED})
 
 
-def _set(path: str, value: Any) -> Callable[[dict[str, Any], list[dict[str, Any]]], None]:
+def test_without_the_out_set_the_carried_head_still_covers() -> None:
+    """The approval gate's path (`evaluate_review_gate` calls without `visual`)."""
+    answers, comments = scene()
+    found = guard._covering_review_heads(
+        Api(answers), REPO, HEAD, comments, base_sha=BASE, author_id=AUTHOR, guard_user_id=GUARD
+    )
+    assert found == COVERED
+    hub_found = asyncio.run(
+        hub.covering_review_heads(
+            Api(answers).aget, REPO, HEAD, comments, base_sha=BASE, author_id=AUTHOR, guard_user_id=GUARD
+        )
+    )
+    assert hub_found == COVERED
+
+
+def _set(path: str, value: Any) -> Change:
     def change(answers: dict[str, Any], _comments: list[dict[str, Any]]) -> None:
         answers[path] = value
 
     return change
 
 
-def _files(changes: list[dict[str, Any]]) -> Callable[[dict[str, Any], list[dict[str, Any]]], None]:
-    path = f"/repos/{REPO}/compare/{REVIEWED}...{HEAD}"
-    return _set(path, (200, {"status": "ahead", "behind_by": 0, "files": changes}))
-
-
-def _visual(text: str, created: str = "2026-12-15T11:00:00Z", user: int = AUTHOR) -> Any:
-    def change(_answers: dict[str, Any], comments: list[dict[str, Any]]) -> None:
-        comments[2] = comment(3, text, created, user)
+def _drop(path: str) -> Change:
+    def change(answers: dict[str, Any], _comments: list[dict[str, Any]]) -> None:
+        answers.pop(path, None)
 
     return change
 
 
-def _also(text: str, created: str) -> Any:
+def _files(changes: list[dict[str, Any]]) -> Change:
+    path = f"/repos/{REPO}/compare/{REVIEWED}...{HEAD}"
+    return _set(path, (200, {"status": "ahead", "behind_by": 0, "files": changes}))
+
+
+def _visual(text: str, created: str = VISUAL_AT, user: int = AUTHOR, **poster: str) -> Change:
+    def change(_answers: dict[str, Any], comments: list[dict[str, Any]]) -> None:
+        comments[2] = comment(3, text, created, user, **poster)
+
+    return change
+
+
+def _also(text: str, created: str) -> Change:
     def change(_answers: dict[str, Any], comments: list[dict[str, Any]]) -> None:
         comments.append(comment(4, text, created))
 
     return change
 
 
-def _head_tree(entries: dict[str, tuple[str, str, str]]) -> Any:
+def _head_tree(entries: dict[str, tuple[str, str, str]]) -> Change:
     def change(answers: dict[str, Any], _comments: list[dict[str, Any]]) -> None:
         answers |= trees(HEAD, entries, "c")
 
     return change
 
 
-def _reviewed_tree(entries: dict[str, tuple[str, str, str]]) -> Any:
+def _reviewed_tree(entries: dict[str, tuple[str, str, str]]) -> Change:
     def change(answers: dict[str, Any], _comments: list[dict[str, Any]]) -> None:
         answers |= trees(REVIEWED, entries, "d")
 
     return change
 
 
+def _both(*changes: Change) -> Change:
+    def change(answers: dict[str, Any], comments: list[dict[str, Any]]) -> None:
+        for each in changes:
+            each(answers, comments)
+
+    return change
+
+
 PY = {"status": "modified", "filename": "src/app.ts", "sha": SHA_A}
 MD = {"status": "modified", "filename": "README.md", "sha": SHA_A}
-APPROVED = visual.record_body(HEAD, REVIEWED, CHANGES, approved=True)
-STALE_CASES: dict[str, Any] = {
+REMOVED_OTHER = (*CHANGES[:2], visual.Change("removed", f"{ROOT}/c.png", BAD))
+STALE_CASES: dict[str, Change] = {
     "no visual review": _visual("Looks fine."),
     "visual review written before the head existed (no relabel)": _visual(APPROVED, "2026-12-15T09:45:00Z"),
     "visual review of another head (a new push)": _visual(visual.record_body(NEWER, REVIEWED, CHANGES, approved=True)),
@@ -195,7 +285,7 @@ STALE_CASES: dict[str, Any] = {
     "a newer rejection withdraws the approval": _also(
         visual.record_body(HEAD, REVIEWED, CHANGES, approved=False), "2026-12-15T12:00:00Z"
     ),
-    "visual review of a stranger": _visual(APPROVED, user=STRANGER),
+    "visual review of another account than the author's": _visual(APPROVED, user=STRANGER, login="stranger"),
     "visual review leaves out the deletion": _visual(visual.record_body(HEAD, REVIEWED, CHANGES[:2], approved=True)),
     "visual review leaves out the addition": _visual(visual.record_body(HEAD, REVIEWED, CHANGES[1:], approved=True)),
     "visual review names another blob": _visual(
@@ -204,7 +294,16 @@ STALE_CASES: dict[str, Any] = {
         )
     ),
     "visual review inside a code review comment": _visual(APPROVED + "\n<!-- A38-REVIEW:v1 -->"),
+    "an untrusted author (no association)": _visual(APPROVED, association="NONE"),
+    "an untrusted author (first-time contributor)": _visual(APPROVED, association="FIRST_TIME_CONTRIBUTOR"),
+    "a contributor without write access": _set(PERMISSION, (200, {"permission": "read"})),
+    "an author who is no collaborator": _set(PERMISSION, (404, {})),
+    "a bot that is not the platform's App": _visual(APPROVED, kind="Bot", login="github-actions[bot]"),
+    "a login out of form": _visual(APPROVED, login="a/../b"),
     "code changed beside the baselines": _files([*compare_files(), PY]),
+    "a large change of code (no unreadable reason for it)": _files(
+        [{"status": "modified", "filename": f"src/f{index}.ts", "sha": SHA_A} for index in range(150)]
+    ),
     "Markdown changed beside the baselines": _files([*compare_files(), MD]),
     "a mode change": _files([{"status": "changed", "filename": f"{ROOT}/a.png", "sha": SHA_A}]),
     "a copy": _files(
@@ -233,24 +332,41 @@ STALE_CASES: dict[str, Any] = {
     "a head blob other than the compare named": _head_tree(
         {"a.png": ("100644", "blob", OLD_A), "b.png": ("100644", "blob", SHA_B)}
     ),
+    "an added file missing at the head": _head_tree({"a.png": ("100644", "blob", SHA_A)}),
     "a removed file that was executable": _reviewed_tree(
         {"a.png": ("100644", "blob", OLD_A), "c.png": ("100755", "blob", SHA_C)}
     ),
     "a symlink turned into a file": _reviewed_tree(
         {"a.png": ("120000", "blob", OLD_A), "c.png": ("100644", "blob", SHA_C)}
     ),
-    "a file that is no PNG": _set(
-        f"/repos/{REPO}/git/blobs/{SHA_B}", (200, {"sha": SHA_B, "encoding": "base64", "content": JPEG})
+    "a removed file other than the compare named": _both(
+        _files(compare_files(REMOVED_OTHER)), _visual(visual.record_body(HEAD, REVIEWED, REMOVED_OTHER, approved=True))
+    ),
+    "an added file that is no PNG": _set(f"/repos/{REPO}/git/blobs/{SHA_B}", blob(SHA_B, JPEG_BYTES)),
+    "a removed file that was no PNG": _set(f"/repos/{REPO}/git/blobs/{SHA_C}", blob(SHA_C, JPEG_BYTES)),
+    "a replaced file that was no PNG": _set(f"/repos/{REPO}/git/blobs/{OLD_A}", blob(OLD_A, JPEG_BYTES)),
+    "a PNG with a broken checksum": _set(
+        f"/repos/{REPO}/git/blobs/{SHA_A}",
+        blob(SHA_A, visual.PNG_MAGIC + IHDR + chunk(b"IDAT", b"x", crc=1) + IEND),
+    ),
+    "a PNG with data after its end": _set(f"/repos/{REPO}/git/blobs/{SHA_A}", blob(SHA_A, PNG_BYTES + b"<script>")),
+    "a baseline larger than the bound": _set(
+        f"/repos/{REPO}/git/blobs/{SHA_A}",
+        (200, {"sha": SHA_A, "encoding": "base64", "content": "", "size": visual.MAX_BLOB_BYTES + 1}),
     ),
 }
-UNREAD_CASES: dict[str, Any] = {
+UNREAD_CASES: dict[str, Change] = {
     "a blob that does not read": _set(f"/repos/{REPO}/git/blobs/{SHA_A}", (500, {})),
+    "a removed blob that does not read": _drop(f"/repos/{REPO}/git/blobs/{SHA_C}"),
     "a blob read that raises": _set(f"/repos/{REPO}/git/blobs/{SHA_A}", RuntimeError("boom")),
-    "a blob answer of another blob": _set(
-        f"/repos/{REPO}/git/blobs/{SHA_A}", (200, {"sha": SHA_B, "encoding": "base64", "content": PNG})
+    "a blob answer of another blob": _set(f"/repos/{REPO}/git/blobs/{SHA_A}", blob(SHA_B)),
+    "a blob answer of another size": _set(
+        f"/repos/{REPO}/git/blobs/{SHA_A}",
+        (200, {"sha": SHA_A, "encoding": "base64", "content": base64.b64encode(PNG_BYTES).decode(), "size": 3}),
     ),
     "a cut tree": _set(f"/repos/{REPO}/git/trees/{HEAD}", tree({"e2e": ("040000", "tree", "c" * 40)}, truncated=True)),
     "a tree that does not read": _set(f"/repos/{REPO}/git/trees/{REVIEWED}", (404, {})),
+    "a directory missing from the tree": _set(f"/repos/{REPO}/git/trees/{HEAD}", tree({})),
     "a compare that may be cut": _files([PY] * visual.COMPARE_CAP),
     "too many baselines": _files(
         [
@@ -260,11 +376,13 @@ UNREAD_CASES: dict[str, Any] = {
     ),
     "a compare entry without its blob": _files([{"status": "added", "filename": f"{ROOT}/b.png"}]),
     "a head commit time that does not read": _set(f"/repos/{REPO}/commits/{HEAD}", (500, {})),
+    "a permission that does not read": _set(PERMISSION, (500, {})),
+    "a permission answer out of form": _set(PERMISSION, (200, {"role_name": "write"})),
 }
 
 
 @pytest.mark.parametrize("name", sorted(STALE_CASES))
-def test_every_other_change_or_review_takes_the_carry_away(name: str) -> None:
+def test_every_other_change_poster_or_review_takes_the_carry_away(name: str) -> None:
     answers, comments = scene()
     STALE_CASES[name](answers, comments)
     assert guard_cover(answers, comments) == (STALE, set())
@@ -279,28 +397,36 @@ def test_incomplete_evidence_fails_closed(name: str) -> None:
     assert hub_cover(answers, comments) == (UNREAD, set())
 
 
+@pytest.mark.parametrize("association", ["OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR"])
+@pytest.mark.parametrize("permission", ["admin", "maintain", "write"])
+def test_a_person_with_write_access_may_approve(association: str, permission: str) -> None:
+    answers, comments = scene()
+    _visual(APPROVED, association=association)(answers, comments)
+    answers[PERMISSION] = (200, {"permission": permission})
+    assert guard_cover(answers, comments) == (COVERED, {REVIEWED})
+    assert hub_cover(answers, comments) == (COVERED, {REVIEWED})
+
+
+def test_the_platforms_app_approves_without_a_permission_read() -> None:
+    answers, comments = scene()
+    _visual(APPROVED, kind="Bot", login="dfx-agent[bot]", association="NONE")(answers, comments)
+    del answers[PERMISSION]
+    assert guard_cover(answers, comments) == (COVERED, {REVIEWED})
+    assert hub_cover(answers, comments) == (COVERED, {REVIEWED})
+
+
 def test_a_repository_that_is_no_adopter_keeps_the_rule_as_it_was() -> None:
     answers, comments = scene()
     other = {key.replace(REPO, "DFXswiss/api"): value for key, value in answers.items()}
-    for run in (guard_cover, hub_cover):
-        found = (
-            guard._covering_review_heads(
-                Api(other), "DFXswiss/api", HEAD, comments, base_sha=BASE, author_id=AUTHOR, guard_user_id=GUARD
-            )
-            if run is guard_cover
-            else asyncio.run(
-                hub.covering_review_heads(
-                    Api(other).aget,
-                    "DFXswiss/api",
-                    HEAD,
-                    comments,
-                    base_sha=BASE,
-                    author_id=AUTHOR,
-                    guard_user_id=GUARD,
-                )
-            )
+    found = guard._covering_review_heads(
+        Api(other), "DFXswiss/api", HEAD, comments, base_sha=BASE, author_id=AUTHOR, guard_user_id=GUARD
+    )
+    hub_found = asyncio.run(
+        hub.covering_review_heads(
+            Api(other).aget, "DFXswiss/api", HEAD, comments, base_sha=BASE, author_id=AUTHOR, guard_user_id=GUARD
         )
-        assert found == STALE
+    )
+    assert found == hub_found == STALE
 
 
 def test_markdown_only_changes_keep_the_markdown_carry_alone() -> None:
@@ -312,7 +438,7 @@ def test_markdown_only_changes_keep_the_markdown_carry_alone() -> None:
 
 def test_a_new_push_after_the_visual_review_needs_a_new_one() -> None:
     answers, comments = scene()
-    newer = (*CHANGES, visual.Change("added", f"{ROOT}/d.png", "4" * 40))
+    newer = (*CHANGES, visual.Change("added", f"{ROOT}/d.png", BAD))
     answers[f"/repos/{REPO}/compare/{REVIEWED}...{NEWER}"] = (
         200,
         {"status": "ahead", "behind_by": 0, "files": compare_files(newer)},
@@ -331,19 +457,26 @@ def test_a_rate_limit_is_passed_on() -> None:
         hub_cover(answers, comments)
 
 
-def test_a_rename_inside_the_directory_is_carried() -> None:
-    answers, comments = scene()
+def _renamed(answers: dict[str, Any], comments: list[dict[str, Any]], before_mode: str = "100644") -> None:
     moved = (visual.Change("renamed", f"{ROOT}/sub/b.png", SHA_B, f"{ROOT}/c.png"),)
     _files(compare_files(moved))(answers, comments)
-    answers |= trees(REVIEWED, {"c.png": ("100644", "blob", SHA_C)}, "d")
+    answers |= trees(REVIEWED, {"c.png": (before_mode, "blob", SHA_C)}, "d")
     answers[f"/repos/{REPO}/git/trees/{'c2' * 20}"] = tree({"sub": ("040000", "tree", "5" * 40)})
     answers[f"/repos/{REPO}/git/trees/{'5' * 40}"] = tree({"b.png": ("100644", "blob", SHA_B)})
-    comments[2] = comment(3, visual.record_body(HEAD, REVIEWED, moved, approved=True), "2026-12-15T11:00:00Z")
+    comments[2] = comment(3, visual.record_body(HEAD, REVIEWED, moved, approved=True), VISUAL_AT)
+
+
+def test_a_rename_inside_the_directory_is_carried_and_its_earlier_file_must_be_regular() -> None:
+    answers, comments = scene()
+    _renamed(answers, comments)
     assert guard_cover(answers, comments) == (COVERED, {REVIEWED})
     assert hub_cover(answers, comments) == (COVERED, {REVIEWED})
+    _renamed(answers, comments, before_mode="100755")
+    assert guard_cover(answers, comments) == (STALE, set())
+    assert hub_cover(answers, comments) == (STALE, set())
 
 
-# -- the merge, Ready and auto-merge read the same carry ---------------------------------------------------------------
+# -- the merge, Ready, the approval gate and auto-merge read the same carry -------------------------------------------
 
 
 def pull(head: str) -> dict[str, Any]:
@@ -384,21 +517,79 @@ def facts(answers: dict[str, Any], comments: list[dict[str, Any]]) -> tuple[revi
     return device, found
 
 
-def test_merge_and_auto_merge_count_both_carried_reviews() -> None:
+def gate(answers: dict[str, Any], comments: list[dict[str, Any]]) -> list[str]:
+    """The reasons of the approval gate's review judgement (`evaluate_review_gate`), without the thread query, which
+    the fake does not answer."""
+    _ok, reasons = guard.evaluate_review_gate(
+        Api(answers, user=GUARD),
+        repo=REPO,
+        number=NUMBER,
+        head=HEAD,
+        base_sha=BASE,
+        author_id=AUTHOR,
+        comments=comments,
+        markdown_only=False,
+    )
+    return [reason for reason in reasons if reason != "review thread query failed"]
+
+
+def test_merge_ready_and_auto_merge_count_both_carried_reviews() -> None:
     answers, comments = scene()
     device, found = facts(answers, comments)
     assert (device.review1, device.review2, review_rule.code(device)) == ("ok", "clean", None)
     assert (found.review1, found.review2) == ("clean", "clean")
     assert found.first_head == REVIEWED  # the old review keeps naming the head it reviewed
+    assert gate(answers, comments) == []
 
 
-@pytest.mark.parametrize("name", ["no visual review", "visual review rejected", "code changed beside the baselines"])
-def test_merge_and_auto_merge_refuse_without_the_carry(name: str) -> None:
+@pytest.mark.parametrize(
+    "name",
+    [
+        "no visual review",
+        "visual review rejected",
+        "code changed beside the baselines",
+        "a contributor without write access",
+    ],
+)
+def test_merge_ready_and_auto_merge_refuse_without_the_carry(name: str) -> None:
     answers, comments = scene()
     STALE_CASES[name](answers, comments)
     device, found = facts(answers, comments)
     assert review_rule.code(device) == "review_head_mismatch"
     assert (found.review1, found.review2) == ("missing", "missing")
+    assert gate(answers, comments) != []
+
+
+@pytest.mark.parametrize(
+    ("kept", "code"),
+    [
+        ((0, 2), "review2_missing"),  # Review 2 missing: a Review 1 and a visual review are not enough
+        ((1, 2), "review1_missing"),  # Review 1 missing: a clean Review 2 and a visual review are not enough
+    ],
+)
+def test_no_carry_without_both_clean_code_reviews(kept: tuple[int, int], code: str) -> None:
+    answers, comments = scene()
+    comments = [comments[index] for index in kept]
+    device, found = facts(answers, comments)
+    assert review_rule.code(device) == code
+    assert (found.review1, found.review2) != ("clean", "clean")
+    assert gate(answers, comments) != []
+
+
+def test_no_carry_of_a_review_1_with_defects() -> None:
+    answers, comments = scene()
+    comments[0] = comment(1, body("first-defects", REVIEWED), "2026-12-15T09:00:00Z")
+    device, found = facts(answers, comments)
+    assert review_rule.code(device) in {"review1_missing", "review_head_mismatch"}
+    assert found.review1 != "clean"
+
+
+def test_no_carry_of_a_review_2_with_defects() -> None:
+    answers, comments = scene()
+    comments[1] = comment(2, body("second-blocking", REVIEWED), "2026-12-15T09:30:00Z")
+    device, found = facts(answers, comments)
+    assert review_rule.code(device) == "review2_defects"
+    assert found.review2 == "defects"
 
 
 def test_merge_fails_closed_on_incomplete_evidence() -> None:
@@ -428,9 +619,10 @@ def test_the_carried_heads_of_review_2_agree_with_the_hub() -> None:
     assert review_rule.review2_of("clear", second, None, head=HEAD) == "stale"
 
 
-# -- the module's parts ------------------------------------------------------------------------------------------------
+# -- the module's parts, in both copies --------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("module", MODULES)
 @pytest.mark.parametrize(
     ("path", "root"),
     [
@@ -458,10 +650,11 @@ def test_the_carried_heads_of_review_2_agree_with_the_hub() -> None:
         (5, None),
     ],
 )
-def test_the_paths_of_a_baseline(path: object, root: str | None) -> None:
-    assert visual.baseline_root((ROOT,), path) == root
+def test_the_paths_of_a_baseline(module: ModuleType, path: object, root: str | None) -> None:
+    assert module.baseline_root((ROOT,), path) == root
 
 
+@pytest.mark.parametrize("module", MODULES)
 @pytest.mark.parametrize(
     "adopters",
     [
@@ -475,52 +668,79 @@ def test_the_paths_of_a_baseline(path: object, root: str | None) -> None:
         {"dfxswiss/app": ("/e2e/baseline",)},
     ],
 )
-def test_an_adopter_directory_must_be_narrow(adopters: dict[str, tuple[str, ...]]) -> None:
-    assert not visual.roots_valid(adopters)
+def test_an_adopter_directory_must_be_narrow(module: ModuleType, adopters: dict[str, tuple[str, ...]]) -> None:
+    assert not module.roots_valid(adopters)
+    assert module.roots_valid({"dfxswiss/app": (ROOT, "e2e/other/__snapshots__")})
 
 
-def test_the_lists_of_changes() -> None:
-    assert visual.visual_changes(REPO.upper(), compare_files()) == tuple(sorted(CHANGES))
-    assert visual.visual_changes("DFXswiss/api", compare_files()) == visual.MIXED
-    assert visual.visual_changes(REPO, []) == visual.MIXED
-    assert visual.visual_changes(REPO, "x") == visual.INCOMPLETE
-    assert visual.visual_changes(REPO, ["x"]) == visual.INCOMPLETE
-    assert visual.visual_changes(REPO, [{"status": 5, "filename": "a"}]) == visual.INCOMPLETE
-    assert (
-        visual.visual_changes(REPO, [{"status": "renamed", "filename": f"{ROOT}/a.png", "sha": SHA_A}])
-        == visual.INCOMPLETE
-    )
-    assert visual.visual_changes(REPO, compare_files() + compare_files()[:1]) == visual.INCOMPLETE
-    assert (
-        visual.visual_changes(REPO, [{"status": "added", "filename": f"{ROOT}/a.png", "sha": "A" * 40}])
-        == visual.INCOMPLETE
-    )
+@pytest.mark.parametrize("module", MODULES)
+def test_the_lists_of_changes(module: ModuleType) -> None:
+    assert module.visual_changes(REPO.upper(), compare_files()) == tuple(sorted(changes_in(module)))
+    assert module.visual_changes("DFXswiss/api", compare_files()) == module.MIXED
+    assert module.roots_of(5) == ()
+    assert module.visual_changes(REPO, []) == module.MIXED
+    assert module.visual_changes(REPO, "x") == module.INCOMPLETE
+    assert module.visual_changes(REPO, ["x"]) == module.INCOMPLETE
+    assert module.visual_changes(REPO, ["x", PY]) == module.MIXED  # a readable code change wins
+    assert module.visual_changes(REPO, [{"status": 5, "filename": "a"}]) == module.INCOMPLETE
+    renamed = {"status": "renamed", "filename": f"{ROOT}/a.png", "sha": SHA_A}
+    assert module.visual_changes(REPO, [renamed]) == module.INCOMPLETE
+    assert module.visual_changes(REPO, compare_files() + compare_files()[:1]) == module.INCOMPLETE
+    upper = {"status": "added", "filename": f"{ROOT}/a.png", "sha": "A" * 40}
+    assert module.visual_changes(REPO, [upper]) == module.INCOMPLETE
 
 
-def test_png_blobs() -> None:
-    assert visual.is_png({"sha": SHA_A, "encoding": "base64", "content": PNG}, SHA_A) is True
-    assert (
-        visual.is_png(
-            {"sha": SHA_A, "encoding": "base64", "content": "\n".join(PNG[i : i + 8] for i in range(0, len(PNG), 8))},
-            SHA_A,
-        )
-        is True
-    )
-    assert visual.is_png({"sha": SHA_A, "encoding": "base64", "content": JPEG}, SHA_A) is False
-    short = base64.b64encode(b"\x89PNG").decode()
-    assert visual.is_png({"sha": SHA_A, "encoding": "base64", "content": short}, SHA_A) is False
-    assert visual.is_png({"sha": SHA_A, "encoding": "base64", "content": "!!!!"}, SHA_A) is None
-    assert visual.is_png({"sha": SHA_A, "encoding": "utf-8", "content": PNG}, SHA_A) is None
-    assert visual.is_png({"sha": SHA_A, "encoding": "base64"}, SHA_A) is None
-    assert visual.is_png("x", SHA_A) is None
+@pytest.mark.parametrize("module", MODULES)
+def test_whole_png_files(module: ModuleType) -> None:
+    assert module.png_valid(PNG_BYTES)
+    assert not module.png_valid(JPEG_BYTES)
+    assert not module.png_valid(PNG_BYTES[:-1])
+    assert not module.png_valid(PNG_BYTES + IEND)
+    assert not module.png_valid(module.PNG_MAGIC + IDAT + IHDR + IEND)  # IHDR not first
+    assert not module.png_valid(module.PNG_MAGIC + chunk(b"IHDR", b"\x00" * 12) + IDAT + IEND)  # IHDR of 12 bytes
+    assert not module.png_valid(module.PNG_MAGIC + IHDR + IDAT + chunk(b"IEND", b"x"))  # IEND with data
+    assert not module.png_valid(module.PNG_MAGIC + IHDR + IDAT + IDAT)  # no IEND
+    assert not module.png_valid(module.PNG_MAGIC + IHDR + struct.pack(">I", 10**6) + b"IDAT" + b"\x00" * 20)
 
 
-def test_the_tree_answers() -> None:
-    assert visual.tree_entries({"tree": []}) is None
-    assert visual.tree_entries({"truncated": False, "tree": "x"}) is None
-    assert visual.tree_entries({"truncated": False, "tree": ["x"]}) is None
-    assert visual.tree_entries({"truncated": False, "tree": [{"path": "a"}]}) is None
-    assert visual.tree_entries({"truncated": False, "tree": []}) == {}
+@pytest.mark.parametrize("module", MODULES)
+def test_png_blob_answers(module: ModuleType) -> None:
+    def answer(raw: bytes = PNG_BYTES, **change: Any) -> dict[str, Any]:
+        return {
+            "sha": SHA_A,
+            "encoding": "base64",
+            "content": base64.encodebytes(raw).decode(),
+            "size": len(raw),
+        } | change
+
+    assert module.is_png(answer(), SHA_A) is True
+    assert module.is_png(answer(JPEG_BYTES), SHA_A) is False
+    assert module.is_png(answer(content="!!!!"), SHA_A) is None
+    assert module.is_png(answer(encoding="utf-8"), SHA_A) is None
+    assert module.is_png(answer(size=True), SHA_A) is None
+    assert module.is_png(answer(size=-1), SHA_A) is None
+    assert module.is_png(answer(content=5), SHA_A) is None
+    assert module.is_png(answer(size=module.MAX_BLOB_BYTES + 1), SHA_A) is False
+    assert module.is_png("x", SHA_A) is None
+
+
+@pytest.mark.parametrize("module", MODULES)
+def test_the_tree_answers(module: ModuleType) -> None:
+    assert module.tree_entries({"tree": []}) is None
+    assert module.tree_entries({"truncated": False, "tree": "x"}) is None
+    assert module.tree_entries({"truncated": False, "tree": ["x"]}) is None
+    assert module.tree_entries({"truncated": False, "tree": [{"path": "a"}]}) is None
+    assert module.tree_entries({"truncated": False, "tree": []}) == {}
+
+
+@pytest.mark.parametrize("module", MODULES)
+def test_the_poster_and_permission_answers(module: ModuleType) -> None:
+    assert module.poster_check({"user": None}) is None
+    assert module.poster_check({"user": {"login": 5}}) is None
+    assert module.poster_check({"user": {"login": "x", "type": "User"}, "author_association": "OWNER"}) == "x"
+    assert module.may_write("x") is None
+    assert module.may_write({"permission": 5}) is None
+    assert module.may_write({"permission": "triage"}) is False
 
 
 def _record(**change: Any) -> str:
@@ -531,58 +751,103 @@ def _record(**change: Any) -> str:
     return text[:start] + json.dumps(record) + text[end:]
 
 
-@pytest.mark.parametrize(
-    "text",
-    [
-        None,
-        "plain text",
-        APPROVED.replace(visual.VISUAL_END, ""),
-        APPROVED + visual.VISUAL_BEGIN,
-        visual.VISUAL_END
-        + APPROVED.replace(visual.VISUAL_END, "").replace(visual.VISUAL_BEGIN, "", 1)
-        + visual.VISUAL_BEGIN,
-        APPROVED.replace("```json", "```"),
-        APPROVED.replace("</details>", "```json\n{}\n```\n</details>"),
-        APPROVED + "\n<!-- DFX-LOCAL-CI:v1 -->",
-        _record(schema="a38-visual-review/v2"),
-        _record(head=HEAD.upper()),
-        _record(base="short"),
-        _record(result="maybe"),
-        _record(defects=True),
-        _record(defects=-1),
-        _record(files="x"),
-        _record(files=[{"status": "added", "path": "x"}]),
-        _record(files=[{"status": "added", "path": "x", "sha": SHA_A, "extra": 1}]),
-        _record(files=[{"status": "renamed", "path": "x", "sha": SHA_A}]),
-        _record(extra=1),
-        APPROVED.replace('"defects":0', '"defects":0,"defects":0').replace("```json\n{", "```json\n{]"),
-    ],
-)
-def test_records_out_of_form_are_no_visual_review(text: object) -> None:
-    assert visual.parse_record(text) is None
+OUT_OF_FORM = [
+    None,
+    "plain text",
+    APPROVED.replace(visual.VISUAL_END, ""),
+    APPROVED + visual.VISUAL_BEGIN,
+    visual.VISUAL_END
+    + APPROVED.replace(visual.VISUAL_END, "").replace(visual.VISUAL_BEGIN, "", 1)
+    + visual.VISUAL_BEGIN,
+    APPROVED.replace("```json", "```"),
+    APPROVED.replace("</details>", "```json\n{}\n```\n</details>"),
+    APPROVED + "\n<!-- DFX-LOCAL-CI:v1 -->",
+    _record(schema="a38-visual-review/v2"),
+    _record(head=HEAD.upper()),
+    _record(base="short"),
+    _record(result="maybe"),
+    _record(defects=True),
+    _record(defects=-1),
+    _record(files="x"),
+    _record(files=["x"]),
+    _record(files=[{"status": "added", "path": "x"}]),
+    _record(files=[{"status": "added", "path": "x", "sha": SHA_A, "extra": 1}]),
+    _record(files=[{"status": "renamed", "path": "x", "sha": SHA_A}]),
+    _record(files=[{"status": "changed", "path": "x", "sha": SHA_A}]),
+    _record(files=[{"status": "added", "path": 5, "sha": SHA_A}]),
+    _record(files=[{"status": "added", "path": "x", "sha": "short"}]),
+    _record(extra=1),
+    APPROVED.replace("```json\n{", "```json\n{]"),
+]
 
 
-def test_the_record_reads_back() -> None:
-    record = visual.parse_record(APPROVED)
+@pytest.mark.parametrize("module", MODULES)
+@pytest.mark.parametrize("text", OUT_OF_FORM)
+def test_records_out_of_form_are_no_visual_review(module: ModuleType, text: object) -> None:
+    assert module.parse_record(text) is None
+
+
+@pytest.mark.parametrize("module", MODULES)
+def test_the_record_reads_back(module: ModuleType) -> None:
+    moved = module.Change("renamed", f"{ROOT}/n.png", BAD, f"{ROOT}/o.png")
+    text = module.record_body(HEAD, REVIEWED, (*changes_in(module), moved), approved=True)
+    record = module.parse_record(text)
     assert record is not None
     assert (record["head"], record["base"], record["result"], record["defects"]) == (HEAD, REVIEWED, "approved", 0)
-    assert APPROVED.splitlines()[0].startswith("Visual review of 3 changed screenshot baselines at aaaaaaaaaaaa")
+    assert {"status": "renamed", "path": f"{ROOT}/n.png", "sha": BAD, "previous": f"{ROOT}/o.png"} in record["files"]
+    assert text.splitlines()[0] == "Visual review of 4 changed screenshot baselines at aaaaaaaaaaaa: approved."
+    rejected = module.record_body(HEAD, REVIEWED, changes_in(module), approved=False, defects=2)
+    assert rejected.splitlines()[0].endswith(": rejected.")
 
 
-def test_the_verdict_needs_a_readable_head_time_and_an_author_who_is_not_the_guard() -> None:
-    comments = [comment(3, APPROVED, "2026-12-15T11:00:00Z")]
-    args: dict[str, Any] = {"head": HEAD, "base": REVIEWED, "changes": CHANGES}
-    assert visual.verdict(comments, author_id=AUTHOR, guard_user_id=GUARD, committed_at=HEAD_AT, **args) == visual.OK
-    assert visual.verdict(comments, author_id=AUTHOR, guard_user_id=GUARD, committed_at="x", **args) == visual.MISSING
+@pytest.mark.parametrize("module", MODULES)
+def test_the_verdict(module: ModuleType) -> None:
+    mine = changes_in(module)
+    approved = module.record_body(HEAD, REVIEWED, mine, approved=True)
+    good = comment(3, approved, VISUAL_AT)
+    args: dict[str, Any] = {"head": HEAD, "base": REVIEWED, "changes": mine}
+    run = module.verdict
+    assert run([good], author_id=AUTHOR, guard_user_id=GUARD, committed_at=HEAD_AT, **args) == (module.OK, good)
+    assert run([good], author_id=AUTHOR, guard_user_id=GUARD, committed_at="x", **args) == (module.MISSING, None)
+    assert run([good], author_id=AUTHOR, guard_user_id=GUARD, committed_at=5, **args) == (module.MISSING, None)
+    assert run([good], author_id=AUTHOR, guard_user_id=GUARD, committed_at="", **args) == (module.MISSING, None)
+    assert run([good], author_id=GUARD, guard_user_id=GUARD, committed_at=HEAD_AT, **args) == (module.MISSING, None)
+    naive = comment(3, approved, "2026-12-15T11:00:00")
+    assert run([naive], author_id=AUTHOR, guard_user_id=GUARD, committed_at=HEAD_AT, **args)[0] == module.MISSING
+    strange_id = comment(3, approved, VISUAL_AT) | {"user": {"id": "11"}}
     assert (
-        visual.verdict(comments, author_id=GUARD, guard_user_id=GUARD, committed_at=HEAD_AT, **args) == visual.MISSING
+        run([strange_id, "x"], author_id=AUTHOR, guard_user_id=GUARD, committed_at=HEAD_AT, **args)[0] == module.MISSING
     )
-    naive = [comment(3, APPROVED, "2026-12-15T11:00:00")]
-    assert visual.verdict(naive, author_id=AUTHOR, guard_user_id=GUARD, committed_at=HEAD_AT, **args) == visual.MISSING
-    twice = [
-        comment(3, visual.record_body(HEAD, REVIEWED, (*CHANGES, CHANGES[0]), approved=True), "2026-12-15T11:00:00Z")
-    ]
-    assert visual.verdict(twice, author_id=AUTHOR, guard_user_id=GUARD, committed_at=HEAD_AT, **args) == visual.MISMATCH
+    twice = comment(3, module.record_body(HEAD, REVIEWED, (*mine, mine[0]), approved=True), VISUAL_AT)
+    assert run([twice], author_id=AUTHOR, guard_user_id=GUARD, committed_at=HEAD_AT, **args)[0] == module.MISMATCH
+    older = comment(2, module.record_body(HEAD, REVIEWED, mine, approved=False), "2026-12-15T10:30:00Z")
+    found = run([good, older], author_id=AUTHOR, guard_user_id=GUARD, committed_at=HEAD_AT, **args)
+    assert found == (module.OK, good)  # an older record never replaces a newer one
+    no_id = good | {"id": None}
+    assert run([no_id], author_id=AUTHOR, guard_user_id=GUARD, committed_at=HEAD_AT, **args)[0] == module.OK
+
+
+@pytest.mark.parametrize("module", MODULES)
+def test_the_plan_refuses_names_out_of_form(module: ModuleType) -> None:
+    def ran(**args: Any) -> str:
+        steps = module.cover(REPO, args.get("reviewed", REVIEWED), args.get("head", HEAD), compare_files(), [],
+                             author_id=AUTHOR, guard_user_id=GUARD)  # fmt: skip
+        try:
+            next(steps)
+        except StopIteration as done:
+            return str(done.value)
+        return "read"
+
+    assert ran(reviewed="short") == module.UNAVAILABLE
+    assert ran(head="A" * 40) == module.UNAVAILABLE
+    assert ran() == "read"
+
+
+@pytest.mark.parametrize("module", MODULES)
+def test_the_whole_plan_in_both_copies(module: ModuleType) -> None:
+    answers, comments = scene()
+    steps = module.cover(REPO, REVIEWED, HEAD, compare_files(), comments, author_id=AUTHOR, guard_user_id=GUARD)
+    assert guard.drive_sync(Api(answers), steps) == module.COVERED
 
 
 def test_the_hub_driver_takes_a_failed_read_as_no_answer() -> None:
@@ -595,3 +860,118 @@ def test_the_hub_driver_takes_a_failed_read_as_no_answer() -> None:
 
     assert asyncio.run(hub.drive(broken, plan())) == "(0, None)"
     assert guard.drive_sync(Api({"/x": RuntimeError("boom")}), plan()) == "(0, None)"
+
+
+# -- the reviewer's command `agent a38 visual-record` ------------------------------------------------------------------
+
+
+def git(repo: Path, *args: str) -> str:
+    return subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def clone(tmp_path: Path) -> tuple[Path, str]:
+    repo = tmp_path / "app"
+    (repo / ROOT).mkdir(parents=True)
+    git(repo, "init", "-q")
+    git(repo, "config", "user.email", "t@example.com")
+    git(repo, "config", "user.name", "t")
+    for name in ("a", "c", "k"):
+        (repo / ROOT / f"{name}.png").write_bytes(png(name.encode()))
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "reviewed")
+    return repo, git(repo, "rev-parse", "HEAD")
+
+
+def head_of(repo: Path) -> str:
+    git(repo, "add", "-A")
+    git(repo, "commit", "-qm", "head")
+    return git(repo, "rev-parse", "HEAD")
+
+
+def run_cli(repo: Path, reviewed: str, head: str, tmp_path: Path, *extra: str) -> tuple[int, dict[str, Any] | None]:
+    parser = argparse.ArgumentParser()
+    record_cli.add_visual_parser(parser.add_subparsers())
+    args = parser.parse_args(
+        ["visual-record", "--repo", str(repo), "--repository", REPO, "--reviewed", reviewed, "--head", head, *extra]
+    )
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        code = args.func(args)
+    return code, json.loads(out.getvalue()) if code == 0 else None
+
+
+def test_the_command_writes_the_evidence_and_the_images(clone: tuple[Path, str], tmp_path: Path) -> None:
+    repo, reviewed = clone
+    (repo / ROOT / "a.png").write_bytes(png(b"a2"))
+    (repo / ROOT / "b.png").write_bytes(png(b"b"))
+    (repo / ROOT / "c.png").unlink()
+    head = head_of(repo)
+    output = tmp_path / "visual.md"
+    code, found = run_cli(repo, reviewed, head, tmp_path, "--images", str(tmp_path / "img"), "--result", "approved",
+                          "--output", str(output))  # fmt: skip
+    assert code == 0
+    assert found is not None
+    assert [change["status"] for change in found["changes"]] == ["added", "modified", "removed"]
+    assert len(found["images"]) == 4  # a (both), b (head), c (reviewed)
+    record = visual.parse_record(output.read_text(encoding="utf-8"))
+    assert record is not None
+    assert (record["head"], record["base"], record["result"]) == (head, reviewed, "approved")
+    blobs = {change["path"]: change["sha"] for change in found["changes"]}
+    assert blobs[f"{ROOT}/c.png"] == git(repo, "rev-parse", f"{reviewed}:{ROOT}/c.png")
+    code, _found = run_cli(repo, reviewed, head, tmp_path, "--result", "rejected", "--output", str(output))
+    rejected = visual.parse_record(output.read_text(encoding="utf-8"))
+    assert code == 0
+    assert rejected is not None
+    assert (rejected["result"], rejected["defects"]) == ("rejected", 1)
+    assert run_cli(repo, reviewed, head, tmp_path)[0] == 0
+
+
+def test_the_command_renames_inside_the_directory(clone: tuple[Path, str], tmp_path: Path) -> None:
+    repo, reviewed = clone
+    git(repo, "mv", f"{ROOT}/k.png", f"{ROOT}/m.png")
+    code, found = run_cli(repo, reviewed, head_of(repo), tmp_path)
+    assert code == 0
+    assert found is not None
+    assert found["changes"][0]["status"] == "renamed"
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["code", "markdown", "not a png", "executable", "symlink", "was executable", "unrelated", "too many"],
+)
+def test_the_command_refuses_what_the_gates_do_not_carry(clone: tuple[Path, str], tmp_path: Path, change: str) -> None:
+    repo, reviewed = clone
+    if change == "code":
+        (repo / "app.ts").write_text("x")
+    elif change == "markdown":
+        (repo / "README.md").write_text("x")
+    elif change == "not a png":
+        (repo / ROOT / "a.png").write_bytes(JPEG_BYTES)
+    elif change == "executable":
+        git(repo, "update-index", "--chmod=+x", f"{ROOT}/a.png")
+        git(repo, "commit", "-qm", "x")
+    elif change == "symlink":
+        (repo / ROOT / "s.png").symlink_to("a.png")
+    elif change == "was executable":
+        git(repo, "update-index", "--chmod=+x", f"{ROOT}/c.png")
+        git(repo, "commit", "-qm", "x")
+        reviewed = git(repo, "rev-parse", "HEAD")
+        (repo / ROOT / "c.png").unlink()
+    elif change == "unrelated":
+        git(repo, "checkout", "-q", "--orphan", "other")
+        (repo / ROOT / "z.png").write_bytes(PNG_BYTES)
+    else:
+        for index in range(visual.MAX_BASELINES + 1):
+            (repo / ROOT / f"x{index}.png").write_bytes(png(f"x{index}".encode()))
+    head = head_of(repo) if change not in {"executable"} else git(repo, "rev-parse", "HEAD")
+    assert run_cli(repo, reviewed, head, tmp_path)[0] == 2
+
+
+def test_the_git_entries_of_copies_and_type_changes() -> None:
+    copied = f":100644 100644 {SHA_A} {SHA_A} C100\0{ROOT}/a.png\0{ROOT}/d.png\0"
+    typed = f":100644 120000 {SHA_A} {SHA_B} T\0{ROOT}/e.png\0"
+    raw = (copied + typed).encode()
+    found = record_cli.entries_of(raw)
+    assert [entry["status"] for entry in found] == ["copied", "changed"]
+    assert found[0]["previous_filename"] == f"{ROOT}/a.png"
