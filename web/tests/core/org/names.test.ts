@@ -471,6 +471,34 @@ describe('ensureOwnName', () => {
     expect(w.ingested.flatMap((item) => item.items)).toHaveLength(0);
   });
 
+  it("decides nothing on the next person's store after a sign-out during the pull of this org (unauthorized)", async () => {
+    const { w } = await setup();
+    elsewhere(w);
+    w.client.on(`GET /v1/scopes/${w.org}/events`, () => {
+      // a sign-out while the org's profiles are pulled
+      w.store.reset();
+      return { events: [], next_after: null };
+    });
+    await expect(ensureOwnName(w.context, w.org, ['other'])).rejects.toMatchObject({ code: 'unauthorized' });
+    // nothing is looked up in the other orgs of the next person's store either
+    expect(w.client.of('GET /v1/scopes/other/events')).toHaveLength(0);
+    expect(w.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it("writes no name read from the next person's store after a sign-out while the other orgs are read (unauthorized)", async () => {
+    const { w } = await setup();
+    w.client
+      .on(`GET /v1/scopes/${w.org}/events`, () => ({ events: [], next_after: null }))
+      .on('GET /v1/scopes/other/events', () => {
+        // a sign-out while the own name is looked up in another org
+        w.store.reset();
+        return { events: [], next_after: null };
+      });
+    await expect(ensureOwnName(w.context, w.org, ['other'])).rejects.toMatchObject({ code: 'unauthorized' });
+    expect(w.client.of('GET /v1/scopes/other/events')).toHaveLength(1);
+    expect(w.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
   it('runs once per user, org and store after a success, and again after a failure', async () => {
     const { w } = await setup();
     elsewhere(w);
