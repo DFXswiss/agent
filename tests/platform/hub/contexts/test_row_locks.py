@@ -13,6 +13,7 @@ import ast
 import re
 from pathlib import Path
 from typing import Any
+from uuid import UUID
 
 import psycopg
 import pytest
@@ -64,6 +65,17 @@ SEEN: dict[tuple[str, str], str] = {
 """Lock clauses whose table the scan cannot see in their statement - a lock passed to a helper or put after a table
 named at run time (`credentials.records.lock_owner`: `hub.org` or `hub.principal`) - each with the table the helper
 reads; any other clause without a table fails the scan, so a new form is looked at once."""
+STRENGTHS: dict[tuple[str, str], str] = {
+    ("contexts/watch.py", 'f"SELECT 1 FROM hub.task WHERE id = %s FOR {strength} SKIP LOCKED", (task_id,)'): (
+        "`NO KEY UPDATE` or `KEY SHARE` by the flag `write` (`test_the_watch_tries_only_the_weak_locks`)"
+    ),
+    ("stream/presence.py", 'row = connection.execute(f"{_DEVICE} FOR {lock} OF d", (device_id,)).fetchone()'): (
+        "a row of `hub.device` (`OF d`)"
+    ),
+}
+"""Lock clauses whose strength is given at run time (`FOR {...}`), each with why it is never `FOR UPDATE` of a task or a
+session; any other such clause fails the scan."""
+_STRENGTH = re.compile(r"\bFOR \{\w+\}")
 _LOCK = re.compile(r"\bFOR UPDATE\b(?: OF ([\w, ]+?))?(?= SKIP| NOWAIT|\)|\"|$)")
 _TABLE = re.compile(
     r"\bhub\.(\w+)(?:\s+(?:AS\s+)?(?!WHERE|ON|JOIN|SET|ORDER|LEFT|USING|FOR|GROUP|LIMIT)([a-z]\w{0,3})\b)?"
@@ -158,6 +170,8 @@ def offenders(root: Path = SOURCE, exempt: frozenset[str] = EXEMPT) -> list[str]
             if index + 1 in prose or stripped.startswith("#"):
                 continue
             code = stripped.split("  # ")[0]
+            if _STRENGTH.search(code) and (name, stripped) not in STRENGTHS:
+                found.append(f"{name}:{index + 1}")
             for clause in _LOCK.finditer(code):
                 statement = _statement(lines, index)
                 head = statement[: len(statement) - len(stripped)] + code[: clause.start()]
@@ -192,7 +206,8 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
         '    c.execute("SELECT 1 FROM hub.dfx_key_cost c JOIN hub.session s ON s.id = c.session_id FOR UPDATE")\n'
         '    task = c.execute(_TASK + " FOR UPDATE SKIP LOCKED", (x,)).fetchone()\n'
         '    rows = helper(c, x, " FOR UPDATE")\n'
-        '    c.execute(f"SELECT 1 FROM {table} q WHERE q.id = %s FOR UPDATE OF q", (x,))\n',
+        '    c.execute(f"SELECT 1 FROM {table} q WHERE q.id = %s FOR UPDATE OF q", (x,))\n'
+        '    c.execute(f"SELECT 1 FROM hub.task WHERE id = %s FOR {mode} SKIP LOCKED", (x,))\n',
         encoding="utf-8",
     )
     (tmp_path / "good.py").write_text(
@@ -210,8 +225,37 @@ def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     # bad.py: plain, `OF` an alias over lines, a join without `OF`, a module constant, a lock passed to a helper (no
-    # table to see) and an `OF` name the scan cannot resolve
-    assert offenders(tmp_path) == ["bad.py:3", "bad.py:6", "bad.py:8", "bad.py:9", "bad.py:10", "bad.py:11"]
+    # table to see), an `OF` name the scan cannot resolve and a strength given at run time
+    assert offenders(tmp_path) == [
+        "bad.py:3",
+        "bad.py:6",
+        "bad.py:8",
+        "bad.py:9",
+        "bad.py:10",
+        "bad.py:11",
+        "bad.py:12",
+    ]
+
+
+def test_the_watch_tries_only_the_weak_locks(ops: Ops) -> None:
+    """`contexts.watch._task_free`, the one clause of `STRENGTHS` on a task: `write` tries the writer's lock
+    (`taskstate.ROW_LOCK`), else a key share - never `FOR UPDATE`, so a foreign key's share never makes it give up."""
+    from agent_hub.contexts import watch  # noqa: PLC0415
+
+    task, _session = ops.session()
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE", (task,))  # an insert that names the task
+        with ops.hub.pool.connection() as other, other.transaction():
+            assert watch._task_free(other, UUID(task), write=True)
+            assert not _probe(ops, "SELECT 1 FROM hub.task WHERE id = %s FOR NO KEY UPDATE", task)  # it holds ROW_LOCK
+        with ops.hub.pool.connection() as other, other.transaction():
+            assert watch._task_free(other, UUID(task), write=False)
+            assert _probe(ops, "SELECT 1 FROM hub.task WHERE id = %s FOR NO KEY UPDATE", task)  # only a key share
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute(f"SELECT 1 FROM hub.task WHERE id = %s {taskstate.ROW_LOCK}", (task,))  # a writer
+        with ops.hub.pool.connection() as other, other.transaction():
+            assert not watch._task_free(other, UUID(task), write=True)
+            assert watch._task_free(other, UUID(task), write=False)
 
 
 _KEYS = (

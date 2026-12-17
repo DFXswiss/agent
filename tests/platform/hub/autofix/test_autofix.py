@@ -659,7 +659,7 @@ def test_the_wake_waits_for_a_held_task(checkpoints: Checkpoints, pulls: PullsDo
     pull, task, session = linked(checkpoints, pulls)
     failed(checkpoints, session, "guest_unreachable")
     decide(checkpoints, pull)
-    monkeypatch.setattr(hub_watch, "_task_free", lambda *_args: False)
+    monkeypatch.setattr(hub_watch, "_task_free", lambda *_args, **_kwargs: False)
     assert jobs.sweep(job(checkpoints)) == 0
     monkeypatch.undo()
     hub = checkpoints.outbox.hub
