@@ -9,7 +9,7 @@
 // the Claude subscriptions that served the session with their figures (`SessionServed`, ADR-103 section 5) and why it
 // runs on its model access (`SessionAccess`, ADR-818 section 8).
 import { lazy, Suspense, useEffect, useMemo } from 'react';
-import { Link, useLocation, useParams } from 'react-router-dom';
+import { useLocation, useParams } from 'react-router-dom';
 import { CHAT_KINDS } from '../../../core/chat/actions';
 import type { SessionSubscriptions } from '../../../core/consumption/consumption';
 import { servedText, useServedName } from '../../subscriptions/served';
@@ -28,6 +28,7 @@ import { LoadError } from '../errors/pages';
 import { SessionFacts, SessionState } from '../../task-tabs/sessions/SessionsTab';
 import { ChildrenTab } from './children/ChildrenTab';
 import { OrchestratorAction } from './OrchestratorAction';
+import { SessionGraph } from './SessionGraph';
 import { SessionAccess } from './SessionAccess';
 import { WorkvmPanel } from './WorkvmPanel';
 import { WorkvmRuntime } from './WorkvmRuntime';
@@ -81,16 +82,9 @@ function SessionView({ entry }: { readonly entry: SessionEntry }) {
     pullOnce(app.tasks, org, wg, { kinds: CHAT_KINDS, task }).catch(() => 0);
   }, [app, org, wg, task]);
   return (
-    <main className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4" data-testid="session.screen">
-      <header className="flex flex-col gap-1">
-        <Link
-          className="min-h-11 self-start py-2 text-sm text-blue-800 underline"
-          to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`}
-          data-testid="session.back"
-        >
-          {t('session.back')}
-        </Link>
-        <h1 className="flex flex-wrap items-center gap-2 text-xl font-semibold" data-testid="session.title">
+    <main className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 md:gap-6 md:p-8" data-testid="session.screen">
+      <header className="flex flex-col gap-2">
+        <h1 className="flex flex-wrap items-center gap-4 text-xl font-bold tracking-tight" data-testid="session.title">
           {node !== undefined && node.depth > 0
             ? t('task.chat.subagent', { path: node.path.join('.') })
             : t('session.title')}
@@ -102,6 +96,7 @@ function SessionView({ entry }: { readonly entry: SessionEntry }) {
         <WorkvmRuntime wg={wg} task={task} session={session} />
         <OrchestratorAction entry={entry} depth={node?.depth ?? 0} />
       </header>
+      <SessionGraph entry={entry} />
       <WorkvmPanel wg={wg} task={task} session={session} />
       <Tabs tabs={tabs} label={t('session.tabs.label')} testId="session.tabs" />
       {active === 'chat' && <SessionChat entry={entry} />}

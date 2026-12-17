@@ -28,5 +28,11 @@
   "orchestrator.outcome.connected": "This session is now one of your orchestrators.",
   "orchestrator.outcome.failed": "The session did not complete the connection. Try again.",
   "orchestrator.this": "This session",
-  "orchestrator.label": "A session on DFX hardware"
+  "orchestrator.label": "A session on DFX hardware",
+  "graph.title": "Sessions",
+  "graph.show": "Show all",
+  "graph.hide": "Hide",
+  "graph.path": "Path to this session",
+  "graph.label": "Sessions of this task",
+  "graph.main": "Main session"
 }

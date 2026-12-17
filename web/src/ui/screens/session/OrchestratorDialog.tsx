@@ -212,6 +212,9 @@ export default function OrchestratorDialog({
         </p>
       )}
       <div className="flex flex-wrap gap-2">
+        <button type="button" className={SECONDARY} onClick={onClose} disabled={busy} data-testid="orchestrator.close">
+          {status.step === 'handover' ? t('session.orchestrator.done') : t('session.orchestrator.cancel')}
+        </button>
         {(status.step === 'ready' || status.step === 'working' || status.step === 'preparing') && (
           <button
             type="button"
@@ -228,9 +231,6 @@ export default function OrchestratorDialog({
             {t('hosted.retry')}
           </button>
         )}
-        <button type="button" className={SECONDARY} onClick={onClose} disabled={busy} data-testid="orchestrator.close">
-          {status.step === 'handover' ? t('session.orchestrator.done') : t('session.orchestrator.cancel')}
-        </button>
       </div>
     </Dialog>
   );
