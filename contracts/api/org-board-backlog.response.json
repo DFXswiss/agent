@@ -1,0 +1,101 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-board-backlog.response.json",
+  "title": "GET /v1/orgs/{org}/boards/{board}/backlog response",
+  "description": "The backlog the hub computes over the tasks of the board's topic the caller reads: for a Scrum board the sprints that take tasks - the active one first, then the planned ones by number - each with its count, its estimate in the board's unit and its first five tasks by rank, then the backlog proper (the open tasks in no sprint, no epic) with its count, estimate and first ten tasks - count and estimate over its first 1000 tasks by rank, more true when it holds more; for another board no sprint, and the backlog is the tasks not yet begun (category todo). sprints_planned: the number of the board's planned sprints; readers: the per-reader parts of every task of the answer.",
+  "type": "object",
+  "properties": {
+    "board": {
+      "$ref": "objects.json#/$defs/board"
+    },
+    "sprints": {
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "properties": {
+          "sprint": {
+            "$ref": "objects.json#/$defs/sprint"
+          },
+          "count": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "estimate": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "tasks": {
+            "type": "array",
+            "items": {
+              "$ref": "objects.json#/$defs/task_row"
+            },
+            "maxItems": 5
+          }
+        },
+        "required": [
+          "sprint",
+          "count",
+          "estimate",
+          "tasks"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "backlog": {
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000
+        },
+        "estimate": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "more": {
+          "type": "boolean",
+          "description": "true when the part holds more than the first 1000 tasks by rank that count and estimate are over"
+        },
+        "tasks": {
+          "type": "array",
+          "items": {
+            "$ref": "objects.json#/$defs/task_row"
+          },
+          "maxItems": 10
+        }
+      },
+      "required": [
+        "count",
+        "estimate",
+        "more",
+        "tasks"
+      ],
+      "additionalProperties": false
+    },
+    "sprints_planned": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 20
+    },
+    "readers": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/task_reader"
+      },
+      "maxItems": 110
+    }
+  },
+  "required": [
+    "board",
+    "sprints",
+    "backlog",
+    "sprints_planned",
+    "readers"
+  ],
+  "additionalProperties": false
+}

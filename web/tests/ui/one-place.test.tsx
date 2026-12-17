@@ -81,6 +81,11 @@ const VIEWS: Readonly<Record<string, string>> = {
   ChildrenPage: 'src/ui/screens/task/work/ChildrenScreen.tsx',
   // ADR-1012: how a task is handled, its one line and change on the tab "Details"
   TaskHandling: 'src/ui/task-tabs/details/DetailsTab.tsx',
+  // ADR-1516: GitHub's open pull requests per repository of the organization's setting, on its own page only (the
+  // narrow exception to E-61 of ADR-1516 section 4: the repositories page keeps its own count "Open"), and the
+  // setting on its page of the category "Organization"
+  OpenPullsScreen: 'src/ui/screens/open-pulls/routes.tsx',
+  PullOverviewScreen: 'src/ui/screens/pull-overview/routes.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
   ProductionLogsSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   // ADR-695: the auto-merge switch and merge account of a workgroup, and the auto-merge of one linked pull request
@@ -507,6 +512,8 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
   '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
   '/o/:org/devices': ['src/ui/screens/home/Actions.tsx', 'src/ui/screens/monitoring/MonitoringScreen.tsx'],
+  // the open pull request overview (ADR-1516): from the page of its setting, whose list it shows
+  '/o/:org/open-pulls': ['src/ui/screens/pull-overview/PullOverviewScreen.tsx'],
   // the monitoring page: from the device capacity on the start page (ADR-1291), and the way back of its sub-page of
   // the entries assigned to no device
   '/o/:org/monitoring': [

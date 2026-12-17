@@ -371,6 +371,23 @@ def test_a_closed_or_unlisted_pull_request_is_no_candidate(ops: Ops) -> None:
     assert found == store.Step("left", why="no_task")
 
 
+def test_a_pull_request_of_a_repository_read_only_for_the_overview_is_no_candidate(ops: Ops) -> None:
+    """A repository moved from `core_repos.json` into the overview setting of ADR-1516 (`coordinated` false) keeps its
+    task links (E-66), but the guard orders nothing for its pull requests, as for an unlisted one."""
+    now = _now(ops)
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    _session(ops, session, "idle", now)
+    ops.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", repo)
+    assert _sweep(ops, now + LATER) == {}
+    assert _orders(ops, repo) == []
+    with transaction(ops.hub.pool) as connection:
+        found = store.step(connection, UUID(repo), NUMBER, now + LATER, online_seconds=60, effects=Effects())
+    assert found.kind == "left"
+    ops.desk.execute("UPDATE hub.core_repo SET coordinated = true WHERE id = %s", repo)
+    assert _sweep(ops, now + LATER) != {}
+
+
 def test_a_task_another_writer_holds_is_decided_by_the_next_pass(ops: Ops) -> None:
     """The task's prompt lock (a person's follow-up being written) is only tried: the pull request is `busy` and the
     next pass decides it; nothing waits."""

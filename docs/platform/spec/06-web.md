@@ -270,6 +270,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/repos/:former`
   - Screen: none: an address of before with one segment (the watched repository `/o/:org/repos/:watch`, the retired manage page `/o/:org/repos/manage`; ADR-1137 section 9) is replaced by `/o/:org/repos`
   - Right: org:member
+- Route: `/o/:org/open-pulls`
+  - Screen: the open pull request overview: one table "Repository" / "Open PRs" of the repositories of the organization's setting and nothing else, a dash where the hub holds no count (ADR-1516 section 4, with its narrow exceptions to C3, C14 and E-61)
+  - Right: org:member
 - Route: `/o/:org/starts`
   - Screen: who started whom: the start tree of the sessions of the organization, pins (§5.3a, ADR-715)
   - Right: org:member (only readable workgroups)
@@ -368,6 +371,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Right: org:member
 - Route: `/o/:org/settings/task-handling`
   - Screen: the organization's role models and preselected task handling (§8.6, ADR-1012); only while the feature `task_handling` is on
+  - Right: org:member (edit: admin)
+- Route: `/o/:org/settings/pull-overview`
+  - Screen: the organization's list of repositories of the open pull request overview, one `owner/name` per line (ADR-1516 section 1)
   - Right: org:member (edit: admin)
 - Route: `/o/:org/milestones`, `…/all`, `…/new`, `…/:milestone`, `…/:milestone/edit`, `…/:milestone/prs`, `…/:milestone/tasks`, `…/:milestone/items`
   - Screen: milestones: the overview, the full list, the form, one milestone and the full lists of its three sections (ADR-1049 §9; hidden while the feature `milestones` is off)
@@ -3716,6 +3722,8 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
 
 ### 7.3 Devices (`/o/:org/devices`)
 
+The card judges the physical host only ([`08-monitoring.md` §1.2](08-monitoring.md#12-device-monitoring-judges-the-physical-host-only)): its bars, badge, warning and state come from host values, and the VM rows below it keep their guest values and lifecycle events as their own.
+
 - **The one place of a device** (ADR-760, ADR-642): each device of the organization is shown here once, as its card,
   and nowhere else in the organization's pages.
   Besides what the next point lists, the card shows what the monitoring
@@ -3857,16 +3865,21 @@ main navigation, next to the platform invitations ([ADR-765](../adr/765-header-w
 Anyone else gets the neutral "not available" page (§12.6); the hub refuses them too and records every read
 (`GET /v1/platform/fleet`, `03-api.md` §4.11, `08-monitoring.md` §6.2).
 
+**Device values are host values** ([`08-monitoring.md` §1.2](08-monitoring.md#12-device-monitoring-judges-the-physical-host-only)): what these pages say about a device - its figures, state, notice, badge, bars, "needs attention", order and filters - comes from its physical host only.
+A VM's guest values (memory light, alarms, pressure, OOM kills, swap) and its lifecycle events (set aside, failed start) belong to that VM; the pages show them only on the page of one device, in its VM groups and VM lines after the drill-down, never as a value of the device.
+The landing page and the full list are device lists: they show no guest memory alarm and no VM attention anywhere - no banner or warning sentence, no figure of VMs that need attention, no red or warning tone for set-aside VMs -, also not labelled as about VMs; their VM inventory, counts and navigation stay, in a neutral tone.
+
 **A calm page with two sub-pages** ([ADR-796](../adr/796-calm-pages.md), §12.3c); what the two points below list is
 all still shown, in these places:
 
-- **The landing page** `/platform/fleet`: six figures – devices, online, active sessions, VMs (the hub's `summary`), VMs that need
-  attention (the hub's count of memory alarms, `summary.memory_alarms`, the count the page always showed; no sum of
-  the page's own, rule E-58) and devices with low capacity (the listed devices the hub flags `capacity_low`) – and at most ten devices as one row each: name with the copy control of its ID (or "Device
+- **The landing page** `/platform/fleet`: five figures – devices, online, active sessions, VMs (the hub's `summary`)
+  and devices with low capacity (the listed devices the hub flags `capacity_low`) – and at most ten devices as one row each: name with the copy control of its ID (or "Device
   without a readable name"), the state in words (online or offline, and a certification state other than active),
   the number of its VMs (the sum of the hub's `group_counts` over its six groups, the counts the device page shows
-  per group; a row value, not a summary figure), a notice (unreachable, the capacity-low badge, "n VMs set aside") and CPU and memory as bars
+  per group; a row value, not a summary figure), a notice of the host (unreachable, the capacity-low badge) and CPU and memory as bars
   of the hub's shares.
+  The hub's `summary.memory_alarms` is no figure, banner or sentence of this page (`08-monitoring.md` §1.2).
+  Set-aside VMs appear in a row only in the neutral words of its groups ("2 set aside"), never as a notice, a warning or in red.
   Below the figure online stands the hub's `summary.paused` as "n paused for new sessions".
   The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "n active VMs" (agent VMs with a session and running work VMs, which run no session of their own).
   The figure VMs reads "VMs in total" with "with reserve, stopped and set aside" below it: the hub's `summary.vms`, the whole inventory.
@@ -3881,13 +3894,16 @@ all still shown, in these places:
   From `md` on the table takes the width of its cells and scrolls sideways inside its frame (`data-scroll-ok`, §12.3c C12); a phone's card shows the hardware columns nowhere, the full list shows them in a line of each row.
   A click on a column orders the rows (a number with the most first, a second click turns it).
   "Show all {n}" leads to the full list.
-  The sentence about memory alarms and what the hub cut stand above the rows.
+  What the hub cut stands above the rows.
+  No sentence about memory alarms stands on the page.
   The ten rows are the first ten of the hub's order, the newest enrolment first – the page picks none by a rule of
   its own.
 - **Every device** `/platform/fleet/all` (`FullListPage`, list `platform.fleet`): the same row per device in the
   hub's order, the newest enrolment first (the default, "newest first"), with a search by name, the further orders
   "needs attention first", name, most VMs, highest CPU use and highest memory use, and the filters state (visible),
   kind and "needs attention" (behind "More filters").
+  A device needs attention only for its host: offline, a certification state other than active, unreachable, or the capacity-low badge; a VM set aside or a VM's memory alarm does not make its device need attention (`08-monitoring.md` §1.2).
+  The rows of the full list follow the landing page: no guest memory alarm, no VM attention and no warning tone for set-aside VMs.
   The search also finds the hardware name and the ID of a device (pasted from its copy control); the order "most active sessions" follows the hub's `active`, and the filter state also offers "Paused".
   Each row also shows the hardware of the landing page in one line, each known value with the name of its column, and the list may also be ordered by each hardware column.
 - **One device** `/platform/fleet/:device`: every value of the device listed below (kind, states, reachability, the
@@ -3897,6 +3913,8 @@ all still shown, in these places:
   with its count that is closed unless the group needs attention – it holds a VM set aside, or a VM whose memory
   raised an alarm – or the address names it (`?pool=1`); a search (kind, state, organization, workgroup) and a filter
   by state apply to all groups, and a group with a match opens.
+  A group that opens for a VM's attention is the drill-down of VM monitoring: it changes neither the device's values nor its badge.
+  This page is the place of the platform overview where a VM's memory alarm and a set-aside VM are shown as such: in the group, in the VM's line with its light, and in the note of a set-aside VM.
   Its values also show its active work, the number of all its VMs (without the groups, which its disclosures count), the runner's hardware name ("Hardware") for a device named by its label, and for a paused device since when and the reason the operator wrote (never the operator's ID).
   The VMs of a group are a windowed list (list
   `platform.fleet.vms`, three at first, the rest by its control).
@@ -3958,8 +3976,9 @@ The data behind these three pages, as the hub delivers it (where each value stan
   footprint only as an extra, labelled "Host (VM process)".
   A VM without these values says "Memory in the VM not
   measured".
-  Above the list a warning gives the hub's count of the VMs whose sample is not stale and has an alarm
-  (below the reserve, memory pressure, a process ended; `summary.memory_alarms`).
+  These values and the light stand only in the VM lines of the page of one device.
+  The hub's count of the VMs whose sample is not stale and has an alarm (below the reserve, memory pressure, a process ended; `summary.memory_alarms`) is served for VM monitoring and is shown on neither the landing page nor the full list.
+  The host values of a device never judge the memory inside its VMs, nor the reverse (`08-monitoring.md` §1.2).
 - Every share is the hub's (`cpu_share`, a VM's `memory_share`, a sample's `mem_share`/`disk_share`/
   `guest_mem_available_share`), given only between values that fit together (`08-monitoring.md` §1): a VM's footprint
   a little above its RAM shows both values without a percentage.
@@ -4557,6 +4576,7 @@ the client shows nothing of this section and sends no `handling`.
   is not stale, also while their device is closed (`summary.memory_alarms` of the overview, refreshed with every read
   of it), one with the hub's count of the devices with low capacity (`summary.capacity_low`; the badge of each device
   on "Devices" names what is short), "No warnings: …" while both are 0, and a link to "Devices".
+  The two warnings stay apart: the first is about VMs and work VMs, the second about the hosts, and neither counts into the other (`08-monitoring.md` §1.2).
   A workgroup VM and a
   work VM show the memory inside them like §7.6 (light with reasons, available memory and share, reserve, pressure,
   OOM kills, swap; `08-monitoring.md` §1.1); their host memory is then labelled "Host (VM process)"; a VM of a device

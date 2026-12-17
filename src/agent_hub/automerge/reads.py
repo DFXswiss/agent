@@ -140,7 +140,8 @@ def _built(read: Read) -> tuple[str, Detail]:
 
 
 _ROWS = (
-    "SELECT w.wg, w.epoch, w.tag, c.repo_id IS NOT NULL, r.unlisted_at IS NULL, r.reader, r.reader_reset_at,"
+    "SELECT w.wg, w.epoch, w.tag, c.repo_id IS NOT NULL, r.unlisted_at IS NULL AND r.coordinated, r.reader,"
+    " r.reader_reset_at,"
     " r.reconcile_seconds, r.read_error, r.read_failure, r.read_failure_status, r.read_failure_words,"
     " r.read_failure_at, r.read_failure_remaining, r.read_failure_reset_at, p.id IS NOT NULL,"
     # the failure of the newest build (`hubfacts.keep` clears it with every build that kept facts)

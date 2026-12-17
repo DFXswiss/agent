@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/sprint.pad.json",
+  "title": "audit detail sprint.pad",
+  "description": "detail of audit rows with action sprint.pad: a row of no organization, workgroup, task or person that fills the audit rows of one act on sprints under the container rule (completing or archiving a sprint, archiving a board or changing it to kanban) up to a fixed number, written by the hub in a random order among the act's rows task.fields, so the positions (seq) of the rows a reader sees tell nothing of the number of tasks the reader cannot read (ADR-906 section 4 and section 12, invariant 2). No list answers it; it is kept like every row in the chain, its verification and the export. Empty: metadata only (02-data-model.md section 2.9).",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

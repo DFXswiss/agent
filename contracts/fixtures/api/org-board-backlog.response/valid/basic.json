@@ -1,0 +1,62 @@
+{
+  "board": {
+    "board_id": "0193a000-0000-7000-8000-000000000061",
+    "topic_id": "0193a000-0000-7000-8000-000000000051",
+    "computed": false,
+    "mode": "scrum",
+    "swimlane": "none",
+    "estimate_unit": "points",
+    "position": 0,
+    "version": 1,
+    "created_by": "0193a000-0000-7000-8000-000000000011",
+    "created_at": "2026-12-16T09:00:00.000Z",
+    "updated_by": "0193a000-0000-7000-8000-000000000011",
+    "updated_at": "2026-12-16T09:00:00.000Z",
+    "archived_at": null,
+    "columns": [
+      {
+        "column_id": "0193a000-0000-7000-8000-000000000062",
+        "statuses": [
+          "todo"
+        ],
+        "wip_max": null,
+        "archived_at": null
+      }
+    ],
+    "unmapped": [
+      "inProgress",
+      "completed"
+    ]
+  },
+  "sprints": [
+    {
+      "sprint": {
+        "sprint_id": "0193a000-0000-7000-8000-000000000071",
+        "board_id": "0193a000-0000-7000-8000-000000000061",
+        "number": 1,
+        "state": "active",
+        "start_date": "2026-12-14",
+        "end_date": "2026-12-27",
+        "started_at": "2026-12-16T09:00:00.000Z",
+        "started_by": "0193a000-0000-7000-8000-000000000011",
+        "completed_at": null,
+        "completed_by": null,
+        "created_at": "2026-12-16T09:00:00.000Z",
+        "created_by": "0193a000-0000-7000-8000-000000000011",
+        "archived_at": null,
+        "archived_by": null
+      },
+      "count": 0,
+      "estimate": 0,
+      "tasks": []
+    }
+  ],
+  "backlog": {
+    "count": 0,
+    "estimate": 0,
+    "more": false,
+    "tasks": []
+  },
+  "sprints_planned": 0,
+  "readers": []
+}

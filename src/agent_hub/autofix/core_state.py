@@ -12,7 +12,8 @@ The mapping of ADR-1088's interface (its section "Interface with the hub's centr
 - I-1 `Pull`: `core_pull` with its repository (`full_name`, GitHub's ID) and the listed branch of its base.
   `base_sha` is the base the merge state was computed for (`mergeable_base_sha`); `base_tip` the listed base branch's
   head, else - for a base the hub lists no branch of - that same base while the hub reports it current.
-  `live`: the repository is listed, readable (`read_error` null) and its reader `ok`.
+  `live`: the repository is listed, coordinated (not one the hub reads only for the overview of ADR-1516), readable
+  (`read_error` null) and its reader `ok`.
   `version`: the time the row was written (`read_at`, microseconds). `wg_id`: the workgroup of the task of the pull
   request's newest task link (ADR-1137 keeps no workgroup). Fork, head owner and maintainer edits are not kept: a head
   is no fork.
@@ -46,7 +47,8 @@ _PULL = (
     " WHERE ct.repo_id = p.repo_id AND ct.number = p.number ORDER BY ct.at DESC, ct.id DESC LIMIT 1),"
     " r.full_name, r.github_id, p.number, p.state, p.draft, p.head, p.head_sha, p.base, p.mergeable,"
     " p.mergeable_head_sha, p.mergeable_base_sha, p.mergeable_current, b.head_sha,"
-    " r.reader = 'ok' AND r.read_error IS NULL AND r.unlisted_at IS NULL AND r.full_name IS NOT NULL,"
+    " r.reader = 'ok' AND r.read_error IS NULL AND r.unlisted_at IS NULL AND r.full_name IS NOT NULL"
+    " AND r.coordinated,"
     " p.updated_at, p.read_at"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " LEFT JOIN hub.core_branch b ON b.repo_id = p.repo_id AND b.name = p.base AND b.unlisted_at IS NULL"
