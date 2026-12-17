@@ -516,9 +516,11 @@ def _unavailable(keys: Keys, waiting: str) -> dict[str, list[float]]:
         body = {"owner_id": writer.id, "unavailable": True, "fetched_at": format_time(_now(keys))}
         _ok(meter.status("quota", body, meter.low))
 
-    return {"POST /v1/device/outbox (quota unavailable of the own subscription)": _slowest_prepared(
-        lambda: _wait(keys, 1), push
-    )}
+    return {
+        "POST /v1/device/outbox (quota unavailable of the own subscription)": _slowest_prepared(
+            lambda: _wait(keys, 1), push
+        )
+    }
 
 
 def _current_wait(keys: Keys, session: str) -> bool:
