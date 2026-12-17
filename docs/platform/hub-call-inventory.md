@@ -32,9 +32,11 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1395: `GET /v1/me/github-identities` holds as [M25](#m25).
 - Since #1433: the three merge-order routes `/v1/workgroups/{wg}/merge-orders` hold as [M34](#m34) to [M36](#m36).
 - Routes: 525 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 42 rows - 14 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 28 held (section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; M7 holds, its figures of a wrong scene set aside).
+- Measured per request: 44 rows - 14 with a violation (one of them, `POST /v1/device/outbox`, also an open call) and 30 held (one of them also an open call; section [Held](#held); since #1382: P3 became M8; M6 became the violation V12 on run 9 of its volume test, on the declared scene; since #1437: the violation V15 of #1415 became M32; since #1447: M7 became the violation [V16](#v16)).
 - Partly measured: 6 rows.
-- Not measured: 356 rows besides the 121 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Not measured: 355 rows besides the 120 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- Since #1395: `GET /v1/me/github-identities` holds as [M25](#m25).
+- Since #1447: `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16), until then the held entry M7, because its read of a task's children had requests over 100 ms.
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
 - The newest entries: #1417 and #1419 [M10](#m10) to [M12](#m12), #1415 [M16](#m16) to [M21](#m21), #1437 [M32](#m32) (the violation V15 of #1415, repaired), #1397 [M22](#m22) to [M24](#m24) (their IDs since #1438), #1384 [M30](#m30) and [M31](#m31) (renumbered by #1446; #1440 had renumbered them as well, and its IDs are gone), #1394 [M26](#m26).
 
@@ -58,7 +60,7 @@ The runs and what else their scenes had:
 - Runs 1 to 5: the writer had 2,617,875 unread notifications, copied from the template (1,611 × 1,625; counted at 50 tasks, not printed by the runs).
 - Run 6, head 55c30f5: passed; baseline `SELECT 1` median 0.14 ms, worst 0.24 ms; 15,829 MiB; 0 notifications; every device online before every request.
 - Run 7, head 55c30f5: passed; baseline `SELECT 1` median 0.14 ms, worst 0.46 ms; 0 notifications; its database size was not kept.
-- Runs 1 to 7: one call's writes landed in objects later calls read, in the test's order (the table in the test's module docstring, since #1382's sixth round): V4 read the session V2 had just moved, V8 used the template task's queue after V6's follow-ups, V12's and M7's pages led with or were the tasks V7 had just created; those figures are no evidence for those calls, and each entry says so.
+- Runs 1 to 7: one call's writes landed in objects later calls read, in the test's order (the table in the test's module docstring, since #1382's sixth round): V4 read the session V2 had just moved, V8 used the template task's queue after V6's follow-ups, V12's and V16's pages led with or were the tasks V7 had just created; those figures are no evidence for those calls, and each entry says so.
 - Run 8, head 65aabb8: passed; baseline `SELECT 1` median 0.08 ms, worst 0.27 ms, an indexed read median 0.08 ms; 15,847 MiB; 0 notifications; every call on objects of its own, the reading calls' objects asserted as built before each request.
 - Run 9, head 65aabb8: failed (V12 over); baseline `SELECT 1` median 0.17 ms, worst 0.43 ms, an indexed read median 0.18 ms, worst 0.61 ms; 15,788 MiB; the same scene as run 8.
 - Runs 8 and 9: V7 created its tasks in a second workgroup whose only device had no sessions, a small database for its scheduler and rights reads, so they are no evidence for V7.
@@ -336,6 +338,43 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Not known: whether its requests over 100 ms are the code or the machine (run 9: about 88 ms of the slowest outside its statements, its machine's baseline twice run 8's; run 10: about 98 ms outside them, no statement over 14 ms); a run on a dedicated runner decides.
 - Repair: none yet.
 
+### V16
+
+- Call: `GET /v1/workgroups/{wg}/tasks`; with `query` (`parent = <task>`) and `order=rank` it is the children of a task, the read of the task page (`limit=10`) and of its full list (`limit=200`, WM-08).
+- Cells over 100 ms: warm, the children of a task, 3 of 12,003 requests in the measurement below (#1395, WM-08): 232.0 ms and 115.9 ms on the page of 200, 126.0 ms on its next page.
+- Until #1447 this entry was M7 (held): the page of 50 without `query` had no request over 100 ms in #1300's measurement and in the volume test's runs 8 to 11 below, and it still had none there.
+- The volume test reads the route without `query` and `order=rank`, so its runs do not measure the read of a task's children, and they do not decide this entry's state.
+- The page of 50 (`limit=50`): 1,000 requests, median 15.3 ms, p99 23.4 ms, slowest 27.2 ms.
+- Measured by #1300 (merged 2026-12-15).
+- The volume test of #1382 listed this call as the violation V13 from 2026-12-16 until its sixth round: its runs 1 to 7 read a page of tasks V7 had just created (25 of 50 in runs 1 to 3, all 50 in runs 5 to 7), without the copies' histories, so they are no evidence for this entry, either way.
+- Their figures, warm / fresh: run 1 1 of 20, 144.4 ms (a `COMMIT` of 121.2 ms) / 0 of 5, 33.0 ms; run 2 0 of 20, 26.3 ms / 0 of 5, 24.3 ms; run 3 0 of 20, 25.4 ms / 0 of 5, 17.4 ms; run 5 0 of 370, 30.0 ms / 0 of 5, 30.0 ms; run 6 0 of 370, 17.0 ms / 0 of 5, 24.7 ms; run 7 0 of 370, 88.2 ms / 0 of 5, 27.3 ms.
+- Volume test run 8 on 65aabb8 (the declared page, asserted), warm / fresh: 0 of 20, 19.5 ms, 3.4 ms / 0 of 5, 23.9 ms, 3.8 ms.
+- Volume test run 9 on 65aabb8: 0 of 20, 27.8 ms, 4.0 ms / 0 of 5, 33.8 ms, 5.9 ms.
+- Volume test run 10 on 539a5dc: 0 of 20, 31.9 ms, 3.5 ms / 0 of 5, 30.2 ms, 5.7 ms.
+- Volume test run 11 on 539a5dc: 0 of 20, 24.4 ms, 3.3 ms / 0 of 5, 27.6 ms, 4.2 ms.
+- Read on no rows in the volume test's scene: `pr_link` (three reads per listed task), `task_key`, `task_mode`, `monitor` and `work_log` (production has rows, how many is not known here); the reads are per-task index probes for each of its 50 tasks and their child tasks.
+- Runs 8 to 11 read the declared page at a volume like production's (the newest copied tasks, each with the template's history, asserted) and had no request over 100 ms in either cell.
+- Run 1's one request over 100 ms (144.4 ms, a `COMMIT` of 121.2 ms) is no evidence for the page of 50: it read a page of 25 tasks V7 had just created and 25 copies, not the declared page, on a machine slow overall.
+- The children of a task, measured by #1395 as #1393 (WM-07) measures, each of its three points checked for this call:
+  - The hub is the served one (`agent_hub serve` of `scripts/hub_test_server.py`, `agent_hub.cli.build_server`), so its start ends with `freeze_start_heap` (ADR-1300); in the nine series with a probe of the garbage collector in the hub process, every full collection over 10 ms fell into the start (up to 40 ms, the last the one `freeze_start_heap` runs) and none into the series.
+  - The times are the hub's own (`hub.request ... ms=` of `agent_hub.http.timing`, around the app's ASGI stack), not a test client's.
+  - The statistics after the restore: the measurement ran `VACUUM (ANALYZE)` and `CHECKPOINT` before its series, the steady state of a production database, which has its statistics from autovacuum and no bulk load just before.
+  - It ran them as the superuser of the test cluster, which PostgreSQL does not skip for a table of another owner (the tables belong to the database's owner role, the hub connects as its writer role); in the measured database all 84 tables of schema hub with rows carried a `last_analyze`, and `pg_stats` held the columns of `hub.pr_link`.
+- Each series is the first use of the call after a hub start on the restored, settled volume data set of #1395's volume lane (an epic with 500 stories in a workgroup of 5,000 tasks), 1,000 sequential requests from a browser of the volume lane, the first request counted; work VM with 16 CPUs, 2026-12-16.
+- The page of 200 (`limit=200`), eight series: 0 over 100 ms in six; one over 100 ms (232.0 ms) in one series and one (115.9 ms) in another; the first requests 34.5 to 42.9 ms; medians 26.4 to 34.0 ms, p99 37.7 to 51.7 ms.
+- The next page of 200 by the cursor, three series (each after the first page of the hub's start, 37.6 to 40.6 ms): 0, 0 and 1 over 100 ms (126.0 ms); medians 27.9 to 32.5 ms.
+- `limit=10` (the task page), one series: 0 over 100 ms, the first request 28.3 ms, median 18.6 ms, slowest 51.5 ms.
+- 232.0 ms and 126.0 ms, in the first series without probes: no statement of the hub over 100 ms (`hub.statement`); the 232.0 ms grew in the database (124.0 ms instead of about 17 ms) and outside it (108 ms instead of about 13 ms), and a request of another route beside it took 75 ms in the database instead of 8 ms.
+- 115.9 ms, in a series with probes: no statement over 40 ms (PostgreSQL's `log_min_duration_statement`, which logs a slow `COMMIT` too), no garbage collection of the hub, and a stall of the whole work VM of 26 ms, measured by a separate process 23 ms before the request ended.
+- The same VM showed single disk syncs of up to 104 ms during the series; the series with such syncs and no stall stayed under 100 ms.
+- Control, the same method on `GET /v1/me/github-identities` (a route #1447 does not change), three series: 0 of 3,000 over 100 ms, the first requests 62.5 to 86.2 ms, medians 7.3 to 9.2 ms; a route of 8 ms absorbs such a stall, a read of 30 ms does not always.
+- The page of 200 before #1447: median 47.6 ms, 256 of 1,000 over 50 ms; three reads of `hub.pr_link` per row of `TASK_COLUMNS` scanned the table (inside a subquery the planner estimates a task's links as the average over all tasks).
+- That was 25.2 ms of the 200-row statement; #1447 reads the links once for the page (`agent_hub.sessions.rows.pr_links_join`).
+- Requests of 101.8 to 112.3 ms measured earlier were the measurement's own: a series beside the browser's load of the big task's page, and checkpoints forced by the restore's write-ahead log during the series; the series above ran on the settled database.
+- Measured: 2026-12-16 by #1395 (WM-08), the series above, on the statement #1447 carries.
+- Not known: whether its requests over 100 ms are the code or the machine (none of its statements over 100 ms, the time grew inside and outside the database at once, a stall of the work VM beside one of them); a run on a dedicated runner decides.
+- Repair: none yet; #1447 makes the page of 200 faster (median 47.6 ms before, 26.4 to 34.0 ms after).
+
 ## Held
 
 A call held is a call measured per request whose current code had no request over 100 ms in any cell of the measurements its entry rests on.
@@ -369,20 +408,6 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 - Call: `GET /v1/me/invitees`: the first request after a start 19.5 to 25.1 ms, after a new platform log entry 6.1 to 6.9 ms.
 - Measured by #1300 (merged 2026-12-15); no series of warm requests.
-
-### M7
-
-- Call: `GET /v1/workgroups/{wg}/tasks` (`limit=50`): 1,000 requests, median 15.3 ms, p99 23.4 ms, slowest 27.2 ms.
-- Measured by #1300 (merged 2026-12-15).
-- The volume test of #1382 listed this call as the violation V13 from 2026-12-16 until its sixth round: its runs 1 to 7 read a page of tasks V7 had just created (25 of 50 in runs 1 to 3, all 50 in runs 5 to 7), without the copies' histories, so they are no evidence for this entry, either way.
-- Their figures, warm / fresh: run 1 1 of 20, 144.4 ms (a `COMMIT` of 121.2 ms) / 0 of 5, 33.0 ms; run 2 0 of 20, 26.3 ms / 0 of 5, 24.3 ms; run 3 0 of 20, 25.4 ms / 0 of 5, 17.4 ms; run 5 0 of 370, 30.0 ms / 0 of 5, 30.0 ms; run 6 0 of 370, 17.0 ms / 0 of 5, 24.7 ms; run 7 0 of 370, 88.2 ms / 0 of 5, 27.3 ms.
-- Volume test run 8 on 65aabb8 (the declared page, asserted), warm / fresh: 0 of 20, 19.5 ms, 3.4 ms / 0 of 5, 23.9 ms, 3.8 ms.
-- Volume test run 9 on 65aabb8: 0 of 20, 27.8 ms, 4.0 ms / 0 of 5, 33.8 ms, 5.9 ms.
-- Volume test run 10 on 539a5dc: 0 of 20, 31.9 ms, 3.5 ms / 0 of 5, 30.2 ms, 5.7 ms.
-- Volume test run 11 on 539a5dc: 0 of 20, 24.4 ms, 3.3 ms / 0 of 5, 27.6 ms, 4.2 ms.
-- Read on no rows in the volume test's scene: `pr_link` (three reads per listed task), `task_key`, `task_mode`, `monitor` and `work_log` (production has rows, how many is not known here); the reads are per-task index probes for each of its 50 tasks and their child tasks, so its held state rests on runs 8 to 11 at this volume with that limit.
-- Held, by the rule of [V9](#v9) (a measurement at a volume like production's decides): runs 8 to 11 read the declared page at that volume (the newest copied tasks, each with the template's history, asserted) and had no request over 100 ms in either cell; with #1300's measurement on its own scene the entry rests on them.
-- Run 1's one request over 100 ms (144.4 ms, a `COMMIT` of 121.2 ms) does not count against it: it read a page of 25 tasks V7 had just created and 25 copies, not the declared page, on a machine slow overall.
 
 ### M8
 
@@ -530,7 +555,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 - Calls of #1394 (work package WM-09): the board's view, cards and lanes, the timeline, `GET /v1/tasks/{task}` and `GET /v1/workgroups/{wg}/tasks` with the reader's day, and `PUT /v1/tasks/{task}/fields` with a due date; measured on the code of head 223fd1a.
 - Its board statements are the repair of #1423 (merged, its entry [M28](#m28)): these figures are the board calls with WM-09's reader's day on top of that repair, and the repair's own figures before and after are #1423's.
-- The board's three rows in [Routes](#routes) keep the state of M28; the timeline, `GET /v1/tasks/{task}` and `PUT /v1/tasks/{task}/fields` name this entry, and `GET /v1/workgroups/{wg}/tasks` keeps [M7](#m7).
+- The board's three rows in [Routes](#routes) keep the state of M28; the timeline, `GET /v1/tasks/{task}` and `PUT /v1/tasks/{task}/fields` name this entry, and `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16) (until #1447 the held entry M7).
 - Method: ADR-1191 sections 1 to 3 ("one request over 100 ms breaks it", "taken per route and for every single request", "A statement that alone needs longer than 100 ms breaks the rule") and section 6 (a volume like production's).
 - Measure: the hub's own recording (`agent_hub.http.timing`: a fresh recording per request, then the route's request and its longest owned statement), as the volume test of #1382 does.
 - The database was quieted first as #1407 does (`VACUUM (ANALYZE)` of the seeded tables, no autovacuum worker, `CHECKPOINT`), and the server logged every checkpoint and autovacuum run.
@@ -1243,7 +1268,7 @@ Its figures with that change are [M30](#m30).
 | GET | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/assignee` | browser | plain | not measured |
 | PUT | `/v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` | browser | plain | not measured |
-| GET | `/v1/workgroups/{wg}/tasks` | browser | plain | holds [M7](#m7) |
+| GET | `/v1/workgroups/{wg}/tasks` | browser | plain | violation [V16](#v16) |
 | POST | `/v1/workgroups/{wg}/vms/{vm}/switch` | browser | plain | not measured |
 | GET | `/v1/wraps` | browser | plain | not measured |
 | POST | `/v1/wraps` | browser | plain | open, section 5 |
