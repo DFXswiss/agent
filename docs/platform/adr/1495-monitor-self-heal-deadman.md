@@ -1,6 +1,6 @@
 # ADR-1495: A monitor heals itself after a failed session, and its dead-man alert reaches the owner through the hosted orchestrator
 
-Status: Proposed (2026-12-17); amends [ADR-940](940-monitor-mode.md) §3 (the placement of a monitor's main session), §7 (the monitor of the monitors and the notices to the orchestrator), §8 (routes) and §9 (records).
+Status: Proposed (2026-12-17); amends [ADR-940](940-monitor-mode.md) §3 (the placement of a monitor's main session), §7 (the monitor of the monitors and the notices to the orchestrator), §8 (routes) and §9 (records), and [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) §2 (the watchdog's exception for a `resuming` monitor session whose runs report `ok`, §7 below).
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-66](../KONZEPT.md#e-66), [E-62](../KONZEPT.md#e-62), [E-78](../KONZEPT.md#e-78), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
