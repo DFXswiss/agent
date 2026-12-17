@@ -172,7 +172,9 @@ def task(
 def new_version(connection: Connection, owner: UUID, kind: str, now: datetime, *, same_account: bool) -> None:
     """A new version of the owner's own record of `kind` is written in this transaction (module docstring): for an own
     subscription of either program that is not a login of the same account, the `exhausted` marks of its key end
-    (`limits.renewed_marks`); nothing for any other kind."""
+    (`limits.renewed_marks`); nothing for any other kind. Called before the write appends its audit rows: the rows of
+    `hub.access_limit` are locked before the lock of the audit chain, as an outbox push locks them
+    (`agent_hub.outbox.process`), never after it; a write refused later rolls the end back."""
     if same_account or (kind != SUBSCRIPTION and kind not in PROGRAM_SUBSCRIPTIONS):
         return
     limits.renewed_marks(connection, owner, now, PROGRAM_SUBSCRIPTIONS.get(kind))

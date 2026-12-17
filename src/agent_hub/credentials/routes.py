@@ -233,6 +233,10 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
             # a login of the account the current version holds (the sync of the owner's tool) keeps the marks of the
             # own subscription (`occasions.new_version`); read before this upload names its account
             same = accounts.same(connection, user, body.account_ref)
+        # a new login ends the used-up marks of the own subscription with the write itself (ADR-818 section 6) -
+        # before the record's audit rows take the lock of the audit chain: rows of `hub.access_limit` first, then
+        # that lock, the order of an outbox push (`agent_hub.outbox.process`); a refused write rolls it back
+        occasions.new_version(connection, user, found_kind, now, same_account=same)
         change = records.put_record(
             connection,
             owner=user,
@@ -246,8 +250,6 @@ async def put_credential(context: Context, principal: CurrentPrincipal, kind: st
         )
         if subscription:
             accounts.uploaded(connection, user, body.account_ref, now)
-        # a new login ends the used-up marks of the own subscription with the write itself (ADR-818 section 6)
-        occasions.new_version(connection, user, found_kind, now, same_account=same)
         # E-05 (ADR-079): tasks that failed for want of model access continue by themselves
         model_retry.after_credential(connection, user, found_kind, now, effects)
         account = account_change(connection, user, "credential_changed", now, target=found_kind)
@@ -376,6 +378,10 @@ async def put_device_credential(
         if kind == records.TELEGRAM_BOT:
             # answering `telegram.link`: the device adds an account, never another bot
             telegram.require_stored(connection, owner_id, body.bot_id)
+        # a renewal of the stored login is the same account and keeps the used-up marks of the own subscription; a
+        # login on the device may be another one and ends them with the write (`occasions.new_version`), before the
+        # record's audit rows take the lock of the audit chain (the order of an outbox push)
+        occasions.new_version(connection, owner_id, kind, now, same_account=body.renewal is not None)
         author = records.Author(id=device, kind="device", sig_public=records.device_key(connection, device))
         change = records.put_record(
             connection,
@@ -388,9 +394,6 @@ async def put_device_credential(
             root_key=context.config.platform_root_key,
             bot_id=body.bot_id,
         )
-        # a renewal of the stored login is the same account and keeps the used-up marks of the own subscription; a
-        # login on the device may be another one and ends them with the write (`occasions.new_version`)
-        occasions.new_version(connection, owner_id, kind, now, same_account=body.renewal is not None)
         # a subscription login on a device (ADR-011) stores the credential here: the same continuation (ADR-079)
         model_retry.after_credential(connection, owner_id, kind, now, effects)
         return change

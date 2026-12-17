@@ -183,9 +183,15 @@ def test_the_marks_end_with_the_write_also_when_the_occasion_fails(desk: Desk, c
     key = limits.own_key(writer.id)
     _mark(desk, key)
     fails.append("database")
-    assert desk.put(writer, desk.record(writer, KIND), 0).status_code == 200
+    first = desk.record(writer, KIND)
+    assert desk.put(writer, first, 0).status_code == 200
     assert calls == []
     assert _open(desk, key) == 0
+    # a refused write (a version that is stored already) rolls the end back: the mark stays
+    _mark(desk, key)
+    stale = desk.record(writer, KIND, version=1, record_id=first["header"]["id"])
+    assert desk.put(writer, stale, 0).status_code == 409
+    assert _open(desk, key) == 1
 
 
 _MARK = (
