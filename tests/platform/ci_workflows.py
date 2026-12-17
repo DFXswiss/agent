@@ -66,7 +66,7 @@ NONE = "—"
 # the start-to-end intervals of its successful jobs, so queue time and gaps between jobs are not counted and parallel
 # jobs are not counted twice. Cancelled, failed and all-skipped runs do not count.
 # SAMPLES lists every such run as (run id, event, active seconds). A run counts only when its event is a trigger of the
-# file today (COUNTED_EVENTS): runs of a trigger the file no longer has (the pull_request and push runs of
+# file today (counted()): runs of a trigger the file no longer has (the pull_request and push runs of
 # platform-runner.yml and platform-web.yml) measured another workflow. The mean is the arithmetic mean of the counted
 # runs; a file without a counted run shows `—`. A workflow without a sample (disabled, never run successfully in the
 # period, a canceller or a reusable workflow that ran only inside its callers) has no entry.
@@ -289,7 +289,8 @@ SAMPLES: dict[str, tuple[tuple[int, str, int], ...]] = {
         (49263535441, "workflow_dispatch", 309),
     ),
 }
-# The counted runs per file (run id, event, seconds): n is len() of each entry.
+# n per file: the number of its SAMPLES runs that count (counted(): the event is a trigger of the file today), which
+# may be below the number of recorded runs (platform-runner.yml: 0 of 20, platform-web.yml: 14 of 20).
 SAMPLE_COUNTS = {
     "auto-release-pr.yaml": 20,
     "ci-after-review-1.yml": 20,
