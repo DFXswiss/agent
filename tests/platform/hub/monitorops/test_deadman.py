@@ -160,6 +160,26 @@ def test_up_when_the_run_that_ended_the_episode_was_reported_just_before_the_dow
     assert ops.desk.rows("SELECT down_since FROM hub.monitor WHERE task_id = %s", task) == [(None,)]
 
 
+def test_no_up_when_a_person_raised_the_interval_without_a_run(ops: Ops) -> None:
+    """Review 1, pass 2 at 2869886, point 1: a monitor that is no longer down only because a person raised its interval
+    (its stale time grew past the last successful run) has no newer run than the one the hub knew when it told it down
+    (`down_ok_at`): the told state ends without the `up` message."""
+    now = _now(ops)
+    _orchestrator(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    last_ok = now - timedelta(minutes=20)
+    _ok_at(ops, task, last_ok)
+    _sweep(ops, now)
+    assert [event for event, _text, _outcome in _messages(ops, task)] == ["down"]
+    assert ops.desk.rows("SELECT down_ok_at FROM hub.monitor WHERE task_id = %s", task) == [(last_ok,)]
+    assert _put(ops, task, {"interval_s": 3600}).status_code == 200
+    _sweep(ops, now + timedelta(seconds=15))
+    assert [event for event, _text, _outcome in _messages(ops, task)] == ["down"]
+    told = "SELECT down_since, down_restart, down_ok_at FROM hub.monitor WHERE task_id = %s"
+    assert ops.desk.rows(told, task) == [(None, None, None)]
+
+
 def test_no_up_when_a_person_resumed_without_a_run(ops: Ops) -> None:
     """A monitor that is no longer down only because a person resumed it (`cap_since` after its last successful run)
     ends its told state without the `up` message."""

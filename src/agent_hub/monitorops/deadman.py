@@ -10,16 +10,17 @@ is not live the message waits, and the sweep places that session again (`agent_h
   last successful run (`last_ok_at`), else from the first published check version (else the monitor's creation), and
   never from before a person's resume (`cap_since`). A pause of a cap (`wake_cap`, `cost_cap`) counts as down.
 - **Told state** on `hub.monitor` (`down_since`: the hub's time it told the owner that the monitor is down;
-  `down_restart`: `running` or `failed`, what it told of the restart), so nothing repeats while it is unchanged and a
-  restart of the hub changes nothing.
+  `down_restart`: `running` or `failed`, what it told of the restart; `down_ok_at`: the monitor's `last_ok_at` at
+  that time), so nothing repeats while it is unchanged and a restart of the hub changes nothing.
 - **Messages** (German, plain, one per transition):
   - up -> down: `Monitor #<n> läuft seit <HH:MM Europe/Zurich of the time counted from> nicht mehr: <reason>.
     Neustart <läuft|gescheitert>.`
   - while down, once when the restart state goes from `running` to `failed` (it never goes back while down):
     `Monitor #<n>: Neustart gescheitert, bitte prüfen.`
-  - down -> up by a successful run: `Monitor #<n> läuft wieder.`
-  A monitor that is no longer down without a successful run (a person paused or resumed it) ends its told state
-  without a message: the person acted on it.
+  - down -> up by a successful run newer than the one known when down was told (`recovered`): `Monitor #<n> läuft
+    wieder.`
+  A monitor that is no longer down without a newer successful run (a person paused or resumed it, or raised its
+  interval) ends its told state without a message: the person acted on it.
 - **Reasons** in plain German (`reason`): the newest main session waits unplaced -> `keine Maschine frei`; else the
   newest main session that ended (a placement of the same sweep does not hide it) failed `stalled` -> `die Sitzung
   hängt`, failed for want of a VM or device -> `keine Maschine frei`; paused `wake_cap` -> `zu viele Weckrufe,
@@ -122,16 +123,18 @@ def judge(connection: Connection, monitor: monitors.Monitor, now: datetime) -> D
     return Down(since, reason(connection, monitor), restart)
 
 
-def recovered(monitor: monitors.Monitor, now: datetime) -> bool:
+def recovered(monitor: monitors.Monitor, down_ok_at: datetime | None, now: datetime) -> bool:
     """A monitor that `judge` no longer finds down is up again through a successful run: a person has not paused it,
-    its check has a version, and its newest successful run (`last_ok_at`, not before a person's resume `cap_since`)
-    is within the stale time. Decided from why it is no longer down, never by comparing `last_ok_at` (the report's
-    time) with `down_since` (the sweep's time): a run that succeeded just before the sweep told it down still ends the
-    episode with `Monitor #<n> läuft wieder.`"""
+    its check has a version, its newest successful run (`last_ok_at`, not before a person's resume `cap_since`) is
+    within the stale time, and that run is a newer one than the hub knew when it told the monitor down (`last_ok_at`
+    is distinct from the told `down_ok_at`). Decided from why it is no longer down, never by comparing `last_ok_at`
+    (the report's time) with `down_since` (the sweep's time): a run that succeeded just before the sweep told it down
+    still ends the episode with `Monitor #<n> läuft wieder.`; a monitor no longer down only because a person raised
+    its interval, without a new run, is not told up."""
     if monitor.check_version is None or (monitor.state, monitor.reason) == (monitors.PAUSED, monitors.PERSON):
         return False
     ok = monitor.last_ok_at
-    if ok is None or (monitor.cap_since is not None and ok < monitor.cap_since):
+    if ok is None or ok == down_ok_at or (monitor.cap_since is not None and ok < monitor.cap_since):
         return False
     return ok + rules.stale_after(monitor.interval_s) > now
 
@@ -162,28 +165,33 @@ def sweep(connection: Connection, task_id: UUID, now: datetime) -> list[UUID]:
     if task is None or monitor is None or not monitors.active(connection, task):
         return []
     told = connection.execute(
-        "SELECT down_since, down_restart FROM hub.monitor WHERE task_id = %s", (task_id,)
+        "SELECT down_since, down_restart, down_ok_at FROM hub.monitor WHERE task_id = %s", (task_id,)
     ).fetchone()
-    down_since, down_restart = cast(tuple[datetime | None, str | None], told)
+    down_since, down_restart, down_ok_at = cast(tuple[datetime | None, str | None, datetime | None], told)
     down = judge(connection, monitor, now)
     number = _number(connection, task_id)
     event: tuple[str, str] | None = None
     if down_since is None and down is not None:
-        _tell(connection, task, now, down.restart)
+        _tell(connection, task, now, down.restart, monitor.last_ok_at)
         event = (messages.DOWN, down_text(number, down))
     elif down_since is not None and down is None:
-        _tell(connection, task, None, None)
-        if recovered(monitor, now):
+        _tell(connection, task, None, None, None)
+        if recovered(monitor, down_ok_at, now):
             event = (messages.UP, up_text(number))
     elif down is not None and down_restart == RUNNING and down.restart == FAILED:
-        _tell(connection, task, down_since, FAILED)
+        _tell(connection, task, down_since, FAILED, down_ok_at)
         event = (messages.RESTART_FAILED, restart_failed_text(number))
     return [] if event is None else _order(connection, task, *event, now)
 
 
-def _tell(connection: Connection, task: TaskRow, since: datetime | None, restart: str | None) -> None:
+def _tell(
+    connection: Connection, task: TaskRow, since: datetime | None, restart: str | None, ok_at: datetime | None
+) -> None:
+    """Store the told state: when the hub told the monitor down, what it told of the restart, and the monitor's
+    `last_ok_at` at that time (`down_ok_at`, ADR-1495 section 2); all three None end it."""
     connection.execute(
-        "UPDATE hub.monitor SET down_since = %s, down_restart = %s WHERE task_id = %s", (since, restart, task.id)
+        "UPDATE hub.monitor SET down_since = %s, down_restart = %s, down_ok_at = %s WHERE task_id = %s",
+        (since, restart, ok_at, task.id),
     )
 
 

@@ -1600,6 +1600,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("asked_end_reason", T),
         ("down_since", TS),  # 20261217171500_monitor_message
         ("down_restart", T),
+        ("down_ok_at", TS),
     ],
     "monitor_check": [
         ("task_id", U),

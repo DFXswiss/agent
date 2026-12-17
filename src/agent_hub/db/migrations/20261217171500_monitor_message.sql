@@ -11,9 +11,10 @@
 -- superseded and an open one is never dropped (rule E-66). At most one open test message per owner
 -- (`monitor_message_test_open`).
 --
--- `monitor.down_since`, `monitor.down_restart`: the dead-man state the hub told the owner (the time it told that the
--- monitor is down, and `running` or `failed` of its restart), so nothing repeats while unchanged and a restart of the
--- hub changes nothing. Watched columns of `hub.row_history`: the trigger `monitor_history` is created again with them.
+-- `monitor.down_since`, `monitor.down_restart`, `monitor.down_ok_at`: the dead-man state the hub told the owner (the
+-- time it told that the monitor is down, `running` or `failed` of its restart, and the monitor's `last_ok_at` at that
+-- time, NULL without a successful run), so nothing repeats while unchanged, a restart of the hub changes nothing, and
+-- `up` is told only for a newer successful run. Watched columns of `hub.row_history`: the trigger `monitor_history` is created again with them.
 --
 -- Every change is additive: the previous hub code starts on this schema and ignores the new table and columns.
 
@@ -47,8 +48,10 @@ GRANT SELECT, INSERT, UPDATE ON hub.monitor_message TO {writer};
 
 ALTER TABLE hub.monitor ADD COLUMN down_since timestamptz NULL;
 ALTER TABLE hub.monitor ADD COLUMN down_restart text NULL CHECK (down_restart IN ('running', 'failed'));
-ALTER TABLE hub.monitor ADD CONSTRAINT monitor_down_told CHECK ((down_since IS NULL) = (down_restart IS NULL));
+ALTER TABLE hub.monitor ADD COLUMN down_ok_at timestamptz NULL;
+ALTER TABLE hub.monitor ADD CONSTRAINT monitor_down_told
+  CHECK ((down_since IS NULL) = (down_restart IS NULL) AND (down_since IS NOT NULL OR down_ok_at IS NULL));
 
 DROP TRIGGER monitor_history ON hub.monitor;
 CREATE TRIGGER monitor_history AFTER UPDATE OR DELETE ON hub.monitor
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('task', 'task_id', 'task_id', '', 'state,reason,interval_s,wakes_per_hour,daily_cost_cap_micro_usd,check_version,last_error_code,paused_by,cap_since,cost_day,cost_base_micro_usd,asked_at,asked_event,asked_session,asked_ended_at,asked_end_reason,down_since,down_restart', '');
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('task', 'task_id', 'task_id', '', 'state,reason,interval_s,wakes_per_hour,daily_cost_cap_micro_usd,check_version,last_error_code,paused_by,cap_since,cost_day,cost_base_micro_usd,asked_at,asked_event,asked_session,asked_ended_at,asked_end_reason,down_since,down_restart,down_ok_at', '');

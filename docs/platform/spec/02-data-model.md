@@ -363,7 +363,7 @@ Size limits from `04-crypto.md` E8.
   - Columns: `task_id` PK, `org_id`, `wg_id`, `state` CHECK in (`running`,`degraded`,`stale`,`paused`), `reason` NULL CHECK in (`person`,`wake_cap`,`cost_cap`,`error`,`timeout`) (set exactly for `paused` and `degraded`), `interval_s` (60–86400), `wakes_per_hour` (1–60), `daily_cost_cap_micro_usd`, `check_version` NULL, `last_started_at`, `last_ok_at`, `last_reported_at`, `last_hit_at`,
     `last_error_code`, `paused_by` NULL, `cap_since` NULL, `cost_day` NULL, `cost_base_micro_usd` NULL, `state_at`, `created_at`, `updated_at`, `asked_at` NULL (when the agent of the owner's hosted orchestrator last prompted the task, `20261211195311_monitor_notice`), `asked_event` NULL (that prompt's event), `asked_session` NULL (the main session it went to),
     `asked_ended_at` NULL and `asked_end_reason` NULL CHECK in (`reported`,`session_ended`) (the end of the turn it started, reported by that session's device or closed by the sweep when that session ended; `20261212065926_monitor_turn_end`),
-    `down_since` NULL and `down_restart` NULL CHECK in (`running`,`failed`) (the dead-man state the hub told the owner, ADR-1495; `20261217171500_monitor_message`); index (`wg_id`, `updated_at` DESC, `task_id` DESC) (hub migration `20261211141501_monitor`)
+    `down_since` NULL, `down_restart` NULL CHECK in (`running`,`failed`) and `down_ok_at` NULL (the dead-man state the hub told the owner and the `last_ok_at` it knew then; CHECK `monitor_down_told`: the first two together, `down_ok_at` only with them; ADR-1495; `20261217171500_monitor_message`); index (`wg_id`, `updated_at` DESC, `task_id` DESC) (hub migration `20261211141501_monitor`)
   - Notes: the monitor of a task with the mode `monitor` (ADR-940 §9): written by `agent_hub.monitor.store` the first time a person changes it or the session publishes its check (a read writes nothing), kept when the mode goes off (the API then shows `off`); plaintext metadata only; exported with the org, like its check versions, runs, hits, wakes and tellings (`agent_hub.backup.tables`)
 - Table: `monitor_check` [AO]
   - Columns: (`task_id`, `version`) PK, `sealed` (≤ 384 KiB), `sha256`, `size` (1–262144), `set_by_session`, `set_at`
@@ -1634,7 +1634,7 @@ transition clears), `session_access` (every replaced access order of a session, 
 `set_at`; `0106_production_logs`), `task_mode` (w `reason`, `driver_state`), `monitor` (w `state`, `reason`,
 `interval_s`, `wakes_per_hour`, `daily_cost_cap_micro_usd`, `check_version`, `last_error_code`, `paused_by`,
 `cap_since`, `cost_day`,
-`cost_base_micro_usd`; `20261211141501_monitor`; `asked_at` since `20261211195311_monitor_notice`, `asked_event`, `asked_session`, `asked_ended_at` and `asked_end_reason` since `20261212065926_monitor_turn_end`, `down_since` and `down_restart` since `20261217171500_monitor_message`), `monitor_hit` (w `fingerprint`, `severity`, `acked`, `muted_until`, `told_at`, `told_wake`),
+`cost_base_micro_usd`; `20261211141501_monitor`; `asked_at` since `20261211195311_monitor_notice`, `asked_event`, `asked_session`, `asked_ended_at` and `asked_end_reason` since `20261212065926_monitor_turn_end`, `down_since`, `down_restart` and `down_ok_at` since `20261217171500_monitor_message`), `monitor_hit` (w `fingerprint`, `severity`, `acked`, `muted_until`, `told_at`, `told_wake`),
 `task_link`, `hosted_orchestrator`,
 `hosted_orchestrator_task`, `prompt_withdrawal`, `pr_link` (also its `linked_by`; w `assignee_id`,
 `20261214115742_pr_link_assignee`), `pr_link_watch` (w `state`,

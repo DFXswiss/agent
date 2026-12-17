@@ -473,6 +473,7 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "asked_end_reason",
                     "down_since",
                     "down_restart",
+                    "down_ok_at",
                 ),
             ),
         ),

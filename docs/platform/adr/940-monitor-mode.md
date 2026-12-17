@@ -556,7 +556,7 @@ The page "Monitors" opens with the hub's figures and the newest ten rows; its fu
   `muted_until` 9999-12-31, which the clear sets back to null.
 - ADR-1495 adds `hub.monitor_message (id, task_id, owner_id, channel orchestrator|session, event
   down|restart_failed|up|test|restart, text, session_id, ordered_at, outcome, outcome_at, outcome_by)` and
-  `hub.monitor.down_since`, `down_restart` (hub migration `20261217171500_monitor_message`), and the audit actions
+  `hub.monitor.down_since`, `down_restart`, `down_ok_at` (hub migration `20261217171500_monitor_message`), and the audit actions
   `monitor.restart`, `monitor.message` and `monitor.orchestrator`.
 
 ### 10. The brief (harness section "Working mode: monitor")

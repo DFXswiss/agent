@@ -51,14 +51,15 @@ Status: Proposed (2026-12-17); amends [ADR-940](940-monitor-mode.md) §3 (the pl
     It does not go back to `läuft` while down.
   - down -> up by a successful run: `Monitor #<n> läuft wieder.`
     The hub decides it from why the monitor is no longer down (`deadman.recovered`: not paused by a person, its check has a version, and its newest successful run, not before a person's resume, is within the stale time), never by comparing `last_ok_at` with `down_since`: a run reported just before the sweep told the monitor down still ends the episode with this message.
-  - A monitor that is no longer down without a successful run (a person paused or resumed it, its check lost its version) ends its told state without a message: the person acted on it.
+    That run must also be a newer one than the hub knew when it told the monitor down: `last_ok_at` is distinct from the told `down_ok_at`.
+  - A monitor that is no longer down without a newer successful run (a person paused or resumed it, raised its interval, or its check lost its version) ends its told state without a message: the person acted on it.
 - **Reasons**, without jargon:
   - the newest main session failed `stalled` -> `die Sitzung hängt`;
   - failed for want of a VM or device (`vm_start_failed`, `vm_set_aside`, `capacity_exhausted`, `device_*`, `unassigned`) or waiting unplaced -> `keine Maschine frei`;
   - paused `wake_cap` -> `zu viele Weckrufe, pausiert`; `cost_cap` -> `Tageskostengrenze erreicht, pausiert`;
   - a check that keeps failing (`degraded`) -> `die Prüfung schlägt fehl`; otherwise `keine Prüfung gemeldet`.
 - **Restart state**: `gescheitert` when the hub places no further session by itself - the newest main session has ended and the cap of the hour is reached or a person stopped it, or the monitor is paused (a paused monitor wants no run, so no session is placed for it) -; else `läuft` (a placed session still starts or runs, or a placement can still come).
-- **Told state** on `hub.monitor` (`down_since`: when the hub told the owner that the monitor is down; `down_restart`: `running` or `failed`), so nothing repeats while unchanged and a restart of the hub changes nothing.
+- **Told state** on `hub.monitor` (`down_since`: when the hub told the owner that the monitor is down; `down_restart`: `running` or `failed`; `down_ok_at`: the monitor's `last_ok_at` at that time, NULL without a successful run), so nothing repeats while unchanged, a restart of the hub changes nothing, and `up` is told only for a newer successful run.
   When the monitor may no longer run (its mode off, its task closed) the sweep clears the told state (`store.end_orphans`): a monitor switched on again while still without a run is told down once more.
 - **Delivery** through the existing path of ADR-940 §7 (`hub.monitor_message`, channel `orchestrator`):
   - The messages are ordered only for an owner who has a hosted orchestrator (`agent_hub.agents.hosted_rows.ROWS`); without one the in-app notification `monitor.alert` stays the owner's channel.
@@ -81,6 +82,7 @@ Status: Proposed (2026-12-17); amends [ADR-940](940-monitor-mode.md) §3 (the pl
 - Not placed: for a closed orchestrator task; after a session a person stopped (`failover.held`); at the cap of three such placements of the task within the hour; before `120 s * 2^(k-1)` after such a placement that ended `failed` (`k` the failed ones of the hour) - the rules of §1.
 - Each placement is audited `monitor.orchestrator` (the new and the ended session, the ended one's state and reason, the attempt within the hour).
 - The test route (§4) places it the same way at once.
+- A device below the minimum runner version (ADR-1299) lists no notice and no message; its resting hosted orchestrator session moves to a compliant device when its owner has an undelivered notice or an open orchestrator message (`agent_hub.failover.outdated.NOTICES` counts both).
 
 ### 4. The test message
 
@@ -102,7 +104,7 @@ Status: Proposed (2026-12-17); amends [ADR-940](940-monitor-mode.md) §3 (the pl
 - Hub migration `20261217171500_monitor_message` (requires `20261212065926_monitor_turn_end`; additive, so the previous hub code runs on the new schema):
   - `hub.monitor_message (id, task_id NULL, owner_id, channel orchestrator|session, event down|restart_failed|up|test|restart, text, session_id NULL, ordered_at, outcome NULL|delivered, outcome_at, outcome_by)`, never deleted, the writer may select, insert and update.
     At most one open test message per owner (`monitor_message_test_open`); the open orchestrator messages per owner are indexed (`monitor_message_orchestrator_open`).
-  - `hub.monitor.down_since`, `hub.monitor.down_restart` (watched columns of the row history).
+  - `hub.monitor.down_since`, `hub.monitor.down_restart`, `hub.monitor.down_ok_at` (watched columns of the row history; `monitor_down_told`: `down_since` and `down_restart` are set together, `down_ok_at` only while they are).
 - Audit: `monitor.restart`, `monitor.message` (every order and every delivery), `monitor.orchestrator` (every placement of §3).
 - Plaintext (04-crypto.md §7): the hub's fixed texts with the task's number and times only, never content.
 
