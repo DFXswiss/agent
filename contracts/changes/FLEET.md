@@ -12,6 +12,10 @@ Additive changes (ADR-027 section 3). 03-api.md section 4.11, 08-monitoring.md s
   Every
   list is bounded: `devices_truncated`, `vms_truncated`, `orgs_truncated` and per device `org_ids_truncated` (each
   `true` only when the hub cut it).
+- `api/platform-fleet.response.json`: the optional `hardware_total` (`devices`, `cpus`, `cpus_devices`,
+  `memory_total_mib`, `memory_devices`), the hub's sums of the logical CPUs and the installed RAM of the listed devices,
+  each over the devices that reported it; a sum is null while none did.
+  An older hub sends none, and the web then shows no total row.
 - `audit/read.platform.fleet.json`, `enums/audit-actions.json`: the read action `read.platform.fleet`.
 - `outbox/objects.json#/$defs/metric_sample`: optional `cpus` (1–1024) on `vm` and `workvm` samples, the configured
   vCPUs; a `vm` sample of a VM set aside after a failed restart (`runner.vm_broken`) carries the state `broken`.

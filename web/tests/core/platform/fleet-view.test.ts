@@ -13,6 +13,7 @@ import {
   hardwareOf,
   hardwareTotals,
   NUMERIC_SORTS,
+  shortLabel,
   VM_STATES,
   vmCount,
   vmNeedsAttention,
@@ -188,8 +189,9 @@ describe('the orders of the devices', () => {
       'vms',
       'cpu',
       'memory',
+      'disk_use',
     ]);
-    expect(NUMERIC_SORTS).toEqual(['cores', 'ram', 'disk', 'active', 'vms', 'cpu', 'memory']);
+    expect(NUMERIC_SORTS).toEqual(['cores', 'ram', 'disk', 'active', 'vms', 'cpu', 'memory', 'disk_use']);
   });
 
   it('orders by the parts of the hardware name and by its figures, a device without them first', () => {
@@ -351,6 +353,66 @@ describe('the name of a device', () => {
     expect(shown.get(OTHER)).toEqual({ base: null, source: 'none', number: 1 });
     expect(shown.get(THIRD)).toEqual({ base: 'Mac mini M4', source: 'hint', number: null });
     expect(deviceNames(listed([{ name_hint: undefined }]), new Map()).get(DEVICE)!.number).toBe(1);
+  });
+
+  it('shows a label without the hardware it also writes, keeps the whole label and tells repeated names apart', () => {
+    const devices = listed([
+      { name_hint: 'Mac Studio M3 Ultra' },
+      { name_hint: 'Mac Studio M3 Ultra' },
+      { name_hint: 'Mac Studio M3 Ultra' },
+      { name_hint: 'Mac mini M4' },
+    ]);
+    const shown = deviceNames(
+      devices,
+      new Map([
+        [DEVICE, 'dfx02 Mac Studio M3 Ultra'],
+        [OTHER, 'Mac Studio M3 Ultra'],
+        [ids[3]!, 'dfx02 (Mac mini M4)'],
+      ]),
+    );
+    expect(shown.get(DEVICE)).toEqual({ base: 'dfx02', source: 'label', number: 2, full: 'dfx02 Mac Studio M3 Ultra' });
+    // a label that is only the hardware name stays whole, beside the device without a label of that name
+    expect(shown.get(OTHER)).toEqual({ base: 'Mac Studio M3 Ultra', source: 'label', number: 2 });
+    expect(shown.get(THIRD)).toEqual({ base: 'Mac Studio M3 Ultra', source: 'hint', number: 1 });
+    // two labels of one short name are told apart by their numbers, the whole labels stay
+    expect(shown.get(ids[3]!)).toEqual({ base: 'dfx02', source: 'label', number: 1, full: 'dfx02 (Mac mini M4)' });
+  });
+});
+
+describe('the short name of a label', () => {
+  it('leaves only the device identifier of the composite names in use', () => {
+    // the real forms: the identifier before, after or between the hardware, with any separator
+    const cases: readonly (readonly [string, string | undefined, string])[] = [
+      ['dfx02 Mac Studio M3 Ultra', 'Mac Studio M3 Ultra', 'dfx02'],
+      ['dfx03 · Mac Studio M3 Ultra · 96 GB', 'Mac Studio M3 Ultra', 'dfx03'],
+      ['Mac mini M4 Pro (dfx256)', 'Mac mini M4 Pro', 'dfx256'],
+      ['dfx04 - Mac mini M4 Pro - 18 cores - 64 GB RAM', 'Mac mini M4 Pro', 'dfx04'],
+      ['DFX05 | mac studio m4 max', 'Mac Studio M4 Max', 'DFX05'],
+      ['dfx06, Apple Mac Studio M2 Ultra, 2 TB SSD', undefined, 'dfx06'],
+      ['dfx07 [M4 Pro, 24-Kerne, 48 GiB]', 'Mac mini M4 Pro', 'dfx07'],
+      ['dfx08 / MacBook Pro M4 Max / 36 GB unified memory', 'MacBook Pro M4 Max', 'dfx08'],
+      ['builder Dell PowerEdge R640', 'Dell PowerEdge R640', 'builder'],
+      ['Rack A · dfx09 · Mac mini M4', 'Mac mini M4', 'Rack A · dfx09'],
+    ];
+    for (const [label, hint, short] of cases) expect(shortLabel(label, hint), label).toBe(short);
+  });
+
+  it('never cuts into a name and gives nothing for a label that is only hardware', () => {
+    // no hardware in it: the label as it is
+    expect(shortLabel('dfx02', 'Mac Studio M3 Ultra')).toBe('dfx02');
+    expect(shortLabel('Office studio', 'Mac Studio M3 Ultra')).toBe('Office studio');
+    // a hardware word inside a word or joined by a hyphen stays
+    expect(shortLabel('dfx-m4', 'Mac mini M4')).toBe('dfx-m4');
+    expect(shortLabel('macmini2', 'Mac mini M4')).toBe('macmini2');
+    expect(shortLabel('studio-03', undefined)).toBe('studio-03');
+    // only hardware: nothing left, the caller keeps the label whole
+    expect(shortLabel('Mac Studio M3 Ultra', 'Mac Studio M3 Ultra')).toBeNull();
+    expect(shortLabel(' Mac mini M4 (16 GB) ', undefined)).toBeNull();
+    // a hardware name of no Mac's form is only known as the device's own: a label of nothing else stays whole
+    expect(shortLabel('Dell PowerEdge R640', 'Dell PowerEdge R640')).toBe('Dell PowerEdge R640');
+    // a host name as hardware name that is the label's own name is no hardware to remove
+    expect(shortLabel('dfx02 Mac Studio M3 Ultra', 'dfx02')).toBe('dfx02');
+    expect(shortLabel('dfx02', 'dfx02')).toBe('dfx02');
   });
 });
 
