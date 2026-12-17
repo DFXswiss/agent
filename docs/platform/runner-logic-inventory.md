@@ -4489,6 +4489,13 @@ covers that.
     also its `session_vm_only` for the forwarding's VM; after a hub out of reach, the hub's `Retry-After`, else `sync.backoff.Backoff` (transport, ADR-820 section 3.2): new connections and messages that need a fresh decision are closed without asking the hub until then;
     `READY_SECONDS` and `STOP_WAIT` transport, `MAX_CHANNELS` a concurrency (rate) bound of the job's open connections, `MAX_PER_VM` a bound of the device's own relay processes; it carries out the hub's `session_vm_only` (`manager.WorkVms._ssh`) and tells the job's end from a VM that went by the job's state in the VM (`WorkVms._job_over`).
   - Package: -
+- ID: WV-48
+  - Risk: low
+  - Verdict: stays
+  - Kind: admit
+  - Where: `src/agent_runner/workvm/shell.py` `VmShell.__call__`, `LINGER_LIMIT`, `EXIT_REFUSED`, `lingering`
+  - Decides: that a `limactl shell` call to a VM with `LINGER_LIMIT` calls still lingering (timed out, their descendant still holding stdout) starts no process and answers `EXIT_REFUSED`: a bound of the device's own processes and descriptors (ADR-820 section 3 item 1 and 2, like `MAX_PER_VM` of WV-47), so a guest that answers nothing costs a bounded number of them.
+  - Package: -
 
 ## Areas
 
@@ -6397,7 +6404,7 @@ covers that.
 - Module: `src/agent_runner/workvm/session_state.py`
   - Items: WV-24
 - Module: `src/agent_runner/workvm/shell.py`
-  - Items: WV-22
+  - Items: WV-22, WV-48
 - Module: `src/agent_runner/workvm/shutdown.py`
   - Items: none - ends own processes
 - Module: `src/agent_runner/workvm/sshagent.py`

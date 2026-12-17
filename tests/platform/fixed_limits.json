@@ -1794,6 +1794,9 @@
    "MESSAGE_LIMIT": "size",
    "READ_LIMIT": "size"
   },
+  "src/agent_runner/workvm/shell.py": {
+   "LINGER_LIMIT": "rate"
+  },
   "src/agent_runner/workvm/sync.py": {
    "MAX_BYTES": "size",
    "MAX_ENTRIES": "answer",

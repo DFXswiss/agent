@@ -373,7 +373,7 @@ def test_an_sshd_that_does_not_end_with_its_input_is_killed(monkeypatch: pytest.
 
     async def main() -> tuple[float, int | None]:
         process = await asyncio.create_subprocess_exec(
-            "sh", "-c", "trap '' TERM; sleep 30", stdin=asyncio.subprocess.PIPE
+            "sh", "-c", "trap '' TERM; exec sleep 30", stdin=asyncio.subprocess.PIPE
         )
         loop = asyncio.get_running_loop()
         began = loop.time()
@@ -386,6 +386,40 @@ def test_an_sshd_that_does_not_end_with_its_input_is_killed(monkeypatch: pytest.
     took, returncode = asyncio.run(main())
     assert took < 1.0
     assert returncode == -9
+
+
+def test_a_cancelled_helper_and_a_cancelled_sshd_end_do_not_stay_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A flow closed while the helper runs (`vm_shell`) or while the `sshd` is awaited (`_end`): the process gets
+    SIGTERM at once and SIGKILL after the grace (`spawner.abandon`), the cancellation goes on."""
+    monkeypatch.setattr(spawner, "END_GRACE_S", 0.2)
+    monkeypatch.setattr(terminal, "END_WAIT", 30.0)
+    context = _limactl(tmp_path, "exec /bin/sleep 30")
+
+    async def main() -> tuple[bool, int | None]:
+        task = asyncio.ensure_future(terminal.vm_shell(context, "agent-vm-1", ["hostkey"], 30))
+        await asyncio.sleep(0.2)
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            cancelled = True
+        else:
+            cancelled = False
+        sshd = await asyncio.create_subprocess_exec(
+            "sh", "-c", "trap '' TERM; exec sleep 30", stdin=asyncio.subprocess.PIPE
+        )
+        ending = asyncio.ensure_future(terminal._end(sshd))
+        await asyncio.sleep(0.1)
+        ending.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await ending
+        await asyncio.wait_for(sshd.wait(), 5)
+        await asyncio.sleep(0.3)  # the timer of the helper's end runs as well
+        return cancelled, sshd.returncode
+
+    assert asyncio.run(main()) == (True, -9)
 
 
 def test_a_helper_whose_descendant_keeps_stdout_does_not_hold_the_request(tmp_path: Path) -> None:
