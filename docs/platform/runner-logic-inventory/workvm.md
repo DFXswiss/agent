@@ -647,8 +647,7 @@
 - hub knows today: nothing of the refusal itself; the callers read the code as no answer from the VM, as a time-out (the job helper's answers `workvm_answer_invalid`, the health pass a silent VM with its alarm).
 - two devices differ: none that matters.
 - verdict: stays
-- why: a bound of the device's own processes and descriptors (ADR-820 section 3 item 2, like `MAX_PER_VM` of WV-47): without it a guest that answers nothing leaves a new orphan `ssh` and pipe per sampling round.
-- open: a refusal code of its own in the answers and a metric for the hub (ADR-820 section 5); today only the runner's log line tells a refusal from a time-out.
+- why: a bound of the device's own processes and descriptors (ADR-820 section 3 item 2, like `MAX_PER_VM` of WV-47): without it a guest that answers nothing leaves a new orphan `ssh` and pipe per sampling round; a refusal code of its own in the answers and a metric for the hub (ADR-820 section 5) are still missing, so today only the runner's log line tells a refusal from a time-out.
 - adr538: none
 - risk: low
 

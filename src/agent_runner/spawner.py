@@ -231,8 +231,9 @@ def abandon(process: asyncio.subprocess.Process) -> None:
     and no task made: SIGTERM now (`sudo` relays it to its command, which SIGKILL could not reach) and the runner's
     ends of its pipes closed now (a descendant that held one gets EPIPE when it writes); after `END_GRACE_S` a timer of
     the loop sends SIGKILL if it still runs. A loop that closes within the grace runs no timer: the process then has
-    SIGTERM only, and asyncio's transport sends SIGKILL when it is collected. The process itself is reaped by the
-    event loop's child watcher."""
+    SIGTERM only, and nothing sends SIGKILL after the loop closed (with Linux's pidfd watcher asyncio's transport does
+    when it is collected; macOS's threaded watcher holds the transport until the process exits). The process itself
+    is reaped by the event loop's child watcher."""
     if process.returncode is None:
         with contextlib.suppress(ProcessLookupError):
             process.terminate()
