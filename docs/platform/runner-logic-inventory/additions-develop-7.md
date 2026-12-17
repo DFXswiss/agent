@@ -38,7 +38,7 @@ Line numbers refer to bfd6583.
 ## Items
 
 ### ED-01  The device decides when and for how long it wakes an idle main session for a finished turn or operation
-- where: `src/agent_runner/pings/wake.py` `FREE` (58), `WINDOW_S` (59), `_CANDIDATES` (84), `expect` (123), `_due` (136), `hand_over` (156), `run_once` (187); `src/agent_runner/prompts/wake.py` `instruction_waits` (23), `wake_vm` (36); `src/agent_runner/pings/note.py` `noted` (41)
+- where: `src/agent_runner/pings/wake.py` `FREE` (58), `WINDOW_S` (59), `_CANDIDATES` (84), `expect` (123), `_due` (136), `hand_over` (156), `run_once` (187); `src/agent_runner/prompts/wake.py` `instruction_waits` (26), `wake_vm` (39); `src/agent_runner/pings/note.py` `noted` (41)
 - names: `agent_runner.pings.wake:WINDOW_S`
 - kind: schedule, threshold, admit, local-state
 - decides: that a stored `subagent.finished` or `operation.finished` ping wakes its session only while the ping is younger than 3600 s, only for a main session (depth 0) that is `idle` or `suspended`, never for an operation of the class `ask` or one a working mode's driver wakes for itself;

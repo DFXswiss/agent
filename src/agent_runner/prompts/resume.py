@@ -104,6 +104,9 @@ TELEGRAM_WAKE = records.TELEGRAM_WAKE
 """The reason of the `resuming` transition of a hosted orchestrator resumed by the Telegram bridge for a text
 (`telegram.inbound._resume`), kept as its `resume_reason`: like `TERMINAL_WAKE`, no prompt of the runner's queue
 follows, so the journal makes the session `idle` once its agent is ready (`records.WAKE_REASONS`)."""
+PLATFORM_WAKE = records.PLATFORM_WAKE
+"""The reason of the `resuming` transition of a session resumed by `prompts.wake.wake_vm` (a monitor run, a platform
+prompt), kept as its `resume_reason`: like `TERMINAL_WAKE`, the journal makes it `idle` once its agent is ready."""
 ENDED = "ended"
 MAX_ATTEMPTS = 10
 """Resume attempts of one session that end `guest_unreachable` (unreachable, unhealthy or reassigned guest) or
@@ -211,9 +214,10 @@ class Resumer:
         """`resumed`, `retry` (guest or VM not reachable now, or the store too busy) or the failure reason the session
         ended with; `amend` completes the request of a child session (module docstring), `reason` is the reason of its
         `resuming` transition (`TERMINAL_WAKE`: woken for a person's terminal; `TELEGRAM_WAKE`: resumed by the Telegram
-        bridge for a text; None: for a prompt or an instruction). It runs in its turn of the daemon's
-        queue of starts and resumes (`sessions.gate`, HOT-42). A `retry` whose request never went out is noted in
-        `unsent`; one whose request went out may have reached the guest with only its answer lost."""
+        bridge for a text; `PLATFORM_WAKE`: by `prompts.wake.wake_vm`; None: for a prompt or an instruction). It runs
+        in its turn of the daemon's queue of starts and resumes (`sessions.gate`, HOT-42). A `retry` whose request
+        never went out is noted in `unsent`; one whose request went out may have reached the guest with only its answer
+        lost."""
         async with self.env.turn("resume", session.id):
             self.waiting.discard(session.id)
             if await self._gone(session.id):

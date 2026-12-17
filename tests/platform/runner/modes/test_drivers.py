@@ -383,6 +383,7 @@ class Deliverer:
         self.env = env
         self.outcome = outcome
         self.resumed: list[str] = []
+        self.reasons: list[str | None] = []
         self.resumer = self
         self.wanted: dict[str, int] = {}
         self.hands = True
@@ -391,8 +392,9 @@ class Deliverer:
     def lock(self, _session_id: str) -> Any:
         return asyncio.Lock()
 
-    async def resume(self, session: Any) -> str:
+    async def resume(self, session: Any, amend: Any = None, reason: str | None = None) -> str:
         self.resumed.append(session.id)
+        self.reasons.append(reason)
         return self.outcome
 
     async def advance(self, session_id: str) -> None:

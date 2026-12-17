@@ -85,14 +85,16 @@ class Deliverer:
         self.env = env
         self.outcome = RESUMED
         self.resumed: list[str] = []
+        self.reasons: list[str | None] = []
         self.resumer = self
         self.wanted: dict[str, int] = {}
 
     def lock(self, _session_id: str) -> Any:
         return asyncio.Lock()
 
-    async def resume(self, found: Any) -> str:
+    async def resume(self, found: Any, amend: Any = None, reason: str | None = None) -> str:
         self.resumed.append(found.id)
+        self.reasons.append(reason)
         return self.outcome
 
 
@@ -218,6 +220,8 @@ def test_a_suspended_session_is_resumed_for_its_wake(
         deliverer.outcome = RESUMED
         assert await wake.run_once(None) == 1
         assert deliverer.resumed == [MAIN, MAIN]
+        # resumed for a platform prompt: the journal makes it `idle` once its agent is ready (ADR-1495 section 7)
+        assert deliverer.reasons == [records.PLATFORM_WAKE, records.PLATFORM_WAKE]
         [(_sid, _prompt, text, _line)] = env.prompts
         assert text == wake.TEXTS[note.OPERATION].format(ref=REF)
         stored = "SELECT actor_id FROM runner.platform_prompt WHERE prompt_id = %s"

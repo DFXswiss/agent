@@ -23,6 +23,10 @@ every hub process) ends a session that stays longer:
 - **Not stalled:** a main session in `prompt_delivering` without a prompt of the queue to deliver - it started without
   a first prompt (`POST /v1/tasks` with `start`, KONZEPT E-56) and its Claude Code waits in its terminal for the person
   of the window, however long that takes (`at_terminal`).
+- **Not stalled either:** a `resuming` main session of an active monitor whose run on that very session was reported
+  `ok` after the resume began and within the last `MAX_SECONDS['resuming']` (`monitor_runs`, ADR-1495 section 7): its
+  VM demonstrably runs. A runner before that fix resumed such a session for a monitor run without a wake reason and
+  left it `resuming`. Once its runs stop reporting `ok` that long, the session is judged as before.
 - **A stop that does not end** (`stopping`): the hub ends the session `stopped` with the reason `stalled`; nothing is
   started again (a person or a closing task asked for the stop); the hint `reconcile` goes to its device. A session
   the device ends for a move (`stopping` with `device_short`, or one with an open release mark, ADR-631 section 3 step
@@ -54,6 +58,7 @@ import psycopg
 
 from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.db.pool import transaction
+from agent_hub.monitor import store as monitors
 from agent_hub.scheduler import load
 from agent_hub.sessions import prompts, recovery
 from agent_hub.sessions.derive import FAILED, INTERRUPTED_SQL, STOPPED, STOPPING
@@ -76,6 +81,7 @@ MAX_SECONDS = {
 """The maximum duration of each transitional state in seconds: well above a slow but working start (on 2026-12-01
 fourteen starts at once took 5 to 8 minutes, HOT-42), far below the hours a lost one stayed."""
 PROMPT_DELIVERING = "prompt_delivering"
+RESUMING = "resuming"
 WAITING = ("idle", "suspended")
 """States of a main session that waits for its next prompt: a prompt routed to it is delivered at once (an idle one)
 or after a resume (a suspended one) - unless the session holds its prompts on purpose (`HOLDING_REASONS`, a wait)."""
@@ -163,8 +169,29 @@ def delivering_since(since: datetime, waited: datetime | None) -> datetime:
     return since if waited is None or waited < since else waited
 
 
+RUNS_OK_SQL = (
+    "SELECT EXISTS (SELECT 1 FROM hub.monitor_run r JOIN hub.task t ON t.id = r.task_id WHERE r.session_id = %s"
+    f" AND r.state = 'ok' AND r.reported_at > %s AND r.reported_at > %s AND {monitors.ACTIVE})"
+)
+"""A monitor run on the session reported `ok` after its resume began and within the last `MAX_SECONDS['resuming']`,
+while its task's monitor may run (`monitor_runs`)."""
+
+
+def monitor_runs(connection: Connection, session_id: UUID, since: datetime, now: datetime) -> bool:
+    """A `resuming` main session whose VM demonstrably runs (ADR-1495 section 7): a run of its task's active monitor on
+    this very session was reported `ok` after the resume began (`since`) and within the last `MAX_SECONDS['resuming']`.
+    A runner before the fix left such a session `resuming` although its agent was ready (`prompts.wake.wake_vm` resumed
+    it without a wake reason); it is not ended for that. Once its runs stop reporting `ok` for that long, it is judged
+    again - a real stall is never hidden."""
+    recent = now - timedelta(seconds=MAX_SECONDS[RESUMING])
+    found = connection.execute(RUNS_OK_SQL, (session_id, since, recent)).fetchone()
+    return found is not None and bool(found[0])
+
+
 def _due(connection: Connection, task: TaskRow, found: Watched, now: datetime) -> bool:
     """The locked session is still to be ended now (module docstring)."""
+    if found.state == RESUMING and found.depth == 0 and monitor_runs(connection, found.id, found.since, now):
+        return False
     if found.state in WAITING:
         if found.holds:  # a quota or credit pause began since the candidates were read
             return False
@@ -232,6 +259,9 @@ def run(context: Any) -> int:
     for session_id, task_id, state, since, depth in found:
         if state in WAITING:
             due = lost_prompt(waits[session_id], since, now)
+        elif state == RESUMING and depth == 0 and overdue(state, since, now):
+            with transaction(context.pool) as connection:
+                due = not monitor_runs(connection, session_id, since, now)
         else:
             waited = waits.get(session_id)
             due = overdue(state, delivering_since(since, waited), now) and not at_terminal(state, depth, waited)

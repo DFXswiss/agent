@@ -3,7 +3,7 @@
 
 Two channels, both handed through the hub's notices of the kind `monitor` (`GET /v1/device/notices`,
 `POST /v1/device/notices/{id}`, `agent_hub.notices.monitor`), which every runner of ADR-1316 P4 already hands to
-`session_id` through the wake of working modes, so no runner change is needed (KONZEPT E-62, E-78):
+`session_id` through the wake of working modes, so the runner needs no new job (KONZEPT E-62, E-78):
 
 - **`session`**: the one platform prompt of a restart (`order_restart`). When the hub places a monitor's main session
   again after a main session that `failed` (`agent_hub.monitorops.placement`), it orders this prompt for the new

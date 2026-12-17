@@ -1751,7 +1751,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: schedule, threshold, admit, local-state
-  - Where: `src/agent_runner/pings/wake.py` `FREE` (58), `WINDOW_S` (59), `_CANDIDATES` (84), `expect` (123), `_due` (136), `hand_over` (156), `run_once` (187); `src/agent_runner/prompts/wake.py` `instruction_waits` (23), `wake_vm` (36); `src/agent_runner/pings/note.py` `noted` (41)
+  - Where: `src/agent_runner/pings/wake.py` `FREE` (58), `WINDOW_S` (59), `_CANDIDATES` (84), `expect` (123), `_due` (136), `hand_over` (156), `run_once` (187); `src/agent_runner/prompts/wake.py` `instruction_waits` (26), `wake_vm` (39); `src/agent_runner/pings/note.py` `noted` (41)
   - Decides: that a stored `subagent.finished` or `operation.finished` ping wakes its session only while it is younger than 3600 s, only for an `idle` or `suspended` main session, never for an operation of the class `ask` or one a working mode's driver wakes for itself; that a waiting instruction of a person, a credit or model pause or a VM that cannot take it defers the wake;
     and that the answers of `get_operation` and `get_subagent_result` carry the wake note only where such a wake follows.
   - Package: WP-12

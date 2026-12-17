@@ -10,9 +10,10 @@ from typing import Any
 
 from agent_runner.billing import pause
 from agent_runner.guestlink.errors import GuestUnreachable
+from agent_runner.prompts import wake as prompts_wake
 from agent_runner.prompts.resume import RESUMED, RETRY, TERMINAL_WAKE
 from agent_runner.sessions import journal
-from agent_runner.sessions.records import TELEGRAM_WAKE
+from agent_runner.sessions.records import PLATFORM_WAKE, TELEGRAM_WAKE
 from agent_runner.subagents import instructions
 from agent_runner.terminal import attached
 
@@ -113,6 +114,33 @@ def test_a_session_woken_for_a_terminal_is_idle_once_its_agent_is_ready(rig: Rig
         assert (await pk.session(texted)).state == "idle"
         assert ("idle", None) in await pk.kit.transitions(texted)
         assert (await pk.session(other)).state == "resuming"
+
+    run(rig, body)
+
+
+def test_a_session_resumed_by_wake_vm_is_idle_once_its_agent_is_ready(rig: Rig) -> None:
+    """ADR-1495 section 7 (monitor task #1635, 2026-12-17): `prompts.wake.wake_vm` resumes a suspended main session
+    for a monitor run or a platform prompt - never a prompt of the runner's queue. It resumed with no reason, so the
+    guest's report that the resumed agent is ready (`prompt_delivering`) was no transition and the session stayed
+    `resuming`, while its monitor runs kept reporting, until the hub's watchdog failed it `stalled`. Now the resume
+    carries `platform_wake`: the real resume through the guest, then the ready report makes it `idle`, and a platform
+    prompt the guest types afterwards begins its turn (`working`)."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        async with pk.deliverer.lock(sid):
+            row = await prompts_wake.wake_vm(pk.deliverer, sid)
+        assert row is not None  # the VM runs: the monitor's run or the platform prompt goes to it
+        assert (await pk.session(sid)).state == "resuming"
+        await pk.journal(sid, state="sandbox_ready", at=AT)  # the guest's start steps of the resumed agent
+        await pk.journal(sid, state="agent_starting", at=AT)
+        assert (await pk.session(sid)).state == "resuming"
+        await pk.journal(sid, state="prompt_delivering", at=AT)  # the resumed agent is ready
+        assert (await pk.session(sid)).state == "idle"  # before the fix: still `resuming`, until the watchdog
+        assert ("resuming", PLATFORM_WAKE) in await pk.kit.transitions(sid)  # the hub learns why it resumed
+        await pk.journal(sid, state="prompt_accepted", prompt_id=TYPED, at=AT)  # a platform prompt's turn
+        assert (await pk.session(sid)).state == "working"
 
     run(rig, body)
 

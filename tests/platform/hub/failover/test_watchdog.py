@@ -324,6 +324,61 @@ def test_a_stalled_resume_after_a_finished_turn_takes_nothing_again(desk: Desk) 
     assert [row[1:3] for row in mains(desk, task)] == [("failed", "stalled")]
 
 
+def _run_ok(desk: Desk, task: str, session: str, at: datetime) -> None:
+    """A monitor run on the session reported `ok` at `at` (what the device's report writes)."""
+    device = desk.session(session)["device_id"]
+    desk.execute(
+        "INSERT INTO hub.monitor_run (id, task_id, session_id, device_id, check_version, state, timeout_s, ordered_at,"
+        " reported_at) VALUES (%s, %s, %s, %s, 1, 'ok', 60, %s, %s)",
+        new_id(),
+        task,
+        session,
+        device,
+        at,
+        at,
+    )
+
+
+def test_a_resuming_monitor_session_whose_runs_report_ok_is_not_stalled(desk: Desk) -> None:
+    """ADR-1495 section 7 (monitor task #1635, 2026-12-17): a runner before the fix resumed a monitor's main session for
+    a run without a wake reason and left it `resuming` while its runs kept reporting `ok`; the watchdog failed it
+    `stalled` after 20 minutes. A run of the active monitor on that very session reported `ok` after the resume began
+    and within the last `MAX_SECONDS['resuming']` shows that its VM runs: it is not ended. A real stall stays judged: a
+    run from before the resume, no run in that window, or the monitor's mode off."""
+    task, first = desk.started()
+    device = placed_on(desk, first)
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle", "suspended", "resuming", device=device)
+    assert desk.scene.writer.browser.put(f"/v1/tasks/{task}/modes/monitor", json={}).status_code == 200
+    [(since,)] = desk.rows("SELECT max(received_at) FROM hub.session_transition WHERE session_id = %s", first)
+    _run_ok(desk, task, first, since - timedelta(seconds=1))  # before the resume: proves nothing
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["resuming"] - 60)
+    _run_ok(desk, task, first, desk.hub.clock())  # on the resuming session: its VM runs
+    desk.hub.clock.advance(60)
+    keep_online(desk)
+    assert run(desk) == 0
+    assert mains(desk, task)[0][1] == "resuming"
+    with desk.hub.pool.connection() as connection:
+        assert watchdog.monitor_runs(connection, UUID(first), since, desk.hub.clock())
+    # its runs stop reporting `ok` for `MAX_SECONDS['resuming']`: judged as before, the real stall is ended
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["resuming"])
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
+def test_a_resuming_session_with_runs_but_the_monitor_off_is_stalled(desk: Desk) -> None:
+    """Without an active monitor a run proves nothing the watchdog may rely on: the session is ended as before."""
+    task, first = desk.started()
+    device = placed_on(desk, first)
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle", "suspended", "resuming", device=device)
+    desk.hub.clock.advance(watchdog.MAX_SECONDS["resuming"] - 60)
+    _run_ok(desk, task, first, desk.hub.clock())
+    desk.hub.clock.advance(60)
+    keep_online(desk)
+    assert run(desk) == 1
+    assert mains(desk, task)[0][1:3] == ("failed", "stalled")
+
+
 def test_a_prompt_during_the_hanging_resume_replaces_the_broken_off_instruction(desk: Desk) -> None:
     """Review 1 pass 2: the person writes Y 60 s into the resume that hangs ("forget that, do Y"). The broken-off
     turn's instruction is replaced, as after the platform's cut (addendum of 2026-12-04): the attempt takes only Y."""

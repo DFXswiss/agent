@@ -9,7 +9,8 @@ Status: Proposed (2026-12-17); amends [ADR-940](940-monitor-mode.md) §3 (the pl
   One more message tells when the restart failed for good, one when the monitor runs again; nothing repeats while the state is unchanged, and no message is superseded or dropped.
   While those notices wait and the orchestrator's newest main session has ended, the hub places that session again (backoff, at most three per hour).
   `POST /v1/me/telegram/test` orders a test message through the same path.
-  No runner change.
+  The cause of the `failed (stalled)` endings is fixed in the runner (§7): a session resumed for a monitor run or a platform prompt (`wake_vm`) is `idle` once its agent is ready instead of staying `resuming` until the watchdog failed it; the hub's watchdog no longer fails a `resuming` monitor session whose runs on it report `ok`.
+  No new runner job, no runner version change.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -90,11 +91,11 @@ Status: Proposed (2026-12-17); amends [ADR-940](940-monitor-mode.md) §3 (the pl
   At most one test message per owner is open (a repeat answers the open one and writes nothing); without a hosted orchestrator `409 conflict` (reason `no_orchestrator`).
 - The agent tool adds `agent-platform telegram test` (row in `agent-parity.md`).
 
-### 5. No runner change (E-62, E-78, E-88)
+### 5. No new runner job (E-62, E-78, E-88)
 
 - A first draft let the device that serves the owner's Telegram channel send the hub's texts with the bot token, as a new notice kind `telegram`.
   That would give the runner a new job with a token in plaintext, which the named, open deviation of [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md) (variant A, decided 2026-12-15; [KONZEPT](../KONZEPT.md) part D, row "E-62 Telegram-Brücke des gehosteten Orchestrators") does not cover and E-62, E-78 and E-88 forbid widening.
-- So the runner is not changed: the restart prompt and the dead-man messages go through the notice kind `monitor`, which every runner of ADR-1316 P4 already hands to a session, and the text reaches Telegram only as the orchestrator's own answer through the existing mirror.
+- So the runner gets no new job (its only change is the bug fix of §7): the restart prompt and the dead-man messages go through the notice kind `monitor`, which every runner of ADR-1316 P4 already hands to a session, and the text reaches Telegram only as the orchestrator's own answer through the existing mirror.
   `RUNNER_VERSION` and its minimum stay.
 - The price: a message needs a live orchestrator session and its model turn.
   §3 places the session; a turn that fails leaves the message open and listed (E-66).
@@ -107,6 +108,29 @@ Status: Proposed (2026-12-17); amends [ADR-940](940-monitor-mode.md) §3 (the pl
   - `hub.monitor.down_since`, `hub.monitor.down_restart`, `hub.monitor.down_ok_at` (watched columns of the row history; `monitor_down_told`: `down_since` and `down_restart` are set together, `down_ok_at` only while they are).
 - Audit: `monitor.restart`, `monitor.message` (every order and every delivery), `monitor.orchestrator` (every placement of §3).
 - Plaintext (04-crypto.md §7): the hub's fixed texts with the task's number and times only, never content.
+
+### 7. The cause of the `failed (stalled)` endings: a resume for a wake never left `resuming`
+
+- **Evidence** (hub audit, 2026-12-17):
+  - Monitor task #1635: `suspended` 00:55:13 -> `resuming` 00:55:28 (reason null) -> `failed stalled` 01:15:36; `suspended` 10:12:54 -> `resuming` 10:13:21 -> `failed stalled` 10:33:22; the same at 20:38 and 21:55 UTC.
+    The monitor's runs on the same session kept reporting `ok` while it was `resuming` (last operation 21:50:53, `SessionEnd` 21:55:39).
+  - Main session 01a28583 (no monitor): `idle` 19:51:47 -> `suspended` 20:21:52 -> `resuming` 20:33:53 (reason null, when its subagent's turn ended) -> `failed stalled` 20:53:55; neither `prompt_delivering` nor `working` was recorded after the resume.
+  - So not an idle session is judged stalled: a resumed session stays `resuming`, and the watchdog (`agent_hub.failover.watchdog`, `MAX_SECONDS['resuming']` 1200 s) fails it after 20 minutes although its VM works.
+- **Cause** (runner):
+  - A resumed session never enters the start chain again: the runner's transition rule (`agent_runner.sessions.records.allowed`, the hub's `derive.TRANSITIONS`) refuses `resuming` -> `prompt_delivering`, so the guest's report that the resumed agent is ready is no transition.
+  - Such a session leaves `resuming` only when a prompt is accepted (`working`), or - for a resume whose `resume_reason` is in `records.WAKE_REASONS` (a person's terminal `terminal_wake`, ADR-544; a Telegram text `telegram_wake`, ADR-706) - by the journal, which makes it `idle` once the agent is ready (`sessions.journal._apply_state`).
+  - `agent_runner.prompts.wake.wake_vm` resumed a suspended session with no reason: for a monitor run (`monitor.runs`, which brings no prompt at all), a working mode's wake (`modes.drivers`) and a wake for a subagent or an operation (`pings.wake`).
+    For a monitor run nothing could ever move the session on: proven by the test below.
+    For a platform prompt the session left `resuming` only if that prompt was accepted; when its hand-over failed or the guest refused it, the session stayed `resuming`, and `pings.wake` never retried it (its candidates are `idle` or `suspended` sessions only).
+    Which of the two happened to session 01a28583 cannot be read now: the platform has no login at the log store, and the audit holds neither.
+- **Fix** (runner, a bug fix of existing behaviour, no new coordination, E-78): `wake_vm` resumes with the reason `platform_wake` (`records.PLATFORM_WAKE`), which is in `records.WAKE_REASONS`.
+  The journal makes the session `idle` once its resumed agent is ready; a platform prompt the guest types then begins its turn (`idle` -> `working`), a refused or lost one leaves the session `idle`, where `pings.wake` hands it over again, and the idle rule suspends it later as any idle session.
+  The `resuming` transition names `platform_wake` to the hub, which accepts every reason of the form (ADR-706 did the same for `telegram_wake`).
+  Test: `tests/platform/runner/prompts/test_terminal.py::test_a_session_resumed_by_wake_vm_is_idle_once_its_agent_is_ready` (the real resume through the guest double and the real journal; without the fix the session stays `resuming` after the ready report).
+- **Runner version** (E-89): not raised.
+  The hub needs nothing an older runner does not carry out: it accepts the reason, and its guard below covers an older runner's monitor sessions until the runner is updated; an older runner keeps the former behaviour for the wakes of `pings.wake` and `modes.drivers`.
+- **Hub guard** (`agent_hub.failover.watchdog.monitor_runs`): the watchdog does not fail a `resuming` main session of an active monitor while a run of that monitor on that very session was reported `ok` after the resume began and within the last `MAX_SECONDS['resuming']`: its VM demonstrably runs.
+  When its runs stop reporting `ok` for that long, or the monitor's mode is off, the session is judged as before, so a real stall is never hidden.
 
 ## Consequences
 
