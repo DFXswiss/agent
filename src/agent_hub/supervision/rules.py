@@ -25,10 +25,14 @@ earlier rows of `hub.task_supervision`.
   `delivered` row is no bound of the turn;
 - a `Case` whose wake was not reported delivered within `DELIVERY_BOUND` and whose session ended no turn after it:
   `escalated` with `undelivered`;
-- `RESOLVED` while the task's newest row is `escalated`: `cleared`.
+- `RESOLVED` while the task's newest row is `escalated`: `cleared`;
+- `RESOLVED` while the task's newest row is `woken`: `resolved`, the end of that wake - it is no longer listed to the
+  device (`agent_hub.notices.supervision`) and the task no longer a candidate of every pass (`store.candidates`).
 
 Nothing else writes a row: a case that is already escalated is escalated once, so neither a wake nor an escalation
-repeats, and a person's new input starts a new count. The task's newest row is always its newest row that is not
+repeats, and a person's new input starts a new count. An ended wake still counts for its key and its input but decides
+nothing more: the same unfinished heads under the same input are neither woken again nor escalated, only a new head or
+a new input of a person is decided anew. The task's newest row is always its newest row that is not
 `delivered` (`newest`): a device's report of a delivery is stored also when it comes after the hub escalated that
 wake (E-66), and it never takes the place of the escalation.
 """
@@ -58,6 +62,8 @@ QUIET = frozenset({("needs_decision", "merge"), ("done", "idle"), ("blocked", "p
 """The attention records under which the hub supervises: the task shows nothing else a person or the platform does."""
 REVIEWED = "no_defect"
 WOKEN, DELIVERED, ESCALATED, CLEARED = "woken", "delivered", "escalated", "cleared"
+ENDED = "resolved"
+"""The event that ends a wake whose case resolved (module docstring); the same word as the case `RESOLVED`."""
 NO_PROGRESS, UNDELIVERED, SPENT = "no_progress", "undelivered", "limit"
 RESOLVED, WAIT = "resolved", "wait"
 
@@ -106,7 +112,7 @@ class Facts:
     """The open pull requests the task changed after `person_at` with a head that is not in a conflict, each once."""
     unread: bool
     """The hub has not read one of them since the turn ended: neither its row was written since then nor did a
-    reconciliation of its repository succeed since then (`agent_hub.supervision.facts`)."""
+    reconciliation of its repository that started since then complete (`agent_hub.supervision.facts`)."""
 
 
 @dataclass(frozen=True)
@@ -133,7 +139,8 @@ class Row:
 
 @dataclass(frozen=True)
 class Decision:
-    """The one row to append: its event, its reason (`escalated` only) and the case it is for (None for `cleared`)."""
+    """The one row to append: its event, its reason (`escalated` only) and the case it is for (None for `cleared` and
+    `resolved`)."""
 
     event: str
     reason: str | None = None
@@ -167,7 +174,9 @@ def decide(facts: Facts, rows: Sequence[Row], now: datetime) -> Decision | None:
     found = case(facts, now)
     held = newest(rows)
     if found == RESOLVED:
-        return Decision(CLEARED) if held is not None and held.event == ESCALATED else None
+        # an escalation is cleared, a wake ended; nothing else is open
+        event = None if held is None else {ESCALATED: CLEARED, WOKEN: ENDED}.get(held.event)
+        return None if event is None else Decision(event)
     if not isinstance(found, Case) or _escalated(held, found, facts):
         return None  # escalated once: neither a wake nor an escalation repeats
     current = [row for row in rows if row.event == WOKEN and row.person_at == facts.person_at]
@@ -187,10 +196,18 @@ def _escalated(held: Row | None, found: Case, facts: Facts) -> bool:
     return held is not None and held.event == ESCALATED and held.key == found.key and held.person_at == facts.person_at
 
 
+def _ends(row: Row, wake: Row) -> bool:
+    """`row` ended the wake: a `resolved` row of its key and input after it."""
+    return row.event == ENDED and row.key == wake.key and row.person_at == wake.person_at and row.at >= wake.at
+
+
 def _after_wake(facts: Facts, rows: Sequence[Row], wake: Row, found: Case, now: datetime) -> Decision | None:
     """The decision on a case that has its wake: `no_progress` after a turn that ended after the wake, whether or not
     its delivery was reported yet (a report that failed is repeated after that turn); else `undelivered` when the
-    delivery was not reported within the bound; else nothing."""
+    delivery was not reported within the bound; else nothing. A wake that was ended (`ENDED`) decides nothing more: it
+    did its work once and is no longer listed, so neither a turn after it nor a missing delivery is judged."""
+    if any(_ends(row, wake) for row in rows):
+        return None
     ended = facts.turn_ended_at
     if ended is not None and ended > wake.at:
         return Decision(ESCALATED, NO_PROGRESS, found)

@@ -439,6 +439,73 @@ def test_the_reader_is_throttled_until_the_reset(scene: Scene, frames: MemoryPub
     assert scene.one("SELECT reader, reconcile_seconds FROM hub.core_repo WHERE full_name = %s", NAME) == ("ok", 60)
 
 
+def _marks(scene: Scene) -> Any:
+    return scene.one("SELECT read_at, reconciled_at FROM hub.core_repo WHERE full_name = %s", NAME)
+
+
+def test_only_a_completed_reconciliation_is_marked(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1490 (Review 1 finding 1 of #1490): `read_at` is written with the facts after the first page; the mark
+    `reconciled_at` (the reconciliation's start) only once every page was answered and every pull request it queued
+    was written. A pass the rate guard ended with the reads still queued, and a failed queued read, never set it."""
+    scene.github.remaining = 150  # the reconciliation's own answer spends the budget below the guard's pause
+    scene.run()
+    assert scene.operations() == ["reconcile"]  # the three differing pull requests stay queued, refused `throttled`
+    assert _marks(scene) == (FIXED_NOW, None)
+    assert scene.reader.reconciling == {}
+    # after the reset: the reconciliation and its three reads complete in one pass, marked with its start
+    scene.github.remaining = 4990
+    scene.github.reset_at = "2026-11-21T14:00:00Z"
+    scene.run(3600)
+    assert scene.operations()[1:] == ["reconcile", "reconcile", "pull", "pull", "pull"]
+    started = FIXED_NOW + timedelta(seconds=3600)
+    assert _marks(scene) == (started, started)
+    # nothing differs: the next reconciliation is complete at once
+    scene.run(60)
+    assert _marks(scene) == (started + timedelta(seconds=60), started + timedelta(seconds=60))
+    # a pull request changes at GitHub and its queued read fails: no mark, the next complete pass marks again
+    pull = scene.github.repos[NAME].pulls[12]
+    pull.draft, pull.updated = False, "2026-11-21T14:01:00Z"
+    original = reader.Reader.read_pull
+
+    async def failing(self: reader.Reader, *args: Any, **kwargs: Any) -> bool:
+        raise GitHubAppError("unavailable")
+
+    monkeypatch.setattr(reader.Reader, "read_pull", failing)
+    scene.run(60)
+    failed = started + timedelta(seconds=120)
+    assert _marks(scene) == (failed, started + timedelta(seconds=60))
+    assert scene.reader.reconciling == {}
+    monkeypatch.setattr(reader.Reader, "read_pull", original)
+    scene.run(60)
+    healed = started + timedelta(seconds=180)
+    assert _marks(scene) == (healed, healed)
+    assert scene.pull(12, "draft") == (False,)
+
+
+def test_a_reconciliation_waits_for_its_reads_across_passes(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The mark waits for the queued reads also when they come in a later pass; a repository error of a queued read
+    drops it."""
+    scene.run()
+    repo = scene.repo()
+    take = scene.reader.queue.take
+    monkeypatch.setattr(scene.reader.queue, "take", lambda count: take(min(count, 1)))  # one read per pass
+    for at in ("2026-11-21T12:05:00Z", "2026-11-21T12:10:00Z"):
+        for number in (11, 12):
+            scene.github.repos[NAME].pulls[number].updated = at
+        scene.run(60 if at.endswith("05:00Z") else 57)
+        assert len(scene.reader.reconciling[repo.id].keys) == 1  # one of both is written, the other waits
+        if at.endswith("05:00Z"):
+            assert _marks(scene)[1] == FIXED_NOW
+            scene.run(3)  # the next pass writes the other one: complete, marked with the start
+            assert scene.reader.reconciling == {}
+            assert _marks(scene)[1] == FIXED_NOW + timedelta(seconds=60)
+    # the waiting read finds the repository refused by GitHub: no mark
+    scene.github.errors[NAME] = "FORBIDDEN"
+    scene.run(3)
+    assert scene.reader.reconciling == {}
+    assert _marks(scene)[1] == FIXED_NOW + timedelta(seconds=60)
+
+
 def test_below_a_thousand_points_the_reconciliation_waits_300_seconds(scene: Scene) -> None:
     scene.github.remaining = 900
     scene.run()

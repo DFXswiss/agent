@@ -14,7 +14,8 @@ All changes are additive (ADR-027 section 3).
 - A client that does not know the reason shows the generic text of its category, as for every added reason.
 
 ## Audit
-- New action `task.supervision` (group `task`, `contracts/audit/task.supervision.json`): `{event, reason, pulls}` with `event` `woken`, `delivered`, `escalated` or `cleared`, the reason of an escalation and the number of pull requests.
+- New action `task.supervision` (group `task`, `contracts/audit/task.supervision.json`): `{event, reason, pulls}` with `event` `woken`, `delivered`, `escalated`, `cleared` or `resolved` (a wake whose case resolved is ended), the reason of an escalation and the number of pull requests.
 
 ## Data
-- New append-only table `hub.task_supervision` (migration `20261217164326_task_supervision`).
+- New append-only table `hub.task_supervision` (migration `20261217164326_task_supervision`; the event `resolved` with migration `20261217214854_core_repo_reconciled`).
+- New column `hub.core_repo.reconciled_at` (migration `20261217214854_core_repo_reconciled`, nullable, no backfill): the start time of the newest reconciliation of the repository that completed.

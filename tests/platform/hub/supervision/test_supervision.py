@@ -117,13 +117,28 @@ def _link(ops: Ops, repo: str, number: int, task: str, *, role: str | None, at: 
 
 
 def _read(ops: Ops) -> None:
-    """A reconciliation of every repository of the organization succeeds now and finds no pull request whose state
-    differs: what `agent_hub.pulls.store.write_repo` writes (ADR-1137). The rows of the pull requests keep their
-    `read_at`, as the reader leaves an unchanged row alone."""
+    """A reconciliation of every repository of the organization completes now and finds no pull request whose state
+    differs: what `agent_hub.pulls.store.write_repo` writes after its first page and `store.write_reconciled` after its
+    last read (ADR-1137, ADR-1490). The rows of the pull requests keep their `read_at`, as the reader leaves an
+    unchanged row alone."""
     ops.desk.execute(
-        "UPDATE hub.core_repo SET read_at = %s, read_error = NULL, read_failure = NULL, read_failure_at = NULL"
-        " WHERE org_id = %s",
+        "UPDATE hub.core_repo SET read_at = %s, reconciled_at = %s, read_error = NULL, read_failure = NULL,"
+        " read_failure_at = NULL WHERE org_id = %s",
         _now(ops),
+        _now(ops),
+        ops.desk.org,
+    )
+
+
+def _first_page(ops: Ops, scene: Scene) -> None:
+    """A reconciliation after the turn end wrote its first page (`store.write_repo`: `read_at` now, the failures
+    cleared) while a pull request whose state differs stays in its queue, because the rate guard refused the read
+    (`throttled`) and the pass ended: the reconciliation did not complete, `reconciled_at` stays before the turn end."""
+    ops.desk.execute(
+        "UPDATE hub.core_repo SET read_at = %s, reconciled_at = %s, read_error = NULL, read_failure = NULL,"
+        " read_failure_at = NULL WHERE org_id = %s",
+        _now(ops),
+        scene.ended - timedelta(seconds=1),
         ops.desk.org,
     )
 
@@ -501,8 +516,9 @@ def _running(ops: Ops, scene: Scene) -> None:
 
 def _unread(ops: Ops, scene: Scene) -> None:
     """The reader has not reconciled the repositories since the turn end (its interval has not come yet)."""
+    before = scene.ended - timedelta(seconds=1)
     ops.desk.execute(
-        "UPDATE hub.core_repo SET read_at = %s WHERE org_id = %s", scene.ended - timedelta(seconds=1), ops.desk.org
+        "UPDATE hub.core_repo SET read_at = %s, reconciled_at = %s WHERE org_id = %s", before, before, ops.desk.org
     )
 
 
@@ -525,6 +541,7 @@ def _read_refused(ops: Ops, scene: Scene) -> None:
 
 UNREAD = {
     "state_not_read_since_the_turn_end": _unread,
+    "reconciliation_ended_after_its_first_page": _first_page,
     "reconciliation_failed": _read_failed,
     "reconciliation_refused": _read_refused,
 }
@@ -565,6 +582,72 @@ def test_an_unchanged_draft_is_read_by_the_reconciliation_of_its_repository(ops:
     assert pulls[0][0] < scene.ended  # no row was written since the turn end
     assert _sweep(ops) == 1
     assert [row[0] for row in _rows(ops, scene.task)] == ["woken"]
+
+
+def test_a_reconciliation_that_stopped_after_its_first_page_is_no_read_and_the_completed_one_is(ops: Ops) -> None:
+    """Review 1 finding 1 of #1490: the reader writes `hub.core_repo.read_at` with the repository's facts after the
+    first page, and a hold of the rate guard can end the pass with the pull requests whose state differs still queued.
+    That is no read of the pull requests (no wake from an old head or old reviews); the completed reconciliation
+    (`reconciled_at` since the turn end) is."""
+    scene = _incident(ops)
+    _advance(ops, GRACE)
+    _first_page(ops, scene)
+    assert _sweep(ops) == 0
+    assert _rows(ops, scene.task) == []
+    with ops.hub.pool.connection() as connection:
+        found = facts.read(connection, UUID(scene.task), _now(ops))
+    assert found is not None
+    assert found.unread
+    _advance(ops, 60)
+    _read(ops)  # the next pass completes the reconciliation
+    assert _sweep(ops) == 1
+    assert [row[0] for row in _rows(ops, scene.task)] == ["woken"]
+
+
+def test_a_wake_whose_case_resolved_is_ended_listed_no_more_and_leaves_the_candidates(ops: Ops) -> None:
+    """Review 1 finding 2 of #1490: the reviews exist before the device handed the wake. The sweep ends the wake with
+    one `resolved` row (audited, the attention record untouched), the wake is no longer listed at the next turn end,
+    and after `LOOKBACK` the task is no candidate any more; the same heads under the same instruction are never woken
+    again, a new head is."""
+    scene = _incident(ops)
+    notice = _woken(ops, scene)
+    _reviewed(ops, scene)
+    _read(ops)
+    assert _sweep(ops) == 0
+    assert [row[:3] for row in _rows(ops, scene.task)] == [
+        ("woken", None, scene.session),
+        ("resolved", None, scene.session),
+    ]
+    ended = [row for row in audit_rows(ops.desk, "task.supervision") if row[3]["event"] == "resolved"]
+    assert [(row[0], row[2], row[3]) for row in ended] == [
+        ("hub", scene.task, {"event": "resolved", "reason": None, "pulls": 0})
+    ]
+    assert _record(ops, scene.task) == ("done", "idle")
+    ops.desk.transition(scene.session, "working")
+    ops.desk.transition(scene.session, "idle")  # a later turn end: the ended wake is not handed
+    assert _notices(ops) == []
+    assert _post(ops, notice["id"], scene.session).json() == {"state": "delivered"}  # a late report is still kept
+    assert _sweep(ops) == 0
+    assert [row[0] for row in _rows(ops, scene.task)] == ["woken", "resolved", "delivered"]
+    _advance(ops, store.LOOKBACK.total_seconds() + 60)
+    with ops.hub.pool.connection() as connection:
+        assert UUID(scene.task) not in store.candidates(connection, 100, _now(ops))
+    # newer reviews with defects at the same heads: the same heads under the same instruction, no second wake
+    for repo, number, head in ((APP, 2184, HEAD_APP), (BACKEND, 7026, HEAD_BACKEND)):
+        _review(ops, scene.repos[repo], number, 1, "defects", head=head)
+    _read(ops)
+    assert _sweep(ops) == 0
+    assert [row[0] for row in _rows(ops, scene.task)] == ["woken", "resolved", "delivered"]
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert store.step(connection, UUID(scene.task), _now(ops), Effects()) is None
+    # a new head is new work: one wake
+    _push(ops, 2184, "e" * 40)
+    _link(ops, scene.repos[APP], 2184, scene.task, role="pushed", at=_now(ops))
+    _read(ops)
+    assert _sweep(ops) == 1
+    assert [row[0] for row in _rows(ops, scene.task)] == ["woken", "resolved", "delivered", "woken"]
+    [second] = _notices(ops)
+    assert f"{APP}#2184 at head eeeeeeee" in second["text"]
 
 
 @pytest.mark.parametrize("case", sorted(UNREAD))

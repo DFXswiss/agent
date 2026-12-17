@@ -163,8 +163,47 @@ def test_decide_clears_only_an_escalation_and_never_while_it_waits() -> None:
     escalated = _row(rules.ESCALATED, reason=rules.NO_PROGRESS)
     assert rules.decide(_facts(pulls=(DONE,)), [escalated], NOW) == Decision(rules.CLEARED)
     assert rules.decide(_facts(pulls=(DONE,)), [], NOW) is None
-    assert rules.decide(_facts(pulls=(DONE,)), [_row(rules.WOKEN)], NOW) is None
     assert rules.decide(_facts(session_state="working"), [escalated], NOW) is None
+
+
+@pytest.mark.parametrize(
+    "changes", [{"pulls": (DONE,)}, {"task_open": False}, {"stopped": True}, {"coordinator": True}]
+)
+def test_decide_ends_a_wake_whose_case_resolved_once(changes: dict[str, object]) -> None:
+    """Review 1 finding 2 of #1490: a wake whose case resolved is ended by a `resolved` row, so it is no longer listed
+    and the task no longer a candidate; an ended wake, a cleared escalation and a delivery alone end nothing more."""
+    woken = _row(rules.WOKEN)
+    assert rules.decide(_facts(**changes), [woken], NOW) == Decision(rules.ENDED)
+    delivered = _row(rules.DELIVERED, id=UUID(int=200), wake_id=woken.id, at=ENDED + timedelta(seconds=1))
+    assert rules.decide(_facts(**changes), [woken, delivered], NOW) == Decision(rules.ENDED)
+    ended = _row(rules.ENDED, id=UUID(int=300), at=ENDED + timedelta(minutes=1))
+    assert rules.decide(_facts(**changes), [woken, ended], NOW) is None
+    cleared = _row(rules.CLEARED, id=UUID(int=301))
+    assert rules.decide(_facts(**changes), [cleared], NOW) is None
+    assert rules.decide(_facts(**changes), [delivered], NOW) is None
+
+
+def test_an_ended_wake_is_never_woken_again_for_its_heads_but_a_new_head_is() -> None:
+    """After a `resolved` row the same unfinished heads under the same input of a person are neither woken again nor
+    escalated (the wake was never handed after its end and is no longer listed); a new head wakes anew."""
+    person, ended = NOW - timedelta(minutes=30), NOW - timedelta(minutes=20)
+    facts = _facts(person_at=person, turn_ended_at=ended)
+    woken = _row(rules.WOKEN, at=ended + timedelta(minutes=1), person_at=person)
+    end = _row(rules.ENDED, id=UUID(int=300), at=ended + timedelta(minutes=2), person_at=person)
+    assert rules.decide(facts, [woken, end], NOW) is None  # after the bound: no `undelivered`, no second wake
+    older = replace(end, person_at=PERSON - timedelta(hours=1))  # an end under another input ends nothing here
+    assert rules.decide(facts, [woken, older], NOW) == Decision(rules.ESCALATED, rules.UNDELIVERED, FOUND)
+    other = replace(end, key="0" * 64)  # nor one of other heads
+    assert rules.decide(facts, [woken, other], NOW) == Decision(rules.ESCALATED, rules.UNDELIVERED, FOUND)
+    before = replace(end, at=woken.at - timedelta(seconds=1))  # nor one before the wake
+    assert rules.decide(facts, [woken, before], NOW) == Decision(rules.ESCALATED, rules.UNDELIVERED, FOUND)
+    later = _facts(person_at=person, turn_ended_at=NOW - rules.GRACE)  # a turn ended after the ended wake: nothing
+    assert rules.decide(later, [woken, end], NOW) is None
+    assert rules.decide(later, [woken], NOW) == Decision(rules.ESCALATED, rules.NO_PROGRESS, FOUND)  # without the end
+    moved = replace(OPEN, head="c" * 40)
+    assert rules.decide(replace(facts, pulls=(moved, DONE)), [woken, end], NOW) == Decision(
+        rules.WOKEN, case=Case(rules.key_of([moved]), (moved,))
+    )
 
 
 def test_a_delivery_reported_after_the_escalation_never_takes_its_place() -> None:

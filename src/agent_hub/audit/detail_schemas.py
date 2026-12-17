@@ -4159,7 +4159,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "task.supervision": {
         "properties": {
-            "event": [{"type": "string", "enum": ["woken", "delivered", "escalated", "cleared"]}],
+            "event": [{"type": "string", "enum": ["woken", "delivered", "escalated", "cleared", "resolved"]}],
             "reason": [{"type": "string", "enum": ["no_progress", "undelivered", "limit"]}, {"type": "null"}],
             "pulls": [{"type": "integer", "minimum": 0, "maximum": 100}],
         },

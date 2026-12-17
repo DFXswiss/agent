@@ -8,7 +8,9 @@
   another transaction holds is decided by the next pass, nothing waits), the facts are read (`facts.read`), the rule
   decides (`rules.decide`), and its one row is appended with the audit row `task.supervision {event, reason, pulls}` by
   the hub; an `escalated` or `cleared` row refreshes the task's attention record (`blocked/pulls_unfinished`, ADR-076).
-  A `woken` row names the device of the session to tell (the hint `notice_now`, after the commit).
+  A `woken` row names the device of the session to tell (the hint `notice_now`, after the commit). A `resolved` row ends
+  a wake whose case resolved (`rules.decide`): the task leaves the candidates and the wake the list of the devices; the
+  attention record, which never counted a wake, is not refreshed.
 - `delivered`: the device's outcome `delivered` of a wake, appended once and audited by the device.
 
 Nothing is updated or deleted (E-66): the state of a task is its newest rows.
@@ -31,7 +33,7 @@ from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, lock_task
 
 from . import facts as reading
 from .facts import HEAD_ROLES
-from .rules import CLEARED, DELIVERED, ESCALATED, WOKEN, Case, Decision, Row, decide, newest
+from .rules import CLEARED, DELIVERED, ENDED, ESCALATED, WOKEN, Case, Decision, Row, decide, newest
 
 Connection = psycopg.Connection[Any]
 AUDIT = "task.supervision"
@@ -125,9 +127,11 @@ def step(connection: Connection, task_id: UUID, now: datetime, effects: Effects)
     decision = None if found is None else decide(found, rows, now)
     if found is None or decision is None:
         return None
-    if decision.event == CLEARED:
-        held = cast(Row, newest(rows))  # `decide` clears only after an escalation, its newest row
+    if decision.event in (CLEARED, ENDED):
+        held = cast(Row, newest(rows))  # `decide` clears an escalation and ends a wake, the task's newest row
         _append(connection, task, held.session_id, decision, person_at=held.person_at, key=held.key, now=now)
+        if decision.event == ENDED:
+            return Stepped(ENDED, None)  # the attention record never counted the wake: nothing to refresh
     else:
         case = cast(Case, decision.case)  # every other decision names its case (`rules.decide`)
         session = cast(UUID, found.session_id)  # a case has a session (`rules.case`)

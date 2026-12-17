@@ -45,9 +45,13 @@ The hub reads only its own tables (`agent_hub.supervision.facts`):
   A link the task only read, commented or reviewed, a link by the title and a pull request changed only before that input are not taken: an open draft alone is never work.
   A merged or closed pull request, a release pull request and a head in a conflict GitHub reports for it are left out; the conflict has its own rules (ADR-608, ADR-1088).
 - The newest Review 1 and Review 2 record of each such head (`hub.core_review`); a head lacks its reviews unless both are `no_defect`.
-- Whether the hub read each such pull request since the turn end: its row was written since then (`hub.core_pull.read_at`), or a reconciliation of its repository succeeded since then (`hub.core_repo.read_at` without `read_error` and `read_failure`).
-  The reader rewrites a pull request's row only when its state differs, so an unchanged draft keeps its older `read_at`; the successful reconciliation that listed it is what says it was read.
-  A reader that is not configured, failed or has not reconciled since the turn end leaves the pull request unread.
+- Whether the hub read each such pull request since the turn end: its row was written since then (`hub.core_pull.read_at`), or a reconciliation of its repository that started since then completed (`hub.core_repo.reconciled_at`, without `read_error` and `read_failure`).
+  The reader rewrites a pull request's row only when its state differs, so an unchanged draft keeps its older `read_at`; the completed reconciliation that listed it is what says it was read.
+  A reconciliation is complete when every page of its open pull requests was answered and every pull request it queued because its state differed was written; the reader then writes `reconciled_at` with the reconciliation's start time (`agent_hub.pulls.reader`, hub migration `20261217214854_core_repo_reconciled`).
+  `hub.core_repo.read_at` is no such proof: the reader writes it with the repository's facts after the first page, and a hold of the rate guard or a failed read can end the pass while the differing pull requests still wait in its queue.
+  A pass ended by a hold or a failure leaves `reconciled_at` as it was.
+  The column is a bump column of the row history like `read_at`, because every completed reconciliation moves it about once a minute without any other change.
+  A reader that is not configured, failed or has not completed a reconciliation since the turn end leaves the pull request unread.
 
 ### 2. The decision
 
@@ -63,6 +67,9 @@ The job `supervision.sweep` decides every candidate task once a minute, each in 
 - `no_progress` is judged against the time of the wake, not the time of the delivery report: a report that failed (a transport error, a `503`) is repeated only after the session took the prompt and ended that turn, so the report's time says nothing about the turn.
 - A new head is progress: it is a new case under the same input and gets the second wake.
 - An escalation is cleared (`cleared`) once nothing is to supervise; a new input of a person lifts it at once, because the attention record counts it only under the input it was made under.
+- A wake is ended (`resolved`) once nothing is to supervise while it is the task's newest row: it is no longer listed to the device, and the task leaves the candidates of the sweep.
+  The attention record never counted the wake, so it is not refreshed.
+  An ended wake still counts for its set of heads and its input, but it decides nothing more: the same heads under the same input are neither woken again nor escalated; a new head or a new input of a person is decided anew.
 
 Each decision appends one row to `hub.task_supervision` (append-only, E-66) and the audit row `task.supervision {event, reason, pulls}` by the hub.
 Nothing repeats: one wake per set of heads and input, at most two wakes per input, one escalation per case.

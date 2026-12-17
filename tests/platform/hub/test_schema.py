@@ -1378,6 +1378,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("read_failure_at", TS),
         ("read_failure_remaining", INT),
         ("read_failure_reset_at", TS),
+        # the start of the newest completed reconciliation (ADR-1490, migration 20261217214854_core_repo_reconciled)
+        ("reconciled_at", TS),
     ],
     "core_branch": [
         ("id", U),
@@ -3680,6 +3682,9 @@ def test_named_checks(owner: psycopg.Connection[Any], table: str, name: str, def
         ("monitor_run", "state", ["ordered", "ok", "error", "timeout"]),
         ("monitor_hit", "severity", ["info", "warn", "critical"]),
         ("monitor_hit", "state", ["open", "cleared"]),
+        # the hub's supervision (ADR-1490, migrations 20261217164326_task_supervision and
+        # 20261217214854_core_repo_reconciled: `resolved` ends a wake whose case resolved)
+        ("task_supervision", "event", ["woken", "delivered", "escalated", "cleared", "resolved"]),
         ("monitor_wake", "kind", ["hits", "degraded"]),
         ("session_ping", "kind", ["whiteboard.entry", "subagent.finished", "operation.finished"]),
         (

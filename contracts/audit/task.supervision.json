@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/task.supervision.json",
   "title": "audit detail task.supervision",
-  "description": "detail of audit rows with action task.supervision: the hub's supervision of unfinished pull request work of a task (ADR-1490) woke its main session, the device delivered the wake, the hub escalated the task to people or cleared the escalation (target the task; actor the hub, the device for delivered). Metadata only: the event, the reason of an escalation and the number of pull requests; every value is flat.",
+  "description": "detail of audit rows with action task.supervision: the hub's supervision of unfinished pull request work of a task (ADR-1490) woke its main session, the device delivered the wake, the hub escalated the task to people, cleared the escalation or ended a wake whose case resolved (target the task; actor the hub, the device for delivered). Metadata only: the event, the reason of an escalation and the number of pull requests; every value is flat.",
   "type": "object",
   "properties": {
     "event": {
@@ -11,7 +11,8 @@
         "woken",
         "delivered",
         "escalated",
-        "cleared"
+        "cleared",
+        "resolved"
       ]
     },
     "reason": {
