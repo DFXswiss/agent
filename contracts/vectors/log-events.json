@@ -4885,6 +4885,19 @@
           "task": "empty",
           "wg": "empty"
         },
+        "kind": "sprint.profile",
+        "right": "org_member",
+        "scope": "org"
+      },
+      {
+        "authors": [
+          "user"
+        ],
+        "header": {
+          "ref": "set",
+          "task": "empty",
+          "wg": "empty"
+        },
         "kind": "workflow.profile",
         "right": "org_admin",
         "scope": "org"

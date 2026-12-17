@@ -15,6 +15,7 @@ Extended by [ADR-1065](1065-a38-test-and-review-protocol.md), which changes none
 Review 1 cover the light tests a change touches, and every heavy suite, still started by hand, is a condition of the
 merge of the release pull request `staging` -> `main`.
 Amended by [ADR-1065](1065-a38-test-and-review-protocol.md) section 8 for the newest staging head: the release gate starts the heavy suites there (see the addendum at the end).
+Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 9 the push to `staging` runs the heavy suites as the called workflows of one run of `release suites` (`.github/workflows/platform-release-suites.yml`), whose jobs show in the Checks of the release pull request, and the gate's own start is the fallback when no such run shows.
 Amended narrowly by [ADR-1478](1478-coordinator-light-checks-on-push.md) (the owner's decision it records with its date): the light checks of a task in the working mode `coordinator` start on push, in parallel with Review 1, behind the switch `coordinator_light_on_push`; section "Addendum: light checks on push for tasks in the working mode coordinator".
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
@@ -461,6 +462,7 @@ The gate, its path lists, the canceller, `.github/pr-guard.json`, `.agent/ci.jso
 ## Addendum: the release gate starts the heavy suites of the newest staging head
 
 By the owner's words quoted in [ADR-1065](1065-a38-test-and-review-protocol.md) section 8, the release gate dispatches each heavy suite that has no run at the newest staging head, once per head, on GitHub Actions.
+Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 9 the push to `staging` runs the heavy suites as the called workflows of one run of `release suites` (`.github/workflows/platform-release-suites.yml`), whose jobs show in the Checks of the release pull request, and the gate's own start is the fallback when no such run shows.
 This overrides the rule "heavy suites only by hand" of the summary and the Decision for that head only; no pull request into `develop` gets a heavy suite without a person's start.
 It also overrides section 1 point 3 and the summary ("a heavy suite a person started by hand on develop, staging or main runs to its end") for staging: the gate's run of a suite on a newer staging head replaces a run of an older staging head in the suite's group, also one a person started there, while develop and main keep the rule that a newer commit cancels no heavy suite.
 The release gate has no concurrency group any more: a run that finds a newer judging run ends green as superseded, so no cancelled check run stays on the newest commit.

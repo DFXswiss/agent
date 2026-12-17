@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-sprint-health.response.json",
+  "title": "GET /v1/orgs/{org}/sprints/{sprint}/health response",
+  "description": "The health of the sprint for the caller.",
+  "type": "object",
+  "properties": {
+    "health": {
+      "$ref": "objects.json#/$defs/sprint_health"
+    }
+  },
+  "required": [
+    "health"
+  ],
+  "additionalProperties": false
+}

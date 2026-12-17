@@ -376,6 +376,23 @@ def test_alert_file_schema_and_rules_of_section_5() -> None:
         assert uid in ALERT_TEXT.split("\napiVersion: 1")[0], f"header comment does not explain {uid}"
 
 
+def test_section_5_lists_and_classifies_every_rule_once() -> None:
+    """Every rule of the alert file has its `- Rule:` entry in section 5 and stands in exactly one group of the
+    classification of section 1.2 there (device, runner, VM or session, hub); a hub rule may stand in the group
+    "every other `agent-hub-*` rule" instead."""
+    text = SPEC.read_text(encoding="utf-8")
+    section = text[text.index("## 5. Grafana assets") : text.index("Every line of the runner log")]
+    listed = re.findall(r"^- Rule: `([^`]+)`", section, re.M)
+    assert sorted(listed) == sorted(assets.RULE_UIDS)
+    classified = section[section.index("Where each rule counts") : section.index("- Rule:")]
+    named = re.findall(r"`(agent-[a-z-]+)`", classified)
+    assert len(named) == len(set(named)), "a rule stands in two groups"
+    assert set(named) <= set(assets.RULE_UIDS)
+    assert "every other `agent-hub-*` rule" in classified
+    missing = [uid for uid in assets.RULE_UIDS if uid not in named and not uid.startswith("agent-hub-")]
+    assert missing == []
+
+
 def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     found = rules(alert_doc())
 

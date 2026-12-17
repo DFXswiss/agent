@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-pull-overview.response.json",
+  "title": "GET and PUT /v1/orgs/{org}/pull-overview response",
+  "description": "ADR-1516 section 1: the organization's ordered list of repositories of the open pull request overview as stored (empty and set_at null without a setting; there is no default) and the time of its newest change.",
+  "type": "object",
+  "properties": {
+    "repos": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
+      }
+    },
+    "set_at": {
+      "anyOf": [{ "$ref": "../common.json#/$defs/time" }, { "type": "null" }]
+    }
+  },
+  "required": ["repos", "set_at"],
+  "additionalProperties": false
+}

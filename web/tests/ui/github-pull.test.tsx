@@ -321,6 +321,32 @@ describe('the overview of one pull request', () => {
     expect(screen.getByTestId('calm.filter.search')).toHaveValue('payment');
   });
 
+  it('keeps the search text of every link on its own row whatever character a title holds', async () => {
+    const t = await taskWorld();
+    profile(t);
+    const [one] = await workgroups(t, 1);
+    base(t, [t.wg, one!], [TASK, OTHER]);
+    // the newest link's title holds U+0000 and a quote; the older link's text must stay its own
+    putEvents(t.store, one!, [titled(t, one!, OTHER, 'Pay\u0000ment "fix"', 2)]);
+    putEvents(t.store, t.wg, [titled(t, t.wg, TASK, 'Release notes', 1)]);
+    oneRead(t, [
+      [t.wg, await linkIn(t, t.wg, TASK, EXAMPLE)],
+      [one!, await linkIn(t, one!, OTHER, EXAMPLE, { created_at: '2026-12-03T10:00:00.000Z' })],
+    ]);
+    mount(t, SCREEN, `${PATH}/all`);
+    const page = await screen.findByTestId('deeplink.all');
+    await waitFor(() => expect(within(page).getAllByTestId('deeplink.hit')).toHaveLength(2));
+    const shown = () =>
+      within(page)
+        .getAllByTestId('deeplink.hit')
+        .map((hit) => hit.dataset.task);
+    const search = (value: string) => fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value } });
+    search('release');
+    await waitFor(() => expect(shown()).toEqual([TASK]));
+    search('"fix"');
+    await waitFor(() => expect(shown()).toEqual([OTHER]));
+  });
+
   it('searches the sub-page by the task number and by the names of organization and workgroup', async () => {
     const t = await taskWorld();
     profile(t);

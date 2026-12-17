@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/sprint.archive.json",
+  "title": "audit detail sprint.archive",
+  "description": "detail of audit rows with action sprint.archive: a member archived a planned sprint, or the hub archived it with its board (ADR-906 section 4); the target is the sprint; board_id its board, cause board_archived or board_kanban for a sprint archived because its board was archived or changed to kanban. Each task it held has its own row task.fields with cause sprint_archived, board_archived or board_kanban. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "board_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "cause": {
+      "type": "string",
+      "enum": [
+        "board_archived",
+        "board_kanban"
+      ]
+    }
+  },
+  "required": [
+    "board_id"
+  ],
+  "additionalProperties": false
+}

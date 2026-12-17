@@ -234,7 +234,8 @@ What else puts a canceller run on a commit (observed on GitHub in the runs named
   The creation of a branch at an existing commit changes none, so it starts no run, whoever creates the branch and at whatever commit.
   A push with new commits changes files and runs on its newest commit, as before: the six groups, their keys and the cancellation of a branch's older runs are unchanged, also before a pull request exists, while it has a merge conflict, and for a branch whose pull request comes from a fork.
 - The close trigger gets `branches-ignore: [staging, main]`, so the close of a pull request into a release base starts no run.
-  Every pull request into `staging` or `main` so far was a release pull request of the bot (heads `develop` or `staging`); its close keyed its own `refs/pull/<n>/merge`, and no light workflow or heavy suite runs in such a group (they run on `push` of the long-lived branches, `workflow_dispatch` and `merge_group` only), so that close cancelled nothing.
+  Every pull request into `staging` or `main` so far was a release pull request of the bot (heads `develop` or `staging`).
+  Its close keyed its own `refs/pull/<n>/merge`, and no light workflow or heavy suite runs in such a group (they run on `push` of the long-lived branches, `workflow_dispatch`, `merge_group` and, for a heavy suite, `workflow_call` of the release suites on the push to `staging` only), so that close cancelled nothing.
   The close of every other pull request, feature, fork or back-merge, cancels as before.
 
 ### What a push without a changed file no longer does

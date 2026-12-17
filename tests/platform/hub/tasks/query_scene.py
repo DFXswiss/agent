@@ -56,6 +56,9 @@ ROW_KEYS = (
     # the start and the due date of a task (ADR-906 section 5, WM-09), likewise
     "start_date",
     "due_date",
+    # the sprint and the story points of a task (ADR-906 section 4, WM-07), likewise
+    "sprint_id",
+    "points",
 )
 ATTENTION_KEYS = ("overview", "situation")
 
@@ -113,6 +116,25 @@ def _workflows(desk: Desk, scene: dict[str, Any]) -> None:
         _ok(admin.browser.put(f"/v1/orgs/{org}/issue-types/{kind['type_id']}", json=body))
 
 
+def _sprints(desk: Desk, scene: dict[str, Any]) -> None:
+    """The Scrum boards of the scene by an admin and their sprints by a member, a sprint with days started (ADR-906
+    section 4, WM-07), before the tasks are planned into them."""
+    found = scene.get("sprints", {"boards": [], "sprints": []})
+    admin, writer, org = desk.scene.admin, desk.scene.writer, desk.org
+    for board in found["boards"]:
+        columns = [
+            {"column_id": column, "statuses": [status]}
+            for column, status in zip(board["columns"], ("todo", "inProgress", "completed"), strict=True)
+        ]
+        body = {"expected_version": 0, "topic_id": board["topic_id"], "mode": "scrum", "swimlane": "none"}
+        _ok(admin.browser.put(f"/v1/orgs/{org}/boards/{board['board_id']}", json={**body, "columns": columns}))
+    for sprint in found["sprints"]:
+        _ok(writer.browser.put(f"/v1/orgs/{org}/sprints/{sprint['sprint_id']}", json={"board_id": sprint["board_id"]}))
+        if "start" in sprint:
+            days = {"start_date": sprint["start"][0], "end_date": sprint["start"][1]}
+            _ok(writer.browser.post(f"/v1/orgs/{org}/sprints/{sprint['sprint_id']}/start", json=days))
+
+
 def build(desk: Desk, scene: dict[str, Any]) -> list[dict[str, Any]]:
     """Create the scene - `{topics, workflows?, resolutions?, tasks: [{task_id, set, times: [created, updated],
     closed?, micros?, status_at?, status_micros?}], links, worklogs?: [{task_id, seconds, voided?}]}` - in the test
@@ -125,6 +147,7 @@ def build(desk: Desk, scene: dict[str, Any]) -> list[dict[str, Any]]:
             )
         )
     _workflows(desk, scene)
+    _sprints(desk, scene)
     for item in scene["tasks"]:
         task = item["task_id"]
         events = [desk.scene.wg_event(writer, "task.meta", task=task, scope_id=desk.wg, wg=desk.wg)]

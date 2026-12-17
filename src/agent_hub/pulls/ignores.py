@@ -40,7 +40,7 @@ IGNORED: LiteralString = (
 LISTED: LiteralString = (
     "SELECT i.id, p.id, r.full_name, r.alias, p.number, p.title, p.state, i.created_at"
     " FROM hub.core_pull_ignore i JOIN hub.core_pull p ON p.id = i.core_pull_id"
-    " JOIN hub.core_repo r ON r.id = p.repo_id AND r.unlisted_at IS NULL"
+    " JOIN hub.core_repo r ON r.id = p.repo_id AND r.unlisted_at IS NULL AND r.coordinated"
     " WHERE i.org_id = %s AND i.user_id = %s AND i.removed_at IS NULL ORDER BY i.created_at, i.id LIMIT %s"
 )
 """The rows `ignores` lists, at most `IGNORE_MAX`: those of a repository no longer listed are kept, not shown."""
@@ -53,8 +53,11 @@ listed, which shows again once the repository is listed again on the same row.""
 
 PULL: LiteralString = (
     "SELECT p.id FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id"
-    " WHERE r.org_id = %s AND r.unlisted_at IS NULL AND (r.full_name = %s OR r.alias = %s) AND p.number = %s"
+    " WHERE r.org_id = %s AND r.unlisted_at IS NULL AND r.coordinated AND (r.full_name = %s OR r.alias = %s)"
+    " AND p.number = %s"
 )
+"""The pull request a person may ignore: one of a listed core repository (a repository the hub reads only for the
+overview of ADR-1516 is none)."""
 
 
 @dataclass(frozen=True)
