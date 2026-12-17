@@ -28,7 +28,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Measured per request: 77 rows - 27 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 50 held (two of them, `GET /v1/device/pull` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Partly measured: 14 rows.
 - Not measured: 338 rows besides the 118 open calls without a figure here, among them the 16 pages of [C4](#c4).
-- These counts are the rows of the section [Routes](#routes) by their state, recounted by #1495 after its merge of `develop` 33315c9 (#1507, #1524, #1527, #1535, #1393 and #1516 had counted them before; earlier, several blocks of counts written by different pull requests stood here side by side).
+- These counts are the rows of the section [Routes](#routes) by their state, recounted by #1495 after its merge of `develop` 829f74a (#1507, #1524, #1527, #1535, #1393 and #1516 had counted them before, #1393 with 534 rows; earlier, several blocks of counts written by different pull requests stood here side by side).
 - How these counts came about: since #1382 P3 became M8 and M6 became the violation V12 on run 9 of its volume test, since #1437 the violation V15 of #1415 became M32, since #1433 three merge-order routes hold, since #1447 M7 became the violation [V16](#v16), since #1499 six routes are the violation [V17](#v17), since #1508 two routes hold.
 - Since #1395: `GET /v1/me/github-identities` holds as [M25](#m25).
 - Since #1433: the three merge-order routes `/v1/workgroups/{wg}/merge-orders` hold as [M34](#m34) to [M36](#m36).
@@ -41,8 +41,8 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1527: the two pages of the deep link of a pull request and the catch-all `GET /{rest:path}` hold as [M40](#m40).
 - #1393 (WM-07) adds 10 routes and measured them and the routes it changes on the served hub at a topic of 100,000 tasks, the reads also at 500,000: the held entries [M27](#m27) and [M28](#m28), the partly measured [P6](#p6) and [P7](#p7).
 - #1393 found the violation [V21](#v21): the view of a Kanban board at 500,000 tasks in one topic, over the bound on develop alike (the read of #1423).
-- Since #1516: the three new routes of the open pull request overview hold as [M42](#m42), [M43](#m43) and [M44](#m44), and its two new pages are not measured.
-- Since #1495: its new route `POST /v1/me/telegram/test` holds as [M41](#m41) (counted above; #1507 and #1527 had taken the IDs M37 and M40 first), and [P4](#p4) carries its figures with the dead-man messages and the restart prompts.
+- Since #1516: the three new routes of the open pull request overview hold as [M41](#m41), [M42](#m42) and [M43](#m43), and its two new pages are not measured.
+- Since #1495: its new route `POST /v1/me/telegram/test` holds as [M44](#m44) (counted above; #1507, #1527 and #1516 had taken the IDs M37, M40 and M41 to M43 first), and [P4](#p4) carries its figures with the dead-man messages and the restart prompts.
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
 - The newest entries: #1417 and #1419 [M10](#m10), M11 (now [V18](#v18)) and [M12](#m12), #1415 [M16](#m16) to [M21](#m21), #1437 [M32](#m32) (the violation V15 of #1415, repaired), #1397 [M22](#m22) to [M24](#m24) (their IDs since #1438), #1384 M30 (now V19) and [M31](#m31) (renumbered by #1446 and before by #1440), #1394 [M26](#m26), #1478 the light check of [M31](#m31).
 
@@ -783,7 +783,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (with its audit row): 200 requests, median 5.4 ms, p99 9.1 ms, slowest 9.2 ms; 0 of 200 over 100 ms.
 - Volume and measurement: as M34.
 
-### M41
+### M44
 
 - Call: `POST /v1/me/telegram/test` (ADR-1495 section 4) of an owner whose hosted orchestrator's session is live.
 - A new test message each request (the order with its audit row): 2 runs of 200 requests, median 3.8 and 4.3 ms, p99 4.9 and 5.6 ms, slowest 7.2 and 6.2 ms.
@@ -795,11 +795,6 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
   Median 18.1 and 16.7 ms, p99 25.5 and 26.9 ms, slowest 26.3 and 27.2 ms; 0 of 400 over 100 ms.
 - Measured 2026-12-17 by #1495 (second Review 1 round) on one 4-core work VM with PostgreSQL 16, same test and timer; the ordered and repeated requests of that run: median 5.7 and 4.4 ms, slowest 8.8 and 7.6 ms (ordered), median 3.6 and 2.8 ms, slowest 4.8 and 4.6 ms (open).
 - On a scene without the recorded routing starts the first placement records all 2,000 of them, and until `hub.prompt_route_start` is analyzed the next placements read every one of them (`agent_hub.sessions.prompts.STARTS_OF_TASKS_SQL`, about 120 to 200 ms); in production the job `prompts.route_starts` records them and the table carries statistics, so the scene records and analyzes them first.
-### M42
-
-- Call: `GET /v1/orgs/{org}/pulls/open-counts` (ADR-1516): 200 requests, p95 9.2 ms, slowest 10.7 ms; 0 of 200 over 100 ms.
-- Volume and measurement: 50 repositories with 1,000 pull requests each (900 open), the setting at its 50 entries, more than production's 8 core repositories with about 280 open pull requests; each request whole through the hub's application (signature, rights, audit, statement, encoding), `tests/platform/hub/pulls/routes/test_pull_overview_timing.py`.
-- Measured: 2026-12-17 by #1516 in a work VM with 4 cores and PostgreSQL 16.
 
 ### M38
 
@@ -820,15 +815,21 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Each request reads `index.html` of the build and, on the catch-all, matches one regular expression; no statement.
 - Measured: 2026-12-17 by #1527 at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `test_the_pages_of_the_deep_link_answer_within_100_ms` of `tests/platform/hub/core/test_static_headers.py` on a work VM with 4 cores.
 
-### M43
+### M41
+
+- Call: `GET /v1/orgs/{org}/pulls/open-counts` (ADR-1516): 200 requests, p95 9.2 ms, slowest 10.7 ms; 0 of 200 over 100 ms.
+- Volume and measurement: 50 repositories with 1,000 pull requests each (900 open), the setting at its 50 entries, more than production's 8 core repositories with about 280 open pull requests; each request whole through the hub's application (signature, rights, audit, statement, encoding), `tests/platform/hub/pulls/routes/test_pull_overview_timing.py`.
+- Measured: 2026-12-17 by #1516 in a work VM with 4 cores and PostgreSQL 16.
+
+### M42
 
 - Call: `GET /v1/orgs/{org}/pull-overview` (ADR-1516): 200 requests, p95 3.3 ms, slowest 8.5 ms; 0 of 200 over 100 ms.
-- Volume and measurement: as M42.
+- Volume and measurement: as M41.
 
-### M44
+### M43
 
 - Call: `PUT /v1/orgs/{org}/pull-overview` (ADR-1516): unchanged, 200 requests, p95 4.3 ms, slowest 8.9 ms; changed for the core organization, so each request writes the row, the audit row and the reader's list of the 8 core entries and 50 setting entries, 200 requests, p95 11.8 ms, slowest 22.1 ms; 0 of 400 over 100 ms.
-- Volume and measurement: as M42.
+- Volume and measurement: as M41.
 
 ## Partly measured
 
@@ -1317,7 +1318,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/me/subscriptions/usage/hours` | browser | plain | not measured |
 | GET | `/v1/me/tasks/counts` | browser | plain | not measured |
 | GET | `/v1/me/telegram` | browser | plain | not measured |
-| POST | `/v1/me/telegram/test` | browser | plain | holds [M41](#m41) |
+| POST | `/v1/me/telegram/test` | browser | plain | holds [M44](#m44) |
 | GET | `/v1/me/vault-confirmations` | browser | plain | not measured |
 | GET | `/v1/modes` | browser | plain | not measured |
 | GET | `/v1/monitoring/capacity` | browser | plain | holds [M19](#m19) |
@@ -1381,15 +1382,15 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/orgs/{org}/milestones/{milestone}/tasks/{link}/end` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/models` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/people/agents` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/pull-overview` | browser | plain | holds [M43](#m43) |
-| PUT | `/v1/orgs/{org}/pull-overview` | browser | plain | holds [M44](#m44) |
+| GET | `/v1/orgs/{org}/pull-overview` | browser | plain | holds [M42](#m42) |
+| PUT | `/v1/orgs/{org}/pull-overview` | browser | plain | holds [M43](#m43) |
 | GET | `/v1/orgs/{org}/pulls` | browser | plain | partly measured [P2](#p2) |
 | GET | `/v1/orgs/{org}/pulls/auto-fix` | browser | plain | violation [V17](#v17) |
 | GET | `/v1/orgs/{org}/pulls/changes` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/pulls/ignores` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/pulls/ignores` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/pulls/ignores/{id}/remove` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/pulls/open-counts` | browser | plain | holds [M42](#m42) |
+| GET | `/v1/orgs/{org}/pulls/open-counts` | browser | plain | holds [M41](#m41) |
 | GET | `/v1/orgs/{org}/pulls/summary` | browser | plain | partly measured [P2](#p2) |
 | GET | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` | browser | plain | violation [V17](#v17) |

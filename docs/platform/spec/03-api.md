@@ -4118,7 +4118,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Answer: `{repos, set_at}` the organization's ordered list of `owner/name` as stored, `[]` and null without a setting (read resource `org.pull_overview`; histogram label `overview`)
 - Method and path: `PUT /v1/orgs/{org}/pull-overview` **(ADR-1516)**
   - Auth, right: browser, `org:admin`
-  - Answer: `{repos}` the whole list → the answer of `GET`; more than 50 entries, an entry that is no `owner/name` or names a repository an earlier one names (any case) `400 params_invalid` at its pointer `/repos/<index>`; an unchanged list writes nothing; audit `org.pull_overview` (`before_count`, `count`).
+  - Answer: `{repos}` the whole list → the answer of `GET`; more than 50 entries `400 request_invalid` (the request's shape); an entry that is no `owner/name` or names a repository an earlier one names (any case) `400 params_invalid` at its pointer `/repos/<index>`; an unchanged list writes nothing; audit `org.pull_overview` (`before_count`, `count`).
   - A change of the core organization's list writes the reader's list in the same transaction (ADR-1516 section 2); every change sends the frame `pulls` of the organization after the commit.
 
 ## 5. Browser live channel

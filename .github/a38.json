@@ -188,22 +188,22 @@
     {
       "workflow": ".github/workflows/platform-release-suites.yml",
       "job": "report-test",
-      "reason": "After the suite test of the release suites ended, dispatches the release gate on main so it judges that suite at once (ADR-1065 section 9); reads nothing, checks out nothing, tests nothing."
+      "reason": "After the suite test of the release suites ended, dispatches the release gate on main so it judges that suite at once (ADR-1065 section 9), only when main's release gate file names the release suites; reads only that file, checks out nothing, tests nothing."
     },
     {
       "workflow": ".github/workflows/platform-release-suites.yml",
       "job": "report-platform-runner",
-      "reason": "After the suite platform-runner of the release suites ended, dispatches the release gate on main so it judges that suite at once (ADR-1065 section 9); reads nothing, checks out nothing, tests nothing."
+      "reason": "After the suite platform-runner of the release suites ended, dispatches the release gate on main so it judges that suite at once (ADR-1065 section 9), only when main's release gate file names the release suites; reads only that file, checks out nothing, tests nothing."
     },
     {
       "workflow": ".github/workflows/platform-release-suites.yml",
       "job": "report-platform-web",
-      "reason": "After the suite platform-web of the release suites ended, dispatches the release gate on main so it judges that suite at once (ADR-1065 section 9); reads nothing, checks out nothing, tests nothing."
+      "reason": "After the suite platform-web of the release suites ended, dispatches the release gate on main so it judges that suite at once (ADR-1065 section 9), only when main's release gate file names the release suites; reads only that file, checks out nothing, tests nothing."
     },
     {
       "workflow": ".github/workflows/platform-release-suites.yml",
       "job": "report-platform-web-e2e",
-      "reason": "After the suite platform-web-e2e of the release suites ended, dispatches the release gate on main so it judges that suite at once (ADR-1065 section 9); reads nothing, checks out nothing, tests nothing."
+      "reason": "After the suite platform-web-e2e of the release suites ended, dispatches the release gate on main so it judges that suite at once (ADR-1065 section 9), only when main's release gate file names the release suites; reads only that file, checks out nothing, tests nothing."
     },
     {
       "workflow": ".github/workflows/platform-web.yml",
