@@ -827,6 +827,7 @@ Its figures with that change are [M30](#m30).
 | GET | `/o/{org}/monitoring` | anon | plain | open, section 5 |
 | GET | `/o/{org}/monitoring/runner-usage` | anon | plain | not measured |
 | GET | `/o/{org}/monitoring/unassigned` | anon | plain | open, section 5 |
+| GET | `/o/{org}/open-pulls` | anon | plain | not measured |
 | GET | `/o/{org}/people` | anon | plain | open, section 5 |
 | GET | `/o/{org}/pulls` | anon | plain | open, section 5 |
 | GET | `/o/{org}/pulls/all` | anon | plain | open, section 5 |
@@ -837,6 +838,7 @@ Its figures with that change are [M30](#m30).
 | GET | `/o/{org}/repos/{former}` | anon | plain | not measured |
 | GET | `/o/{org}/repos/{owner}/{name}` | anon | plain | not measured |
 | GET | `/o/{org}/s/{session}` | anon | plain | open, section 5 |
+| GET | `/o/{org}/settings/pull-overview` | anon | plain | not measured |
 | GET | `/o/{org}/settings/task-handling` | anon | plain | open, section 5 |
 | GET | `/o/{org}/situation` | anon | plain | open, section 5 |
 | GET | `/o/{org}/skills` | anon | plain | open, section 5 |
@@ -1125,12 +1127,15 @@ Its figures with that change are [M30](#m30).
 | POST | `/v1/orgs/{org}/milestones/{milestone}/tasks/{link}/end` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/models` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/people/agents` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/pull-overview` | browser | plain | not measured |
+| PUT | `/v1/orgs/{org}/pull-overview` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/pulls` | browser | plain | partly measured [P2](#p2) |
 | GET | `/v1/orgs/{org}/pulls/auto-fix` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/pulls/changes` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/pulls/ignores` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/pulls/ignores` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/pulls/ignores/{id}/remove` | browser | plain | not measured |
+| GET | `/v1/orgs/{org}/pulls/open-counts` | browser | plain | not measured |
 | GET | `/v1/orgs/{org}/pulls/summary` | browser | plain | partly measured [P2](#p2) |
 | GET | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` | browser | plain | not measured |
