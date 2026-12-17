@@ -26,7 +26,7 @@ from agent_hub.automerge.rules.read import is_holding
 from agent_hub.features import COORDINATOR_BASE_MERGE, Switches
 from agent_hub.pulls.github_app import GitHubAppError
 
-if TYPE_CHECKING:  # pragma: no cover - only for the type of `with_overlap`
+if TYPE_CHECKING:
     from agent_hub.automerge.hubfacts import Built
 
 FEATURE = COORDINATOR_BASE_MERGE

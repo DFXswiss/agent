@@ -356,29 +356,40 @@ def test_the_reader_lists_the_files_of_both_sides_of_a_coordinator_s_conflicting
             asked.append(path)
             return SimpleNamespace(data=answers[path], has_next=False)
 
+    raised: list[Exception] = []
+
     async def build(_read: Any, name: str, number: int, *, protected: Any, now: Any) -> hubfacts.Built:
         assert (name, number) == (REPO, NUMBER)
+        if raised:
+            raise raised.pop()
         return hubfacts.Built(HEAD, "develop", {"checks": "pending"}, hubfacts.Checked(True))
 
     monkeypatch.setattr(hubfacts, "build", build)
 
     def run(switches: Any) -> dict[str, Any]:
+        older = "UPDATE hub.core_pull_facts SET built_at = built_at - interval '1 hour' WHERE repo_id = %s"
+        ops.desk.execute(older, repo)  # due again
         context = SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=SimpleNamespace(features=switches))
         app: Any = App()
-        asyncio.run(hubfacts.build_due(context, app, {UUID(repo): UUID(str(ops.desk.org))}))
-        [(facts,)] = ops.desk.rows("SELECT facts FROM hub.core_pull_facts WHERE repo_id = %s", repo)
-        return dict(facts)
+        assert asyncio.run(hubfacts.build_due(context, app, {UUID(repo): UUID(str(ops.desk.org))})) == 1
+        [(facts, failure)] = ops.desk.rows("SELECT facts, failure FROM hub.core_pull_facts WHERE repo_id = %s", repo)
+        return {"facts": facts, "failure": failure}
 
-    assert run(None) == {"checks": "pending"}
+    assert run(None) == {"facts": {"checks": "pending"}, "failure": None}
     assert asked == []
-    ops.desk.execute("UPDATE hub.core_pull_facts SET built_at = built_at - interval '1 hour' WHERE repo_id = %s", repo)
-    kept = run(ops.hub.app.state.hub.config.features)
-    assert kept == {"checks": "pending", "conflict_paths": {"paths": ["src/a.py"], "total": 1}}
+    switches = ops.hub.app.state.hub.config.features
+    kept = run(switches)
+    assert kept["facts"] == {"checks": "pending", "conflict_paths": {"paths": ["src/a.py"], "total": 1}}
     assert asked == list(answers)
     with ops.hub.pool.connection() as connection:
-        found = store.facts(connection, UUID(task), ops.hub.app.state.hub.config.features, now)
+        found = store.facts(connection, UUID(task), switches, now)
     assert found is not None
     assert (found[0].overlap, found[0].overlap_pending) == ((("src/a.py",), 1), False)
+    # a build that cannot be built or whose head moved keeps its failure, and nothing of both sides is read
+    for error, code in ((hubfacts.Unbuilt("pull_invalid"), "pull_invalid"), (hubfacts.Moved(), "moved")):
+        raised.append(error)
+        assert run(switches)["failure"] == code
+    assert asked == list(answers)
 
 
 def test_a_mode_switched_off_rests_and_on_again_starts_over(ops: Ops) -> None:
