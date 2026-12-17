@@ -26,6 +26,8 @@ from agent_hub.agents.scope import ORCHESTRATOR_EXCEPTIONS, agent_allowed
 from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.http.context import HubContext
+from agent_hub.orgs import routes as org_routes
+from agent_hub.orgs.append import trust_entry
 from agent_hub.profiles import store as profiles_store
 from agent_hub.profiles.model import BUILTIN, ORCHESTRATOR, ORCHESTRATOR_OPERATIONS, Profile
 from agent_hub.sessions.transitions import apply
@@ -501,6 +503,40 @@ def test_the_hosted_agent_edits_a_task_of_its_user_audited_as_its_agent(world: W
     refused(client.put(f"/v1/tasks/{foreign}/fields", json={"urgency": "high"}), 403, "forbidden")
     refused(scene.user.browser.put(f"/v1/tasks/{foreign}/fields", json={"urgency": "high"}), 403, "forbidden")
     assert rows(scene.hub, "SELECT urgency FROM hub.task WHERE id = %s", foreign) == [("normal",)]
+
+
+def test_a_session_paired_agent_never_confirms_an_organization(
+    world: World, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1528 section 3 (ADR-082 section 9.1): a batch of the org log with a `trust` entry from the hosted
+    orchestrator or a main orchestrator made from a session is `403 forbidden` before anything is appended; any other
+    batch of theirs goes on to the append, as does a person's `trust`."""
+    appended: list[object] = []
+
+    def recorded(context: Any, org_id: Any, appender: Any, body: Any) -> Any:
+        appended.append(body)
+        raise HubError("conflict")
+
+    monkeypatch.setattr(org_routes, "_append", recorded)
+    scene = hosted_scene(world, fleet)
+    plain = build(world, fleet)
+    trust = {"expected_seq": 0, "entries": [{"body": {"type": "trust"}}], "wraps": [], "events": []}
+    other = {"expected_seq": 0, "entries": [{"body": {"type": "wg_rename"}}], "wraps": [], "events": []}
+    for client, draft in (
+        (orchestrator_of(scene).client(scene.hub), scene.draft),
+        (orchestrator_of(plain).client(plain.hub), plain.draft),
+    ):
+        path = f"/v1/orgs/{draft.id}/log"
+        refused(client.post(path, json=trust, extensions=NOT_CONTRACT), 403, "forbidden")
+        assert appended == []
+        client.post(path, json=other, extensions=NOT_CONTRACT)
+        assert len(appended) == 1
+        appended.clear()
+    scene.user.browser.post(f"/v1/orgs/{scene.draft.id}/log", json=trust, extensions=NOT_CONTRACT)
+    assert len(appended) == 1
+    assert trust_entry({"type": "trust"})
+    assert not trust_entry({"type": "join"})
+    assert not trust_entry(None)
 
 
 def test_the_hosted_agent_is_refused_only_the_steps_of_the_person(world: World, fleet: Fleet) -> None:

@@ -419,6 +419,9 @@ def test_pair_session_options_and_session_mode(orch: Tool, hub: HubFake, tool: T
         ["subscriptions", "check", "--cli=10,20"],
         ["subscriptions", "mailbox", "--from-kas"],
         ["subscriptions", "mailbox", "--from-k"],
+        # the person's confirmation of an organization (ADR-082 section 9.1)
+        ["org", "catch-up", "--org", "o", "--trust", "X"],
+        ["org", "catch-up", "--org", "o", "--tru=X"],
         ["host", "on"],
         ["host", "release", "--wg", "w"],
         ["vnc"],
@@ -531,6 +534,7 @@ def test_refusal_rules() -> None:
     assert relay.refused_in_session(["subscriptions", "add", "--org", "o"]) is False
     assert relay.refused_in_session(["subscriptions", "check", "--relay"]) is False
     assert relay.refused_in_session(["subscriptions", "list"]) is False
+    assert relay.refused_in_session(["org", "catch-up", "--org", "o"]) is False
 
 
 def test_only_optimize_is_a_group_with_value_options() -> None:

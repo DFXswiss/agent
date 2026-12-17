@@ -1867,6 +1867,9 @@ Every request is audited with its agent for its user.
 - Actions: passkey-add, passkey-remove, the approval keys of a release to production, agents-pair (confirm), agents-revoke, recovery-new, credentials-rotate, the confirmation of a held message, session-orchestrator, the laptop bridge
   - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`)
   - Reason: ADR-1528 §3: the person's passkey, the account's security and the person's approvals stay with the person
+- Actions: org-trust (`org catch-up --trust`)
+  - Hosted orchestrator: refused (`not_in_session`; hub `403 forbidden` for a log batch with a `trust` entry from an agent paired to a session); `org catch-up` without `--trust` runs
+  - Reason: ADR-1528 §3, ADR-082 §9.1: the person's confirmation of an organization is the account's security
 - Actions: the person's steps of a subscription login (`subscriptions add --vnc`, `subscriptions login --vnc`, `subscriptions check --click`, `subscriptions mailbox --from-kas`)
   - Hosted orchestrator: refused (`not_in_session`); the commands run without these options
   - Reason: ADR-1528 §3: a check for humans is the person's (ADR-106 §1, E-39), and the provider's mailbox passwords are the owner's

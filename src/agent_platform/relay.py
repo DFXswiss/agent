@@ -110,6 +110,9 @@ LOCAL_OPTIONS: dict[tuple[str, ...], tuple[str, ...]] = {
     ("subscriptions", "login"): ("--vnc",),
     ("subscriptions", "check"): ("--click",),
     ("subscriptions", "mailbox"): ("--from-kas",),
+    # the person's confirmation of an organization (ADR-082 section 9.1, `agent_platform.trust`): the hub refuses its
+    # `trust` entry to an agent paired to a session as well (`agent_hub.orgs.routes.post_log`)
+    ("org", "catch-up"): ("--trust",),
 }
 """Options of one command that act on the computer the tool runs on or are a step of the person (ADR-1528 section 3):
 refused in session mode, also abbreviated (`path_option`'s rule, within that command only); the command itself runs

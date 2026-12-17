@@ -62,6 +62,8 @@ The hub refuses these routes to every agent paired to a platform session - the h
 - The owner's confirmation or decision of a held message or mail (`vault confirm`, `vault decide`), and of a session that uses a vault item: an approval of the person.
 - Setting whether the owner confirms each message, mail or session (`vault send`, `vault vm`, `mailbox write`): switching the person's approval off is the person's.
 - Making a session a main orchestrator and its handover: the person's passkey approval (ADR-082 section 6.4).
+- The person's confirmation of an organization (`org catch-up --trust`, ADR-082 section 9.1): the user's credential key is wrapped to that organization's devices after it, so it is the account's security.
+  The hub cannot tell it apart by its route (an ordinary `POST /v1/orgs/{org}/log`), so the log route refuses a batch with a `trust` entry to every agent paired to a session (`agent_hub.orgs.append.trust_entry`), and the tool refuses the option (`relay.LOCAL_OPTIONS`); `org catch-up` without `--trust` runs.
 - The person's steps of a subscription login (`relay.LOCAL_OPTIONS`): taking over the screen of a check for humans (`subscriptions add --vnc`, `subscriptions login --vnc`; ADR-106 section 1), a person's click into that check (`subscriptions check --click`; E-39) and replacing the mailbox passwords at the provider (`subscriptions mailbox --from-kas`); the commands run without these options.
 - The bridge of the person's own laptop (`host on`, `off`, `release`, `confirm`, `allow`, `revoke`): only the agent tool on that laptop (ADR-904 section 4).
 
