@@ -8,7 +8,8 @@
 //   carries it (a device's `task.set_title` writes only `title`), `selectMeta`. Clients write the full current set.
 // - `prepareCapture`/`sendCapture`: `POST /v1/tasks` with the sealed `task.meta` only (no prompt, no device, no
 //   placement), with the optional `urgency`, `assignee_id`, `topic_id`; the hub answers `session: null`. The prepared
-//   body is kept by the caller: a retry sends the identical request (same IDs, same bytes).
+//   body is kept by the caller: a retry sends the identical request (same IDs, same bytes). The answer's row and the
+//   capture's own events enter the store (not after a sign-out).
 // - `putFields`: `PUT /v1/tasks/{task}/fields` with the changed status, urgency, person or topic (null clears the last
 //   two); the answer's row enters the store. `completed` closes the task, `todo`/`inProgress` reopen a closed one.
 // - `writeMeta`: a new sealed `task.meta` with the full set of the sealed fields (`POST /v1/events`), read into the
@@ -236,11 +237,17 @@ async function readOwn(context: TasksContext, org: string, wg: string, events: r
   if (items.length > 0) await context.ingest(org, wg, items);
 }
 
-/** Sends a prepared capture (send it again unchanged to retry); the row enters the store. */
+/**
+ * Sends a prepared capture (send it again unchanged to retry); the row and its own events enter the store (not after a
+ * sign-out).
+ */
 export async function sendCapture(context: TasksContext, prepared: PreparedCapture): Promise<TaskRow> {
+  const generation = context.store.generation;
   const answer = await context.client.request('POST', '/v1/tasks', { body: prepared.body });
   if (!isRecord(answer) || !isTaskRow(answer.task) || answer.session !== null) throw new HubError('unavailable', 200);
   if (answer.task.task_id !== prepared.taskId) throw new HubError('unavailable', 200);
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation !== generation) return answer.task;
   putTasks(context.store, [answer.task]);
   await readOwn(context, prepared.org, prepared.wg, prepared.body.events, answer.events);
   return answer.task;
