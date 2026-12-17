@@ -41,7 +41,7 @@ Every round after the first is a later head.
 
 - `lead_time`: the median hours from creation to merge of the merged pull requests, and `after_first_review_share`, the part of their summed lead time after the first A38 review comment.
 - `light_failures`: every failed attempt of a check run on a pull request head, split into `stale`, `flake` and `real`.
-- A run of `workflow_dispatch` or `pull_request` on the base branch, `staging`, `main` or `master` checks no pull request head and is left out.
+- A run of `workflow_dispatch` or `pull_request` on the base branch, `develop`, `staging`, `main` or `master` checks no pull request head and is left out.
 - A `stale` attempt failed in the first step after `Set up job` within 45 seconds: the head moved after the gate's check, and the light workflow fails on purpose.
 - A `flake` attempt is followed by a green attempt or run of the same workflow on the same head, by the start of each attempt; every other failed attempt is `real`.
 - GitHub lists at most 1000 runs of one query, so the script halves a window that holds more until each part fits; more than 1000 runs within one second stop the run with exit code 2.
