@@ -326,6 +326,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   of its content at the hub (`operator_quota` names a file's state and windows only), so its block ends with a
   reading of the file taken after the block - only a working content is read -, while a record's block ends with a
   new version of the record or when its current version is shown to work after the block (below).
+  Amended 2026-12-17: a `401`/`403` of a session that ran on no other access before counts also within these 60 s (amendment entry below).
   Amended 2026-12-14: a `401`/`403` of a record of the organization is judged by the record version it names, and its block carries that version, not the record's version when the hub processes it (amendment entry below).
   An observation without a version (a runner before the amendment) is judged by the time of the hub's write instead: a `401`/`403` of a record of the organization written within 60 s before the refusal or after it blocks nothing and is no act of its session, as for an own subscription (the request may still have carried the token its renewal revoked).
   A block of a record of the organization ends by itself when a readable reading of the record, or an answered request of a session whose order in effect at the request's time named the record, comes after the block and after the record's current version was written (amendment 2026-12-14).
@@ -407,6 +408,15 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   Every other selection - a start, a child, the end of a wait, a move after a refusal or a used-up access - takes the highest figure; a session whose wait ends no longer keeps the subscription it waited on when another one has the higher figure.
   The decision log and `GET /v1/sessions/{session}` show the selection figure as `free_percent` and `rank` of each eligible candidate, the owner's own subscription as the candidate of source `own`, and `in_flight` is false for every new decision.
   REVIEW.md names "a choice that ignores starts in flight" a defect: the starts in flight are still counted and serialized, but by the owner's rule they no longer outweigh a higher figure, so a burst of starts lands on the subscription with the highest figure until a reading changes it.
+- **Amendment 2026-12-17: a refusal of a first placement counts within the grace.**
+  On 2026-12-16 eight review children of one task started between 16:41 and 16:58 UTC on the owner's own subscription, which had expired at 16:31; the ones the report names exited about 20 s after their start with 0 tokens.
+  All of them started after the measuring device reported the expired token at 16:39, and the last two after a session's `401` blocked the record at 16:55:49, so the amendment of 2026-12-16 above (a refused or login-required own subscription is no access for any session) stops each of these placements.
+  One gap is left: a token that dies before any measuring device reports it and before a session older than the grace is refused.
+  Then only new sessions hit it, each fails within seconds, and every refusal fell within the grace of 60 s after the session's first order, which exists because a request may still carry the access a session ran on before - but a first placement ran on none, so no refusal blocked the record and the next session was placed on it again.
+  Now a `401`/`403` within the grace counts when no earlier order of the session named another access with a kind and every earlier order was carried out (`limits.Observed.before`, `limits.ordered_before`); a session that moved keeps the grace, and so does a `429`.
+  The guards around the record's write (`GRACE`, `REACH`), the version a refusal names and the limit of one act per session stay as they are.
+  The block is what its owner sees: "My subscriptions" names the need `provider_refused` of the blocked record and its tile "Needs a decision" counts it, as before.
+  No further notification is sent, because a renewal or the next readable reading ends many blocks by itself.
 - **When the hub decides again.**
   On a new reading, on an observation or a refusal of the runner, when a release
   changes (ADR-788 §4), when a setting, a consent or a credential changes, and from a periodic job (release times
