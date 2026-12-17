@@ -30,8 +30,7 @@ merge the target into your branch only when GitHub reports a conflict for your p
 ## Draft publication
 
 A task that will change a repository opens its draft pull request **before any code is written**.
-Its first step is: create **one signed initial commit** on the base (an empty commit is allowed), **push** it to the new feature branch, which creates the branch at that commit, and **open a draft pull request**.
-The feature branch is never created at the base commit itself first: a new branch at a commit of `develop`, `staging` or `main` starts the branch's push workflows on that commit, and their checks (for example the six skipped `cancel older runs (<target>)` checks of `ci-cancel.yml`) then show on every pull request whose head is that commit, also the release pull request (ADR-957, addendum "A new branch starts at its own commit").
+Its first step is: create the feature branch from the base, create **one signed initial commit** (an empty commit is allowed), **push** it, and **open a draft pull request**.
 Only then does the task write files in that checkout.
 A task that only reads or researches opens no pull request.
 That initial commit is the task's **first signed task commit**: where another document says the draft is published immediately after the first signed task commit (for example `AGENTS.md` and the agent-base line of `CONTRIBUTING.md`), it means this initial commit, made before any code.
@@ -41,7 +40,7 @@ When a task nevertheless already holds a signed task commit, or has already writ
 
 Where the draft is opened:
 
-- **Task sessions of agent.dfx.swiss** follow the session rules (`images/harness/RULES.md`, section "A task that changes a repository"): `github.checkout` of the base, `github.commit` with `allow_empty: true` to the new branch (its parent is the checked-out commit), `github.push`, which creates the branch at that commit, and `github.create_pull_request` with `draft: true`; `github.create_branch` from the base comes first only when the account may only read the repository and the branch goes to its fork.
+- **Task sessions of agent.dfx.swiss** follow the session rules (`images/harness/RULES.md`, section "A task that changes a repository"): `github.create_branch`, `github.commit` with `allow_empty: true`, `github.push`, `github.create_pull_request` with `draft: true`.
   The platform enforces it (contracts/changes/DRAFT-PR.md): the first time a main session writes a file in a repository checkout (also with `workvm_sync` from the work VM), or requests a `github.commit` that changes files and is not refused (also one still pending), while no pull request of its task is known to the session for that repository, it gets the instruction to open the draft at once.
   A subagent is not told: it works for its main session, which opens the task's draft; the subagent's first change still counts for the mark.
   Ten minutes after the task's first change (`agent_hub.sessions.rows.NO_PR_AFTER`) the open task is marked "no PR" in the task list while it has no linked pull request of its own that is open or merged.

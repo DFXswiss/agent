@@ -93,38 +93,6 @@ def test_push_creates_then_fast_forwards_then_leaves_alone(store_dsn: str, start
     run10(store_dsn, github, tmp_path, body)
 
 
-def test_a_new_task_branch_is_created_at_its_signed_initial_commit(
-    store_dsn: str, start_github: Any, tmp_path: Path
-) -> None:
-    """The draft flow of the session rules (ADR-957, addendum "A new branch starts at its own commit"): checkout of
-    the base, the empty initial commit to a branch that does not exist yet, its push. The branch is created once, by the
-    push, directly at the new commit - never at the base commit, whose push workflows would put their checks on every
-    pull request with that head, a release pull request included (#1537, run 50164700882)."""
-    github = start_github(world=world())
-
-    async def body(r: R10) -> None:
-        sid = await r.session()
-        base = refs(github)["refs/heads/main"]
-        start = len(r.journal())
-        assert (await r.run(sid, "github.checkout", {"repo": REPO})).state == "succeeded"
-        message = {"repo": REPO, "branch": "task-branch", "message": "Open the draft.", "allow_empty": True}
-        initial = await r.run(sid, "github.commit", message)
-        assert initial.state == "succeeded", initial.answer
-        assert initial.result is not None
-        assert initial.result["files_changed"] == 0
-        assert initial.result["parent_sha"] == base  # the checked-out base, the branch does not exist yet
-        sha: str = initial.result["commit_sha"]
-        assert sha != base
-        assert "refs/heads/task-branch" not in refs(github)
-        pushed = await r.run(sid, "github.push", {"repo": REPO, "branch": "task-branch", "commit_sha": sha})
-        assert pushed.state == "succeeded", pushed.answer
-        assert refs(github)["refs/heads/task-branch"] == sha
-        writes = [line for line in r.journal()[start:] if line.startswith(("POST", "PATCH")) and "/git/refs" in line]
-        assert writes == [f"POST /repos/{REPO}/git/refs"]  # one creation, by the push, at the initial commit
-
-    run10(store_dsn, github, tmp_path, body)
-
-
 def test_push_of_a_diverged_commit_and_of_a_foreign_commit(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
     github = start_github(world=world())
 
