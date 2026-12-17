@@ -91,7 +91,7 @@ test('VMs waiting in the queue of a device with free RAM: an amber badge that na
     '56 of at most 128 GiB promised to VMs · Queue: 2 VM(s) with 16 GiB',
   );
   const badge = item.getByTestId('devices.item.capacity-low');
-  await expect(badge).toHaveText('VMs waiting for memory');
+  await expect(badge).toHaveText('VM starts queued');
   await expect(badge).toHaveAttribute('data-tone', 'amber');
   expect(await layoutProblems(page)).toEqual([]);
   await item.getByTestId('devices.item.capacity-low.why').click();
