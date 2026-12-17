@@ -213,37 +213,62 @@ def test_the_device_plan() -> None:
     assert device_plan(window(24, 300), None, NEVER) == Plan(None, (), None, None, (h(0), h(24)))
 
 
+def usage(w: Window, rolled: datetime | None, complete: datetime | None) -> Plan:
+    """The usage plan of a window of 5-minute steps by a clock in its last step, as `parse_window` gives it."""
+    return usage_plan(w, w.end - timedelta(minutes=1), rolled, complete)
+
+
 def test_the_usage_plan() -> None:
     # before the first pass: everything raw
-    assert usage_plan(window(1, 300, rollup_=False), None, None) == Plan(None, (), (h(0), h(1)))
+    assert usage(window(1, 300, rollup_=False), None, None) == Plan(None, (), (h(0), h(1)))
     # the pass reached 00:50: rollups before, raw after; no complete two-hour bucket in the hour
-    assert usage_plan(window(1, 300, rollup_=False), h(50 / 60), NEVER) == Plan(
+    assert usage(window(1, 300, rollup_=False), h(50 / 60), NEVER) == Plan(
         None, ((h(0), h(50 / 60)),), (h(50 / 60), h(1))
     )
     # the pass beyond the window: no raw part
-    assert usage_plan(window(24, 300), h(30), NEVER) == Plan((h(0), h(24)), (), None)
+    assert usage(window(24, 300), h(30), NEVER) == Plan((h(0), h(24)), (), None)
     # a window starting within a two-hour bucket: 5-minute edges on both sides, the whole buckets between; the pass
     # 1.75 hours behind the window's end: its newest hour raw, the 45 minutes before pending
     start = h(1.5)
-    assert usage_plan(window(24, 300, start=start), h(23.75), NEVER) == Plan(
+    assert usage(window(24, 300, start=start), h(23.75), NEVER) == Plan(
         (h(2), h(22)), ((h(1.5), h(2)), (h(22), h(23.75))), (h(24.5), h(25.5)), pending=(h(23.75), h(24.5))
     )
-    assert usage_plan(window(24, 300, start=start), h(24.75), NEVER) == Plan(
+    assert usage(window(24, 300, start=start), h(24.75), NEVER) == Plan(
         (h(2), h(24)), ((h(1.5), h(2)), (h(24), h(24.75))), (h(24.75), h(25.5))
     )
     # the back-fill has not reached the window's start yet; nothing complete at all
-    assert usage_plan(window(24, 300), h(24), h(6)) == Plan((h(6), h(24)), ((h(0), h(6)),), None)
-    assert usage_plan(window(24, 300), h(24), None) == Plan(None, ((h(0), h(24)),), None)
+    assert usage(window(24, 300), h(24), h(6)) == Plan((h(6), h(24)), ((h(0), h(6)),), None)
+    assert usage(window(24, 300), h(24), None) == Plan(None, ((h(0), h(24)),), None)
     # the pass before the window: all raw
-    assert usage_plan(window(1, 300, start=h(3)), h(1), NEVER) == Plan(None, (), (h(3), h(4)))
+    assert usage(window(1, 300, start=h(3)), h(1), NEVER) == Plan(None, (), (h(3), h(4)))
     # a raw part longer than `RAW_SPAN`: only the newest hour raw, the rest after the pass pending (M32)
-    assert usage_plan(window(5, 300, rollup_=False), None, None) == Plan(None, (), (h(4), h(5)), pending=(h(0), h(4)))
-    assert usage_plan(window(5, 300, rollup_=False), h(1), NEVER) == Plan(
+    assert usage(window(5, 300, rollup_=False), None, None) == Plan(None, (), (h(4), h(5)), pending=(h(0), h(4)))
+    assert usage(window(5, 300, rollup_=False), h(1), NEVER) == Plan(
         None, ((h(0), h(1)),), (h(4), h(5)), pending=(h(1), h(4))
     )
-    assert usage_plan(window(24, 300), h(20), NEVER) == Plan((h(0), h(20)), (), (h(23), h(24)), pending=(h(20), h(23)))
+    assert usage(window(24, 300), h(20), NEVER) == Plan((h(0), h(20)), (), (h(23), h(24)), pending=(h(20), h(23)))
     # exactly the newest hour after the pass: nothing pending
-    assert usage_plan(window(5, 300, rollup_=False), h(4), NEVER) == Plan((h(0), h(4)), (), (h(4), h(5)))
+    assert usage(window(5, 300, rollup_=False), h(4), NEVER) == Plan((h(0), h(4)), (), (h(4), h(5)))
+
+
+@pytest.mark.parametrize(("days", "step"), [(30, 7_200), (90, 21_600)])
+def test_the_raw_hour_of_the_usage_plan_ends_at_the_clock(days: int, step: int) -> None:
+    """`30d` and `90d` end with the step holding the clock, up to 2 or 6 hours ahead of it (Review 2 of #1437): with
+    the clock in the first hour of that step and the pass 10 minutes back nothing is pending and the raw part starts at
+    the pass, as before #1437; with the pass 3 hours back the raw hour ends at the end of the clock's 5-minute
+    bucket, not at the window's end."""
+    w = window(days * 24, step)
+    now = w.end - timedelta(seconds=step) + timedelta(minutes=10)
+    rolled = now - timedelta(minutes=10)
+    assert usage_plan(w, now, rolled, NEVER) == Plan((w.start, rolled), (), (rolled, w.end))
+    lagging = rolled - timedelta(hours=3) + timedelta(minutes=10)
+    raw_from = now + timedelta(minutes=5) - timedelta(hours=1)
+    assert usage_plan(w, now, lagging, NEVER) == Plan(
+        (w.start, lagging - timedelta(hours=1, minutes=10)),
+        ((lagging - timedelta(hours=1, minutes=10), lagging),),
+        (raw_from, w.end),
+        pending=(lagging, raw_from),
+    )
 
 
 def test_parts_of_a_plan() -> None:

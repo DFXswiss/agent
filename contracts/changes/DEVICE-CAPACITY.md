@@ -50,7 +50,7 @@ Every figure is the hub's (`agent_hub.monitoring.capacity`): the free percent of
 
 ## `GET /v1/monitoring/runner-usage`: `pending` (repair of hub-call-inventory V15, now M32)
 
-- New required field `pending`, `{from, to}` or null: the span of the window that the rollup pass has not reached and that lies before the window's newest hour (`agent_hub.monitoring.capacity.RAW_SPAN`).
+- New required field `pending`, `{from, to}` or null: the span of the window that the rollup pass has not reached and that lies before the newest hour up to the hub's clock (`agent_hub.monitoring.capacity.RAW_SPAN`; a window of `30d` or `90d` ends hours after the clock).
   The hub reads the raw samples for that newest hour only, so a request stays within 100 ms while the pass lags; the use of the pending span is in no figure of the answer.
 - null when every part of the window is counted, which is the case whenever the rollup pass is less than an hour behind.
 - The web and `agent-platform monitoring --runner-usage` read a missing field as null, so the hub and the clients may be updated in any order.

@@ -27,8 +27,9 @@
   without `--range` both read the chart's default range, 24 hours. The hub computes every figure and the tool prints
   it as it came, read as `capacity.ts` reads it: malformed points are left out (`rows_of_points`, as `series.ts`
   `parsePoints`); a malformed window (`_hub_window`, as for a series), a device without `cpus` (a count or null), a
-  person whose `share` is above 1, a malformed total, an answer without its lists or without the boolean
-  `device_points` of the contract is `response_invalid`.
+  person whose `share` is above 1, a malformed total, a `pending` of the runner usage that is neither null nor
+  `{from, to}` of two times (`_pending`), an answer without its lists or without the boolean `device_points` of the
+  contract is `response_invalid`.
 - `monitoring --org --runner-hours --range`: the hourly charts of the used device capacity (ADR-1291, feature
   `start_device_capacity`, twin of `web/src/core/monitoring/runner-hours.ts`):
   `GET /v1/monitoring/runner-hours?org=&range=`, per UTC hour everybody's core-seconds, one line per person shown and

@@ -100,7 +100,8 @@ _RAW_CORE = f"({cores('r')}::float8 * {SAMPLE_SECONDS})::numeric"
 _RAW_SECONDS = f"CASE WHEN {cores('r')} IS NULL THEN 0 ELSE {SAMPLE_SECONDS} END"
 """The core-seconds and CPU seconds of a raw sample `r`, by the cores the 5-minute rollup takes (`rollup.cores`)."""
 RAW_SPAN = 3600
-"""The most of a window, in seconds, that the runner usage reads from the raw samples: the newest hour. The rollup pass
+"""The most of a window, in seconds, that the runner usage reads from the raw samples: the newest hour up to the hub
+clock (`usage_plan`), whatever the range's step. The rollup pass
 runs every 5 minutes, so its raw part is a few minutes long; while the pass lags further (it has never run, or it
 stalled) the part between the bucket it reached and this last hour is not read (`Plan.pending`) and the answer names it
 as still being computed, so a request reads at most this hour of every session and work VM (hub-call-inventory M32)."""
@@ -200,12 +201,16 @@ def device_plan(
     return Plan(coarse, _spans((window.start, coarse[0]), (coarse[1], end), *rest), None, steps, tail)
 
 
-def usage_plan(window: Window, rolled: datetime | None, complete: datetime | None) -> Plan:
+def usage_plan(window: Window, now: datetime, rolled: datetime | None, complete: datetime | None) -> Plan:
     """The runner usage of every range: the raw samples after the bucket the rollup pass reached (`rolled`), at most the
-    window's newest `RAW_SPAN` - an older part after that bucket is `pending`, not read -, before the bucket the
-    two-hour rollups where they are complete and the 5-minute rollups for the rest."""
+    newest `RAW_SPAN` up to the end of the 5-minute bucket holding the hub clock `now` - an older part after that
+    bucket is `pending`, not read -, before the bucket the two-hour rollups where they are complete and the 5-minute
+    rollups for the rest. The hour is counted back from the clock, not from the window's end: a window ends with the
+    step holding `now` (`read.range_window`), up to 2 hours (`30d`) or 6 hours (`90d`) ahead of the clock, and an hour
+    before that end would leave the newest samples pending while the pass runs (Review 2 of #1437)."""
     edge = _edge(window, rolled)
-    raw_from = max(edge, window.end - timedelta(seconds=RAW_SPAN))
+    newest = min(window.end, bucket_start(now) + timedelta(seconds=BUCKET_SECONDS))
+    raw_from = max(edge, newest - timedelta(seconds=RAW_SPAN))
     raw = (raw_from, window.end) if raw_from < window.end else None
     pending = (edge, raw_from) if edge < raw_from else None
     coarse = _coarse(window.start, edge, complete)
@@ -846,12 +851,13 @@ def measured_entities(
     return [Measured(str(row[0]), str(row[1]), float(row[2]), int(row[3]), int(row[4])) for row in rows]
 
 
-def runner_usage(connection: Connection, org: UUID, user: UUID, window: Window) -> dict[str, Any]:
-    """`GET /v1/monitoring/runner-usage` (module docstring); `404 not_found` for a caller who is no member of `org`."""
+def runner_usage(connection: Connection, org: UUID, user: UUID, window: Window, now: datetime) -> dict[str, Any]:
+    """`GET /v1/monitoring/runner-usage` (module docstring) by the hub clock `now`; `404 not_found` for a caller who is
+    no member of `org`."""
     with connection.transaction():
         _no_jit(connection)
         wgs = read.readable_wgs(connection, org, user)
-        plan = usage_plan(window, *progress(connection))
+        plan = usage_plan(window, now, *progress(connection))
         usage = usage_progress(connection)
         read_by = measured if usage is not None and usage <= window.start else measured_entities
         found = read_by(connection, org, wgs, window, plan)

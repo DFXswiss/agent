@@ -25,7 +25,7 @@
       "type": "boolean"
     },
     "pending": {
-      "description": "the span [from, to) of the window that the hub's rollup pass has not reached and that lies before the window's newest hour (agent_hub.monitoring.capacity.RAW_SPAN): still being computed, its use is in no figure of this answer; null when every part of the window is counted",
+      "description": "the span [from, to) of the window that the hub's rollup pass has not reached and that lies before the newest hour up to the hub's clock (agent_hub.monitoring.capacity.RAW_SPAN; a window of 30d or 90d ends hours after the clock): still being computed, its use is in no figure of this answer; null when every part of the window is counted",
       "anyOf": [
         {
           "type": "object",

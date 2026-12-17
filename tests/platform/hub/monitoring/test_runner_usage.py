@@ -117,7 +117,7 @@ def both(watch: Watch, user: str, range_id: str) -> tuple[dict[str, Any], dict[s
     org = UUID(watch.mine.id)
     with watch.hub.pool.connection() as connection, connection.transaction():
         wgs = read.readable_wgs(connection, org, UUID(user))
-        plan = capacity.usage_plan(window, *capacity.progress(connection))
+        plan = capacity.usage_plan(window, watch.now(), *capacity.progress(connection))
         old = capacity.measured_entities(connection, org, wgs, window, plan)
         new = capacity.measured(connection, org, wgs, window, plan)
     return capacity.people_of(old, window.seconds), capacity.people_of(new, window.seconds)
@@ -181,6 +181,10 @@ def test_the_read_per_person_equals_the_read_per_session(watch: Watch) -> None:
                 assert new == old, (range_id, user.id, moment)
                 body = answer(watch, user, range_id)
                 assert {"people": body["people"], "total": body["total"]} == old
+                # the pass 10 minutes back, as production runs: nothing pending in any range, also in `30d` and
+                # `90d`, whose window ends hours after the clock (Review 2 of #1437)
+                if moment > bucket_start(watch.now()) - timedelta(hours=1):
+                    assert body["pending"] is None, range_id
         old_90, _ = both(watch, watch.admin.id, "90d")
         assert {person["user_id"] for person in old_90["people"]} == {watch.admin.id, watch.member.id}
         assert old_90["total"]["workvms"] >= 2
