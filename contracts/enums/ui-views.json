@@ -169,7 +169,8 @@
       "/o/:org/t/:task/pulls",
       "/o/:org/t/:task/children",
       "/offers",
-      "/github/:owner/:repo/pull/:number"
+      "/github/:owner/:repo/pull/:number",
+      "/github/:owner/:repo/pull/:number/all"
     ]
   },
   "buckets_ms": [200, 500, 1000, 2000, 5000, 10000, 30000],

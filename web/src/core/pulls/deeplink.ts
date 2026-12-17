@@ -13,8 +13,10 @@
 //   does not read is never named, and the hub answers only the named workgroups the caller reads (`wg:read`, ADR-930),
 //   so the page never learns whether an inaccessible workgroup knows the pull request.
 //   Every link of an answer is opened with the workgroup key of its epoch and bound to its place (`openLink`); it counts
-//   only when its sealed body names exactly this repository and number (`pullKey`). A link that does not open, has no
-//   body (`legacy`) or names another pull request is counted as unverified and never shown.
+//   only when its sealed body names exactly this repository and number. The tag binding of `openLink` already refuses
+//   a body whose recomputed tag is not the asked one; the comparison of the opened pull request (`pullKey`) is a second
+//   guard that holds even if that binding changes. A link that does not open, has no body (`legacy`) or names another
+//   pull request is counted as unverified and never shown.
 //   The responsible task and person and the other tasks that took part come from the same read (`responsibleOf`).
 //   A hub without the one read (`404`) is asked workgroup by workgroup (`findLinks`) and names no responsible part.
 //   An organization whose log is not verified yet is verified first (`refreshLog`); one that stays unverified, is

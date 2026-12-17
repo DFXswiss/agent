@@ -1,34 +1,47 @@
 // The overview of one pull request opened by its GitHub-shaped address (PR-DEEP-LINK, 06-web.md section 5.6b, a calm
 // page of ADR-796): `/github/:owner/:repo/pull/:number` on this origin names the same pull request as the same path on
-// github.com, and shows it inside the app, whatever organization the app has selected.
+// github.com, and shows it inside the app, whatever organization the app has selected; its sub-page `.../all` lists
+// every link.
 //
 // - The heading names the pull request (`owner/name#n` as the address spells it) with "Open on GitHub" (https only).
 // - Its links in every organization and workgroup the user reads (`core/pulls/deeplink.ts` `findPull`), newest first,
 //   each with its organization and workgroup (a link to that workgroup's pull requests) and the one row of a link
 //   (`PullRow`: the state - also merged or closed as the hub keeps it -, the conflict state, the linked task, the
-//   responsible person, the review verdict, auto-merge and the actions the user's rights allow), the first
-//   `OVERVIEW_LIMIT`, then how many more.
+//   responsible person, the review verdict, auto-merge and the actions the user's rights allow): the first
+//   `OVERVIEW_LIMIT` in the calm overview (`Overview`, `OverviewList`), then "Show all {n}" to the sub-page
+//   (`PullDeepLinkAllScreen`, the shared `FullListPage` with the orders newest and oldest first).
 // - Per organization that names it, who is responsible and the other tasks that took part (`ResponsibleAnswer`).
 // - A pull request no task of a readable workgroup touched, and one the user has no access to, read the same: nothing
 //   tells them apart, so the page never discloses that an inaccessible workgroup knows it.
-// - What could not be searched is said in one line each: links that did not verify, workgroups still being unlocked,
-//   organizations whose read failed (with "Try again").
-// - A malformed address (no owner, a name GitHub would not allow, a number that is no pull request number) says so
-//   and offers the way into the app; nothing is read.
+// - What could not be searched is said in one line each, in the singular for one: links that did not verify,
+//   workgroups still being unlocked, organizations whose read failed (with "Try again").
+// - A malformed address (no owner, a name GitHub would not allow, a number that is no pull request number) is said in
+//   the shared frame of the error pages (`ErrorLayout`) with its way into the app (`APP_START`, as "not available"
+//   has it); nothing is read.
 //
 // Nothing is kept across loads: every visit, reload and "Try again" reads anew.
-import { useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { meOrgs } from '../../../core/account/session';
 import { formatNumber } from '../../../core/i18n';
 import { pullKey, pullLabel, type PullRef, pullUrl } from '../../../core/pulls/address';
-import { type DeepLinkFound, type DeepLinkHit, deepLinkRef, findPull } from '../../../core/pulls/deeplink';
-import { OVERVIEW_LIMIT } from '../../calm/Overview';
+import {
+  type DeepLinkFound,
+  type DeepLinkHit,
+  deepLinkPath,
+  deepLinkRef,
+  findPull,
+} from '../../../core/pulls/deeplink';
+import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { Overview, OverviewList } from '../../calm/Overview';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
+import type { RowProps } from '../../lists/WindowedList';
 import { PullRow } from '../../pulls/PullRow';
 import { ResponsibleAnswer } from '../../pulls/Responsible';
 import { useAppEnv } from '../../shell/context';
+import { ERROR_LINK, ErrorLayout } from '../errors/ErrorLayout';
+import { APP_START } from '../login/StartRedirect';
 import { useDirectory } from '../tasks/hooks';
 import '../../../core/i18n/lazy/pulls';
 
@@ -40,24 +53,42 @@ const BUTTON = 'min-h-11 self-start rounded border border-gray-300 px-4';
  *  `unchecked` and never rejects. */
 type Status = { readonly kind: 'loading' } | { readonly kind: 'ready'; readonly found: DeepLinkFound };
 
-export function PullDeepLinkScreen() {
+/** The pull request of the route, null for a malformed address. */
+function useRoutePull(): PullRef | null {
   const { owner, repo, number } = useParams();
-  const ref = useMemo(() => deepLinkRef({ owner, repo, number }), [owner, repo, number]);
-  if (ref === null) return <Invalid />;
-  return <Lookup key={pullKey(ref)} pull={ref} />;
+  return useMemo(() => deepLinkRef({ owner, repo, number }), [owner, repo, number]);
 }
 
-/** A malformed address (module comment). */
+/** The overview of the route (module comment). */
+export function PullDeepLinkScreen() {
+  const ref = useRoutePull();
+  if (ref === null) return <Invalid />;
+  return (
+    <Lookup key={pullKey(ref)} pull={ref} page={(pull, status, retry) => <Landing {...{ pull, status, retry }} />} />
+  );
+}
+
+/** The sub-page of every link (module comment). */
+export function PullDeepLinkAllScreen() {
+  const ref = useRoutePull();
+  if (ref === null) return <Invalid />;
+  return <Lookup key={pullKey(ref)} pull={ref} page={(pull, status) => <AllLinks pull={pull} status={status} />} />;
+}
+
+/** A malformed address, in the frame of the error pages (module comment). */
 function Invalid() {
   const { t } = useI18n();
   return (
-    <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-3 p-4" data-testid="deeplink.invalid">
-      <h1 className="text-xl font-semibold">{t('pulls.deeplink.invalid.title')}</h1>
-      <p className="text-sm text-gray-700">{t('pulls.deeplink.invalid.text')}</p>
-      <Link className={`${LINK} self-start`} to="/app" data-testid="deeplink.home">
-        {t('pulls.deeplink.home')}
+    <ErrorLayout
+      testId="deeplink.invalid"
+      prefix="deeplink.invalid"
+      title={t('pulls.deeplink.invalid.title')}
+      body={t('pulls.deeplink.invalid.text')}
+    >
+      <Link className={ERROR_LINK} to={APP_START} data-testid="deeplink.home">
+        {t('error-pages.home')}
       </Link>
-    </main>
+    </ErrorLayout>
   );
 }
 
@@ -93,26 +124,78 @@ function OrgName({ org }: { readonly org: string }) {
   );
 }
 
-function Hit({ hit }: { readonly hit: DeepLinkHit }) {
-  const { link } = hit;
+/** One link: its organization and workgroup, then its row. */
+function Hit({ item }: RowProps<DeepLinkHit>) {
+  const { link } = item;
   return (
-    <li
-      className="flex min-w-0 flex-col gap-1 px-3 py-2"
+    <div
+      className="flex min-w-0 flex-col gap-1"
       data-testid="deeplink.hit"
-      data-org={hit.org}
+      data-org={item.org}
       data-wg={link.wg}
       data-task={link.taskId}
     >
-      <Place org={hit.org} wg={link.wg} />
-      <PullRow org={hit.org} link={link} writer={hit.writer} showTask />
-    </li>
+      <Place org={item.org} wg={link.wg} />
+      <PullRow org={item.org} link={link} writer={item.writer} showTask />
+    </div>
   );
 }
 
-function Found({ found, onRetry }: { readonly found: DeepLinkFound; readonly onRetry: () => void }) {
+const hitKey = (hit: DeepLinkHit): string => `${hit.org} ${hit.link.wg} ${hit.link.epoch} ${hit.link.tag}`;
+
+/** The hub's order of the links (newest first, as `findPull` gives them), and its reverse. */
+const newest = (a: DeepLinkHit, b: DeepLinkHit): number => b.link.createdAt.localeCompare(a.link.createdAt);
+
+/** A line of a count, in the singular for one. */
+function useCountLine(): (key: string, count: number) => string {
   const { t, locale } = useI18n();
-  const { hits, tasks, unverified, locked, unchecked } = found;
-  const shown = hits.slice(0, OVERVIEW_LIMIT);
+  return (key, count) => (count === 1 ? t(`${key}.one`) : t(key, { count: formatNumber(count, locale) }));
+}
+
+/** What could not be searched (module comment). */
+function Notes({ found, onRetry }: { readonly found: DeepLinkFound; readonly onRetry?: () => void }) {
+  const { t } = useI18n();
+  const line = useCountLine();
+  const { unverified, locked, unchecked } = found;
+  return (
+    <>
+      {unverified > 0 && (
+        <p className="text-sm text-amber-900" data-testid="deeplink.unverified">
+          {line('pulls.deeplink.unverified', unverified)}
+        </p>
+      )}
+      {locked > 0 && (
+        <p role="status" className="text-sm text-gray-700" data-testid="deeplink.locked">
+          {line('pulls.deeplink.locked', locked)}
+        </p>
+      )}
+      {unchecked.length > 0 && (
+        <div className="flex flex-col gap-2" role="alert" data-testid="deeplink.unchecked">
+          <p className="text-sm text-red-800" data-codes={unchecked.map((item) => item.code).join(' ')}>
+            {line('pulls.deeplink.unchecked', unchecked.length)}
+          </p>
+          {onRetry !== undefined && (
+            <button type="button" className={BUTTON} onClick={onRetry} data-testid="deeplink.retry">
+              {t('pulls.reload')}
+            </button>
+          )}
+        </div>
+      )}
+    </>
+  );
+}
+
+function Found({
+  pull,
+  found,
+  onRetry,
+}: {
+  readonly pull: PullRef;
+  readonly found: DeepLinkFound;
+  readonly onRetry: () => void;
+}) {
+  const { t } = useI18n();
+  const { hits, tasks } = found;
   return (
     <>
       {hits.length === 0 && tasks.length === 0 && (
@@ -123,16 +206,15 @@ function Found({ found, onRetry }: { readonly found: DeepLinkFound; readonly onR
       {hits.length > 0 && (
         <section className="flex flex-col gap-2" aria-label={t('pulls.deeplink.links')} data-testid="deeplink.links">
           <h2 className="text-base font-semibold">{t('pulls.deeplink.links')}</h2>
-          <ul className="flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white">
-            {shown.map((hit) => (
-              <Hit key={`${hit.org} ${hit.link.wg} ${hit.link.epoch} ${hit.link.tag}`} hit={hit} />
-            ))}
-          </ul>
-          {hits.length > shown.length && (
-            <p className="text-sm text-gray-700" data-testid="deeplink.links.more">
-              {t('pulls.deeplink.links.more', { count: formatNumber(hits.length - shown.length, locale) })}
-            </p>
-          )}
+          <Overview total={hits.length} allTo={`${deepLinkPath(pull)}/all`} testId="deeplink.overview">
+            <OverviewList
+              items={hits}
+              getKey={hitKey}
+              Row={Hit}
+              label={t('pulls.deeplink.links')}
+              testId="deeplink.list"
+            />
+          </Overview>
         </section>
       )}
       {tasks.map(({ org, responsible }) => (
@@ -143,34 +225,96 @@ function Found({ found, onRetry }: { readonly found: DeepLinkFound; readonly onR
           <ResponsibleAnswer org={org} wg={null} found={{ ...responsible, unverified: 0 }} />
         </section>
       ))}
-      {unverified > 0 && (
-        <p className="text-sm text-amber-900" data-testid="deeplink.unverified">
-          {t('pulls.involved.unverified', { count: formatNumber(unverified, locale) })}
-        </p>
-      )}
-      {locked > 0 && (
-        <p role="status" className="text-sm text-gray-700" data-testid="deeplink.locked">
-          {t('pulls.deeplink.locked', { count: formatNumber(locked, locale) })}
-        </p>
-      )}
-      {unchecked.length > 0 && (
-        <div className="flex flex-col gap-2" role="alert" data-testid="deeplink.unchecked">
-          <p className="text-sm text-red-800" data-codes={unchecked.map((item) => item.code).join(' ')}>
-            {t('pulls.deeplink.unchecked', { count: formatNumber(unchecked.length, locale) })}
-          </p>
-          <button type="button" className={BUTTON} onClick={onRetry} data-testid="deeplink.retry">
-            {t('pulls.reload')}
-          </button>
-        </div>
-      )}
+      <Notes found={found} onRetry={onRetry} />
     </>
   );
 }
 
-/** Reads the pull request over every organization of the user (module comment). */
-function Lookup({ pull }: { readonly pull: PullRef }) {
-  const { app } = useAppEnv();
+/** The landing page: the heading, "Open on GitHub" and the overview of what was found. */
+function Landing({
+  pull,
+  status,
+  retry,
+}: {
+  readonly pull: PullRef;
+  readonly status: Status;
+  readonly retry: () => void;
+}) {
   const { t } = useI18n();
+  return (
+    <main
+      className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-3 p-4"
+      data-testid="deeplink.screen"
+      data-pull={pullLabel(pull)}
+      data-status={status.kind}
+    >
+      <div className="flex min-w-0 flex-col gap-1">
+        <h1 className="text-xl font-semibold [overflow-wrap:anywhere]" data-testid="deeplink.title">
+          {t('pulls.deeplink.title', { name: pullLabel(pull) })}
+        </h1>
+        <a
+          className={`${LINK} self-start text-sm`}
+          href={pullUrl(pull)}
+          target="_blank"
+          rel="noopener noreferrer"
+          data-testid="deeplink.github"
+        >
+          {t('pulls.deeplink.github')}
+        </a>
+      </div>
+      {status.kind === 'loading' ? (
+        <p role="status" className="text-sm text-gray-700" data-testid="deeplink.loading">
+          {t('pulls.deeplink.loading')}
+        </p>
+      ) : (
+        <Found pull={pull} found={status.found} onRetry={retry} />
+      )}
+    </main>
+  );
+}
+
+/** The sub-page of every link in the shared sub-page shell. */
+function AllLinks({ pull, status }: { readonly pull: PullRef; readonly status: Status }) {
+  const { t } = useI18n();
+  const sorts = useMemo<readonly SortDef<DeepLinkHit>[]>(
+    () => [
+      { id: 'newest', label: t('pulls.deeplink.all.sort.newest'), compare: newest },
+      { id: 'oldest', label: t('pulls.deeplink.all.sort.oldest'), compare: (a, b) => newest(b, a) },
+    ],
+    [t],
+  );
+  const name = pullLabel(pull);
+  const found = status.kind === 'ready' ? status.found : null;
+  return (
+    <FullListPage<DeepLinkHit>
+      title={t('pulls.deeplink.all.title', { name })}
+      back={{ to: deepLinkPath(pull), label: t('pulls.deeplink.all.back', { name }) }}
+      listId="pulls.deeplink"
+      items={found?.hits ?? []}
+      getKey={hitKey}
+      Row={Hit}
+      sorts={sorts}
+      ready={found !== null}
+      testId="deeplink.all"
+      intro={found !== null && <Notes found={found} />}
+      empty={
+        <p className="text-sm text-gray-700" data-testid="deeplink.all.empty" data-status={status.kind}>
+          {t(found === null ? 'pulls.deeplink.loading' : 'pulls.deeplink.all.empty')}
+        </p>
+      }
+    />
+  );
+}
+
+/** Reads the pull request over every organization of the user (module comment) and renders the page with the read. */
+function Lookup({
+  pull,
+  page,
+}: {
+  readonly pull: PullRef;
+  readonly page: (pull: PullRef, status: Status, retry: () => void) => ReactNode;
+}) {
+  const { app } = useAppEnv();
   const profile = useStore((state) => state.me.profile, app.store);
   // the organizations as one text, so a new profile object with the same organizations reads nothing anew
   const orgs = meOrgs(profile)
@@ -197,34 +341,5 @@ function Lookup({ pull }: { readonly pull: PullRef }) {
     known && answer !== null && answer.request === request
       ? { kind: 'ready', found: answer.found }
       : { kind: 'loading' };
-  const retry = () => setAttempt((value) => value + 1);
-  return (
-    <main
-      className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-3 p-4"
-      data-testid="deeplink.screen"
-      data-pull={pullLabel(pull)}
-      data-status={status.kind}
-    >
-      <div className="flex min-w-0 flex-col gap-1">
-        <h1 className="text-xl font-semibold [overflow-wrap:anywhere]" data-testid="deeplink.title">
-          {t('pulls.deeplink.title', { name: pullLabel(pull) })}
-        </h1>
-        <a
-          className={`${LINK} self-start text-sm`}
-          href={pullUrl(pull)}
-          target="_blank"
-          rel="noopener noreferrer"
-          data-testid="deeplink.github"
-        >
-          {t('pulls.deeplink.github')}
-        </a>
-      </div>
-      {status.kind === 'loading' && (
-        <p role="status" className="text-sm text-gray-700" data-testid="deeplink.loading">
-          {t('pulls.deeplink.loading')}
-        </p>
-      )}
-      {status.kind === 'ready' && <Found found={status.found} onRetry={retry} />}
-    </main>
-  );
+  return page(pull, status, () => setAttempt((value) => value + 1));
 }

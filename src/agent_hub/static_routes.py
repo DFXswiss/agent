@@ -141,11 +141,12 @@ SPA_ROUTES = (
     "/offers",
     # the GitHub-shaped deep link of one pull request (PR-DEEP-LINK): the path of its address on github.com
     "/github/{owner}/{repo}/pull/{number}",
+    "/github/{owner}/{repo}/pull/{number}/all",
 )
-DEEP_LINK = re.compile(r"/github/[^/]+/[^/]+/pull/[^/]+/?", re.IGNORECASE)
-"""Every spelling of the deep link of a pull request the web client opens: its route matches the static segments
-without case and with or without a trailing slash, so the page of such an address loads with 200 like its route of
-`SPA_ROUTES`; whether the owner, name and number form a pull request the web client decides."""
+DEEP_LINK = re.compile(r"/github/[^/]+/[^/]+/pull/[^/]+(?:/all)?/?", re.IGNORECASE)
+"""Every spelling of the deep link of a pull request and of its sub-page the web client opens: its routes match the
+static segments without case and with or without a trailing slash, so the page of such an address loads with 200 like
+its route of `SPA_ROUTES`; whether the owner, name and number form a pull request the web client decides."""
 
 router = HubRouter()
 

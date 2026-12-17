@@ -173,8 +173,8 @@ describe('the lookup of the deep link (findPull)', () => {
     const tag = await tagOf(wgKey(t), EXAMPLE);
     // the tags of the two differ: the example's read names only its own
     expect(sibling.tag).not.toBe(tag);
-    // a hub that answers the sibling's link under the example's tag: its body names another pull request (and another
-    // tag), so it does not verify, is counted and never shown
+    // a hub that answers the sibling's link under the example's tag: the body was sealed bound to the sibling's tag, so
+    // the binding to the example's place refuses it (`openLink` gives a code); it is counted and never shown
     const asked = oneRead(t, [
       { wg: t.wg, org: t.org, tag, link: { ...sibling, tag } },
       // and a place the client did not ask for is ignored
@@ -185,6 +185,26 @@ describe('the lookup of the deep link (findPull)', () => {
     expect(found.hits).toEqual([]);
     expect(found.tasks).toEqual([]);
     expect(found.unverified).toBe(1);
+  });
+
+  it('refuses a body sealed for the example place that names the other repository', async () => {
+    const t = await taskWorld();
+    const tag = await tagOf(wgKey(t), EXAMPLE);
+    // sealed with the example's own place (workgroup, epoch, tag, task, origin) but naming `DFXswiss/app#1526`: the
+    // AEAD opens, and the tag recomputed from the body is not the place's tag, so it does not verify
+    const sealed = await sealPrLink(await prLinkBodyKey(wgKey(t)), {
+      wgId: t.wg,
+      epoch: 1,
+      tag,
+      taskId: OTHER,
+      origin: `device:${SESSION}`,
+      repo: SIBLING.repo,
+      number: SIBLING.number,
+    });
+    const link = { ...(await sealedRow(t, { task: OTHER, ref: EXAMPLE })), sealed };
+    oneRead(t, [{ wg: t.wg, org: t.org, tag, link }]);
+    const found = await findPull(t.context, EXAMPLE, [t.org]);
+    expect(found).toMatchObject({ hits: [], tasks: [], unverified: 1 });
   });
 
   it('names no workgroup the user does not read and shows nothing of it', async () => {

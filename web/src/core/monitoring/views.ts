@@ -124,6 +124,7 @@ export const VIEW_PATTERNS = {
     '/offers',
     // the GitHub-shaped deep link of one pull request (PR-DEEP-LINK)
     '/github/:owner/:repo/pull/:number',
+    '/github/:owner/:repo/pull/:number/all',
   ],
 } as const satisfies Record<string, readonly string[]>;
 

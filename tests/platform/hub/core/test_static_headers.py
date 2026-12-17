@@ -3,6 +3,7 @@ fallback (06-web.md sections 2.4, 10.1, 10.2), and the absence of the legacy rou
 
 from __future__ import annotations
 
+import gc
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -20,6 +21,7 @@ from agent_hub.http.context import PRINCIPAL_KEY, ROUTE_AUTH_KEY
 from agent_hub.http.headers import CSP, server_timing, signed_in
 from agent_hub.http.routing import HubRouter
 from agent_hub.static_routes import SPA_ROUTES, asset_path
+from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, CALLS, WARM, Timer, figures
 from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness, hub_environ, start_hub
 
 EXPECTED_CSP = (
@@ -290,9 +292,9 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # requests of the default and of a workgroup (PR-STALE-BY-PERSON); the merged pull requests with reviews or fixes
     # pending of the default and of a workgroup (ADR-1153 decision 8); and the task's pull requests on their own
     # sub-page of the task at a glance (#1245: a deep link was answered 404); and the GitHub-shaped deep link of one
-    # pull request (PR-DEEP-LINK, 06-web.md section 5.6b)
-    assert len(SPA_ROUTES) == 96
-    assert "/github/{owner}/{repo}/pull/{number}" in SPA_ROUTES
+    # pull request and its sub-page of every link (PR-DEEP-LINK, 06-web.md section 5.6b)
+    assert len(SPA_ROUTES) == 97
+    assert {"/github/{owner}/{repo}/pull/{number}", "/github/{owner}/{repo}/pull/{number}/all"} <= set(SPA_ROUTES)
     assert {"/o/{org}/repos/{owner}/{name}", "/o/{org}/repos/{former}", "/o/{org}/t/{task}/pulls"} <= set(SPA_ROUTES)
     assert {"/o/{org}/pulls/obligations", "/o/{org}/w/{wg}/pulls/obligations"} <= set(SPA_ROUTES)
     assert "/subscriptions/limits/{subscription}" in SPA_ROUTES
@@ -388,6 +390,9 @@ def test_spa_routes_are_the_routes_of_the_web_client() -> None:
         "/GitHub/DFXswiss/agent/PULL/1526",
         # a malformed number still loads the page: the web client says that it is no pull request address
         "/github/DFXswiss/agent/pull/abc",
+        # the sub-page of every link, also in another spelling
+        "/github/DFXswiss/agent/pull/1526/all",
+        "/GITHUB/DFXswiss/agent/pull/1526/ALL/",
     ],
 )
 def test_the_deep_link_of_a_pull_request_serves_the_page(web: HubHarness, path: str) -> None:
@@ -407,12 +412,44 @@ def test_the_deep_link_of_a_pull_request_serves_the_page(web: HubHarness, path: 
         "/github/DFXswiss/agent/pull/1526/files",
         "/github/DFXswiss/agent/issues/1526",
         "/github/DFXswiss/agent/pull/1526//",
+        "/github/DFXswiss/agent/pull/1526/all/more",
     ],
 )
 def test_other_github_paths_serve_the_page_with_404(web: HubHarness, path: str) -> None:
     response = web.anon.get(path)
     assert response.status_code == 404
     assert response.content == INDEX_HTML
+
+
+DEEP_LINK_PATHS = (
+    "/github/DFXswiss/agent/pull/1526",
+    "/github/DFXswiss/agent/pull/1526/all",
+    "/GitHub/DFXswiss/agent/PULL/1526/",
+    "/github/DFXswiss/agent/issues/1526",
+)
+"""The pages of the deep link of a pull request (PR-DEEP-LINK): its route and its sub-page in `SPA_ROUTES`, a spelling
+the catch-all answers with 200 (`DEEP_LINK`) and another path below `/github/` the catch-all answers with 404."""
+
+
+@pytest.mark.timing
+def test_the_pages_of_the_deep_link_answer_within_100_ms(web: HubHarness, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-1191 sections 1 and 2: every request of these pages, measured at the hub from the hand-over of the request
+    to the app to the hand-over of its last byte (`Timer` of the auto-fix timing test), stays below 100 ms; `WARM`
+    requests of each path first, then `CALLS` measured ones; the figures are printed for the inventory (M40)."""
+    timer = Timer(web.app.middleware_stack)
+    monkeypatch.setattr(web.app, "middleware_stack", timer)
+    for path in DEEP_LINK_PATHS:
+        for _ in range(WARM):
+            web.anon.get(path)
+        gc.collect()
+        before = len(timer.seen)
+        for _ in range(CALLS):
+            assert web.anon.get(path).content == INDEX_HTML
+        durations = timer.seen[before:]
+        assert len(durations) == CALLS
+        slowest, p99, median = figures(durations)
+        print(f"PR-DEEP-LINK {path}: slowest {slowest:.1f} ms, p99 {p99:.1f} ms, median {median:.1f} ms of {CALLS}")
+        assert max(durations) < BOUND_SECONDS, path
 
 
 @pytest.mark.parametrize("path", ["/o", "/unknown", "/o/1/t/2/extra", "/assets", "/favicon.ico"])

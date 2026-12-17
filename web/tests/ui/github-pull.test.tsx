@@ -12,8 +12,9 @@ import { viewOf } from '../../src/core/monitoring/views';
 import type { PullRef } from '../../src/core/pulls/address';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
-import { PullDeepLinkScreen } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
+import { PullDeepLinkAllScreen, PullDeepLinkScreen } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
 import { routes } from '../../src/ui/screens/github-pull/routes';
+import { DEEP_LINK_ROUTE } from '../../src/core/pulls/deeplink';
 import { afterSignIn, loginTarget, needsUnlock } from '../../src/ui/shell/guard';
 import { idOf } from '../core/log/world';
 import { taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
@@ -28,6 +29,7 @@ const SESSION = '0190f000-0000-7000-8000-0000000000a1';
 
 const SCREEN = [
   { path: '/github/:owner/:repo/pull/:number', element: <PullDeepLinkScreen /> },
+  { path: '/github/:owner/:repo/pull/:number/all', element: <PullDeepLinkAllScreen /> },
   { path: '/o/:org/t/:task', element: <p data-testid="task-page">task</p> },
   { path: '/o/:org/w/:wg/pulls', element: <p data-testid="wg-pulls">pulls</p> },
   { path: '/app', element: <p data-testid="app">app</p> },
@@ -113,7 +115,11 @@ function oneRead(t: TaskWorld, links: readonly (readonly [string, Link])[]) {
 
 describe('registration', () => {
   it('adds the route of the address on GitHub', () => {
-    expect(routes.map((route) => route.path)).toEqual(['/github/:owner/:repo/pull/:number']);
+    expect(routes.map((route) => route.path)).toEqual([
+      '/github/:owner/:repo/pull/:number',
+      '/github/:owner/:repo/pull/:number/all',
+    ]);
+    expect(DEEP_LINK_ROUTE).toBe(routes[0]!.path);
   });
 
   it('needs the unlocked identity and brings a sign-in back to the address', () => {
@@ -209,10 +215,13 @@ describe('the overview of one pull request', () => {
     expect(within(tasks).getByTestId('pulls.responsible.task')).toHaveAttribute('data-task', TASK);
     expect(within(tasks).getByTestId('pulls.responsible.other')).toHaveAttribute('data-task', OTHER);
     expect(within(tasks).getByText('Other tasks that took part')).toBeInTheDocument();
-    expect(screen.queryByTestId('deeplink.links.more')).toBeNull();
+    // the calm overview's list, which the guard counts; no "Show all" for two links
+    expect(screen.getByTestId('deeplink.list')).toHaveAttribute('data-calm-list', '');
+    expect(screen.getAllByTestId('deeplink.list.item')[0]).toHaveAttribute('data-calm-item', '');
+    expect(screen.queryByTestId('deeplink.overview.show-all')).toBeNull();
   });
 
-  it('shows the first ten links and how many more there are', async () => {
+  it('shows the first ten links and "Show all" to the sub-page of every link, which orders them', async () => {
     const t = await taskWorld();
     profile(t);
     const wgs = await workgroups(t, 11);
@@ -223,17 +232,91 @@ describe('the overview of one pull request', () => {
           [
             wg,
             await linkIn(t, wg, TASK, EXAMPLE, {
+              created_at: `2026-12-01T10:00:${String(index).padStart(2, '0')}.000Z`,
               outcome: 'merged',
-              outcome_at: `2026-12-02T10:00:${String(index).padStart(2, '0')}.000Z`,
+              outcome_at: '2026-12-02T10:00:00.000Z',
               watch: null,
             }),
           ] as const,
       ),
     );
     oneRead(t, links);
-    mount(t, SCREEN, PATH);
+    const { router } = mount(t, SCREEN, PATH);
     await waitFor(() => expect(screen.getAllByTestId('deeplink.hit')).toHaveLength(10));
-    expect(screen.getByTestId('deeplink.links.more')).toHaveTextContent('1 more links');
+    // the newest first: the link of the last workgroup leads
+    expect(screen.getAllByTestId('deeplink.hit')[0]).toHaveAttribute('data-wg', wgs[10]);
+    const all = screen.getByTestId('deeplink.overview.show-all');
+    expect(all).toHaveAttribute('href', `${PATH}/all`);
+    expect(all).toHaveTextContent('11');
+    fireEvent.click(all);
+    // the sub-page reads anew and lists every link in the shared shell, newest first
+    const page = await screen.findByTestId('deeplink.all');
+    expect(page).toHaveAttribute('data-calm-page', 'full-list');
+    expect(screen.getByTestId('deeplink.all.title')).toHaveTextContent(
+      'Every linked task of pull request DFXswiss/agent#1526',
+    );
+    await waitFor(() => expect(within(page).getAllByTestId('deeplink.hit')).toHaveLength(11));
+    expect(within(page).getAllByTestId('deeplink.hit')[0]).toHaveAttribute('data-wg', wgs[10]);
+    expect(screen.getByTestId('deeplink.all.count')).toHaveAttribute('data-count', '11');
+    // oldest first on request, in the address
+    fireEvent.change(screen.getByTestId('deeplink.all.sort'), { target: { value: 'oldest' } });
+    await waitFor(() => expect(within(page).getAllByTestId('deeplink.hit')[0]).toHaveAttribute('data-wg', wgs[0]));
+    expect(router.state.location.search).toBe('?sort=oldest');
+    // and back to the overview
+    fireEvent.click(screen.getByTestId('deeplink.all.back'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(PATH));
+  });
+
+  it('says on the sub-page what could not be searched, and that nothing is linked', async () => {
+    const t = await taskWorld();
+    profile(t);
+    base(t, [t.wg]);
+    oneRead(t, []);
+    const failing = await idOf('failing org');
+    profile(t, [failing, t.org]);
+    mount(t, SCREEN, `${PATH}/all`);
+    expect(screen.getByTestId('deeplink.all.empty')).toHaveAttribute('data-status', 'loading');
+    expect(await screen.findByTestId('deeplink.unchecked')).toHaveTextContent(
+      'One organization could not be searched right now.',
+    );
+    // the sub-page has no "Try again" of its own: its way back leads to the overview, which has it
+    expect(screen.queryByTestId('deeplink.retry')).toBeNull();
+    expect(screen.getByTestId('deeplink.all.empty')).toHaveTextContent(
+      'No task of the organizations and workgroups you read is linked to this pull request.',
+    );
+  });
+
+  it('names a count of more than one in the plural', async () => {
+    const t = await taskWorld();
+    profile(t);
+    // two workgroups with a link each that does not open
+    const [two] = await workgroups(t, 1);
+    base(t, [t.wg, two!]);
+    const here = await linkIn(t, t.wg, TASK, EXAMPLE);
+    const there = await linkIn(t, two!, TASK, EXAMPLE);
+    oneRead(t, [
+      [t.wg, { ...here, sealed: 'AAAA' }],
+      [two!, { ...there, sealed: 'AAAA' }],
+    ]);
+    // two workgroups whose keys the browser does not hold yet
+    const locked = await Promise.all([idOf('locked a'), idOf('locked b')]);
+    await t.world.batch(
+      t.ada,
+      locked.map((wg) => ({ type: 'wg_create' as const, wg, epoch: 1 })),
+    );
+    setLog(t.store, t.org, t.world.log!);
+    // two organizations that stay unverified
+    profile(t, [await idOf('failing a'), await idOf('failing b'), t.org]);
+    mount(t, SCREEN, PATH);
+    expect(await screen.findByTestId('deeplink.unchecked')).toHaveTextContent(
+      '2 organizations could not be searched right now.',
+    );
+    expect(screen.getByTestId('deeplink.locked')).toHaveTextContent(
+      '2 workgroups you read are still being unlocked for you and were not searched.',
+    );
+    expect(screen.getByTestId('deeplink.unverified')).toHaveTextContent(
+      '2 entries could not be verified and are not shown.',
+    );
   });
 
   it('says the same for a pull request nobody linked and for one the user cannot read', async () => {
@@ -272,9 +355,13 @@ describe('the overview of one pull request', () => {
     });
     mount(t, SCREEN, PATH);
     const unchecked = await screen.findByTestId('deeplink.unchecked');
-    expect(unchecked).toHaveTextContent('1 organizations could not be searched right now.');
-    expect(screen.getByTestId('deeplink.unverified')).toHaveTextContent('1 entries could not be verified');
-    expect(screen.getByTestId('deeplink.locked')).toHaveTextContent('1 workgroups you read are still being unlocked');
+    expect(unchecked).toHaveTextContent('One organization could not be searched right now.');
+    expect(screen.getByTestId('deeplink.unverified')).toHaveTextContent(
+      'One entry could not be verified and is not shown.',
+    );
+    expect(screen.getByTestId('deeplink.locked')).toHaveTextContent(
+      'One workgroup you read is still being unlocked for you and was not searched.',
+    );
     expect(screen.getByTestId('deeplink.none')).toBeInTheDocument();
     // the hub answers the link now; the failing organization stays unverified, which is still said
     oneRead(t, [[t.wg, link]]);
@@ -331,13 +418,17 @@ describe('the overview of one pull request', () => {
     ['a leading zero', '/github/DFXswiss/agent/pull/01526'],
     ['a word for the number', '/github/DFXswiss/agent/pull/abc'],
     ['an owner GitHub does not allow', '/github/DFX_swiss/agent/pull/1526'],
+    ['a malformed number on the sub-page', '/github/DFXswiss/agent/pull/0/all'],
   ])('says that an address with %s is no pull request address and reads nothing', async (_name, path) => {
     const t = await taskWorld();
     profile(t);
     oneRead(t, []);
     mount(t, SCREEN, path);
     const invalid = screen.getByTestId('deeplink.invalid');
-    expect(invalid).toHaveTextContent('This is not a pull request address');
+    // the shared frame of the error pages: its heading as an alert, the home link of "not available"
+    expect(screen.getByTestId('deeplink.invalid.title')).toHaveTextContent('This is not a pull request address');
+    expect(within(invalid).getByRole('alert')).toBeInTheDocument();
+    expect(within(invalid).getByTestId('deeplink.home')).toHaveTextContent('Go to the start page');
     expect(t.client.of('GET /v1/me/pr-involvement')).toHaveLength(0);
     fireEvent.click(within(invalid).getByTestId('deeplink.home'));
     expect(await screen.findByTestId('app')).toBeInTheDocument();
