@@ -121,3 +121,17 @@ Why they passed:
 - An obligation the hub opened from its own state reaches the task's session once a device reports the task's link of that pull request; until then it is recorded, shown on the link once joined and blocks the completion.
 - A task whose main session is not on the reporting device, or not running and not resumable, gets the instruction once a session of it runs there; the obligation is shown and blocks the completion meanwhile.
 - A merged link whose facts never read (a repository the task's identity can no longer read, a policy that does not load) keeps its task open with waiting `reviews` until a person closes the task: the platform fails closed.
+
+## Amendment (2026-12-17): the hub's carry-over record counts as Review 1 and Review 2
+
+David May, an owner of this repository, decided on 2026-12-17 after the analysis of task #1654 was explained to him, in his words: "macht das alles sinn? falls ja dann go" ([ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md), "Owner decision of 2026-12-17").
+
+- A carry-over record written by the hub counts as Review 1 / Review 2 of a new head when the hub proves the task's own diff did not change: the identical tree (also a message-only change), or the identical patch-id of the own diff against the merge base after a base move.
+- The record names the new head and carries the evidence: the older reviewed head, its review comment, and the tree SHA or the patch-id.
+- The hub writes such records only for tasks in the working mode `coordinator`, while its switch `coordinator_review_carry` is on (ADR-1468 sections 1 and 2).
+- A carried Review 2 counts only where the older head's Review 2 reports the integer defects 0 and, where the base names `review2_model`, names that model on every pass lane (decision 3).
+- The full suite still runs on the new head, and its light checks must pass there (decision 10).
+- Heads whose conflict resolution changed the own diff keep the reduced review of ADR-1193.
+- Everything else of this ADR stays strict: Review 1 and Review 2 do not run in parallel, and a Review 2 with any defect blocks the merge.
+- Decision 4 counts the record today: a merged head whose runs the hub carried owes no review.
+- Decisions 1 and 2 (`github.merge`, the device's check of auto-merge) and the Ready rule of ADR-1298 read only the review comments on GitHub and do not count the record yet; the gap and its follow-up are ADR-1468 section 6.

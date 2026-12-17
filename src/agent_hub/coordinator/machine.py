@@ -24,6 +24,14 @@ Every wait counts from the delivery of the job that started its step (`_began`).
 
 A job that fixes something counts one round; the round after `ROUNDS` asks the person instead. A fix job after which no
 new head comes within `FIX_WAIT` asks the person too. Every number is a constant of version 1 (ADR-1417 section 4).
+
+**Carry-over** (ADR-1468, switch `coordinator_review_carry`): a run without a review comment of the head counts the
+hub's judgement `carried` of that run (`State.carry`, written by `agent_hub.coordinator.carry`) as its review - the
+comment of the older head whose own diff the hub proved the same (`Review.carried_from`). While the switch is on and an
+older clean review of a run could carry (`Facts.carriable`), a newly observed head waits at most `CARRY_WAIT` for the
+judgement before the run's job is given. A carried Review 1 starts no light checks of the head (ADR-902 dispatches them
+on a Review 1 comment of the head): when they have no run `LIGHT_WAIT` after the judgement (`Facts.light_ran`), the head
+gets its own Review 1 (`State.own_review1`). A review comment of the head always wins over a carried one.
 """
 
 from __future__ import annotations
@@ -60,15 +68,63 @@ REVIEW_TRIES = 2
 REVIEW_WAIT = timedelta(hours=4)
 FIX_WAIT = timedelta(hours=2)
 CHECKS_WAIT = timedelta(hours=6)
+CARRIED, CHANGED, UNPROVEN = "carried", "changed", "unproven"
+OUTCOMES = (CARRIED, CHANGED, UNPROVEN)
+"""The hub's judgements of a run's carry-over (`Carry.outcome`, ADR-1468)."""
+TREE, PATCH_ID = "tree", "patch_id"
+EVIDENCE = (TREE, PATCH_ID)
+"""What proved a carried run's own diff the same: the identical tree, or the identical patch-id of the own diff."""
+CARRY_WAIT = timedelta(minutes=10)
+LIGHT_WAIT = timedelta(minutes=15)
 
 
 @dataclass(frozen=True)
 class Review:
-    """The newest A38 review comment of one run that names the head (`hub.core_review`)."""
+    """The newest A38 review comment of one run that names the head (`hub.core_review`), or the comment of an older
+    head the hub carried over to the head (`carried_from`: that older head; ADR-1468)."""
 
     result: str
     comment_id: int
     at: datetime
+    carried_from: str | None = None
+
+
+@dataclass(frozen=True)
+class Carry:
+    """The hub's judgement of one review run for the head (ADR-1468, `agent_hub.coordinator.carry`): whether the comment
+    `comment_id` of the older head `head` carries over, and its evidence - the tree SHA or the patch-id that both heads
+    share (`carried`); `changed` when the own diff differs, `unproven` when the hub could not prove it the same."""
+
+    run: int
+    outcome: str
+    head: str
+    comment_id: int
+    at: datetime
+    evidence: str | None = None
+    value: str | None = None
+
+    def json(self) -> dict[str, Any]:
+        return {
+            "run": self.run,
+            "outcome": self.outcome,
+            "head": self.head,
+            "comment_id": self.comment_id,
+            "at": format_time(self.at),
+            "evidence": self.evidence,
+            "value": self.value,
+        }
+
+    @staticmethod
+    def of(value: Mapping[str, Any]) -> Carry:
+        return Carry(
+            run=value["run"],
+            outcome=value["outcome"],
+            head=value["head"],
+            comment_id=value["comment_id"],
+            at=parse_time(value["at"]),
+            evidence=value["evidence"],
+            value=value["value"],
+        )
 
 
 @dataclass(frozen=True)
@@ -88,6 +144,11 @@ class Facts:
     review2: Review | None
     turn_ended: bool
     fixer: bool
+    carriable: frozenset[int] = frozenset()
+    """The runs an older clean review could carry over to the head while the switch is on (ADR-1468)."""
+    light_ran: bool = False
+    """The light checks of the trusted lifecycle have a run on the head (`light_missing` false in auto-merge's facts of
+    the head)."""
 
     @property
     def labelled(self) -> bool:
@@ -111,6 +172,9 @@ class Order:
     report: bool = False
     delivered_at: datetime | None = None
     session_id: UUID | None = None
+    carried: tuple[str | None, str | None] = (None, None)
+    """The older head each review of `comments` was carried over from (Review 1, Review 2), None for a review of the
+    head itself (ADR-1468)."""
 
     def json(self) -> dict[str, Any]:
         return {
@@ -126,11 +190,13 @@ class Order:
             "report": self.report,
             "delivered_at": None if self.delivered_at is None else format_time(self.delivered_at),
             "session_id": None if self.session_id is None else str(self.session_id),
+            "carried": list(self.carried),
         }
 
     @staticmethod
     def of(value: Mapping[str, Any]) -> Order:
         labels, delivered, session = value["labels"], value["delivered_at"], value["session_id"]
+        carried = value.get("carried") or (None, None)  # a job of a state written before ADR-1468 names none
         return Order(
             id=UUID(value["id"]),
             kind=value["kind"],
@@ -144,6 +210,7 @@ class Order:
             report=value["report"],
             delivered_at=None if delivered is None else parse_time(delivered),
             session_id=None if session is None else UUID(session),
+            carried=(carried[0], carried[1]),
         )
 
 
@@ -160,11 +227,19 @@ class State:
     since: datetime | None = None
     closed_head: bool = False
     order: Order | None = field(default=None)
+    carry: tuple[Carry, ...] = ()
+    """The hub's judgements of the head's review runs, at most one per run (ADR-1468)."""
+    own_review1: bool = False
+    """The head needs its own Review 1: its light checks did not start on the carried one (module docstring)."""
 
     @property
     def waiting(self) -> bool:
         """The state holds a job not delivered yet."""
         return self.order is not None and self.order.delivered_at is None
+
+    def judged(self, run: int) -> Carry | None:
+        """The hub's judgement of review run `run` for the head, None while it has none."""
+        return next((found for found in self.carry if found.run == run), None)
 
     def json(self, now: datetime) -> dict[str, Any]:
         return {
@@ -178,6 +253,8 @@ class State:
             "since": None if self.since is None else format_time(self.since),
             "closed_head": self.closed_head,
             "order": None if self.order is None else self.order.json(),
+            "carry": [found.json() for found in self.carry],
+            "own_review1": self.own_review1,
         }
 
     @staticmethod
@@ -185,6 +262,7 @@ class State:
         if not value:
             return State()
         since, order = value["since"], value["order"]
+        carry = tuple(Carry.of(found) for found in value.get("carry") or ())  # none in a state before ADR-1468
         return State(
             step=value["step"],
             repo=value["repo"],
@@ -195,6 +273,8 @@ class State:
             since=None if since is None else parse_time(since),
             closed_head=value["closed_head"],
             order=None if order is None else Order.of(order),
+            carry=carry,
+            own_review1=value.get("own_review1") is True,
         )
 
 
@@ -218,17 +298,45 @@ def decide(facts: Facts | None, state: State, now: datetime, make_id: MakeId) ->
 
 
 def _head(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
-    """The steps of the head (module docstring, points 4 to 6)."""
+    """The steps of the head (module docstring, points 4 to 6, and "Carry-over")."""
     if facts.mergeable == "conflict":
         return _conflict(facts, state, now, make_id)
-    for run, review in ((1, facts.review1), (2, facts.review2)):
+    first = _carried(facts, state, 1)
+    if first is not None and first.carried_from is not None and not facts.light_ran:
+        judged = cast(Carry, state.judged(1))
+        if now - judged.at > LIGHT_WAIT:  # the carried Review 1 started no light checks: the head gets its own
+            state, first = replace(state, own_review1=True), None
+    reviews = {1: first, 2: _carried(facts, state, 2)}
+    for run in (1, 2):
+        review = reviews[run]
+        if review is None and _awaits_carry(facts, state, run, now):
+            return state
         if review is None or review.result == INVALID:
-            return _review(facts, state, run, now, make_id)
+            return _review(facts, state, run, now, make_id, reviews=reviews)
         if review.result == DEFECTS:
             if _fixing(state, FIX_REVIEW, review.comment_id):
                 return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)
             return _round(state, FIX_REVIEW, now, make_id, run=run, comment_id=review.comment_id)
-    return _checks(facts, state, now, make_id)
+    return _checks(facts, state, now, make_id, reviews)
+
+
+def _carried(facts: Facts, state: State, run: int) -> Review | None:
+    """The review of run `run` the head counts (module docstring, "Carry-over"): its own comment, else the hub's
+    judgement `carried` of the run - for Review 1 only while the head needs no own Review 1 -, else None."""
+    own = facts.review1 if run == 1 else facts.review2
+    judged = state.judged(run)
+    if own is not None or judged is None or judged.outcome != CARRIED or (run == 1 and state.own_review1):
+        return own
+    return Review(NO_DEFECT, judged.comment_id, judged.at, carried_from=judged.head)
+
+
+def _awaits_carry(facts: Facts, state: State, run: int, now: datetime) -> bool:
+    """A newly observed head waits for the hub's judgement of run `run` (module docstring, "Carry-over"): an older
+    clean review could carry over, no judgement is there yet, and `CARRY_WAIT` has not passed since the head was
+    observed."""
+    if run not in facts.carriable or state.judged(run) is not None or state.step != OBSERVE:
+        return False
+    return now - cast(datetime, state.since) <= CARRY_WAIT
 
 
 def _conflict(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
@@ -240,37 +348,49 @@ def _conflict(facts: Facts, state: State, now: datetime, make_id: MakeId) -> Sta
     return _round(state, CONFLICT, now, make_id)
 
 
-def _review(facts: Facts, state: State, run: int, now: datetime, make_id: MakeId) -> State:
-    """Review run `run` has no valid result for the head (module docstring, point 5)."""
+def _review(
+    facts: Facts, state: State, run: int, now: datetime, make_id: MakeId, *, reviews: Mapping[int, Review | None]
+) -> State:
+    """Review run `run` has no valid result for the head (module docstring, point 5); `reviews` the reviews the head
+    counts (`_carried`)."""
     kind, review = (REVIEW_1, facts.review1) if run == 1 else (REVIEW_2, facts.review2)
     if state.step != kind:
-        return _order(state, now, make_id, kind, tries=1, **_review_facts(facts, run))
+        return _order(state, now, make_id, kind, tries=1, **_review_facts(facts, run, reviews))
     began = _began(state)
     fresh_invalid = review is not None and review.at >= began  # an invalid record from before the job is no result
     if not fresh_invalid and now - began <= REVIEW_WAIT:
         return state
     if state.tries >= REVIEW_TRIES:
         return _ask(state, now, make_id, NO_VERDICT, run=run)
-    return _order(state, now, make_id, kind, tries=state.tries + 1, **_review_facts(facts, run))
+    return _order(state, now, make_id, kind, tries=state.tries + 1, **_review_facts(facts, run, reviews))
 
 
-def _review_facts(facts: Facts, run: int) -> dict[str, Any]:
-    """What the job of review run 2 names: Review 1's comment, the labels with `ci` while a draft lacks it (ADR-902) and
-    whether the head needs the local CI report of a private repository (ADR-655)."""
+def _review_facts(facts: Facts, run: int, reviews: Mapping[int, Review | None]) -> dict[str, Any]:
+    """What the job of review run 2 names: Review 1's comment (and the older head it was carried over from), the labels
+    with `ci` while a draft lacks it (ADR-902) and whether the head needs the local CI report of a private repository
+    (ADR-655)."""
     if run == 1:
         return {"run": 1}
-    review1 = cast(Review, facts.review1)  # run 2 is ordered only after a clean Review 1
+    review1 = cast(Review, reviews[1])  # run 2 is ordered only after a clean Review 1
     labels = (*facts.labels, "ci") if facts.draft and not facts.labelled else None
-    return {"run": 2, "comments": (review1.comment_id,), "labels": labels, "report": facts.private}
+    return {
+        "run": 2,
+        "comments": (review1.comment_id,),
+        "labels": labels,
+        "report": facts.private,
+        "carried": (review1.carried_from, None),
+    }
 
 
-def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId) -> State:
+def _checks(facts: Facts, state: State, now: datetime, make_id: MakeId, reviews: Mapping[int, Review | None]) -> State:
     """Both reviews of the head are clean (module docstring, point 6)."""
     if facts.ci == "success":
         if state.closed_head:
             return state if state.step == DONE else _step(state, DONE, now)
-        comments = (cast(Review, facts.review1).comment_id, cast(Review, facts.review2).comment_id)
-        return replace(_order(state, now, make_id, CLOSING, comments=comments), closed_head=True)
+        review1, review2 = cast(Review, reviews[1]), cast(Review, reviews[2])
+        comments = (review1.comment_id, review2.comment_id)
+        carried = (review1.carried_from, review2.carried_from)
+        return replace(_order(state, now, make_id, CLOSING, comments=comments, carried=carried), closed_head=True)
     if facts.ci == "failure":
         if _fixing(state, FIX_CHECKS):
             return _waited(state, now, FIX_WAIT, NO_PUSH, make_id)

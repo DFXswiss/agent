@@ -119,6 +119,11 @@ def _review(order: Order, repo: str, number: int) -> list[str]:
             " review-scope as your rules say; for the class merge or markdown give the subagent the reduced review"
             " prompt it writes instead of the prompt below."
         )
+    elif order.carried[0] is not None:
+        steps.append(
+            f"0. Review 1 of head {_short(order.carried[0])} (comment {order.comments[0]}) carries over to this head:"
+            " the hub proved its own diff unchanged (ADR-1468)."
+        )
     else:
         steps.append(f"0. Review 1 of this head reports no defect (comment {order.comments[0]}).")
         if order.labels is not None:
@@ -166,14 +171,28 @@ def _ask(order: Order, repo: str, number: int) -> list[str]:
     ]
 
 
+CARRIED_LINE = (
+    "- Carried over: the A38 record {comment} of head {head}, whose own diff the hub proved unchanged (ADR-1468)"
+)
+"""The fact line of an A38 record the hub carried over to the closed head; a reader of the pull request and the
+measurement of ADR-1468 count carried heads by it."""
+
+
 def closing_comment(order: Order, repo: str, number: int) -> str:
     """The closing comment of the job `closing` (module docstring): one visible sentence, the facts in `<details>`. It
     links the two A38 records by their comment IDs and restates no review result: the platform refuses a comment that
-    reports review results outside a marked A38 record (`github.comment`, `comment_rules=review_unmarked`)."""
+    reports review results outside a marked A38 record (`github.comment`, `comment_rules=review_unmarked`). An A38
+    record of an older head that the hub carried over to the head is named with that head (`CARRIED_LINE`)."""
     review1, review2 = order.comments
+    carried = [
+        CARRIED_LINE.format(comment=comment, head=head)
+        for comment, head in zip(order.comments, order.carried, strict=True)
+        if head is not None
+    ]
+    where = "of this head" if not carried else "that count for this head"
     return "\n".join(
         (
-            f"Finished at head {_short(order.head)}: both A38 records of this head are posted above and every check of"
+            f"Finished at head {_short(order.head)}: both A38 records {where} are posted above and every check of"
             " the head passed.",
             "",
             "<details>",
@@ -182,6 +201,7 @@ def closing_comment(order: Order, repo: str, number: int) -> str:
             f"- Pull request: {repo}#{number}",
             f"- Head: {order.head}",
             f"- A38 records: comments {review1} and {review2}",
+            *carried,
             "- Checks: success",
             "- Written by the coordinator of agent.dfx.swiss from the hub's records.",
             "",

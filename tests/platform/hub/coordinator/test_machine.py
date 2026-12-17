@@ -211,6 +211,97 @@ def test_the_state_survives_its_json() -> None:
     assert State.of(step(facts(turn_ended=False), State()).json(NOW)).order is None
 
 
+def judged(run: int, outcome: str = machine.CARRIED, at: datetime = NOW, **values: object) -> machine.Carry:
+    """The hub's judgement of `run` for the head: the comment 200 + run of the older head `OTHER`."""
+    return machine.Carry(run, outcome, OTHER, 200 + run, at, **values)  # type: ignore[arg-type]
+
+
+def observed(*carry: machine.Carry) -> State:
+    """A newly observed head with the hub's judgements."""
+    return replace(step(facts(turn_ended=False), State()), carry=carry)
+
+
+def test_a_carried_review_counts_as_the_head_s_and_its_jobs_name_it() -> None:
+    """ADR-1468: a run without a comment of the head counts the hub's judgement `carried`; Review 2's job and the
+    closing job name the older head; a comment of the head wins over a carried one."""
+    both = observed(judged(1, evidence=machine.TREE, value="t" * 40), judged(2, evidence=machine.PATCH_ID))
+    found = facts(carriable=frozenset({1, 2}), light_ran=True)
+    waiting = step(replace(found, ci="pending"), both)
+    assert (waiting.step, waiting.order) == ("checks", None)  # no review job: both reviews carried
+    closing = step(replace(found, ci="success"), waiting)
+    assert closing.order is not None
+    assert (closing.order.kind, closing.order.comments, closing.order.carried) == (
+        "closing",
+        (201, 202),
+        (OTHER, OTHER),
+    )
+    one = step(facts(light_ran=True), observed(judged(1)))
+    assert one.order is not None
+    assert (one.order.kind, one.order.comments, one.order.carried) == ("review_2", (201,), (OTHER, None))
+    own = step(facts(review1=clean(1), light_ran=True), observed(judged(1)))
+    assert own.order is not None
+    assert (own.order.comments, own.order.carried) == ((101,), (None, None))  # the head's own comment wins
+    for outcome in (machine.CHANGED, machine.UNPROVEN):
+        given = step(facts(carriable=frozenset({1})), observed(judged(1, outcome)))
+        assert given.order is not None
+        assert given.order.kind == "review_1"  # only `carried` counts
+
+
+def test_a_new_head_waits_for_the_judgement_a_while() -> None:
+    """While an older clean review could carry over and the hub has not judged the run, a newly observed head waits at
+    most `CARRY_WAIT`; a run nothing could carry, or a later step, does not wait."""
+    found = facts(carriable=frozenset({1, 2}))
+    start = observed()
+    assert step(found, start, machine.CARRY_WAIT) == start
+    late = step(found, start, machine.CARRY_WAIT + timedelta(seconds=1))
+    assert late.order is not None
+    assert late.order.kind == "review_1"
+    nothing = step(facts(carriable=frozenset({2})), start)
+    assert nothing.order is not None
+    assert nothing.order.kind == "review_1"  # run 1 has nothing to carry
+    half = observed(judged(1))
+    assert step(replace(found, light_ran=True), half) == half  # run 2 is still judged
+    moved = step(replace(found, light_ran=True), replace(half, step=machine.CHECKS))
+    assert moved.order is not None
+    assert moved.order.kind == "review_2"  # no longer in `observe`: no wait
+
+
+def test_a_carried_review_1_without_light_checks_gets_the_head_its_own() -> None:
+    """ADR-902 starts the light checks on a Review 1 comment of the head: when they have no run `LIGHT_WAIT` after the
+    judgement, the head gets its own Review 1, and the carried one no longer counts for it."""
+    both = observed(judged(1), judged(2))
+    found = facts(carriable=frozenset({1, 2}), ci="pending")
+    within = step(found, both, machine.LIGHT_WAIT)
+    assert (within.step, within.own_review1) == ("checks", False)
+    own = step(found, within, machine.LIGHT_WAIT + timedelta(seconds=1))
+    assert own.order is not None
+    assert (own.step, own.own_review1, own.order.kind) == ("review_1", True, "review_1")
+    delivered_own = delivered(own)
+    assert step(found, delivered_own, machine.LIGHT_WAIT * 2) == delivered_own  # waits for its own Review 1
+    reviewed = step(replace(found, review1=clean(1), ci="success"), delivered_own, machine.LIGHT_WAIT * 2)
+    assert reviewed.order is not None
+    assert (reviewed.order.kind, reviewed.order.carried) == ("closing", (None, OTHER))
+    ran = step(replace(found, light_ran=True), both, machine.LIGHT_WAIT * 4)
+    assert (ran.step, ran.own_review1) == ("checks", False)  # the light checks ran: the carry stands
+
+
+def test_the_judgements_survive_the_json_and_an_older_state_reads() -> None:
+    carry = (judged(1, evidence=machine.TREE, value="t" * 40), judged(2, machine.CHANGED))
+    state = replace(observed(*carry), own_review1=True)
+    assert State.of(state.json(NOW)) == state
+    older = state.json(NOW)
+    del older["carry"], older["own_review1"]
+    assert State.of(older) == replace(state, carry=(), own_review1=False)
+    ordered = step(facts(light_ran=True), observed(judged(1)))
+    assert ordered.order is not None
+    stored = ordered.json(NOW)
+    assert State.of(stored) == ordered
+    del stored["order"]["carried"]
+    assert State.of(stored).order.carried == (None, None)  # type: ignore[union-attr]
+    assert machine.OUTCOMES == ("carried", "changed", "unproven")
+    assert machine.EVIDENCE == ("tree", "patch_id")
+
+
 def _order(kind: str, **params: object) -> Order:
     return Order(id=UUID(int=1), kind=kind, head=HEAD, at=NOW, **params)  # type: ignore[arg-type]
 
@@ -258,6 +349,23 @@ def test_every_job_has_the_hub_s_text() -> None:
     # Ready as today: nothing is requested where the repository's guard owns Ready (lifecycle.auto_ready)
     assert texts.READY in closing
     assert "request nothing - the guard or a person marks it ready" in closing
+
+
+def test_the_texts_name_a_carried_review() -> None:
+    """ADR-1468: Review 2's job names the carried Review 1 with its older head; the closing comment names each carried
+    A38 record with its head and still restates no review result (`review_unmarked`)."""
+    review2 = texts.text(_order("review_2", run=2, comments=(201,), carried=(OTHER, None)), REPO, 7)
+    assert f"0. Review 1 of head {OTHER[:12]} (comment 201) carries over to this head" in review2
+    order = _order("closing", comments=(201, 102), carried=(OTHER, None))
+    comment = texts.closing_comment(order, REPO, 7)
+    assert comment.splitlines()[0] == (
+        f"Finished at head {HEAD[:12]}: both A38 records that count for this head are posted above and every check of"
+        " the head passed."
+    )
+    assert texts.CARRIED_LINE.format(comment=201, head=OTHER) in comment
+    assert "102 of head" not in comment
+    assert "Review 1" not in comment
+    assert "Review 2" not in comment
 
 
 def test_every_question_names_its_reason() -> None:

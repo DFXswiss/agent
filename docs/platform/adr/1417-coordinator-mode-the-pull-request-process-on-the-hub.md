@@ -96,6 +96,7 @@ The steps, in the order of today's process:
 
 A round that would exceed `ROUNDS` asks the person (`rounds`) instead of waking the session.
 Every new head goes through both review runs again, as today; the reduced review of a merge-only or Markdown-only head (ADR-1193) is part of the job `review_1`, as it is part of the session's work today.
+With the switch `coordinator_review_carry` on, a run the hub carried over to the head - its own diff proved unchanged against the head of a clean review - needs no review job ([ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md)).
 
 ### 4. The constants of version 1
 

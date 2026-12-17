@@ -1,0 +1,320 @@
+"""The carry-over of Review 1 and Review 2 in the working mode `coordinator` (ADR-1468; switch
+`coordinator_review_carry` of `agent_hub.features`).
+
+The owner's decision of 2026-12-17 (ADR-1153 amended): a carry-over record written by the hub counts as Review 1 /
+Review 2 of a new head when the hub proves that the task's own diff did not change. This module writes that record.
+
+- **Candidates** (`candidates`): for each review run the newest A38 review comment of the pull request's author on
+  another head (`hub.core_review`, the author's comments only, as the guard counts them); a run whose newest comment
+  reports no defect may carry over to the head.
+- **Judged** (`judge`): with the hub's read-only App (ADR-1137), never with a device. First the tree of both heads
+  (`GET /repos/{repo}/git/commits/{sha}`): the same tree - a message-only change, or a head that changes nothing - is
+  `carried` with the evidence `tree`. Else the own diff of each head against the base branch (`GET
+  /repos/{repo}/compare/{base}...{sha}`: the diff from the merge base to the head, so a base that moved is no change):
+  the same `patch_id` is `carried` with the evidence `patch_id`, another one `changed`. A comparison that may be cut
+  (`MAX_FILES` files, a next page) or a file without a patch (binary, too large, a mode change) proves nothing:
+  `unproven`. Review 2 carries over only when its comment's block names the older head with the integer defects 0 and,
+  where the approval policy names the model of Review 2 for the base, that model on every pass lane (ADR-1153) - else
+  `unproven`. A read the budget holds ends the pass (`HOLDING`); a transient failure (`TRANSIENT`) records nothing, so
+  the next pass reads again; any other failure is `unproven`.
+- **The patch-id** (`patch_id`): the normalisation of `git patch-id --stable` on GitHub's patches - each file's hunks
+  without their line numbers and every line without whitespace, the files in the order of their names, hashed with
+  SHA-256 together with each file's status and names. Two heads with the same patch-id show a reviewer the same diff;
+  a change of the base inside a hunk's context changes it.
+- **Kept** (`keep`): the judgement of each run in the mode's driver state of the task (`machine.State.carry`), only
+  while the state is still at the judged head; the history of `hub.task_mode` keeps every earlier state (E-66). The hub
+  keeps no code (E-67): tree SHAs, patch-ids, head SHAs and comment IDs only; a comparison is read without the ETag
+  cache (`GitHubApp.rest` `keep` false), so its patches leave the process with the judgement.
+- **Due** (`due`, `judge_due`): in the reader's pass, on its loop and budget, at most every `PASS_SECONDS` and
+  `PER_PASS` tasks at a time, while the switch is on: the tasks with the mode on whose state is at the pull request's
+  current head and lacks a judgement of a run that has a candidate and no review comment of the head.
+- **Counted** (`covered`): a merge obligation of ADR-1153 counts a carried run as the review of the merged head
+  (`agent_hub.tasks.obligations`).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import datetime
+from typing import Any, cast
+from urllib.parse import quote
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.automerge.rules import policy
+from agent_hub.automerge.rules.read import is_holding
+from agent_hub.automerge.rules.review import model_named
+from agent_hub.db.pool import transaction
+from agent_hub.features import COORDINATOR_REVIEW_CARRY
+from agent_hub.modes import store as modes
+from agent_hub.pulls.a38_reviews import ReviewError, parse_review_block
+from agent_hub.pulls.github_app import GitHubApp, GitHubAppError
+from agent_hub.sessions.taskstate import TaskRow
+
+from . import machine, store
+from .machine import CARRIED, CHANGED, PATCH_ID, TREE, UNPROVEN, Carry, State
+
+Connection = psycopg.Connection[Any]
+MAX_FILES = 300
+"""GitHub's comparison lists at most this many files: a list that long may be cut."""
+PER_PASS = 5
+PASS_SECONDS = 30.0
+TRANSIENT = frozenset({"unavailable", "timeout", "unreachable"})
+"""Failures that record nothing: the next pass reads again (module docstring, "Judged")."""
+SHA = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})")
+_HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+\d+(?:,\d+)? @@")
+_CANDIDATES = (
+    "SELECT DISTINCT ON (run) run, comment_id, head_sha, result FROM hub.core_review WHERE repo_id = %s"
+    " AND number = %s AND author = %s AND head_sha IS NOT NULL AND head_sha <> %s"
+    " ORDER BY run, at DESC, comment_id DESC"
+)
+_OWN = "SELECT DISTINCT run FROM hub.core_review WHERE repo_id = %s AND number = %s AND head_sha = %s"
+_DUE = (
+    "SELECT tm.task_id, tm.driver_state, x.full_name, x.repo_id, x.number, x.head_sha, x.base, x.author"
+    " FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id JOIN LATERAL (SELECT r.full_name, p.repo_id,"
+    " p.number, p.head_sha, p.base, p.author, p.state FROM hub.core_pull_task ct JOIN hub.core_pull p"
+    " ON p.repo_id = ct.repo_id AND p.number = ct.number JOIN hub.core_repo r ON r.id = p.repo_id"
+    " WHERE ct.task_id = tm.task_id AND (ct.role = 'created' OR ct.source = 'title') AND r.full_name IS NOT NULL"
+    " AND r.unlisted_at IS NULL ORDER BY p.number DESC, p.read_at DESC LIMIT 1) x ON true"
+    " WHERE tm.mode = %s AND tm.state = 'on' AND t.state <> 'closed' AND x.state = 'open'"
+    " AND tm.driver_state->>'head' = x.head_sha AND tm.driver_state->>'step' NOT IN ('done', 'closed')"
+    " AND jsonb_array_length(coalesce(tm.driver_state->'carry', '[]'::jsonb)) < 2"
+    " AND tm.task_id > %s ORDER BY tm.task_id LIMIT %s"
+)
+"""The tasks of `due` (the pull request of `store.facts`), in turn by their IDs from the one after the last judged."""
+_CARRIED = (
+    "SELECT tm.driver_state->'carry' FROM hub.core_pull p JOIN hub.core_pull_task ct ON ct.repo_id = p.repo_id"
+    " AND ct.number = p.number JOIN hub.task_mode tm ON tm.task_id = ct.task_id AND tm.mode = %s"
+    " WHERE p.repo_id = %s AND p.number = %s AND tm.driver_state->>'head' = p.head_sha"
+    " AND tm.driver_state->>'number' = p.number::text"
+)
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """The newest clean review comment of a run on another head (module docstring, "Candidates")."""
+
+    run: int
+    comment_id: int
+    head: str
+
+
+def candidates(connection: Connection, repo_id: UUID, number: int, head: str, author: str) -> dict[int, Candidate]:
+    """The runs whose newest review comment of the pull request's author on another head reports no defect, with it."""
+    rows = connection.execute(_CANDIDATES, (repo_id, number, author, head)).fetchall()
+    return {
+        int(row[0]): Candidate(int(row[0]), int(row[1]), str(row[2])) for row in rows if row[3] == machine.NO_DEFECT
+    }
+
+
+def patch_id(files: object) -> str | None:
+    """The patch-id of an own diff from GitHub's file list of a comparison (module docstring, "The patch-id"); None
+    when the list may be cut or a file names no patch: nothing is proven then. A rename without a change has no patch
+    and counts with an empty one."""
+    if not isinstance(files, list) or len(files) >= MAX_FILES:
+        return None
+    parts: list[tuple[str, str]] = []
+    for item in files:
+        if not isinstance(item, dict):
+            return None
+        name, status, previous, patch = (item.get(key) for key in ("filename", "status", "previous_filename", "patch"))
+        if not isinstance(name, str) or not isinstance(status, str) or not isinstance(previous, str | None):
+            return None
+        if patch is None and status == "renamed" and item.get("changes") == 0:
+            patch = ""
+        if not isinstance(patch, str):
+            return None
+        lines = ("@@" if _HUNK.match(line) else "".join(line.split()) for line in patch.split("\n"))
+        text = "\0".join((status, previous or "", name, *lines))
+        parts.append((name, hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()))
+    joined = "\n".join(f"{name}\0{digest}" for name, digest in sorted(parts))
+    return hashlib.sha256(joined.encode("utf-8", "surrogatepass")).hexdigest()
+
+
+@dataclass(frozen=True)
+class Due:
+    """A task whose head lacks the judgement of a run (module docstring, "Due")."""
+
+    task_id: UUID
+    repo: str
+    repo_id: UUID
+    number: int
+    base: str
+    head: str
+    runs: tuple[Candidate, ...]
+
+
+def due(connection: Connection, limit: int = PER_PASS, after: UUID = store.FIRST) -> list[Due]:
+    """At most `limit` tasks that are due (module docstring, "Due"), from the one after `after` on."""
+    found: list[Due] = []
+    for row in connection.execute(_DUE, (store.MODE, after, limit)).fetchall():
+        task_id, state, repo, repo_id, number, head, base, author = row
+        judged = State.of(state)
+        own = {int(run[0]) for run in connection.execute(_OWN, (repo_id, number, head)).fetchall()}
+        runs = tuple(
+            candidate
+            for run, candidate in sorted(candidates(connection, repo_id, number, head, author).items())
+            if run not in own and judged.judged(run) is None
+        )
+        if runs:
+            found.append(Due(cast(UUID, task_id), str(repo), cast(UUID, repo_id), int(number), str(base), head, runs))
+    return found
+
+
+class Reads:
+    """The reads of one task's judgement over the reader's App client, each address once (`judge`)."""
+
+    def __init__(self, app: GitHubApp, item: Due) -> None:
+        self.app = app
+        self.item = item
+        self.trees: dict[str, str | None] = {}
+        self.diffs: dict[str, str | None] = {}
+
+    async def tree(self, sha: str) -> str | None:
+        """The tree SHA of a commit, None out of form."""
+        if sha not in self.trees:
+            data = (await self.app.rest(f"/repos/{self.item.repo}/git/commits/{sha}")).data
+            tree = data.get("tree") if isinstance(data, dict) else None
+            value = tree.get("sha") if isinstance(tree, dict) else None
+            self.trees[sha] = value if isinstance(value, str) and SHA.fullmatch(value) else None
+        return self.trees[sha]
+
+    async def diff(self, sha: str) -> str | None:
+        """The patch-id of the head's own diff against the base branch (`patch_id`), read without the ETag cache."""
+        if sha not in self.diffs:
+            base = quote(self.item.base, safe="")
+            answer = await self.app.rest(f"/repos/{self.item.repo}/compare/{base}...{sha}", keep=False)
+            data = answer.data
+            files = data.get("files") if isinstance(data, dict) and not answer.has_next else None
+            self.diffs[sha] = patch_id(files)
+        return self.diffs[sha]
+
+    async def review2_counts(self, found: Candidate) -> bool:
+        """Review 2's comment names the older head with the integer defects 0 and, where the approval policy names the
+        model of Review 2 for the base, that model on every pass lane (module docstring, "Judged")."""
+        data = (await self.app.rest(f"/repos/{self.item.repo}/issues/comments/{found.comment_id}")).data
+        body = data.get("body") if isinstance(data, dict) else None
+        try:
+            payload = parse_review_block(body if isinstance(body, str) else "")
+        except ReviewError:
+            return False
+        defects, named = payload.get("defects"), payload.get("head")
+        if type(defects) is not int or defects != 0 or not isinstance(named, str):
+            return False
+        if named.lower() != found.head.lower():
+            return False
+        model = _model(self.item.repo, self.item.base)
+        return model is None or model_named(payload, model)
+
+
+def _model(repo: str, base: str) -> str | None:
+    """The model of Review 2 the approval policy names for the base (`rules.guard._model`); None when it names none or
+    does not load."""
+    try:
+        return policy.load().review2_model(repo, base)
+    except ValueError:
+        return None
+
+
+async def _judged(reads: Reads, found: Candidate, now: datetime) -> Carry:
+    """The judgement of one run (module docstring, "Judged")."""
+    head = reads.item.head
+    judged = Carry(found.run, UNPROVEN, found.head, found.comment_id, now)
+    if found.run == 2 and not await reads.review2_counts(found):
+        return judged
+    tree = await reads.tree(head)
+    if tree is not None and tree == await reads.tree(found.head):
+        return replace(judged, outcome=CARRIED, evidence=TREE, value=tree)
+    mine = await reads.diff(head)
+    theirs = await reads.diff(found.head)
+    if mine is None or theirs is None:
+        return judged
+    if mine == theirs:
+        return replace(judged, outcome=CARRIED, evidence=PATCH_ID, value=mine)
+    return replace(judged, outcome=CHANGED, evidence=PATCH_ID)
+
+
+async def judge(app: GitHubApp, item: Due, now: datetime) -> list[Carry] | None:
+    """The judgement of each run of `item` (module docstring, "Judged"); None after a transient failure (nothing is
+    recorded); a failure the budget holds is raised."""
+    reads = Reads(app, item)
+    try:
+        return [await _judged(reads, found, now) for found in item.runs]
+    except GitHubAppError as error:
+        if is_holding(error):
+            raise
+        if error.code in TRANSIENT:
+            return None
+        return [Carry(found.run, UNPROVEN, found.head, found.comment_id, now) for found in item.runs]
+
+
+def keep(connection: Connection, task_id: UUID, head: str, judged: Sequence[Carry], now: datetime) -> bool:
+    """Keep the judgements in the task's driver state while it is at `head` (module docstring, "Kept"); whether it
+    changed. A row another transaction holds is left to the next pass."""
+    row = connection.execute(store.ROW, (task_id, store.MODE)).fetchone()
+    if row is None:
+        return False
+    state = State.of(row[0])
+    new = tuple(found for found in judged if state.judged(found.run) is None)
+    if state.head != head or not new:
+        return False
+    after = replace(state, carry=state.carry + new)
+    modes.keep_hub_driver(connection, TaskRow(*row[1:]), store.MODE, after.json(now), now=now, audited=False)
+    return True
+
+
+_last: list[float | None] = [None]
+"""The time of this process's last pass (`judge_due`); a new process judges at its first pass."""
+_after: list[UUID] = [store.FIRST]
+"""The last task of the pass before: the next pass goes on after it, so every task is judged in turn."""
+
+
+async def judge_due(context: Any, app: GitHubApp) -> int:
+    """One pass of judgements in the reader's pass (module docstring, "Due"); the number of tasks it changed."""
+    if not context.config.features.enabled(COORDINATOR_REVIEW_CARRY):
+        return 0
+    now = store.in_ms(context.clock())
+    last = _last[0]
+    if last is not None and now.timestamp() - last < PASS_SECONDS:
+        return 0
+    _last[0] = now.timestamp()
+    with transaction(context.pool) as connection:
+        found = due(connection, PER_PASS, _after[0])
+    _after[0] = found[-1].task_id if len(found) == PER_PASS else store.FIRST
+    kept = 0
+    for item in found:
+        judged = await judge(app, item, now)
+        if judged is None:
+            continue
+        with transaction(context.pool) as connection:
+            kept += keep(connection, item.task_id, item.head, judged, now)
+    return kept
+
+
+def carried_runs(connection: Connection, repo_id: UUID, number: int) -> frozenset[int]:
+    """The review runs the hub carried over to the current head of a core pull request - for a merged one the merged
+    head - in the driver state of a task with the mode that links it (module docstring, "Counted")."""
+    runs: set[int] = set()
+    for (carry,) in connection.execute(_CARRIED, (store.MODE, repo_id, number)).fetchall():
+        for found in carry or ():
+            if isinstance(found, Mapping) and found.get("outcome") == CARRIED:
+                runs.add(int(found["run"]))
+    return frozenset(runs)
+
+
+def covered(connection: Connection, pull: tuple[UUID, int], review1: str, review2: str) -> tuple[str, str]:
+    """The review facts of a merged core pull request with its carried runs counted (module docstring, "Counted"): a
+    Review 1 or Review 2 that is `missing` or `stale` at the merged head is `ok` / `clean` where the hub carried that
+    run over to the head; every other word stays."""
+    if review1 not in ("missing", "stale") and review2 not in ("missing", "stale"):
+        return review1, review2
+    runs = carried_runs(connection, *pull)
+    if 1 in runs and review1 in ("missing", "stale"):
+        review1 = "ok"
+    if 2 in runs and review2 in ("missing", "stale"):
+        review2 = "clean"
+    return review1, review2

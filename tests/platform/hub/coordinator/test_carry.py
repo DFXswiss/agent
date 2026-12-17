@@ -1,0 +1,492 @@
+"""U-HUB-coordinator carry-over: the hub's judgement whether Review 1 and Review 2 of an older head carry over to a new
+head with the same own diff (ADR-1468; `agent_hub.coordinator.carry`), the machine's use of it through the sweep, and
+the merge obligations that count it (`agent_hub.tasks.obligations`) - against a real PostgreSQL, GitHub as the double
+of `tests.platform.hub.pulls.test_github_app`."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from datetime import datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+from uuid import UUID
+
+import httpx
+import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from agent_hub.automerge.rules import policy
+from agent_hub.coordinator import carry, machine, store
+from agent_hub.crypto.ids import uuid7
+from agent_hub.features import COORDINATOR_REVIEW_CARRY, Switches
+from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError
+from agent_hub.tasks import obligations
+from tests.platform.fixtures.a38_review_comments import generate as reviews
+from tests.platform.hub.coordinator.test_coordinator import (
+    HEAD,
+    NUMBER,
+    REPO,
+    _checks,
+    _now,
+    _on,
+    _pull,
+    _session,
+    _set,
+    _state,
+    _sweep,
+)
+from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.pulls.test_github_app import NOW, Clock, GitHub
+
+OLD = "b" * 40
+TREE, OTHER_TREE = "1" * 40, "2" * 40
+ON = Switches("local", frozenset({COORDINATOR_REVIEW_CARRY}))
+BASE = "develop"
+PREFIX = f"/repos/{REPO}"
+
+
+@pytest.fixture(scope="module")
+def key() -> rsa.RSAPrivateKey:
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@pytest.fixture
+def github() -> GitHub:
+    found = GitHub()
+    found.token()
+    return found
+
+
+@pytest.fixture
+def app(key: rsa.RSAPrivateKey, github: GitHub) -> GitHubApp:
+    credentials = AppCredentials(app_id=42, installation_id=77, key=key)
+    return GitHubApp(credentials, transport=github.transport(), clock=Clock(), api_url="https://api.github.test")
+
+
+@pytest.fixture(autouse=True)
+def fresh_pass() -> None:
+    """Every test starts with a process that has judged nothing yet (`carry._last`, `carry._after`)."""
+    carry._last[0] = None
+    carry._after[0] = store.FIRST
+
+
+def ok(data: Any, *, link: str | None = None) -> httpx.Response:
+    headers = {"x-ratelimit-remaining": "4000", "x-ratelimit-reset": str(int(NOW) + 3600)}
+    if link is not None:
+        headers["link"] = link
+    return httpx.Response(200, json=data, headers=headers)
+
+
+def commit(github: GitHub, sha: str, tree: str | None) -> None:
+    github.queue(f"{PREFIX}/git/commits/{sha}", ok({"sha": sha, "tree": None if tree is None else {"sha": tree}}))
+
+
+def patch(*lines: str, start: int = 1) -> str:
+    """A hunk of GitHub's `patch` that adds `lines` at line `start`."""
+    return "\n".join((f"@@ -{start},0 +{start},{len(lines)} @@ def context()", *(f"+{line}" for line in lines)))
+
+
+def compared(github: GitHub, sha: str, files: Any, *, link: str | None = None) -> None:
+    github.queue(f"{PREFIX}/compare/{BASE}...{sha}", ok({"status": "ahead", "files": files}, link=link))
+
+
+def changed_file(text: str = patch("x = 1"), name: str = "src/a.py", **extra: Any) -> dict[str, Any]:
+    return {"filename": name, "status": "modified", "changes": 1, "patch": text, **extra}
+
+
+def second_comment(github: GitHub, comment: int, **change: Any) -> None:
+    body = reviews.comment(reviews.payload(reviews.SECOND, **{"head": OLD, **change}))
+    github.queue(f"{PREFIX}/issues/comments/{comment}", ok({"id": comment, "body": body}))
+
+
+def due(*runs: int) -> carry.Due:
+    found = tuple(carry.Candidate(run, 300 + run, OLD) for run in runs)
+    return carry.Due(UUID(int=1), REPO, UUID(int=2), NUMBER, BASE, HEAD, found)
+
+
+def judge(app: GitHubApp, item: carry.Due, at: datetime) -> list[machine.Carry] | None:
+    return asyncio.run(carry.judge(app, item, at))
+
+
+AT = datetime.fromtimestamp(NOW).astimezone()
+
+
+# ------------------------------------------------------------------------------------------------- the patch-id
+
+
+def test_the_patch_id_ignores_where_a_hunk_lies_and_whitespace() -> None:
+    """The normalisation of `git patch-id --stable` (module docstring, "The patch-id"): a base that moved the hunk
+    and whitespace inside a line change nothing; another line, another status or another name does, the file order
+    does not."""
+    one = carry.patch_id([changed_file(patch("x = 1", "y = 2", start=3)), changed_file(name="src/b.py")])
+    moved = carry.patch_id([changed_file(name="src/b.py"), changed_file(patch("x=1", "y  =  2", start=40))])
+    assert one is not None
+    assert one == moved
+    assert len(one) == 64
+    assert carry.patch_id([changed_file(patch("x = 1", "y = 3", start=3)), changed_file(name="src/b.py")]) != one
+    assert carry.patch_id([changed_file(status="added")]) != carry.patch_id([changed_file()])
+    renamed = {"filename": "src/c.py", "previous_filename": "src/a.py", "status": "renamed", "changes": 0}
+    assert carry.patch_id([renamed]) is not None  # a rename without a change has no patch
+    assert carry.patch_id([renamed]) != carry.patch_id([{**renamed, "previous_filename": "src/b.py"}])
+    assert carry.patch_id([]) is not None
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        None,
+        {"files": []},
+        [changed_file()] * carry.MAX_FILES,  # a list that may be cut
+        ["src/a.py"],
+        [{"status": "modified", "patch": "@@"}],  # no name
+        [changed_file(status=None)],
+        [changed_file(previous_filename=7)],
+        [{"filename": "logo.png", "status": "modified", "changes": 0}],  # binary: no patch
+        [{"filename": "big.py", "status": "renamed", "changes": 4}],  # a renamed file whose patch GitHub left out
+    ],
+)
+def test_a_comparison_that_proves_nothing_has_no_patch_id(files: Any) -> None:
+    assert carry.patch_id(files) is None
+
+
+# ------------------------------------------------------------------------------------------------- the judgement
+
+
+def test_the_same_tree_carries_both_runs(app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A message-only change (or a head that changes nothing) keeps the tree: both runs carry over with the evidence
+    `tree`, and each address is read once for both runs."""
+    monkeypatch.setattr(carry, "_model", lambda _repo, _base: None)
+    commit(github, HEAD, TREE)
+    commit(github, OLD, TREE)
+    second_comment(github, 302)
+    found = judge(app, due(1, 2), AT)
+    assert found == [
+        machine.Carry(1, "carried", OLD, 301, AT, "tree", TREE),
+        machine.Carry(2, "carried", OLD, 302, AT, "tree", TREE),
+    ]
+    assert github.paths().count(f"{PREFIX}/git/commits/{HEAD}") == 1
+
+
+def test_a_base_move_with_the_same_own_diff_carries_by_patch_id(
+    app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another tree, the same own diff against the base (its merge base moved): `carried` with the evidence
+    `patch_id` for both runs, each comparison read once; the comparisons are read without the ETag cache, so no patch
+    stays in the process (E-67)."""
+    monkeypatch.setattr(carry, "_model", lambda _repo, _base: None)
+    commit(github, HEAD, TREE)
+    commit(github, OLD, OTHER_TREE)
+    compared(github, HEAD, [changed_file(patch("x = 1", start=9))])
+    compared(github, OLD, [changed_file(patch("x = 1", start=2))])
+    second_comment(github, 302)
+    found = judge(app, due(1, 2), AT) or []
+    assert [(item.run, item.outcome, item.evidence, item.value) for item in found] == [
+        (run, "carried", "patch_id", carry.patch_id([changed_file()])) for run in (1, 2)
+    ]
+    assert github.paths().count(f"{PREFIX}/compare/{BASE}...{OLD}") == 1
+    assert not [key for key in app.etags if "/compare/" in key[0]]
+    assert "if-none-match" not in {name.lower() for request in github.requests for name in request.headers}
+
+
+def test_another_own_diff_is_changed_and_an_unread_one_unproven(app: GitHubApp, github: GitHub) -> None:
+    commit(github, HEAD, TREE)
+    commit(github, OLD, OTHER_TREE)
+    compared(github, HEAD, [changed_file(patch("x = 2"))])
+    compared(github, OLD, [changed_file(patch("x = 1"))])
+    [found] = judge(app, due(1), AT) or []
+    assert (found.outcome, found.evidence, found.value) == ("changed", "patch_id", None)
+    commit(github, HEAD, None)  # a commit without a tree proves nothing by its tree
+    commit(github, OLD, OTHER_TREE)
+    compared(github, HEAD, [changed_file()], link='<https://api.github.test/x?page=2>; rel="next"')  # may be cut
+    compared(github, OLD, [changed_file()])
+    app.etags.clear()
+    [unproven] = judge(app, due(1), AT) or []
+    assert (unproven.outcome, unproven.evidence, unproven.value) == ("unproven", None, None)
+
+
+@pytest.mark.parametrize(
+    ("change", "model"),
+    [
+        ({"defects": 1, "blocks_merge": False}, None),  # a defect that does not block is no clean Review 2
+        ({"head": HEAD}, None),  # the block names another head
+        ({"defects": True}, None),
+        ({"head": None}, None),
+        ({}, "another-model"),  # not the model the policy names for the base
+    ],
+)
+def test_review_2_carries_only_a_clean_record_of_the_older_head_with_the_policy_s_model(
+    app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch, change: dict[str, Any], model: str | None
+) -> None:
+    monkeypatch.setattr(carry, "_model", lambda _repo, _base: model)
+    second_comment(github, 302, **change)
+    [found] = judge(app, due(2), AT) or []
+    assert found.outcome == "unproven"
+
+
+def test_review_2_of_the_policy_s_model_and_a_comment_that_is_no_record(
+    app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(carry, "_model", lambda _repo, _base: reviews.NUMBER)
+    second_comment(github, 302)
+    commit(github, HEAD, TREE)
+    commit(github, OLD, TREE)
+    [found] = judge(app, due(2), AT) or []
+    assert found.outcome == "carried"
+    for body in ("Looks fine.", None):
+        github.queue(f"{PREFIX}/issues/comments/302", ok({"id": 302, "body": body}))
+        app.etags.clear()
+        [plain] = judge(app, due(2), AT) or []
+        assert plain.outcome == "unproven"
+    github.queue(f"{PREFIX}/issues/comments/302", ok([]))
+    app.etags.clear()
+    [shapeless] = judge(app, due(2), AT) or []
+    assert shapeless.outcome == "unproven"
+
+
+def test_the_model_comes_from_the_approval_policy(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert carry._model(REPO, BASE) == policy.load().review2_model(REPO, BASE)
+
+    def broken() -> Any:
+        raise policy.PolicyInvalid("out of form")
+
+    monkeypatch.setattr(policy, "load", broken)
+    assert carry._model(REPO, BASE) is None
+
+
+def test_a_failed_read_ends_holds_or_proves_nothing(app: GitHubApp, github: GitHub) -> None:
+    """A read the budget holds ends the pass (raised); a transient failure records nothing (None); any other failure
+    leaves every run `unproven`."""
+    github.queue(f"{PREFIX}/git/commits/{HEAD}", httpx.Response(429, headers={"retry-after": "30"}))
+    with pytest.raises(GitHubAppError) as held:
+        judge(app, due(1, 2), AT)
+    assert held.value.code == "rate_limited"
+    app.guard.hold_until = None
+    github.queue(f"{PREFIX}/git/commits/{HEAD}", httpx.Response(502))
+    assert judge(app, due(1, 2), AT) is None
+    github.queue(f"{PREFIX}/git/commits/{HEAD}", httpx.Response(404, json={"message": "Not Found"}))
+    found = judge(app, due(1, 2), AT) or []
+    assert [(item.run, item.outcome, item.comment_id) for item in found] == [(1, "unproven", 301), (2, "unproven", 302)]
+
+
+# ------------------------------------------------------------------------------------------------- on the hub
+
+
+def _reviewed(
+    ops: Ops, repo: str, run: int, result: str, *, comment: int, head: str, at: datetime, author: str
+) -> None:
+    defects = {"no_defect": 0, "defects": 2}[result]
+    ops.desk.execute(
+        "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects, author,"
+        " at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        comment,
+        run,
+        head,
+        result,
+        defects,
+        author,
+        at,
+        at,
+    )
+
+
+def _context(ops: Ops, now: datetime, switches: Switches = ON) -> Any:
+    return SimpleNamespace(pool=ops.hub.pool, clock=lambda: now, config=SimpleNamespace(features=switches))
+
+
+def _observed(ops: Ops) -> tuple[str, str, str, datetime]:
+    """A task with the mode whose pull request is at `HEAD`, observed by the machine while the session works, with
+    clean reviews of both runs on the older head `OLD` by the pull request's author."""
+    now = _now(ops)
+    task, session = _on(ops)
+    repo = _pull(ops, task)
+    _session(ops, session, "working")
+    _sweep(ops, now)
+    earlier = now - timedelta(hours=1)
+    _reviewed(ops, repo, 1, "no_defect", comment=301, head=OLD, at=earlier, author="dev-one")
+    _reviewed(ops, repo, 2, "no_defect", comment=302, head=OLD, at=earlier, author="dev-one")
+    return task, session, repo, now
+
+
+def test_the_candidates_are_the_author_s_newest_clean_reviews_of_another_head(ops: Ops) -> None:
+    task, _session_id, repo, now = _observed(ops)
+    with ops.hub.pool.connection() as connection:
+        found = carry.candidates(connection, UUID(repo), NUMBER, HEAD, "dev-one")
+    assert found == {1: carry.Candidate(1, 301, OLD), 2: carry.Candidate(2, 302, OLD)}
+    _reviewed(ops, repo, 2, "defects", comment=303, head="d" * 40, at=now, author="dev-one")  # newer, with defects
+    _reviewed(ops, repo, 1, "no_defect", comment=304, head="e" * 40, at=now, author="dev-three")  # not the author's
+    with ops.hub.pool.connection() as connection:
+        found = carry.candidates(connection, UUID(repo), NUMBER, HEAD, "dev-one")
+        assert found == {1: carry.Candidate(1, 301, OLD)}
+        assert carry.candidates(connection, UUID(repo), NUMBER, OLD, "dev-one") == {}  # its own head is no other
+        [item] = carry.due(connection)
+    assert (str(item.task_id), item.repo, item.base, item.head, item.runs) == (
+        task,
+        REPO,
+        "develop",
+        HEAD,
+        (carry.Candidate(1, 301, OLD),),
+    )
+    _reviewed(ops, repo, 1, "no_defect", comment=305, head=HEAD, at=now, author="dev-four")  # a comment of the head
+    with ops.hub.pool.connection() as connection:
+        assert carry.due(connection) == []  # its own review wins: nothing to judge
+
+
+def test_a_pass_judges_keeps_and_the_machine_counts_the_carry(
+    ops: Ops, app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The switch on: the head waits for the judgement, the pass keeps it in the driver state, and the machine gives
+    no review job for the carried runs; the head's light checks ran, so the closing job names both carried records."""
+    monkeypatch.setattr(carry, "_model", lambda _repo, _base: None)
+    task, session, repo, now = _observed(ops)
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 0  # an older clean review could carry over: the head waits for the judgement
+    assert _state(ops, task).step == "observe"
+    commit(github, HEAD, TREE)
+    commit(github, OLD, TREE)
+    second_comment(github, 302)
+    assert asyncio.run(carry.judge_due(_context(ops, now), app)) == 1
+    judged = _state(ops, task).carry
+    assert [(item.run, item.outcome, item.evidence, item.value) for item in judged] == [
+        (1, "carried", "tree", TREE),
+        (2, "carried", "tree", TREE),
+    ]
+    assert asyncio.run(carry.judge_due(_context(ops, now + timedelta(minutes=5)), app)) == 0  # nothing due any more
+    _checks(ops, repo, "success", built=now + timedelta(minutes=1))
+    assert _sweep(ops, now + timedelta(minutes=1)) == 1
+    closing = _state(ops, task).order
+    assert closing is not None
+    assert (closing.kind, closing.comments, closing.carried) == ("closing", (301, 302), (OLD, OLD))
+    with ops.hub.pool.connection() as connection:
+        assert carry.carried_runs(connection, UUID(repo), NUMBER) == frozenset({1, 2})
+
+
+def test_a_pass_waits_holds_back_and_takes_every_task_in_turn(
+    ops: Ops, app: GitHubApp, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    task, _session_id, _repo, now = _observed(ops)
+    assert asyncio.run(carry.judge_due(_context(ops, now, Switches("local")), app)) == 0  # the switch off
+    assert carry._last[0] is None
+    github.queue(f"{PREFIX}/git/commits/{HEAD}", httpx.Response(502))
+    assert asyncio.run(carry.judge_due(_context(ops, now), app)) == 0  # transient: nothing kept
+    assert asyncio.run(carry.judge_due(_context(ops, now + timedelta(seconds=10)), app)) == 0  # within the pass time
+    assert _state(ops, task).carry == ()
+    monkeypatch.setattr(carry, "PER_PASS", 1)
+    github.queue(f"{PREFIX}/git/commits/{HEAD}", httpx.Response(404, json={"message": "Not Found"}))
+    assert asyncio.run(carry.judge_due(_context(ops, now + timedelta(minutes=1)), app)) == 1
+    assert carry._after[0] == UUID(task)  # a full pass: the next one goes on after it
+    assert [item.outcome for item in _state(ops, task).carry] == ["unproven", "unproven"]
+    assert asyncio.run(carry.judge_due(_context(ops, now + timedelta(minutes=2)), app)) == 0
+    assert carry._after[0] == store.FIRST
+
+
+def test_a_judgement_is_kept_only_at_its_head_and_once_per_run(ops: Ops) -> None:
+    task, _session_id, _repo, now = _observed(ops)
+    first = machine.Carry(1, "changed", OLD, 301, store.in_ms(now), "patch_id")
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert not carry.keep(connection, UUID(task), "f" * 40, [first], now)  # the state is at another head
+        assert not carry.keep(connection, UUID(str(uuid7())), HEAD, [first], now)  # no such task
+        assert carry.keep(connection, UUID(task), HEAD, [first], now)
+        assert not carry.keep(connection, UUID(task), HEAD, [replace_outcome(first)], now)  # judged before
+    assert _state(ops, task).carry == (first,)
+
+
+def replace_outcome(found: machine.Carry) -> machine.Carry:
+    return machine.Carry(found.run, "carried", found.head, found.comment_id, found.at, "tree", TREE)
+
+
+def test_the_facts_name_the_candidates_and_whether_the_light_checks_ran(ops: Ops) -> None:
+    task, _session_id, repo, now = _observed(ops)
+    with ops.hub.pool.connection() as connection:
+        found = store.facts(connection, UUID(task), ON, now)
+        assert found is not None
+        assert (found[0].carriable, found[0].light_ran) == (frozenset({1, 2}), False)
+        off = store.facts(connection, UUID(task), Switches("local"), now)
+        assert off is not None
+        assert off[0].carriable == frozenset()
+    _checks(ops, repo, "pending", built=now)
+    with ops.hub.pool.connection() as connection:
+        ran = store.facts(connection, UUID(task), None, now)
+    assert ran is not None
+    assert ran[0].light_ran
+    _checks(ops, repo, "pending", built=now, light_missing=True)
+    with ops.hub.pool.connection() as connection:
+        missing = store.facts(connection, UUID(task), None, now)
+    assert missing is not None
+    assert not missing[0].light_ran
+
+
+# ------------------------------------------------------------------------------------------------- the merge obligation
+
+
+def _carried_and_merged(ops: Ops, task: str, repo: str, now: datetime, *runs: int) -> None:
+    """The task's driver state carries `runs` over to the head; the pull request is then merged at that head with
+    review comments of an older head only, read by the reconciliation after the merge."""
+    state = _state(ops, task)
+    judged = tuple(
+        machine.Carry(run, "carried", OLD, 300 + run, now, "tree", TREE)
+        if run in runs
+        else machine.Carry(run, "changed", OLD, 300 + run, now, "patch_id")
+        for run in (1, 2)
+    )
+    stored = json.dumps({**state.json(now), "carry": [item.json() for item in judged]})
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = %s::jsonb WHERE task_id = %s AND mode = 'coordinator'", stored, task
+    )
+    _set(
+        ops,
+        repo,
+        state="merged",
+        merged_at=now - timedelta(minutes=1),
+        read_at=now,  # read by the reconciliation after the merge: the review counts are known
+        review1_count=1,
+        review1_result="no_defect",
+        review1_head_sha=OLD,
+        review2_count=1,
+        review2_result="no_defect",
+        review2_head_sha=OLD,
+    )
+
+
+def test_a_merged_head_with_carried_reviews_owes_nothing(ops: Ops) -> None:
+    """ADR-1153 as amended on 2026-12-17: the hub's facts of the merged head count the carried runs - stale reviews of
+    the older head become the merged head's -, so no obligation opens; a missing run that was not carried still opens
+    one."""
+    task, _session_id, repo, now = _observed(ops)
+    _carried_and_merged(ops, task, repo, now, 1, 2)
+    pull = (UUID(repo), NUMBER)
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        assert obligations.observe_core(connection, pull, now) is None
+        assert obligations.carried(connection, pull, obligations.Facts("stale", "stale")) == obligations.Facts(
+            "ok", "clean"
+        )
+        kept = obligations.Facts("ok", "defects")
+        assert obligations.carried(connection, pull, kept) == kept  # nothing missing or stale: no read
+        own = obligations.Facts("ok", "missing")  # Review 1 of the head itself, Review 2 carried
+        assert obligations.carried(connection, pull, own) == obligations.Facts("ok", "clean")
+    _carried_and_merged(ops, task, repo, now, 1)
+    _set(ops, repo, review2_count=0, review2_result=None, review2_head_sha=None)  # no Review 2 at all
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        opened = obligations.observe_core(connection, pull, now)
+        assert opened is not None
+        assert opened.facts == obligations.Facts("ok", "missing")
+
+
+def test_a_device_s_facts_of_a_carried_head_open_nothing(ops: Ops) -> None:
+    """The device reads only the review comments on GitHub (`stale` at the merged head); the hub counts the carried
+    runs before it opens an obligation, and keeps the device's words as read."""
+    task, _session_id, repo, now = _observed(ops)
+    _carried_and_merged(ops, task, repo, now, 1, 2)
+    [(wg,)] = ops.desk.rows("SELECT wg_id FROM hub.task WHERE id = %s", task)
+    link = obligations.Link(UUID(ops.desk.org), wg, UUID(task), 1, "carried-link")
+    with ops.hub.pool.connection() as connection, connection.transaction():
+        found = obligations.observe(connection, link, obligations.Facts("stale", "stale"), now, (UUID(repo), NUMBER))
+        assert found is None
+        [(words,)] = connection.execute(
+            "SELECT array[review1, review2] FROM hub.merge_review WHERE tag = 'carried-link'"
+        ).fetchall()
+    assert words == ["stale", "stale"]
