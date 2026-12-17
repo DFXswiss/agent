@@ -45,8 +45,9 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1395: `GET /v1/me/github-identities` holds as [M25](#m25).
 - Since #1447: `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16), until then the held entry M7, because its read of a task's children had requests over 100 ms.
 - Since #1499: six routes of auto-fix and pr-watch are the violation [V17](#v17), measured on GitHub's runners (one of them, `POST /v1/device/pr-watch`, also an open call).
-- #1393 (WM-07) adds 10 routes and measured them and the routes it changes at a topic of 100,000 tasks, the backlog also at 500,000: the held entries [M27](#m27) and [M28](#m28), the partly measured [P6](#p6) and [P7](#p7).
-- #1393 found the violation [V18](#v18): the view of a Kanban board at 500,000 tasks in one topic, the base's read of #1423.
+- #1393 (WM-07) adds 10 routes and measured them and the routes it changes on the served hub at a topic of 100,000 tasks, the reads also at 500,000: the held entries [M27](#m27) and [M28](#m28), the partly measured [P6](#p6) and [P7](#p7).
+- #1393 found the violation [V18](#v18): the view of a Kanban board at 500,000 tasks in one topic, over the bound on develop alike (the read of #1423).
+- Counted from the section [Routes](#routes) with #1393: 533 rows, 44 held, 21 with a violation, 14 partly measured, 340 not measured, 117 open calls (three of them also measured).
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
 - The newest entries: #1417 and #1419 [M10](#m10) to [M12](#m12), #1415 [M16](#m16) to [M21](#m21), #1437 [M32](#m32) (the violation V15 of #1415, repaired), #1397 [M22](#m22) to [M24](#m24) (their IDs since #1438), #1384 [M30](#m30) and [M31](#m31) (renumbered by #1446; #1440 had renumbered them as well, and its IDs are gone), #1394 [M26](#m26), #1478 the light check of [M31](#m31).
 
@@ -237,7 +238,8 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Measured with the method of [M27](#m27) on 200,000 tasks, 1,000 prompts that each reopen a closed task of their own, the first one counted (first, median, p99, slowest): develop f8f1757 without sprints 54.9, 25.9, 42.0, 59.6 ms, 0 over 100 ms.
 - The code of the commit of #1393 that adds this line: tasks in no sprint 68.3, 28.4, 44.1, 68.3 ms, 0 over 100 ms; tasks of a closed sprint 64.9, 27.0, 50.4, 112.8 ms, 1 of 1,000 over 100 ms.
 - 1,000 prompts to one and the same task, each reopening it in a closed sprint (runs 4 and 5 of M27), grew with the task's sessions: run 4 slowest 86.7 ms, run 5 79 of 1,000 over 100 ms, slowest 131.4 ms; the call is this violation in any case.
-- These figures are of the code before the merge of develop 355203d into #1393; the prompt's read of the sprint and the trigger `task_reopen_sprint` are unchanged since, and the prompt was not measured again on fd8fb1f.
+- These figures are of the code before the merge of develop 355203d into #1393.
+- Run 8 of [M27](#m27) (the served hub, 100,000 tasks in the topic, on 9f34435), 1,000 prompts each to a completed task of its own, the scene's devices online: tasks in no sprint 19.1, 32.4, 39.3 ms (median, p99, slowest); tasks of a closed sprint, which leave it for the backlog, 22.1, 33.9, 39.6 ms; 0 of 2,000 over 100 ms.
 - A follow-up to a resting main session on a device below the minimum runner version, at the volume of [M38](#m38), 20 warm requests per run, two runs: the slowest 21.1 and 20.6 ms at the hub, measured 2026-12-17 by #1508; the test client took 22.2 and 22.1 ms.
 - Repair: none yet.
 
@@ -414,9 +416,12 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 ### V18
 
 - Call: `GET /v1/orgs/{org}/boards/{board}/view` of a board that shows every task of its topic (a Kanban board), at 500,224 tasks in one topic and workgroup (the scene of [M27](#m27), run 7).
-- Cells over 100 ms: warm 979 of 1,000 (median 104.7 ms, p99 115.9 ms, slowest 120.0 ms), the first five and 20 on fresh connections all over (slowest 130.1 ms).
+- Cells over 100 ms in run 7 (the code of fd8fb1f, through the hub's application in a test process): warm 979 of 1,000 (median 104.7 ms, p99 115.9 ms, slowest 120.0 ms), the first five and 20 on fresh connections all over (slowest 130.1 ms).
 - The cause: the view's one grouped read over every task of the topic (`agent_hub.boards.view._view_figures`, the repair of #1423, held at 40,001 tasks in [M28](#m28)) took 97 to 112 ms; it grows with the topic: at 100,224 tasks (run 6) the view took 29.2 ms median, 55.0 ms at most, its read 28.9 ms at most.
-- #1393 adds to that read the sum of the estimate per column; its share is not measured apart, and the view of develop is not measured at this volume.
+- #1393 adds to that read the sum of the estimate per column.
+- Run 9 of [M27](#m27) (the served hub, 500,000 tasks in the topic, on 9f34435): warm 1,000 of 1,000 over 100 ms (median 221.7 ms, p99 239.7 ms, slowest 245.4 ms), the first five and 20 on fresh connections all over (slowest 253.8 ms); almost all of a request's time is in the database (for example 222.3 of 228.1 ms in its line `hub.slow`).
+- The base, measured the same way on develop 65dd025 without #1393 (a Kanban board of a topic of 500,000 tasks grown alike, without points): warm 1,000 of 1,000 over 100 ms (median 246.4 ms, p99 267.5 ms, slowest 273.5 ms), first five up to 285.8 ms; so the call is over the bound on develop already, and #1393 does not make it slower.
+- At 100,000 tasks (run 8) the view of the Kanban board held: 49.3, 56.2, 67.7 ms, the first five at most 83.6 ms.
 - A Scrum board's view reads the tasks of the sprint it shows and holds at this volume ([M28](#m28)); the cards and lanes of a Kanban board are not measured at this volume.
 - Repair: none yet (a pull request of its own, ADR-1191 section 6).
 - Measured: 2026-12-17 by #1393, with the method of [M27](#m27).
@@ -501,7 +506,28 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 ### M27
 
 - Calls: the sprint routes of WM-07 (#1393) and the backlog, at the bound `CAPACITY` of 50 tasks per sprint (`agent_hub.workplan.store`); the board's view, cards and lanes with `?sprint=` are held in [M28](#m28) with their figures of this scene, `PUT /v1/tasks/{task}/fields` is [P6](#p6) and `PUT /v1/orgs/{org}/boards/{board}` [P7](#p7).
-- The entry rests on runs 6 and 7, on the code of fd8fb1f (#1393 with develop 355203d merged; the backlog's figures over its first 1,000 tasks by rank, the index `task_todo`, the padded audit rows of an act).
+- The entry rests on runs 8 and 9, on the merged code of 9f34435 (#1393 with develop 65dd025 merged): the served hub, every request judged alone; runs 1 to 7 below measured earlier code through the hub's application in a test process.
+- Method of runs 8 and 9: the scene built through the hub and grown in SQL; then `VACUUM (ANALYZE)` of the whole database as the superuser of the test server, a wait until no autovacuum worker ran, and a `CHECKPOINT`.
+- Then the real `python -m agent_hub serve` ran on that database (`agent_hub.cli.build_server`, so its start ends with `freeze_start_heap`, ADR-1300), with every feature on, its jobs running and the request limits raised, as `scripts/hub_test_server.py` launches it.
+- The requests went over HTTP from another process, one at a time, signed as in production.
+- The measure of runs 8 and 9: the hub's own line `hub.request ... ms=` of `agent_hub.http.timing` for every single request; autovacuum on; PostgreSQL logged every statement of 50 ms or more.
+- Cells of runs 8 and 9: of each read the first five requests after the hub's start, 1,000 warm requests and 20 on fresh connections (the client's connection closed and opened anew).
+- Of each write 1,000 requests (500 of the acts on 50 tasks), the state for the next one set between them outside the measured request; figures below are warm median, p99 and slowest.
+- Run 8 (100,000 tasks in the topic; the scene of run 6), reads: `GET .../boards/{board}/sprints` 2.9, 4.2, 5.1 ms; `GET .../sprints/{sprint}` 3.0, 5.5, 7.5 ms; `GET .../health` 3.4, 6.3, 9.7 ms.
+- Run 8: the backlog of the Scrum board 15.0, 21.7, 25.7 ms; its backlog proper (`limit=200`) 21.1, 27.4, 31.4 ms; a sprint's tasks (`limit=200`) 7.5, 19.7, 52.9 ms.
+- Run 8: the backlog of the Kanban board 7.9, 11.1, 15.4 ms and its tasks (`limit=200`) 21.3, 27.9, 35.2 ms.
+- Run 8, writes: `PUT .../sprints/{sprint}` new 20.8, 39.3, 71.9 ms and its days 5.8, 65.0, 89.8 ms; the archive of an empty sprint 44.4, 68.9, 81.5 ms and its unarchive 6.1, 16.5, 56.0 ms.
+- Run 8, the acts on 50 tasks (5 of them in a workgroup the writer does not read): start 5.2, 11.7, 17.8 ms, complete into the next sprint 19.8, 32.2, 40.1 ms, archive 19.0, 32.2, 40.2 ms.
+- Run 8: the archive of a board that settles a planned sprint of 50 tasks (`POST .../boards/{board}/archive`) 21.6, 34.0, 39.7 ms.
+- Run 8: 0 of 28,350 measured requests over 100 ms - this entry, [M28](#m28), [P6](#p6), [P7](#p7), the prompts of [V6](#v6) and `GET /v1/tasks/{task}` of a story with 49 sub-tasks (5.3, 9.4, 14.8 ms).
+- Run 8: the first five requests and those on fresh connections of every read at most 52.5 ms.
+- Run 8, statements of 50 ms or more in PostgreSQL's log: 147 that take the audit chain's lock (`agent_hub.audit.chain.append_audits`, up to 76.6 ms) while connections of the hub that read and verified the chain (`hub.audit_verify`) held it, and one other advisory lock of 68.3 ms.
+- Besides them 10 statements of a job of the hub, not of a request, up to 105.4 ms at this volume: `SELECT t.id FROM hub.task t WHERE t.state = 'scheduling' OR EXISTS (...)` of `agent_hub.attention.jobs`, which #1393 does not change.
+- Run 9 (500,000 tasks in the topic, its reads only): the backlog of the Scrum board 15.3, 21.0, 23.6 ms (first five at most 46.0 ms); its backlog proper 21.6, 27.9, 31.2 ms (first five at most 57.9 ms); a sprint's tasks 7.8, 18.3, 39.8 ms.
+- Run 9: the backlog of the Kanban board 8.2, 11.9, 15.3 ms and its tasks 21.9, 26.1, 29.5 ms; the sprints, the sprint and its health at most 12.8 ms.
+- Run 9: 0 of 13,325 requests of these calls and of the Scrum board's view, cards and lanes ([M28](#m28)) over 100 ms.
+- So the backlog's figures do not grow with the topic: the backlog proper median 21.1 ms at 100,000 and 21.6 ms at 500,000 tasks (one walk of at most 1,001 tasks along the rank, `agent_hub.workplan.view._figures`), against 135 ms at 100,000 tasks before.
+- Runs 6 and 7 rest on the code of fd8fb1f (#1393 with develop 355203d merged; the backlog's figures over its first 1,000 tasks by rank, the index `task_todo`, the padded audit rows of an act).
 - Scene of run 6: one organization, one topic of 100,224 tasks in the workgroup the reader reads (half completed and ranked first, a fifth in progress, the rest to do; points on 70 %, a remaining estimate on a third), 100 closed sprints of 50 completed tasks.
 - Its boards: a Scrum board (points, swimlane epic) with its active sprint of 50 tasks (10 of a workgroup neither the reader nor the acting writer reads) and 19 planned sprints of 40 tasks, and a Kanban board.
 - Scene of run 7: the same at 500,224 tasks in the topic, its reads only.
@@ -534,6 +560,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - In `20261216170512_sprint_task_indexes`, built concurrently and blocking no writer, the index `task_sprint` 15.9 to 18.1 ms and the index `task_backlog` 51.6 to 54.5 ms (each under the SHARE lock when they were in the first file).
 - Before the bound of 100 tasks per sprint, the completion of a sprint of 1,000 tasks took 1,755.8 ms (one audit append per task) and 687.3 ms (one append for all); #1393 bounds every act on sprints to 50 tasks for this rule.
 - Measured: runs 1 to 5 2026-12-16, runs 6 and 7 2026-12-17, by #1393, through the hub's application in a test process; runs 6 and 7 on a work VM with 4 cores and 8 GiB (aarch64), PostgreSQL 16 as the non-root test user; the measurement script is kept outside the repository.
+- Runs 8 and 9: 2026-12-17 by #1393 on the served hub, a work VM with 4 cores and 8 GiB (aarch64), PostgreSQL 16.16 as a non-root user; the measuring test is kept outside the repository.
 
 ### M16
 
@@ -669,6 +696,9 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - The first five requests and 20 on fresh connections of each: none over 62 ms.
 - Run 7 (500,224 tasks in the topic), the Scrum board: the view with its active sprint 8.1, 11.3, 13.8 ms, with `?sprint=` 7.2, 16.0, 22.1 ms; the cards 8.2 to 8.8 ms median, slowest 21.5 ms; the lanes 4.2 to 4.3 ms median, slowest 14.9 ms; none over 100 ms, also not the first five and the fresh ones.
 - Run 7, the view of the Kanban board: over the bound, the violation [V18](#v18).
+- Run 8 of [M27](#m27) (the served hub, 100,000 tasks in the topic), the Scrum board with its active sprint: the view 6.6, 12.6, 18.1 ms; with `?sprint=` of a planned sprint 5.7, 8.9, 14.5 ms; the cards of a column with `?sprint=` (`limit=200`) 7.3, 11.3, 18.8 ms; the lanes with `?sprint=` 3.7, 6.1, 15.7 ms; the first five and 20 on fresh connections of each at most 45.1 ms; none over 100 ms.
+- Run 9 of [M27](#m27) (500,000 tasks in the topic): the view 5.9, 10.2, 13.1 ms, with `?sprint=` 5.9, 7.9, 14.1 ms; the cards 7.8, 10.9, 13.6 ms; the lanes 3.8, 6.5, 7.9 ms; the first five and the fresh ones at most 33.5 ms; none over 100 ms.
+- Run 8, the view of the Kanban board at 100,000 tasks: 49.3, 56.2, 67.7 ms, the first five at most 83.6 ms; at 500,000 tasks (run 9) over the bound, [V18](#v18).
 
 ### M25
 
@@ -796,7 +826,12 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - With `points` 9.9, 17.6, 24.6 ms; with `sprint_id` of one task, into a sprint and back, 13.1, 19.3, 26.7 ms; with `sprint_id` of a story refused because its 99 sub-tasks do not fit (`413`) 11.0, 18.1, 24.4 ms.
 - With `sprint_id` of a story whose 49 sub-tasks follow it (one update, one read and one audit append for all of them, `agent_hub.workplan.task_fields._follow`), into a sprint and back: 28.1, 42.1, 194.1 ms, 1 of 1,000 over 100 ms: its `COMMIT` 163.7 ms, which PostgreSQL logged as such while a checkpoint the WAL had started was writing; no other statement of that request over 12 ms.
 - Run 5, on the code before the merge of develop, measured besides: with `issue_type` 8.2, 5.8, 8.7, 9.7 ms and with a `status` that reopens a completed task of a closed sprint 15.5, 9.6, 16.6, 31.5 ms (first, median, p99, slowest).
-- Partly measured because the route's other fields are not measured here (the dates are [M26](#m26)'s), and because single requests over 100 ms were seen, each a `COMMIT` on a shared work VM (as [P4](#p4)): a run on a dedicated machine decides it.
+- Run 8 of [M27](#m27) (the served hub, 100,000 tasks in the topic, on 9f34435), 1,000 requests each (median, p99, slowest): `points` 5.0, 6.5, 15.0 ms; `sprint_id` of one task, into a sprint and back, 5.6, 11.4, 19.6 ms.
+- Run 8: `sprint_id` of a story whose 49 sub-tasks follow it, into a sprint and back, 20.2, 32.6, 38.4 ms; `sprint_id` of a story with 99 sub-tasks, refused (`413`), 5.5, 16.9, 23.7 ms.
+- Run 8: a `status` that reopens a completed task of a closed sprint (a task of its own each time, which leaves the sprint for the backlog) 9.1, 13.6, 22.3 ms; 0 of 5,000 requests of this entry over 100 ms.
+- The request with the 49 sub-tasks writes their audit rows in one append (`agent_hub.audit.chain.append_audits` from `agent_hub.workplan.task_fields._follow`), not one per sub-task.
+- Partly measured because only the cases #1393 adds or changes are measured here: the route's other fields are not (the dates are [M26](#m26)'s, under which the route held before #1393).
+- Run 6's single request over 100 ms (a `COMMIT` of 163.7 ms during a checkpoint, on code before the merge of develop) did not recur in run 8.
 
 ### P7
 
@@ -804,8 +839,8 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - Run 6: 34.0, 49.2, 97.2 ms, none over 100 ms; its longest statement 56.1 ms.
 - The change back to Scrum, timed beside it, moving no task: 11.7, 17.9, 23.1 ms.
 - Runs 4 and 5 on the code before the merge of develop had 0 and 1 of 1,000 over 100 ms (136.8 ms, no statement over 100 ms in PostgreSQL's log).
-- The route's other cases (a board's columns, swimlane and unit) are not measured here.
-- Partly measured because its slowest request comes near the bound on a shared work VM (as [P4](#p4)): a run on a dedicated machine decides it.
+- Run 8 of [M27](#m27) (the served hub, 100,000 tasks in the topic, on 9f34435), 500 requests each: the change to Kanban that settles a planned sprint of 50 tasks (5 of them unread) 20.8, 33.7, 41.8 ms; the change back to Scrum 4.3, 7.9, 21.9 ms; none over 100 ms.
+- The route's other cases (a board's columns, swimlane and unit) are not measured here, so the call is partly measured.
 
 ## Findings
 
