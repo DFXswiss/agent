@@ -252,5 +252,11 @@ GitHub documents that a workflow with a path filter does not run when a push cha
 
 ### Verification
 
-The pull request of this addendum checked it on GitHub: the push of its commit that changed files started a canceller run, and its empty commit and a probe branch created at an existing commit started none (the pull request's text names the runs and commits).
+The pull request of this addendum checked it on GitHub (its text names the runs, commits and probe branches):
+
+- The push of its commit that changed files started a canceller run.
+- The push of an empty commit on top started none.
+- A probe branch created at that empty commit started none; that alone proves little, since the commit changes no file against its parent.
+- The decisive probe: a branch created at an existing commit of the pull request that changes six files against its parent and carries the filter started no run either, while the pushes of other branches kept starting theirs.
+  So GitHub compares a new branch without a new commit as no change at all, not the commit with its parent.
 `tests/platform/test_ci_start_rule.py` pins both triggers, models GitHub's path filter (a run only when a changed file matches; a new branch without a new commit and an empty commit change none) and checks which pushes and closes start a canceller run.
