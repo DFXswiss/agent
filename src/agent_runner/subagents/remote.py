@@ -960,10 +960,7 @@ class Remote:
 
         parent_id = cast(str, item.parent_session_id)
         first = prompts[0] if prompts else None
-        async with store_session(self.env.db) as conn:
-            found = None if first is None else await params(
-                conn, self.env.storage_key, first, child_id=item.session_id, parent_id=parent_id
-            )  # fmt: skip
+        found = None if first is None else await self._params(item, first, parent_id=parent_id)
         if first is None or found is None or found["type"] != REQUEST:
             await self._overdue(item)
             return
@@ -1042,6 +1039,33 @@ class Remote:
             self.jobs[child_id] = (jobs, now)
             self.line(f"jobs child_session_id={child_id} running={int(jobs)}")
 
+    async def _params(
+        self, item: Desired, prompt: ChildPrompt, *, parent_id: str, first: str | None = None
+    ) -> dict[str, Any] | None:
+        """`params` of a listed instruction; one this device does not hold is fetched once as exactly the named event
+        (`ref` its operation) when it lies at or below the position this device began the workgroup's scope at
+        (ADR-538 section 6a: it loaded no history; `inbox.pull.Inbox.fetch`, nothing for a scope pulled from its start).
+        A fetch that fails is said (`params_fetch_failed`); the wait of `_late` bounds it as before."""
+        from agent_runner.inbox.pull import FetchFailed, inbox_for  # noqa: PLC0415 - the inbox discovers this area
+
+        async def stored() -> dict[str, Any] | None:
+            async with store_session(self.env.db) as conn:
+                return await params(
+                    conn, self.env.storage_key, prompt, child_id=item.session_id, parent_id=parent_id, first=first
+                )
+
+        found = await stored()
+        inbox = inbox_for(self.env.context)
+        if found is not None or inbox is None:
+            return found
+        try:
+            fetched = await inbox.fetch(item.wg_id, ("operation.params",), ref=prompt.operation_id)
+        except FetchFailed as exc:
+            self.line(f"params_fetch_failed child_session_id={item.session_id} operation_id={prompt.operation_id}"
+                      f" error={exc}")  # fmt: skip
+            return None
+        return await stored() if fetched else None
+
     async def _overdue(self, item: Desired) -> None:
         """A listed child whose request this device cannot take (not arrived, or not its parent's): after
         `PARAMS_WAIT_S` after a pull since its first sight drained the workgroup's scope, or after `PARAMS_CEILING_S`
@@ -1085,15 +1109,9 @@ class Remote:
     async def _deliver(self, item: Desired, prompts: list[ChildPrompt]) -> None:
         parent_id = cast(str, item.parent_session_id)
         for prompt in prompts:
-            async with store_session(self.env.db) as conn:
-                found = await params(
-                    conn,
-                    self.env.storage_key,
-                    prompt,
-                    child_id=item.session_id,
-                    parent_id=parent_id,
-                    first=chains(self.env.desired).get(item.session_id),
-                )
+            found = await self._params(
+                item, prompt, parent_id=parent_id, first=chains(self.env.desired).get(item.session_id)
+            )
             if found is None:
                 waited = self._late(prompt.operation_id, item.wg_id)
                 if waited is None:

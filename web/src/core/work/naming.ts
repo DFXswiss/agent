@@ -29,6 +29,8 @@ import type { OwnType } from '../store/slices/work';
 /** The work fields of a row (WM-02, WM-03): present only while the hub serves work management. */
 export interface WorkRow extends TaskRow {
   readonly status_id?: string | null;
+  /** The resolution of a completed task (null: the built-in one; WM-02). */
+  readonly resolution_id?: string | null;
   readonly issue_type?: string;
   readonly type_id?: string | null;
   readonly parent_id?: string | null;
@@ -98,6 +100,12 @@ export function typeLabel(row: WorkRow, own: OwnType | null, names: WorkNames | 
   const icon: IconCode = own !== null && isIconCode(own.icon) ? own.icon : builtIn;
   const name = names !== null && typeof row.type_id === 'string' ? (names.types.get(row.type_id) ?? null) : null;
   return { icon, builtIn, name, color: own?.color ?? null, level };
+}
+
+/** The own type a row names (`custom` with `type_id`), null for a built-in type or a row without one (WM-08). */
+export function ownTypeId(row: TaskRow): string | null {
+  const work = row as WorkRow;
+  return work.issue_type === 'custom' && typeof work.type_id === 'string' ? work.type_id : null;
 }
 
 /** Whether a row carries the work fields (the hub serves work management and answered them). */

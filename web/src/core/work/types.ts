@@ -20,7 +20,9 @@ export function ownTypes(body: unknown): Record<string, OwnType> | null {
     if (!isRecord(item) || typeof item.type_id !== 'string') return null;
     if (!isLevel(item.level) || !isIconCode(item.icon)) return null;
     if (item.color !== null && !isColorName(item.color)) return null;
-    types[item.type_id] = { level: item.level, icon: item.icon, color: item.color };
+    // archived types stay on their tasks; the type field of the task page offers only the live ones (WM-08)
+    const archived = typeof item.archived_at === 'string';
+    types[item.type_id] = { level: item.level, icon: item.icon, color: item.color, ...(archived && { archived }) };
   }
   return types;
 }

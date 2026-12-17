@@ -889,10 +889,13 @@ Until then they stay with the CI controller on the pool device, which takes no b
 
 - Once the executor fetched the head, the hub places the build VM like every VM it hands out: on a runner device of the platform that announced `ci.central_build`, runs the minimum runner version ([E-89](../KONZEPT.md#e-89)) and has room for the cores (`agent_hub.scheduler.load`), never on a central executor or a device of an organization.
 - It names the build in that device's desired state (`central_builds[]`: the build ID, the head's commit SHA, the executor, its channel, the rule's fixed task, the cores, the time limit and the size limit of the rule) - no repository, branch, image or tag.
+- The order also names the fixed task's organization, workgroup and newest main session (added by pull request #1461), so the device checks and ends the build by that organization's credit and bills its CI VM to that session, as a build of ADR-865 §2 belongs to the fixed task and its session.
+- A build whose fixed task the hub no longer holds or that has no main session is not placed (a placed one stops) and ends `error` with the reason `no_owner`, judged again on a new head or a re-signed rule like every `error`.
 - No device with room: the build waits at the hub and is placed once a device has room.
 - The build VM belongs to the rule's fixed task, as in ADR-865 §2 and §3: the hub attributes and bills it to that task's organization with the `ci.job` audit rows of today, and the organization's credit ends a build there as it ends one today; the order to the device names the task, never the repository.
 - The device runs the platform's fixed build command (`agent_runner.ci.build.command`) in a fresh CI VM of scope `ci`, as its CI area runs a build today: no credential enters the VM, base images are pulled anonymously, and the VM writes an OCI archive and nothing else.
 - It applies only the limits of the order and reports to the hub `started`, then `built` with the size and SHA-256 of the archive, or `failed` with its reason (the build's exit, `timeout`, `oversized`).
+- A build the hub no longer orders on the device is cancelled there and its VM deleted; its `ci.job` row ends `failed` with the reason `withdrawn`, its duration and the VM it had, and the device reports nothing more, because the hub moved the placement on already.
 - A build whose device goes offline before it reported `failed` or before the executor confirmed the complete upload of the image archive is `lost`, which the hub decides by its presence rule; the hub then places it again on another device, at most three times per head, and the executor gives the head archive to the new placement.
 - A head is so placed at most four times in all; after the fourth loss it ends `error` with the reason `lost`.
 - A build whose central executor goes offline or is no valid central executor any more, by the hub's presence rule or its certificate, ends `error` with the reason `executor_lost`; unlike every other `error`, the hub judges the same head again at its next poll with another executor, from the step `judge`, so the rule does not stall.
@@ -1182,6 +1185,43 @@ Until then they stay with the CI controller on the pool device, which takes no b
   This record does not decide whether the platform-key sync of ADR-470 and the scope keys of the scopes `platform` and `cred` belong to "everything else"; until the owner decides, they stay as today's platform profile installs them.
   P6 strips them like every other runner device (section 7).
   The exception covers nothing else.
+
+### 6a. A runner begins its scopes at the present position (added 2026-12-16, pull request #1392)
+
+A runner device is hardware: the hub holds the events, and a device keeps only what its work needs.
+Nothing has to be synced onto a device before it takes work.
+Production 2026-12-16: a new platform device joined ten organizations and began reading a workgroup scope of about 11.8 million events from position 0, at about 250 events per second; the hub placed sessions on it at once, their prompts lay far beyond the device's cursor (`runner.prompts route_waiting`), and three sessions waited in `prompt_delivering` until the device was stopped.
+The rule:
+
+1. **A workgroup scope a device gets for the first time** (no cursor) begins at its present position (`agent_runner.inbox.pull`, `_begin`).
+   The device asks for the events of the state kinds (`BEGIN_KINDS`: `settings.workgroup`, `task.meta`, `task.agent_name`, the whiteboard kinds) together with the scope's present position (`GET /v1/device/pull?heads=true`, both read in one snapshot).
+   It hands them to their consumers through the unchanged checks (E1-E5, L10, the keys) and sets its cursor to the position, kept in `runner.inbox_start`.
+   Those kinds are the latest state per object - a workgroup's settings, which may restrict rights; a task's title and agent name; the live whiteboard entries -, never the event stream of the scope.
+   A begin that fails moves nothing and is tried again; the device then has no cursor for the scope and takes none of its events.
+   A workgroup scope the device gets while a pull runs is left out of that pull and begun by the next one.
+   The position is the hub's (rule E-76): an answer without it (an older hub) is such a failure and never a path of the device's own; at position 0 the device pulls the scope from its start.
+2. **The org scope** holds only state (profiles, the org whiteboard, the skill sources of every epoch, ADR-433 section 1) and is pulled from its start as before.
+3. **What lies below the position is fetched only as something names it** (`Inbox.fetch`, the same checks and consumers, the cursor untouched).
+   - A prompt the hub routes to a session: `prompts.deliver`, exactly that event by its `scope_seq`.
+   - The `operation.params` of a child placed on the device: `subagents.remote`, by the operation as `ref`.
+   - The `operation.result` of an original operation or of an operation the hub attests for a task that moved devices: `operations.results`, by `ref`.
+   - The chat of a task for `get_task_messages`: `queries.refetch`, with the hub's `task` filter, only into memory.
+
+   A fetch that fails is said in the log and never stands for "nothing there": a prompt is not refused, a child's request waits within its bounds, a read answers `unavailable`, a commit is not attributed (fail closed).
+4. **Devices already in operation keep their cursors**: a scope with a cursor is never begun again.
+   Nothing of this rule changes the signature and log checks.
+
+The consumers and what each needs at a session start:
+
+| Consumer | Kinds | Needs | Gets it from |
+|---|---|---|---|
+| `operations.settings` | `settings.workgroup` | the latest valid settings of the workgroup | the begin (state kind) |
+| `skills.settings` | `settings.skills` | the latest skill source of the org and each workgroup | the org scope, pulled from its start |
+| `sessions.profiles` | `org.profile`, `wg.profile`, `member.profile`, `task.meta`, `task.agent_name` | the names of the harness context | the org scope; the begin for `task.meta` and `task.agent_name` |
+| `queries.read` | `prompt`, `session.output`, the whiteboard kinds, `device.profile` | the whiteboards' live entries; a task's chat on demand | the begin (whiteboards), the org scope (`device.profile`), the hub per task (`queries.refetch`) |
+| `prompts.events` | `prompt` | the prompt routed to the session | exactly that event (`prompts.deliver`) |
+| `operations.results` | `operation.result` | the result of an original or an attested operation | by its operation (`operations.results.fetch_named`) |
+| `subagents.remote` | `operation.params`, `session.output`, `session.status` | the request and instructions of a child placed here; the outputs of a remote child | by its operation; outputs and marks come after the child was placed, through the pull |
 
 ### 7. Rollout – the central path first, the runner devices last
 

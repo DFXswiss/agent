@@ -39,7 +39,7 @@ from psycopg import AsyncConnection
 
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.log.events import check_event
-from agent_runner.inbox.pull import TARGET, parse_page
+from agent_runner.inbox.pull import BEGIN_KINDS, TARGET, parse_page, start_of
 from agent_runner.orgs.book import OrgBook, book_for
 from agent_runner.orgs.db import session as store_session
 from agent_runner.queries import projection
@@ -137,14 +137,23 @@ async def withdrawn_tags(conn: AsyncConnection[Any], task_id: str) -> int:
     return len(tags)
 
 
-async def marked(conn: AsyncConnection[Any], scope_id: str, task_id: str) -> Mark | None:
+async def marked(conn: AsyncConnection[Any], scope_id: str, task_id: str, kinds: Collection[str] = ()) -> Mark | None:
+    """The range of the scope to ask the hub again for the task: its wipe mark, widened to the start of the scope when
+    the device began the scope at its present position (`begun`, module docstring) and `kinds` holds a kind the begin
+    did not load (`inbox.pull.BEGIN_KINDS`); None when there is nothing to ask."""
     cursor = await conn.execute(
         "SELECT from_seq, upto_seq, title_seq, agent_name_seq FROM runner.read_refetch"
         " WHERE scope_id = %s AND task_tag = %s",
         (scope_id, tag(task_id)),
     )
     row = await cursor.fetchone()
-    return None if row is None else Mark(int(row[0]), int(row[1]), row[2], row[3])
+    found = None if row is None else Mark(int(row[0]), int(row[1]), row[2], row[3])
+    begun = await start_of(conn, scope_id) if set(kinds) - set(BEGIN_KINDS) else 0
+    if begun == 0:
+        return found
+    if found is None:
+        return Mark(0, begun)
+    return Mark(0, max(found.upto_seq, begun), found.title_seq, found.agent_name_seq)
 
 
 def _uuid(header: Mapping[str, object], name: str) -> str | None:
@@ -200,7 +209,7 @@ async def fetch(
     if sync is None:
         return []
     async with store_session(reader(context.pool)) as conn:
-        found = await marked(conn, scope_id, task_id)
+        found = await marked(conn, scope_id, task_id, kinds)
     if found is None:
         return []
     return await _pull(
@@ -231,7 +240,9 @@ async def _pull(
     """The task's verified events of `kinds` of `scope_id` after `position` up to `upto`, `limit` a page."""
     book = book_for(context)
     events: list[projection.Stored] = []
-    query = f"&kinds={','.join(sorted(kinds))}&limit={limit}"
+    # the hub narrows the scope to the task (`task`, ADR-538 section 6a): the read costs the task's events, never the
+    # scope's history
+    query = f"&kinds={','.join(sorted(kinds))}&limit={limit}&task={task_id}"
     pages = 0
     try:
         while position < upto:

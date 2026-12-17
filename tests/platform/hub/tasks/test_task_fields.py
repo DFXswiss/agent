@@ -26,15 +26,17 @@ from tests.platform.hub.tasks.support import Desk, audit_rows, frames
 ON = Switches("local", frozenset({WORK_MANAGEMENT}))
 DISCOVERED = [
     "rank",
+    *("start_date", "due_date"),  # ADR-906 section 5, WM-09 (tests/platform/hub/dates)
     *("status", "urgency", "assignee_id", "topic_id", "status_id", "resolution_id"),
     *("issue_type", "type_id", "parent_id", "color"),
     *("estimate_seconds", "remaining_seconds"),  # ADR-906 section 9, WM-16b (tests/platform/hub/worklogs)
 ]
 """The discovered fields in their order (areas sorted): the rank of the boards area (ADR-906 section 3,
-`agent_hub.boards.task_fields`), the four ticket fields of the tasks area, then the two of the workflows area (ADR-906
-section 1, `agent_hub.workflows.task_fields`), then the four of the hierarchy (ADR-906 section 2,
+`agent_hub.boards.task_fields`), the two dates of the dates area (ADR-906 section 5, `agent_hub.dates.task_fields`),
+the four ticket fields of the tasks area, then the two of the workflows area (ADR-906 section 1,
+`agent_hub.workflows.task_fields`), then the four of the hierarchy (ADR-906 section 2,
 `agent_hub.workitems.task_fields`)."""
-TICKET = DISCOVERED[1:5]
+TICKET = DISCOVERED[3:7]
 """The four ticket fields of the tasks area."""
 FLAG = "model_consent"
 """A column of `hub.task` no registered field writes: the test field of a feature."""
