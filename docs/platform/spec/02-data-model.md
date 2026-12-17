@@ -1399,7 +1399,7 @@ The previous hub code names neither column nor the table (ADR-906 §12 invariant
 - Table: `central_channel`
   - Columns: PK `id` bigserial, `executor_id` (no foreign key, like `central_certificate`), `url` (`https`, printable ASCII, at most 2048 characters), `reported_at`; index (`executor_id`, `id` DESC); writer grants SELECT, INSERT (hub migration `20261216122457_central_channel`)
   - Notes: the URLs of the central executors' archive channels (outbox item `central_channel`, accepted only from a valid central executor; 03-api.md §4.16a and §6.1): routing metadata, appended, never changed or deleted (E-66); the newest row per executor counts and is named as `channel` in the answer of `central-checks/route` and in `central.transfers`
-    Hub-wide like the certificates: every org export carries it completely (`agent_hub.central.channel`).
+    Hub-wide like the certificates: every org export carries it completely (its rule in `src/agent_hub/backup/tables.py`).
 - Table: `central_route`
   - Columns: PK `id` bigserial, `operation_id`, `session_id`, `device_id` (the session's device that asked), `type`, `executor_id`, `executor_seq` bigint ≥ 0 (the executor's certification the guest seals to), `routed_at`; index (`operation_id`, `id` DESC); writer grants SELECT, INSERT (hub migration `20261216020141_central_transfer`)
   - Notes: the central executor the hub named for an operation's pre-check (`POST /v1/device/central-checks/route`, ADR-538 §4b, `agent_hub.central.transfers`): appended, never changed or deleted (E-66); a new route of the same operation is a new row, and the newest row counts.
