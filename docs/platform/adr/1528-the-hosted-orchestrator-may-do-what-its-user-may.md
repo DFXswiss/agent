@@ -44,6 +44,8 @@ The decision text for this ADR, one sentence per line:
 
 - The runner relays every request of the orchestrator's session to the hub unchanged and keeps no copy of the rule (`agent_runner.orchestrator.scope` is removed).
 - The agent tool's allow-list becomes the deny-list `relay.SESSION_REFUSED`: every command runs in a session but those it names, each with its reason.
+- The deny-list holds for every agent tool in session mode: the hosted orchestrator and a main orchestrator made from a session (ADR-082 section 6).
+  The hub still judges the latter as a session wherever section 1 names `session_agent` (a working mode, auto-merge, a merge order, auto-fix); only the hosted orchestrator acts there for its user.
 - Every command with an option that writes or reads a path stays refused (`PATH_OPTIONS`), because the tool runs as the guest's account that holds the agent's keys.
 - An option before the first command word other than `--help`, `-h` and `--version` is refused, so the deny-list cannot be passed by a shifted command line.
 
@@ -63,7 +65,7 @@ The hub refuses these routes to the hosted orchestrator's agent (`ORCHESTRATOR_E
 The tool also refuses the commands that act on the computer the tool runs on, which in a session is the guest's account that holds the agent's keys.
 They are pairing, registering and recovering an agent, the login program's login and service, a program login, a Telegram sign-in, a mailbox sign-in and terminal windows.
 They are also writing the personal rules into this computer's configuration (`rules sync`) and the options of `github connect` that read this computer's GitHub login or a key file (`--from-gh`, `--private-key`).
-They are also the MCP server and its installation, the community key server, making this computer a device or removing it, taking over a screen (`vnc`, ADR-106 section 1) and the guest's own command for a Telegram text.
+They are also the MCP server and its installation, the community key server, making this computer a device or removing it, writing a device's profile files here (`device profile`), taking over a screen (`vnc`, ADR-106 section 1) and the guest's own command for a Telegram text.
 The release of production itself has no tool yet (CONTRIBUTING.md, two approvals of whitelisted keys); when it gets one, its approval is a step of the person and joins these exceptions.
 
 ### 4. What does not change

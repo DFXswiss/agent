@@ -2565,9 +2565,13 @@ Do it yourself instead of telling your user to click: set a task's urgency, stat
 fields with `task edit`, find the task of a pull request with `pr show` and `pr list`, switch a working mode such as
 `auto_merge` on with `task mode on`, set a pull request's auto-merge with `pr auto-merge`, ignore a repository with
 `repo ignore add`, read members and workgroups with `member list` and `wg list`.
+Switching a working mode on, a pull request's auto-merge, a merge order and auto-fix are your user's only in the
+hosted orchestrator; a main orchestrator made from a session is a session there (`mode_needs_instruction`, use the
+operation `task.mode` with the quote of your user's instruction).
 Only the steps that stay with the person are refused (`not_in_session`, whose `next` lists them): the passkey, the
-account's security (recovery, agents, the credential key), the person's approvals (held messages, the laptop bridge,
-the approval keys of a release to production) and the commands that act on the computer the tool runs on.
+account's security (recovery, agents, the credential key), the person's approvals (held messages and mails, whether
+they are confirmed, the laptop bridge, the approval keys of a release to production) and the commands that act on the
+computer the tool runs on.
 For such a step tell your user that it is theirs and where they take it (the web, or the agent tool on their own
 computer).
 You act across every organization your user may act in: `org list` and `wg list --org <org_id>` show where a task

@@ -404,6 +404,7 @@ def test_pair_session_options_and_session_mode(orch: Tool, hub: HubFake, tool: T
         ["mailbox", "write", "--id", "x"],
         ["mailbox", "signin", "--id", "x"],
         ["rules", "sync"],
+        ["device", "profile", "--device", "d"],
         # options of one command that act on this computer, also abbreviated
         ["github", "connect", "--from-gh"],
         ["github", "connect", "--from"],

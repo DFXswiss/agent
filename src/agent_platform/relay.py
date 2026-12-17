@@ -97,6 +97,7 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     ("mailbox", "signin"): "signs a mailbox in with a listener and a browser on this computer",
     ("device", "add"): "makes this computer an execution device: a session's guest is no device",
     ("device", "remove"): "unpairs this computer's device and uninstalls it: a session's guest is no device",
+    ("device", "profile"): "writes the profile files of a device into a directory of this computer",
     ("telegram-prompt",): "the guest's own command for a Telegram text of the user (`guest_command`)",
 }
 LOCAL_OPTIONS: dict[tuple[str, ...], tuple[str, ...]] = {
