@@ -92,6 +92,7 @@ LISTED = {
         "tests/platform/test_agent_ci_check.py",
         "tests/platform/test_agent_parity.py",
         "tests/platform/test_agent_person_parity.py",
+        "tests/platform/test_ci_workflows.py",
         "tests/platform/test_contracts_version.py",
         "tests/platform/test_coverage_config.py",
         "tests/platform/test_derived_files.py",
