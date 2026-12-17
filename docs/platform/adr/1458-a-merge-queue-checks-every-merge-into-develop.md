@@ -42,7 +42,7 @@ The first run on the combined content was the push run of develop, after the mer
    Its job condition and first step stay the same as `platform-pr-check`'s (one pinned form for every light job), so they hold the queue case, which never fires there.
 3. No other workflow may name `merge_group`; `tests/platform/test_ci_start_rule.py` keeps refusing it everywhere else (`QUEUE_FILES`, `QUEUE_TRIGGER`).
 4. The canceller `ci-cancel.yml` runs on no push of `gh-readonly-queue/**`: the queue's run of `check` is keyed by its branch, and a canceller run of the queue's push would join that group and cancel it.
-   Since the last addendum of [ADR-957](957-fewer-ci-runs-per-head.md) it runs on no push of exactly `develop`, `staging` or `main` either.
+   Since the addendum "A push to develop, staging or main starts no canceller run" of [ADR-957](957-fewer-ci-runs-per-head.md) it runs on no push of exactly `develop`, `staging` or `main` either.
 5. The rule "No CI before Review 1" holds unchanged: a pull request enters the queue only at its merge, after both reviews, and the queue run checks its merge result once.
 
 ## 4. Switching it on

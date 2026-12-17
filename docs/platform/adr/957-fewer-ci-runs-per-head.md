@@ -56,7 +56,7 @@ comment and two guard runs of the light completions.
    `staging` of this repository as a release head's run, and a completed run of event `workflow_dispatch` (the light
    runs after Review 1), as before; a cancelled or skipped run and a failed release head's run start no guard job.
 3. **One canceller run per push.**
-   `ci-cancel.yml` runs on a push to every branch but exactly `develop`, `staging`, `main` and the merge queue's `gh-readonly-queue/**` (ADR-1458; the last addendum below), on no tag, and on the close of a pull request.
+   `ci-cancel.yml` runs on a push to every branch but exactly `develop`, `staging`, `main` and the merge queue's `gh-readonly-queue/**` (ADR-1458; addendum "A push to develop, staging or main starts no canceller run" below), on no tag, and on the close of a pull request.
    It has no workflow-level group; its job `<target>` (`platform-static`, `platform-pr-check`, `test`,
    `platform-runner`, `platform-web`, `platform-web-e2e`) has the job-level group of its target, exactly the group the
    six canceller workflows had, with `cancel-in-progress: true`, and only calls `ci-cancel-nothing.yml`.
@@ -65,7 +65,7 @@ comment and two guard runs of the light completions.
    branch.
    A job that calls a workflow runs on no runner itself, and the one job of `ci-cancel-nothing.yml` is skipped
    by `if: false`.
-   A push to `develop`, `staging` or `main` starts no canceller run (last addendum below), so no job cancels the push
+   A push to `develop`, `staging` or `main` starts no canceller run (addendum of that name below), so no job cancels the push
    runs of these branches, which are the light checks and the release pull requests' results, and a heavy suite a
    person started on one of these branches runs to its end and reports on the commit it started on.
 4. **Why not `concurrency` inside the targets.**
@@ -165,7 +165,7 @@ run alone and has no `branches-ignore`; an adopter that wants point 2 adapts its
 ## Addendum: a push to develop, staging or main spares the heavy suites
 
 The heavy suites' canceller jobs (`test`, `platform-runner`, `platform-web`, `platform-web-e2e`) take the key of the
-light jobs: a push to `develop`, `staging` or `main` joins no group of a target (since the next addendum such a push
+light jobs: a push to `develop`, `staging` or `main` joins no group of a target (since the addendum "A push to develop, staging or main starts no canceller run" such a push
 starts no canceller run at all).
 A heavy suite a person started by hand on one of these branches was cancelled by the next commit of that branch, since
 the canceller of that push joined the suite's workflow-level group `<suite>-<ref>`.

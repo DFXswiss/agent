@@ -402,8 +402,10 @@ those pushes out, so a canceller job that still carries it is a breach (the muta
 
 
 def _glob(pattern: str) -> re.Pattern[str]:
-    """A branch filter pattern of GitHub's filter cheat sheet: `**` any characters, `*` any but `/`, `?` one character
-    but `/`; the other characters literally (the canceller's patterns use no other special character)."""
+    """A branch filter pattern of GitHub's filter cheat sheet, for the special characters the canceller's patterns use:
+    `**` any characters, `*` any but `/`, the other characters literally. A pattern with a special character this model
+    does not cover (`?`, `+`, `[`, `]`) is refused, so a new pattern cannot pass on a wrong reading of it."""
+    assert not set(pattern) & set("?+[]"), f"the push filter model does not cover {pattern!r}"
     out = ""
     index = 0
     while index < len(pattern):
@@ -411,8 +413,6 @@ def _glob(pattern: str) -> re.Pattern[str]:
             out, index = out + ".*", index + 2
         elif pattern[index] == "*":
             out, index = out + "[^/]*", index + 1
-        elif pattern[index] == "?":
-            out, index = out + "[^/]", index + 1
         else:
             out, index = out + re.escape(pattern[index]), index + 1
     return re.compile(out)
@@ -921,8 +921,9 @@ def test_the_canceller_runs_for_feature_pushes_only(ref: str, starts: bool) -> N
         ({"tags": ["v*"]}, "refs/tags/v1", True),
         ({"branches": ["*"]}, "refs/heads/fix/a", False),
         ({"branches": ["**", "!main", "main"]}, "refs/heads/main", True),
-        ({"branches": ["fix/?"]}, "refs/heads/fix/a", True),
-        ({"branches": ["fix/?"]}, "refs/heads/fix/ab", False),
+        ({"branches": ["fix/*"]}, "refs/heads/fix/a", True),
+        ({"branches": ["fix/*"]}, "refs/heads/fix/a/b", False),
+        ({"branches": ["fix/**"]}, "refs/heads/fix/a/b", True),
         ({"branches": ["**", "!gh-readonly-queue/**"]}, "refs/heads/develop", True),
         ({"branches": ["**"]}, "refs/pull/1/merge", False),
     ],
@@ -931,6 +932,14 @@ def test_the_push_filter_model_follows_github_s_rules(spec: Any, ref: str, start
     """The model of `push_starts_a_run`: no filter takes tags, a branch filter alone takes none, `*` stops at `/`, and
     the last matching pattern decides (the former trigger took develop)."""
     assert push_starts_a_run(spec, ref) is starts
+
+
+@pytest.mark.parametrize("pattern", ["fix/a?", "fix/a+", "fix/[ab]"])
+def test_the_push_filter_model_refuses_what_it_does_not_cover(pattern: str) -> None:
+    """GitHub reads `?` and `+` as quantifiers of the preceding character and `[...]` as a set; the model covers none of
+    them, so a pattern that uses one fails loudly instead of being read wrongly."""
+    with pytest.raises(AssertionError, match="does not cover"):
+        push_starts_a_run({"branches": [pattern]}, "refs/heads/fix/a")
 
 
 @pytest.mark.parametrize("name", sorted(CANCEL_TARGETS))
