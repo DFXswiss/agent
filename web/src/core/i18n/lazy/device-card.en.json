@@ -10,7 +10,7 @@
   "runner-below.unknown": "Runner below the minimum version (runs an older runner, needs {expected}) – gets no new work",
   "vms": "VMs of your workgroups ({count})",
   "values": "Measured values",
-  "host.source": "Measured on the host by its runner: load, RAM, disk, network and uptime of the physical device. The VMs below have their own values.",
+  "host.source": "Measured on the host by its runner: load, memory, disk, network and uptime of the physical device. The VMs below have their own values.",
   "host.pressure": "macOS memory pressure: not measured",
   "host.swap": "Swap of the host: not measured",
   "sessions-of": "Sessions ({count} of {limit})",

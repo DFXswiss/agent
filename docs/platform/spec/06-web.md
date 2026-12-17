@@ -3717,7 +3717,7 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
 ### 7.3 Devices (`/o/:org/devices`)
 
 The card judges the physical host only ([`08-monitoring.md` §1.2](08-monitoring.md#12-device-monitoring-judges-the-physical-host-only)): its bars, badge, warning and state come from host values, and the VM rows below it keep their guest values and lifecycle events as their own.
-Its measured values open with a sentence naming their source (measured on the host by its runner: load, RAM, disk, network and uptime of the physical device; the VMs below have their own values) and end with one line that names the macOS memory pressure and the host's swap as not measured, since no runner reports them.
+Its measured values open with a sentence naming their source (measured on the host by its runner: load, memory, disk, network and uptime of the physical device; the VMs below have their own values) and end with one line that names the macOS memory pressure and the host's swap as not measured, since no runner reports them.
 The measured values open by themselves only for the warnings of the host beside its name; a VM's memory alarm or a VM set aside never opens them.
 
 - **The one place of a device** (ADR-760, ADR-642): each device of the organization is shown here once, as its card,
@@ -3917,7 +3917,7 @@ all still shown, in these places:
   The values are those of the host (`08-monitoring.md` §1.2), and a sentence above them says so: values of the physical host, measured by its runner, while the VMs below have their own.
   Beside CPU, memory and disk they show the free disk of the VM volume (`capacity.disk_free_mib`, a dash where the runner reports none), and the macOS memory pressure and the host's swap as "Not measured", since no runner reports them; never a value of a VM in their place.
   Below them the region "Room for VMs" keeps measurement and reservation apart: the memory really free for VMs (`memory_measured_free_mib`, "measured"), the memory promised to VMs of what may be promised and the VMs waiting with their memory ("reserved").
-  A runner before CAPACITY-STATE reports the room for new VMs already less its queue (`memory_free_mib`) instead of the measured free RAM; it stands under its own name ("Room for new VMs (less its queue)"), never as measured.
+  A runner before CAPACITY-STATE reports the room for new VMs already less its queue (`memory_free_mib`) instead of the measured free memory; it stands under its own name ("Room for new VMs (less its queue)"), never as measured.
   Each figure shows only where the runner reports it, the region not at all without any; for an offline device it says that the figures are its last report.
   The VMs of a group are a windowed list (list
   `platform.fleet.vms`, three at first, the rest by its control).
