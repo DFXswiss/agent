@@ -17,7 +17,8 @@ CPython 3.11 to 3.13 (`Popen._execute_child`) start through `os.posix_spawn` onl
   the parent has one of them closed).
 
 `end(process)` ends a process of `start` without waiting for it (a descendant may hold its pipes as long as it lives):
-SIGTERM, SIGKILL after a grace, drain and reap in a task of its own.
+SIGTERM, SIGKILL after a grace, drain and reap in a task of its own. `abandon(process)` ends one at once for a caller
+that is cancelled: SIGKILL and its pipes closed, no task.
 
 `run(argv, **options)` (blocking, `subprocess.run`) and `start(argv, **options)` (asyncio,
 `asyncio.create_subprocess_exec`) check these conditions before anything starts and refuse a call that would fall back
@@ -225,13 +226,20 @@ def end(process: asyncio.subprocess.Process, done: Callable[[], None] | None = N
     task.add_done_callback(functools.partial(_ended, process, done))
 
 
+def abandon(process: asyncio.subprocess.Process) -> None:
+    """End a process of `start` at once, for a caller that is cancelled (also while the event loop ends): SIGKILL when
+    it still runs and the runner's ends of its pipes closed, nothing awaited and no task made. The process itself is
+    reaped by the event loop's child watcher; a descendant that held a pipe gets EPIPE when it writes."""
+    if process.returncode is None:
+        with contextlib.suppress(ProcessLookupError):
+            process.kill()
+    process._transport.close()  # type: ignore[attr-defined]  # asyncio's own: the runner's ends of the pipes
+
+
 def _ended(process: asyncio.subprocess.Process, done: Callable[[], None] | None, task: asyncio.Task[None]) -> None:
     _ends.discard(task)
     if task.cancelled() or task.exception() is not None:
-        if process.returncode is None:
-            with contextlib.suppress(ProcessLookupError):
-                process.kill()
-        process._transport.close()  # type: ignore[attr-defined]  # asyncio's own: the runner's ends of the pipes
+        abandon(process)
     if done is not None:
         done()
 

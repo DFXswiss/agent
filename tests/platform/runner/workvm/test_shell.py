@@ -365,11 +365,13 @@ def test_a_cancelled_end_kills_the_command_and_closes_its_pipes(
     assert asyncio.run(body()) == (True, True, True)
 
 
-def test_a_cancelled_call_ends_its_command(limactl: Path, tmp_path: Path) -> None:
-    """A caller cancelled from outside (a watchdog, a stopping daemon) gets its cancellation at once, and the command
-    does not stay behind."""
+def test_a_cancelled_call_ends_its_command(limactl: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A caller cancelled from outside (a watchdog, a session interrupt, a stopping daemon) gets its cancellation at
+    once, and the command does not stay behind. The call does not linger: its retry starts a process again (a guest
+    that answers is never refused because a caller was cancelled)."""
+    started = counting_starts(monkeypatch)
 
-    async def body() -> tuple[bool, float, bool, bool]:
+    async def body() -> tuple[bool, float, bool, tuple[tuple[str, ...], ...], ShellResult, int]:
         loop = asyncio.get_running_loop()
         task = asyncio.ensure_future(vm(limactl)(["orphan"], stdin=b"in", timeout=30.0, limit=100))
         assert await until(lambda: len(pids(tmp_path)) == 1)
@@ -382,16 +384,43 @@ def test_a_cancelled_call_ends_its_command(limactl: Path, tmp_path: Path) -> Non
         else:
             cancelled = False
         took = loop.time() - began
-        [[command, descendant]] = pids(tmp_path)
+        [[command, _descendant]] = pids(tmp_path)
         reaped = await until(lambda: not alive(command))
-        os.kill(descendant, 9)
-        cleared = await until(lambda: not shell.lingering(0, "wvm-0a1b2c3d"))
-        return cancelled, took, reaped, cleared
+        held = shell.lingering(0, "wvm-0a1b2c3d")
+        retry = await vm(limactl)(["orphan"], stdin=None, timeout=0.3, limit=100)
+        starts = len(started)
+        for line in pids(tmp_path):
+            os.kill(line[1], 9)
+        assert await until(lambda: not shell.lingering(0, "wvm-0a1b2c3d"))
+        return cancelled, took, reaped, held, retry, starts
 
-    cancelled, took, reaped, cleared = asyncio.run(body())
+    cancelled, took, reaped, held, retry, starts = asyncio.run(body())
     assert cancelled
     assert took < 1.0
-    assert (reaped, cleared) == (True, True)
+    assert reaped
+    assert held == ()
+    assert retry == ShellResult(EXIT_TIMEOUT, b"", False)
+    assert starts == 2  # the retry ran
+
+
+def test_a_linger_left_by_an_event_loop_refuses_nothing_in_another(limactl: Path, tmp_path: Path) -> None:
+    """A loop may close while a call lingers (its descendant still holds stdout): the next loop asks the same VM the
+    same question anew."""
+
+    async def first() -> tuple[tuple[str, ...], ...]:
+        await vm(limactl)(["orphan"], stdin=None, timeout=0.3, limit=100)
+        return shell.lingering(0, "wvm-0a1b2c3d")
+
+    async def second() -> tuple[tuple[tuple[str, ...], ...], ShellResult]:
+        return shell.lingering(0, "wvm-0a1b2c3d"), await vm(limactl)(["args", "z"], stdin=None, timeout=5.0, limit=100)
+
+    try:
+        assert asyncio.run(first()) == (("orphan",),)
+        assert asyncio.run(second()) == ((), ShellResult(0, b"z\n", False))
+    finally:
+        for line in pids(tmp_path):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(line[1], 9)
 
 
 @pytest.mark.parametrize(
