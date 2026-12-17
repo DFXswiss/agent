@@ -604,24 +604,23 @@ function LiveBar(props: { readonly share: number | null; readonly label: string;
 const gibOf = (mib: number, number: (value: number) => string): string =>
   `${number(Math.round((mib / 1024) * 10) / 10)} GiB`;
 
-/** A sum of the hub's `hardware_total`, and the devices it leaves out because they reported no figure. */
+/** A sum of the hub's `hardware_total`; while not every listed device reported its figure, the hub's two counts
+ *  beside it as they came ("reported by 8 of 9 devices", rule E-58: no difference of the page's own). */
 function TotalFigure(props: {
   readonly value: string | null;
-  readonly missing: number;
-  readonly testId: string;
   readonly reported: number;
+  readonly devices: number;
+  readonly testId: string;
 }) {
   const { t } = useI18n();
   const units = useUnits();
-  const { value, missing, testId, reported } = props;
+  const { value, reported, devices, testId } = props;
   return (
     <span className="inline-flex min-w-0 flex-col items-end" data-testid={testId} data-reported={reported}>
       <span className="whitespace-nowrap font-semibold tabular-nums">{value ?? '–'}</span>
-      {value !== null && missing > 0 && (
-        <span className="text-xs font-normal text-gray-600" data-testid={`${testId}.missing`}>
-          {missing === 1
-            ? t('platform-fleet.total.missing.one')
-            : t('platform-fleet.total.missing.many', { count: units.number(missing) })}
+      {value !== null && reported < devices && (
+        <span className="text-xs font-normal text-gray-600" data-testid={`${testId}.reported`}>
+          {t('platform-fleet.total.reported', { reported: units.number(reported), devices: units.number(devices) })}
         </span>
       )}
     </span>
@@ -670,16 +669,16 @@ function useHardwareFooter(total: HardwareTotal | null): TableFooter | undefined
       cores: (
         <TotalFigure
           value={cores}
-          missing={total.devices - total.cpus_devices}
           reported={total.cpus_devices}
+          devices={total.devices}
           testId="platform-fleet.total.cores"
         />
       ),
       ram: (
         <TotalFigure
           value={ram}
-          missing={total.devices - total.memory_devices}
           reported={total.memory_devices}
+          devices={total.devices}
           testId="platform-fleet.total.ram"
         />
       ),

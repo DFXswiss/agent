@@ -2004,11 +2004,13 @@ describe('platform overview: live values first, short names and the total (after
     expect(total()).toHaveAttribute('aria-label', 'Total');
   });
 
-  it('names the devices that reported no figure, and shows no total from an older hub', async () => {
+  it('names how many devices reported a figure, and shows no total from an older hub', async () => {
     await landing((w) =>
       nine(w, { devices: 9, cpus: 184, cpus_devices: 8, memory_total_mib: null, memory_devices: 0 }),
     );
-    expect(within(total()).getByTestId('platform-fleet.total.cores')).toHaveTextContent(/^1841 device reported none$/);
+    expect(within(total()).getByTestId('platform-fleet.total.cores')).toHaveTextContent(
+      /^184reported by 8 of 9 devices$/,
+    );
     expect(within(total()).getByTestId('platform-fleet.total.ram')).toHaveTextContent(/^–$/);
     expect(within(total()).getByTestId('platform-fleet.total.glance')).toHaveTextContent(/^184 logical CPU cores$/);
     cleanup();
@@ -2024,7 +2026,9 @@ describe('platform overview: live values first, short names and the total (after
     await landing((w) =>
       nine(w, { devices: 9, cpus: 176, cpus_devices: 7, memory_total_mib: 1536, memory_devices: 9 }),
     );
-    expect(within(total()).getByTestId('platform-fleet.total.cores')).toHaveTextContent(/^1762 devices reported none$/);
+    expect(within(total()).getByTestId('platform-fleet.total.cores')).toHaveTextContent(
+      /^176reported by 7 of 9 devices$/,
+    );
     expect(within(total()).getByTestId('platform-fleet.total.cores')).toHaveAttribute('data-reported', '7');
     expect(within(total()).getByTestId('platform-fleet.total.ram')).toHaveTextContent(/^1\.5 GiB$/);
     cleanup();

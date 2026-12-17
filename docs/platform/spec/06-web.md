@@ -3903,7 +3903,7 @@ all still shown, in these places:
   The last row "Total" holds the hub's `hardware_total` (`03-api.md` §4.11): the listed devices, the sum of their logical CPU cores in the column of the CPU cores and the sum of their installed RAM in GiB in the column of the total memory, never a share or a percentage.
   From `md` on the two sums also stand below the word "Total", in sight without scrolling to their columns.
   It stays last in every order, is read again with every refresh of the overview, and on a phone is a card of its own with exactly these three lines.
-  Below a sum it names the listed devices that reported no figure; a sum no device reported is a dash, and an older hub that sends no `hardware_total` shows no total row.
+  While not every listed device reported a figure, the hub's two counts stand below its sum ("reported by 8 of 9 devices", `cpus_devices` or `memory_devices` of `devices`); a sum no device reported is a dash, and an older hub that sends no `hardware_total` shows no total row.
   A click on a column orders the rows (a number with the most first, a second click turns it).
   "Show all {n}" leads to the full list.
   What the hub cut stands above the rows.
