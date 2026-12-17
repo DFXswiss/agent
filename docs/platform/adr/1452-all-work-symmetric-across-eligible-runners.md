@@ -71,12 +71,14 @@ Among the devices that are eligible (ADR-819 section 5 with ADR-910, ADR-1284 an
 1. with the strain of a new session, the least strained first (`room_key`, ADR-1284; equal for every device that is not strained);
 2. the smallest **share once it takes the work**: `(units + 1) / weight` (`occupancy.after`);
 3. the lowest stored load score (ADR-819);
-4. the turn (`occupancy.turn`): the rank of the device ID among the decision's devices, moved back by the decision's round (the eligible devices' total units) and by its cycle (the round divided by the number of devices), modulo that number.
+4. the turn (`occupancy.turn`): the rank of the device ID among the decision's devices, moved back by the decision's round, modulo their number.
+   The round is the next value of the sequence `hub.placement_turn` (`occupancy.next_turn`, migration `20261217120940_placement_turn`), read once per decision under the lock of section 3.
 
 The **weight** is a device's CPU cores (`cpus` of its capacity) when every device of the decision reports them, else 1 for every device.
 Equal devices weigh the same, so equal work differs by at most one unit between them; a device with twice the cores takes twice the work.
 
-There is no fixed preference of a device ID: the round grows by one with every placement, so the first place among devices that are equal in every other key passes from one device to the next, and each cycle starts one device further, so the unit left over when the work does not divide evenly falls on another device each cycle.
+There is no fixed preference of a device ID: the round grows by one with every decision and never goes back, also when the fleet returns to an equal state after its work ended.
+So the first place among devices that are equal in every other key passes from one device to the next with every decision, and the unit left over when the work does not divide evenly falls on another device each time.
 The same inputs still give the same device, so a test or a replay of the placement log finds the same choice.
 A hash of the work's key was considered and left: keyed on a random task ID it gives a different device for the same scene in every run, and the lock of section 3 already serializes the decisions it would have spread.
 

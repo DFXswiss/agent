@@ -36,10 +36,10 @@ most one between them.
 
 **Ties** (`turns`, `turn`): among devices with the same occupancy after the placement (and the same load score) the
 hub takes them in turn: the devices of the decision are ranked by their ID, and the rank is moved back by the
-decision's round (the total occupancy of the eligible devices) and by its cycle (the round divided by their number),
-modulo their number. The round grows by one with every placement, so the first place among equal devices passes from
-one device to the next, and each cycle starts one device further - deterministic for the same inputs, and no device ID
-is preferred for good, also not for the unit left over.
+decision's round, modulo their number. The round is a counter that only grows, by one per decision (`next_turn`, the
+sequence `TURN_SEQUENCE`, read under the placement lock), so the first place among equal devices passes from one
+device to the next, also when the fleet comes back to an equal state after its work ended - deterministic for the same
+inputs, and no device ID is preferred for good, also not for the unit left over (`round_of`).
 """
 
 from __future__ import annotations
@@ -68,7 +68,9 @@ OCCUPYING = (
     "resuming",
     "stopping",
 )
-"""Session states that take a place on their device (`agent_hub.scheduler.load.OCCUPYING`, the same list)."""
+"""Session states that take a place on their device (the runner's `ACTIVE_SESSION_STATES`; not `suspended`); the one
+list, `agent_hub.scheduler.load.OCCUPYING` is this tuple, and the predicate of `session_device_occupying` names the
+same states (`tests/platform/hub/scheduler/test_symmetric.py` keeps them equal)."""
 BUILD_STATES = ("building", "upload")
 """The states of a central build that runs on its device (`agent_hub.centralbuilds.loop`)."""
 HANDED_STATES = ("booked", "running")
@@ -148,12 +150,35 @@ def turns(device_ids: Iterable[str]) -> dict[str, int]:
     return {device: index for index, device in enumerate(ordered)}
 
 
+TURN_SEQUENCE = "hub.placement_turn"
+"""The counter of the decisions (migration `20261217120940_placement_turn`): it only grows, by one per decision
+that reads it (`next_turn`), so an equal state that comes back - all work ended - gets the next turn, not the same."""
+
+
+def next_turn(connection: Connection) -> int:
+    """The decision's round (module docstring, "Ties"): the next value of `TURN_SEQUENCE`. Read once per decision,
+    under the placement lock (`agent_hub.scheduler.load.refreshed`)."""
+    row = connection.execute(f"SELECT nextval('{TURN_SEQUENCE}')").fetchone()
+    return int(row[0]) if row is not None else -1
+
+
+def round_of(units: Iterable[int], turns: Iterable[int]) -> int:
+    """The round of one decision as `turn` takes it: the counter its candidates carry (`Candidate.turn`, the same for
+    all of them, from 0), or - for candidates of no database decision, which carry -1 - the sum of their units moved
+    by its cycle (the sum divided by the number of devices), so the unit left over in a burst falls on another device
+    each cycle. The counter needs no cycle: it grows by one per decision, whatever the units do."""
+    found = max(turns, default=-1)
+    if found >= 0:
+        return found
+    listed = list(units)
+    total = sum(listed)
+    return total + (total // len(listed) if listed else 0)
+
+
 def turn(ranks: Mapping[str, int], round_: int, device_id: str) -> int:
-    """The tie key of `device_id` (`turns`): `(rank - round - cycle) mod n`, the cycle being `round // n`. Within a
-    cycle the equal devices come one after another; each new cycle starts one device further, so the unit left over
-    when the work does not divide evenly falls on another device each cycle, never always on the smallest ID."""
-    count = len(ranks)
-    return (ranks[device_id] - round_ - round_ // count) % count
+    """The tie key of `device_id` (`turns`): `(rank - round) mod n` with the round of `round_of`, so equal devices come
+    one after another and no device ID is preferred for good."""
+    return (ranks[device_id] - round_) % len(ranks)
 
 
 def text(rows: Iterable[tuple[str, int, int]]) -> str:

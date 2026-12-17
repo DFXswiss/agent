@@ -13,6 +13,7 @@ import pytest
 
 from agent_hub.capacity import balance, marks, room
 from agent_hub.db.pool import transaction
+from agent_hub.scheduler.core import Capacity
 from tests.platform.hub.capacity.test_moves import ROOM, WARNING, Moves, moves
 from tests.platform.hub.placement.test_placement import operator_choice
 
@@ -235,6 +236,24 @@ def test_the_targets_are_tried_by_their_share_once_they_take_the_session() -> No
     assert ordered == ["B", "A"]
     assert balance.improves(found.share("S"), found.units["B"], found.weights["B"]) is True
     assert balance.improves(found.share("S"), found.units["A"], found.weights["A"]) is False
+
+
+def test_the_weights_are_those_of_the_decision_not_of_every_online_device() -> None:
+    """Review 2 of #1452: a third online device that reports no cores does not turn the weights of a move between two
+    devices that do into 1 each; the move is judged as the scheduler judges its candidates (A 36 cores 10 units, B 12
+    cores 4 units: after a move B would hold 5/12 > 10/36 - no move)."""
+
+    def device(key: str, cores: int | None) -> room.Device:
+        optional = {} if cores is None else {"cpus": cores}
+        return room.Device(key, "platform", None, Capacity(optional=optional), None)
+
+    devices = {"A": device("A", 36), "B": device("B", 12), "C": device("C", None)}
+    counted = balance.Fleet({"A": 10, "B": 4, "C": 0}, {"A": 1, "B": 1, "C": 1})
+    found = balance.scoped(counted, devices, ["A", "B", "A"])
+    assert (found.units, found.weights) == ({"A": 10, "B": 4}, {"A": 36, "B": 12})
+    assert balance.improves(found.share("A"), found.units["B"], found.weights["B"]) is False
+    # weighed over every online device it would have moved (10 > 5)
+    assert balance.improves(counted.share("A"), counted.units["B"], counted.weights["B"]) is True
 
 
 def test_equal_targets_keep_the_schedulers_order_never_a_device_id() -> None:

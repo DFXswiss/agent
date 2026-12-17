@@ -487,6 +487,9 @@ class Candidate:
     cores: int = 0
     """The CPU cores the device reports (`occupancy.cores`); 0 when it reports none. Its weight in the order
     (`occupancy.weights`)."""
+    turn: int = -1
+    """The decision's round, the same for every candidate of it (`occupancy.next_turn`, from 0, set by
+    `agent_hub.scheduler.load.refreshed`); -1 outside a decision of the database."""
 
     def considered(self) -> list[Vm]:
         """The VMs whose room counts, in the order pending sessions use it (running, other, stopped; then by ID)."""
@@ -635,7 +638,7 @@ def order(
     occupancy once it takes the work (`occupancy.after`), then the lowest stored score, then the turn of the round (the
     eligible devices' total occupancy, `occupancy.turn`), so equal devices take turns."""
     rows = list(eligible)
-    round_ = sum(row[1].occupancy for row in rows)
+    round_ = occupancy.round_of((row[1].occupancy for row in rows), (row[1].turn for row in rows))
     ranks = occupancy.turns(row[1].device_id for row in rows)
 
     def key(row: tuple[int, Candidate, Fit]) -> tuple[Any, ...]:

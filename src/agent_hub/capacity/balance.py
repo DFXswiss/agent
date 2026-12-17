@@ -152,6 +152,15 @@ def fleet(connection: Connection, devices: dict[str, room.Device], *, locked: bo
     return Fleet({key: max(counted.get(key, 0) + moving[key], 0) for key in ids}, weights)
 
 
+def scoped(found: Fleet, devices: dict[str, room.Device], ids: list[str]) -> Fleet:
+    """`found` for the devices `ids` of one decision - the source and its targets -, weighed over them alone
+    (`occupancy.weights`: their cores when every one of them reports them, else 1 each), as `core.judge` weighs the
+    candidates of one placement, so the balancing step and the scheduler aim at the same distribution."""
+    wanted = list(dict.fromkeys(ids))
+    weights = occupancy.weights({key: occupancy.cores(devices[key].capacity.optional) for key in wanted})
+    return Fleet({key: found.units[key] for key in wanted}, weights)
+
+
 def improves(source: Fraction, target_units: int, target_weight: int) -> bool:
     """The move makes the distribution clearly more even (module docstring): the target's share once it takes the
     session is strictly smaller than the source's share now."""
@@ -198,12 +207,14 @@ def consider(
         return False
     if not _movable(connection, task_id, session_id, now):
         return False
-    current = fleet(connection, devices, locked=True)
+    counted = fleet(connection, devices, locked=True)
     pairs = [
         (placement, item)
         for placement, item in zip(chosen.candidates, chosen.judged, strict=True)
-        if placement.device_id in current.units
+        if placement.device_id in counted.units
     ]
+    # weighed over the source and its targets only, as the scheduler weighs the candidates of one decision
+    current = scoped(counted, devices, [source.device_id, *(placement.device_id for placement, _item in pairs)])
     pairs.sort(key=lambda pair: current.order_key(pair[0].device_id))
     for placement, item in pairs:
         target = placement.device_id

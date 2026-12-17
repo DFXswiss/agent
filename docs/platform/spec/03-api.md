@@ -1280,7 +1280,7 @@ clock at the receipt of the heartbeat, stores every measurement (`hub.device_loa
 that carries one, so one per device and 15 seconds; the two figures are never part of the stored `device.capacity`) and keeps the newest score on the device (`device.load_score`, `device.load_measured_at`;
 `agent_hub.stream.presence.record_load`, `02-data-model.md` §2.1 and §2.8).
 A new session goes to the **eligible device with the smallest occupancy once it takes the work** - its active and reserved work units across every organization (occupying sessions, children included, running central builds, handed runs; `agent_hub.scheduler.occupancy.counts`) plus one, per its CPU cores when every eligible device reports them, else per device;
-**among equal occupancies the lowest stored score; among equal scores the devices take turns** (`occupancy.turn`: the rank of the device ID moved back by the round and its cycle).
+**among equal occupancies the lowest stored score; among equal scores the devices take turns** (`occupancy.turn`: the rank of the device ID moved back by the decision's round, the next value of the sequence `hub.placement_turn`).
 That is the whole order (ADR-1452 amending ADR-819 §4; `core.judge`, `core.order`, `core.choose`): no level, no CPU bound, no free RAM or free slots as a rank, no inbox catch-up.
 A workgroup's running VM on one device is no reason to prefer that device.
 Each decision reads the occupancy after the global audit lock in its own transaction (`load.refreshed`), so the sessions placed between two measurements count one after another and spread over the eligible devices; the stored score stays as measured (ADR-1452 §3, replacing ADR-819 §7).

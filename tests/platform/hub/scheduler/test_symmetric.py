@@ -16,12 +16,14 @@ from collections import Counter
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from fractions import Fraction
+from pathlib import Path
+from typing import cast
 
 import pytest
 
 from agent_hub.capacity import balance
 from agent_hub.operations import placement
-from agent_hub.scheduler import occupancy
+from agent_hub.scheduler import load, occupancy
 from agent_hub.scheduler.core import (
     Candidate,
     Capacity,
@@ -33,6 +35,7 @@ from agent_hub.scheduler.core import (
     room_key,
 )
 from agent_hub.scheduler.health import FAILING_THRESHOLD
+from tests.platform.hub.tasks.support import Desk
 
 A, B, C, D = (f"01900000-0000-7000-8000-00000000000{name}" for name in "abcd")
 NOW = datetime(2026, 12, 16, 21, 0, 0, tzinfo=UTC)
@@ -179,14 +182,73 @@ def test_ties_take_turns_without_a_fixed_device_id() -> None:
     assert {choose(list(order), now=NOW) for order in ([dev(A), dev(B)], [dev(B), dev(A)])} == {Placement(A, 8000)}
 
 
+def test_an_equal_state_that_comes_back_takes_the_next_turn() -> None:
+    """Review 2 of #1452: two idle equal devices, the work placed and ended, the same idle state again - the decision's
+    round is a counter that only grows (`Candidate.turn`, `occupancy.next_turn`), so the next decision goes to the other
+    device, not to the smallest ID again."""
+    first = choose([replace(dev(A), turn=7), replace(dev(B), turn=7)], now=NOW)
+    second = choose([replace(dev(A), turn=8), replace(dev(B), turn=8)], now=NOW)
+    assert isinstance(first, Placement)
+    assert isinstance(second, Placement)
+    assert {first.device_id, second.device_id} == {A, B}
+    # over many such returns each device takes the same share of them
+    taken = Counter(
+        cast(Placement, choose([replace(dev(A), turn=n), replace(dev(B), turn=n)], now=NOW)).device_id
+        for n in range(1, 101)
+    )
+    assert taken == {A: 50, B: 50}
+    assert occupancy.round_of([3, 4], [-1, -1]) == 7 + 3  # the sum and its cycle (7 // 2)
+    assert occupancy.round_of([3, 4], [0, 0]) == 0
+    assert occupancy.round_of([3, 4], [9, 9]) == 9
+    assert occupancy.round_of([], []) == 0
+    # with the counter the equal devices strictly alternate
+    assert [
+        cast(Placement, choose([replace(dev(A), turn=n), replace(dev(B), turn=n)], now=NOW)).device_id for n in range(4)
+    ] == [A, B, A, B]
+
+
+def test_new_tasks_alternate_over_equal_idle_devices_after_their_work_ended(desk: Desk) -> None:
+    """The same on the database (`POST /v1/tasks` through `load.decide`): both devices idle and alike; each task's
+    session is placed and then ends, so every decision sees the same equal idle state - and still the devices take
+    turns."""
+    one, two = desk.scene.device, desk.scene.other_device
+    desk.online(one)
+    desk.online(two)
+    placed = []
+    for _ in range(4):
+        _task, session = desk.started()
+        placed.append(desk.session(session)["device_id"])
+        desk.execute("UPDATE hub.session SET state = 'stopped', ended_at = %s WHERE id = %s", desk.hub.clock(), session)
+    assert Counter(placed) == {one.id: 2, two.id: 2}
+    assert placed[0] != placed[1]
+
+
+def test_the_states_that_count_are_one_list_and_the_index_predicates_name_them() -> None:
+    """The states of `COUNTS` and the predicates of the partial indexes that serve it are the same (a drift would drop
+    the index silently, rule E-87); `load.OCCUPYING` is the same tuple."""
+    assert load.OCCUPYING is occupancy.OCCUPYING
+    text = (
+        Path(__file__).resolve().parents[4] / "src/agent_hub/db/migrations/20261216220500_central_build_device.sql"
+    ).read_text()
+    for index, states in (
+        ("session_device_occupying", occupancy.OCCUPYING),
+        ("central_build_device", occupancy.BUILD_STATES),
+    ):
+        predicate = text.split(f"CREATE INDEX CONCURRENTLY {index}", 1)[1].split(";", 1)[0]
+        named = predicate.split("IN (", 1)[1].rsplit(")", 1)[0]
+        assert [part.strip().strip("'") for part in named.split(",")] == list(states), index
+        assert f"IN ({', '.join(repr(state) for state in states)})" in occupancy.COUNTS
+
+
 def test_the_turn_rotates_by_the_round() -> None:
     ranks = occupancy.turns([C, A, B, A])
     assert ranks == {A: 0, B: 1, C: 2}
     assert [occupancy.turn(ranks, 0, device) for device in (A, B, C)] == [0, 1, 2]
     assert [occupancy.turn(ranks, 1, device) for device in (A, B, C)] == [2, 0, 1]
-    # round 3 is cycle 1: (rank - 3 - 1) mod 3
-    assert [occupancy.turn(ranks, 3, device) for device in (A, B, C)] == [2, 0, 1]
-    assert [occupancy.turn(ranks, 6, device) for device in (A, B, C)] == [1, 2, 0]
+    assert [occupancy.turn(ranks, 4, device) for device in (A, B, C)] == [2, 0, 1]
+    assert [occupancy.turn(ranks, 8, device) for device in (A, B, C)] == [1, 2, 0]
+    # the fallback round of a burst moves by its cycle: 3 units on 3 devices is round 3 + 1
+    assert occupancy.round_of([1, 1, 1], [-1, -1, -1]) == 4
 
 
 def test_the_load_score_orders_only_equal_occupancies() -> None:

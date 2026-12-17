@@ -133,18 +133,7 @@ def bind(switches: Switches) -> None:
     _bound["vm_classes"] = switches.enabled(VM_CLASSES)
 
 
-OCCUPYING = (
-    "requested",
-    "vm_assigning",
-    "vm_ready",
-    "sandbox_ready",
-    "agent_starting",
-    "prompt_delivering",
-    "working",
-    "idle",
-    "resuming",
-    "stopping",
-)
+OCCUPYING = occupancy.OCCUPYING
 """Session states that take a place on a VM (the runner's `ACTIVE_SESSION_STATES`; not `suspended`)."""
 _SOLD_CLASSES = ", ".join(f"'{name}'" for name, found in vm_size.CLASSES.items() if found.sold)
 SIZE_ALLOWS = vm_size.offered_sql("d", "w.session_vm_cpus")
@@ -332,9 +321,13 @@ def refreshed(connection: Connection, found: list[Candidate], *, locked: bool = 
     `agent_hub.scheduler.occupancy.lock`): every automatic decision calls it right before it chooses, after the row
     locks of its work, so the work placed meanwhile by any path - also in an earlier transaction of the same round
     (`agent_hub.scheduler.reschedule`) - counts. `locked` false: a plan made before the row locks
-    (`agent_hub.capacity.room.plan`), which orders its candidates by it and decides nothing yet."""
+    (`agent_hub.capacity.room.plan`), which orders its candidates by it and decides nothing yet. A decision also takes
+    its round (`occupancy.next_turn`, the tie key of equal devices); a plan takes none."""
+    if not found:
+        return found
     units = occupancy.counts(connection, [item.device_id for item in found], locked=locked)
-    return [replace(item, occupancy=units.get(item.device_id, 0)) for item in found]
+    round_ = occupancy.next_turn(connection) if locked else -1
+    return [replace(item, occupancy=units.get(item.device_id, 0), turn=round_) for item in found]
 
 
 def with_owner(connection: Connection, found: list[Candidate], owner: UUID | str | None) -> list[Candidate]:

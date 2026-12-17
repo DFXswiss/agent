@@ -73,19 +73,23 @@ def test_the_session_goes_to_the_device_with_the_lowest_stored_score(
     )
 
 
-def test_equal_scores_are_ordered_by_the_device_id(desk: Desk) -> None:
+def test_equal_scores_take_turns_and_one_point_decides(desk: Desk) -> None:
+    """Equal scores (and equal occupancy): the devices take turns by the decision's round (ADR-1452) - the first
+    decision of the database the smaller ID, the next one the other device; one point less decides whatever the turn."""
     first, second = devices(desk)
     desk.online(first, {**CAPACITY, "vm_slots_free": 1, "pool_ready": 0}, load=(40, 10))
     desk.vm(second, "running")
     desk.online(second, CAPACITY, load=(10, 40))
     assert decide(desk) == Placement(first.id, 8000)
-    # one point less on the other device and it takes the session
+    assert decide(desk) == Placement(second.id, 2500)
+    # one point less on the other device and it takes the session, also on the turn of the first one
     desk.measure(second, 10, 39)
     assert decide(desk) == Placement(second.id, 2500)
-    # two full devices tie as well
+    assert decide(desk) == Placement(second.id, 2500)
+    # two full devices tie as well: they take turns
     desk.measure(first, 100, 100)
     desk.measure(second, 100, 3)
-    assert decide(desk) == Placement(first.id, 8000)
+    assert {decide(desk).device_id, decide(desk).device_id} == {first.id, second.id}  # type: ignore[union-attr]
 
 
 def test_the_score_is_read_from_the_device_and_no_history_is_read(desk: Desk) -> None:

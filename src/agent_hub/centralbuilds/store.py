@@ -353,7 +353,9 @@ def device_for(
     # transaction already, so they count), then the lowest load score, then the turn of the round - never the smallest
     # device ID for good
     weights = occupancy.weights({candidate.device_id: candidate.cores for candidate in eligible})
-    round_ = sum(candidate.occupancy for candidate in eligible)
+    round_ = occupancy.round_of(
+        (candidate.occupancy for candidate in eligible), (candidate.turn for candidate in eligible)
+    )
     ranks = occupancy.turns(candidate.device_id for candidate in eligible)
 
     def key(candidate: Any) -> tuple[Any, ...]:
