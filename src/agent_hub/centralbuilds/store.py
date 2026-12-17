@@ -313,7 +313,7 @@ def device_for(
     placed: Mapping[str, tuple[int, int]] | None = None,
 ) -> str | None:
     """The device a build is placed on (module docstring, point 4); None while none has room. `rule` is the build's own
-    rule version (`_version_of`): its fixed task's workgroup and its cores. `placed` are the builds and cores already
+    rule version (`_versions_of`): its fixed task's workgroup and its cores. `placed` are the builds and cores already
     placed on each device and not ended, which its report may not count yet: they take their room."""
     from agent_hub.scheduler import load  # noqa: PLC0415 - the scheduler imports the central area
 
@@ -433,11 +433,15 @@ def _advance(
     changes: Changes,
 ) -> None:
     """Steps 3 and 4 of the module docstring: a waiting build to its executor, a placing one to a device with room."""
-    own = {  # the build's own rule version, as its device order names it (`device_orders`), not the newest one
-        rule_id: _version_of(connection, rules.get(rule_id), build)
-        for rule_id, build in builds.items()
-        if build.state == loop.PLACING or build.state in loop.ON_DEVICE
-    }
+    own = _versions_of(  # the build's own rule version, as its device order names it (`device_orders`), not the newest
+        connection,
+        rules,
+        [
+            build
+            for _rule_id, build in sorted(builds.items())
+            if build.state == loop.PLACING or build.state in loop.ON_DEVICE
+        ],
+    )
     placed: dict[str, tuple[int, int]] = {}
     for rule_id, build in builds.items():
         version = own.get(rule_id)
@@ -478,18 +482,39 @@ def _advance(
 # -- the orders ------------------------------------------------------------------------------------------------------
 
 
-def _version_of(connection: Connection, rule: RuleView | None, build: loop.Build) -> RuleView | None:
-    """The build's own rule version (`_item_of`), the one its device order names - its fixed task, workgroup and cores;
-    None when the hub holds no such version (or it is a removal)."""
-    item = _item_of(connection, rule, build)
+def _versions_of(
+    connection: Connection, rules: Mapping[str, RuleView], builds: list[loop.Build]
+) -> dict[str, RuleView | None]:
+    """The build's own rule version of each build, by rule ID (`_items_of`, one read for all of them), the one its
+    device order names - its fixed task, workgroup and cores; None when the hub holds no such version (or it is a
+    removal)."""
+    items = _items_of(connection, rules, builds)
+    return {build.rule_id: _version(items.get(build.id)) for build in builds}
+
+
+def _version(item: Mapping[str, Any] | None) -> RuleView | None:
     return RuleView(item) if item is not None and isinstance(item.get("rule"), Mapping) else None
 
 
-def _item_of(connection: Connection, rule: RuleView | None, build: loop.Build) -> Mapping[str, Any] | None:
-    """The rule's signed item of the build's version: the newest one when it is that version, else `seams.item`."""
-    if rule is not None and rule.version == build.version:
-        return rule.item
-    return seams.item(connection, build.rule_id, build.version)
+def _items_of(
+    connection: Connection, rules: Mapping[str, RuleView], builds: list[loop.Build]
+) -> dict[str, Mapping[str, Any]]:
+    """The rule's signed item of each build's version, by build: the newest one when it is that version, else the
+    stored version (`seams.items`, one read for every build of a version the rule replaced since); a build whose
+    version the hub does not hold is left out."""
+    found: dict[str, Mapping[str, Any]] = {}
+    older = []
+    for build in builds:
+        rule = rules.get(build.rule_id)
+        if rule is not None and rule.version == build.version:
+            found[build.id] = rule.item
+        else:
+            older.append(build)
+    stored = seams.items(connection, [(build.rule_id, build.version) for build in older])
+    for build in older:
+        if (item := stored.get((build.rule_id, build.version))) is not None:
+            found[build.id] = item
+    return found
 
 
 def executor_section(connection: Connection, executor: UUID) -> dict[str, list[dict[str, Any]]]:
@@ -507,10 +532,15 @@ def executor_orders(
 ) -> list[dict[str, Any]]:
     """`central.builds` of the executor's desired state (module docstring)."""
     rules = views(connection) if rules is None else rules
+    mine = [
+        build
+        for _rule_id, build in sorted(newest(connection, rules).items())
+        if build.running and build.executor == str(executor)
+    ]
+    items = _items_of(connection, rules, mine)
     out = []
-    for rule_id, build in sorted(newest(connection, rules).items()):
-        item = _item_of(connection, rules.get(rule_id), build)
-        if not build.running or build.executor != str(executor) or item is None:
+    for build in mine:
+        if (item := items.get(build.id)) is None:
             continue
         out.append(
             {
@@ -532,17 +562,26 @@ def executor_orders(
 def device_orders(connection: Connection, device: UUID) -> list[dict[str, Any]]:
     """`central_builds` of the device's desired state (module docstring)."""
     rules = views(connection)
+    placed = [
+        build
+        for _rule_id, build in sorted(newest(connection, rules).items())
+        if build.state in loop.ON_DEVICE and build.device == str(device) and build.executor is not None
+    ]
+    items = _items_of(connection, rules, placed)
+    channels: dict[str, str | None] = {}
     out = []
-    for rule_id, build in sorted(newest(connection, rules).items()):
-        item = _item_of(connection, rules.get(rule_id), build)
-        if build.state not in loop.ON_DEVICE or build.device != str(device) or item is None or build.executor is None:
+    for build in placed:
+        if (item := items.get(build.id)) is None:
             continue
+        executor = str(build.executor)
+        if executor not in channels:  # one read per executor, however many builds it serves
+            channels[executor] = seams.channel(connection, UUID(executor))
         rule = cast(Mapping[str, Any], item["rule"])
         out.append(
             {
                 "build_id": build.id,
-                "executor": build.executor,
-                "channel": seams.channel(connection, UUID(build.executor)),
+                "executor": executor,
+                "channel": channels[executor],
                 "task_id": str(rule["task"]),
                 "cpus": int(rule["cpus"]),
                 "timeout_seconds": int(rule["timeout_seconds"]),

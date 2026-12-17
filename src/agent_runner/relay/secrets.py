@@ -29,7 +29,9 @@ check, with its code as the reason). The build rules are no central secrets: the
 
 `verify_open(root, device, kem, item)` checks the root's signature, the recipient and the form and opens the body;
 anything else is refused with its reason and logged by ID. `CentralSecrets` holds the newest opened version of every
-secret; a removed secret (`secret: null`) is held as removed.
+secret; a removed secret (`secret: null`) is held as removed. It numbers every read of the hub's answer (`begin`) and
+records the newest one it took (`answered`), so a step of an image build tells a record the hub does not hold from an
+answer it has not read yet (`settled`): none after a restart, or one older than the order.
 """
 
 from __future__ import annotations
@@ -198,9 +200,34 @@ class CentralSecrets:
     imported: dict[str, int] = field(default_factory=dict)
     """The version of every pool secret written into its record by this daemon."""
     refused: set[tuple[str, int]] = field(default_factory=set)
+    asked: int = 0
+    """The number of the newest read of the hub's answer this daemon began (`begin`); 0 before the first."""
+    answered: int = 0
+    """The number of the newest read whose answer was taken (`take`); 0 while this daemon took no answer of the hub."""
+    needed: dict[str, int] = field(default_factory=dict)
+    """Build ID -> the number of the newest read begun when a step of that build first missed a record (`settled`)."""
 
-    def take(self, items: Iterable[object]) -> None:
-        """Take the hub's answer: a higher version replaces the one held; a refused item is logged once."""
+    def begin(self) -> int:
+        """Number a read of the hub's answer that begins now (`refresh`)."""
+        self.asked += 1
+        return self.asked
+
+    def settled(self, build: str) -> bool:
+        """A read the daemon began after a step of `build` first missed a record has answered: only then does the
+        answer tell that the hub holds no such record. Before it, the answer held is none (after a restart) or older
+        than the order, and may lack a record the operator stored just before it."""
+        first = self.needed.setdefault(build, self.asked)
+        return self.answered > first
+
+    def keep(self, builds: Iterable[str]) -> None:
+        """Forget the builds no longer ordered (`settled`)."""
+        wanted = set(builds)
+        self.needed = {build: first for build, first in self.needed.items() if build in wanted}
+
+    def take(self, items: Iterable[object], read: int | None = None) -> None:
+        """Take the hub's answer of the read numbered `read` (`begin`; None: a read that begins now): a higher version
+        replaces the one held; a refused item is logged once."""
+        number = self.begin() if read is None else read
         for item in items:
             key = (str(item.get("id")), item.get("version")) if isinstance(item, Mapping) else ("?", 0)
             try:
@@ -213,6 +240,7 @@ class CentralSecrets:
             known = self.held.get((opened.kind, opened.name))
             if known is None or known.version < opened.version:
                 self.held[(opened.kind, opened.name)] = opened
+        self.answered = max(self.answered, number)
 
     def _one(self, kind: str) -> str | None:
         found = self.held.get((kind, str(KINDS[kind])))
@@ -270,6 +298,8 @@ class CentralSecrets:
 
 async def refresh(found: CentralSecrets, hub: Any) -> None:
     """Read this executor's central secrets from the hub (module docstring)."""
+    number = found.begin()
     answer = await hub.request("GET", TARGET, None)
     items = answer.get("secrets") if isinstance(answer, Mapping) else None
-    found.take(items if isinstance(items, list) else [])
+    if isinstance(items, list):  # an answer out of form is no answer: it tells nothing of a missing record
+        found.take(items, number)

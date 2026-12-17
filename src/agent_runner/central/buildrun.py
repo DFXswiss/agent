@@ -2,26 +2,28 @@
 `agent_runner.central.builds`).
 
 - **The setting** `CENTRAL_BUILDS` (`RunnerConfig.central_builds`) and the archive channel (`seams.channel_ready`,
-  ADR-538 section 4b point 3, #1384): the executor announces `central.builds` only while both are there (`configured`,
-  `agent_runner.sync.ws.features`), so the hub orders no step of an executor that cannot carry it out. Way back: the
-  setting removed; the executor stops announcing it and the hub orders nothing any more.
+  ADR-538 section 4b point 3): the executor announces `central.builds` only while both are there (`configured`,
+  `agent_runner.sync.ws.features`), so the hub orders no step of an executor that cannot carry it out. The channel's
+  transport is not built, so no executor announces it yet. Way back: the setting removed; the executor stops
+  announcing it and the hub orders nothing any more.
 - **The pass** (`builds_step`, reconcile step 74): while this installation acts as a central executor
   (`agent_runner.central.role.acting`), every order of `central.builds` that names a step is carried out once per
   attempt the hub names (`attempt`) and reported to `POST /v1/device/central-builds/steps`; a step whose image archive
   is not complete yet waits for it and reports nothing. Then the spool keeps only the files of the builds still
-  ordered.
+  ordered, and `seams.keep` forgets the others.
 - **The reads at GitHub** (`AppReads`): an installation token of the rule's App (`github_app` record), narrowed at
   GitHub to the rule's repository and the permission Contents read (`agent_runner.github.app.mint`), kept in memory for
   one step only; the branch's head, GitHub's comparison and the head's tarball.
 - **The registry** (`registry_of`): `agent_runner.ci.publish.Publisher` with the rule's `registry_token` record.
 
-The records and the verification of a rule come from #1397 through `seams`; until a later pull request wires them
-nothing is configured.
+The verification of a rule against the platform root, its content check and the `registry_token` and `github_app`
+records come through `seams` (`agent_runner.central.buildseams`).
 """
 
 from __future__ import annotations
 
 import asyncio
+import functools
 import os
 import time
 from collections.abc import Mapping
@@ -152,7 +154,7 @@ def state_of(context: Any) -> State:
         home = Path(context.config.home)
         home.mkdir(parents=True, exist_ok=True)
         rules = builds.Rules(
-            buildseams.verify,
+            functools.partial(buildseams.verify, context),
             path=home / RULES,
             refusal=buildseams.refusal,
             conflict=buildseams.conflict,
@@ -161,17 +163,24 @@ def state_of(context: Any) -> State:
     return found
 
 
-def steps_of(context: Any, kept: State) -> builds.Steps:
+def spool_of(context: Any) -> Path:
+    """The executor's spool directory, made on first use."""
     root = Path(context.config.home) / SPOOL
     root.mkdir(mode=0o700, exist_ok=True)
+    return root
+
+
+def steps_of(context: Any, kept: State, build: str) -> builds.Steps:
+    """The steps of the order of `build`, whose records come through `seams` (module docstring)."""
+    root = spool_of(context)
 
     def reads(rule: Mapping[str, Any]) -> builds.Reads:
-        app = buildseams.record(context, "github_app", str(rule["app"]))
+        app = buildseams.record(context, "github_app", str(rule["app"]), build)
         return AppReads(app_id=int(app["app_id"]), key=str(app["secret"]).encode())
 
     def registry(rule: Mapping[str, Any]) -> builds.Registry:
         host = str(rule["registry"])
-        return registry_of(buildseams.record(context, "registry_token", host), host)
+        return registry_of(buildseams.record(context, "registry_token", host, build), host)
 
     return builds.Steps(rules=kept.rules, spool=builds.Spool(root), reads=reads, registry=registry)
 
@@ -185,12 +194,11 @@ async def builds_step(run: Run) -> None:
     orders = list(section.get("builds", []))
     kept = state_of(context)
     kept.rules.listing(section.get("build_rules", []))
-    steps = steps_of(context, kept)
     for order in orders:
         key = (str(order["build_id"]), str(order["step"]), int(order["attempt"]))
         if order.get("step") is None or key in kept.reported:
             continue
-        outcome, reason = await steps.run(order)
+        outcome, reason = await steps_of(context, kept, key[0]).run(order)
         if outcome == builds.WAITING:
             continue
         body = {"build_id": key[0], "step": key[1], "outcome": outcome, "reason": reason}
@@ -199,4 +207,6 @@ async def builds_step(run: Run) -> None:
         except (HubRefusal, HubTransportError):
             continue  # reported again at the next pass
         kept.reported.add(key)
-    steps.spool.keep(str(order["build_id"]) for order in orders)
+    ordered = [str(order["build_id"]) for order in orders]
+    builds.Spool(spool_of(context)).keep(ordered)
+    buildseams.keep(context, ordered)

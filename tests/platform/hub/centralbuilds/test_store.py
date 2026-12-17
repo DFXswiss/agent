@@ -1,9 +1,9 @@
 """U-HUB-centralbuilds (ADR-538 section 4c points 2 and 3): the build loop at the hub with a real PostgreSQL
-(`agent_hub.centralbuilds.store`) - the rules come through the seam of #1397 and the executor's archive channel through
-the seam of #1384 (`agent_hub.centralbuilds.seams`), which the tests drive directly.
+(`agent_hub.centralbuilds.store`) - the rules and the executor's archive channel come through the seams
+(`agent_hub.centralbuilds.seams`, read from the stored records in `test_seams.py`), which these tests drive directly.
 
-The kinds `registry_token` and `github_app` of `hub.central_secret` come with #1397's migration; until it is merged a
-test that needs such a record widens the kind CHECK inside its own transaction, which it rolls back."""
+A test that needs records of the kinds `registry_token` and `github_app` writes them in a transaction of its own, which
+it rolls back."""
 
 from __future__ import annotations
 
@@ -95,7 +95,6 @@ def records(migrated_db: HubDatabase) -> Any:
 @contextmanager
 def _records(database: HubDatabase, executor: Actor, *kinds: tuple[str, str]) -> Iterator[psycopg.Connection[Any]]:
     with database.admin(autocommit=False) as connection:
-        connection.execute("ALTER TABLE hub.central_secret DROP CONSTRAINT central_secret_kind_check")
         for number, (kind, name) in enumerate(kinds):
             connection.execute(
                 "INSERT INTO hub.central_secret"
@@ -156,11 +155,11 @@ def _rows(connection: psycopg.Connection[Any]) -> list[tuple[str, str | None, in
 
 
 def test_no_rule_reads_and_orders_nothing(desk: Desk, executor: Actor) -> None:
-    """Before #1397 and #1384 the seams give no rule and no channel: nothing is read, nothing ordered."""
+    """Without a stored rule and a reported channel the seams give none: nothing is read, nothing ordered."""
     with desk.hub.pool.connection() as connection:
         assert store.to_read(connection) == []
         assert store.serving(connection, root_public(), desk.hub.clock(), ONLINE_SECONDS) == []
-        assert seams.item(connection, RULE_ID, 1) is None
+        assert seams.items(connection, [(RULE_ID, 1)]) == {}
         assert seams.channel(connection, UUID(executor.id)) is None
         assert store.executor_orders(connection, UUID(executor.id)) == []
 
@@ -306,7 +305,7 @@ def test_the_owner_of_a_build_is_its_own_rule_versions_task_after_a_re_signed_ru
     newest: str,
     state: str,
 ) -> None:
-    """The no-owner check reads the same rule version as the device's order (`_item_of`), so a re-signed rule naming
+    """The no-owner check reads the same rule version as the device's order (`_items_of`), so a re-signed rule naming
     another task neither ends a payable build nor places one that nobody bears."""
     _room(monkeypatch, runner)
     with records(executor, *BOTH) as connection:
@@ -314,7 +313,7 @@ def test_the_owner_of_a_build_is_its_own_rule_versions_task_after_a_re_signed_ru
         wired[:] = [_of_task(1, built)]
         build = _fetched(desk, connection, executor)
         wired[:] = [_of_task(2, newest)]  # re-signed while the build of version 1 waits for its placement
-        monkeypatch.setattr(seams, "item", lambda connection, rule_id, version: _of_task(version, built))
+        monkeypatch.setattr(seams, "items", lambda connection, wanted: {key: _of_task(key[1], built) for key in wanted})
         _decide(desk, connection, {})
         assert _rows(connection)[-1][0] == state
         orders = [order["build_id"] for order in store.device_orders(connection, UUID(runner.id))]
@@ -496,7 +495,7 @@ def test_a_build_of_a_replaced_version_is_ordered_through_the_seam(
         _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
         wired[:] = [item(2)]
         assert store.executor_orders(connection, UUID(executor.id)) == []  # the seam has no older version yet
-        monkeypatch.setattr(seams, "item", lambda connection, rule_id, version: item(version))
+        monkeypatch.setattr(seams, "items", lambda connection, wanted: {key: item(key[1]) for key in wanted})
         [order] = store.executor_orders(connection, UUID(executor.id))
         assert order["rule"]["version"] == 1
 
@@ -530,6 +529,18 @@ def test_two_builds_placed_in_one_pass_count_against_the_room_of_a_device(
         states = sorted(build.state for build in store.newest(connection, [RULE_ID, other]).values())
         assert states == [loop.BUILDING, loop.PLACING]  # 10 GiB: room for one build of 4 cores only
         _decide(desk, connection, {})  # the next pass counts the build already on the device
+        states = sorted(build.state for build in store.newest(connection, [RULE_ID, other]).values())
+        assert states == [loop.BUILDING, loop.PLACING]
+        wired[:] = [{**view, "version": 2} for view in wired]  # both re-signed: their builds keep version 1
+        reads: list[list[tuple[str, int]]] = []
+
+        def stored(connection: Any, wanted: Any) -> dict[tuple[str, int], dict[str, Any]]:
+            reads.append(sorted(wanted))
+            return {key: item(key[1]) for key in wanted}
+
+        monkeypatch.setattr(seams, "items", stored)
+        _decide(desk, connection, {})
+        assert reads == [sorted([(RULE_ID, 1), (other, 1)])]  # one read of the pass for the placed and the placing
         states = sorted(build.state for build in store.newest(connection, [RULE_ID, other]).values())
         assert states == [loop.BUILDING, loop.PLACING]
 

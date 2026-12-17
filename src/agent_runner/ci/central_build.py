@@ -30,8 +30,10 @@ The order names the task with its organization, workgroup and main session, the 
 repository, branch, image or tag. The build itself is the CI area's build without a repository (`build`,
 `agent_runner.ci.area.Area.build_head`): its VM belongs to that task and is billed to that session, the organization's
 credit is checked when the VM is asked for and ends the build when it is used up, and the VM gets no credential.
-The archive channel (`agent_runner.central.buildseams`: `fetch_head`, `upload_image`) comes with task #1589; until
-then the device announces no `ci.central_build`, so the hub places no build on it.
+The seams are wired (`agent_runner.central.buildseams`) and the build is built; only the archive channel's reads and
+writes (`fetch_head`, `upload_image`) are missing: they come with the archive channel's transport, the executor's TLS
+front of D-538-6 (task #1589 on agent.dfx.swiss), which is not built; until then the device announces no
+`ci.central_build`, so the hub places no build on it.
 """
 
 from __future__ import annotations
