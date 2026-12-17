@@ -443,7 +443,10 @@ class RequestClock:
                 owner.statement_seconds * 1000,
             )
         if seconds > SLOW_SECONDS and owner.kind != "long_poll":
-            _slow(owner, self.status, seconds)
+            try:  # a failure of the slow line never changes how the request's later work is named
+                _slow(owner, self.status, seconds)
+            except Exception:
+                TIMINGS.failed()
         # what still runs in this context - an open stream or WebSocket, a task the request started - is named apart
         owner.answered = True
         _left(self)
@@ -607,11 +610,21 @@ class TimedExecutor(ThreadPoolExecutor):
                     self.busy -= 1
 
         try:
-            return super().submit(run)
+            future = super().submit(run)
         except BaseException:
             with self._counts:
                 self.queued -= 1
             raise
+        # a piece cancelled while it waits (its awaiting task cancelled, `shutdown(cancel_futures=True)`) never runs
+        future.add_done_callback(self._unqueue_cancelled)
+        return future
+
+    def _unqueue_cancelled(self, future: Future[Any]) -> None:
+        """A future is cancelled only before its work starts (`Future.set_running_or_notify_cancel`): it waits no
+        more."""
+        if future.cancelled():
+            with self._counts:
+                self.queued -= 1
 
 
 def default_workers() -> int:

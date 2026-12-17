@@ -79,8 +79,9 @@ CORE_REPO_ALIASES = "AGENT_HUB_CORE_REPO_ALIASES"
 GITHUB_APP_ID = "AGENT_HUB_GITHUB_APP_ID"
 GITHUB_APP_INSTALLATION_ID = "AGENT_HUB_GITHUB_APP_INSTALLATION_ID"
 GITHUB_APP_KEY = "AGENT_HUB_GITHUB_APP_KEY"
-SLOW_REQUEST_MS = "AGENT_HUB_SLOW_REQUEST_MS"
 """The hub's read-only GitHub App of ADR-1137 section 2; read by `agent_hub.pulls.github_app.credentials`."""
+SLOW_REQUEST_MS = "AGENT_HUB_SLOW_REQUEST_MS"
+"""The bound of a slow request's line `hub.slow` and of a stalled event loop's line `hub.stall`."""
 
 TEST_PREFIX = "AGENT_HUB_TEST_"
 KNOWN_VARIABLES = frozenset(

@@ -183,6 +183,26 @@ def test_a_blocked_loop_writes_its_stall_with_where_the_loop_is(
     assert figures.failures == 0
 
 
+def test_a_stall_soon_after_another_is_written_too(figures: timing.Timings, lines: pytest.LogCaptureFixture) -> None:
+    """A second stall that starts within the repeat interval of the first one's line still writes its own lines."""
+    loop, clock = Loop(), Clock()
+    watched = watch(loop, clock)
+    watched.tick()  # asks at 100
+    clock.now = 101.5
+    watched.tick()
+    clock.now = 102.0
+    loop.run()  # the first stall ends
+    clock.now = 102.5
+    watched.tick()  # asks again; the loop blocks
+    clock.now = 104.0
+    watched.tick()
+    clock.now = 108.0
+    loop.run()
+    assert [fields(line)["waited_ms"] for _, line in written(lines, "hub.stall")] == ["1500.0", "1500.0"]
+    ends = [line for _, line in written(lines, "hub.stall_end")]
+    assert ends == ["hub.stall_end ms=2000.0", "hub.stall_end ms=5500.0"]
+
+
 def test_the_reasons_of_a_high_load() -> None:
     quiet = loadwatch.Load(timing.InFlight(3, 0.5, "GET /v1/x"), 2, 0, 8, {"requests_waiting": 0}, 4, 0.01)
     assert loadwatch.reasons(quiet, 1.0) == []

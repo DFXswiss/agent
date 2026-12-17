@@ -653,9 +653,10 @@ def test_a_failing_record_of_the_requests_in_flight_never_breaks_a_request(
     monkeypatch.setattr(timing, "_IN_FLIGHT_LOCK", Broken())
     clock = timing.begin({"type": "http", "method": "GET"}, 0.0)
     assert not clock.recorded
-    # its lines are written; entering, counting for the slow line and leaving the requests in flight fail, counted
+    # its lines are written; entering, counting for the slow line and leaving (at its line and at its end) fail, counted
     clock.finish()
-    assert figures.failures == 3
+    assert figures.failures == 4
+    assert clock.owner.answered  # what still runs in its context is named apart all the same
     assert timing.CURRENT.get() is None
 
 
@@ -686,6 +687,39 @@ def test_the_executor_counts_the_wait_for_a_thread(figures: timing.Timings) -> N
     with pytest.raises(RuntimeError):
         executor.submit(int)
     assert executor.queued == 0
+
+
+def test_work_cancelled_while_it_waits_for_a_thread_waits_no_more(figures: timing.Timings) -> None:
+    """A request's work cancelled in the queue (its task cancelled, a client gone) never runs: it leaves the count of
+    the waiting work at once, so the watch reports no queue that is not there."""
+    executor = timing.TimedExecutor(1)
+    release = threading.Event()
+    ran: list[bool] = []
+
+    async def run() -> None:
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(executor)
+        blocking = asyncio.ensure_future(asyncio.to_thread(release.wait, 10))
+        waiting = asyncio.ensure_future(asyncio.to_thread(ran.append, True))
+        await asyncio.sleep(0.05)
+        assert (executor.busy, executor.queued) == (1, 1)
+        waiting.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        assert executor.queued == 0
+        release.set()
+        assert await blocking is True
+
+    asyncio.run(run())
+    assert (executor.busy, executor.queued, ran) == (0, 0, [])
+    executor = timing.TimedExecutor(1)
+    release.clear()
+    executor.submit(release.wait, 10)
+    executor.submit(ran.append, True)
+    executor.shutdown(wait=False, cancel_futures=True)
+    release.set()
+    executor.shutdown(wait=True)
+    assert (executor.busy, executor.queued, ran) == (0, 0, [])
 
 
 def test_the_executor_serves_asyncio_and_survives_a_failing_context(

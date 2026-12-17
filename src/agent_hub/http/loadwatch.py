@@ -236,6 +236,7 @@ class LoadWatch:
             self._asked = None
             self._lag = waited
             stalled, self._stalled = self._stalled, False
+            self._next_stall = 0.0  # the next stall is reported as soon as it passes the bound
         if stalled:
             LOG.warning("hub.stall_end ms=%.1f", waited * 1000)
 
