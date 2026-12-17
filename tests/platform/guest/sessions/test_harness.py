@@ -154,7 +154,8 @@ def test_the_main_session_of_a_task_orchestrator_is_told_to_coordinate() -> None
     assert "write no code yourself" in harness.TASK_ORCHESTRATOR_BRIEF
     assert "one executing subagent per piece of work (`profile` `development`)" in harness.TASK_ORCHESTRATOR_BRIEF
     assert "reviewed by review subagents" in harness.TASK_ORCHESTRATOR_BRIEF
-    assert "merge only under the repository's merge rule" in harness.TASK_ORCHESTRATOR_BRIEF
+    assert "you never merge (ADR-1433): the hub merges, else a person." in harness.TASK_ORCHESTRATOR_BRIEF
+    assert "merge only under" not in harness.TASK_ORCHESTRATOR_BRIEF
     for changes in (
         {**BRIEFED, "parent_session_id": PARENT, "depth": 1},
         {"profile_name": "task_orchestrator"},

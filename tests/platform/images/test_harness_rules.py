@@ -607,8 +607,8 @@ TASK_ORCHESTRATOR_SECTION = [
     "Have every result reviewed by review subagents (`profile` `review`)",
     "you never fix them yourself.",
     "Post review comments and give `review.verdict` as the repository's rules say",
-    "Merge only under the repository's merge rule and only when your instruction asks for it",
-    "with the working mode `auto_merge` the platform merges, never you.",
+    "Never merge and never have a subagent merge: no session merges (ADR-1433)",
+    "the hub merges a finished pull request,",
     "Ask the person with `human.question` or `human.approval` when only a person can decide",
     "A refused operation or tool is no defect: give the work to a subagent instead, never look for a way around it.",
 ]

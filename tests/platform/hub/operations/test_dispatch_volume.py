@@ -13,7 +13,10 @@ workgroup, `scripts/hub_test_volume.py` `COUNTS["pr_links"]`). Measured, `RUNS` 
 - the route as ADR-1191 section 2 measures it, at the hub: from the request handed to the application (the outermost
   ASGI layer, `HubTime`) to the last byte of the answer handed to the transport - a new registration of a
   `github.comment` (no check H4c, the comparison), a dispatch accepted with the matched tag, one refused because no
-  tag is a link of the task, and the repetition of an accepted one.
+  tag is a link of the task, and the repetition of an accepted one;
+- ADR-1478: the light check's lookup of the task's mode row (`dispatch.COORDINATED`, asserted below the bound in every
+  run and on an index of `hub.task_mode`), and the route for a light dispatch refused without the mode, one
+  accepted with it, and the repetition of an accepted one.
 
 The bound is asserted for the statement only, and for every single run, never a percentile: every run must stay below
 `BOUND_S`, with no retry. A failure names each run over the bound with its time and the statement's max, p50 and p99,
@@ -136,6 +139,43 @@ def probe_plan(connection: Any, tags: list[str], wg: UUID, task: str) -> str:
     return text
 
 
+def light_cases(ops: Ops, task: str, session: str, named: dict[str, Any], hub_time: HubTime) -> list[float]:
+    """ADR-1478: the light check's lookup of the task's mode row (`dispatch.COORDINATED`, the primary key of
+    `hub.task_mode`) and the registration of a light dispatch - refused for a task without the mode, accepted for one
+    with it, and the repetition of an accepted one -, measured like the cases above; the statement's times in ms."""
+    with ops.hub.pool.connection() as connection:
+        plan = connection.execute("EXPLAIN (ANALYZE, BUFFERS) " + dispatch.COORDINATED, (UUID(task),)).fetchall()
+        text = "\n".join(str(line[0]) for line in plan)
+        print(f"plan of the light check:\n{text}")
+        # an index scan (the primary key, or the partial index of the rows that are on), never a scan of the table
+        assert "Index" in text, text
+        assert "Seq Scan" not in text, text
+        statement = figures("light statement", timed(lambda: connection.execute(dispatch.COORDINATED, (UUID(task),))))
+    lit = {**named, "light": True}
+
+    def refused() -> None:
+        answer = ops.register(body(ops, session, lit)).json()
+        assert answer["dispatch_pull"] == {"refused": dispatch.LIGHT}
+
+    timed(refused)
+    figures("route light dispatch refused (no mode) at the hub", hub_time.take())
+    assert ops.scene.writer.browser.put(f"/v1/tasks/{task}/modes/coordinator", json={}).status_code == 200
+    accepted: list[dict[str, Any]] = []
+
+    def admitted() -> None:
+        found = body(ops, session, lit)
+        assert ops.register(found).json()["dispatch_pull"] == {"tag": OWN}
+        accepted.append(found)
+
+    timed(admitted)
+    figures("route light dispatch accepted (mode on) at the hub", hub_time.take())
+    again = iter(accepted)
+    timed(lambda: ops.register(next(again)))
+    figures("route light dispatch repetition at the hub", hub_time.take())
+    times: list[float] = statement["all_ms"]
+    return times
+
+
 @pytest.mark.timing
 def test_check_h4c_holds_the_bound_at_production_volume(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
     task, session = ops.session()
@@ -196,6 +236,11 @@ def test_check_h4c_holds_the_bound_at_production_volume(ops: Ops, monkeypatch: p
     repeated = iter(accepted)
     timed(lambda: ops.register(next(repeated)))
     found["route dispatch repetition"] = figures("route dispatch repetition at the hub", hub_time.take())
+    light = light_cases(ops, task, session, named, hub_time)
+    over_light = [
+        f"light statement: run {index + 1} took {ms:.2f} ms" for index, ms in enumerate(light) if ms >= BOUND_S * 1000
+    ]
+    assert not over_light, ", ".join(over_light)
     # the route cases are measured and printed, not asserted (module docstring: a defect of the route that predates
     # H4c, tracked separately); the statement holds the bound in every single run, never a percentile
     over = [

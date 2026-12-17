@@ -250,6 +250,10 @@
         "coordinator_check_triage": {
           "type": "boolean",
           "description": "ADR-1467 (contracts/changes/ADR-1467.md): the coordinator of a task in the working mode coordinator leaves out the failures of an older head on the head and has a red run re-run once before its fix job; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "coordinator_light_on_push": {
+          "type": "boolean",
+          "description": "ADR-1478 (contracts/changes/ADR-1478.md): the light checks of a task in the working mode coordinator start on push, in parallel with Review 1, and the hub admits the dispatch of a light check only for such a task; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [
