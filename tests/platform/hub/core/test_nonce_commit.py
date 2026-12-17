@@ -81,15 +81,17 @@ def test_the_nonce_is_one_statement_in_autocommit(hub_pool: Pool, clock: FixedCl
 
 
 def test_the_nonce_costs_one_round_trip_besides_the_pools_check(hub_pool: Pool, clock: FixedClock) -> None:
-    """The hub's own statement figures (`agent_hub.http.timing`) of one recorded nonce: the insert and the pool's
-    check of the lent connection, no `BEGIN`, no `COMMIT` and no `DELETE`."""
+    """The hub's own statement figures (`agent_hub.http.timing`) of one recorded nonce: the insert, no `BEGIN`, no
+    `COMMIT` and no `DELETE`; besides it at most the pool's check of the lent connection (its empty query), which the
+    pool's check sends only where it checks with a round trip."""
     owner = "nonce round trips"
     with timing.attributed(owner):
         assert nonces.insert_nonce(hub_pool, KEY, "n2", clock())
     found = {
         item.shape.text: item.count for item in timing.TIMINGS.snapshot().statements if item.owner == f"job {owner}"
     }
-    assert found == {timing.shape_of(nonces.INSERT).text: 1, timing.EMPTY_STATEMENT: 1}
+    assert found.pop(timing.EMPTY_STATEMENT, 1) == 1
+    assert found == {timing.shape_of(nonces.INSERT).text: 1}
 
 
 def test_a_broken_connection_is_left_to_the_pool(hub_pool: Pool, clock: FixedClock) -> None:
