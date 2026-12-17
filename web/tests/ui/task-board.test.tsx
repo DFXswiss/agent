@@ -198,7 +198,9 @@ describe('task board presentation', () => {
   });
 
   it('names the state with a word and draws no chip, frame or dot', () => {
-    render(wrap(<StatusMark row={row} attention={record('m', { situation: 'merge', overview: 'waiting' })} testId="mark" />));
+    render(
+      wrap(<StatusMark row={row} attention={record('m', { situation: 'merge', overview: 'waiting' })} testId="mark" />),
+    );
     const mark = screen.getByTestId('mark');
     expect(mark.className).not.toMatch(/\b(border|rounded-full|bg-)/);
     expect(mark.querySelector('svg')).toHaveAttribute('aria-hidden', 'true');

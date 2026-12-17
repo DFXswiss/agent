@@ -60,7 +60,7 @@ function CreateForm(props: {
   };
   return (
     <form
-      className="flex flex-col gap-3 rounded border border-gray-200 p-4"
+      className="flex flex-col gap-4 rounded-lg border border-gray-200 p-4"
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
@@ -79,7 +79,7 @@ function CreateForm(props: {
           {error(code).title}
         </p>
       )}
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-wrap gap-4">
         <button type="submit" className={PRIMARY} disabled={busy} data-testid="platform-invites.submit">
           {t('platform-invites.create.submit')}
         </button>
@@ -96,7 +96,7 @@ function Result(props: { readonly created: PreparedPlatformInvite; readonly onDo
   const { t } = useI18n();
   return (
     <section
-      className="flex flex-col gap-3 rounded border border-amber-400 bg-amber-50 p-4"
+      className="flex flex-col gap-4 rounded-lg border border-amber-400 bg-amber-50 p-4"
       data-testid="platform-invites.result"
     >
       <h2 className="font-semibold">{t('platform-invites.result.title')}</h2>
@@ -196,7 +196,7 @@ export function PlatformInviteRows(props: {
       page={PAGE}
       maxRows={MAX_ROWS}
       testId="platform-invites.rows"
-      rowClassName="flex flex-col gap-1 border-b border-gray-200 py-3"
+      rowClassName="flex flex-col gap-1 border-b border-gray-200 py-4"
       rowAttributes={inviteAttributes}
       {...(paging !== undefined && { hasMore: paging.hasMore, loading: paging.loading, onLoadMore: paging.loadMore })}
     />
@@ -244,7 +244,7 @@ function InviteList({ version }: { readonly version: number }) {
         </p>
       )}
       {list.truncated && (
-        <p className="rounded bg-gray-100 p-3 text-gray-800" role="note" data-testid="platform-invites.list.truncated">
+        <p className="rounded bg-gray-100 p-4 text-gray-800" role="note" data-testid="platform-invites.list.truncated">
           {t('platform-invites.list.truncated')}
         </p>
       )}
@@ -274,8 +274,11 @@ export function PlatformInvitesScreen() {
   // anyone without the right sees the neutral "not available" page (06-web.md section 12.6)
   if (!inviter) return <NotAvailable testId="platform-invites.forbidden" />;
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="platform-invites.screen">
-      <h1 className="text-xl font-semibold">{t('platform-invites.title')}</h1>
+    <main
+      className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
+      data-testid="platform-invites.screen"
+    >
+      <h1 className="text-xl font-bold tracking-tight">{t('platform-invites.title')}</h1>
       {created !== null && <Result created={created} onDone={() => setCreated(null)} />}
       {created === null && mode === 'closed' && (
         <button

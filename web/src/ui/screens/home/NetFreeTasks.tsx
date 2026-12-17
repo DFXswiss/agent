@@ -58,7 +58,7 @@ export function NetFreeTasks({ org }: { readonly org: string }) {
   const link = (name: Tile) => <TileLink org={org} name={name} count={tileCount(name, counts, requests)} />;
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-labelledby={titleId} data-testid="home.netfree.tasks">
-      <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+      <div className="flex min-w-0 flex-wrap items-baseline gap-x-4">
         <h2 id={titleId} className="text-lg font-semibold">
           {t('attention.overview.label')}
         </h2>

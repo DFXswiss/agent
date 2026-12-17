@@ -60,7 +60,7 @@ function Row({ org, person, name, state, userId, directory, now, plain = false }
         <span className="font-medium" data-testid="agents.person.name">
           {name}
         </span>
-        <ul className="flex flex-wrap gap-x-3 gap-y-1 text-sm text-gray-700">
+        <ul className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-gray-700">
           {COUNTS.map(([suffix, field]) => (
             <li key={suffix}>
               <span className="font-semibold text-gray-900" data-testid={`agents.person.count.${suffix}`}>
@@ -72,7 +72,7 @@ function Row({ org, person, name, state, userId, directory, now, plain = false }
         </ul>
         <button
           type="button"
-          className="min-h-11 self-start rounded border border-gray-300 px-3 text-sm"
+          className="min-h-11 self-start rounded border border-gray-300 px-4 text-sm"
           aria-expanded={open}
           onClick={() => setOpen(!open)}
           data-testid="agents.person.toggle"

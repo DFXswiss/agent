@@ -71,7 +71,7 @@ function CapacityDetails({ hub, diskBar }: { readonly hub: HubDevice; readonly d
   const details = capacityDetails(hub, diskBar);
   if (details.length === 0) return null;
   return (
-    <ul className="flex flex-wrap gap-x-3 text-sm text-gray-700" data-testid="devices.item.details">
+    <ul className="flex flex-wrap gap-x-4 text-sm text-gray-700" data-testid="devices.item.details">
       {details.map(([field, value]) => {
         const text =
           (field === 'sessions_per_vm' || field === 'vms_max') && value === 0
@@ -150,7 +150,7 @@ function Facts({ card, hub }: { readonly card: CardRow; readonly hub: HubDevice 
   if (pool !== null) items.push(['pool', t('device-card.pool', { count: pool }), false]);
   if (items.length === 0) return null;
   return (
-    <ul className="flex flex-wrap gap-x-3 text-sm text-gray-700 tabular-nums" data-testid="devices.item.facts">
+    <ul className="flex flex-wrap gap-x-4 text-sm text-gray-700 tabular-nums" data-testid="devices.item.facts">
       {items.map(([field, text, sampled]) => (
         <li
           key={field}
@@ -229,7 +229,7 @@ export function DeviceCard({ card }: { readonly card: CardRow }) {
         {hub !== null && <RunnerBelow hub={hub} />}
       </div>
       {(hub !== null || monitored !== null) && (
-        <div className="flex flex-wrap items-center gap-3 text-sm text-gray-700">
+        <div className="flex flex-wrap items-center gap-4 text-sm text-gray-700">
           {hub !== null && (
             <span data-testid="devices.item.last-seen">
               {hub.last_seen_at === null
@@ -349,7 +349,7 @@ const sameWg = (wg: string) => wg;
 
 /** The `<li>` of a card. */
 export const cardAttributes = (card: CardRow): RowAttributes => ({
-  className: 'flex flex-col gap-2 border-b border-gray-200 py-3',
+  className: 'flex flex-col gap-2 border-b border-gray-200 py-4',
   'data-testid': 'devices.item',
   'data-device': card.row.id,
   'data-assigned-org': String(card.row.org),

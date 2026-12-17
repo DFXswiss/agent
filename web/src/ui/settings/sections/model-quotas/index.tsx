@@ -125,7 +125,7 @@ function Details({ quotas }: { readonly quotas: OrgQuotas }) {
           </p>
         )}
         {operator.subscriptions.length > 0 && (
-          <ul className="flex flex-col gap-3">
+          <ul className="flex flex-col gap-4">
             {operator.subscriptions.map((row) => (
               <Subscription key={row.label} row={row} />
             ))}
@@ -171,7 +171,7 @@ export function ModelQuotasSection() {
   // reads its readings (owner rule 2026-12-10)
   useFreshReload(app.store, load, SUBSCRIPTIONS_REFRESH_MS);
   return (
-    <div className="flex flex-col gap-3" data-testid="model-quotas.section">
+    <div className="flex flex-col gap-4" data-testid="model-quotas.section">
       <p className="text-sm text-gray-600">{t('model.org.intro')}</p>
       <ActiveOrg testId="model-quotas.org" />
       {loadError !== null && (

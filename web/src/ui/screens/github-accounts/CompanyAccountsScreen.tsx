@@ -33,7 +33,7 @@ import { useDirectory, useOrgView } from '../tasks/hooks';
 import { ChangeFailed } from './Outdated';
 import '../../../core/i18n/lazy/identities';
 
-const BUTTON = 'min-h-11 rounded border border-gray-400 px-3 text-sm';
+const BUTTON = 'min-h-11 rounded border border-gray-400 px-4 text-sm';
 /** The setup guide of a GitHub App as company account (ADR-681), on GitHub. */
 export const SETUP_GUIDE = 'https://github.com/DFXswiss/agent/blob/develop/docs/github-app-company-identity.md';
 
@@ -78,8 +78,11 @@ export function CompanyAccountsScreen() {
     );
   if (log.private)
     return (
-      <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="company-github.screen">
-        <h1 className="text-xl font-semibold">{t('identities.company.title')}</h1>
+      <main
+        className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
+        data-testid="company-github.screen"
+      >
+        <h1 className="text-xl font-bold tracking-tight">{t('identities.company.title')}</h1>
         <p data-testid="company-github.private">{t('identities.company.private')}</p>
       </main>
     );
@@ -106,8 +109,11 @@ export function CompanyAccountsScreen() {
     }
   };
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="company-github.screen">
-      <h1 className="text-xl font-semibold">
+    <main
+      className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
+      data-testid="company-github.screen"
+    >
+      <h1 className="text-xl font-bold tracking-tight">
         {t('identities.company.title')}
         {directory.orgName !== null && <span className="block text-base font-normal">{directory.orgName}</span>}
       </h1>
@@ -137,7 +143,7 @@ export function CompanyAccountsScreen() {
             return (
               <li
                 key={identity.id}
-                className="flex flex-col gap-2 rounded border border-gray-200 p-3"
+                className="flex flex-col gap-2 rounded-lg border border-gray-200 p-4"
                 data-testid="company-github.item"
                 data-identity={identity.id}
               >
@@ -242,7 +248,7 @@ export function CompanyAccountsScreen() {
                     <div className="flex flex-wrap gap-2">
                       <button
                         type="button"
-                        className="min-h-11 rounded bg-blue-700 px-3 text-white"
+                        className="min-h-11 rounded bg-blue-700 px-4 text-white"
                         disabled={busy}
                         onClick={() => void act(() => setEnablement(app.tasks, identity.id, open.chosen))}
                         data-testid="company-github.workgroups.save"
@@ -271,7 +277,7 @@ export function CompanyAccountsScreen() {
       )}
       {admin && (
         <section
-          className="flex flex-col gap-2 rounded border border-gray-300 p-3"
+          className="flex flex-col gap-2 rounded-lg border border-gray-300 p-4"
           data-testid="company-github.register"
         >
           <h2 className="font-semibold">{t('identities.company.register.title')}</h2>

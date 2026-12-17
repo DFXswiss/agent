@@ -186,7 +186,7 @@ export function CredentialList({
           return (
             <li
               key={entry.kind}
-              className="flex flex-wrap items-center gap-3 py-2"
+              className="flex flex-wrap items-center gap-4 py-2"
               data-testid={`credentials.item.${entry.kind}`}
               data-status={entry.status}
             >

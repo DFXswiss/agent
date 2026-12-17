@@ -34,7 +34,7 @@ import { useClock } from '../settings/sections/model-quotas/summary';
 import { useAppEnv } from '../shell/context';
 
 const BUTTON = 'min-h-11 self-start rounded bg-blue-700 px-4 text-white disabled:opacity-50';
-const FIELD = 'min-h-11 rounded border border-gray-400 px-3';
+const FIELD = 'min-h-11 rounded border border-gray-400 px-4';
 
 const TONE: Readonly<Record<NonNullable<AutoMerge['state']>, Tone>> = {
   waiting: 'warn',
@@ -65,7 +65,7 @@ export function AutoMergeLine({ autoMerge }: { readonly autoMerge: AutoMerge }) 
       : t('pulls.auto-merge.line.reason', { state, reason });
   return (
     <div
-      className="flex flex-wrap items-center gap-x-3 text-sm"
+      className="flex flex-wrap items-center gap-x-4 text-sm"
       data-testid="pulls.auto-merge"
       data-setting={autoMerge.setting}
       data-effective={String(autoMerge.effective)}

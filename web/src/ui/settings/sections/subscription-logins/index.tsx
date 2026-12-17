@@ -9,7 +9,7 @@ import '../../../../core/i18n/lazy/subscription-login';
 export function SubscriptionLoginsSection() {
   const { t } = useI18n();
   return (
-    <div className="flex flex-col gap-3" data-testid="subscription-logins.section">
+    <div className="flex flex-col gap-4" data-testid="subscription-logins.section">
       <p className="text-sm text-gray-600">{t('subscription-login.intro')}</p>
       <SubscriptionManager />
     </div>

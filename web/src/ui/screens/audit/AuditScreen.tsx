@@ -9,7 +9,7 @@ export function AuditScreen() {
   const { t } = useI18n();
   return (
     <section className="flex flex-col gap-4 p-4" data-testid="audit.screen">
-      <h1 className="text-xl font-semibold" data-testid="audit.title">
+      <h1 className="text-xl font-bold tracking-tight" data-testid="audit.title">
         {t('audit.title')}
       </h1>
       <AuditView org={org} task={null} listId="audit" />

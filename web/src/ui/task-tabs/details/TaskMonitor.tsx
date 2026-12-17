@@ -153,7 +153,7 @@ export function TaskMonitor({ row, writer }: { readonly row: TaskRow; readonly w
   const paused = monitor?.state === 'paused';
   return (
     <section
-      className="flex min-w-0 flex-col gap-3 rounded border border-gray-200 p-3"
+      className="flex min-w-0 flex-col gap-4 rounded-lg border border-gray-200 p-4"
       aria-labelledby={id}
       data-testid={ID}
       data-status={shown.status}

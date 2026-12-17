@@ -81,9 +81,9 @@ export const personOverallAttributes = (item: PersonOverallItem) => ({
 function PersonSubscriptions({ item }: { readonly item: PersonOverallItem }) {
   const { t, locale } = useTexts();
   return (
-    <ul className="flex min-w-0 flex-col gap-1 pl-5 text-sm" data-testid="subusage.people.subs">
+    <ul className="flex min-w-0 flex-col gap-1 pl-6 text-sm" data-testid="subusage.people.subs">
       {item.subscriptions.map((use) => (
-        <li key={use.id} className="flex min-w-0 flex-wrap items-center gap-x-3" data-testid="subusage.people.sub">
+        <li key={use.id} className="flex min-w-0 flex-wrap items-center gap-x-4" data-testid="subusage.people.sub">
           <Link
             className="inline-flex min-h-11 min-w-0 items-center text-blue-800 underline [overflow-wrap:anywhere]"
             to={use.to}

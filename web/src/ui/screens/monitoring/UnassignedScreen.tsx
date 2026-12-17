@@ -20,7 +20,7 @@ export function UnassignedScreen() {
       >
         {t('monitoring.unassigned.back')}
       </Link>
-      <h1 className="text-xl font-semibold" data-testid="monitoring.unassigned.title">
+      <h1 className="text-xl font-bold tracking-tight" data-testid="monitoring.unassigned.title">
         {t('monitoring.unassigned.title')}
       </h1>
       <p className="text-sm text-gray-700" data-testid="monitoring.unassigned.hint">

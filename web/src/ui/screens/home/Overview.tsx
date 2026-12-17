@@ -256,10 +256,10 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0, links }: O
   const countOf = (name: Tile): number | null => tileCount(name, counts, requests);
   const tile = (name: Tile): TileProps => ({ name, count: countOf(name), pressed: pressed(name), onShow });
   return (
-    <section className="flex flex-col gap-3" aria-labelledby="home-overview-title" data-testid="overview">
+    <section className="flex flex-col gap-4" aria-labelledby="home-overview-title" data-testid="overview">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
         <div className="flex flex-col">
-          <h1 id="home-overview-title" className="text-xl font-semibold">
+          <h1 id="home-overview-title" className="text-xl font-bold tracking-tight">
             {t('attention.overview.label')}
           </h1>
           <p className="text-sm text-gray-700" data-testid="overview.total" data-count={counts?.open_total ?? ''}>

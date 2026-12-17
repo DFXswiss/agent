@@ -51,7 +51,7 @@ export function ProgramSubscription({ stored, onSaved }: { readonly stored: bool
         <input
           id={`${TEST_ID}-input`}
           type="password"
-          className="min-h-11 rounded border border-gray-400 px-3 font-mono"
+          className="min-h-11 rounded border border-gray-400 px-4 font-mono"
           autoComplete="off"
           spellCheck={false}
           value={token}
@@ -62,7 +62,7 @@ export function ProgramSubscription({ stored, onSaved }: { readonly stored: bool
         <input
           id={`${TEST_ID}-expires`}
           type="text"
-          className="min-h-11 rounded border border-gray-400 px-3 font-mono"
+          className="min-h-11 rounded border border-gray-400 px-4 font-mono"
           autoComplete="off"
           spellCheck={false}
           value={expiresAt}

@@ -128,7 +128,7 @@ export function MilestonesScreen() {
   return (
     <main className={MAIN} data-testid="milestones.screen">
       <header className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold">{t('milestone.title')}</h1>
+        <h1 className="text-2xl font-bold tracking-tight">{t('milestone.title')}</h1>
         <p className="text-sm text-gray-700">{t('milestone.intro')}</p>
       </header>
       {page.ready && page.creatable.length > 0 && (
@@ -334,7 +334,7 @@ export function MilestonesAllScreen() {
           <>
             {taskValue !== '' && (
               <p
-                className="flex min-w-0 flex-wrap items-center gap-x-3 text-sm text-gray-700"
+                className="flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-gray-700"
                 data-testid="milestones.all.task"
               >
                 {t('milestone.all.task')}

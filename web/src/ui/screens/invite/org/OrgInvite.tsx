@@ -66,7 +66,7 @@ export interface OrgInviteProps {
 }
 
 const PRIMARY = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-60';
-const INPUT = 'min-h-11 rounded border border-gray-400 px-3';
+const INPUT = 'min-h-11 rounded border border-gray-400 px-4';
 const LINK = 'min-h-11 self-start underline disabled:opacity-60';
 
 type Step<S extends OrgStep['step']> = Extract<OrgStep, { step: S }>;
@@ -356,7 +356,7 @@ export function OrgInvite({
 
   /** "You have not joined yet" – on every step before the join. */
   const notJoined = (invitation: OrgInvitation) => (
-    <p className="rounded bg-amber-50 px-3 py-2 text-amber-900" data-testid="invite.not-joined">
+    <p className="rounded bg-amber-50 px-4 py-2 text-amber-900" data-testid="invite.not-joined">
       {t('invite-org.not-joined', { org: orgName(invitation) })}
     </p>
   );
@@ -413,7 +413,7 @@ export function OrgInvite({
         </section>
       )}
       {(step.step === 'intro' || step.step === 'create_passkey') && (
-        <section className="flex flex-col gap-3" data-testid="invite.org-intro">
+        <section className="flex flex-col gap-4" data-testid="invite.org-intro">
           <h2 className="text-xl font-semibold" data-testid="invite.org-name">
             {t('invite-org.intro.title', { org: orgName(step.invitation) })}
           </h2>
@@ -425,7 +425,7 @@ export function OrgInvite({
           <p className="font-medium" data-testid="invite.one-account">
             {t('invite-org.intro.one-account')}
           </p>
-          <div className="flex flex-col gap-2 rounded border border-gray-300 p-3">
+          <div className="flex flex-col gap-2 rounded-lg border border-gray-300 p-4">
             <h3 className="font-semibold">{t('invite-org.intro.existing.title')}</h3>
             <p>{t('invite-org.intro.existing.explain')}</p>
             <button
@@ -439,7 +439,7 @@ export function OrgInvite({
             </button>
           </div>
           <form
-            className="flex flex-col gap-2 rounded border border-gray-300 p-3"
+            className="flex flex-col gap-2 rounded-lg border border-gray-300 p-4"
             onSubmit={(event) => step.step === 'intro' && void createPasskey(event, step)}
           >
             <h3 className="font-semibold">{t('invite-org.intro.new.title')}</h3>
@@ -458,7 +458,7 @@ export function OrgInvite({
         </section>
       )}
       {step.step === 'unlock_passkey' && (
-        <section className="flex flex-col gap-3" data-testid="invite.unlock-step">
+        <section className="flex flex-col gap-4" data-testid="invite.unlock-step">
           <h2 className="text-xl font-semibold">{t('invite.unlock.title')}</h2>
           {notJoined(step.invitation)}
           <p>{t('invite.unlock.explain')}</p>
@@ -482,7 +482,7 @@ export function OrgInvite({
         />
       )}
       {step.step === 'existing_account' && (
-        <section className="flex flex-col gap-3" data-testid="invite.existing" data-mode={step.mode}>
+        <section className="flex flex-col gap-4" data-testid="invite.existing" data-mode={step.mode}>
           <h2 className="text-xl font-semibold" data-testid="invite.org-name">
             {t('invite-org.existing.title', { org: orgName(step.invitation) })}
           </h2>
@@ -496,7 +496,7 @@ export function OrgInvite({
               onUnlocked={() => void joinUnlocked({ ...step, mode: 'ready', signIn: null }, step.changed)}
             />
           ) : (
-            <form className="flex flex-col gap-3" onSubmit={(event) => join(event, step)}>
+            <form className="flex flex-col gap-4" onSubmit={(event) => join(event, step)}>
               <p>{t(step.mode === 'ready' ? 'invite-org.existing.ready' : 'invite-org.existing.explain')}</p>
               {step.needName && (
                 <p role="alert" data-testid="invite.need-name">
@@ -553,7 +553,7 @@ export function OrgInvite({
         ) : (
           <section
             role="alert"
-            className="flex flex-col gap-3"
+            className="flex flex-col gap-4"
             data-testid="invite.accept-failed"
             data-code={step.failed}
           >

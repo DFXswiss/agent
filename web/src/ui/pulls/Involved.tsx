@@ -120,7 +120,7 @@ function Found({
           {t(found.older ? 'pulls.involved.older' : 'pulls.involved.none')}
         </p>
       )}
-      <ul className="flex flex-col gap-3">
+      <ul className="flex flex-col gap-4">
         {tasks.map((task) => (
           <li
             key={task.taskId}

@@ -56,7 +56,7 @@ function Item({ entry, onDisconnect }: { readonly entry: AgentEntry; readonly on
   const kind = kindOf(entry);
   return (
     <li
-      className="flex flex-wrap items-center gap-3 py-2"
+      className="flex flex-wrap items-center gap-4 py-2"
       data-testid="agents.item"
       data-agent={entry.agentId}
       data-state={entry.state}
@@ -160,9 +160,9 @@ export function AgentsSection() {
       ? entries.some((entry) => LIVE_STATES.includes(entry.state) && entry.heldIdentity)
       : target?.heldIdentity === true;
   return (
-    <div className="flex flex-col gap-3" data-testid="agents.section">
+    <div className="flex flex-col gap-4" data-testid="agents.section">
       {(hint === 'connected' || hint === 'failed') && (
-        <p role="status" className="rounded border border-gray-300 p-3" data-testid={`agents.hint.${hint}`}>
+        <p role="status" className="rounded-lg border border-gray-300 p-4" data-testid={`agents.hint.${hint}`}>
           {t(`agents.hint.${hint}`)}
         </p>
       )}

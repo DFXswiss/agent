@@ -114,7 +114,7 @@ function Facts({ entry, device, reachable, usage }: Shown & { readonly entry: Se
   const { t, locale } = useI18n();
   const model = sessionMeta(entry).modelId;
   return (
-    <span className="flex flex-wrap gap-x-3 text-xs text-gray-600">
+    <span className="flex flex-wrap gap-x-4 text-xs text-gray-600">
       <span data-testid="session.device">
         {device === null ? t('task.sessions.device.none') : t('task.sessions.device', { device })}
         {reachable !== undefined && (
@@ -302,10 +302,10 @@ const key = (item: Item): string => item.node.entry.row.session_id;
 /** Indentation of a subagent row by its depth (static classes, `indentLevel`: deeper rows keep the last one). */
 const INDENT: readonly string[] = [
   '',
-  'ml-4 border-l-2 border-gray-200 pl-3',
-  'ml-8 border-l-2 border-gray-200 pl-3',
-  'ml-12 border-l-2 border-gray-200 pl-3',
-  'ml-16 border-l-2 border-gray-200 pl-3',
+  'ml-4 border-l-2 border-gray-200 pl-4',
+  'ml-8 border-l-2 border-gray-200 pl-4',
+  'ml-12 border-l-2 border-gray-200 pl-4',
+  'ml-16 border-l-2 border-gray-200 pl-4',
 ];
 
 const attributes = (item: Item): RowAttributes => ({

@@ -18,7 +18,7 @@ import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/profiles';
 import '../../../core/i18n/lazy/wg-settings';
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm';
+const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm';
 
 export function ProfilesSection({
   org,
@@ -87,7 +87,10 @@ export function ProfilesSection({
         ))}
       </ul>
       {(writer || admin) && (
-        <div className="flex flex-col gap-2 rounded border border-gray-200 p-3" data-testid="wg-settings.profile.form">
+        <div
+          className="flex flex-col gap-2 rounded-lg border border-gray-200 p-4"
+          data-testid="wg-settings.profile.form"
+        >
           <div className="flex flex-wrap items-center gap-2">
             <label className="flex items-center gap-2">
               {t('profiles.name')}
@@ -150,7 +153,7 @@ export function ProfilesSection({
           </fieldset>
           <button
             type="button"
-            className="min-h-11 self-start rounded bg-blue-700 px-3 text-white disabled:opacity-50"
+            className="min-h-11 self-start rounded bg-blue-700 px-4 text-white disabled:opacity-50"
             disabled={!valid}
             onClick={() => run(saveProfile(app.tasks, scope, scope === 'wg' ? wg : org, { name, operations, reads }))}
             data-testid="wg-settings.profile.save"

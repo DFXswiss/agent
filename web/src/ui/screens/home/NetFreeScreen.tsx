@@ -73,7 +73,10 @@ export function HomeNetFreeScreen() {
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
   const { page } = state;
   return (
-    <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4" data-testid="home.netfree">
+    <main
+      className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
+      data-testid="home.netfree"
+    >
       {/* the page's name for screen readers (one heading of level 1 per page); seen, the page needs none */}
       <h1 className="sr-only">{t('home.nav')}</h1>
       {devices && (

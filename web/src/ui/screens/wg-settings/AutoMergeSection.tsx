@@ -118,7 +118,7 @@ export function AutoMergeSection({
           {admin ? (
             <select
               id={`${id}-account`}
-              className="min-h-11 rounded border border-gray-400 px-3"
+              className="min-h-11 rounded border border-gray-400 px-4"
               value={release.identityId ?? NONE}
               disabled={busy}
               onChange={(event) =>

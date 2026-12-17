@@ -18,7 +18,7 @@ export function AccountSection() {
   return (
     <div className="flex flex-col gap-2">
       <p className="font-medium">{t('account.user-id')}</p>
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-4">
         <code
           className="select-all break-all rounded bg-gray-100 px-2 py-1 font-mono text-sm"
           data-testid="settings.account.user-id"

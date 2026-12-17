@@ -617,7 +617,7 @@ export function OverviewScreen() {
         filters={situationDefs}
         intro={
           <>
-            <div className="flex flex-col justify-between gap-3 md:flex-row md:items-start">
+            <div className="flex flex-col justify-between gap-4 md:flex-row md:items-start">
               {heading}
               {captureButton}
             </div>
@@ -731,7 +731,7 @@ export function OverviewScreen() {
   // every other filter and the counters, behind "More filters" of the shell's filter bar
   const moreControls = (
     <div className="flex min-w-0 flex-col gap-4">
-      <div className="flex flex-wrap items-end gap-x-4 gap-y-3" data-testid="tasks.filters">
+      <div className="flex flex-wrap items-end gap-x-4 gap-y-4" data-testid="tasks.filters">
         {several && (
           <div className={FIELD}>
             <label htmlFor={orgId} className="text-sm">
@@ -865,7 +865,7 @@ export function OverviewScreen() {
       {...(mode !== 'table' && { sorts })}
       intro={
         <>
-          <div className="flex flex-col justify-between gap-3 md:flex-row md:items-start">
+          <div className="flex flex-col justify-between gap-4 md:flex-row md:items-start">
             {heading}
             {captureButton}
           </div>
@@ -891,7 +891,7 @@ export function OverviewScreen() {
             {!dialog && (
               <button
                 type="button"
-                className="min-h-11 rounded border border-gray-300 px-3 text-sm"
+                className="min-h-11 rounded border border-gray-300 px-4 text-sm"
                 onClick={() => setDialog(true)}
                 data-testid="tasks.labels.manage"
               >

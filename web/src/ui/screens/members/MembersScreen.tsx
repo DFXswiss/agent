@@ -90,7 +90,7 @@ function GrantDialog({ member, state, directory, onClose, org }: GrantDialogProp
       {choices.length === 0 ? (
         <p data-testid="members.grant.none">{t('members.grant.none')}</p>
       ) : (
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-4">
           <label className="flex flex-col gap-1">
             <span>{t('members.grant.workgroup')}</span>
             <select
@@ -289,7 +289,7 @@ export function MemberList(props: {
       maxRows={MAX_ROWS}
       testId="members.list"
       labels={{ older: 'members.list.more', newer: 'members.list.above', newest: 'members.list.top' }}
-      rowClassName="flex flex-col gap-2 border-b border-gray-200 py-3"
+      rowClassName="flex flex-col gap-2 border-b border-gray-200 py-4"
       rowAttributes={memberAttributes}
       rowHeight="lg"
     />
@@ -330,8 +330,11 @@ export function MembersScreen() {
   const run = (planner: Planner) => (progress: (step: SubmitProgress) => void) =>
     submitBatch(app.tasks, org, planner, progress);
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="members.screen">
-      <h1 className="text-xl font-semibold">{t('members.title')}</h1>
+    <main
+      className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
+      data-testid="members.screen"
+    >
+      <h1 className="text-xl font-bold tracking-tight">{t('members.title')}</h1>
       {admin && <AdmitSection org={org} state={state} directory={directory} />}
       {admin && <InviteSection org={org} state={state} directory={directory} />}
       <MemberList

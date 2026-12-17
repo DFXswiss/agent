@@ -41,8 +41,11 @@ export function WhiteboardScreen() {
     ...workgroups.map((id) => ({ id, to: boardPath(wgBoard(org, id)), label: wgName(id) })),
   ];
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="whiteboard.screen">
-      <h1 className="text-xl font-semibold" data-testid="whiteboard.title">
+    <main
+      className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
+      data-testid="whiteboard.screen"
+    >
+      <h1 className="text-xl font-bold tracking-tight" data-testid="whiteboard.title">
         {title}
       </h1>
       <nav aria-label={t('whiteboard.levels')} className="flex gap-1 overflow-x-auto" data-testid="whiteboard.levels">
@@ -51,7 +54,7 @@ export function WhiteboardScreen() {
             key={level.id}
             to={level.to}
             end
-            className="flex min-h-11 shrink-0 items-center rounded px-3 aria-[current=page]:bg-blue-100 aria-[current=page]:font-medium"
+            className="flex min-h-11 shrink-0 items-center rounded px-4 aria-[current=page]:bg-blue-100 aria-[current=page]:font-medium"
             data-testid="whiteboard.level"
             data-level={level.id}
           >

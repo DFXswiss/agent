@@ -64,7 +64,7 @@ export function ApiKey({
         <input
           id={`${testId}-input`}
           type="password"
-          className="min-h-11 rounded border border-gray-400 px-3 font-mono"
+          className="min-h-11 rounded border border-gray-400 px-4 font-mono"
           autoComplete="off"
           spellCheck={false}
           value={key}

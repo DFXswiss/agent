@@ -102,7 +102,7 @@ export function GithubSection() {
   if (connection.status === 'unknown') return <p data-testid="github.loading">{t('github.loading')}</p>;
   const canConnect = connection.status !== 'connected';
   return (
-    <div className="flex flex-col gap-3" data-testid="github.state" data-status={connection.status}>
+    <div className="flex flex-col gap-4" data-testid="github.state" data-status={connection.status}>
       {refreshError !== null && (
         <p role="alert" data-testid="github.refresh-failed" data-code={refreshError}>
           {t('github.load-failed', { reason: reason(refreshError) })}

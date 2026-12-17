@@ -91,7 +91,7 @@ function QueueRow({ item: prompt }: { readonly item: QueuedPrompt }) {
       {writer && prompt.authorId === me && prompt.state !== 'withdrawing' && (
         <button
           type="button"
-          className="min-h-11 rounded border border-gray-400 px-3"
+          className="min-h-11 rounded border border-gray-400 px-4"
           disabled={busy !== null}
           onClick={() => withdraw(prompt.eventId)}
           data-testid="chat.queue.withdraw"
@@ -220,7 +220,7 @@ export const PromptQueue = memo(function PromptQueue({
   const claude = look === 'claude';
   return (
     <section
-      className={claude ? 'flex flex-col' : 'flex flex-col gap-2 rounded border border-gray-200 p-3'}
+      className={claude ? 'flex flex-col' : 'flex flex-col gap-2 rounded border border-gray-200 p-4'}
       {...(claude ? { 'aria-label': heading } : { 'aria-labelledby': 'chat-queue-heading' })}
       data-testid="chat.queue"
       data-count={count}

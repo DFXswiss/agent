@@ -84,7 +84,7 @@ function DeviceCode({ progress }: { readonly progress: Extract<ConnectProgress, 
     }
   };
   return (
-    <div className="flex flex-col gap-3" data-testid="github.code">
+    <div className="flex flex-col gap-4" data-testid="github.code">
       <p>{t('github.code.intro')}</p>
       <p className="font-mono text-3xl font-semibold tracking-widest" data-testid="github.code.value">
         {progress.userCode}
@@ -202,7 +202,7 @@ function TokenField({ field }: { readonly field: RefObject<HTMLInputElement> }) 
         spellCheck={false}
         data-1p-ignore="true"
         data-lpignore="true"
-        className="min-h-11 rounded border border-gray-400 px-3 font-mono"
+        className="min-h-11 rounded border border-gray-400 px-4 font-mono"
         data-testid="github.token.input"
       />
     </div>
@@ -268,7 +268,7 @@ export function ConnectFlow({
   };
   const retry = () => setPhase({ kind: 'devices' });
   return (
-    <section className="flex flex-col gap-3 rounded border border-gray-300 p-4" data-testid="github.flow">
+    <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid="github.flow">
       <h3 className="font-semibold">{method === 'token' ? t('github.token.title') : t('github.flow.title')}</h3>
       {method === 'token' && (
         <>
@@ -316,7 +316,7 @@ export function ConnectFlow({
           <label htmlFor={selectId}>{t('github.devices.label')}</label>
           <select
             id={selectId}
-            className="min-h-11 rounded border border-gray-400 px-3"
+            className="min-h-11 rounded border border-gray-400 px-4"
             value={phase.selected}
             onChange={(event) => setPhase({ ...phase, selected: event.target.value })}
             data-testid="github.devices.select"

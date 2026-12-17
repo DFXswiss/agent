@@ -31,7 +31,7 @@ function Toast({ row }: { readonly row: NotificationRow }) {
   }, [app, row.notification_id, paused]);
   return (
     <li
-      className="flex items-center gap-3 rounded bg-gray-900 px-4 py-2 text-white shadow"
+      className="flex items-center gap-4 rounded bg-gray-900 px-4 py-2 text-white shadow"
       onMouseEnter={() => setPaused(true)}
       onMouseLeave={() => setPaused(false)}
       onFocus={() => setPaused(true)}

@@ -157,7 +157,7 @@ export function WhyAccount({
       )}
       {state !== 'usable' && counted.length > 0 && <p>{t('subscriptions.why.windows')}</p>}
       {counted.length > 0 && (
-        <ul className="list-disc pl-5">
+        <ul className="list-disc pl-6">
           {counted.map((factor) => (
             <Item key={factor.window} testId="subscriptions.why.factor">
               {factor.binds ? factorText(factor) : t('subscriptions.why.factor.within', { factor: factorText(factor) })}
@@ -293,7 +293,7 @@ export function WhyTotal({
         </p>
       )}
       <p>{t('subscriptions.why.mean')}</p>
-      <ul className="list-disc pl-5">
+      <ul className="list-disc pl-6">
         {counted.map((part) => (
           <Item key={part.key} testId="subscriptions.why.item">
             <Named row={part.entry.row}>
@@ -312,7 +312,7 @@ export function WhyTotal({
       {parts.some((part) => part.left !== null) && (
         <>
           <p>{t('subscriptions.why.left')}</p>
-          <ul className="list-disc pl-5">
+          <ul className="list-disc pl-6">
             {LEFT_OUT.flatMap((reason) =>
               left(reason).map((part) => (
                 <Item key={part.key} testId="subscriptions.why.left">

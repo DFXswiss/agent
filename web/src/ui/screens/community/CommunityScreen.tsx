@@ -48,7 +48,7 @@ function Waiting({ since }: { readonly since: number | null }) {
   return (
     <p
       role="status"
-      className="rounded border border-blue-200 bg-blue-50 p-3"
+      className="rounded-lg border border-blue-200 bg-blue-50 p-4"
       data-testid="community.waiting"
       data-long={long}
     >
@@ -111,7 +111,7 @@ function Ready({ engine }: { readonly engine: Community }) {
         </div>
       )}
       {notice !== null && (
-        <p role="status" className="rounded border border-green-200 bg-green-50 p-3" data-testid="community.status">
+        <p role="status" className="rounded-lg border border-green-200 bg-green-50 p-4" data-testid="community.status">
           {notice}
         </p>
       )}
@@ -126,7 +126,7 @@ function Ready({ engine }: { readonly engine: Community }) {
       {state.key === 'failed' && (
         <div
           role="alert"
-          className="rounded border border-red-200 bg-red-50 p-3 text-red-900"
+          className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-900"
           data-testid="community.key-failed"
         >
           <p className="font-semibold">{t('community.key-failed')}</p>
@@ -136,7 +136,7 @@ function Ready({ engine }: { readonly engine: Community }) {
       {/* the composer stands at the bottom edge of the card */}
       <div className="mt-auto flex min-w-0 flex-col">
         {state.muted ? (
-          <p role="status" className="rounded border border-amber-300 bg-amber-50 p-4" data-testid="community.muted">
+          <p role="status" className="rounded-lg border border-amber-300 bg-amber-50 p-4" data-testid="community.muted">
             {t('community.muted')}
           </p>
         ) : (
@@ -158,7 +158,7 @@ function Failure(props: {
   return (
     <div
       role="alert"
-      className="flex flex-col gap-2 rounded border border-red-200 bg-red-50 p-3 text-red-900"
+      className="flex flex-col gap-2 rounded-lg border border-red-200 bg-red-50 p-4 text-red-900"
       data-testid={props.testId}
       data-code={props.code}
     >

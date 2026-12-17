@@ -37,7 +37,11 @@ export function ConnectPanel({
       />
     );
   return (
-    <section className="flex flex-col gap-3 rounded border border-gray-300 p-4" data-testid={testId} aria-label={title}>
+    <section
+      className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4"
+      data-testid={testId}
+      aria-label={title}
+    >
       <h3 className="font-semibold">{title}</h3>
       <div className="flex min-h-11 items-center gap-2">
         <input

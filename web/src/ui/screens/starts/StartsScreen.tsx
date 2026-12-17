@@ -62,10 +62,10 @@ export const FAMILY: Readonly<Record<ModelFamily, { readonly edge: string; reado
 /** Indentation by `indentLevel` (static classes, `INDENT_LEVELS` + 1 entries); the line shows who started the row. */
 const INDENT: readonly string[] = [
   '',
-  'ml-4 border-l-2 border-gray-300 pl-3',
-  'ml-8 border-l-2 border-gray-300 pl-3',
-  'ml-12 border-l-2 border-gray-300 pl-3',
-  'ml-16 border-l-2 border-gray-300 pl-3',
+  'ml-4 border-l-2 border-gray-300 pl-4',
+  'ml-8 border-l-2 border-gray-300 pl-4',
+  'ml-12 border-l-2 border-gray-300 pl-4',
+  'ml-16 border-l-2 border-gray-300 pl-4',
 ];
 
 type Status =
@@ -161,7 +161,7 @@ function Node({ item }: { readonly item: Item }) {
     const session = origin.kind === 'session' ? origin.session : null;
     return (
       <div
-        className={`inline-flex flex-wrap items-center gap-2 rounded-lg border border-l-4 border-gray-200 bg-white px-3 py-1.5 ${FAMILY[modelFamily(session?.model_id ?? null)].edge}`}
+        className={`inline-flex flex-wrap items-center gap-2 rounded-lg border border-l-4 border-gray-200 bg-white px-4 py-2 ${FAMILY[modelFamily(session?.model_id ?? null)].edge}`}
         data-testid="starts.origin"
         data-origin={origin.kind}
       >
@@ -189,7 +189,7 @@ function Node({ item }: { readonly item: Item }) {
   const task = node.task;
   return (
     <div
-      className={`inline-flex flex-wrap items-center gap-2 rounded-lg border border-l-4 border-gray-200 bg-white px-3 py-1.5 ${FAMILY[modelFamily(session.model_id)].edge}`}
+      className={`inline-flex flex-wrap items-center gap-2 rounded-lg border border-l-4 border-gray-200 bg-white px-4 py-2 ${FAMILY[modelFamily(session.model_id)].edge}`}
       data-testid="starts.session"
       data-session={session.session_id}
     >
@@ -354,13 +354,16 @@ export function StartsScreen() {
     });
   }, [starts, tree, info, org, t, directory, pinning.task, onPin, labelOf]);
   return (
-    <main className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4" data-testid="starts.screen">
-      <h1 className="text-xl font-semibold">{t('starts.title')}</h1>
+    <main
+      className="mx-auto flex w-full max-w-5xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
+      data-testid="starts.screen"
+    >
+      <h1 className="text-xl font-bold tracking-tight">{t('starts.title')}</h1>
       <p className="text-sm text-gray-700">{t('starts.intro')}</p>
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-4">
         <button
           type="button"
-          className="min-h-11 rounded-lg border border-gray-300 bg-white px-3 text-sm hover:bg-gray-50"
+          className="min-h-11 rounded-lg border border-gray-300 bg-white px-4 text-sm hover:bg-gray-50"
           onClick={reload}
           data-testid="starts.reload"
         >
@@ -396,7 +399,7 @@ export function StartsScreen() {
                 count: formatNumber(starts.totals.sessions, locale),
               })}
             </p>
-            <ul className="flex flex-wrap gap-3 text-sm" data-testid="starts.totals">
+            <ul className="flex flex-wrap gap-4 text-sm" data-testid="starts.totals">
               {starts.totals.models.map((entry) => (
                 <li
                   key={entry.model ?? ''}

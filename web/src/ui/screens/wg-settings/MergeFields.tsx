@@ -20,7 +20,7 @@ export function MergeFields({
   const values = mergeValues(input);
   const count = (value: string): number => (value.trim() === '' ? 0 : Number(value));
   return (
-    <fieldset className="flex flex-col gap-2 rounded border border-gray-200 p-3" data-testid="wg-settings.merge">
+    <fieldset className="flex flex-col gap-2 rounded-lg border border-gray-200 p-4" data-testid="wg-settings.merge">
       <legend className="font-medium">{t('wg-settings.merge.legend')}</legend>
       <p className="text-sm text-gray-600">{t('wg-settings.merge.hint')}</p>
       <div className="flex flex-wrap items-center gap-2">

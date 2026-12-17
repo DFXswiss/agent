@@ -221,7 +221,7 @@ export function HistoryTab({ orgId, taskId }: TaskTabProps) {
   return (
     // the tab names the section already ("History"): no heading repeats it, the section keeps it as its name
     <section
-      className="flex flex-col gap-3"
+      className="flex flex-col gap-4"
       aria-label={t('ticketing.history.heading')}
       data-testid="task.history"
       aria-busy={loaded.status === 'loading'}

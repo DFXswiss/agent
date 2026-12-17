@@ -83,8 +83,11 @@ function Frame({ children }: { readonly children: ReactNode }) {
   const { t } = useI18n();
   const person = useStore(isSupportPerson, app.store);
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="support.screen">
-      <h1 className="text-xl font-semibold">{t('support.area.title')}</h1>
+    <main
+      className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
+      data-testid="support.screen"
+    >
+      <h1 className="text-xl font-bold tracking-tight">{t('support.area.title')}</h1>
       {person ? (
         children
       ) : (
@@ -149,7 +152,7 @@ function ReleaseRow({ item: release }: RowProps<SupportRelease>) {
       >
         <ReleaseName org={org} wg={wg} testId="support.release.name" />
       </Link>
-      <span className="flex flex-wrap gap-x-3 text-sm text-gray-700">
+      <span className="flex flex-wrap gap-x-4 text-sm text-gray-700">
         <span data-testid="support.release.access">{t(`support.area.access.${release.access}`)}</span>
         <span data-testid="support.release.since">{t('support.area.since', { since })}</span>
       </span>
@@ -411,7 +414,7 @@ export function SupportTaskScreen() {
           {access === 'write' ? (
             <Composer org={org} wg={wg} task={task} />
           ) : (
-            <p className="rounded bg-gray-100 p-3 text-sm" data-testid="support.task.read-only">
+            <p className="rounded bg-gray-100 p-4 text-sm" data-testid="support.task.read-only">
               {t('support.task.read-only')}
             </p>
           )}

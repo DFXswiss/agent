@@ -18,7 +18,7 @@ import { useAppEnv } from '../shell/context';
 import '../../core/i18n/lazy/analysis';
 import '../../core/i18n/lazy/tasks';
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm';
+const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm';
 
 type Status =
   | { readonly kind: 'idle' }

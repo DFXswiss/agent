@@ -41,7 +41,7 @@ export function CostsScreen() {
       {/* the heading and the period switch side by side where there is room */}
       <div className="flex min-w-0 flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
         <header className="flex min-w-0 flex-col gap-1">
-          <h1 className="text-2xl font-semibold" data-testid="costs.title">
+          <h1 className="text-2xl font-bold tracking-tight" data-testid="costs.title">
             {t('costs.title')}
           </h1>
           <p className="text-sm text-gray-700">

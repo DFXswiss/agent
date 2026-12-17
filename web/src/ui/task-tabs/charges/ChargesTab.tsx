@@ -62,7 +62,7 @@ export function ChargesTab({ orgId, taskId }: TaskTabProps) {
   const list = usePagedList(read, sessionKey, reload);
   const rows = list.rows ?? NO_ROWS;
   return (
-    <div className="flex flex-col gap-3 p-2" data-testid="charges.tab">
+    <div className="flex flex-col gap-4 p-2" data-testid="charges.tab">
       {list.code !== null && (
         <p role="alert" data-testid="charges.load-failed" data-code={list.code}>
           {t('billing.load-failed', { reason: reason(list.code) })}

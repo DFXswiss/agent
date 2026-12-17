@@ -31,7 +31,7 @@ function Facts({ vm, now }: { readonly vm: WorkvmState; readonly now: number }) 
   const { t, locale } = useI18n();
   const memory = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(vm.memory_mib / 1024);
   return (
-    <div className="flex flex-wrap gap-x-3 gap-y-1 text-sm text-gray-700">
+    <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-gray-700">
       <span data-testid="workvm.panel.resources">
         {t('workvm.state.resources', {
           size: t(sizeText(vm).key, sizeText(vm).values),
@@ -77,7 +77,7 @@ export function WorkvmPanel({
   const panel = workvmPanel(states, requests, now);
   return (
     <section
-      className="flex flex-col gap-2 rounded border border-gray-200 p-3"
+      className="flex flex-col gap-2 rounded-lg border border-gray-200 p-4"
       aria-labelledby="workvm-panel-title"
       data-testid="workvm.panel"
       data-phase={panel.phase}

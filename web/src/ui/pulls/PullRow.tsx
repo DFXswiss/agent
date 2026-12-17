@@ -101,7 +101,7 @@ function TaskLink({ org, task }: { readonly org: string; readonly task: string }
   return (
     <Link
       // one line: a long title is cut, the whole stands on the task's page
-      className="inline-flex min-h-11 min-w-0 max-w-full items-center text-blue-800 underline sm:-my-3"
+      className="inline-flex min-h-11 min-w-0 max-w-full items-center text-blue-800 underline sm:-my-4"
       to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`}
       data-testid="pulls.task"
     >
@@ -246,12 +246,12 @@ export function PullName({
     </span>
   );
   return (
-    <span className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+    <span className="flex min-w-0 flex-wrap items-baseline gap-x-4">
       {url === null ? (
         name
       ) : (
         <a
-          className={`-my-3 ${LINK}`}
+          className={`-my-4 ${LINK}`}
           href={url}
           target="_blank"
           rel="noopener noreferrer"
@@ -360,7 +360,7 @@ export function PullRow({
     >
       {/* the pull request and its title, then its state and what belongs to it; the actions at the right of both
           lines (on a phone a row with "Fix conflicts" takes them onto a line of their own) */}
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1">
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1">
         <PullName pull={pull} url={urlOf(display)} title={display.kind === 'found' ? display.title : null} />
         {(primary !== undefined || more.length + destructive.length > 0) && (
           <div
@@ -375,7 +375,7 @@ export function PullRow({
             />
           </div>
         )}
-        <div className="col-start-1 flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-gray-700 sm:gap-y-1 sm:[&>div>button]:-my-3">
+        <div className="col-start-1 flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-gray-700 sm:gap-y-1 sm:[&>div>button]:-my-4">
           {pull !== null && !headWords && <StateWord display={display} hideOpen={showTask} />}
           {conflict !== null && (
             <span className="inline-flex shrink-0" data-testid="pulls.conflict" data-conflict={conflict}>

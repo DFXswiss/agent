@@ -53,12 +53,12 @@ export function PasskeyList() {
   };
 
   return (
-    <div className="flex flex-col gap-3">
-      <ul className="flex flex-col gap-3" data-testid="passkeys.list">
+    <div className="flex flex-col gap-4">
+      <ul className="flex flex-col gap-4" data-testid="passkeys.list">
         {passkeys.map((row, index) => (
           <li
             key={row.credentialId}
-            className="flex flex-wrap items-center justify-between gap-3 rounded border border-gray-300 p-3"
+            className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-gray-300 p-4"
             data-testid="passkeys.item"
             data-credential={row.credentialId}
             data-prf={row.prfSeen}

@@ -208,7 +208,7 @@ function Status({ page }: { readonly page: FleetPage }) {
       {code !== null && (
         <div
           role="alert"
-          className="flex min-w-0 flex-wrap items-center gap-x-3 text-red-800"
+          className="flex min-w-0 flex-wrap items-center gap-x-4 text-red-800"
           data-testid="platform-fleet.error"
           data-code={code}
         >
@@ -305,7 +305,7 @@ const DEVICE_STATES: readonly string[] = ['pending_certification', 'active', 'de
 function DeviceState({ device }: { readonly device: FleetDevice }) {
   const { t } = useI18n();
   return (
-    <span className="flex min-w-0 flex-wrap items-center gap-x-3">
+    <span className="flex min-w-0 flex-wrap items-center gap-x-4">
       <StateLabel
         label={t(device.online ? 'platform-fleet.online' : 'platform-fleet.offline')}
         tone={device.online ? 'good' : 'bad'}
@@ -336,7 +336,7 @@ function DeviceWarnings({ device }: { readonly device: FleetDevice }) {
   if (reachable !== false && !device.capacity_low && broken === 0) return null;
   return (
     <span
-      className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm"
+      className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm"
       data-testid="platform-fleet.device.warnings"
     >
       {reachable === false && (
@@ -493,7 +493,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
   return (
     <>
       {counts.alarms > 0 && (
-        <p className="rounded bg-red-50 p-3 text-red-900" role="status" data-testid="platform-fleet.memory-warning">
+        <p className="rounded bg-red-50 p-4 text-red-900" role="status" data-testid="platform-fleet.memory-warning">
           {counts.alarms === 1
             ? t('platform-fleet.alarms.one')
             : t('platform-fleet.alarms.many', { count: units.number(counts.alarms) })}
@@ -536,19 +536,19 @@ function Truncated({ fleet, devices = true }: { readonly fleet: Fleet; readonly 
   return (
     <>
       {devices && fleet.devices_truncated === true && (
-        <p className="rounded bg-gray-100 p-3 text-gray-800" data-testid="platform-fleet.devices-truncated">
+        <p className="rounded bg-gray-100 p-4 text-gray-800" data-testid="platform-fleet.devices-truncated">
           {shown === 1
             ? t('platform-fleet.devices-truncated.one')
             : t('platform-fleet.devices-truncated', { shown: units.number(shown) })}
         </p>
       )}
       {fleet.vms_truncated === true && (
-        <p className="rounded bg-gray-100 p-3 text-gray-800" data-testid="platform-fleet.vms-truncated">
+        <p className="rounded bg-gray-100 p-4 text-gray-800" data-testid="platform-fleet.vms-truncated">
           {t('platform-fleet.vms-truncated')}
         </p>
       )}
       {fleet.orgs_truncated === true && (
-        <p className="rounded bg-gray-100 p-3 text-gray-800" data-testid="platform-fleet.orgs-truncated">
+        <p className="rounded bg-gray-100 p-4 text-gray-800" data-testid="platform-fleet.orgs-truncated">
           {t('platform-fleet.orgs-truncated')}
         </p>
       )}
@@ -583,7 +583,7 @@ function RetiredNotice({ notice, onClose }: { readonly notice: RetiredNoticeStat
   return (
     <div
       role="status"
-      className="flex min-w-0 flex-col gap-2 rounded bg-gray-100 p-3 text-gray-800"
+      className="flex min-w-0 flex-col gap-2 rounded bg-gray-100 p-4 text-gray-800"
       data-testid="platform-fleet.retired"
       data-device={result.device_id}
       data-changed={String(result.changed)}
@@ -660,7 +660,7 @@ export function PlatformFleetScreen() {
   return (
     <main className={MAIN} data-testid="platform-fleet.screen">
       <header className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold">{t('platform-fleet.title')}</h1>
+        <h1 className="text-2xl font-bold tracking-tight">{t('platform-fleet.title')}</h1>
         <p className="text-sm text-gray-700">{t('platform-fleet.intro')}</p>
       </header>
       {notice !== null && <RetiredNotice notice={notice} onClose={closeNotice} />}
@@ -824,7 +824,7 @@ function VmRow({ item }: RowProps<VmItem>) {
   const { cpus, memory_bytes: memory, disk_bytes: disk } = vm.size;
   const wgName = vm.wg_id === null ? null : (names.workgroups.get(vm.wg_id) ?? null);
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
       {/* a VM has no name: what it is in words, its ID behind the copy control */}
       <NameWithId name={t(`platform-fleet.vm.kind.${vm.kind}`)} id={vm.vm_id} testId="platform-fleet.vm.id" />
       <StateLabel
@@ -913,7 +913,7 @@ function Group(props: {
   const attention = groupNeedsAttention(entry);
   return (
     <div
-      className="rounded-lg border border-gray-200 bg-white px-3"
+      className="rounded-lg border border-gray-200 bg-white px-4"
       data-testid="platform-fleet.group"
       data-group={entry.group}
       data-count={entry.count}
@@ -1016,13 +1016,13 @@ function DeviceDetail({
           devices of the landing page and of the full list */}
       <Truncated fleet={fleet} devices={false} />
       <section
-        className="flex min-w-0 flex-col gap-3"
+        className="flex min-w-0 flex-col gap-4"
         data-testid="platform-fleet.device"
         data-device={device.device_id}
         data-kind={device.kind}
         data-online={String(device.online)}
       >
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
           <NameWithId name={name} id={device.device_id} testId="platform-fleet.device.id">
             <span className="text-sm text-gray-700">{t('platform-fleet.device.id')}</span>
           </NameWithId>
@@ -1278,7 +1278,10 @@ export function PlatformFleetDeviceScreen() {
     <main className={MAIN} data-testid="platform-fleet.device.screen">
       <header className="flex flex-col gap-1">
         {back}
-        <h1 className="text-2xl font-semibold [overflow-wrap:anywhere]" data-testid="platform-fleet.device.title">
+        <h1
+          className="text-2xl font-bold [overflow-wrap:anywhere] tracking-tight"
+          data-testid="platform-fleet.device.title"
+        >
           {found === null ? t('platform-fleet.device.title') : found.name}
         </h1>
       </header>

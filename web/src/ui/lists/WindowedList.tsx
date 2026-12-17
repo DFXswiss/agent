@@ -384,7 +384,7 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   const shownKeys = keys.slice(range.from, range.to);
   const shownItems = items.slice(range.from, range.to);
   return (
-    <div ref={root} className="flex flex-col gap-3" data-list={props.listId}>
+    <div ref={root} className="flex flex-col gap-4" data-list={props.listId}>
       {newest === 'end' ? olderBar : newerBar}
       <ScrollKeeper list={list} shown={shownKeys}>
         <List

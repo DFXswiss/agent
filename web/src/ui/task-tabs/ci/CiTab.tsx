@@ -231,7 +231,7 @@ export function CiTab({ orgId, taskId }: TaskTabProps) {
   const current = useMemo(() => runs.filter((found) => found.replaced_by === null), [runs]);
   const shown = run === null ? current : runs.filter((found) => found.run === run);
   return (
-    <section className="flex flex-col gap-3" aria-label={t('ci.title')} data-testid="task.ci" data-status={load.status}>
+    <section className="flex flex-col gap-4" aria-label={t('ci.title')} data-testid="task.ci" data-status={load.status}>
       <p className="text-sm text-gray-700">{t('ci.intro')}</p>
       {run !== null && (
         <Link
@@ -266,7 +266,7 @@ export function CiTab({ orgId, taskId }: TaskTabProps) {
           page={PAGE}
           maxRows={MAX_ROWS}
           testId="ci.runs"
-          className="flex flex-col gap-3"
+          className="flex flex-col gap-4"
           rowHeight="lg"
         />
       )}

@@ -141,7 +141,7 @@ export function NavBadge({ count, testId }: { readonly count: number; readonly t
     <>
       <span
         aria-hidden="true"
-        className="ml-auto min-w-5 rounded-full bg-red-700 px-1.5 text-center font-mono text-[11px] leading-[18px] text-white"
+        className="ml-auto min-w-5 rounded-full bg-red-700 px-2 text-center font-mono text-[11px] leading-[18px] text-white"
         data-testid={testId}
       >
         {text}

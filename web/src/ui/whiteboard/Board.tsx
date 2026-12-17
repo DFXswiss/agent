@@ -71,7 +71,7 @@ export function Board({ location }: BoardProps) {
   // the drawer stays open (with the entry as opened) while an event of the entry is being re-read by the reader
   const open = history === null ? null : (view.entries.get(history.id) ?? history);
   return (
-    <section className="flex flex-col gap-3" data-testid="whiteboard.board" data-level={location.level}>
+    <section className="flex flex-col gap-4" data-testid="whiteboard.board" data-level={location.level}>
       {writer && !creating && (
         <button
           type="button"
@@ -126,7 +126,7 @@ export function Board({ location }: BoardProps) {
           size={WINDOW}
           page={PAGE}
           maxRows={MAX_ROWS}
-          className="flex flex-col gap-3"
+          className="flex flex-col gap-4"
           rowAttributes={entryAttributes}
           rowHeight="lg"
           testId="whiteboard.list"

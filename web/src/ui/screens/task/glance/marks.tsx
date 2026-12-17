@@ -126,8 +126,8 @@ export function Pill({
 }) {
   return (
     <span
-      className={`inline-flex max-w-full items-center gap-1.5 rounded-full border font-medium ${PILL[tone]} ${
-        large ? 'px-3 py-1 text-base' : 'px-2.5 py-0.5 text-sm'
+      className={`inline-flex max-w-full items-center gap-2 rounded-full border font-medium ${PILL[tone]} ${
+        large ? 'px-4 py-1 text-base' : 'px-2 py-0.5 text-sm'
       }`}
       data-testid={testId}
       data-tone={tone}

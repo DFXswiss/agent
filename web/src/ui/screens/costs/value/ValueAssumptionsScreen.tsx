@@ -90,7 +90,7 @@ function PriceEditor({
   };
   return (
     <form
-      className="flex min-w-0 flex-col gap-3"
+      className="flex min-w-0 flex-col gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         void save();
@@ -130,7 +130,7 @@ function PriceEditor({
           {t('value.prices.invalid')}
         </p>
       )}
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-4">
         <button
           type="submit"
           className={BUTTON}
@@ -170,7 +170,7 @@ export function ValueAssumptionsScreen() {
         {t('value.back')}
       </Link>
       <header className="flex min-w-0 flex-col gap-1">
-        <h1 className="text-2xl font-semibold" data-testid="value.assumptions.title">
+        <h1 className="text-2xl font-bold tracking-tight" data-testid="value.assumptions.title">
           {t('value.assumptions.title')}
         </h1>
         <NotCharged />

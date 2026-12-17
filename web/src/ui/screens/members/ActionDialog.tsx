@@ -88,7 +88,7 @@ export function ActionDialog(props: ActionDialogProps) {
       {code !== null && errorText !== undefined && (
         <div
           role="alert"
-          className="flex min-w-0 flex-wrap items-center gap-x-3 text-red-800"
+          className="flex min-w-0 flex-wrap items-center gap-x-4 text-red-800"
           data-testid={`${testId}.error`}
           data-code={code}
         >

@@ -60,7 +60,7 @@ function ChatView({ task }: { readonly task: TaskRow }) {
       {writer ? (
         <ChatComposer task={task} main={main} />
       ) : (
-        <p className="rounded bg-gray-100 p-3 text-sm" data-testid="chat.read-only">
+        <p className="rounded bg-gray-100 p-4 text-sm" data-testid="chat.read-only">
           {t('task.chat.read-only')}
         </p>
       )}

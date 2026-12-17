@@ -53,7 +53,7 @@ export function Composer({ engine, firstPost }: { readonly engine: Community; re
     >
       {showName ? (
         <div
-          className="flex flex-col gap-2 rounded border border-amber-300 bg-amber-50 p-3"
+          className="flex flex-col gap-2 rounded-lg border border-amber-300 bg-amber-50 p-4"
           data-testid="community.notice"
         >
           <p data-testid="community.notice.text">{t('community.name.notice')}</p>
@@ -65,7 +65,7 @@ export function Composer({ engine, firstPost }: { readonly engine: Community; re
           </label>
           <input
             id={nameId}
-            className="min-h-11 rounded border border-gray-400 bg-white px-3"
+            className="min-h-11 rounded border border-gray-400 bg-white px-4"
             value={name}
             maxLength={nameChars * 2}
             autoComplete="name"

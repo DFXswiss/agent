@@ -54,7 +54,7 @@ import { topicLabel, useTopics } from '../tasks/tickets';
 import '../../../core/i18n/lazy/ticketing';
 import '../../../core/i18n/lazy/tickets';
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm disabled:opacity-50';
+const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm disabled:opacity-50';
 const PRIMARY = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50';
 
 /** The workgroups of the task's organization the user reads (the scope of the uniqueness check). */
@@ -325,7 +325,7 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
     }
   };
   return (
-    <div className="flex flex-col gap-3 border-t border-gray-200 pt-3" data-testid="task.custom">
+    <div className="flex flex-col gap-4 border-t border-gray-200 pt-4" data-testid="task.custom">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 id={`${id}-fields`} className="text-sm font-semibold">
           {t('ticketing.custom.heading')}

@@ -63,7 +63,7 @@ export function VaultItem({
   ];
   return (
     <article
-      className="flex flex-col gap-2 rounded border border-gray-300 p-3"
+      className="flex flex-col gap-2 rounded-lg border border-gray-300 p-4"
       data-testid={`vault.item.${meta.id}`}
       data-status={item.status}
     >

@@ -106,13 +106,16 @@ export function NotificationsScreen() {
   };
   const unread = rows.some((row) => row.read_at === null);
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="notifications.screen">
+    <main
+      className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
+      data-testid="notifications.screen"
+    >
       <header className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-semibold">{t('notifications.title')}</h1>
+        <h1 className="text-xl font-bold tracking-tight">{t('notifications.title')}</h1>
         {unread && (
           <button
             type="button"
-            className="min-h-11 rounded border border-gray-300 px-3"
+            className="min-h-11 rounded border border-gray-300 px-4"
             onClick={() => void markAll()}
             data-testid="notifications.mark-all"
           >

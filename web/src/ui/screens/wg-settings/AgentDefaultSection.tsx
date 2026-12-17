@@ -104,7 +104,7 @@ function Editor({
       </label>
       <select
         id={`${id}-model`}
-        className="min-h-11 rounded border border-gray-400 px-3"
+        className="min-h-11 rounded border border-gray-400 px-4"
         value={model}
         disabled={status.kind === 'saving'}
         onChange={(event) => {

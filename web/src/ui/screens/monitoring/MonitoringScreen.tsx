@@ -48,7 +48,7 @@ export function MonitoringScreen() {
   return (
     <section className="flex flex-col gap-4 p-4" data-testid="monitoring.screen">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h1 className="text-xl font-semibold" data-testid="monitoring.title">
+        <h1 className="text-xl font-bold tracking-tight" data-testid="monitoring.title">
           {t('monitoring.title')}
         </h1>
         {unassigned > 0 && (
@@ -70,7 +70,7 @@ export function MonitoringScreen() {
       <OverviewError view={view} />
       {low > 0 && (
         <p
-          className={`rounded p-3 ${red ? 'bg-red-50 text-red-900' : 'bg-amber-50 text-amber-900'}`}
+          className={`rounded p-4 ${red ? 'bg-red-50 text-red-900' : 'bg-amber-50 text-amber-900'}`}
           role="status"
           data-testid="monitoring.capacity-warning"
           data-tone={red ? 'red' : 'amber'}
@@ -79,7 +79,7 @@ export function MonitoringScreen() {
         </p>
       )}
       {pressed > 0 && (
-        <p className="rounded bg-red-50 p-3 text-red-900" role="status" data-testid="monitoring.memory-warning">
+        <p className="rounded bg-red-50 p-4 text-red-900" role="status" data-testid="monitoring.memory-warning">
           {t('vm-memory.warning', { count: units.number(pressed) })}
         </p>
       )}

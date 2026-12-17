@@ -36,7 +36,7 @@ function ConversationRow({ item }: RowProps<Item>) {
   const { conversation } = item;
   return (
     <Link
-      className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-3 gap-y-1"
+      className="flex min-h-11 min-w-0 flex-wrap items-center gap-x-4 gap-y-1"
       to={conversationPath(item.org, conversation.with)}
       data-testid="direct.conversation"
       data-unread={conversation.unread}
@@ -188,9 +188,12 @@ export function MessagesScreen() {
         ]
       : [];
   return (
-    <main className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4 p-4" data-testid="direct.screen">
+    <main
+      className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
+      data-testid="direct.screen"
+    >
       <header className="flex flex-col gap-1">
-        <h1 className="text-xl font-semibold">{t('direct.title')}</h1>
+        <h1 className="text-xl font-bold tracking-tight">{t('direct.title')}</h1>
         <p className="text-sm text-gray-700">{t('direct.intro')}</p>
       </header>
       <LoadState load={load} retry={retry} />

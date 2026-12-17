@@ -77,7 +77,7 @@ const LEVEL_CLASS = { ok: 'bg-green-600', warn: 'bg-amber-500', low: 'bg-red-600
 // squeezed and nothing overflows; from `sm` on the three sit in one row, the columns of every line aligned. The share
 // left carries its (i).
 const GRID =
-  'grid grid-cols-[minmax(0,1fr)_8.5rem] items-center gap-x-2 gap-y-1 sm:grid-cols-[minmax(10rem,1fr)_minmax(4rem,14rem)_9.5rem] sm:gap-x-3';
+  'grid grid-cols-[minmax(0,1fr)_8.5rem] items-center gap-x-2 gap-y-1 sm:grid-cols-[minmax(10rem,1fr)_minmax(4rem,14rem)_9.5rem] sm:gap-x-4';
 /** The button that opens and closes a line: a full touch target. */
 const TOGGLE = 'flex min-h-11 min-w-11 items-center gap-x-2 text-left';
 /** The text that stands in place of bar and share. */
@@ -394,7 +394,7 @@ function Account({
           className={`${GRID} rounded py-1 ${only ? 'bg-gray-100' : figure !== null && !figure.usable ? 'bg-red-50' : ''}`}
           data-testid="subscriptions.account.summary"
         >
-          <span className="flex min-w-0 flex-col pl-5 text-sm [overflow-wrap:anywhere]">
+          <span className="flex min-w-0 flex-col pl-6 text-sm [overflow-wrap:anywhere]">
             <span className="flex min-w-0 flex-wrap items-center gap-x-1">
               {/* another owner's subscription: its owner or a sentence (ADR-073, ADR-703, ADR-754); its ID, which
                   tells several of them apart, is not on the page but behind the copy control (ADR-796, C9) */}
@@ -412,7 +412,7 @@ function Account({
                 </span>
               )}
             </span>
-            <span className="flex min-w-0 flex-col pl-5">
+            <span className="flex min-w-0 flex-col pl-6">
               {figure !== null && only && (
                 <span className="text-gray-700" data-testid="subscriptions.account.when">
                   {when(figure, now, true)}
@@ -479,7 +479,7 @@ function Account({
               </span>
             )}
             <dl
-              className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-3 gap-y-0.5 pt-1 pl-10 text-xs"
+              className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-4 gap-y-0.5 pt-1 pl-10 text-xs"
               data-testid="subscriptions.account.facts"
             >
               {/* the status where the line does not say it already (its need, or in place of the figure) */}
@@ -590,7 +590,7 @@ function Accounts({
   const byKey = new Map(shared.map((entry) => [entry.row.key, entry]));
   if (found.length === 0 && query !== '')
     return (
-      <p id={id} className="pb-2 pl-5 text-sm text-gray-600" data-testid="subscriptions.accounts.none">
+      <p id={id} className="pb-2 pl-6 text-sm text-gray-600" data-testid="subscriptions.accounts.none">
         {t('calm.list.none')}
       </p>
     );
@@ -796,7 +796,7 @@ function TotalLine({
       data-open={open ? 'yes' : 'no'}
       {...attributes}
     >
-      <div className={`${GRID} py-1.5`} data-testid={`${prefix}.summary`}>
+      <div className={`${GRID} py-2`} data-testid={`${prefix}.summary`}>
         <span className="flex min-w-0 flex-wrap items-center gap-x-2">
           {heading ? <h2 className="text-base">{toggle}</h2> : toggle}
           <span className="shrink-0 text-sm text-gray-700" data-testid={`${prefix}.total`}>
@@ -931,7 +931,7 @@ function SectionBlock({
   const single = section.groups.length === 1 ? section.groups[0]! : null;
   return (
     <section
-      className="flex min-w-0 flex-col rounded border border-gray-200 bg-white px-2 sm:px-3"
+      className="flex min-w-0 flex-col rounded border border-gray-200 bg-white px-2 sm:px-4"
       aria-label={name}
       data-testid="subscriptions.category"
       data-category={section.category}
@@ -965,7 +965,7 @@ function SectionBlock({
               onLogin={onLogin}
             />
           ) : (
-            <div id={id} className="flex flex-col pb-2 pl-3" data-testid="subscriptions.section.details">
+            <div id={id} className="flex flex-col pb-2 pl-4" data-testid="subscriptions.section.details">
               {section.groups.map((group) => (
                 <Provider
                   key={group.provider}
@@ -1006,7 +1006,7 @@ export function SectionList({
   const owners = useOwnerNames([...shown.entries.values()].map((entry) => entry.row));
   return (
     <OwnerNames.Provider value={owners}>
-      <div className="flex min-w-0 flex-col gap-3" data-testid="subscriptions.sections">
+      <div className="flex min-w-0 flex-col gap-4" data-testid="subscriptions.sections">
         {sections.map((section) => (
           <SectionBlock
             key={section.category}

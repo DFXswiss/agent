@@ -160,7 +160,7 @@ export default function OrchestratorDialog({
   const busy = status.step === 'working';
   return (
     <Dialog title={t('session.orchestrator.title')} testId="orchestrator.dialog" busy={busy} onClose={onClose}>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
         <dt className="text-gray-700">{t('session.orchestrator.session')}</dt>
         <dd className="break-words font-medium" data-testid="orchestrator.session">
           {t('session.orchestrator.this')}

@@ -188,7 +188,7 @@ export function BlockedNote({ repos }: { readonly repos: readonly RepoRow[] }) {
   const blocked = repos.filter((row) => row.blocked).map(repoLabel);
   if (blocked.length === 0) return null;
   return (
-    <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-3 text-red-900" data-testid="repos.blocked">
+    <p role="alert" className="rounded-lg border border-red-300 bg-red-50 p-4 text-red-900" data-testid="repos.blocked">
       {t('repos.blocked', { repos: blocked.join(', ') })}
     </p>
   );
@@ -200,7 +200,7 @@ export function ReaderNote({ repos }: { readonly repos: readonly RepoRow[] }) {
   const reader = repos.find((row) => row.reader.state !== 'ok')?.reader;
   if (reader === undefined) return null;
   return (
-    <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-900" data-testid="repos.reader.note">
+    <p className="rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-900" data-testid="repos.reader.note">
       {t(reader.state === 'not_configured' ? 'repos.reader.note.not_configured' : 'repos.reader.note.throttled')}{' '}
       <ReaderLabel reader={reader} />
     </p>

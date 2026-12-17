@@ -29,7 +29,7 @@ export function LanguageSection() {
       <label htmlFor="settings-language">{t('settings.language.label')}</label>
       <select
         id="settings-language"
-        className="min-h-11 self-start rounded border border-gray-400 px-3"
+        className="min-h-11 self-start rounded border border-gray-400 px-4"
         value={locale}
         onChange={(event) => void change(event)}
         disabled={status === 'saving'}

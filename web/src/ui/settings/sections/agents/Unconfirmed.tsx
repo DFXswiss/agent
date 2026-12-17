@@ -43,7 +43,7 @@ function Org({ org }: { readonly org: string }) {
     }
   };
   return (
-    <li className="flex flex-wrap items-center gap-3 py-2" data-testid="agents.unconfirmed.item" data-org={org}>
+    <li className="flex flex-wrap items-center gap-4 py-2" data-testid="agents.unconfirmed.item" data-org={org}>
       <span className="min-w-0 flex-1 break-words font-medium" data-testid="agents.unconfirmed.name">
         {name ?? t('agents.unconfirmed.unnamed')}
       </span>
@@ -104,7 +104,7 @@ export function Unconfirmed() {
   const list = useMemo(() => unconfirmedOrgs(app.store), [app, orgs, userId]);
   if (list.length === 0) return null;
   return (
-    <section className="flex flex-col gap-1 rounded border border-amber-500 p-3" data-testid="agents.unconfirmed">
+    <section className="flex flex-col gap-1 rounded-lg border border-amber-500 p-4" data-testid="agents.unconfirmed">
       <h3 className="font-semibold">{t('agents.unconfirmed.title')}</h3>
       <p className="text-sm text-gray-700">{t('agents.unconfirmed.about')}</p>
       <ul className="flex flex-col divide-y divide-gray-200">

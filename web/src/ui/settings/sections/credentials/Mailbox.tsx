@@ -56,7 +56,7 @@ export function Mailbox({ stored, onSaved }: { readonly stored: boolean; readonl
             {t(`credentials.mailbox.${field}`)}
             <input
               type={field === 'imap_password' ? 'password' : field === 'imap_port' ? 'number' : 'text'}
-              className="min-h-11 rounded border border-gray-400 px-3"
+              className="min-h-11 rounded border border-gray-400 px-4"
               autoComplete="off"
               value={values[field]}
               onChange={(event) => setValues({ ...values, [field]: event.target.value })}

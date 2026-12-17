@@ -132,7 +132,7 @@ export const TABLE_ROWS = 200;
 /** Pixels "Narrower" and "Wider" change a column by. */
 export const WIDTH_STEP = 40;
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm disabled:opacity-50';
+const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm disabled:opacity-50';
 const SMALL = 'min-h-11 min-w-11 rounded border border-gray-300 px-2 text-xs disabled:opacity-50';
 const INPUT = 'min-h-11 w-full min-w-0 rounded border border-gray-300 px-1 text-sm';
 /** Columns a person edits in a cell (with `field:` columns). */

@@ -32,7 +32,7 @@ import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/model';
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm';
+const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm';
 
 export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly writer: boolean }) {
   const { app } = useAppEnv();
@@ -84,7 +84,7 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
   };
   return (
     <section
-      className="flex min-w-0 flex-col gap-3 rounded border border-gray-200 p-3"
+      className="flex min-w-0 flex-col gap-4 rounded-lg border border-gray-200 p-4"
       aria-labelledby={heading}
       data-testid="task.model"
     >
@@ -154,7 +154,7 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
-              className="min-h-11 rounded bg-blue-700 px-3 text-white"
+              className="min-h-11 rounded bg-blue-700 px-4 text-white"
               disabled={busy}
               onClick={() => void save()}
               data-testid="task.model.save"

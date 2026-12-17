@@ -97,7 +97,7 @@ function Waiting({ title, subs }: { readonly title: string; readonly subs: Subsc
         <span aria-hidden="true">←</span>
         {t('subusage.title')}
       </Link>
-      <h1 className="text-2xl font-semibold">{title}</h1>
+      <h1 className="text-2xl font-bold tracking-tight">{title}</h1>
       <SubscriptionsLoadState rows={subs.rows} error={subs.error} reload={subs.reload} />
     </main>
   );

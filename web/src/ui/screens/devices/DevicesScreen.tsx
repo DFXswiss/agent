@@ -211,7 +211,7 @@ function PlatformArea({ access, onOpen }: { readonly access: boolean | null; rea
   if (!access) {
     const reason = error('platform_access_denied');
     return (
-      <div className="rounded border border-gray-300 p-3" role="note" data-testid="devices.platform.denied">
+      <div className="rounded-lg border border-gray-300 p-4" role="note" data-testid="devices.platform.denied">
         <p className="font-medium">{reason.title}</p>
         <p>{reason.body}</p>
         <p className="text-sm text-gray-700">{reason.action}</p>
@@ -242,7 +242,7 @@ export function RetiredNotices(props: {
   const rest = props.items.length - shown.length;
   return (
     <section
-      className="flex min-w-0 flex-col gap-3 rounded border border-amber-300 bg-amber-50 p-3 text-amber-950"
+      className="flex min-w-0 flex-col gap-4 rounded-lg border border-amber-300 bg-amber-50 p-4 text-amber-950"
       role="note"
       data-testid="devices.retired"
     >
@@ -340,8 +340,11 @@ export function DevicesScreen() {
     );
   const close = () => setOpen(null);
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="devices.screen">
-      <h1 className="text-xl font-semibold">{t('devices.title')}</h1>
+    <main
+      className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
+      data-testid="devices.screen"
+    >
+      <h1 className="text-xl font-bold tracking-tight">{t('devices.title')}</h1>
       {admin && <AddDevice org={org} state={state} directory={directory} />}
       {admin && (
         <PlatformArea

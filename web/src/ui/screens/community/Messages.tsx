@@ -155,7 +155,7 @@ export function Messages({
     [messages, me, engine, onNotice],
   );
   return (
-    <section aria-label={t('community.list.label')} className="flex flex-col gap-3" data-testid="community.messages">
+    <section aria-label={t('community.list.label')} className="flex flex-col gap-4" data-testid="community.messages">
       <WindowedList
         listId="community.messages"
         items={items}

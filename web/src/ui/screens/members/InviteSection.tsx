@@ -97,7 +97,7 @@ function InviteForm({ org, state, directory, onCreated, onCancel }: InviteFormPr
   };
   return (
     <form
-      className="flex flex-col gap-3 rounded border border-gray-200 p-4"
+      className="flex flex-col gap-4 rounded-lg border border-gray-200 p-4"
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
@@ -189,7 +189,7 @@ function InviteForm({ org, state, directory, onCreated, onCancel }: InviteFormPr
           {error(code).title}
         </p>
       )}
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-wrap gap-4">
         <button
           type="submit"
           className={PRIMARY}
@@ -217,7 +217,7 @@ function InviteResult({ created, onDone }: { readonly created: CreatedInvite; re
   };
   return (
     <section
-      className="flex flex-col gap-3 rounded border border-amber-400 bg-amber-50 p-4"
+      className="flex flex-col gap-4 rounded-lg border border-amber-400 bg-amber-50 p-4"
       data-testid="members.invite.result"
     >
       <h2 className="font-semibold">{t('members.invite.result.title')}</h2>
@@ -408,7 +408,7 @@ function InviteStatuses({
         maxRows={MAX_ROWS}
         testId="members.invites.rows"
         className="flex flex-col gap-2"
-        rowClassName="flex flex-wrap items-center gap-3"
+        rowClassName="flex flex-wrap items-center gap-4"
         rowAttributes={statusAttributes}
         rowHeight="sm"
         hasMore={list.paging.hasMore}
@@ -446,7 +446,7 @@ export function InviteSection({
   const [created, setCreated] = useState<CreatedInvite | null>(null);
   const [version, setVersion] = useState(0);
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
       {created !== null && (
         <InviteResult
           created={created}

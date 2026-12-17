@@ -145,7 +145,7 @@ function Form(props: FormProps) {
           </select>
         </label>
       )}
-      <fieldset className="flex min-w-0 flex-wrap gap-3" disabled={textOnly}>
+      <fieldset className="flex min-w-0 flex-wrap gap-4" disabled={textOnly}>
         <legend className="mb-1 text-sm">{t('milestone.form.target')}</legend>
         <label htmlFor={ids.day} className={label}>
           {t('milestone.form.day')}
@@ -207,7 +207,7 @@ function Form(props: FormProps) {
         </select>
       </label>
       {code !== null && <Failure code={code} testId={`${testId}.error`} />}
-      <span className="flex flex-wrap gap-3">
+      <span className="flex flex-wrap gap-4">
         <button type="submit" className={PRIMARY} disabled={busy || !ready} data-testid={`${testId}.submit`}>
           {props.submitLabel}
         </button>
@@ -235,7 +235,7 @@ export function NewMilestoneScreen() {
   return (
     <main className={MAIN} data-testid="milestone.new">
       <BackLink to={milestonePath(org)} label={t('milestone.title')} testId="milestone.new.back" />
-      <h1 className="text-2xl font-semibold">{t('milestone.new.title')}</h1>
+      <h1 className="text-2xl font-bold tracking-tight">{t('milestone.new.title')}</h1>
       {scopes.length === 0 ? (
         <p className="text-gray-700" data-testid="milestone.new.none">
           {t('milestone.new.none')}
@@ -316,7 +316,7 @@ export function EditMilestoneScreen() {
   return (
     <main className={MAIN} data-testid="milestone.edit">
       {back}
-      <h1 className="text-2xl font-semibold">{t('milestone.edit.title')}</h1>
+      <h1 className="text-2xl font-bold tracking-tight">{t('milestone.edit.title')}</h1>
       {!canManage(state, userId, milestone) ? (
         <p className="text-gray-700" data-testid="milestone.edit.forbidden">
           {t('milestone.edit.forbidden')}

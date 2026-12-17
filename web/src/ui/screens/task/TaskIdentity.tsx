@@ -21,7 +21,7 @@ import { ChangeFailed } from '../github-accounts/Outdated';
 import { useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/identities';
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm';
+const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm';
 
 export function TaskIdentity({
   row,
@@ -123,7 +123,7 @@ export function TaskIdentity({
           />
           <button
             type="button"
-            className="min-h-11 rounded bg-blue-700 px-3 text-white"
+            className="min-h-11 rounded bg-blue-700 px-4 text-white"
             disabled={busy}
             onClick={() => void save()}
             data-testid="task.identity.save"

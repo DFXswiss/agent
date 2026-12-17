@@ -174,7 +174,7 @@ function Filters(props: {
   };
   return (
     <form
-      className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
+      className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4"
       onSubmit={submit}
       data-testid="audit.filters"
     >
@@ -288,7 +288,7 @@ function Verify({ org }: { readonly org: string }) {
   const { t } = useI18n();
   const verify = useStore((state) => verifyState(state.audit, org), app.store);
   return (
-    <div className="flex flex-col gap-2 rounded border border-gray-200 p-3" data-testid="audit.verify">
+    <div className="flex flex-col gap-2 rounded-lg border border-gray-200 p-4" data-testid="audit.verify">
       <div className="flex flex-wrap items-center gap-2">
         <button
           type="button"
@@ -465,7 +465,7 @@ function Row({ item }: RowProps<AuditItem>) {
           {t(`audit.result.${row.result}`)}
         </WordRing>
       </div>
-      <div className="flex flex-wrap gap-3 text-sm text-gray-700">
+      <div className="flex flex-wrap gap-4 text-sm text-gray-700">
         {target !== null && <span data-testid="audit.row.target">{t('audit.row.target', { name: target })}</span>}
         {wg !== null && (
           <span data-testid="audit.row.wg">{t('audit.row.wg', { name: item.wg ?? t('names.workgroup.unknown') })}</span>

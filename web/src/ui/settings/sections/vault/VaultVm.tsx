@@ -20,7 +20,7 @@ import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
 import { useReason } from '../github/reason';
 import { CopyIds } from './VaultPolicy';
 
-const INPUT = 'min-h-11 rounded border border-gray-400 px-3';
+const INPUT = 'min-h-11 rounded border border-gray-400 px-4';
 
 /** The VM release in words: none, or until when, with the confirmation per session and - on demand, by the copy
  *  control - the IDs of the sessions the hub stores as confirmed (no count of them). */
@@ -68,7 +68,7 @@ function Panel({
   const reason = useReason();
   return (
     <form
-      className="flex flex-col gap-2 rounded border border-gray-200 p-3"
+      className="flex flex-col gap-2 rounded-lg border border-gray-200 p-4"
       aria-label={label}
       onSubmit={(event: FormEvent) => {
         event.preventDefault();

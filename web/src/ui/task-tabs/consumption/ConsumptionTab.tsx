@@ -388,7 +388,7 @@ function Summary({ found, machines }: { readonly found: TaskConsumption; readonl
   const total = found.total;
   const bases = total.valueBases.map((basis) => t(`consumption.basis.${basis}`)).join(', ');
   return (
-    <section className="flex min-w-0 flex-col gap-3 rounded border border-gray-200 p-3" aria-labelledby={id}>
+    <section className="flex min-w-0 flex-col gap-4 rounded-lg border border-gray-200 p-4" aria-labelledby={id}>
       <h2 id={id} className="font-semibold">
         {t('consumption.heading')}
       </h2>
@@ -586,7 +586,7 @@ export function ConsumptionTab({ orgId, taskId }: TaskTabProps) {
     [read, machines, name],
   );
   return (
-    <div className="flex min-w-0 flex-col gap-3 p-2" data-testid="consumption.tab" data-state={read.status}>
+    <div className="flex min-w-0 flex-col gap-4 p-2" data-testid="consumption.tab" data-state={read.status}>
       {read.status === 'loading' && <p>{t('consumption.loading')}</p>}
       {read.status === 'error' && (
         <p role="alert" data-testid="consumption.load-failed" data-code={read.code}>

@@ -122,7 +122,7 @@ export function SubscriptionManager() {
     })),
   ];
   return (
-    <section className="flex min-w-0 flex-col gap-3" data-testid="submanage.manager">
+    <section className="flex min-w-0 flex-col gap-4" data-testid="submanage.manager">
       {adding === 'one' && <AddSubscription onAdded={added} onClose={() => setAdding('none')} />}
       {adding === 'several' && <AddSeveral onAdded={reload} onClose={() => setAdding('none')} />}
       {adding === 'none' && (

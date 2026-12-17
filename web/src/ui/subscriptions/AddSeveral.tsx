@@ -36,7 +36,7 @@ import {
 } from './fields';
 import '../../core/i18n/lazy/subscription-login';
 
-const INPUT = 'min-h-11 rounded border border-gray-400 px-3';
+const INPUT = 'min-h-11 rounded border border-gray-400 px-4';
 /** The least time between two reads of the list after finished rows of a batch. */
 const RELOAD_MS = 5000;
 
@@ -104,7 +104,7 @@ function Started({
   };
   return (
     <li
-      className="flex flex-col gap-2 rounded border border-gray-300 p-3"
+      className="flex flex-col gap-2 rounded-lg border border-gray-300 p-4"
       data-testid={`subbatch.row.${started.subscriptionId}`}
     >
       <h5 className="font-semibold">{entry.record.name}</h5>
@@ -187,15 +187,15 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
     }
   };
   return (
-    <section className="flex flex-col gap-3 rounded border border-gray-300 p-4" data-testid="subbatch">
+    <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid="subbatch">
       <h4 className="font-semibold">{t('subscription-login.batch')}</h4>
       <p>{t('subscription-login.batch.intro')}</p>
       {phase.kind === 'form' && (
-        <form className="flex flex-col gap-3" onSubmit={(event) => void start(event)} data-testid="subbatch.form">
+        <form className="flex flex-col gap-4" onSubmit={(event) => void start(event)} data-testid="subbatch.form">
           {rows.map((row, index) => (
             <fieldset
               key={row.key}
-              className="flex flex-col gap-1 rounded border border-gray-200 p-3"
+              className="flex flex-col gap-1 rounded-lg border border-gray-200 p-4"
               data-testid={`subbatch.entry.${index}`}
             >
               <legend>{t('subscription-login.batch.row', { number: index + 1 })}</legend>

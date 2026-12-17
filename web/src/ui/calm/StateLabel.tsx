@@ -32,7 +32,7 @@ export function StateLabel({ label, tone = 'neutral', code, testId = 'calm.state
   if (fill !== undefined) {
     return (
       <span
-        className={`inline-flex max-w-full items-center rounded px-1.5 text-xs font-semibold uppercase leading-5 tracking-wide [overflow-wrap:anywhere] ${FILL[fill]}`}
+        className={`inline-flex max-w-full items-center rounded px-2 text-xs font-semibold uppercase leading-5 tracking-wide [overflow-wrap:anywhere] ${FILL[fill]}`}
         data-testid={testId}
         data-fill={fill}
         data-state={code}

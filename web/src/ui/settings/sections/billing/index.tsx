@@ -276,7 +276,7 @@ export function BillingSection() {
   // credit badge reads it (owner rule 2026-12-10, `useFreshReload`), never only on mount and "Reload"
   useFreshReload(app.store, refresh, CREDIT_REFRESH_MS);
   return (
-    <div className="flex flex-col gap-3" data-testid="billing.section">
+    <div className="flex flex-col gap-4" data-testid="billing.section">
       <ActiveOrg testId="billing.org" />
       {loadError !== null && (
         <p role="alert" data-testid="billing.load-failed" data-code={loadError}>

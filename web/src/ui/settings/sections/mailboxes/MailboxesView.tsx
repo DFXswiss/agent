@@ -39,7 +39,7 @@ export function MailboxesSection() {
   }, [app, state]);
   const items = state.kind === 'error' ? [] : (state.items ?? []);
   return (
-    <section className="flex flex-col gap-3" data-testid="mailboxes.section">
+    <section className="flex flex-col gap-4" data-testid="mailboxes.section">
       <p className="text-sm text-gray-600">{t('mailbox.intro')}</p>
       {adding ? (
         <MailboxForm

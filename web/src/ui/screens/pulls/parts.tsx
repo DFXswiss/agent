@@ -116,7 +116,7 @@ export function Levels({ scope, all = false }: { readonly scope: PullsScope; rea
           key={id}
           to={scope.path(id, all)}
           aria-current={levelCurrent(id, scope.wg)}
-          className="flex min-h-11 min-w-0 items-center rounded-full border border-gray-200 px-3 text-sm text-gray-800 [overflow-wrap:anywhere] aria-[current=page]:border-blue-700 aria-[current=page]:bg-blue-50 aria-[current=page]:font-medium aria-[current=page]:text-blue-800"
+          className="flex min-h-11 min-w-0 items-center rounded-full border border-gray-200 px-4 text-sm text-gray-800 [overflow-wrap:anywhere] aria-[current=page]:border-blue-700 aria-[current=page]:bg-blue-50 aria-[current=page]:font-medium aria-[current=page]:text-blue-800"
           data-testid="pulls.level"
           data-wg={id}
         >

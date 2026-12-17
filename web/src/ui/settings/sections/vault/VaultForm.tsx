@@ -28,7 +28,7 @@ import { useReason } from '../github/reason';
 
 /** Single-line fields typed in a password field. */
 const SECRET = new Set(['password', 'key', 'imap_password', 'seed']);
-const INPUT = 'min-h-11 rounded border border-gray-400 px-3';
+const INPUT = 'min-h-11 rounded border border-gray-400 px-4';
 
 /** The expiry of a date field: the end of that day (UTC), or null. */
 export const expiryOfDate = (date: string): string | null => expiryOf(date === '' ? null : `${date}T23:59:59.000Z`);
@@ -117,7 +117,7 @@ export function VaultForm({
   };
   return (
     <form
-      className="flex flex-col gap-2 rounded border border-gray-200 p-3"
+      className="flex flex-col gap-2 rounded-lg border border-gray-200 p-4"
       onSubmit={(event) => void save(event)}
       aria-label={t(item === null ? 'vault-view.form.add' : 'vault-view.form.change')}
       data-testid="vault.form"

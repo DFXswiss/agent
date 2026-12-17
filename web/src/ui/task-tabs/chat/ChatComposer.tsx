@@ -115,7 +115,7 @@ export function ChatComposer({ task, main }: { readonly task: TaskRow; readonly 
   return (
     <form
       ref={form}
-      className="flex flex-col gap-2 border-t border-gray-200 pt-3"
+      className="flex flex-col gap-2 border-t border-gray-200 pt-4"
       onSubmit={(event) => {
         event.preventDefault();
         void send();
@@ -160,13 +160,13 @@ export function ChatComposer({ task, main }: { readonly task: TaskRow; readonly 
         )}
         {alive && (
           <details className="relative" data-testid="chat.control.menu">
-            <summary className="flex min-h-11 cursor-pointer items-center rounded border border-gray-300 px-3">
+            <summary className="flex min-h-11 cursor-pointer items-center rounded border border-gray-300 px-4">
               {t('task.chat.more')}
             </summary>
             <div className="absolute bottom-12 left-0 z-10 rounded border border-gray-200 bg-white p-1 shadow">
               <button
                 type="button"
-                className="min-h-11 whitespace-nowrap px-3 text-left text-red-800"
+                className="min-h-11 whitespace-nowrap px-4 text-left text-red-800"
                 onClick={() => void control('stop')}
                 data-testid="chat.control.end"
               >

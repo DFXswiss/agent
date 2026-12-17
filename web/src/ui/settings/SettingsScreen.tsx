@@ -44,12 +44,12 @@ export function SettingsScreen({
   };
   return (
     <main ref={main} className="mx-auto flex max-w-2xl flex-col gap-6 p-6" data-testid="settings.page" data-page={page}>
-      <h1 className="text-2xl font-semibold">{t(PAGE_TITLES[page])}</h1>
+      <h1 className="text-2xl font-bold tracking-tight">{t(PAGE_TITLES[page])}</h1>
       {page === 'account' && app.landingOrg() === null && <p data-testid="settings.no-org">{t('settings.no-org')}</p>}
       {shown.map(({ id, titleKey, Component }) => (
         <section
           key={id}
-          className="flex flex-col gap-3"
+          className="flex flex-col gap-4"
           aria-labelledby={sectionAnchor(id)}
           data-testid={`settings.${id}`}
         >

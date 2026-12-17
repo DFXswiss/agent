@@ -80,7 +80,7 @@ function DeleteConfirm({
       <span className="text-sm">{t('whiteboard.delete.confirm')}</span>
       <button
         type="button"
-        className="min-h-11 rounded bg-red-700 px-3 text-white"
+        className="min-h-11 rounded bg-red-700 px-4 text-white"
         onClick={() => void remove()}
         data-testid="whiteboard.item.delete.confirm"
       >
@@ -88,7 +88,7 @@ function DeleteConfirm({
       </button>
       <button
         type="button"
-        className="min-h-11 rounded border border-gray-300 px-3"
+        className="min-h-11 rounded border border-gray-300 px-4"
         onClick={onCancel}
         data-testid="whiteboard.item.delete.cancel"
       >
@@ -167,7 +167,7 @@ function Entry({ entry, actions }: { readonly entry: BoardEntry; readonly action
           </Near>
         </div>
       )}
-      <div className="flex flex-wrap gap-3 text-sm">
+      <div className="flex flex-wrap gap-4 text-sm">
         <button
           type="button"
           className="min-h-11 min-w-11 underline"
@@ -193,8 +193,8 @@ export function EntryItem({ item }: { readonly item: BoardItem }) {
 /** The key of a board item (stable across projections). */
 export const itemKey = (item: BoardItem): string => item.key;
 
-const ENTRY = 'flex flex-col gap-2 rounded border p-3';
-const NEUTRAL = 'rounded border border-dashed border-gray-300 p-3 text-sm text-gray-600';
+const ENTRY = 'flex flex-col gap-2 rounded border p-4';
+const NEUTRAL = 'rounded border border-dashed border-gray-300 p-4 text-sm text-gray-600';
 
 /** The `<li>` attributes of a board item: its look and the test hooks `whiteboard.item` with type, entry and code. */
 export function entryAttributes(item: BoardItem): RowAttributes {

@@ -473,7 +473,7 @@ export function SubscriptionsScreen() {
   return (
     <main className={MAIN} data-testid="subscriptions.page">
       <header className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold">{t('subscriptions.title')}</h1>
+        <h1 className="text-2xl font-bold tracking-tight">{t('subscriptions.title')}</h1>
         <p className="text-sm text-gray-700">{t('subscriptions.intro')}</p>
         {/* "Who used how much" and, once there is something to switch, "Fable" on one row (owner, 2026-12-11) */}
         <div className="flex min-w-0 flex-wrap items-center gap-x-6">
@@ -626,7 +626,7 @@ function WaitingBody({ state, view }: { readonly state: PageState; readonly view
             maxRows={WAITING_MAX_ROWS}
             testId="subscriptions.waiting.list"
             className="flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white"
-            rowClassName="min-w-0 px-3 py-2"
+            rowClassName="min-w-0 px-4 py-2"
             empty={
               <p className="text-sm text-gray-600" data-testid="subscriptions.waiting.none">
                 {t(named.length > 0 ? 'calm.list.none' : 'subscriptions.waiting.none')}

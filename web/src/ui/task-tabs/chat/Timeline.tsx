@@ -42,8 +42,8 @@ export const WINDOW = 100;
 export const PAGE = 50;
 export const MAX_ROWS = 150;
 
-const SUBAGENT = 'ml-4 border-l-2 border-gray-200 pl-3 sm:ml-8';
-const UNVERIFIABLE = 'rounded border border-dashed border-gray-300 px-3 py-2 text-sm text-gray-500';
+const SUBAGENT = 'ml-4 border-l-2 border-gray-200 pl-4 sm:ml-8';
+const UNVERIFIABLE = 'rounded border border-dashed border-gray-300 px-4 py-2 text-sm text-gray-500';
 
 function Row({ item }: { readonly item: TimelineItem }) {
   const { t } = useI18n();
@@ -164,7 +164,7 @@ export function Timeline({
         page={PAGE}
         maxRows={MAX_ROWS}
         as="ol"
-        className={claude ? 'flex flex-col gap-5' : 'flex flex-col gap-3'}
+        className={claude ? 'flex flex-col gap-5' : 'flex flex-col gap-4'}
         rowAttributes={claude ? claudeAttributes : attributes}
         testId="chat.timeline"
         testIds={{ older: 'chat.earlier', newest: 'chat.latest', newer: 'chat.later', loadMore: 'chat.load-more' }}

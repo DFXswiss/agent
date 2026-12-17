@@ -83,7 +83,7 @@ export function AddPasskey() {
   };
 
   return (
-    <div className="flex flex-col gap-3" data-testid="passkeys.add" data-step={state.step}>
+    <div className="flex flex-col gap-4" data-testid="passkeys.add" data-step={state.step}>
       <h3 className="text-lg font-semibold">{t('passkeys.add.title')}</h3>
       {state.step === 'prf_required' && (
         <PrfRequired
@@ -95,7 +95,7 @@ export function AddPasskey() {
       {state.step === 'idle' && (
         <>
           <p>{t('passkeys.add.explain')}</p>
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap gap-4">
             <button
               type="button"
               className={BUTTON}

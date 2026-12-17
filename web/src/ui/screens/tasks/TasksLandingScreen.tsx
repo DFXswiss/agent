@@ -132,10 +132,13 @@ export function TasksLandingScreen() {
     figure('urgent', t('tickets.urgency.urgent'), counts?.byUrgency.urgent, '?urgency=urgent'),
   ];
   return (
-    <main className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-3 p-4" data-testid="tasks.landing">
+    <main
+      className="mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
+      data-testid="tasks.landing"
+    >
       <div className="flex flex-col justify-between gap-x-4 gap-y-2 md:flex-row md:items-start">
         <div className="flex min-w-0 flex-col gap-1">
-          <h1 className="text-xl font-semibold" data-testid="tasks.landing.title">
+          <h1 className="text-xl font-bold tracking-tight" data-testid="tasks.landing.title">
             {t('tasks.overview.title')}
           </h1>
           <p className="text-sm text-gray-700">{t('tasks.overview.intro')}</p>

@@ -133,7 +133,7 @@ export function CountdownPanel({ task, onRetry }: CountdownPanelProps) {
   if (view.phase === 'ready') {
     return (
       <section
-        className="rounded border border-green-200 bg-green-50 px-3 py-2 text-green-900"
+        className="rounded border border-green-200 bg-green-50 px-4 py-2 text-green-900"
         data-testid="countdown.panel"
         data-phase="ready"
       >
@@ -144,7 +144,7 @@ export function CountdownPanel({ task, onRetry }: CountdownPanelProps) {
   }
   return (
     <section
-      className="flex flex-col gap-4 rounded border border-gray-200 p-4"
+      className="flex flex-col gap-4 rounded-lg border border-gray-200 p-4"
       aria-label={t('countdown.label')}
       data-testid="countdown.panel"
       data-phase={view.phase}

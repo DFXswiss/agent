@@ -420,7 +420,7 @@ export function OperationCard({
   const { t } = useI18n();
   const view = useOperationView(wg, task, operation);
   return (
-    <div className="flex flex-col gap-1 rounded border border-gray-200 p-3">
+    <div className="flex flex-col gap-1 rounded-lg border border-gray-200 p-4">
       <CardBody view={view} org={org} wg={wg} task={task} run={false} />
       <Link
         className="min-h-11 self-start py-2 text-sm text-blue-800 underline"

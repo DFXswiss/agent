@@ -367,7 +367,7 @@ export function OperationsTab({ orgId, taskId }: TaskTabProps) {
   };
   const close = () => navigate({ pathname: location.pathname, search: '?tab=operations' });
   return (
-    <section aria-label={t('operations.label')} className="flex flex-col gap-3" data-testid="operations">
+    <section aria-label={t('operations.label')} className="flex flex-col gap-4" data-testid="operations">
       {failed !== null && (
         <p role="alert" className="text-red-800" data-testid="operations.failed">
           {t('operations.failed', { reason: error(failed).title })}
@@ -384,8 +384,8 @@ export function OperationsTab({ orgId, taskId }: TaskTabProps) {
         page={PAGE}
         maxRows={MAX_ROWS}
         as="ol"
-        className="flex flex-col gap-3"
-        rowClassName="rounded border border-gray-200 p-3"
+        className="flex flex-col gap-4"
+        rowClassName="rounded border border-gray-200 p-4"
         rowHeight="lg"
         rowAttributes={attributes}
         testId="operations.list"

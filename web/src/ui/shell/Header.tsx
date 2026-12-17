@@ -51,7 +51,7 @@ export function Header({ items = headerItems() }: { readonly items?: readonly He
         data-testid="shell.header"
       >
         <Link
-          className="relative z-10 col-start-1 row-start-1 flex h-16 min-w-0 items-center gap-3 border-b border-gray-200 bg-white px-2 [&_.dfx-logo]:w-12 sm:px-4 sm:[&_.dfx-logo]:w-[70px] lg:border-r lg:px-6"
+          className="relative z-10 col-start-1 row-start-1 flex h-16 min-w-0 items-center gap-4 border-b border-gray-200 bg-white px-2 [&_.dfx-logo]:w-12 sm:px-4 sm:[&_.dfx-logo]:w-[70px] lg:border-r lg:px-6"
           to={unlocked ? APP_START : '/'}
           aria-label={t('shell.brand')}
           data-testid="shell.brand"

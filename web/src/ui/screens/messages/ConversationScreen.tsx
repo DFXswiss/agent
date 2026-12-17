@@ -118,10 +118,7 @@ function MessageRow({ item }: RowProps<Item>) {
       <header className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
         <Sender item={item} />
         {message.unread && (
-          <span
-            className="rounded bg-blue-100 px-1.5 text-xs font-medium text-blue-900"
-            data-testid="direct.message.new"
-          >
+          <span className="rounded bg-blue-100 px-2 text-xs font-medium text-blue-900" data-testid="direct.message.new">
             {t('direct.message.new')}
           </span>
         )}
@@ -324,7 +321,10 @@ function Conversation() {
         ]
       : [];
   return (
-    <main className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4 p-4" data-testid="direct.conversation.screen">
+    <main
+      className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
+      data-testid="direct.conversation.screen"
+    >
       <header className="flex flex-col gap-1">
         <Link
           className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-blue-800 underline"
@@ -334,7 +334,7 @@ function Conversation() {
           <span aria-hidden="true">←</span>
           {t('direct.conversation.back')}
         </Link>
-        <h1 className="break-words text-xl font-semibold">{t('direct.conversation.title', { name })}</h1>
+        <h1 className="break-words text-xl font-bold tracking-tight">{t('direct.conversation.title', { name })}</h1>
       </header>
       {known && !writable && (
         <p className="text-sm text-gray-700" data-testid="direct.not-member">

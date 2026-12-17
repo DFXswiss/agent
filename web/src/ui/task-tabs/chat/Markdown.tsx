@@ -26,11 +26,11 @@ const cell = (style: CSSProperties | undefined) =>
   `border border-gray-300 px-2 py-1 align-top ${ALIGN[String(style?.textAlign)] ?? 'text-left'}`;
 
 const COMPONENTS: Components = {
-  h1: ({ children }) => <h1 className="text-lg font-semibold">{children}</h1>,
+  h1: ({ children }) => <h1 className="text-lg font-bold tracking-tight">{children}</h1>,
   h2: ({ children }) => <h2 className="text-base font-semibold">{children}</h2>,
   h3: ({ children }) => <h3 className="font-semibold">{children}</h3>,
-  ul: ({ children }) => <ul className="list-disc pl-5">{children}</ul>,
-  ol: ({ children }) => <ol className="list-decimal pl-5">{children}</ol>,
+  ul: ({ children }) => <ul className="list-disc pl-6">{children}</ul>,
+  ol: ({ children }) => <ol className="list-decimal pl-6">{children}</ol>,
   // a scroll box of its own on narrow screens, reachable with the keyboard (06-web.md section 12)
   pre: ({ children }) => (
     <pre className="max-w-full overflow-x-auto rounded bg-gray-100 p-2 text-sm" tabIndex={0}>
@@ -46,7 +46,7 @@ const COMPONENTS: Components = {
   td: ({ children, style }) => <td className={cell(style)}>{children}</td>,
   code: ({ children }) => <code className="font-mono text-[0.875em]">{children}</code>,
   blockquote: ({ children }) => (
-    <blockquote className="border-l-4 border-gray-300 pl-3 text-gray-600">{children}</blockquote>
+    <blockquote className="border-l-4 border-gray-300 pl-4 text-gray-600">{children}</blockquote>
   ),
   a: ({ href, children }) => <Link href={String(href)}>{children}</Link>,
   img: ({ src, alt }) => <Link href={String(src)}>{imageLabel(alt, src)}</Link>,

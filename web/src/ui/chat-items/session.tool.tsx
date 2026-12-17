@@ -39,7 +39,7 @@ function Tool({ item }: ChatItemProps) {
       data-error={failed}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
-      <summary className="flex min-h-11 cursor-pointer flex-wrap items-center gap-2 px-3 py-1">
+      <summary className="flex min-h-11 cursor-pointer flex-wrap items-center gap-2 px-4 py-1">
         <span className="break-all font-mono" data-testid="chat.tool.summary">
           {line(text(body, 'name'))} {line(text(body, 'input_summary'))}
         </span>
@@ -54,7 +54,7 @@ function Tool({ item }: ChatItemProps) {
         <EventTime at={at} />
       </summary>
       {open && (
-        <div className="flex flex-col gap-2 border-t border-gray-200 p-3">
+        <div className="flex flex-col gap-2 border-t border-gray-200 p-4">
           <h4 className="text-xs font-semibold">{t('task.chat.tool.input')}</h4>
           <Clipped
             text={text(body, 'input')}

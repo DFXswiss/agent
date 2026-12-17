@@ -197,7 +197,7 @@ export function VaultSection() {
         ];
   return (
     <div
-      className="flex flex-col gap-3"
+      className="flex flex-col gap-4"
       data-testid="vault.section"
       data-collection={current.scope}
       data-state={state.kind}

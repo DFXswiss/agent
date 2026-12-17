@@ -105,7 +105,7 @@ export function PersonalRulesSection() {
         <label htmlFor="personal-rules-input">{t('settings.rules.label')}</label>
         <textarea
           id="personal-rules-input"
-          className="min-h-48 rounded border border-gray-400 px-3 py-2 font-mono text-sm"
+          className="min-h-48 rounded border border-gray-400 px-4 py-2 font-mono text-sm"
           spellCheck={false}
           value={text}
           onChange={(event) => setText(event.target.value)}

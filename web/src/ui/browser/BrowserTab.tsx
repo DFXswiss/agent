@@ -237,7 +237,7 @@ function Record({ watch }: { readonly watch: BrowserWatch }) {
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            className="min-h-11 rounded border border-gray-300 px-3 disabled:opacity-50"
+            className="min-h-11 rounded border border-gray-300 px-4 disabled:opacity-50"
             disabled={start === 0}
             onClick={() => move(0)}
             data-testid="browser.record.newest"
@@ -246,7 +246,7 @@ function Record({ watch }: { readonly watch: BrowserWatch }) {
           </button>
           <button
             type="button"
-            className="min-h-11 rounded border border-gray-300 px-3 disabled:opacity-50"
+            className="min-h-11 rounded border border-gray-300 px-4 disabled:opacity-50"
             disabled={start === 0}
             onClick={() => move(start - RECORD_ROWS)}
             data-testid="browser.record.newer"
@@ -255,7 +255,7 @@ function Record({ watch }: { readonly watch: BrowserWatch }) {
           </button>
           <button
             type="button"
-            className="min-h-11 rounded border border-gray-300 px-3 disabled:opacity-50"
+            className="min-h-11 rounded border border-gray-300 px-4 disabled:opacity-50"
             disabled={start + RECORD_ROWS >= total && !more}
             onClick={() => move(start + RECORD_ROWS)}
             data-testid="browser.record.older"

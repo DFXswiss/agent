@@ -68,7 +68,7 @@ export function TimeLabel({
       <button
         type="button"
         // a full touch target around a text of the size of its line (the negative margin keeps the line's height)
-        className="-my-3 inline-flex min-h-11 min-w-11 items-center whitespace-nowrap rounded text-left underline decoration-gray-400 decoration-dotted underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
+        className="-my-4 inline-flex min-h-11 min-w-11 items-center whitespace-nowrap rounded text-left underline decoration-gray-400 decoration-dotted underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
         aria-label={t('calm.time.exact', { time: text })}
         aria-expanded={open}
         aria-controls={exactId}

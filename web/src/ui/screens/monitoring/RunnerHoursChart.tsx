@@ -105,7 +105,7 @@ export function RunnerHoursChart({ org }: { readonly org: string }) {
   const first = hours?.hours[0]?.start ?? null;
   const pending = hours !== null && hours.completeFrom !== first ? hours.completeFrom : null;
   return (
-    <section className="flex min-w-0 flex-col gap-3" data-testid="monitoring.hours" data-range={range.id}>
+    <section className="flex min-w-0 flex-col gap-4" data-testid="monitoring.hours" data-range={range.id}>
       <p className="text-sm text-gray-700">{t('monitoring.hours.intro')}</p>
       <RangeRow testId="monitoring.hours.range" rangeKey={HOURS_RANGE_KEY} />
       <ReadState read={read} {...HOURS_READ} testId="monitoring.hours" />

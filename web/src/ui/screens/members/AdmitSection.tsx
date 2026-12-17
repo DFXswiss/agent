@@ -119,7 +119,7 @@ function AdmitForm({ org, state, directory, onDone, onCancel }: AdmitFormProps) 
     setWgs(next);
   };
   return (
-    <section className="flex flex-col gap-3 rounded border border-gray-200 p-4" data-testid="members.admit.form">
+    <section className="flex flex-col gap-4 rounded-lg border border-gray-200 p-4" data-testid="members.admit.form">
       <h2 className="font-semibold">{t('members.admit.title')}</h2>
       <p className="text-sm text-gray-700">{t('members.admit.hint')}</p>
       <form
@@ -216,7 +216,7 @@ function AdmitForm({ org, state, directory, onDone, onCancel }: AdmitFormProps) 
           {code === 'already_member' ? t('members.admit.already') : error(code).title}
         </p>
       )}
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-wrap gap-4">
         <button
           type="button"
           className={PRIMARY}
@@ -248,9 +248,9 @@ export function AdmitSection({
   const [open, setOpen] = useState(false);
   const [admitted, setAdmitted] = useState<Admitted | null>(null);
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
       {admitted !== null && (
-        <p role="status" className="rounded bg-green-50 p-3 text-green-900" data-testid="members.admit.done">
+        <p role="status" className="rounded bg-green-50 p-4 text-green-900" data-testid="members.admit.done">
           {t('members.admit.done', { name: admitted.name, code: formatAccountCode(admitted.identity.accountCode) })}
           {!admitted.named && ` ${t('members.admit.unnamed')}`}
         </p>

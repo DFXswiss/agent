@@ -28,7 +28,7 @@ import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/analysis';
 import '../../../core/i18n/lazy/profiles';
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm';
+const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm';
 const NONE = '';
 
 export function TaskProfile({ row, writer }: { readonly row: TaskRow; readonly writer: boolean }) {
@@ -97,7 +97,7 @@ export function TaskProfile({ row, writer }: { readonly row: TaskRow; readonly w
           </select>
           <button
             type="button"
-            className="min-h-11 rounded bg-blue-700 px-3 text-white"
+            className="min-h-11 rounded bg-blue-700 px-4 text-white"
             onClick={save}
             data-testid="task.profile.save"
           >

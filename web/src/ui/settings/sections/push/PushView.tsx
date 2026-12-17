@@ -120,13 +120,13 @@ export function PushView({ env: given }: { readonly env?: PushEnv | undefined })
   const offerOn = support === 'ready' || on === true;
 
   return (
-    <div className="flex flex-col gap-3" data-testid="push.section">
+    <div className="flex flex-col gap-4" data-testid="push.section">
       <p className="text-sm text-gray-600">{t('pushview.intro')}</p>
       {support === 'unsupported' && <p data-testid="push.unsupported">{t('pushview.unsupported')}</p>}
       {support === 'denied' && <p data-testid="push.denied">{t('pushview.denied')}</p>}
       {iosHint && <p data-testid="push.ios-hint">{t('pushview.ios-hint')}</p>}
       {support !== 'unsupported' && (
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-4">
           <span id="push-device-label">{t('pushview.device.label')}</span>
           <button
             type="button"
@@ -172,13 +172,13 @@ export function PushView({ env: given }: { readonly env?: PushEnv | undefined })
         <p data-testid="push.devices.empty">{t('pushview.devices.empty')}</p>
       )}
       {devices.kind === 'ready' && devices.items.length > 0 && (
-        <ul className="flex flex-col gap-3" data-testid="push.devices">
+        <ul className="flex flex-col gap-4" data-testid="push.devices">
           {devices.items.map((device) => {
             const own = device.endpointSha256 === devices.own;
             return (
               <li
                 key={device.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded border border-gray-300 p-3"
+                className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-gray-300 p-4"
                 data-testid="push.devices.item"
                 data-id={device.id}
               >

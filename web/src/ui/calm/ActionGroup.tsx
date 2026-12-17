@@ -32,7 +32,7 @@ export interface ActionGroupProps {
 }
 
 const ITEM =
-  'min-h-11 w-full px-3 text-left text-sm hover:bg-gray-50 focus-visible:bg-gray-100 focus-visible:outline-none ' +
+  'min-h-11 w-full px-4 text-left text-sm hover:bg-gray-50 focus-visible:bg-gray-100 focus-visible:outline-none ' +
   'disabled:text-gray-500';
 const KEYS: Readonly<Record<string, (index: number, count: number) => number>> = {
   ArrowDown: (index, count) => (index + 1) % count,

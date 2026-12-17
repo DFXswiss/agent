@@ -74,7 +74,7 @@ export function TestRunView({
   const failed = runFailed(shown);
   return (
     <div
-      className="flex flex-col gap-1 rounded border border-gray-200 px-3 py-2 text-sm"
+      className="flex flex-col gap-1 rounded border border-gray-200 px-4 py-2 text-sm"
       data-testid="chat.test.run"
       data-run={run.run_id}
       data-state={shown.state}

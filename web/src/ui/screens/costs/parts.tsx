@@ -315,8 +315,8 @@ export function Headline({ view }: { readonly view: CostView }) {
   const without = totals.withoutTask;
   return (
     <div className="flex min-w-0 flex-col gap-2" data-testid="costs.headline">
-      <dl className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
-        <div className="min-w-0 rounded-lg border border-gray-200 bg-white p-3" data-testid="costs.real">
+      <dl className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
+        <div className="min-w-0 rounded-lg border border-gray-200 bg-white p-4" data-testid="costs.real">
           <dt className="flex items-center gap-1 text-sm text-gray-700">
             <span data-testid="costs.real.label">{realTitle}</span>
             <CostInfo title={realTitle} testId="costs.real.info">
@@ -337,7 +337,7 @@ export function Headline({ view }: { readonly view: CostView }) {
             </dd>
           )}
         </div>
-        <div className="min-w-0 rounded-lg border border-gray-200 bg-white p-3" data-testid="costs.computed">
+        <div className="min-w-0 rounded-lg border border-gray-200 bg-white p-4" data-testid="costs.computed">
           <dt className="flex items-center gap-1 text-sm text-gray-700">
             <span data-testid="costs.computed.label">{computedTitle}</span>
             <CostInfo title={computedTitle} testId="costs.computed.info">
@@ -384,7 +384,7 @@ function TypeList({
       {rows.map((row) => (
         <li
           key={row.type}
-          className="grid min-h-11 min-w-0 grid-cols-[minmax(7.5rem,2fr)_minmax(0,3fr)_minmax(4.5rem,2fr)] items-center gap-x-3 px-3 py-1"
+          className="grid min-h-11 min-w-0 grid-cols-[minmax(7.5rem,2fr)_minmax(0,3fr)_minmax(4.5rem,2fr)] items-center gap-x-4 px-4 py-1"
           data-calm-item=""
           data-testid="costs.type"
           data-type={row.type}
@@ -549,7 +549,7 @@ export function Truncated({ cap, testId }: { readonly cap: number | null; readon
 export function ByType({ view, modelsTo }: { readonly view: CostView; readonly modelsTo: string }) {
   const { t } = useI18n();
   return (
-    <section className="flex min-w-0 flex-col gap-3" aria-label={t('costs.types.title')} data-testid="costs.types">
+    <section className="flex min-w-0 flex-col gap-4" aria-label={t('costs.types.title')} data-testid="costs.types">
       <h3 className="text-sm font-medium text-gray-700">{t('costs.types.computed')}</h3>
       <TypeList view={view} rows={view.byType.computed} kind="computed" />
       <h3 className="text-sm font-medium text-gray-700">{t('costs.types.real')}</h3>
@@ -592,7 +592,7 @@ export function Course({ view }: { readonly view: CostView }) {
   return (
     // each chart names itself: the section needs no heading of its own (the page stays within its height)
     <section
-      className="flex min-w-0 flex-col gap-3"
+      className="flex min-w-0 flex-col gap-4"
       aria-label={t('costs.course.title')}
       data-testid="costs.course"
       data-bucket={view.bucket}

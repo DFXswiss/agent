@@ -23,7 +23,7 @@ const BUTTON = 'min-h-11 rounded border border-gray-300 px-4';
 // a full touch target (44 × 44) around an icon of the size of the text: the negative margin keeps the line as high as
 // the text
 const ICON =
-  '-my-3 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded text-gray-600 hover:text-blue-800 ' +
+  '-my-4 inline-flex h-11 w-11 shrink-0 items-center justify-center rounded text-gray-600 hover:text-blue-800 ' +
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
 
 export interface CopyButtonProps {

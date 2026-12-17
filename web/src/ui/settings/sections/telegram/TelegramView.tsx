@@ -109,7 +109,7 @@ function ConnectForm({
   if (confirmedAt === null)
     return (
       <div
-        className="flex flex-col gap-2 rounded border border-amber-400 bg-amber-50 p-3"
+        className="flex flex-col gap-2 rounded-lg border border-amber-400 bg-amber-50 p-4"
         data-testid="telegram.notice"
       >
         {/* one element per language of `NOTICE_LOCALES`, written out (no list markup: tests/scripts/list-markup) */}
@@ -302,7 +302,7 @@ function Accounts({
           {record.accounts.map((item) => (
             <li
               key={item.userId}
-              className="flex flex-wrap items-center gap-3 py-2"
+              className="flex flex-wrap items-center gap-4 py-2"
               data-testid={`telegram.account.${item.userId}`}
             >
               <div className="flex min-w-0 flex-1 flex-col">
@@ -502,7 +502,7 @@ export function TelegramView() {
   const record: TelegramRecord | null = shown?.record ?? null;
   const status: Status | null = shown?.status ?? null;
   return (
-    <section className="flex flex-col gap-3" data-testid="telegram.section">
+    <section className="flex flex-col gap-4" data-testid="telegram.section">
       <p className="text-sm text-gray-600">{t('telegram-bot.intro')}</p>
       {state.kind === 'loading' && state.previous === null && (
         <p aria-live="polite" data-testid="telegram.reading">

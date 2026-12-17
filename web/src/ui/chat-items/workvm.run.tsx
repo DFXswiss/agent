@@ -104,7 +104,7 @@ export function RunView({
   const failed = run.state !== 'running' && (run.state !== 'exited' || run.exit_code !== 0);
   return (
     <div
-      className="flex flex-col gap-1 rounded border border-gray-200 px-3 py-2 text-sm"
+      className="flex flex-col gap-1 rounded border border-gray-200 px-4 py-2 text-sm"
       data-testid="chat.workvm.run"
       data-job={run.job_id}
       data-state={run.state}

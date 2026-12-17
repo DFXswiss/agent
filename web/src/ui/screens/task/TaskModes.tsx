@@ -29,7 +29,7 @@ import { knownPersonName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import { useLabeler } from '../../work/TaskName';
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-3 text-sm';
+const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm';
 
 interface Failure {
   readonly code: string;
@@ -108,7 +108,7 @@ export function TaskModes({
           {modes.map((item) => (
             <li
               key={item.mode}
-              className="flex items-center gap-1 rounded-full bg-indigo-50 pl-3 text-indigo-900"
+              className="flex items-center gap-1 rounded-full bg-indigo-50 pl-4 text-indigo-900"
               data-testid="task.modes.chip"
               data-mode={item.mode}
               data-way={item.way}
@@ -119,7 +119,7 @@ export function TaskModes({
               {writer && (
                 <button
                   type="button"
-                  className="min-h-11 rounded-full px-3 text-indigo-900 underline"
+                  className="min-h-11 rounded-full px-4 text-indigo-900 underline"
                   aria-label={t('modes.off.label', { title: title(item.mode) })}
                   disabled={busy}
                   onClick={() => off(item.mode)}

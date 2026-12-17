@@ -78,7 +78,7 @@ export function InviteList(props: {
       maxRows={MAX_ROWS}
       testId={`${prefix}.rows`}
       className="flex flex-col gap-2"
-      rowClassName="flex flex-wrap items-center gap-3"
+      rowClassName="flex flex-wrap items-center gap-4"
       rowAttributes={inviteAttributes}
       rowHeight="sm"
       {...(paging !== undefined && { hasMore: paging.hasMore, loading: paging.loading, onLoadMore: paging.loadMore })}

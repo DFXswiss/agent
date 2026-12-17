@@ -121,7 +121,7 @@ export function TaskListScreen() {
       <>
         {/* one control that opens the composer and "Capture task" (`?new=1` names it in the address) */}
         <Disclosure summary={t('tasks.new')} urlKey="new" testId="tasks.new">
-          <div className="flex min-w-0 flex-col gap-3">
+          <div className="flex min-w-0 flex-col gap-4">
             {/* the suggestion chips stood on the start page only; while the start page of net free is on (ADR-1189),
                 which has no composer, they stand here */}
             <Composer org={org} wg={wg} suggestions={netFree} />
@@ -144,9 +144,12 @@ export function TaskListScreen() {
     );
   }
   return (
-    <main className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-3 p-4" data-testid="tasks.screen">
+    <main
+      className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
+      data-testid="tasks.screen"
+    >
       <div className="flex flex-wrap items-center justify-between gap-x-4">
-        <h1 className="text-xl font-semibold" data-testid="tasks.title">
+        <h1 className="text-xl font-bold tracking-tight" data-testid="tasks.title">
           {t('tasks.wg.title', { name })}
         </h1>
         <nav className="flex flex-wrap items-center gap-x-4" aria-label={t('tasks.wg.links')}>

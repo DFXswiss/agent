@@ -88,7 +88,7 @@ export function TextComposer(props: TextComposerProps) {
   return (
     <form
       ref={form}
-      className="flex flex-col gap-2 border-t border-gray-200 pt-3"
+      className="flex flex-col gap-2 border-t border-gray-200 pt-4"
       onSubmit={(event) => {
         event.preventDefault();
         void send();
@@ -110,7 +110,7 @@ export function TextComposer(props: TextComposerProps) {
         aria-describedby={`${fieldId}-hint`}
         data-testid={`${testId}.text`}
       />
-      <div className="flex flex-wrap items-center gap-3">
+      <div className="flex flex-wrap items-center gap-4">
         <button
           type="submit"
           className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
@@ -135,7 +135,7 @@ export function TextComposer(props: TextComposerProps) {
       {status.kind === 'error' && (
         <div
           role="alert"
-          className="rounded border border-red-200 bg-red-50 p-3 text-red-900"
+          className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-900"
           data-testid={`${testId}.error`}
           data-code={status.code}
         >

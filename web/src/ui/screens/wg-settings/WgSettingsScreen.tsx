@@ -69,7 +69,7 @@ const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
 function ReadOnly({ settings }: { readonly settings: WorkgroupSettings }) {
   const { t } = useI18n();
   return (
-    <dl className="flex flex-col gap-3" data-testid="wg-settings.view">
+    <dl className="flex flex-col gap-4" data-testid="wg-settings.view">
       <dt className="font-medium">{t('wg-settings.repositories.label')}</dt>
       <dd data-testid="wg-settings.view.repositories">
         {settings.repositories.length === 0 ? (
@@ -147,7 +147,7 @@ function Form({ org, wg }: { readonly org: string; readonly wg: string }) {
   };
   const conflict = status.kind === 'conflict' || (draft?.edited === true && latest > draft.from);
   return (
-    <form className="flex flex-col gap-3" onSubmit={submit} data-testid="wg-settings.form" noValidate>
+    <form className="flex flex-col gap-4" onSubmit={submit} data-testid="wg-settings.form" noValidate>
       <label htmlFor={ids.repos} className="font-medium">
         {t('wg-settings.repositories.label')}
       </label>
@@ -198,7 +198,7 @@ function Form({ org, wg }: { readonly org: string; readonly wg: string }) {
       {conflict && (
         <div
           role="alert"
-          className="flex flex-col gap-2 rounded border border-amber-400 p-3"
+          className="flex flex-col gap-2 rounded-lg border border-amber-400 p-4"
           data-testid="wg-settings.conflict"
         >
           <p>{t('wg-settings.conflict')}</p>
@@ -302,7 +302,10 @@ export function WgSettingsScreen() {
       </p>
     );
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="wg-settings.screen">
+    <main
+      className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
+      data-testid="wg-settings.screen"
+    >
       <Link
         className="min-h-11 self-start py-2 text-sm text-blue-800 underline"
         to={`/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}`}
@@ -310,7 +313,7 @@ export function WgSettingsScreen() {
       >
         {t('wg-settings.back')}
       </Link>
-      <h1 className="text-xl font-semibold" data-testid="wg-settings.title">
+      <h1 className="text-xl font-bold tracking-tight" data-testid="wg-settings.title">
         {t('wg-settings.title')}
         {directory.workgroups.has(wg) && (
           <span className="block text-base font-normal">{directory.workgroups.get(wg)}</span>

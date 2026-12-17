@@ -30,7 +30,7 @@ import { ActionDialog } from '../members/ActionDialog';
 import '../../../core/i18n/lazy/wg-settings';
 
 const BUTTON = 'min-h-11 self-start rounded border border-gray-400 px-4';
-const FIELD = 'min-h-11 rounded border border-gray-400 px-3';
+const FIELD = 'min-h-11 rounded border border-gray-400 px-4';
 const REFUSALS: readonly string[] = ['exists', 'no_mac', 'other_device', 'booking_pending', 'minimum_not_passed'];
 
 interface SectionProps {

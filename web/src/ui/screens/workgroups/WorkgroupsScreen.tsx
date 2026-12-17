@@ -392,7 +392,7 @@ function PlacementDialog(props: {
           {error(code).title}
         </p>
       )}
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-wrap gap-4">
         <button
           type="button"
           className={PRIMARY}
@@ -442,7 +442,7 @@ function WithoutStateList({ upgrade }: { readonly upgrade: OutdatedVm['upgrade']
   return (
     <div className="text-amber-800" data-testid="workgroups.vm-switch.dialog.without">
       <p>{t('workgroups.vm-switch.without')}</p>
-      <ul className="list-disc pl-5">
+      <ul className="list-disc pl-6">
         {items.map((item) => (
           <li key={item.session_id} data-testid="workgroups.vm-switch.dialog.without.item">
             {item.checkpoint_at === null
@@ -671,7 +671,7 @@ export function WorkgroupList(props: {
       maxRows={MAX_ROWS}
       testId="workgroups.list"
       labels={{ older: 'workgroups.list.more', newer: 'workgroups.list.above', newest: 'workgroups.list.top' }}
-      rowClassName="flex flex-col gap-2 border-b border-gray-200 py-3"
+      rowClassName="flex flex-col gap-2 border-b border-gray-200 py-4"
       rowAttributes={workgroupAttributes}
     />
   );
@@ -710,8 +710,11 @@ export function WorkgroupsScreen() {
   const admin = canManage(state, userId);
   const close = () => setOpen(null);
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="workgroups.screen">
-      <h1 className="text-xl font-semibold">{t('workgroups.title')}</h1>
+    <main
+      className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4 md:gap-6 md:p-6 lg:px-8"
+      data-testid="workgroups.screen"
+    >
+      <h1 className="text-xl font-bold tracking-tight">{t('workgroups.title')}</h1>
       {admin && (
         <div className="flex flex-wrap gap-2">
           <button

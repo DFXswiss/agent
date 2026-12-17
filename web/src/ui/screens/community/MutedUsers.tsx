@@ -78,7 +78,7 @@ function MutedList({ engine }: { readonly engine: Community }) {
                 )}
                 <button
                   type="button"
-                  className="ml-auto min-h-11 rounded border border-gray-300 px-3 disabled:opacity-50"
+                  className="ml-auto min-h-11 rounded border border-gray-300 px-4 disabled:opacity-50"
                   disabled={busy}
                   onClick={() => void unmute(mute.user)}
                   data-testid="community.mutes.unmute"
@@ -101,7 +101,7 @@ export function MutedUsers({ engine }: { readonly engine: Community }) {
     <>
       <button
         type="button"
-        className="min-h-11 rounded border border-gray-300 px-3 text-sm"
+        className="min-h-11 rounded border border-gray-300 px-4 text-sm"
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
         data-testid="community.mutes.open"

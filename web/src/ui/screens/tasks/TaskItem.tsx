@@ -70,7 +70,7 @@ export function durationLabel(locale: string, ms: number): string {
   );
 }
 
-const ROW = 'flex min-h-11 flex-col gap-1 px-2 py-2 sm:flex-row sm:items-center sm:gap-3';
+const ROW = 'flex min-h-11 flex-col gap-1 px-2 py-2 sm:flex-row sm:items-center sm:gap-4';
 /**
  * A list row on a phone: a grid of two columns and two lines. The row's link spans all of it and takes its tracks
  * (a subgrid): the title and the ticket fields use the full width, the other facts the first column of the second
@@ -78,7 +78,7 @@ const ROW = 'flex min-h-11 flex-col gap-1 px-2 py-2 sm:flex-row sm:items-center 
  * the second column of that line. So the time costs no width of the title (ADR-796 C2). From `sm` the row is the
  * line of columns it was.
  */
-const ROW_FRAME = 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 pr-2 sm:flex';
+const ROW_FRAME = 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 pr-2 sm:flex';
 const ROW_LINK =
   'max-sm:col-span-2 max-sm:col-start-1 max-sm:row-span-2 max-sm:row-start-1 max-sm:grid max-sm:grid-cols-subgrid max-sm:grid-rows-subgrid';
 const ROW_ACTIVITY = 'shrink-0 max-sm:relative max-sm:col-start-2 max-sm:row-start-2';
@@ -109,7 +109,7 @@ function RowFigures({ row, order }: { readonly row: TaskRow; readonly order: Fig
   };
   return (
     <div
-      className="flex min-w-0 flex-wrap items-center gap-x-3 px-4 text-xs text-gray-700"
+      className="flex min-w-0 flex-wrap items-center gap-x-4 px-4 text-xs text-gray-700"
       data-testid="tasks.row.consumption"
       data-order={order}
     >
@@ -226,7 +226,7 @@ function useNoPr(item: TaskItemData): string | null {
 function NoPr({ text }: { readonly text: string }) {
   const { t } = useI18n();
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-3 px-4 text-xs text-gray-700">
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4 px-4 text-xs text-gray-700">
       <Disclosure
         inline
         summary={<span className={`inline-block ${NO_PR}`}>{t('tasks.no-pr')}</span>}
@@ -340,7 +340,7 @@ function Columns({
     const ownerLabel = t('tasks.column.owner');
     return (
       <>
-        <span className="min-w-0 border-b border-gray-100 pb-3 md:border-0 md:pb-0">{titleFacts}</span>
+        <span className="min-w-0 border-b border-gray-100 pb-4 md:border-0 md:pb-0">{titleFacts}</span>
         <span
           className={`${OVERVIEW_CELL} text-sm text-gray-700 [overflow-wrap:anywhere]`}
           data-label={workgroupLabel}
@@ -367,7 +367,7 @@ function Columns({
     <>
       <span className="flex min-w-0 flex-1 flex-col max-sm:col-span-2">{titleFacts}</span>
       {/* on a phone the other facts share one wrapping line below the title; from `sm` they are the row's columns */}
-      <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 max-sm:col-start-1 sm:contents">
+      <span className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 max-sm:col-start-1 sm:contents">
         {workgroup !== null && (
           <span
             className="min-w-0 text-sm text-gray-700 [overflow-wrap:anywhere]"
@@ -405,7 +405,7 @@ export function TaskItem({ item }: RowProps<TaskItemData>) {
   const row =
     item.overview === true ? (
       <div
-        className={`grid grid-cols-1 gap-2 rounded-lg border border-gray-200 bg-white px-4 py-3 ${OVERVIEW_COLUMNS} md:items-center md:gap-4 md:rounded-none md:border-0`}
+        className={`grid grid-cols-1 gap-2 rounded-lg border border-gray-200 bg-white px-4 py-4 ${OVERVIEW_COLUMNS} md:items-center md:gap-4 md:rounded-none md:border-0`}
       >
         <Link
           className={`grid min-h-11 min-w-0 grid-cols-1 gap-2 rounded ${FOCUS} md:col-span-4 md:items-center md:gap-4 md:[grid-template-columns:subgrid]`}
@@ -466,7 +466,7 @@ function BoardCard({ item, position, setsize }: BoardCardProps) {
       aria-posinset={position}
     >
       <Link
-        className={`flex min-h-11 min-w-0 flex-col gap-2 rounded-lg px-3 pt-3 ${FOCUS}`}
+        className={`flex min-h-11 min-w-0 flex-col gap-2 rounded-lg px-4 pt-4 ${FOCUS}`}
         to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(item.row.task_id)}?tab=details`}
         data-testid="tasks.board.card"
         data-task={item.row.task_id}
@@ -479,7 +479,7 @@ function BoardCard({ item, position, setsize }: BoardCardProps) {
           {item.owner ?? t('tasks.owner.unknown')}
         </span>
       </Link>
-      <span className="flex min-w-0 justify-end px-3 pb-2 text-xs text-gray-600">
+      <span className="flex min-w-0 justify-end px-4 pb-2 text-xs text-gray-600">
         <TimeLabel at={activity} now={item.now} testId="tasks.board.card.activity" />
       </span>
     </div>
@@ -559,7 +559,7 @@ export function TaskEntry({
       data-testid={testId}
       data-task={row.task_id}
     >
-      <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-sm">
         <Link
           className="inline-flex min-h-11 min-w-0 items-center text-base focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
           to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(row.task_id)}`}

@@ -174,7 +174,7 @@ export function InviteScreen() {
 
   return (
     <main className="mx-auto flex max-w-xl flex-col gap-4 p-6" data-testid="invite.page" data-step={step.step}>
-      <h1 className="text-2xl font-semibold">{t('invite.title')}</h1>
+      <h1 className="text-2xl font-bold tracking-tight">{t('invite.title')}</h1>
       {(step.step === 'parsing' || step.step === 'lookup') && <p data-testid="invite.lookup">{t('invite.lookup')}</p>}
       {step.step === 'invalid' && (
         <section role="alert" data-testid="invite.invalid" data-code={step.code}>
@@ -197,7 +197,7 @@ export function InviteScreen() {
         </section>
       )}
       {step.step === 'error' && (
-        <section role="alert" className="flex flex-col gap-3" data-testid="invite.error" data-code={step.code}>
+        <section role="alert" className="flex flex-col gap-4" data-testid="invite.error" data-code={step.code}>
           <p>{error(step.code).title}</p>
           <button type="button" className={PRIMARY} onClick={() => setAttempt((n) => n + 1)} data-testid="invite.retry">
             {t('invite.retry')}
@@ -215,7 +215,7 @@ export function InviteScreen() {
       )}
       {step.step === 'intro' && phase === 'starting' && <p data-testid="invite.lookup">{t('invite.lookup')}</p>}
       {step.step === 'intro' && (phase === 'locked' || phase === 'unlocked') && !anyway && (
-        <section className="flex flex-col gap-3" data-testid="invite.has-account">
+        <section className="flex flex-col gap-4" data-testid="invite.has-account">
           <h2 className="text-xl font-semibold">{t('invite.has-account.title')}</h2>
           <p>{t('invite.has-account.body')}</p>
           <Link
@@ -237,7 +237,7 @@ export function InviteScreen() {
       )}
       {(step.step === 'create_passkey' || (step.step === 'intro' && (phase === 'anonymous' || anyway))) && (
         <form
-          className="flex flex-col gap-3"
+          className="flex flex-col gap-4"
           onSubmit={(event) => step.step === 'intro' && void createPasskey(event, step)}
         >
           <h2 className="text-xl font-semibold">{t('invite.intro.title')}</h2>
@@ -268,7 +268,7 @@ export function InviteScreen() {
               <label htmlFor="invite-display-name">{t('invite.name.label')}</label>
               <input
                 id="invite-display-name"
-                className="min-h-11 rounded border border-gray-400 px-3"
+                className="min-h-11 rounded border border-gray-400 px-4"
                 autoComplete="name"
                 maxLength={200}
                 value={name}
@@ -308,7 +308,7 @@ export function InviteScreen() {
         </form>
       )}
       {step.step === 'unlock_passkey' && (
-        <section className="flex flex-col gap-3" data-testid="invite.unlock-step">
+        <section className="flex flex-col gap-4" data-testid="invite.unlock-step">
           <h2 className="text-xl font-semibold">{t('invite.unlock.title')}</h2>
           <p>{t('invite.unlock.explain')}</p>
           <button
@@ -340,7 +340,7 @@ export function InviteScreen() {
         ) : (
           <section
             role="alert"
-            className="flex flex-col gap-3"
+            className="flex flex-col gap-4"
             data-testid="invite.accept-failed"
             data-code={step.failed}
           >

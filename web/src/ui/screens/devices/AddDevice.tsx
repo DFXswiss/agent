@@ -66,7 +66,7 @@ function AddForm(props: {
   const toggle = (wg: string, on: boolean) => setWgs(on ? [...wgs, wg] : wgs.filter((item) => item !== wg));
   return (
     <form
-      className="flex flex-col gap-3 rounded border border-gray-200 p-4"
+      className="flex flex-col gap-4 rounded-lg border border-gray-200 p-4"
       onSubmit={(event) => {
         event.preventDefault();
         void submit();
@@ -94,7 +94,7 @@ function AddForm(props: {
           {error(code).title}
         </p>
       )}
-      <div className="flex flex-wrap gap-3">
+      <div className="flex flex-wrap gap-4">
         <button type="submit" className={PRIMARY} disabled={busy || wgs.length === 0} data-testid="devices.add.submit">
           {t('devices.add.submit')}
         </button>
@@ -130,7 +130,7 @@ function AddResult(props: { readonly created: CreatedInvite; readonly state: Org
   const enrolled = (state.invites.get(created.inviteId)?.acceptedSeq ?? null) !== null;
   return (
     <section
-      className="flex flex-col gap-3 rounded border border-amber-400 bg-amber-50 p-4"
+      className="flex flex-col gap-4 rounded-lg border border-amber-400 bg-amber-50 p-4"
       data-testid="devices.add.result"
     >
       <h2 className="font-semibold">{t('devices.add.result.title')}</h2>
@@ -155,7 +155,7 @@ function AddResult(props: { readonly created: CreatedInvite; readonly state: Org
         </p>
       )}
       <p>{t('devices.add.command')}</p>
-      <pre className="overflow-x-auto rounded bg-gray-900 p-3 text-sm text-white" data-testid="devices.add.command">
+      <pre className="overflow-x-auto rounded bg-gray-900 p-4 text-sm text-white" data-testid="devices.add.command">
         {command}
       </pre>
       <CopyButton
@@ -181,7 +181,7 @@ export function AddDevice(props: { readonly org: string; readonly state: OrgStat
   const [mode, setMode] = useState<'closed' | 'form'>('closed');
   const [created, setCreated] = useState<CreatedInvite | null>(null);
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-4">
       {created !== null && <AddResult created={created} state={props.state} onDone={() => setCreated(null)} />}
       {created === null && mode === 'closed' && (
         <button

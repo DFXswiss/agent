@@ -127,7 +127,7 @@ function ModelSelect({
   return (
     <select
       id={id}
-      className="min-h-11 w-full min-w-0 rounded border border-gray-400 px-3"
+      className="min-h-11 w-full min-w-0 rounded border border-gray-400 px-4"
       value={value}
       disabled={disabled}
       aria-invalid={invalid ? true : undefined}
@@ -164,7 +164,7 @@ export function TaskHandlingScreen() {
   );
   const heading = (
     <div className="flex flex-col gap-1">
-      <h1 className="text-2xl font-semibold" data-testid="task-handling.title">
+      <h1 className="text-2xl font-bold tracking-tight" data-testid="task-handling.title">
         {t('handling.settings.title')}
       </h1>
       <p className="text-sm text-gray-700">{t('handling.settings.intro')}</p>
@@ -218,7 +218,7 @@ export function TaskHandlingScreen() {
   };
   return page(
     <form
-      className="flex min-w-0 flex-col gap-5"
+      className="flex min-w-0 flex-col gap-6"
       onSubmit={(event) => {
         event.preventDefault();
         void save();

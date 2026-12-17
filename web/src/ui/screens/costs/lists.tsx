@@ -189,7 +189,7 @@ export function TaskRow({ item }: RowProps<TaskItem>) {
   return (
     // one line where there is room, else the task with its person and the figures on a line each
     <div className="flex min-w-0 flex-wrap items-center gap-x-4" data-testid="costs.task.row">
-      <span className="flex min-w-0 flex-wrap items-center gap-x-3">
+      <span className="flex min-w-0 flex-wrap items-center gap-x-4">
         <TaskName task={task} org={item.org} />
         {state !== null && <StateLabel label={t(`tasks.state.${state}`)} code={state} testId="costs.task.state" />}
         {item.responsible !== null && (

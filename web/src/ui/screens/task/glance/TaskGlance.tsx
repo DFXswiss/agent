@@ -149,7 +149,7 @@ function Figures({ row, glance }: { readonly row: TaskRow; readonly glance: Glan
   const { active, total } = glance.subagents;
   return (
     <dl
-      className="grid grid-cols-2 gap-x-4 gap-y-3 sm:grid-cols-4"
+      className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-4"
       aria-label={t('glance.facts')}
       data-testid="glance.facts"
     >
@@ -229,13 +229,13 @@ function Waiting({ row, glance, attention, userId, writer, assign, directory }: 
   const controls = writer && attention !== null && attention.next_action !== null;
   return (
     <section
-      className="flex min-w-0 flex-col gap-2 rounded-xl border-2 border-amber-400 bg-amber-50 p-3 shadow-sm sm:p-4"
+      className="flex min-w-0 flex-col gap-2 rounded-xl border-2 border-amber-400 bg-amber-50 p-4 shadow-sm sm:p-4"
       aria-labelledby={id}
       data-testid="glance.waiting"
       data-action={action ?? ''}
       data-reason={waiting.reason}
     >
-      <div className="flex min-w-0 items-start gap-3">
+      <div className="flex min-w-0 items-start gap-4">
         <span
           className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-500 text-white"
           aria-hidden="true"
@@ -298,7 +298,7 @@ function State({
   const [tone, icon] = STATE_MARK[glance.state];
   return (
     <section
-      className="flex min-w-0 flex-col gap-4 rounded-xl border border-gray-200 bg-white p-3 sm:p-4"
+      className="flex min-w-0 flex-col gap-4 rounded-xl border border-gray-200 bg-white p-4 sm:p-4"
       aria-labelledby={id}
       data-testid="glance.state"
       data-state={glance.state}
@@ -307,7 +307,7 @@ function State({
         {t('glance.state.heading')}
       </h2>
       <div className="flex min-w-0 flex-col gap-2">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
           <Pill tone={tone} icon={icon} large testId="glance.state.word" code={glance.state}>
             {t(`glance.state.${glance.state}`)}
           </Pill>
@@ -330,7 +330,7 @@ function State({
           <span className="text-red-800">{t('glance.refresh.failed', { reason: error(failed).title })}</span>
           <button
             type="button"
-            className="min-h-11 rounded border border-gray-300 px-3"
+            className="min-h-11 rounded border border-gray-300 px-4"
             onClick={again}
             data-testid="glance.retry"
           >
@@ -367,7 +367,7 @@ export function TaskGlance(props: TaskGlanceProps) {
       <header className="flex flex-wrap items-start justify-between gap-2">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <nav aria-label={t('glance.where')}>
-            <ol className="flex flex-wrap items-center gap-x-1.5 text-sm text-gray-600" data-testid="glance.where">
+            <ol className="flex flex-wrap items-center gap-x-2 text-sm text-gray-600" data-testid="glance.where">
               <li data-testid="glance.org">{directory.orgName ?? t('glance.org.unknown')}</li>
               <li aria-hidden="true">/</li>
               <li>
@@ -389,7 +389,10 @@ export function TaskGlance(props: TaskGlanceProps) {
               )}
             </ol>
           </nav>
-          <h1 className="break-words text-2xl font-semibold leading-tight text-gray-900" data-testid="task.title">
+          <h1
+            className="break-words text-2xl font-bold leading-tight text-gray-900 tracking-tight"
+            data-testid="task.title"
+          >
             {heading}
           </h1>
           <p className="flex flex-wrap items-center gap-x-1 text-sm text-gray-600" data-testid="glance.started">

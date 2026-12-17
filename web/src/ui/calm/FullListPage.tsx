@@ -178,12 +178,12 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
           <span aria-hidden="true">←</span>
           {back.label}
         </Link>
-        <h1 className="text-2xl font-semibold" data-testid={`${testId}.title`}>
+        <h1 className="text-2xl font-bold tracking-tight" data-testid={`${testId}.title`}>
           {title}
         </h1>
       </header>
       {props.intro !== undefined && (
-        <div className="flex min-w-0 flex-col gap-3" data-testid={`${testId}.intro`}>
+        <div className="flex min-w-0 flex-col gap-4" data-testid={`${testId}.intro`}>
           {props.intro}
         </div>
       )}
@@ -292,7 +292,7 @@ function Listed<T>(
         className="flex flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white"
         // a row whose action menu is open (`ActionGroup`) must paint beyond its own box: the list's rows skip layout
         // and paint off screen (`content-visibility: auto`), which would cut the menu at the row's edge
-        rowClassName="min-w-0 px-3 py-2 [&:has([role=menu])]:[content-visibility:visible]"
+        rowClassName="min-w-0 px-4 py-2 [&:has([role=menu])]:[content-visibility:visible]"
         {...(props.hasMore !== undefined && { hasMore: props.hasMore })}
         {...(props.loading !== undefined && { loading: props.loading })}
         {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}

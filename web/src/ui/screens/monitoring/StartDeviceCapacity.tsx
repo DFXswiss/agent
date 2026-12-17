@@ -21,7 +21,7 @@ export function StartDeviceCapacity({ org }: { readonly org: string }) {
   const { state } = useOrgView(org);
   if (state === null) return null;
   return (
-    <section className="flex min-w-0 flex-col gap-3" data-testid="home.devices" aria-labelledby="home-devices-heading">
+    <section className="flex min-w-0 flex-col gap-4" data-testid="home.devices" aria-labelledby="home-devices-heading">
       <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-2">
         <h2 id="home-devices-heading" className="text-lg font-semibold" data-testid="home.devices.heading">
           {t('monitoring.start.heading')}

@@ -59,9 +59,9 @@ export function SecurityScreen() {
   const mismatch = info !== null && fingerprint !== null && info.rootKeyFingerprint !== fingerprint;
   return (
     <main className="mx-auto flex w-full max-w-3xl flex-col gap-6 p-4" data-testid="security.screen">
-      <h1 className="text-2xl font-semibold">{t('security.title')}</h1>
+      <h1 className="text-2xl font-bold tracking-tight">{t('security.title')}</h1>
       <p>{t('security.intro')}</p>
-      <section className="flex flex-col gap-3" aria-labelledby="security-build" data-testid="security.build">
+      <section className="flex flex-col gap-4" aria-labelledby="security-build" data-testid="security.build">
         <h2 id="security-build" className="text-lg font-semibold">
           {t('security.build.title')}
         </h2>

@@ -52,7 +52,7 @@ export function Question({ task, row }: { readonly task: TaskRow; readonly row: 
   }, [app, task, row.ref_id]);
   return (
     <blockquote
-      className="whitespace-pre-wrap rounded border-l-4 border-blue-300 bg-blue-50 px-3 py-2 text-sm"
+      className="whitespace-pre-wrap rounded border-l-4 border-blue-300 bg-blue-50 px-4 py-2 text-sm"
       data-testid="attention.question"
       data-status={question.status}
     >

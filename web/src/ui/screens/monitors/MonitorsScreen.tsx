@@ -235,7 +235,7 @@ export function MonitorsScreen() {
   return (
     <main className={MAIN} data-testid="monitors.screen">
       <header className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold">{t('monitors.title')}</h1>
+        <h1 className="text-2xl font-bold tracking-tight">{t('monitors.title')}</h1>
         <p className="text-sm text-gray-700">{t('monitors.intro')}</p>
       </header>
       <Status read={read} again={again} />

@@ -126,7 +126,7 @@ function Stage({ stage, last }: { readonly stage: GlanceStage; readonly last: bo
   const testId = 'glance.stage';
   return (
     <li
-      className="relative flex min-w-0 gap-3 pb-4 last:pb-0 sm:flex-1 sm:flex-col sm:gap-2 sm:pb-0"
+      className="relative flex min-w-0 gap-4 pb-4 last:pb-0 sm:flex-1 sm:flex-col sm:gap-2 sm:pb-0"
       data-testid={testId}
       data-branch={stage.branch}
       data-state={stage.state}
@@ -207,7 +207,7 @@ export function PullCard({ pull }: { readonly pull: GlancePull }) {
   const headingId = useId();
   return (
     <article
-      className="flex min-w-0 flex-col gap-3 rounded-xl border border-gray-200 bg-white p-3 sm:p-4"
+      className="flex min-w-0 flex-col gap-4 rounded-xl border border-gray-200 bg-white p-4 sm:p-4"
       aria-labelledby={headingId}
       data-testid="glance.pull"
       data-repo={pull.repo}
@@ -260,7 +260,7 @@ export function PullCard({ pull }: { readonly pull: GlancePull }) {
       </ul>
       {pull.reverted_by !== null && (
         <p
-          className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900"
           data-testid="glance.pull.reverted"
         >
           <Icon name="undo" />
@@ -313,7 +313,7 @@ export function GlancePulls({
   const headingId = useId();
   return (
     <section
-      className="flex min-w-0 flex-col gap-3"
+      className="flex min-w-0 flex-col gap-4"
       aria-labelledby={headingId}
       data-testid="glance.pulls"
       data-total={total}
@@ -326,7 +326,7 @@ export function GlancePulls({
       </h2>
       {pulls.length === 0 ? (
         <p
-          className="rounded-xl border border-dashed border-gray-300 px-4 py-3 text-sm text-gray-600"
+          className="rounded-xl border border-dashed border-gray-300 px-4 py-4 text-sm text-gray-600"
           data-testid="glance.pulls.none"
         >
           {t('glance.pulls.none')}

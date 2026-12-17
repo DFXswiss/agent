@@ -43,7 +43,7 @@ export function RemoteAgentBanner() {
   });
   return (
     <div
-      className="flex flex-wrap items-center gap-3 border-b-2 border-red-700 bg-red-50 px-4 py-2 text-red-900"
+      className="flex flex-wrap items-center gap-4 border-b-2 border-red-700 bg-red-50 px-4 py-2 text-red-900"
       role="alert"
       data-testid="shell.remote-agent"
       data-agent={remote.agentId}

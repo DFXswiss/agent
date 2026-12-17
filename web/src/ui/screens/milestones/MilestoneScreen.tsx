@@ -594,7 +594,7 @@ function Summary({ detail, directory }: { readonly detail: Detail; readonly dire
   const due = Date.parse(milestone.due_at);
   const inZone = { locale, timeZone: target.zone };
   return (
-    <dl className="grid min-w-0 grid-cols-1 gap-3 text-sm sm:grid-cols-2" data-testid="milestone.summary">
+    <dl className="grid min-w-0 grid-cols-1 gap-4 text-sm sm:grid-cols-2" data-testid="milestone.summary">
       <div className="flex min-w-0 flex-col gap-1">
         <dt className="text-xs text-gray-600">{t('milestone.summary.state')}</dt>
         <dd className="flex min-w-0 flex-col gap-1">
@@ -713,9 +713,9 @@ function Section(props: {
 }) {
   const { t, locale } = useI18n();
   return (
-    <section className="rounded-lg border border-gray-200 bg-white px-3" data-testid={`milestone.${props.id}`}>
+    <section className="rounded-lg border border-gray-200 bg-white px-4" data-testid={`milestone.${props.id}`}>
       <Disclosure summary={props.summary} hint={props.hint} urlKey={props.id} testId={`milestone.${props.id}.section`}>
-        <div className="flex min-w-0 flex-col gap-3">
+        <div className="flex min-w-0 flex-col gap-4">
           {props.children}
           {props.total > OVERVIEW_LIMIT && (
             <Link
@@ -807,7 +807,10 @@ export function MilestoneScreen() {
       <header className="flex min-w-0 flex-col gap-1">
         {back}
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-          <h1 className="min-w-0 text-2xl font-semibold [overflow-wrap:anywhere]" data-testid="milestone.title">
+          <h1
+            className="min-w-0 text-2xl font-bold [overflow-wrap:anywhere] tracking-tight"
+            data-testid="milestone.title"
+          >
             <NameWithId name={name(profile)} id={milestone.id} testId="milestone.name" />
           </h1>
           {page.manage && (

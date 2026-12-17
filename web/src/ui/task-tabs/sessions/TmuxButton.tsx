@@ -68,7 +68,7 @@ export function TmuxButton({
     <div className="flex flex-wrap items-center gap-2 px-2 text-xs">
       <a
         // a touch target of at least 44 × 44 px like every control (06-web.md section 12)
-        className="inline-flex min-h-11 min-w-11 items-center rounded border border-gray-300 px-3 font-medium text-gray-900 hover:bg-gray-50"
+        className="inline-flex min-h-11 min-w-11 items-center rounded border border-gray-300 px-4 font-medium text-gray-900 hover:bg-gray-50"
         href={tmuxLink(task, session)}
         title={t('task.sessions.tmux.title')}
         onClick={opened}
