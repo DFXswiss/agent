@@ -12,6 +12,7 @@ import { mainSession, newDevice, walk } from '../helpers/director.ts';
 import { seedRollups, seedSamples, seedUsage, seedVm } from '../helpers/monitoring.ts';
 import { addAuthenticator } from '../helpers/authenticator.ts';
 import { onboard } from '../helpers/onboard.ts';
+import { openSection } from '../helpers/collapse.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 import { openPage } from '../helpers/nav.ts';
@@ -87,6 +88,9 @@ test('shows device, VM and session with units, live values, charts and the capac
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/devices$`));
   const item = device(page, user.device);
   await expect(item.getByTestId('devices.item.online')).toHaveAttribute('data-online', 'true');
+  // a calm card: its measured values are a closed section until asked for (06-web.md section 12.3c)
+  await expect(item.getByTestId('devices.item.values')).toHaveAttribute('data-open', 'false');
+  await openSection(item, 'devices.item.values');
   // one memory figure (the hub's bar), the disk as a bar, uptime as a sentence; the sample's own CPU and memory are
   // in the charts only
   await expect(item.getByTestId('devices.item.memory')).toContainText(/^\d+ of \d+ GiB memory in use$/);

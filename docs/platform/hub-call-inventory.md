@@ -24,11 +24,11 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 ## Coverage
 
-- Routes: 530 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 61 rows - 26 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 35 held (one of them, `GET /v1/device/pull`, also an open call; section [Held](#held)).
+- Routes: 532 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
+- Measured per request: 64 rows - 26 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 38 held (two of them, `GET /v1/device/pull` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Partly measured: 12 rows.
-- Not measured: 338 rows besides the 119 open calls without a figure here, among them the 16 pages of [C4](#c4).
-- These counts are the rows of the section [Routes](#routes) by their state, recounted by #1495 after its merge of `develop` 216c2ff (#1507 and #1524 had recounted them before; earlier, several blocks of counts written by different pull requests stood here side by side).
+- Not measured: 338 rows besides the 118 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- These counts are the rows of the section [Routes](#routes) by their state, recounted by #1495 after its merge of `develop` 2ba061d (#1507, #1524 and #1527 had recounted them before; earlier, several blocks of counts written by different pull requests stood here side by side).
 - How these counts came about: since #1382 P3 became M8 and M6 became the violation V12 on run 9 of its volume test, since #1437 the violation V15 of #1415 became M32, since #1433 three merge-order routes hold, since #1447 M7 became the violation [V16](#v16), since #1499 six routes are the violation [V17](#v17), since #1508 two routes hold.
 - Since #1395: `GET /v1/me/github-identities` holds as [M25](#m25).
 - Since #1433: the three merge-order routes `/v1/workgroups/{wg}/merge-orders` hold as [M34](#m34) to [M36](#m36).
@@ -38,7 +38,8 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1508: `GET /v1/me/devices` holds as [M38](#m38) and `GET /v1/orgs/{org}/devices` as [M39](#m39), measured at the hub by the runner version timing test.
 - Since #1507: M11 became the violation [V18](#v18) and M30 the violation [V19](#v19) (requests over 100 ms on GitHub's runners), four routes of [C2](#c2) the violation [V20](#v20), and `POST /v1/device/central-transfers/take` holds as [M37](#m37).
 - Since #1524: the counts above are counted from the route table, and the stale copies of earlier merges are gone.
-- Since #1495: its new route `POST /v1/me/telegram/test` holds as [M40](#m40) (counted above; #1507 had taken the ID M37 first), and [P4](#p4) carries its figures with the dead-man messages and the restart prompts.
+- Since #1527: the two pages of the deep link of a pull request and the catch-all `GET /{rest:path}` hold as [M40](#m40).
+- Since #1495: its new route `POST /v1/me/telegram/test` holds as [M41](#m41) (counted above; #1507 and #1527 had taken the IDs M37 and M40 first), and [P4](#p4) carries its figures with the dead-man messages and the restart prompts.
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
 - The newest entries: #1417 and #1419 [M10](#m10), M11 (now [V18](#v18)) and [M12](#m12), #1415 [M16](#m16) to [M21](#m21), #1437 [M32](#m32) (the violation V15 of #1415, repaired), #1397 [M22](#m22) to [M24](#m24) (their IDs since #1438), #1384 M30 (now V19) and [M31](#m31) (renumbered by #1446 and before by #1440), #1394 [M26](#m26), #1478 the light check of [M31](#m31).
 
@@ -691,7 +692,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (with its audit row): 200 requests, median 5.4 ms, p99 9.1 ms, slowest 9.2 ms; 0 of 200 over 100 ms.
 - Volume and measurement: as M34.
 
-### M40
+### M41
 
 - Call: `POST /v1/me/telegram/test` (ADR-1495 section 4) of an owner whose hosted orchestrator's session is live.
 - A new test message each request (the order with its audit row): 2 runs of 200 requests, median 3.8 and 4.3 ms, p99 4.9 and 5.6 ms, slowest 7.2 and 6.2 ms.
@@ -715,6 +716,13 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `GET /v1/orgs/{org}/devices` of that organization, read by its writer, at the volume of [M38](#m38).
 - 20 warm requests per run, two runs, the slowest (the first): 16.7 and 17.0 ms at the hub; 0 over 100 ms.
 - Measured: as M38; the test client took 106.6 and 104.4 ms for the same requests.
+
+### M40
+
+- Calls: the pages of the deep link of a pull request (PR-DEEP-LINK), `GET /github/{owner}/{repo}/pull/{number}` and `GET /github/{owner}/{repo}/pull/{number}/all`, and the catch-all `GET /{rest:path}` for a spelling it answers with 200 (`/GitHub/…/PULL/1526/`, `DEEP_LINK`) and for another path below `/github/` it answers with 404.
+- 200 warm requests per path after 20 not counted, two runs: the route 1.1 and 1.0 ms slowest, the sub-page 1.3 and 1.3 ms, the catch-all's 200 0.9 and 1.0 ms, its 404 0.8 and 0.9 ms; medians 0.5 to 0.6 ms; 0 of 1,600 over 100 ms.
+- Each request reads `index.html` of the build and, on the catch-all, matches one regular expression; no statement.
+- Measured: 2026-12-17 by #1527 at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `test_the_pages_of_the_deep_link_answer_within_100_ms` of `tests/platform/hub/core/test_static_headers.py` on a work VM with 4 cores.
 
 ## Partly measured
 
@@ -875,7 +883,8 @@ A search of the routes the app is built from found no other route with a body li
 
 ### C4
 
-- Calls: the pages `index.html` of the 16 routes of `SPA_ROUTES` that entered `develop` after the snapshot fc514f6 of ADR-1191 section 6 (81 routes then, 95 now, two of the snapshot's gone).
+- Calls: the pages `index.html` of the 16 routes of `SPA_ROUTES` that entered `develop` after the snapshot fc514f6 of ADR-1191 section 6 and are not measured (81 routes then, 97 now, two of the snapshot's gone).
+- The two pages of the deep link of a pull request entered after them as well and hold as [M40](#m40).
 - Under `/o/{org}`: `GET /costs/value` with `/assumptions`, `/models`, `/people`, `/subscriptions` and `/tasks`, `GET /monitoring/runner-usage`, `GET /pulls/obligations` and `/pulls/people`, `GET /repos/{former}` and `/repos/{owner}/{name}`.
 - Also under `/o/{org}`: `GET /t/{task}/pulls`, `GET /w/{wg}/pulls/obligations` and `/w/{wg}/pulls/people`; and `GET /offers` and `GET /subscriptions/limits/{subscription}`.
 - Why: each answers the whole page file in one answer like the pages section 5 names, but section 5 names the pages of the snapshot only; by section 6 these have the full duty until the owner decides, so they are `not measured` here.
@@ -897,6 +906,8 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/community` | anon | plain | open, section 5 |
 | GET | `/connect` | anon | plain | open, section 5 |
 | GET | `/downloads/runner/{name}` | anon | plain | open, section 5 |
+| GET | `/github/{owner}/{repo}/pull/{number}` | anon | plain | holds [M40](#m40) |
+| GET | `/github/{owner}/{repo}/pull/{number}/all` | anon | plain | holds [M40](#m40) |
 | GET | `/icons/{name}` | anon | plain | open, section 5 |
 | GET | `/invite` | anon | plain | open, section 5 |
 | GET | `/login` | anon | plain | open, section 5 |
@@ -1176,7 +1187,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/me/subscriptions/usage/hours` | browser | plain | not measured |
 | GET | `/v1/me/tasks/counts` | browser | plain | not measured |
 | GET | `/v1/me/telegram` | browser | plain | not measured |
-| POST | `/v1/me/telegram/test` | browser | plain | holds [M40](#m40) |
+| POST | `/v1/me/telegram/test` | browser | plain | holds [M41](#m41) |
 | GET | `/v1/me/vault-confirmations` | browser | plain | not measured |
 | GET | `/v1/modes` | browser | plain | not measured |
 | GET | `/v1/monitoring/capacity` | browser | plain | holds [M19](#m19) |
@@ -1418,4 +1429,4 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/workgroups/{wg}/vms/{vm}/switch` | browser | plain | not measured |
 | GET | `/v1/wraps` | browser | plain | not measured |
 | POST | `/v1/wraps` | browser | plain | open, section 5 |
-| GET | `/{rest:path}` | anon | plain | open, section 5 |
+| GET | `/{rest:path}` | anon | plain | open, section 5; holds [M40](#m40) |

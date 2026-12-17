@@ -353,7 +353,8 @@ Operation types and parameter examples:
   mark it ready for review (`draft` false), or replace its labels; name at least one of `title`, `body`, `draft` and
   `labels` (it never merges, closes or approves; `github.update_issue` with `state` closes a pull request).
   `draft` false is refused with `rights_denied` and `ready_rule=<code>` (ADR-1298) unless a valid Review 1 and a
-  clean Review 2 comment of exactly the current head exist, and always where the repository's trusted
+  clean Review 2 comment of exactly the current head exist (or of a head the visual baseline carry of ADR-1525 keeps
+  for it), and always where the repository's trusted
   `.github/pr-guard.json` gives Ready to its guard (`lifecycle.auto_ready`); a new pull request is always a draft
   (`new_pull_not_draft`):
   `{"type": "github.update_pull_request", "params": {"repo": "example-org/example-repo", "number": 42, "title": "Fix a typo in the README", "body": "One word."}}`

@@ -30,6 +30,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/shell/Header.tsx': { count: 1, reason: 'header items of the registry (a handful)' },
   'src/ui/shell/header/org-switcher.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/subscriptions/UseEditor.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
+  'src/ui/screens/github-pull/PullDeepLinkScreen.tsx': {
+    count: 1,
+    reason: 'the responsible part of each organisation the user belongs to that names the pull request (a handful)',
+  },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,
     reason: 'the rows and the progress of one batch of subscriptions (at most 200, ADR-090, ADR-100)',

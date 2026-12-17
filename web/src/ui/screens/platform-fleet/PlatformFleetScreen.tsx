@@ -82,6 +82,7 @@ import { isRecord } from '../../../core/registry';
 import { orgEntry } from '../../../core/store/slices/orgs';
 import { PROFILE_KINDS } from '../../../core/tasks/directory';
 import { pullOnce } from '../../../core/tasks/pull';
+import { deviceSection } from '../../../core/calm/collapse';
 import { featureOn } from '../../../core/work/features';
 import { CopyButton } from '../../calm/CopyButton';
 import { Disclosure } from '../../calm/Disclosure';
@@ -722,22 +723,34 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
         </p>
       ) : (
         <Overview figures={figures} total={items.length} allTo={`${FLEET}/all`} testId="platform-fleet.overview">
-          <ResponsiveTable
-            label={t('platform-fleet.devices')}
-            columns={columns}
-            rows={rows}
-            getKey={deviceKey}
-            rowAttributes={deviceAttributes}
-            scroll
-            {...(sort !== null && { sort })}
-            onSort={(column) => {
-              // a number is asked for with the most first, a name or a state from its start; a second click turns it
-              const first = NUMERIC_SORTS.includes(column as DeviceSort) ? 'desc' : 'asc';
-              const turned = first === 'asc' ? 'desc' : 'asc';
-              setSort({ column, direction: sort?.column === column && sort.direction === first ? turned : first });
-            }}
-            testId="platform-fleet.devices"
-          />
+          {/* the devices as a collapsible monitoring section with its lock (`calm/Disclosure.tsx`): the figures above
+              and the way to every device stay in sight; closed while every device is calm, open by itself while one
+              needs attention (`deviceNeedsAttention`, the hub's states) or a VM has a memory alarm */}
+          <Disclosure
+            summary={t('platform-fleet.devices')}
+            hint={units.number(items.length)}
+            heading={2}
+            attention={counts.alarms > 0 || items.some((item) => deviceNeedsAttention(item.device))}
+            lockId="platform.fleet.devices"
+            testId="platform-fleet.devices.section"
+          >
+            <ResponsiveTable
+              label={t('platform-fleet.devices')}
+              columns={columns}
+              rows={rows}
+              getKey={deviceKey}
+              rowAttributes={deviceAttributes}
+              scroll
+              {...(sort !== null && { sort })}
+              onSort={(column) => {
+                // a number is asked for with the most first, a name or a state from its start; a second click turns it
+                const first = NUMERIC_SORTS.includes(column as DeviceSort) ? 'desc' : 'asc';
+                const turned = first === 'asc' ? 'desc' : 'asc';
+                setSort({ column, direction: sort?.column === column && sort.direction === first ? turned : first });
+              }}
+              testId="platform-fleet.devices"
+            />
+          </Disclosure>
         </Overview>
       )}
     </>
@@ -1125,6 +1138,8 @@ function VmRow({ item }: RowProps<VmItem>) {
 /** One of the six groups of a device's VMs: closed unless it needs attention (or the filter finds something in it);
  *  `?<group>=1` opens it. */
 function Group(props: {
+  /** The device the group belongs to (its lock is the device's). */
+  readonly device: string;
   readonly entry: VmGroupEntry;
   /** The VMs of the group that pass the search and the filter. */
   readonly shown: readonly FleetVm[];
@@ -1132,7 +1147,7 @@ function Group(props: {
   readonly fleet: Fleet;
   readonly names: KnownNames;
 }) {
-  const { entry, shown, filtered, fleet, names } = props;
+  const { device, entry, shown, filtered, fleet, names } = props;
   const { t } = useI18n();
   const units = useUnits();
   const items = useMemo(() => shown.map((vm): VmItem => ({ vm, fleet, names })), [shown, fleet, names]);
@@ -1145,6 +1160,8 @@ function Group(props: {
       data-count={entry.count}
       data-attention={String(attention)}
     >
+      {/* closed while calm, open by itself while the group needs attention - also when that comes with a later read -
+          or the filter finds something in it; its lock pins it per device (`calm/Disclosure.tsx`) */}
       <Disclosure
         summary={t(`platform-fleet.group.${entry.group}`)}
         hint={
@@ -1152,8 +1169,11 @@ function Group(props: {
             ? t('platform-fleet.group.found', { shown: units.number(shown.length), count: units.number(entry.count) })
             : units.number(entry.count)
         }
-        defaultOpen={attention || (filtered && shown.length > 0)}
+        attention={attention}
+        defaultOpen={filtered && shown.length > 0}
         urlKey={entry.group}
+        heading={3}
+        lockId={deviceSection(device, `group.${entry.group}`)}
         testId="platform-fleet.group.vms"
       >
         {entry.count === 0 ? (
@@ -1274,86 +1294,96 @@ function DeviceDetail({
           <LoadFigure load={device.load} testId="platform-fleet.device.load" />
           <Age item={device} testId="platform-fleet.device.age" />
         </div>
-        <dl className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
-          <Metric label={t('platform-fleet.col.active')} testId="platform-fleet.device.work">
-            <ActiveWork device={device} />
-          </Metric>
-          <Metric label={t('platform-fleet.col.vms')} testId="platform-fleet.device.inventory">
-            <VmTotal device={device} groups={false} />
-          </Metric>
-          {/* the hardware name the runner proposed, beside a label only: without a label it is the page's title */}
-          {shown.source === 'label' && device.name_hint !== undefined && (
-            <Metric label={t('platform-fleet.hardware')} testId="platform-fleet.device.hardware">
-              {device.name_hint}
+        {/* the values as a collapsible monitoring section with its lock, per device: the states and warnings above
+            stay in sight; closed while the device is calm, open by itself while it needs attention */}
+        <Disclosure
+          summary={t('platform-fleet.device.values')}
+          heading={2}
+          attention={deviceNeedsAttention(device)}
+          lockId={deviceSection(device.device_id, 'values')}
+          testId="platform-fleet.device.values"
+        >
+          <dl className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
+            <Metric label={t('platform-fleet.col.active')} testId="platform-fleet.device.work">
+              <ActiveWork device={device} />
             </Metric>
-          )}
-          {device.pause !== null && (
-            <Metric label={t('platform-fleet.paused')} testId="platform-fleet.device.pause">
-              <span className="flex min-w-0 flex-col">
-                <TimeLabel at={Date.parse(device.pause.at)} testId="platform-fleet.device.pause.time" />
-                <span className="[overflow-wrap:anywhere]" data-testid="platform-fleet.device.pause.reason">
-                  {device.pause.reason}
-                </span>
-              </span>
+            <Metric label={t('platform-fleet.col.vms')} testId="platform-fleet.device.inventory">
+              <VmTotal device={device} groups={false} />
             </Metric>
-          )}
-          <Metric label={t('platform-fleet.version')} testId="platform-fleet.device.version">
-            {device.agent_version}
-          </Metric>
-          <Metric label={t('monitoring.uptime')} testId="platform-fleet.device.uptime">
-            {orNone(latest?.uptime_seconds ?? null, units.duration)}
-          </Metric>
-          <Metric label={t('platform-fleet.last-seen')} testId="platform-fleet.device.last-seen">
-            {device.last_seen_at === null ? (
-              t('platform-fleet.never-seen')
-            ) : (
-              <TimeLabel at={Date.parse(device.last_seen_at)} testId="platform-fleet.device.last-seen.time" />
+            {/* the hardware name the runner proposed, beside a label only: without a label it is the page's title */}
+            {shown.source === 'label' && device.name_hint !== undefined && (
+              <Metric label={t('platform-fleet.hardware')} testId="platform-fleet.device.hardware">
+                {device.name_hint}
+              </Metric>
             )}
-          </Metric>
-          <Metric label={t('monitoring.cpu')} testId="platform-fleet.device.cpu">
-            {cpu === null ? cpuText : t('platform-fleet.share', { value: cpuText, percent: units.percent(cpu) })}
-          </Metric>
-          <Metric label={t('monitoring.memory')} testId="platform-fleet.device.memory">
-            {usedOf(
-              units,
-              t,
-              latest?.mem_used_bytes ?? null,
-              latest?.mem_limit_bytes ?? null,
-              latest?.mem_share ?? null,
-            )}
-          </Metric>
-          <Metric label={t('monitoring.disk')} testId="platform-fleet.device.disk">
-            {usedOf(
-              units,
-              t,
-              latest?.disk_used_bytes ?? null,
-              latest?.disk_limit_bytes ?? null,
-              latest?.disk_share ?? null,
-            )}
-          </Metric>
-          <Network item={device} testId="platform-fleet.device.network" />
-          <Metric
-            label={t(device.owner_org === null ? 'platform-fleet.orgs' : 'platform-fleet.owner')}
-            testId="platform-fleet.device.orgs"
-          >
-            {device.owner_org !== null ? (
-              <OrgLabel fleet={fleet} names={names} org={device.owner_org} />
-            ) : device.org_ids.length === 0 ? (
-              t('platform-fleet.orgs.none')
-            ) : (
-              <span className="flex min-w-0 flex-col">
-                {device.org_ids.map((org) => (
-                  <OrgLabel key={org} fleet={fleet} names={names} org={org} />
-                ))}
-                {device.org_ids_truncated === true && (
-                  <span className="text-gray-700" data-testid="platform-fleet.device.orgs-truncated">
-                    {t('platform-fleet.orgs.truncated')}
+            {device.pause !== null && (
+              <Metric label={t('platform-fleet.paused')} testId="platform-fleet.device.pause">
+                <span className="flex min-w-0 flex-col">
+                  <TimeLabel at={Date.parse(device.pause.at)} testId="platform-fleet.device.pause.time" />
+                  <span className="[overflow-wrap:anywhere]" data-testid="platform-fleet.device.pause.reason">
+                    {device.pause.reason}
                   </span>
-                )}
-              </span>
+                </span>
+              </Metric>
             )}
-          </Metric>
-        </dl>
+            <Metric label={t('platform-fleet.version')} testId="platform-fleet.device.version">
+              {device.agent_version}
+            </Metric>
+            <Metric label={t('monitoring.uptime')} testId="platform-fleet.device.uptime">
+              {orNone(latest?.uptime_seconds ?? null, units.duration)}
+            </Metric>
+            <Metric label={t('platform-fleet.last-seen')} testId="platform-fleet.device.last-seen">
+              {device.last_seen_at === null ? (
+                t('platform-fleet.never-seen')
+              ) : (
+                <TimeLabel at={Date.parse(device.last_seen_at)} testId="platform-fleet.device.last-seen.time" />
+              )}
+            </Metric>
+            <Metric label={t('monitoring.cpu')} testId="platform-fleet.device.cpu">
+              {cpu === null ? cpuText : t('platform-fleet.share', { value: cpuText, percent: units.percent(cpu) })}
+            </Metric>
+            <Metric label={t('monitoring.memory')} testId="platform-fleet.device.memory">
+              {usedOf(
+                units,
+                t,
+                latest?.mem_used_bytes ?? null,
+                latest?.mem_limit_bytes ?? null,
+                latest?.mem_share ?? null,
+              )}
+            </Metric>
+            <Metric label={t('monitoring.disk')} testId="platform-fleet.device.disk">
+              {usedOf(
+                units,
+                t,
+                latest?.disk_used_bytes ?? null,
+                latest?.disk_limit_bytes ?? null,
+                latest?.disk_share ?? null,
+              )}
+            </Metric>
+            <Network item={device} testId="platform-fleet.device.network" />
+            <Metric
+              label={t(device.owner_org === null ? 'platform-fleet.orgs' : 'platform-fleet.owner')}
+              testId="platform-fleet.device.orgs"
+            >
+              {device.owner_org !== null ? (
+                <OrgLabel fleet={fleet} names={names} org={device.owner_org} />
+              ) : device.org_ids.length === 0 ? (
+                t('platform-fleet.orgs.none')
+              ) : (
+                <span className="flex min-w-0 flex-col">
+                  {device.org_ids.map((org) => (
+                    <OrgLabel key={org} fleet={fleet} names={names} org={org} />
+                  ))}
+                  {device.org_ids_truncated === true && (
+                    <span className="text-gray-700" data-testid="platform-fleet.device.orgs-truncated">
+                      {t('platform-fleet.orgs.truncated')}
+                    </span>
+                  )}
+                </span>
+              )}
+            </Metric>
+          </dl>
+        </Disclosure>
       </section>
       <h2 className="font-semibold">{t('platform-fleet.vms')}</h2>
       <FilterBar
@@ -1368,6 +1398,7 @@ function DeviceDetail({
         {groups.map((entry) => (
           <Group
             key={entry.group}
+            device={device.device_id}
             entry={entry}
             shown={filtered ? entry.vms.filter(passes) : entry.vms}
             filtered={filtered}
