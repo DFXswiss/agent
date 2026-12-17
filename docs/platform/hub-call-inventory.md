@@ -873,6 +873,23 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - On staging run 50105205581 (heavy suite, GitHub's runners) two of 200 requests of `delivered` took 139.4 and 236.8 ms.
 - #1503 lets the audit guard of a write request (`agent_hub.http.writelog`) probe only the newest row the request appended instead of reading back all of them (100 for a delivered report).
 - Before and after #1503, 200 requests each (`tests/platform/hub/monitorops/test_notices_timing.py`), on one 4-core work VM with PostgreSQL 16, base 250e7d1: `delivered` slowest, p99 and median 16.9, 16.7, 14.3 → 14.1, 13.9, 12.3 ms; the other paths unchanged within 1 ms.
+- ADR-1490 adds the kind `supervision` to both routes and one correlated subquery (the task's newest row of `hub.task_supervision`, by the index `task_supervision_task`) to the attention statement `_INPUTS`.
+- Measured again 2026-12-17 at the final head of #1490 (code of eaed37c) on one 2-core work VM with PostgreSQL 16, interleaved base, head, base, head over two rounds, 200 requests per route and run after 20 warm ones, with the repository's `_measure` (slowest, p99 and median in ms), base 65dd025 (the merge base with develop, with #1503).
+- Kind `monitor` (`tests/platform/hub/monitorops/test_notices_timing.py`), GET: base 4.1, 4.1, 2.9 and 3.2, 2.9, 2.3; head 3.6, 3.6, 2.7 and 3.1, 3.1, 2.7.
+- Kind `monitor`, POST delivered: base 16.7, 16.5, 12.5 and 11.7, 11.6, 10.5; head 11.9, 11.8, 10.5 and 14.4, 13.1, 10.5; held, refused and a repeated delivered stay at or below 7.4 on both sides.
+- Kind `supervision` (head only, `tests/platform/hub/supervision/test_supervision_timing.py`): 100 wakes of the measured device (99 listed), 20,000 rows of the last day of 2,000 idle main sessions on another device and 200,000 older rows, beside the monitor test's volume.
+- The rows of the other device's tasks are wakes, escalations and deliveries reported after the escalation, so the newest row of each of those tasks is such a late `delivered` row; the older rows hold all four events.
+- Its GET: 5.4, 5.4, 4.3 and 5.4, 5.4, 4.4; held 2.3, 2.3, 1.8 and 3.9, 3.5, 1.8; refused 2.6, 2.4, 1.8 and 5.2, 3.2, 1.8; delivered 3.1, 3.1, 2.5 and 3.8, 3.6, 2.6; delivered again 2.7, 2.6, 2.0 and 2.6, 2.6, 2.0.
+- Before an earlier repair the list of wakes read every wake of the last day of every device (16.8 ms in the database, GET 99.5, 88.7, 18.6 at this volume); it starts from the live sessions of the calling device (`session_device_live`) and the newest row of each of their tasks (0.5 ms in the database).
+- `_INPUTS`, through `PUT /v1/tasks/{task}/fields` with a change of the status (it refreshes the attention record), for a task with a person's prompt on the monitor volume: base 8.8, 8.5, 5.7 and 7.3, 7.3, 5.2; head 7.8, 7.6, 5.3 and 8.1, 8.1, 5.3.
+- The same for a task with its wake and 2,000 older rows of its own (wakes, escalations and deliveries after them): 8.8, 8.3, 5.8 and 7.0, 6.8, 5.7.
+- The sweep's statements on the same volume, timed around each call on one connection (no route runs them): `_CANDIDATES` (`store.candidates`, a pass of 500) 0.7, 0.6, 0.6 and 0.7, 0.7, 0.6; the facts of a woken task (`facts.read`) 2.1, 1.9, 1.6 and 2.1, 2.0, 1.6.
+- No request or statement of #1490's measurement went over 100 ms.
+- The coordination with ADR-1517 (ADR-1490 §5, commit 685246b) changes no route: it adds to the supervision's `facts.read` one `EXISTS` per pull request over `hub.core_pull_order` (index `core_pull_order_once`).
+- It adds to the guard's sweep one statement per decided pull request, rule 5 (`openpulls.store.supervised`): the task's `woken` and `escalated` rows of `hub.task_supervision` by the index `task_supervision_task`, `heads @>` the pull request's row at its head.
+- Measured 2026-12-17 with `tests/platform/hub/supervision/test_supervision_timing.py` (the sweep's statements on the volume above, a woken head named), on one 2-core work VM with PostgreSQL 16, three runs, slowest, p99 and median in ms.
+- `facts.read` with the guard's orders: 3.7, 3.6, 3.1; 5.1, 4.9, 3.5; 4.4, 3.9, 3.1; without them in the same runs: 4.5, 4.2, 3.1; 4.1, 4.0, 3.2; 5.4, 5.1, 4.0, so the subquery costs nothing measurable.
+- Rule 5 of the guard: 1.0, 1.0, 0.7; 1.0, 1.0, 0.7; 1.2, 1.0, 0.7; `_CANDIDATES` in the same runs 1.4, 1.4, 1.0; 1.7, 1.6, 1.2; 1.5, 1.5, 1.2 (this VM was slower than the one of the measurement above for the unchanged statement too).
 
 ### P5
 
