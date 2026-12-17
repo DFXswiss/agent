@@ -22,7 +22,7 @@ RUNNER_TESTS = tests/platform/runner tests/platform/guest tests/platform/guest_l
 TOP_TESTS = $(sort $(wildcard tests/platform/test_*.py))
 
 .PHONY: platform-ci platform-ci-steps platform-ci-concurrent $(PLATFORM_CI_STEPS) platform-ci-linux \
-	platform-test-hub platform-test-runner platform-test-affected platform-volume platform-web-check contracts-version runner-crypto-copy \
+	platform-test-hub platform-test-runner platform-test-affected platform-volume platform-web-check platform-static-web contracts-version runner-crypto-copy \
 	runner-crypto-copy-check native-opaque
 
 platform-ci: $(PLATFORM_CI_STEPS)
@@ -103,6 +103,16 @@ platform-test-affected:
 # without the rest of platform-web: a few seconds, so every pull request that touches the web client can run them.
 platform-web-check:
 	cd web && npm ci --no-audit --no-fund && npm run build:check
+
+# The static checks of the web client and of the E2E harness (lint, format, types) without the rest of platform-web and
+# platform-e2e: no build, test, service or browser, so the required light job `check` of platform-pr-check runs them for
+# every pull request (ADR-902, addendum of #1489). It needs the installed web/node_modules (`npm ci --prefix web`).
+platform-static-web:
+	cd web && npm run lint && npm run typecheck
+	ln -sfn ../../web/node_modules $(E2E)/node_modules
+	cd $(E2E) && $(WEB_BIN)/eslint --max-warnings 0 . && $(WEB_BIN)/prettier --check . && $(WEB_BIN)/tsc -p tsconfig.json --noEmit
+	cd $(E2E) && $(PYTHON) -m ruff check . && $(PYTHON) -m ruff format --check . \
+		&& MYPYPATH=.:tests $(PYTHON) -m mypy --strict orchestrator perf checks live tests test_traceability.py
 
 platform-contracts:
 	$(PYTHON) -m pytest $(PYTEST_ARGS) -q tests/platform/test_contracts_version.py tests/platform/test_derived_files.py

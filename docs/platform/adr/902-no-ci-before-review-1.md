@@ -438,6 +438,15 @@ The gate, its path lists, the canceller, `.github/pr-guard.json` and `.agent/ci.
 limit grows from 2 to 5 minutes, and `tests/platform/test_ci_start_rule.py` pins the step, its paths, its fail-closed
 branch and its push run.
 
+## Addendum: the static checks of the web client and the E2E harness before a merge (#1489)
+
+`npm run lint` (eslint and `prettier --check`) and `npm run typecheck` of `web/`, and eslint, prettier, tsc, ruff and mypy of `e2e/platform`, ran only in the heavy suites `platform-web` and `platform-e2e`.
+So prettier findings of two web tests reached develop unnoticed and turned release #1434 red (fixed by #1482).
+These checks build nothing and need no service, database, browser or Docker, so they are light.
+The required job `check` of `platform-pr-check` runs them on every run, without a condition, as `make platform-static-web`, after `npm ci --prefix web` and the Python install it already does.
+The heavy suites keep running them as part of their whole run.
+The gate, its path lists, the canceller, `.github/pr-guard.json`, `.agent/ci.json` and the job's limit of 8 minutes stay as they are; `tests/platform/test_ci_start_rule.py` pins the step and the Makefile recipe.
+
 ## Addendum: the release gate starts the heavy suites of the newest staging head
 
 By the owner's words quoted in [ADR-1065](1065-a38-test-and-review-protocol.md) section 8, the release gate dispatches each heavy suite that has no run at the newest staging head, once per head, on GitHub Actions.

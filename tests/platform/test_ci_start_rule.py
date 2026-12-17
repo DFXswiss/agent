@@ -5953,6 +5953,57 @@ def test_without_the_web_check_step_the_pin_fails() -> None:
         _web_check_step(workflows)
 
 
+# The static checks of the web client and the E2E harness before a merge (#1489). eslint, prettier and tsc of web/ and
+# e2e/platform ran only in the heavy suites platform-web and platform-e2e, so prettier findings reached develop and turned
+# release #1434 red (#1482). The required light job `check` now runs them on every run, without a condition.
+
+WEB_STATIC_STEP = "The static checks of the web client and the E2E harness"
+WEB_STATIC_RECIPE = (
+    "\tcd web && npm run lint && npm run typecheck",
+    "\tln -sfn ../../web/node_modules $(E2E)/node_modules",
+    "\tcd $(E2E) && $(WEB_BIN)/eslint --max-warnings 0 . && $(WEB_BIN)/prettier --check . "
+    "&& $(WEB_BIN)/tsc -p tsconfig.json --noEmit",
+    "\tcd $(E2E) && $(PYTHON) -m ruff check . && $(PYTHON) -m ruff format --check . \\",
+    "\t\t&& MYPYPATH=.:tests $(PYTHON) -m mypy --strict orchestrator perf checks live tests test_traceability.py",
+)
+"""The recipe of `make platform-static-web`: the static parts of `platform-web` and `platform-e2e`, nothing else."""
+
+
+def _web_static_step(workflows: dict[str, dict[Any, Any]] | None = None) -> dict[str, Any]:
+    steps = [step for step in _pr_check_steps(workflows) if step.get("name") == WEB_STATIC_STEP]
+    assert len(steps) == 1, f"platform-pr-check has {len(steps)} steps named {WEB_STATIC_STEP!r}"
+    return steps[0]
+
+
+def test_the_required_light_job_runs_the_static_checks_of_the_web_client() -> None:
+    """The step runs on every run of the job every pull request gets, after `npm ci --prefix web` and the pinned Python
+    install (ruff, mypy), with no condition and no `continue-on-error` that could skip or soften it."""
+    steps = _pr_check_steps()
+    step = _web_static_step()
+    assert step == {"name": WEB_STATIC_STEP, "run": "make PYTHON=python3 platform-static-web"}
+    index = steps.index(step)
+    assert {"run": "npm ci --prefix web"} in steps[:index]
+    assert {"run": 'python3 -m pip install -q -e ".[platform,platform-test]"'} in steps[:index]
+    makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+    recipe = makefile.split("\nplatform-static-web:\n")[1].split("\n\n")[0].split("\n")
+    assert tuple(recipe) == WEB_STATIC_RECIPE
+    assert "npm run lint && npm run typecheck" in makefile.split("\nplatform-web:\n")[1].split("\n\n")[0]
+    # the same commands as the heavy suite of the E2E harness, so the light job checks what the release gate checks
+    e2e = makefile.split("\nplatform-e2e:\n")[1].split("\n\n")[0]
+    assert WEB_STATIC_RECIPE[2] in e2e.split("\n")
+    assert "\tcd $(E2E) && ruff check . && ruff format --check . && MYPYPATH=.:tests mypy --strict " in e2e
+    assert not HEAVY_COMMAND.search(step["run"])
+    assert violations(committed()) == []
+
+
+def test_without_the_web_static_step_the_pin_fails() -> None:
+    """Mutation: the job without the step (the gap of #1482) is refused by the test above."""
+    workflows = committed()
+    _pr_check_steps(workflows).remove(_web_static_step(workflows))
+    with pytest.raises(AssertionError):
+        _web_static_step(workflows)
+
+
 def _git(cwd: Path, *args: str) -> None:
     env = {
         **os.environ,
