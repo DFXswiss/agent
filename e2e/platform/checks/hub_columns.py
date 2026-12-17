@@ -77,8 +77,8 @@ CATEGORIES: dict[str, str] = {
     "which event of which task by whom and when; a person's notification preferences per kind (switches)",
     "worklogs": "Time logging and estimates of a task (ADR-906 section 9): who logged how many seconds of whose work "
     "on which task from when, who voided or replaced a log when; a task's original and remaining estimate in seconds",
-    "sprints": "Sprints of a board (ADR-906 section 4): the board, number, state and UTC days of a sprint, who created, "
-    "started, completed and archived it when; the sprint a task is in and its story points",
+    "sprints": "Sprints of a board (ADR-906 section 4): the board, number, state and UTC days of a sprint, who "
+    "created, started, completed and archived it when; the sprint a task is in and its story points",
     "dates": "Start and due dates of a task (ADR-906 section 5): the two calendar days of a task, and on which UTC day "
     "the due day of which task was reached (the record of the due-day job)",
 }
