@@ -103,7 +103,8 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   The hub orders cold work and CI requests globally by ticket sequence (`POST /v1/device/work-start`, 03-api.md §6.1).
   The authenticated session identifies the caller.
   A waiting ticket has no target.
-  A request yields only to an older request of the same device that is due now, until that one's next poll; requests that wait on another device never hold it back.
+  While an older request of the same device is due, a younger one leaves the device's local grant to it but is still judged for a move, and it is judged again after every retry interval; requests that wait on another device never hold it back.
+  A move weighs the bookings of at most four targets (`starts.WEIGHED`), the least occupied first among those with room by their reported RAM; when none of them has room after its bookings, the start stays on the caller's device.
   Polls keep waiting tickets alive for thirty seconds, and every answer renews the lease.
   The eligible devices are ordered as ADR-1452 orders a placement: the smallest occupancy first, the fresh load score only between equal devices.
   A remote choice requires a safe session release (ADR-631).
