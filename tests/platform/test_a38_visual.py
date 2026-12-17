@@ -927,6 +927,21 @@ def test_the_command_writes_the_evidence_and_the_images(clone: tuple[Path, str],
     assert run_cli(repo, reviewed, head, tmp_path)[0] == 0
 
 
+def test_the_command_writes_full_shas_for_names_and_short_shas(clone: tuple[Path, str], tmp_path: Path) -> None:
+    repo, reviewed = clone
+    (repo / ROOT / "a.png").write_bytes(png(b"a3"))
+    head = head_of(repo)
+    output = tmp_path / "visual.md"
+    code, found = run_cli(repo, reviewed[:8], "HEAD", tmp_path, "--result", "approved", "--output", str(output))
+    assert code == 0
+    assert found is not None
+    assert (found["reviewed"], found["head"]) == (reviewed, head)
+    record = visual.parse_record(output.read_text(encoding="utf-8"))
+    assert record is not None
+    assert (record["base"], record["head"]) == (reviewed, head)
+    assert run_cli(repo, reviewed, "no-such-branch", tmp_path)[0] == 2
+
+
 def test_the_command_renames_inside_the_directory(clone: tuple[Path, str], tmp_path: Path) -> None:
     repo, reviewed = clone
     git(repo, "mv", f"{ROOT}/k.png", f"{ROOT}/m.png")

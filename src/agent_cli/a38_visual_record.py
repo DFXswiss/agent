@@ -64,6 +64,12 @@ def entries_of(raw: bytes) -> list[dict[str, Any]]:
     return found
 
 
+def commit_of(repo: Path, name: str) -> str:
+    """The full commit SHA `name` (a SHA, short or long, a branch or `HEAD`) resolves to in `repo`: the record names
+    only full lower-case SHAs, the only form the gates read; `RangeRefused` for a name that is no commit."""
+    return _git(repo, "rev-parse", "--verify", "--quiet", f"{name}^{{commit}}").decode().strip()
+
+
 def changes_of(
     repo: Path, repository: str, reviewed: str, head: str
 ) -> tuple[list[a38_visual.Change], list[dict[str, Any]]]:
@@ -115,7 +121,8 @@ def export_images(repo: Path, entries: list[dict[str, Any]], directory: Path) ->
 def _cmd(args: argparse.Namespace) -> int:
     repo = Path(args.repo)
     try:
-        changes, entries = changes_of(repo, args.repository, args.reviewed, args.head)
+        reviewed, head = commit_of(repo, args.reviewed), commit_of(repo, args.head)
+        changes, entries = changes_of(repo, args.repository, reviewed, head)
     except RangeRefused as refused:
         sys.stderr.write(f"visual-record: {refused}\n")
         return 2
@@ -123,13 +130,13 @@ def _cmd(args: argparse.Namespace) -> int:
     if args.result is not None:
         approved = args.result == "approved"
         body = a38_visual.record_body(
-            args.head, args.reviewed, changes, approved=approved, defects=0 if approved else max(args.defects, 1)
+            head, reviewed, changes, approved=approved, defects=0 if approved else max(args.defects, 1)
         )
         Path(args.output).write_text(body, encoding="utf-8")
     json.dump(
         {
-            "reviewed": args.reviewed,
-            "head": args.head,
+            "reviewed": reviewed,
+            "head": head,
             "changes": [change.__dict__ for change in changes],
             "images": images,
             "record": args.output if args.result is not None else None,

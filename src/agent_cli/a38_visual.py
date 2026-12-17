@@ -46,6 +46,7 @@ PNG_MAGIC = b"\x89PNG\r\n\x1a\n"
 MAX_BLOB_BYTES = 10 * 1024 * 1024
 """A larger baseline is not carried: no screenshot baseline is that large, and every gate reads each blob whole."""
 REGULAR = "100644"
+"""The only git mode a carried baseline has, at both ends: no executable bit, no symlink, no submodule."""
 APP_LOGINS = frozenset({"dfx-agent[bot]"})
 """The one bot whose visual review counts: the platform's App, which posts the reviews of the pull requests it opens
 (the same allowlist as the CI gate of ADR-902). Every other bot is refused, whatever its association."""
@@ -53,7 +54,7 @@ TRUSTED_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTO
 """The associations whose poster the permission read then checks (a member with private membership is CONTRIBUTOR)."""
 WRITE_PERMISSIONS = frozenset({"admin", "maintain", "write"})
 _LOGIN = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$")
-"""The only git mode a carried baseline has, at both ends: no executable bit, no symlink, no submodule."""
+"""A person's GitHub login, the only form the permission read takes."""
 VISUAL_BEGIN = "<!-- A38-VISUAL-REVIEW:v1 -->"
 VISUAL_END = "<!-- /A38-VISUAL-REVIEW:v1 -->"
 SCHEMA = "a38-visual-review/v1"
