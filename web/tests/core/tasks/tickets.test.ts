@@ -264,6 +264,20 @@ describe('capture', () => {
     t.client.on('POST /v1/tasks', () => 'nothing');
     expect(await rejects(sendCapture(t.context, prepared))).toBe('unavailable');
   });
+
+  it('writes neither the row nor the own event into the store when the hub answers after a sign-out', async () => {
+    const t = await taskWorld();
+    const prepared = await prepareCapture(t.context, { org: t.org, wg: t.wg, meta: INPUT });
+    const task = row(t, { task_id: prepared.taskId });
+    t.client.on('POST /v1/tasks', () => {
+      // a sign-out while the capture runs
+      t.store.reset();
+      return { task, session: null, events: [{ id: 'x', scope_id: t.wg, scope_seq: 7 }] };
+    });
+    expect(await sendCapture(t.context, prepared)).toEqual(task);
+    expect(t.store.getState().tasks.tasks[prepared.taskId]).toBeUndefined();
+    expect(t.ingested).toEqual([]);
+  });
 });
 
 describe('edit', () => {
@@ -326,6 +340,76 @@ describe('edit', () => {
       expect(await rejects(writeMeta(t.context, task, INPUT))).toBe('unavailable');
     }
     expect(await rejects(writeMeta(t.context, row(t, { wg_id: 'unknown' }), INPUT))).toBe('forbidden');
+  });
+
+  it('neither reads its own task.meta nor reloads the row when the hub answers after a sign-out', async () => {
+    const t = await taskWorld();
+    const task = row(t);
+    t.client
+      .on('POST /v1/events', () => {
+        // a sign-out while the task.meta is written
+        t.store.reset();
+        return { results: [{ id: 'm', scope_id: t.wg, scope_seq: 12 }] };
+      })
+      .on(`GET /v1/tasks/${TASK}`, () => ({ task, sessions: [] }));
+    expect(await writeMeta(t.context, task, INPUT)).toBe(12);
+    expect(t.ingested).toEqual([]);
+    expect(t.client.of(`GET /v1/tasks/${TASK}`)).toHaveLength(0);
+    expect(t.store.getState().tasks.tasks[TASK]).toBeUndefined();
+  });
+
+  it('enters no page read after a sign-out and builds no edit on it (unauthorized)', async () => {
+    const t = await taskWorld();
+    const task = row(t);
+    t.client
+      .on(`GET /v1/scopes/${t.wg}/events`, () => {
+        // a sign-out while the page is read
+        t.store.reset();
+        return { events: [{ scope_seq: 8, received_at: null, event: { header: { id: 'x' } } }], next_before: null };
+      })
+      .on('POST /v1/events', () => ({ results: [{ id: 'm', scope_id: t.wg, scope_seq: 12 }] }));
+    expect(await rejects(readMeta(t.context, task))).toBe('unauthorized');
+    expect(t.ingested).toEqual([]);
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('builds no edit on the store when a sign-out comes while the last page enters it (unauthorized)', async () => {
+    const t = await taskWorld();
+    const task = row(t);
+    let pages = 0;
+    t.client
+      .on(`GET /v1/scopes/${t.wg}/events`, () => {
+        pages += 1;
+        return { events: [], next_before: pages === 1 ? 9 : null };
+      })
+      .on('POST /v1/events', () => ({ results: [{ id: 'm', scope_id: t.wg, scope_seq: 12 }] }));
+    t.context.ingest
+      .mockImplementationOnce(async () => undefined)
+      .mockImplementationOnce(async () => {
+        // a sign-out while the second page enters the store
+        t.store.reset();
+      });
+    expect(await rejects(readMeta(t.context, task))).toBe('unauthorized');
+    expect(pages).toBe(2);
+    expect(t.context.ingest).toHaveBeenCalledTimes(2);
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
+  it('refuses with unauthorized, not as locked, when a sign-out comes while a page with a task.meta enters the store', async () => {
+    const t = await taskWorld();
+    const task = row(t);
+    t.client
+      .on(`GET /v1/scopes/${t.wg}/events`, () => ({
+        events: [{ scope_seq: 8, received_at: null, event: { header: { id: 'x' } } }],
+        next_before: null,
+      }))
+      .on('POST /v1/events', () => ({ results: [{ id: 'm', scope_id: t.wg, scope_seq: 12 }] }));
+    t.context.ingest.mockImplementationOnce(async () => {
+      // a sign-out while the page enters the store: its newest event is not settled in the next person's store
+      t.store.reset();
+    });
+    expect(await rejects(readMeta(t.context, task))).toBe('unauthorized');
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
   });
 
   it("reads the task's own task.meta until every field is named, then writes over the fields it read", async () => {

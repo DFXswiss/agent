@@ -6,6 +6,8 @@ and gives the task's session one bounded job at a time.
 - `store`: the facts it reads (ADR-1137's pull request state, the task's main session) and the driver state it keeps in
   `hub.task_mode.driver_state`.
 - `jobs`: the job `coordinator.sweep`.
+- `basemerge`: the files both sides of a conflicting head changed, read by the hub's pull reader and named in the
+  conflict job (ADR-1469; switch `coordinator_base_merge`).
 
 The jobs reach the session through the hub's notices (`agent_hub.notices.coordinator`, ADR-1316 P4).
 """

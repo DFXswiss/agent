@@ -220,6 +220,7 @@ def test_a_child_stays_on_its_parents_device_while_it_has_room(ops: Ops) -> None
     _capacity(ops, ops.device, children=2)
     _capacity(ops, ops.scene.other_device, children=5)
     _queue(ops, ops.device, waited=capacity_room.SLOW_QUEUE_SECONDS + 5)  # a waiting start alone is no shortage
+    ops.occupy(ops.scene.other_device, 2)  # as occupied as the parent's device or more (ADR-1452)
     _operation, answer = ops.decide(parent, SUBAGENT)
     child = answer["child_session_id"]
     assert "child_elsewhere" not in answer
@@ -655,6 +656,7 @@ def test_the_hub_takes_a_child_prompt_only_from_the_parents_device_for_its_own_c
     assert _route(ops, comment, child)[0][1:] == ("rejected", "request_invalid")
     _capacity(ops, ops.device, children=3)
     ops.desk.execute("DELETE FROM hub.device_vm_queue")
+    ops.occupy(ops.scene.other_device, 3)  # the parent's device is the less occupied one (ADR-1452)
     local = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert _device_of(ops, local) == ops.device.id
     other_instruct = ops.decide(parent, "subagent.instruct")[0]
@@ -776,6 +778,7 @@ def test_a_working_remote_child_or_an_unaccepted_instruction_keeps_the_task(ops:
     # a child on the parent's device is the device's to judge
     _capacity(ops, ops.device, children=3)
     ops.desk.execute("DELETE FROM hub.device_vm_queue")
+    ops.occupy(ops.scene.other_device, 3)  # the parent's device is the less occupied one (ADR-1452)
     local = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     ops.desk.execute("UPDATE hub.session SET state = 'working' WHERE id = %s", local)
     assert busy() is None
@@ -847,6 +850,7 @@ def test_a_job_of_an_idle_remote_child_keeps_the_task(ops: Ops) -> None:
     # a report for a session on its parent's device is no remote child's
     _capacity(ops, ops.device, children=3)
     ops.desk.execute("DELETE FROM hub.device_vm_queue")
+    ops.occupy(ops.scene.other_device, 3)  # the parent's device is the less occupied one (ADR-1452)
     local = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     seq = ops.outbox.position() + 1
     assert ops.outbox.statuses(ops.outbox.transition(seq, local, "vm_assigning", jobs=True)) == [(seq, "ok", None)]
@@ -1003,6 +1007,7 @@ def test_the_booking_hook_counts_every_child_on_its_device_until_it_shows(ops: O
     task, parent, _request, child = _remote_child(ops)
     _capacity(ops, ops.device, children=3)
     ops.desk.execute("DELETE FROM hub.device_vm_queue")
+    ops.occupy(ops.scene.other_device, 3)  # the parent's device is the less occupied one (ADR-1452)
     local = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
     assert _device_of(ops, local) == ops.device.id
     with ops.hub.pool.connection() as connection:
@@ -1035,6 +1040,7 @@ def test_many_requests_on_a_parents_device_with_room_for_one_spread(ops: Ops) ->
     other = ops.scene.other_device
     _capacity(ops, ops.device, children=1.5)
     _capacity(ops, other, children=5)
+    ops.occupy(other, 1)  # as occupied as the parent's device: the first child stays (ADR-1452)
     children = [ops.decide(parent, SUBAGENT)[1]["child_session_id"] for _ in range(4)]
     assert [_device_of(ops, child) for child in children] == [ops.device.id, other.id, other.id, other.id]
     with ops.hub.pool.connection() as connection:

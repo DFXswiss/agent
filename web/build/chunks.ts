@@ -26,9 +26,11 @@ const APP = /^src\//;
  * (`src/core/push/`) is loaded lazily by the shell of the first load as well (only in a browser with the push worker)
  * and must not pull the screens chunk with it. The public landing page (06-web.md section 2.4a) and its texts are the
  * first thing an anonymous visitor loads after the first load: a chunk of their own, without the screens of the app.
+ * The error texts of each locale (`core/i18n/errors.<locale>.json`) are loaded by the start right after the first
+ * load: a chunk per locale, without the screens.
  */
 const LAZY_PARTS =
-  /^src\/(?:ui\/(?:task-tabs\/chat\/Markdown\.tsx$|charts\/UPlotChart\.tsx$|screens\/monitoring\/JobMemoryPanel\.tsx$|browser\/|settings\/sections\/(?:mailboxes|push|telegram|vault)\/(?!index\.tsx$)|screens\/landing\/(?!routes\.tsx$))|core\/(?:push\/|i18n\/lazy\/landing\.))/;
+  /^src\/(?:ui\/(?:task-tabs\/chat\/Markdown\.tsx$|charts\/UPlotChart\.tsx$|screens\/monitoring\/JobMemoryPanel\.tsx$|browser\/|settings\/sections\/(?:mailboxes|push|telegram|vault)\/(?!index\.tsx$)|screens\/landing\/(?!routes\.tsx$))|core\/(?:push\/|i18n\/lazy\/landing\.|i18n\/errors\.[a-z]{2}\.json$))/;
 
 /** Path of a module relative to `web` with `/` separators; '' for a virtual module or one outside `web`. */
 export function fromWebDir(web: string, id: string): string {

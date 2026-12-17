@@ -11,7 +11,7 @@ import { DEFAULT_CAPACITY_RANGE, loadRunnerUsage } from '../../../core/monitorin
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { useI18n } from '../../i18n';
-import { RangeRow } from './CapacityCharts';
+import { RangeRow, RunnerPending } from './CapacityCharts';
 import {
   RUNNERS_RANGE_KEY,
   RUNNERS_READ,
@@ -67,6 +67,7 @@ export function RunnerUsageScreen() {
           <p className="text-sm text-gray-700">{t('monitoring.runners.intro')}</p>
           <RangeRow testId="monitoring.runners.range" rangeKey={RUNNERS_RANGE_KEY} />
           <StaleFailure read={read} {...RUNNERS_READ} testId="monitoring.runners" />
+          <RunnerPending usage={usage} />
         </>
       }
       empty={

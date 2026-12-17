@@ -22,7 +22,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason:
       'the choices of one segmented switch (a handful, closed lists of its callers: groupings, view modes, board ' +
-      'columns)',
+      'columns, the eight colours of an epic)',
   },
   'src/ui/shell/Nav.tsx': { count: 1, reason: 'navigation entries of the registry (a handful)' },
   'src/ui/shell/MoreNav.tsx': { count: 1, reason: 'remaining navigation entries of the registry (a handful)' },
@@ -291,6 +291,27 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'WindowedList (task.links)',
   },
   'src/ui/screens/task/TaskFields.tsx': { count: 1, reason: 'the three statuses of a task (closed list)' },
+  // the task page in two columns (work management, WM-08)
+  'src/ui/screens/task/work/ChoiceMenu.tsx': {
+    count: 1,
+    reason: 'the types a topic offers (at most 105, the hub bound of a topic list: five built-in and own types)',
+  },
+  'src/ui/screens/task/work/DetailColumn.tsx': {
+    count: 1,
+    reason: 'the sections of the detail column (a registry of a handful, each package adds one)',
+  },
+  'src/ui/screens/task/work/ParentField.tsx': {
+    count: 1,
+    reason: 'the candidates of the parent picker: at most eight of the bounded pages the hub answers',
+  },
+  'src/ui/screens/task/work/StatusButton.tsx': {
+    count: 1,
+    reason: 'the live resolutions of the organization (at most 20, the hub bound)',
+  },
+  'src/ui/screens/task/work/TaskChildren.tsx': {
+    count: 1,
+    reason: 'the first ten children of a task (calm pages C3); the full list is a windowed list on its sub-page',
+  },
   'src/ui/screens/task/glance/GlancePulls.tsx': {
     count: 1,
     reason:
@@ -415,7 +436,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 2,
     reason:
       'the six dots of the drag handle and the targets of "Move to …" (the targets of one place: the three ' +
-      'categories of a status, the columns of a board, at most ten)',
+      'categories of a status, the columns of a board, at most ten; the moves of the status button, the ' +
+      'transitions of a workflow, at most 200 live ones, a few from one status)',
   },
   'src/ui/work/KeyText.tsx': {
     count: 1,

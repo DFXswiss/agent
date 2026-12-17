@@ -59,12 +59,18 @@ def keep_online(desk: Desk) -> None:
     desk.online(desk.scene.other_device)
 
 
+def placed_on(desk: Desk, session: str) -> Any:
+    """The scene's device the session was placed on (ADR-1452: the scheduler spreads the sessions of a scene over its
+    devices, so each reports from its own)."""
+    placed = desk.session(session)["device_id"]
+    return desk.scene.device if placed == desk.scene.device.id else desk.scene.other_device
+
+
 def waiting_with_a_prompt(desk: Desk, state: str) -> tuple[str, str, str]:
     """A task whose main session waits (`idle`, or `suspended` by the idle timer) and holds a follow-up prompt the
     device never delivered; `(task, session, prompt)`."""
     task, first = desk.started()
-    placed = desk.session(first)["device_id"]
-    device = desk.scene.device if placed == desk.scene.device.id else desk.scene.other_device
+    device = placed_on(desk, first)
     desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle", device=device)
     if state == "suspended":
         desk.transition(first, "suspended", device=device)
@@ -107,9 +113,9 @@ def test_a_waiting_session_without_a_lost_prompt_or_holding_its_prompts_is_left(
     """An idle session with nothing to deliver, a young prompt, and a session that holds its prompts on purpose (a
     model-quota wait; a credit stop) are left alone; so is one whose pause began after the candidates were read."""
     _idle_task, idle = desk.started()
-    desk.walk(idle, "vm_assigning", "prompt_delivering", "working", "idle")
+    desk.walk(idle, "vm_assigning", "prompt_delivering", "working", "idle", device=placed_on(desk, idle))
     quota_task, quota, _prompt = waiting_with_a_prompt(desk, "idle")
-    desk.transition(quota, "suspended", "model_quota_exhausted")
+    desk.transition(quota, "suspended", "model_quota_exhausted", device=placed_on(desk, quota))
     _credit_task, credit, _other = waiting_with_a_prompt(desk, "idle")
     desk.execute("UPDATE hub.session SET state_reason = 'budget_exceeded' WHERE id = %s", credit)
     desk.hub.clock.advance(watchdog.PROMPT_SECONDS + 1)
@@ -133,8 +139,7 @@ def test_a_session_that_started_without_a_prompt_waits_at_its_terminal(desk: Des
     response = writer.browser.post("/v1/tasks", json=body)
     assert response.status_code == 200, response.text
     session = response.json()["session"]["session_id"]
-    placed = desk.session(session)["device_id"]
-    device = desk.scene.device if placed == desk.scene.device.id else desk.scene.other_device
+    device = placed_on(desk, session)
     desk.walk(
         session, "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering", device=device
     )

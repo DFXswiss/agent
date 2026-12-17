@@ -8,7 +8,8 @@
 //   carries it (a device's `task.set_title` writes only `title`), `selectMeta`. Clients write the full current set.
 // - `prepareCapture`/`sendCapture`: `POST /v1/tasks` with the sealed `task.meta` only (no prompt, no device, no
 //   placement), with the optional `urgency`, `assignee_id`, `topic_id`; the hub answers `session: null`. The prepared
-//   body is kept by the caller: a retry sends the identical request (same IDs, same bytes).
+//   body is kept by the caller: a retry sends the identical request (same IDs, same bytes). The answer's row and the
+//   capture's own events enter the store (not after a sign-out).
 // - `putFields`: `PUT /v1/tasks/{task}/fields` with the changed status, urgency, person or topic (null clears the last
 //   two); the answer's row enters the store (not after a sign-out). `completed` closes the task, `todo`/`inProgress`
 //   reopen a closed one.
@@ -164,6 +165,17 @@ export interface HubFields {
   readonly topic_id?: string | null;
 }
 
+/** The fields of work management (ADR-906 sections 1 and 2; the task page of WM-08), sent only while the hub has it
+ *  on: an own status and a resolution, the type and the own type, the parent and an epic's colour. */
+export interface WorkFields extends HubFields {
+  readonly status_id?: string | null;
+  readonly resolution_id?: string | null;
+  readonly issue_type?: string;
+  readonly type_id?: string | null;
+  readonly parent_id?: string | null;
+  readonly color?: string | null;
+}
+
 /** A captured task ready to send; keep it to retry with the same IDs. */
 export interface PreparedCapture {
   readonly org: string;
@@ -237,11 +249,17 @@ async function readOwn(context: TasksContext, org: string, wg: string, events: r
   if (items.length > 0) await context.ingest(org, wg, items);
 }
 
-/** Sends a prepared capture (send it again unchanged to retry); the row enters the store. */
+/**
+ * Sends a prepared capture (send it again unchanged to retry); the row and its own events enter the store (not after a
+ * sign-out).
+ */
 export async function sendCapture(context: TasksContext, prepared: PreparedCapture): Promise<TaskRow> {
+  const generation = context.store.generation;
   const answer = await context.client.request('POST', '/v1/tasks', { body: prepared.body });
   if (!isRecord(answer) || !isTaskRow(answer.task) || answer.session !== null) throw new HubError('unavailable', 200);
   if (answer.task.task_id !== prepared.taskId) throw new HubError('unavailable', 200);
+  // an answer after a sign-out writes nothing into the next person's store
+  if (context.store.generation !== generation) return answer.task;
   putTasks(context.store, [answer.task]);
   await readOwn(context, prepared.org, prepared.wg, prepared.body.events, answer.events);
   return answer.task;
@@ -252,7 +270,7 @@ export async function sendCapture(context: TasksContext, prepared: PreparedCaptu
 /**
  * `PUT /v1/tasks/{task}/fields` with the given hub fields; the answer's row enters the store (not after a sign-out).
  */
-export async function putFields(context: TasksContext, task: TaskRow, fields: HubFields): Promise<TaskRow> {
+export async function putFields(context: TasksContext, task: TaskRow, fields: WorkFields): Promise<TaskRow> {
   if (Object.keys(fields).length === 0) return task;
   const generation = context.store.generation;
   const answer = await context.client.request('PUT', `/v1/tasks/${encodeURIComponent(task.task_id)}/fields`, {
@@ -282,6 +300,7 @@ export const metaChanged = (a: TicketMeta, b: TicketMeta): boolean =>
 
 /** Writes the full set of the sealed fields as a new `task.meta` (module comment); returns its `scope_seq`. */
 export async function writeMeta(context: TasksContext, task: TaskRow, input: MetaInput): Promise<number> {
+  const generation = context.store.generation;
   writerState(context, task.org_id, task.wg_id);
   const meta = metaBody(input);
   const event = await sealWg(context, task.org_id, task.wg_id, task.task_id, 'task.meta', sealedBody(meta, true));
@@ -291,6 +310,8 @@ export async function writeMeta(context: TasksContext, task: TaskRow, input: Met
     throw new HubError('unavailable', 200);
   }
   const seq = result.scope_seq as number;
+  // an answer after a sign-out writes nothing into the next person's store: no own event, no reload of the row
+  if (context.store.generation !== generation) return seq;
   await context.ingest(task.org_id, task.wg_id, [{ scope_seq: seq, received_at: null, event }]);
   await loadTask(context, task.task_id).catch(() => null);
   return seq;
@@ -331,16 +352,21 @@ export const selectMetaLocked =
 /**
  * The current sealed fields of `task`, read from the hub before an edit: its own `task.meta` (filter `task=`), newest
  * first, until every field is named (a device's title carries the title only) or the start is reached. `meta_locked`
- * when the newest one cannot be opened or did not verify; any failure to read is passed on – nothing is written over
- * unknown fields.
+ * when the newest one cannot be opened or did not verify; `unauthorized` when a sign-out came while it read (nothing of
+ * that read enters the store); any failure to read is passed on – nothing is written over unknown fields.
  */
 export async function readMeta(context: TasksContext, task: TaskRow): Promise<TicketMeta> {
+  const generation = context.store.generation;
   const query = { kinds: [TITLE_KIND], task: task.task_id };
   let found = false;
   for (let before: number | null = NEWEST; before !== null;) {
     // a page that leads no further back is `unavailable` (`eventsBefore`): the loop always ends
     const read = await eventsBefore(context.client, task.wg_id, query, before, PAGE_MAX);
+    // a page read after a sign-out enters nothing into the next person's store, and no edit is built on it
+    if (context.store.generation !== generation) throw new SendError('unauthorized');
     await context.ingest(task.org_id, task.wg_id, read.events);
+    // a sign-out while the page entered the store: nothing is judged or built on the next person's store
+    if (context.store.generation !== generation) throw new SendError('unauthorized');
     // the newest task.meta read must have verified (or be locked): one that did not leaves its fields unknown, and an
     // edit built on an older one would write over them (as `readTaskFields`)
     const newest = read.events.at(-1);

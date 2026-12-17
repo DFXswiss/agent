@@ -2,12 +2,14 @@
 
 Status: Proposed (2026-12-15; owner decision of 2026-12-14, see Context).
 Amends [ADR-110](110-dfx-debug-queries-by-the-platform.md) sections 2 (who signs in) and 3 (who may use `dfx.debug`), and fills the `dfx.debug` row of [ADR-538](538-a-runner-is-only-hardware.md) section 4 (P4).
-Amended 2026-12-16 (decision of the owner that changes D-538-2 of ADR-538): the central executor's host, where the key goes, is the hub host (Context, sections 2, 4 and 5, Consequences, open decisions).
+Amended 2026-12-16 (decision of the owner that changes D-538-2 of ADR-538): the central executor's host is the hub host (Context, sections 2, 4 and 5, Consequences, open decisions).
+The key serves the central executor; where it is plugged in and how the executor in the hub host's VM reaches it is open (section 2, "Host", and open decisions).
 
 - [KONZEPT](../KONZEPT.md): [E-31](../KONZEPT.md#e-31), [E-62](../KONZEPT.md#e-62), [E-76](../KONZEPT.md#e-76), [A25](../KONZEPT.md#a-25)
 - Deviates from DESIGN.md: no
 - Summary: `dfx.debug` stops using persons' wallet signatures.
-  It reads production with one dedicated platform account whose only role reaches the debug endpoint and nothing that writes, and every token of that account is proven by a real YubiKey of the platform (PIV slot 9a, Ed25519, PIN policy ONCE, touch policy NEVER) plugged into the central executor's host and signing through an ssh-agent of the executor's own user.
+  It reads production with one dedicated platform account whose only role reaches the debug endpoint and nothing that writes, and every token of that account is proven by a real YubiKey of the platform (PIV slot 9a, Ed25519, PIN policy ONCE, touch policy NEVER) that serves the central executor and signs through an ssh-agent of the executor's own user.
+  Where the key is plugged in and how the executor in the hub host's VM reaches it is open (section 2, "Host").
   The DFX API supports neither part today: the role Debug also reaches write routes, and the API refuses a hardware key for a role outside `HardwareKeyRoles`; a backend change (section 1, decision D-1252-1) comes first.
   This pull request adds the design and the client (`agent_runner.dfxdebug.hardware_key`, `agent_runner.dfxdebug.key_check`); wiring it into `dfx.debug` is part of P4.
 
@@ -62,13 +64,17 @@ ADR-538 moves `dfx.debug` to the central executor (P4), which runs on the hub ho
 
 ### 2. Key: where it sits and how it signs
 
-- **Host:** the YubiKey sits in a USB port of the central executor's host (ADR-538, D-538-2), which is the hub host since the owner's decision of 2026-12-16, and never in a runner device (E-62).
+- **Host:** the YubiKey serves the central executor (ADR-538, D-538-2), which runs on the hub host since the owner's decision of 2026-12-16, and never sits in a runner device (E-62).
+  The hub host is a vz VM on a Mac, so a plugged-in key would sit in that Mac, and vz guests have no general USB passthrough.
+  Where the key is plugged in and how the central executor in the hub host's VM reaches it is open for the owner; the options are: the Mac signs on behalf of the guest over a local channel; a USB passthrough that the VM type would first have to offer; a network-attached signer.
+  No step of this decision (section 4) runs until the owner has decided it.
   The hub application never uses it and stays blind to secrets ([A25](../KONZEPT.md#a-25)), but whoever controls the hub host reaches it as root on the executor's host does (section 5).
-- **One executor holds the key:** ADR-538 allows more than one central executor, but the key is on one host.
+- **One executor holds the key:** ADR-538 allows more than one central executor, but the key serves one executor.
   The executor that holds it reports the capability `dfx_hardware_key` with its health, and the hub routes `dfx.debug` only to that executor.
   While it is down, `dfx.debug` answers `upstream_error` ("the platform's hardware key is not reachable", retryable) and nothing else signs in; the spare key of section 4 can be registered and plugged into a second executor's host to remove that single point.
-  The decision of 2026-12-16 (D-538-2) names the hub host only; where a second executor would run is open for the owner, and none is installed on another host until then.
-- **No passthrough:** the key is not passed through into a VM (`agent-core`, a login VM or a work VM): the central executor is the runner program as a host process (ADR-538 section 1), so the signing stays on the host.
+  No second central executor now: by D-538-2 as changed on 2026-12-16 the central executor runs only on the hub host, and a second one would be a new decision of the owner (answered on 2026-12-16 by the orchestrator under the owner's delegation of that day).
+- **Reach of the key:** the key never reaches a login VM, a login's container or a work VM.
+  The central executor is the runner program as a process of the hub host's VM (ADR-538 section 1); how the signing reaches it from where the key is plugged in is the open question of the owner above.
 - **The socket:** the central executor starts its own `ssh-agent` as its own service user, on a socket in a directory of that user with mode 0700, and loads only the YubiKey's slot 9a key into it with `ssh-add -s <libykcs11>`.
   ssh-agent serves only clients of its own uid (it refuses a peer with another uid whatever the file mode), so no group or second user can be given access; nothing listens on a network port, and no `ssh-add -c` confirmation is used, as nobody could confirm.
 - **OpenSSH 10.1 or newer:** ssh-agent loads Ed25519 keys of a PKCS#11 token only from OpenSSH 10.1 (2025-10); Ubuntu 24.04 ships 9.6p1, which skips the key as an unsupported type.
@@ -99,16 +105,18 @@ ADR-538 moves `dfx.debug` to the central executor (P4), which runs on the hub ho
 
 ### 4. What the owner does by hand
 
-1. Check the central executor's host, the hub host since 2026-12-16 (D-538-2): it must be always on, with a free USB port and an OpenSSH of 10.1 or newer.
-   This decision does not state which operating system the hub host runs; that is open for the owner.
-   The commands of steps 5 to 8 are an example for a Linux host on x86_64 (the path of `libykcs11` and the packages differ on another system).
+1. Check the central executor's host, the hub host since 2026-12-16 (D-538-2): it must be always on, with an OpenSSH of 10.1 or newer.
+   Where the key is plugged in and how the executor in the hub host's VM reaches it is open for the owner (section 2, "Host"); no step of this section runs until that is decided.
+   The hub host is a Lima VM (`vmType: vz`, aarch64, a Linux guest from Lima's `docker-rootful` template with Docker rootful, 8 CPU, 16 GiB) on a Mac Studio M3 Ultra running macOS, with Lima 2.3.0 on the Mac that runs it (the operator's infrastructure records).
+   The operator measures the exact releases with `cat /etc/os-release` inside the hub host and `sw_vers` on that Mac ([central-executor.md](../runbooks/central-executor.md)).
+   The commands of steps 5 to 8 are an example for a Linux host on x86_64 (the path of `libykcs11` and the packages differ on another system, also on the aarch64 guest of the hub host).
 2. Buy two YubiKey 5 series keys with firmware 5.7.0 or newer (`ykman info` shows the firmware), one for the host and one as the offline spare.
 3. On an offline machine, for each key, set a random PIN, PUK and management key (`ykman piv access change-pin`, `change-puk`, `change-management-key --generate --protect`).
    Then generate the slot 9a key on the key with `ykman piv keys generate --algorithm ED25519 --pin-policy ONCE --touch-policy NEVER 9a 9a.pub.pem` and give it a certificate with `ykman piv certificates generate --subject "CN=DFX agent platform dfx.debug" 9a 9a.pub.pem`.
 4. Generate the platform wallet offline and sign its sign-in message (`curl -s "https://api.dfx.swiss/v1/auth/signMessage?address=<address>"`), then sign up with it and note the account id it gets.
    Order the backend migration that gives that account the KYC designation of section 1, and, once the backend change of D-1252-1 is in Production, the activation pull request of `debugReaderRole`, one line per environment (`stg.ts`, `prd.ts`).
    After both are deployed, ask an API admin to set the role `DebugReader` on that user (`PUT /v1/user/:id`).
-5. Plug the host key into the central executor's host; install `yubikey-manager`, `ykcs11` and OpenSSH 10.1 or newer (`ssh -V` must show `OpenSSH_10.1` or later).
+5. Once the owner has decided where the key is plugged in and how the executor in the hub host's VM reaches it (section 2, "Host"; open decisions), plug the host key in where that decision says, so that it serves the central executor; install `yubikey-manager`, `ykcs11` and OpenSSH 10.1 or newer (`ssh -V` must show `OpenSSH_10.1` or later).
    As the executor's service user, start the agent and load the key: `ssh-agent -a "$HOME/.dfx-hk/agent.sock"` and `SSH_AUTH_SOCK="$HOME/.dfx-hk/agent.sock" ssh-add -s /usr/lib/x86_64-linux-gnu/libykcs11.so` (it asks for the PIN); `ssh-add -L` must list one `ssh-ed25519` key.
 6. Register the key for the platform account, on that host and as that user, with the signature on standard input: `printf '%s\n' "$SIGNATURE" | python -m agent_runner.dfxdebug.key_check enroll --api-url https://api.dfx.swiss/v1 --address <address> --sock "$HOME/.dfx-hk/agent.sock"`.
    Repeat with the spare key plugged in instead (`ssh-add -e` and `-s` of the provider), then put the spare away offline.
@@ -120,20 +128,20 @@ ADR-538 moves `dfx.debug` to the central executor (P4), which runs on the hub ho
 
 | Threat | Today (stored wallet signature) | With the platform's key |
 | --- | --- | --- |
-| Stolen signature (backup, record, log) | Debug access with its write routes, from anywhere, as long as the signature is valid | Only the pending account token; the role needs the key on the host |
-| Root on the executor's host, key plugged in | Takes the opened signature and uses it from anywhere, also later | Makes proofs, copies a role token (bearer, at most 12 h) and reads the PIN from memory |
+| Stolen signature (backup, record, log) | Debug access with its write routes, from anywhere, as long as the signature is valid | Only the pending account token; the role needs the key, which serves only the central executor |
+| Root on the executor's host, key reachable from it | Takes the opened signature and uses it from anywhere, also later | Makes proofs, copies a role token (bearer, at most 12 h) and reads the PIN from memory |
 | Attacker on the hub host | Nothing new (the hub never sees the signature) | As the row above: the hub host is the executor's host since 2026-12-16 |
 | Attacker on a runner device or in a work VM | Today the runner opens persons' signatures (removed by P4) | Nothing: no key, no socket, no signature |
 | Theft of the YubiKey | - | Needs the PIN as well (three tries, then blocked); an admin revokes the key |
 | Misuse of the account beyond reads | Debug reaches the write routes listed in Context | None with option (a) of D-1252-1: the role reaches only the debug endpoint |
 
 The second row in detail: root on the central executor's host already reaches every credential of the platform (ADR-538 section 8, "Compromised central executor").
-With the key, root can make proofs while it is on the host and the key is plugged in, and can read the PIN from the executor's memory; it cannot take the private key off the YubiKey.
+With the key, root can make proofs while it is on the host and the key is reachable from it, and can read the PIN from the executor's memory; it cannot take the private key off the YubiKey.
 It can also copy out a role token and use it from anywhere until it expires (12 hours) or the key is revoked (the API refuses tokens of a revoked key within 45 seconds, `docs/hardware-key-login.md`, "Revoked key").
 Compared with today, a stolen secret alone no longer gives access, and every proof leaves a `hardware_key_login` row and a `dfx.key_login` audit entry that an admin sees.
 
 Mitigations on the API side: a role that reaches only the debug endpoint (D-1252-1 option (a)), the allowlist of the endpoint and its daily limit of persons read (`PII_READ_LIMIT`), revocation of the key by an admin (ending its tokens within 45 seconds) and of the KYC clearance by the cron.
-Mitigations on the platform side: the key only on the hardened central executor's host, the agent reachable only by the executor's own user, the audit on both sides, and the spare key offline.
+Mitigations on the platform side: the key serves only the hardened central executor (where it is plugged in and how the executor in the hub host's VM reaches it is open, section 2, "Host"), the agent reachable only by the executor's own user, the audit on both sides, and the spare key offline.
 
 ## Consequences
 
@@ -145,5 +153,8 @@ Mitigations on the platform side: the key only on the hardened central executor'
 ## Open decisions
 
 - **D-1252-1** The backend change of section 1: decided 2026-12-15, option (a), implemented in an open pull request of the DFX API's backend.
-- **D-538-2 (naming)** Which machine is the central executor's host: the key goes there.
+- **D-538-2 (naming)** Which machine is the central executor's host.
   Decided by the owner on 2026-12-16: the hub host.
+  This decides the executor's host only, not where the key is plugged in (next entry).
+- **Place of the key (open)** Where the host key is plugged in and how the central executor in the hub host's VM reaches it (section 2, "Host"): the Mac signs on behalf of the guest over a local channel; a USB passthrough that the VM type would first have to offer; or a network-attached signer.
+  Open for the owner; no step of section 4 runs until that decision (section 2, "Host").

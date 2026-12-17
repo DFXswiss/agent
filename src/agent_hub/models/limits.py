@@ -19,12 +19,18 @@ of it as `effect`):
 
 - an order that was never carried out, or an access without a key: nothing (`none`);
 - within `GRACE` after the order was made: nothing (`grace`) - the request may still have carried the access before;
+  except a `401`/`403` of a session that ran on no other access before (`Observed.before`: every earlier order of it
+  named this access and was carried out - a first placement above all). Such a refusal is judged at once: a token
+  that dies before a measuring device reports it and before a session older than `GRACE` is refused is hit only by
+  new sessions, each fails within seconds, and every refusal fell within `GRACE` of the session's first order, so
+  none blocked the record and the next session was placed on it again (ADR-818 amendment of 2026-12-17);
 - `402` of a DFX key: `exhausted` until `at + DFX_KEY`, again at each further one;
 - `model_not_in_plan` of a subscription: `refused_model` for that model until `at + REFUSED_MODEL`, and for a record
   only while its version is the refused one;
 - `429` of an own subscription counts towards its streak; a `401`/`403` of it blocks it (`blocked`, ADR-081 section
-  4 point 7) until its record changes (`renewed`: a new version or the removal of the record ends the block) or a
-  readable reading of the current version taken after the block shows its token works (`read`) -
+  4 point 7) until its record changes (`renewed`: a new version or the removal of the record ends the block) or -
+  while the block is not confirmed (`_OWN_WORKS`) - a readable reading of the current version taken after the block
+  shows its token works (`read`) -
   unless the record was written within `GRACE` before the refusal or after it: that request may still have carried
   the token the renewal revoked. A refusal that names the record version its gateway held (`record_version`) is
   judged by it, as for a record of the organization below (`_own_replaced`): one that names another version than the
@@ -186,6 +192,9 @@ LONGEST_WAIT = timedelta(days=8)
 RETRY_AFTER = "retry_after"
 """The reason of an `exhausted` mark made from a provider's `retry_after` (a free reading ends it, `read`)."""
 GRACE = timedelta(seconds=60)
+REFUSALS = frozenset({"401", "403"})
+"""The provider's refusals of an access's credential: within `GRACE` they count for a session that ran on no other
+access before (`Observed.before`)."""
 REACH = timedelta(seconds=180)
 """How long after the hub's write of a renewed record a refusal that names its new version is still taken for a
 request that carried the former token: a runner names the version its gateway held when the guest journaled the
@@ -394,21 +403,42 @@ class Observed:
     record_version: int | None = None
     """The version of the subscription record the session's gateway was provisioned from (a refusal of a further
     subscription, reported by a runner that knows it), else None."""
+    before: bool = True
+    """The session may have run on another access before the order (`ordered`): an earlier order of it named another
+    access, or no runner carried an earlier one out. False for a session whose orders all named this access - its
+    first placement above all: no request of it can have carried an access before, so a `401`/`403` within `GRACE`
+    is a fact about this access (`_judge`)."""
 
 
 _ORDERED = (
     "SELECT CASE WHEN o.applied THEN "
     + ACCESS_KEY.format(key="o.chosen", order="o")
-    + " END, o.decided_at FROM hub.access_decision o JOIN hub.session s ON s.id = o.session_id"
+    + " END, o.decided_at, EXISTS (SELECT 1 FROM hub.access_decision p WHERE p.session_id = o.session_id"
+    " AND p.seq < o.seq AND (NOT p.applied OR (p.kind IS NOT NULL AND "
+    + ACCESS_KEY.format(key="p.chosen", order="p")
+    + " IS DISTINCT FROM "
+    + ACCESS_KEY.format(key="o.chosen", order="o")
+    + ")))"
+    " FROM hub.access_decision o JOIN hub.session s ON s.id = o.session_id"
     " JOIN hub.device d ON d.id = s.device_id" + PROGRAM_JOIN + " WHERE o.session_id = %s AND o.seq = %s"
 )
+"""The order `seq` of a session: its access key, the time it was made and whether an earlier order of the session
+may have provisioned another access (`Observed.before`) - one that named another access with a kind (an order without
+a kind provisions nothing), or one no runner carried out (that runner chose its access itself)."""
 
 
 def ordered(connection: Connection, session: UUID, seq: int) -> tuple[str | None, datetime] | None:
     """The access key of the session's order `seq` (None for an order no runner carried out, or an access without a
     key) and the time it was made; None for an order the hub never made."""
+    found = ordered_before(connection, session, seq)
+    return None if found is None else found[:2]
+
+
+def ordered_before(connection: Connection, session: UUID, seq: int) -> tuple[str | None, datetime, bool] | None:
+    """`ordered` with `Observed.before`: whether an earlier order of the session may have provisioned another
+    access."""
     row = connection.execute(_ORDERED, (session, seq)).fetchone()
-    return None if row is None else (row[0], row[1])
+    return None if row is None else (row[0], row[1], bool(row[2]))
 
 
 _ACTED = (
@@ -454,7 +484,7 @@ def _judge(seen: Observed, connection: Connection) -> tuple[str, datetime | None
     key = seen.key
     if key is None:
         return NONE, None
-    if seen.at - seen.provisioned < GRACE:
+    if seen.at - seen.provisioned < GRACE and (seen.before or seen.status not in REFUSALS):
         return GRACED, None
     if key.startswith(DFX_KEY):
         return (EXHAUSTED, seen.at + DFX_KEY_TIME) if seen.status == "402" else (NONE, None)
@@ -700,8 +730,10 @@ def _works(connection: Connection, key: str, at: datetime, cause: str) -> int:
 def read(connection: Connection, key: str, fetched: datetime, *, full: bool) -> int:
     """A readable reading of the access `key` taken at `fetched` (module docstring): it ends the block of a token
     file made before it, the block of a record that is not confirmed and was made before it of the record's version
-    written before it, when it shows the access used up (`full`) a streak mark made before it, and when it shows the
-    access free a mark from a provider's `retry_after` made before it. The number of limits it ended."""
+    written before it, the block of the owner's own subscription that is not confirmed and was made before it while
+    the primary record's current version was written before it (`_OWN_WORKS`), when it shows the access used up
+    (`full`) a streak mark made before it, and when it shows the access free a mark from a provider's `retry_after`
+    made before it. The number of limits it ended."""
     kinds = [*([BLOCKED] if key.startswith(OPERATOR) else []), *([EXHAUSTED] if full else [])]
     ended = 0
     if kinds:
@@ -721,20 +753,43 @@ def read(connection: Connection, key: str, fetched: datetime, *, full: bool) -> 
     elif key.startswith(OWN):
         family, owner = owned(key)
         kind = FIRST_SUBSCRIPTION if family is None else f"{family}_subscription"
-        values = {"at": fetched, "cause": ENDED_BY_READING, "key": key, "owner": owner, "kind": kind}
+        values = {
+            "at": fetched,
+            "cause": ENDED_BY_READING,
+            "key": key,
+            "owner": owner,
+            "kind": kind,
+            "within": CONFIRMED_WITHIN,
+        }
         ended += connection.execute(_OWN_WORKS, values).rowcount
     return ended
 
 
 _OWN_WORKS = (
-    "UPDATE hub.access_limit l SET ended_at = %(at)s, ended_by = %(cause)s WHERE l.access_key = %(key)s"
-    " AND l.kind = 'blocked' AND l.ended_at IS NULL AND l.at < %(at)s AND EXISTS (SELECT 1 FROM hub.credential c"
-    " WHERE c.owner_id = %(owner)s AND c.kind = %(kind)s AND c.is_primary AND c.updated_at < %(at)s)"
+    "UPDATE hub.access_limit l SET ended_at = %(at)s, ended_by = %(cause)s FROM hub.credential c"
+    " WHERE l.access_key = %(key)s AND l.kind = 'blocked' AND l.ended_at IS NULL AND l.at < %(at)s"
+    " AND c.owner_id = %(owner)s AND c.kind = %(kind)s AND c.is_primary AND c.updated_at < %(at)s"
+    " AND NOT EXISTS (SELECT 1 FROM hub.access_limit p WHERE p.access_key = l.access_key AND p.kind = 'blocked'"
+    " AND p.ended_by IS NOT NULL AND p.ended_at <= l.at AND p.ended_at > l.at - %(within)s"
+    " AND p.ended_at >= c.updated_at AND (SELECT o.decided_at FROM hub.access_decision o"
+    " WHERE o.session_id = l.session_id AND o.decided_at <= l.at ORDER BY o.decided_at DESC, o.seq DESC LIMIT 1)"
+    " >= p.ended_at)"
 )
 """End the blocks of the owner's own subscription whose primary record's current version worked at `at` (a readable
 reading of it, `read`): made before `at`, while that version was written before `at`. The usage endpoint accepted the
 token of the current version, so a block made of one wrong `401`/`403` keeps no session of the owner away beyond the
-next reading - since the amendment of 2026-12-16 of ADR-818 section 2 the block counts for every session."""
+next reading - since the amendment of 2026-12-16 of ADR-818 section 2 the block counts for every session.
+
+Only a block that is not confirmed, by the rule of a record of the organization (`_UNCONFIRMED`, "Bounded flapping"
+of the module docstring): a block made within `CONFIRMED_WITHIN` after a reading ended an earlier block of the same
+version - ended since the record's current version was written, which stands for the version an own block does not
+carry; no answered request ends an own block (`worked` reads records only) - is confirmed when the refused session
+ran on an order the hub made since that end, and only the next version (a renewal or a login, `renewed`) ends it. A
+session on an older order may still hold a token a renewal revoked, so its refusal makes an ordinary block that the
+next reading ends. The own key has no probation (`probation` reads records only), so an own subscription whose usage
+endpoint answers while its requests are refused costs, per version and 24 hours, one round: every session placed on
+it between the end by a reading and the first refusal of such a session, which confirms the block - not one round
+after every reading (Review 2 of #1426)."""
 
 
 _IN_EFFECT = (

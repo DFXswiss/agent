@@ -16,6 +16,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub.app import create_app
 from agent_hub.config import HubConfig
+from agent_hub.dates.task_reader import overdue
 from agent_hub.registry import RegistryError
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.tasks import fields, reader
@@ -27,10 +28,17 @@ from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, frames
 
 CALLS: list[tuple[str, list[str]]] = []
-DISCOVERED = {"watching": watched, "children": children, "time_children": children_sums, "time_total": total_sums}
-"""The fields the areas register, areas sorted (`agent_hub.watchers.task_reader`, its own tests in
-tests/platform/hub/watchers; `agent_hub.workitems.task_reader`, ADR-906 section 2, in tests/platform/hub/workitems;
-`agent_hub.worklogs.task_reader`, ADR-906 section 9, in tests/platform/hub/worklogs)."""
+DISCOVERED = {
+    "overdue": overdue,
+    "watching": watched,
+    "children": children,
+    "time_children": children_sums,
+    "time_total": total_sums,
+}
+"""The fields the areas register, areas sorted (`agent_hub.dates.task_reader`, ADR-906 section 5, in
+tests/platform/hub/dates; `agent_hub.watchers.task_reader`, its own tests in tests/platform/hub/watchers;
+`agent_hub.workitems.task_reader`, ADR-906 section 2, in tests/platform/hub/workitems; `agent_hub.worklogs.task_reader`,
+ADR-906 section 9, in tests/platform/hub/worklogs)."""
 
 
 def _watching(connection: Any, user: UUID, tasks: Sequence[UUID]) -> Mapping[UUID, Any]:
@@ -78,8 +86,10 @@ def test_the_app_discovers_both_registries_when_it_is_built(
     fields._state.clear()
     reader._state.clear()
     with contextlib.contextmanager(start_hub)(hub_config, hub_pool, clock):
-        assert list(fields._state["fields"])[:7] == [
+        assert list(fields._state["fields"])[:9] == [
             "rank",
+            "start_date",
+            "due_date",
             "status",
             "urgency",
             "assignee_id",
@@ -96,8 +106,10 @@ def test_the_app_discovers_both_registries_when_it_is_built(
         patch.setattr(fields, "merge_mappings", lambda _point: {"Bad Name": 1})
         with pytest.raises(RegistryError, match=r"task_fields\.py FIELDS"):
             create_app(hub_config, pool=hub_pool, clock=clock, run_jobs=False)
-    assert list(fields.configure())[:7] == [
+    assert list(fields.configure())[:9] == [
         "rank",
+        "start_date",
+        "due_date",
         "status",
         "urgency",
         "assignee_id",
@@ -108,9 +120,9 @@ def test_the_app_discovers_both_registries_when_it_is_built(
 
 
 def test_the_areas_register_their_fields() -> None:
-    """The fields the areas register: `watching` of the watchers (ADR-906 section 9, work package WM-16a),
-    `children` of the hierarchy (ADR-906 section 2, work package WM-03) and the time sums `time_children` and
-    `time_total` (ADR-906 section 9, work package WM-16b)."""
+    """The fields the areas register: `overdue` of the dates (ADR-906 section 5, work package WM-09), `watching` of the
+    watchers (ADR-906 section 9, work package WM-16a), `children` of the hierarchy (ADR-906 section 2, work package
+    WM-03) and the time sums `time_children` and `time_total` (ADR-906 section 9, work package WM-16b)."""
     assert reader.configure() == DISCOVERED
     reader._state.clear()
     assert reader.registered() == DISCOVERED
@@ -161,7 +173,8 @@ def test_an_empty_page_asks_no_field(desk: Desk) -> None:
     assert _list(desk.scene.writer, desk) == {"tasks": [], "next_before": None, "readers": []}
     assert CALLS == []
     with desk.hub.pool.connection() as connection:
-        assert reader.readers(connection, UUID(desk.scene.writer.id), []) == []
+        options = reader.reading(None, desk.hub.clock())
+        assert reader.readers(connection, UUID(desk.scene.writer.id), [], options) == []
 
 
 def test_a_caller_who_does_not_read_the_task_gets_no_reader(desk: Desk) -> None:
