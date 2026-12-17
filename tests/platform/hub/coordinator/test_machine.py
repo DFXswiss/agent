@@ -242,6 +242,75 @@ def test_a_conflict_is_resolved_by_the_session_or_left_to_auto_fix() -> None:
     assert step(facts(mergeable="conflict", fixer=True), left) == left
 
 
+def test_a_conflict_job_names_the_files_of_both_sides_and_waits_for_them_a_while() -> None:
+    """ADR-1469: with the switch on the job waits in `conflict` for the build that lists the files both sides changed,
+    at most `PREPARE_WAIT`; the list (or none) goes into the job, and a job already given is not given again."""
+    pending = facts(mergeable="conflict", overlap_pending=True)
+    waiting = step(pending, State())
+    assert (waiting.step, waiting.order, waiting.rounds, waiting.since) == ("conflict", None, 0, NOW)
+    assert step(pending, waiting, machine.PREPARE_WAIT) == waiting
+    late = step(pending, waiting, machine.PREPARE_WAIT + timedelta(seconds=1))
+    assert late.order is not None
+    assert (late.step, late.order.kind, late.order.paths, late.order.overlap, late.rounds) == (
+        "conflict",
+        "conflict",
+        None,
+        None,
+        1,
+    )
+    listed = step(facts(mergeable="conflict", overlap=(("a.py", "b.md"), 2)), waiting, timedelta(minutes=1))
+    assert listed.order is not None
+    assert (listed.order.paths, listed.order.overlap, listed.rounds) == (("a.py", "b.md"), 2, 1)
+    assert step(facts(mergeable="conflict", overlap_pending=True), delivered(listed)) == delivered(listed)
+    clean_merge = step(facts(mergeable="conflict", overlap=((), 0)), State())
+    assert clean_merge.order is not None
+    assert (clean_merge.order.paths, clean_merge.order.overlap) == ((), 0)
+    # after a review job of the head the wait starts with the step, not with that job
+    reviewing = delivered(step(facts(), State()))
+    moved = step(pending, reviewing, timedelta(minutes=1))
+    assert (moved.step, moved.since, moved.order) == ("conflict", NOW + timedelta(minutes=1), reviewing.order)
+    assert step(pending, moved, timedelta(minutes=11)) == moved
+
+
+def test_a_conflict_job_s_list_survives_its_json_and_an_older_state_reads_without_one() -> None:
+    listed = delivered(step(facts(mergeable="conflict", overlap=(("a.py",), 140)), State()))
+    stored = listed.json(NOW)
+    assert stored["order"]["paths"] == ["a.py"]
+    assert stored["order"]["overlap"] == 140
+    assert State.of(stored) == listed
+    plain = step(facts(mergeable="conflict"), State())
+    assert "paths" not in plain.json(NOW)["order"]
+    assert "overlap" not in plain.json(NOW)["order"]
+    assert State.of(plain.json(NOW)) == plain
+
+
+def test_the_conflict_job_with_the_hub_s_list() -> None:
+    """ADR-1469: the job names the files of both sides (at most `PATHS_SHOWN`, the count of all) and the steps that
+    avoid the refusals measured in 30 days; without a list the job is that of ADR-1417."""
+    call = f'{{"repo": "{REPO}", "number": 7}}'
+    listed = texts.text(_order("conflict", paths=("src/a.py", "docs/b\nc.md"), overlap=2), REPO, 7)
+    assert "Both sides changed 2 file(s) since the merge base (the hub's read): src/a.py, docs/b?c.md." in listed
+    assert f"2. Call github.merge_base with {call}." in listed
+    assert texts.PREPARED_CALL.format(call=call) in listed
+    assert texts.PREPARED_RESOLVE in listed
+    assert texts.PREPARED_COMMIT in listed
+    for refusal in ("workspace_dirty", "merge_unsupported", "conflicts_unresolved", "merge_pending", "merge_outdated"):
+        assert refusal in listed, refusal
+    many = tuple(f"f{index}.py" for index in range(100))
+    cut = texts.text(_order("conflict", paths=many, overlap=140), REPO, 7)
+    assert "f29.py and 110 more. The conflicts are among them" in cut
+    assert "f30.py" not in cut
+    exact = texts.text(_order("conflict", paths=many[:30], overlap=30), REPO, 7)
+    assert "f29.py. The conflicts" in exact
+    clean_merge = texts.text(_order("conflict", paths=(), overlap=0), REPO, 7)
+    assert "no file was changed on both sides since the merge base" in clean_merge
+    assert texts.CLEAN in clean_merge
+    assert texts.CLEAN_COMMIT in clean_merge
+    plain = texts.text(_order("conflict"), REPO, 7)
+    assert all(line in plain for line in texts.CONFLICT_STEPS)
+    assert "the hub's read" not in plain
+
+
 def test_the_round_after_the_limit_asks_the_person() -> None:
     state = replace(step(facts(turn_ended=False), State()), rounds=machine.ROUNDS)
     asked = step(facts(review1=Review(machine.DEFECTS, 9, NOW)), state)

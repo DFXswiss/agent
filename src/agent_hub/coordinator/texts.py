@@ -81,6 +81,63 @@ CONFLICT_STEPS = (
     "3. Commit with merge: true and push to the same branch. A refusal (merge_unsupported for a fork head): use"
     " github.rebase of the task's own fork branch, and when that is refused too, say so with the refusal.",
 )
+PATHS_SHOWN = 30
+"""The files of both sides a conflict job names at most; the count names all (ADR-1469)."""
+PREPARED_CALL = (
+    "2. Call github.merge_base with {call}. workspace_dirty: commit and push the named files when they belong to the"
+    " change, then call it once more; replace them (discard: true) only after the person agreed (human.question)."
+    " merge_unsupported: the head is in a fork this task does not write - use github.rebase of the task's own fork"
+    " branch once, and when that is refused too, say so with both refusals; never call github.merge_base again for this"
+    " head."
+)
+PREPARED_RESOLVE = (
+    "3. Resolve only the conflicts github.merge_base lists, keeping the intent of both sides, and remove every conflict"
+    " marker. Leave every other file as the merge prepared it: a merged file you change on purpose needs a decision"
+    ' "edited" in the commit (else conflicts_unresolved). Run the targeted tests of the files you resolved.'
+)
+PREPARED_COMMIT = (
+    "4. Commit with merge: true and without paths, before any other commit (a normal commit while the merge waits is"
+    " merge_pending), and push to the same branch. merge_outdated: the base or the branch moved - call"
+    " github.merge_base again and resolve anew."
+)
+CLEAN = (
+    "3. When github.merge_base lists no conflict, change nothing and run no tests: commit with merge: true and without"
+    " paths, and push to the same branch at once. When it lists conflicts, resolve only those, keeping the intent of"
+    " both sides, remove every conflict marker and run the targeted tests of the files you resolved; leave every other"
+    ' file as the merge prepared it (a merged file you change on purpose needs a decision "edited").'
+)
+CLEAN_COMMIT = (
+    "4. Commit with merge: true and without paths before any other commit, and push to the same branch."
+    " merge_outdated: call github.merge_base again."
+)
+
+
+def _printable(path: str) -> str:
+    """A path as a job names it: one line of printable characters."""
+    return "".join(char if char.isprintable() else "?" for char in path)
+
+
+def _conflict(order: Order, call: str) -> list[str]:
+    """The conflict job: with the hub's list of the files both sides changed (ADR-1469), else that of ADR-1417."""
+    if order.paths is None:
+        return [f"1. GitHub reports a merge conflict: call github.merge_base with {call}.", *CONFLICT_STEPS]
+    paths, total = order.paths, cast(int, order.overlap)
+    calling = PREPARED_CALL.format(call=call)
+    if not paths:
+        first = (
+            "1. GitHub reports a merge conflict, but no file was changed on both sides since the merge base (the hub's"
+            " read): the merge is expected to be clean."
+        )
+        return [first, calling, CLEAN, CLEAN_COMMIT]
+    shown = ", ".join(_printable(path) for path in paths[:PATHS_SHOWN])
+    more = f" and {total - min(len(paths), PATHS_SHOWN)} more" if total > PATHS_SHOWN else ""
+    first = (
+        f"1. GitHub reports a merge conflict. Both sides changed {total} file(s) since the merge base (the hub's read):"
+        f" {shown}{more}. The conflicts are among them; no other file needs a decision."
+    )
+    return [first, calling, PREPARED_RESOLVE, PREPARED_COMMIT]
+
+
 READY = (
     "2. Ready follows the repository's own rules, as today: where its trusted .github/pr-guard.json on the default"
     " branch gives Ready to its guard (lifecycle.auto_ready), request nothing - the guard or a person marks it ready;"
@@ -109,8 +166,7 @@ def _steps(order: Order, repo: str, number: int) -> list[str]:
     if kind in (machine.FIX_CHECKS, machine.RERUN):
         return _red(order, repo)
     if kind == machine.CONFLICT:
-        call = f'{{"repo": "{repo}", "number": {number}}}'
-        return [f"1. GitHub reports a merge conflict: call github.merge_base with {call}.", *CONFLICT_STEPS]
+        return _conflict(order, f'{{"repo": "{repo}", "number": {number}}}')
     if kind == machine.CLOSING:
         return [CLOSING_STEPS[0], closing_comment(order, repo, number), CLOSING_STEPS[1]]
     return _ask(order, repo, number)
