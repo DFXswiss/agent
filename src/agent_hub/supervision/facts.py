@@ -1,0 +1,151 @@
+"""The facts of the hub's supervision of a task (ADR-1490 section 1), read from the hub's own tables only.
+
+- The newest input of a person is the one definition of the attention record and of the system's booking
+  (`agent_hub.attention.store.person_input`): a prompt event or a turn a person typed into the pane; a prompt of the
+  platform is none.
+- The turn end is the newest `idle` of the newest main session after its newest `working` that has no reason: the
+  guest's `Stop` hook ends a turn so (`agent_guest.hook_addons.idle`); a credit, budget or quota pause, a cut of the
+  device and an ended start carry a reason, and a stop of a person ends the session (`stopping`, `stopped`).
+- A stop or an interrupt of a person is read as the platform's failover reads it (`agent_hub.sessions.failover.held`).
+- The attention record is derived now (`agent_hub.attention.derive`), so the decision never reads a stale record.
+- The pull requests are those of ADR-1137's state of the core repositories (`hub.core_pull`) that the task changed
+  after the newest input of a person: a link of the task (`hub.core_pull_task`) with a role that moves the head
+  (`HEAD_ROLES`) at a later time. A link the task only read, commented or reviewed, a link from the title and a
+  pull request the task changed only before that input are not taken: an open draft alone is never work. Of those, a
+  pull request that is merged or closed, a release pull request and one whose current head is in a conflict GitHub
+  reports for it (the watch of ADR-608 and the fix of ADR-1088 tell that) are left out, and so is a pull request of a
+  repository that is listed but not coordinated (`hub.core_repo.coordinated` false: the hub reads it only for the
+  overview of ADR-1516, and no coordination of A38 takes it, the guard of ADR-1517 neither; links written while it
+  was a core repository stay, E-66, and must not wake a session for it). The reviews are the newest
+  record of each run at the current head (`hub.core_review`), as the coordinator mode reads them.
+- A pull request is read since the turn end when the hub wrote its row since then (`hub.core_pull.read_at`, written
+  only when the reader or a webhook rewrites the row) or a reconciliation of its repository that started since then
+  completed (`hub.core_repo.reconciled_at`, while the repository has no `read_error` and no `read_failure`). The
+  reader writes that mark with the reconciliation's start time only once every page was answered and every pull
+  request it queued because its state differed was written (`agent_hub.pulls.reader`, `store.write_reconciled`); a
+  pass a hold of the rate guard or a failure ended leaves it as it was. `hub.core_repo.read_at` is no such proof: the
+  reader writes it with the repository's facts after the first page, while the differing pull requests may still wait
+  in its queue. A completed reconciliation lists every open pull request and rewrites the ones whose state differs,
+  so an unchanged row keeps its older `read_at` and still counts as read. A reader that is not configured, failed or
+  has not completed a reconciliation since the turn end leaves it unread (`Facts.unread`).
+- While the switch `open_pull_guard` is on, a pull request is `guarded` when the guard of ADR-1517 ordered a notice or
+  a start for any task at exactly its current head (`hub.core_pull_order`, the index `core_pull_order_once`): that
+  head is the guard's, and the supervision does not wake a session for it again (`rules.case`, the owner's decision
+  of 2026-12-17, option A). The guard orders for the pull request's responsible task, which need not be the task the
+  supervision decides (a task that pushed to, rebased or resolved the conflicts of another task's pull request), so
+  the skip is per pull request and head, whatever the task. With the switch off no order counts, whatever rows exist.
+- Before the caller reads the facts with the guard's orders it holds the lock of every open pull request whose head the
+  task moved (`lock_pulls`, `PULL_LOCK`), tried and never waited for; the guard takes the same lock of the pull request
+  it decides before it reads the supervision's rows (`agent_hub.openpulls.store.step`). So of two decisions of one
+  pull request at once, for the same task or for two, one skips it and decides on its next pass, after the other
+  committed its wake or its order (ADR-1490 section 5).
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any, cast
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.attention.derive import RUNNING_OPERATION_STATES, derive
+from agent_hub.attention.store import person_input, read_inputs_all
+from agent_hub.sessions import failover
+
+from .rules import Facts, Pull
+
+Connection = psycopg.Connection[Any]
+HEAD_ROLES = ("created", "pushed", "resolved_conflicts", "rebased")
+"""The roles of a task's link that move the pull request's head (`hub.core_pull_task.role`, ADR-650)."""
+_TASK = (
+    "SELECT t.state <> 'closed', EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = t.id"
+    " AND m.mode = 'coordinator' AND m.state = 'on'), {person},"
+    " EXISTS (SELECT 1 FROM hub.operation o WHERE o.task_id = t.id AND o.state = ANY(%s))"
+    " FROM hub.task t WHERE t.id = %s"
+)
+_SESSION = (
+    "SELECT s.id, s.state, (SELECT i.received_at FROM hub.session_transition i WHERE i.session_id = s.id"
+    " AND i.state = 'idle' AND i.reason IS NULL AND i.seq > COALESCE((SELECT max(w.seq) FROM hub.session_transition w"
+    " WHERE w.session_id = s.id AND w.state = 'working'), 0) ORDER BY i.seq DESC LIMIT 1)"
+    " FROM hub.session s WHERE s.task_id = %s AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC LIMIT 1"
+)
+_REVIEW = (
+    "(SELECT v.result FROM hub.core_review v WHERE v.repo_id = p.repo_id AND v.number = p.number"
+    " AND v.head_sha = p.head_sha AND v.run = {run} ORDER BY v.at DESC, v.comment_id DESC LIMIT 1)"
+)
+_PULLS = (
+    "SELECT DISTINCT ON (p.id) p.id, r.full_name, p.number, p.head_sha,"
+    " GREATEST(p.read_at, CASE WHEN r.read_error IS NULL AND r.read_failure IS NULL THEN r.reconciled_at END), "
+    + _REVIEW.format(run=1)
+    + ", "
+    + _REVIEW.format(run=2)
+    + ", (%s AND EXISTS (SELECT 1 FROM hub.core_pull_order o WHERE o.repo_id = p.repo_id AND o.number = p.number"
+    " AND o.head_sha = p.head_sha AND o.kind IN ('notice', 'start')))"
+    " FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id AND p.number = ct.number"
+    " JOIN hub.core_repo r ON r.id = p.repo_id"
+    " WHERE ct.task_id = %s AND ct.role = ANY(%s) AND ct.at > %s AND r.full_name IS NOT NULL AND r.unlisted_at IS NULL"
+    " AND r.coordinated"
+    " AND p.state = 'open' AND NOT p.release"
+    " AND NOT (p.mergeable = 'conflict' AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha)"
+    " ORDER BY p.id"
+)
+PULL_LOCK = 742181490
+"""The class of the lock of one core pull request (`pg_try_advisory_xact_lock(PULL_LOCK, hashtext(hub.core_pull.id))`)
+that the supervision and the guard of ADR-1517 take before either reads the other's rows of it (module docstring).
+Only these two take it, and both only try it: no transaction ever waits for it."""
+_MOVED = (
+    "SELECT DISTINCT p.id FROM hub.core_pull_task ct JOIN hub.core_pull p ON p.repo_id = ct.repo_id"
+    " AND p.number = ct.number WHERE ct.task_id = %s AND ct.role = ANY(%s) AND p.state = 'open' ORDER BY p.id"
+)
+"""The open pull requests whose head the task ever moved (by the index `core_pull_task_task`): every pull request
+`_PULLS` can name, whatever the newest input of a person."""
+
+
+def pull_lock(connection: Connection, pull_id: UUID) -> bool:
+    """The lock of the pull request's row (`PULL_LOCK`), tried and never waited for; whether it is held now."""
+    row = connection.execute("SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (PULL_LOCK, str(pull_id)))
+    return bool(cast(tuple[bool], row.fetchone())[0])
+
+
+def lock_pulls(connection: Connection, task_id: UUID) -> bool:
+    """The locks of every open pull request whose head the task moved (`_MOVED`, module docstring), in the order of
+    their rows; False as soon as another transaction holds one (the caller then decides the task on its next pass)."""
+    moved = connection.execute(_MOVED, (task_id, list(HEAD_ROLES))).fetchall()
+    return all(pull_lock(connection, cast(UUID, row[0])) for row in moved)
+
+
+def read(connection: Connection, task_id: UUID, now: datetime, *, guard: bool = False) -> Facts | None:
+    """The facts of the task (module docstring), None for an unknown task; `guard` is whether the switch
+    `open_pull_guard` is on (the guard's orders count only then)."""
+    task = connection.execute(
+        _TASK.format(person=person_input("t.id")), (list(RUNNING_OPERATION_STATES), task_id)
+    ).fetchone()
+    if task is None:
+        return None
+    task_open, coordinator, person_at, running = task
+    session = connection.execute(_SESSION, (task_id,)).fetchone()
+    session_id, state, ended = session if session is not None else (None, None, None)
+    stopped, interrupted = failover.held(connection, session_id) if session_id is not None else (False, False)
+    record = derive(read_inputs_all(connection, [task_id], now)[task_id].inputs)
+    pulls: list[Pull] = []
+    unread = False
+    if person_at is not None:
+        for row in connection.execute(_PULLS, (guard, task_id, list(HEAD_ROLES), person_at)).fetchall():
+            pull_id, repo, number, head, read_at, review1, review2, guarded = row
+            pulls.append(Pull(cast(UUID, pull_id), repo, number, head, review1, review2, guarded=bool(guarded)))
+            unread = unread or (ended is not None and read_at < ended)
+    return Facts(
+        task_open=bool(task_open),
+        coordinator=bool(coordinator),
+        session_id=cast(UUID | None, session_id),
+        session_state=state,
+        person_at=person_at,
+        turn_ended_at=ended,
+        stopped=stopped,
+        interrupted=interrupted,
+        attention=(record.category, record.reason),
+        running=bool(running),
+        pulls=tuple(pulls),
+        unread=unread,
+    )

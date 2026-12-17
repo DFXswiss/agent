@@ -563,7 +563,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the pull requests of the core repositories (ADR-1137 section 4, 20261214110324_core_pulls): the sync job and
         # the reader overwrite the current rows; a re-read that changes nothing but its time and source keeps nothing;
         # `core_pull_change` and `core_pull_task` are append-only
-        "core_repo": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # `reconciled_at` moves with every completed reconciliation (ADR-1490, 20261217214854_core_repo_reconciled)
+        "core_repo": (Kept(ORG, ("id",), bumped=("read_at", "reconciled_at")),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
         # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)

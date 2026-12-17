@@ -132,11 +132,24 @@ export interface FleetSummary {
   readonly active_sessions: number | null;
 }
 
+/** The hardware of the listed devices as the hub sums it (`hardware_total`): the logical CPUs and the installed RAM,
+ *  each over the devices that reported it; a sum is null while none did. Sums only, never a share. */
+export interface HardwareTotal {
+  /** The listed devices. */
+  readonly devices: number;
+  readonly cpus: number | null;
+  readonly cpus_devices: number;
+  readonly memory_total_mib: number | null;
+  readonly memory_devices: number;
+}
+
 export interface Fleet {
   readonly devices: readonly FleetDevice[];
   readonly vms: readonly FleetVm[];
   readonly orgs: readonly FleetOrg[];
   readonly summary: FleetSummary;
+  /** The hub's `hardware_total`; null from an older hub or when malformed (shown as "not known"). */
+  readonly hardware_total: HardwareTotal | null;
   readonly devices_truncated?: boolean;
   readonly vms_truncated?: boolean;
   /** The hub cut the orgs it describes: an org it did not describe is shown as a team (its ID). */
@@ -265,6 +278,21 @@ function summaryOf(value: unknown): FleetSummary | null {
   };
 }
 
+/** The hub's `hardware_total`; null when it sent none (an older hub) or a malformed one. */
+function hardwareTotalOf(value: unknown): HardwareTotal | null {
+  if (!isRecord(value) || !count(value.devices) || !count(value.cpus_devices) || !count(value.memory_devices)) {
+    return null;
+  }
+  if (!isCountOrNull(value.cpus) || !isCountOrNull(value.memory_total_mib)) return null;
+  return {
+    devices: value.devices,
+    cpus: value.cpus,
+    cpus_devices: value.cpus_devices,
+    memory_total_mib: value.memory_total_mib,
+    memory_devices: value.memory_devices,
+  };
+}
+
 /** The body of `GET /v1/platform/fleet`; malformed items are left out, a malformed body (also its `summary`) is
  *  `unavailable`. */
 export function parseFleet(body: unknown): Fleet {
@@ -276,6 +304,7 @@ export function parseFleet(body: unknown): Fleet {
     vms: items(body.vms, vm),
     orgs: items(body.orgs, org),
     summary,
+    hardware_total: hardwareTotalOf(body.hardware_total),
     ...(body.devices_truncated === true && { devices_truncated: true }),
     ...(body.vms_truncated === true && { vms_truncated: true }),
     ...(body.orgs_truncated === true && { orgs_truncated: true }),

@@ -323,6 +323,7 @@ WM09_AUDIT = "task.due"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
+SUPERVISION_AUDIT = "task.supervision"  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
 MONITOR_AUDIT = "monitor.update monitor.state monitor.wake monitor.run monitor.delivered"  # ADR-940 section 9
 MONITOR_OPS_AUDIT = "monitor.check_set monitor.mute"  # ADR-940 P2
 MONITOR_NOTICE_AUDIT = "monitor.notice monitor.turn"  # ADR-940 P3
@@ -416,7 +417,8 @@ SPEC_ATTENTION = {
         " quota_wait"  # 2026-12-01: no agent works while it waits (before: working)
         " skills_unavailable"  # ADR-433 section 5
         " conflict_untold"  # ADR-608 amendment of 2026-12-12
-        " urgency_hold",  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
+        " urgency_hold"  # ADR-1148 section 7 (contracts/changes/URGENCY-HOLD.md)
+        " pulls_unfinished",  # ADR-1490 (contracts/changes/PULL-SUPERVISION.md)
     ),
     "working": ("since_desc", "queued starting working operation subagents github_wait model_retry"),  # HOT-52, FIX-02
     "done": ("since_desc", "idle closed unstarted"),  # HOT-53: unstarted

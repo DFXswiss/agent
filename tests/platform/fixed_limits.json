@@ -27,6 +27,12 @@
   "src/agent_hub/openpulls/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
+  "src/agent_hub/supervision/jobs.py": {
+   "SWEEP_LIMIT": "page"
+  },
+  "src/agent_hub/supervision/rules.py": {
+   "MAX_WAKES": "retry"
+  },
   "src/agent_hub/coordinator/checks.py": {
    "MAX_ATTEMPT": "retry"
   },
@@ -4590,6 +4596,9 @@
   "contracts/api/device-notices.response.json": {
    "/properties/notices/items/properties/covers/maxItems": "answer",
    "/properties/notices/maxItems": "page"
+  },
+  "contracts/audit/task.supervision.json": {
+   "/properties/pulls/maximum": "answer"
   },
   "contracts/api/device-task-ci.response.json": {
    "/properties/events/maxItems": "page"

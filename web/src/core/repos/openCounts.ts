@@ -82,8 +82,28 @@ export function refusedEntries(error: unknown): number[] {
 
 /** The lines of the settings field as the list to save: one repository per line, blank lines and spaces dropped. */
 export function parseRepos(text: string): string[] {
-  return text
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line !== '');
+  return parseLines(text).repos;
+}
+
+/** The list to save (`parseRepos`) with, per entry, the 1-based line of the field it stands on, so a refused entry is
+ *  named by the line the person sees, also when blank lines stand before it. */
+export function parseLines(text: string): { readonly repos: string[]; readonly lines: number[] } {
+  const repos: string[] = [];
+  const lines: number[] = [];
+  text.split('\n').forEach((line, index) => {
+    const repo = line.trim();
+    if (repo === '') return;
+    repos.push(repo);
+    lines.push(index + 1);
+  });
+  return { repos, lines };
+}
+
+/** The lines of the field a refused save points at: the entries of `refusedEntries` mapped through `lines` of
+ *  `parseLines`. */
+export function refusedLines(error: unknown, lines: readonly number[]): number[] {
+  return refusedEntries(error).flatMap((entry) => {
+    const line = lines[entry - 1];
+    return line === undefined ? [] : [line];
+  });
 }

@@ -78,6 +78,7 @@
   "reason.skills_unavailable": "Die Skills der Organisation ließen sich nicht laden – die Admins sind benachrichtigt",
   "reason.conflict_untold": "Ein Merge-Konflikt seines Pull Requests konnte dem Agenten nicht mitgeteilt werden – siehe den Grund beim Pull Request",
   "reason.urgency_hold": "Pausiert wegen ihrer Dringlichkeit – das freie Abo-Kontingent der Organisation ist knapp",
+  "reason.pulls_unfinished": "Der Agent hat aufgehört, obwohl Reviews eines von ihm geänderten Pull Requests fehlen – die Erinnerung der Plattform hat sie nicht erledigt",
   "reason.github_wait": "Wartet auf GitHub-Kontingent",
   "reason.github_wait.at": "Wartet auf GitHub-Kontingent – weiter um {time}",
   "reason.model_retry": "Läuft nach einem Fehler des Modellanbieters weiter",

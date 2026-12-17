@@ -502,6 +502,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'task.placement',
   'task.queue_wait',
   'task.rank',
+  'task.supervision',
   'task.unlink',
   'task.unpin',
   'task.unwatch',

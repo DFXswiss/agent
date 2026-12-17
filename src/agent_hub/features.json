@@ -208,6 +208,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "pull_supervision": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
     }
   }
 }

@@ -350,6 +350,16 @@ def _row(table: str) -> dict[str, Any]:
             "review1": None,
             "review2": None,
         },
+        # the hub's supervision of a task (ADR-1490, migration 20261217164326_task_supervision)
+        "task_supervision": {
+            "id": new(),
+            "org_id": new(),
+            "task_id": new(),
+            "session_id": new(),
+            "event": "woken",
+            "key": "0" * 64,
+            "at": NOW,
+        },
     }
     return rows[table]
 

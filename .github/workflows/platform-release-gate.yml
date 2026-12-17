@@ -64,7 +64,8 @@
 # run of one of the seven workflows (the six it judges and the release suites) on staging of this repository is
 # requested, in progress or completed, also a run that names no pull request (a manual run), so a suite shows `running`
 # while it runs; (d) a dispatch on main - by a person (Actions -> release gate -> Run workflow, branch main), or by the
-# job `report <suite>` of the release suites right after that suite ended, so its status follows at once; (e) the
+# job `report <suite>` of the release suites right after that suite ended, only when the file of main names the
+# release suites, so its status follows at once; (e) the
 # schedule, four times an hour off the full hour on the
 # default branch, because GitHub does not promise a `workflow_run` event for a run that the workflow token dispatched,
 # so a suite the gate started is normally judged within about 15 minutes after it ended; GitHub may delay or drop a

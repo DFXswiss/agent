@@ -624,6 +624,21 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("voided_by", U),
         ("replaces_id", U),
     ],
+    # the hub's supervision of a task's unfinished pull request work (ADR-1490, migration
+    # 20261217164326_task_supervision), append-only
+    "task_supervision": [
+        ("id", U),
+        ("org_id", U),
+        ("task_id", U),
+        ("session_id", U),
+        ("event", T),
+        ("key", T),
+        ("person_at", TS),
+        ("heads", J),
+        ("wake_id", U),
+        ("reason", T),
+        ("at", TS),
+    ],
     # KOR-39, migration 0011 (ADR-076): the attention record of a task, a projection
     "task_attention": [
         ("task_id", U),
@@ -1404,6 +1419,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # a repository read only for the open pull request overview takes no part in coordination (ADR-1516 section 2,
         # migration 20261217195912_pull_overview)
         ("coordinated", BOOL),
+        # the start of the newest completed reconciliation (ADR-1490, migration 20261217214854_core_repo_reconciled)
+        ("reconciled_at", TS),
     ],
     "core_branch": [
         ("id", U),
@@ -2921,6 +2938,9 @@ APPEND_ONLY = (
     "merge_obligation",
     "merge_obligation_step",
     "merge_review",
+    # every wake, delivery, escalation and clearing of the hub's supervision of a task (ADR-1490, migration
+    # 20261217164326_task_supervision)
+    "task_supervision",
     # a start of the prompt routing stays a start (ADR-1191, migration 20261215234412_prompt_route_start)
     "prompt_route_start",
     # the placeholders of removed event contents (owner's decision of 2026-12-15, migration
@@ -3735,6 +3755,9 @@ def test_named_checks(owner: psycopg.Connection[Any], table: str, name: str, def
         ("monitor_run", "state", ["ordered", "ok", "error", "timeout"]),
         ("monitor_hit", "severity", ["info", "warn", "critical"]),
         ("monitor_hit", "state", ["open", "cleared"]),
+        # the hub's supervision (ADR-1490, migrations 20261217164326_task_supervision and
+        # 20261217214854_core_repo_reconciled: `resolved` ends a wake whose case resolved)
+        ("task_supervision", "event", ["woken", "delivered", "escalated", "cleared", "resolved"]),
         ("monitor_wake", "kind", ["hits", "degraded"]),
         ("session_ping", "kind", ["whiteboard.entry", "subagent.finished", "operation.finished"]),
         (
