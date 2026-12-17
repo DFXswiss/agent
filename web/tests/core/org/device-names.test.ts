@@ -274,6 +274,18 @@ describe('labelling devices without a label', () => {
     expect(w.hub.events).toEqual([]);
   });
 
+  it('labels nothing from the next person’s store when the hub list arrives after a sign-out', async () => {
+    const { w, a } = await setup();
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => {
+      // a sign-out while the hub lists the devices
+      w.store.reset();
+      return { devices: [hubRow(a.dev1!.id, { name_hint: 'Mac mini' })] };
+    });
+    await expect(labelUnnamedDevices(w.context, w.org)).rejects.toMatchObject({ code: 'unauthorized' });
+    expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(1);
+    expect(w.hub.events).toEqual([]);
+  });
+
   it('reads at most MAX_PAGES pages of the hub list', async () => {
     const { w } = await setup();
     w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [], next_before: 'again' }));

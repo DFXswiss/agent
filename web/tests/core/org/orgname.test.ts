@@ -149,6 +149,19 @@ describe('renameOrg', () => {
     expect(await renameOrg(w.context, w.org, 'Example Labs')).toEqual({ defaultWgRenamed: true });
     expect(w.ingested.flatMap((item) => item.items)).toHaveLength(0);
   });
+
+  it('renames nothing from the next person’s store after a sign-out during the profile pull', async () => {
+    const { w } = await setup();
+    names(w, 'Example', 'Example');
+    w.client.on(`GET /v1/scopes/${w.org}/events`, () => {
+      // a sign-out while the profiles are pulled
+      w.store.reset();
+      return { events: [], next_after: null };
+    });
+    await expect(renameOrg(w.context, w.org, 'Example Labs')).rejects.toMatchObject({ code: 'unauthorized' });
+    expect(w.client.of('POST /v1/events')).toHaveLength(0);
+    expect(w.ingested.flatMap((item) => item.items)).toHaveLength(0);
+  });
 });
 
 describe('planNames', () => {

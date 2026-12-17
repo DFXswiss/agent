@@ -962,6 +962,20 @@ describe('reading the set of a task before an edit', () => {
     expect(t.ingested).toEqual([]);
   });
 
+  it('marks nothing and refuses when a sign-out comes while the last page enters the store', async () => {
+    const t = await taskWorld();
+    let pages: unknown = null;
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+    t.context.ingest.mockImplementationOnce(async () => {
+      // a sign-out while the last page is read in: the task has none (read to the start)
+      t.store.reset();
+      pages = t.store.getState().pages;
+    });
+    expect(await rejects(readTaskFields(t.context, row(t, { task_id: T2 })))).toBe('unauthorized');
+    expect(t.context.ingest).toHaveBeenCalledTimes(1);
+    expect(t.store.getState().pages).toBe(pages);
+  });
+
   it('runs the edits of one task one at a time, each on a fresh read, and applies only label changes', async () => {
     const t = await taskWorld();
     const task = row(t, { task_id: T1 });

@@ -380,6 +380,24 @@ describe('writeOrgEvent', () => {
     expect(t.ingested).toEqual([]);
   });
 
+  it('refuses with unauthorized, not as locked, when a sign-out comes while a ref enters the store', async () => {
+    const t = await taskWorld({ member: true });
+    const stored = { scope_seq: 4, received_at: null, event: { header: { ref: REF } } };
+    let pages: unknown = null;
+    t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [stored], next_before: null }));
+    const signOut = async () => {
+      t.store.reset();
+      pages = t.store.getState().pages;
+    };
+    t.context.ingest.mockImplementationOnce(signOut);
+    expect(await rejects(readRefs(t.context, t.org, 'label.profile', [REF]))).toBe('unauthorized');
+    // read to the start: the failure enters the next person's store neither
+    t.context.ingest.mockImplementationOnce(signOut);
+    expect(await rejects(readRefToStart(t.context, t.org, 'view.profile', REF))).toBe('unauthorized');
+    expect(t.store.getState().pages).toBe(pages);
+    expect(t.context.ingest).toHaveBeenCalledTimes(2);
+  });
+
   it('reads no kind to the start into the store when the hub answers after a sign-out', async () => {
     const t = await taskWorld({ member: true });
     const stored = { scope_seq: 4, received_at: null, event: { header: { ref: REF } } };

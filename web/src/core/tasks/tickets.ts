@@ -351,6 +351,8 @@ export async function readMeta(context: TasksContext, task: TaskRow): Promise<Ti
     found ||= newest !== undefined;
     before = metaComplete(ownMeta(context.store.getState(), task)) ? null : read.nextBefore;
   }
+  // a sign-out while the last page entered the store: no edit is built on the next person's store
+  if (context.store.generation !== generation) throw new SendError('unauthorized');
   const state = context.store.getState();
   if (selectMetaLocked(task)(state)) throw new SendError('meta_locked');
   return selectMeta(task.wg_id, task.task_id)(state) ?? EMPTY_META;

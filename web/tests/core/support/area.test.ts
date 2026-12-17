@@ -2,7 +2,7 @@
 // organization's log against the platform log, the person's keys from its own wraps (W2 with the roster), the reader
 // of the workgroup's events (support authors, locked and refused events), the newest `support.info`, the access and a
 // prompt signed by the person.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { formatTime } from '../../../src/core/encoding/time';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { WG } from '../../../src/core/log/state';
@@ -321,6 +321,31 @@ describe('reading a released workgroup', () => {
       return { scope_seq: 7, session_id: 'x' };
     });
     expect(await sendSupportPrompt(s.context, s.w.org, s.one, TASK, 'Hi')).toBe(7);
+    expect(s.store.getState().events).toEqual({});
+  });
+
+  it('puts no event into the store when a sign-out comes while the sent prompt is read', async () => {
+    const s = await supportWorld({ access: 'write' });
+    const opened = await openOrg(s.context, s.w.org);
+    // the first use of a key after the hub answered is the reading of the sent prompt: the sign-out comes right then
+    let answered = false;
+    let signedOut = false;
+    for (const key of opened.keys.values()) {
+      const reveal = key.reveal.bind(key);
+      vi.spyOn(key, 'reveal').mockImplementation(((consume) => {
+        if (answered && !signedOut) {
+          signedOut = true;
+          s.store.reset();
+        }
+        return reveal(consume);
+      }) as typeof key.reveal);
+    }
+    s.client.on(`POST /v1/tasks/${TASK}/prompts`, () => {
+      answered = true;
+      return { scope_seq: 7, session_id: 'x' };
+    });
+    expect(await sendSupportPrompt(s.context, s.w.org, s.one, TASK, 'Hi')).toBe(7);
+    expect(signedOut).toBe(true);
     expect(s.store.getState().events).toEqual({});
   });
 

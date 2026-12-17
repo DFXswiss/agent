@@ -115,6 +115,8 @@ async function readRef(context: TasksContext, org: string, kind: string, ref: st
       if (track !== null && !track.held()) break;
       track?.claim(read.nextBefore);
       await context.ingest(org, org, read.events);
+      // a sign-out while the page entered the store: refused as such, not as a lock of the next person's store
+      if (context.store.generation !== generation) fail('unauthorized');
       const newest = found ? undefined : read.events.at(-1);
       if (newest !== undefined) {
         found = true;
@@ -147,8 +149,8 @@ function tracker(store: Store, org: string, kind: string, ref?: string) {
   const live = () => store.generation === generation;
   setPage(store, key, { status: 'loading', code: null, before: NEWEST, list: { scope: org, query } });
   return {
+    // only called right after `held` was true (no await in between): the store was not reset
     claim(before: number | null) {
-      if (!live()) return;
       claimed = before;
       setPage(store, key, { before });
     },

@@ -346,6 +346,28 @@ describe('edit', () => {
     expect(t.client.of('POST /v1/events')).toHaveLength(0);
   });
 
+  it('builds no edit on the store when a sign-out comes while the last page enters it (unauthorized)', async () => {
+    const t = await taskWorld();
+    const task = row(t);
+    let pages = 0;
+    t.client
+      .on(`GET /v1/scopes/${t.wg}/events`, () => {
+        pages += 1;
+        return { events: [], next_before: pages === 1 ? 9 : null };
+      })
+      .on('POST /v1/events', () => ({ results: [{ id: 'm', scope_id: t.wg, scope_seq: 12 }] }));
+    t.context.ingest
+      .mockImplementationOnce(async () => undefined)
+      .mockImplementationOnce(async () => {
+        // a sign-out while the second page enters the store
+        t.store.reset();
+      });
+    expect(await rejects(readMeta(t.context, task))).toBe('unauthorized');
+    expect(pages).toBe(2);
+    expect(t.context.ingest).toHaveBeenCalledTimes(2);
+    expect(t.client.of('POST /v1/events')).toHaveLength(0);
+  });
+
   it("reads the task's own task.meta until every field is named, then writes over the fields it read", async () => {
     const t = await taskWorld();
     const task = row(t);

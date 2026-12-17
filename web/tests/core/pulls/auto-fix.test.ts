@@ -388,6 +388,36 @@ describe('reading the auto-fix by repository and number', () => {
     expect(asked(t.client.of(READ(t))[0]!.target)).toEqual(['Org/App#7']);
     expect(autoFixOf(t.store.getState().pulls, t.org, ref)).toMatchObject({ state: 'blocked' });
   });
+
+  it('reads no auto-fix of a new link when a sign-out comes while its figures are read', async () => {
+    const t = await taskWorld();
+    featureOn(t);
+    const ref = { repo: 'Org/App', number: 7 };
+    const counts = { open: 0, conflict: 0, untold: 0, waiting: 0, stale: 0 };
+    listPage(t.store, listKey(t.wg, null), [], null, true, { counts, stalePeople: null });
+    t.client.on(`POST /v1/workgroups/${t.wg}/pr-links`, (body) => ({
+      created: true,
+      link: {
+        ...(body as object),
+        session_id: null,
+        linked_by: t.me.id,
+        created_at: '2026-12-14T10:00:00.000Z',
+        outcome: null,
+        outcome_at: null,
+      },
+    }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => {
+      // a sign-out while the figures are read; the next person's store has the feature on as well
+      t.store.reset();
+      featureOn(t);
+      return { items: [], next_cursor: null, counts: { ...counts, open: 1 } };
+    });
+    hub(t, { 'org/app#7': BLOCKED });
+    expect(await linkPull(t.context, t.org, t.wg, TASK, ref)).toMatchObject({ status: 'created' });
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-links`)).toHaveLength(1);
+    expect(t.client.of(READ(t))).toHaveLength(0);
+    expect(t.store.getState().pulls.autoFix).toEqual({});
+  });
 });
 
 describe('the pr_watch frame', () => {
