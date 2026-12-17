@@ -18,6 +18,9 @@ byte of its answer, `HubTime`; the time at the client holds the harness's contra
 - `admission, move`: a new ticket of another idle main session judged in full where every device announced
   `capacity.move`: the hub asks the release of the session to the least occupied device (`rebalance.consider`); once
   the caller's device asked its releases of the round, the later tries judge the same moves and get the grant.
+- `admission, targets booked full`: as the last, but every other device books a move that leaves it no room
+  (`_BOOKED_FULL`): the admission weighs at most `starts.WEIGHED` targets with their bookings and grants the start on
+  the caller's device.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.capacity import room, starts
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -54,12 +58,22 @@ GRANT = frozenset({"grant"})
 BOUND = 0.1
 """ADR-1191 section 1: every call within 100 ms, each single one."""
 TRIES = 20
-MAINS = 2 * TRIES + 1
-"""The idle main sessions on the caller: one for the renewal and the waiting poll, one per admission."""
+MAINS = 3 * TRIES + 1
+"""The idle main sessions on the caller: one for the renewal and the waiting poll, one per admission of the three
+admission paths."""
 CLOSED = 1_000_000
 """Closed tickets: the hub keeps every ticket (E-66); a million is months of starts of the whole fleet."""
 WAITING = 200
 """Open waiting tickets of other devices, due at the measured time: the yield's query reads past them."""
+_BOOKED_FULL = """
+UPDATE hub.session s SET release_target = b.device_id, release_requested_at = %(now)s, release_closed_at = NULL,
+  release_need_mib = 2000000, release_cut = false
+FROM (SELECT DISTINCT ON (x.device_id) x.id, x.device_id FROM hub.session x
+  WHERE x.state = 'stopped' AND x.device_id <> %(caller)s ORDER BY x.device_id, x.id) b
+WHERE s.id = b.id
+"""
+"""One open release mark on every device but the caller whose booked need (2,000,000 MiB) leaves it no room: every
+target of a move is weighed in vain (the path Review 1 of #1536 measured at 187 ms before `starts.WEIGHED`)."""
 ROOMY = {
     "vm_memory_budget_mib": 1_048_576,
     "vm_memory_used_mib": 8192,
@@ -195,30 +209,56 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(
     for ticket in (1, 2):
         post(first, ticket, "close")
 
-    def leave(index: int) -> None:
-        """Unmeasured: the previous admission's grant leaves the device, as its boot would close it."""
-        if index:
-            post(mains[index], 100 + index - 1, "close")
+    def admissions(name: str, path: int, expected: frozenset[str], before: str | None = None) -> None:
+        """`TRIES` new tickets judged in full, each of its own idle main session, after the unmeasured statement
+        `before`; the previous ticket is closed unmeasured before the next one, as its boot would close it."""
+        if before is not None:
+            with hub.pool.connection() as connection, connection.transaction():
+                connection.execute(before, {"now": hub.clock(), "caller": scene.device.id})
+        sessions, base = mains[1 + path * TRIES :], 100 * (path + 1)
+        at_hub(
+            name,
+            lambda index: post(sessions[index], base + index),
+            expected,
+            lambda index: post(sessions[index - 1], base + index - 1, "close") if index else None,
+        )
+        post(sessions[TRIES - 1], base + TRIES - 1, "close")
 
-    at_hub("admission, grant", lambda index: post(mains[1 + index], 100 + index), GRANT, leave)
-    post(mains[TRIES], 100 + TRIES - 1, "close")
-    with hub.pool.connection() as connection, connection.transaction():
-        connection.execute("UPDATE hub.device SET features = array_append(features, 'capacity.move')")
-
-    def leave_moved(index: int) -> None:
-        """Unmeasured: a previous admission that was granted (the source asked its releases of this round already,
-        `rebalance.consider`) leaves the device."""
-        if index:
-            post(mains[TRIES + index], 200 + index - 1, "close")
-
-    at_hub(
+    admissions("admission, grant", 0, GRANT)
+    admissions(
         "admission, move",
-        lambda index: post(mains[1 + TRIES + index], 200 + index),
+        1,
         frozenset({"moving", "grant"}),
-        leave_moved,
+        "UPDATE hub.device SET features = array_append(features, 'capacity.move')",
     )
     # every try judged the moves in full; the first ones moved, the rest met the bound of releases per source and round
     assert "moving" in answers["admission, move"], answers
+    # every other device books a move that leaves it no room (one open release mark each, Review 1 of #1536); an
+    # admission reads the bookings of at most `WEIGHED` targets, all in vain, and grants the start where it is
+    reads = _counted_bookings(monkeypatch)
+    admissions("admission, targets booked full", 2, GRANT, _BOOKED_FULL)
+    # the unmeasured closes read no bookings, so every read belongs to a measured admission: at least one weighed the
+    # bound in vain (the later ones may rank the caller first), and no admission read more than the bound
+    assert starts.WEIGHED <= len(reads) <= TRIES * starts.WEIGHED, len(reads)
+    _report(figures, client, answers)
+    assert all(max(found) < BOUND for found in figures.values()), figures
+
+
+def _counted_bookings(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """From now on every read of a device's bookings (`room.booked_mib`) appends to the returned list."""
+    reads: list[int] = []
+    booked_mib = room.booked_mib
+
+    def counted(*args: Any, **options: Any) -> int:
+        reads.append(1)
+        return booked_mib(*args, **options)
+
+    monkeypatch.setattr(room, "booked_mib", counted)
+    return reads
+
+
+def _report(figures: dict[str, list[float]], client: dict[str, list[float]], answers: dict[str, list[str]]) -> None:
+    """The figures of every path: the slowest and the median at the hub, every call, the slowest at the client."""
     print(
         "\n".join(
             f"WORK-START {name}: {max(found) * 1000:.1f} ms at the hub, median"
@@ -228,4 +268,3 @@ def test_the_central_admission_answers_within_100_ms_at_production_volume(
             for name, found in figures.items()
         )
     )
-    assert all(max(found) < BOUND for found in figures.values()), figures

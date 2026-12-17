@@ -25,6 +25,9 @@ from agent_hub.vm_size import CLASSES, memory_mib, offered_sql
 
 LEASE = timedelta(seconds=30)
 RETRY = timedelta(seconds=3)
+WEIGHED = 4
+"""The targets of a move one admission weighs with their bookings at most, the least occupied first (ADR-1191: each
+costs a few statements, so the call stays within 100 ms however many devices the workgroup has)."""
 
 
 class Request(BaseModel):
@@ -70,8 +73,10 @@ def _admit(
     plan = None
     source = None
     # ADR-1452: the order `judge` returns (the smallest occupancy first, the load score only between equal devices).
-    # The bookings of a device are read only once it is weighed as the target of a move (ADR-1191: one statement per
-    # weighed device, never one per candidate of the workgroup), and without any target of a move the search ends.
+    # The bookings of a device are read only once it is weighed as the target of a move, for at most `WEIGHED` devices
+    # (ADR-1191: a bounded number of statements, never one per candidate of the workgroup); without any target of a
+    # move, or once that many targets had no room, the search ends and the start stays where it is.
+    weighed = 0
     for _, item, _fit in ranked.eligible:
         if item.device_id == caller:
             break
@@ -83,6 +88,9 @@ def _admit(
         matches = [(p, c) for p, c in zip(plan.candidates, plan.judged, strict=True) if p.device_id == item.device_id]
         if not matches:
             continue
+        if weighed == WEIGHED:
+            break  # the most attractive targets had no room: the next poll or the rebalance job weighs again
+        weighed += 1
         placement, candidate = matches[0]
         booked = room.booked_mib(db, item.device_id, now)
         if not room.has_room(item, need, booked) or not room.has_room(candidate, plan.need_mib + need, booked):
