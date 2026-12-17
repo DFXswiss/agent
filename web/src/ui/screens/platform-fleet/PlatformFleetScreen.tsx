@@ -351,9 +351,11 @@ function HostValue(props: {
   readonly device: FleetDevice;
   readonly shown: boolean;
   readonly sampled?: boolean;
+  /** The colour of the value while it is current (a red notice); greyed like every value once it is old. */
+  readonly current?: string;
   readonly children: ReactNode;
 }) {
-  const { device, shown, sampled = true, children } = props;
+  const { device, shown, sampled = true, current = '', children } = props;
   const { t } = useI18n();
   const now = useSecond();
   const old = shown && (!device.online || (sampled && freshness(device, now).stale));
@@ -361,7 +363,7 @@ function HostValue(props: {
     <span
       // greyed like the stale values of the monitoring pages: the text colour and a grey bar fill, no opacity, so the
       // words keep their contrast (06-web.md section 12.3)
-      className={`flex min-w-0 grow flex-wrap items-center gap-x-2 ${old ? 'text-gray-600 [&_[role=meter]>span]:!bg-gray-400' : ''}`}
+      className={`flex min-w-0 grow flex-wrap items-center gap-x-2 ${old ? 'text-gray-600 [&_[role=meter]>span]:!bg-gray-400' : current}`}
       data-testid="platform-fleet.host-value"
       data-stale={String(old)}
     >
@@ -415,8 +417,11 @@ function DeviceWarnings({ device }: { readonly device: FleetDevice }) {
       data-testid="platform-fleet.device.warnings"
     >
       {reachable === false && (
-        <span className="text-red-800" data-testid="platform-fleet.device.unreachable">
-          {t('monitoring.unreachable')}
+        // a value of the sample: red while current, greyed as the last report once the sample is old
+        <span data-testid="platform-fleet.device.unreachable">
+          <HostValue device={device} shown current="text-red-800">
+            {t('monitoring.unreachable')}
+          </HostValue>
         </span>
       )}
       {device.capacity_low && (

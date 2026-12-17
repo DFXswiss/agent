@@ -3908,7 +3908,7 @@ all still shown, in these places:
   "Show all {n}" leads to the full list.
   What the hub cut stands above the rows.
   Above the rows a sentence names their source: each row shows its physical host, CPU and memory measured on the host by its runner, its state and notice; a VM's own values and alarms are on the page of its device (`platform-fleet.devices.source`).
-  The CPU and memory bars of a sample past its `stale_at` or of an offline device are greyed with the words "(last report)".
+  The CPU, memory and disk bars and the notice "Unreachable" of a sample past its `stale_at` or of an offline device are greyed with the words "(last report)"; the last reachability the device reported still counts for "needs attention", its order and its filter.
   No sentence about memory alarms stands on the page.
   The ten rows are the first ten of the hub's order, the newest enrolment first – the page picks none by a rule of
   its own.

@@ -2328,7 +2328,8 @@ describe('platform overview: device monitoring judges the physical host only (08
     w.client.on(GET, () => ({
       devices: [
         // an older runner: no free disk, no room figures; its newest sample is an hour old
-        deviceJson({ latest: sample(old), stale: true }),
+        // ... and it reported the device unreachable then
+        deviceJson({ latest: sample(old, { reachable: false }), stale: true }),
         // offline, with the room and the free disk of its last report
         deviceJson({ device_id: OTHER_DEVICE, online: false, latest: null, stale: true, capacity: ROOM }),
       ],
@@ -2337,13 +2338,15 @@ describe('platform overview: device monitoring judges the physical host only (08
       summary: { ...EMPTY_SUMMARY, devices: 2, online: 1 },
     }));
     mount(w, at, '/platform/fleet');
-    // the list: the stale sample's bars are greyed as the last report, never shown as current
-    const row = await waitFor(() => {
-      fireEvent.click(devicesToggle());
-      return devices().find((item) => item.dataset.device === DEVICE)!;
-    });
+    // the devices section opens by itself (a device needs attention for its host); the stale sample's bars and its
+    // notice "Unreachable" are greyed as the last report, never shown as current
+    await waitFor(() => expect(devices().length).toBe(2));
+    const row = devices().find((item) => item.dataset.device === DEVICE)!;
+    const unreachable = within(row).getByTestId('platform-fleet.device.unreachable');
+    expect(unreachable).toHaveTextContent(/^Unreachable\(last report\)$/);
+    expect(within(unreachable).getByTestId('platform-fleet.host-value')).not.toHaveClass('text-red-800');
     const bars = within(row).getAllByTestId('platform-fleet.host-value');
-    expect(bars.length).toBeGreaterThan(0);
+    expect(bars.length).toBeGreaterThan(1);
     for (const bar of bars) {
       expect(bar).toHaveAttribute('data-stale', 'true');
       expect(bar).toHaveTextContent('(last report)');
