@@ -242,8 +242,9 @@ describe('countdown panel', () => {
     );
     expect(screen.getByTestId('countdown.delayed')).toHaveTextContent('Verzögert');
     expect(screen.getByTestId('countdown.elapsed')).toHaveTextContent(/^Sandbox bereit – 12,\d s$/);
+    // a log time: `HH:MM:SS`, never milliseconds (06-web.md section 12.4)
     expect(screen.getByTestId('countdown.step.vm-ready').querySelector('time')).toHaveTextContent(
-      /^\d\d:\d\d:\d\d[.,]\d{3}$/,
+      /^\d\d:\d\d:\d\d$/,
     );
     expect(screen.getByTestId('countdown.announce')).toHaveTextContent('Verzögert, 10 Sekunden: Sandbox bereit');
   });

@@ -147,7 +147,7 @@ describe('the look to apply', () => {
   it('puts the look on the root and into the browser theme colour, and takes it away again', () => {
     applyLook('dark');
     expect(root().dataset.theme).toBe('dark');
-    expect(meta.content).toBe('#111b2e');
+    expect(meta.content).toBe('#1a1b1e');
     applyLook('light');
     expect(root().dataset.theme).toBe('light');
     expect(meta.content).toBe('#ffffff');
@@ -172,7 +172,7 @@ describe('the look to apply', () => {
     // the switch of work management changes nothing of the look
     view.rerender({ config: OFF });
     expect(root().dataset.theme).toBe('dark');
-    expect(meta.content).toBe('#111b2e');
+    expect(meta.content).toBe('#1a1b1e');
   });
 
   it('tells a part that draws with colours of the stylesheet when the look of the root changes', async () => {
@@ -254,7 +254,7 @@ describe('the app on a hub with work management switched on', () => {
     await renderApp('/login', { config: ON });
     await screen.findByTestId('login.page');
     expect(root().dataset.theme).toBe('dark');
-    expect(meta.content).toBe('#111b2e');
+    expect(meta.content).toBe('#1a1b1e');
     act(() => device.turn(false));
     expect(root().dataset.theme).toBe('light');
   });
@@ -299,7 +299,7 @@ describe('the app on a hub with work management switched on', () => {
     expect(await screen.findByTestId('settings.appearance.saved')).toHaveTextContent('Saved');
     expect(screen.getByTestId('settings.appearance.theme.dark')).toHaveAttribute('aria-pressed', 'true');
     expect(root().dataset.theme).toBe('dark');
-    expect(meta.content).toBe('#111b2e');
+    expect(meta.content).toBe('#1a1b1e');
     const stored = [...harness.hub.users.values()][0]!.settings;
     expect(stored).toEqual({ model_access: 'auto', model_id: null, locale: 'en', theme: 'dark' });
     // back to the device, which asks for a light page
@@ -377,7 +377,7 @@ describe('the app on a hub with work management switched off', () => {
     expect([...harness.hub.users.values()][0]!.settings.theme).toBe('dark');
     expect(screen.getByTestId('settings.appearance.theme.dark')).toHaveAttribute('aria-pressed', 'true');
     expect(root().dataset.theme).toBe('dark');
-    expect(meta.content).toBe('#111b2e');
+    expect(meta.content).toBe('#1a1b1e');
   });
 
   it.each([
@@ -429,7 +429,7 @@ describe('a page that keeps its own look', () => {
     second.unmount();
     expect(ownLookShown()).toBe(false);
     expect(root().dataset.theme).toBe('dark');
-    expect(meta.content).toBe('#111b2e');
+    expect(meta.content).toBe('#1a1b1e');
     applied.unmount();
   });
 
@@ -443,7 +443,7 @@ describe('a page that keeps its own look', () => {
     await act(async () => harness.router.navigate('/login'));
     await screen.findByTestId('login.page');
     expect(root().dataset.theme).toBe('dark');
-    expect(meta.content).toBe('#111b2e');
+    expect(meta.content).toBe('#1a1b1e');
     await act(async () => harness.router.navigate('/'));
     await screen.findByTestId('landing.page');
     expect(root().hasAttribute('data-theme')).toBe(false);

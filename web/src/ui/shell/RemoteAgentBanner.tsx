@@ -7,7 +7,8 @@
 // elsewhere. "Disconnect" revokes the agent at once and reloads the list.
 import { useEffect, useState } from 'react';
 import { agentChanges, loadAgents } from '../../core/agents/list';
-import { formatEventTime } from '../../core/i18n';
+import { relativeTime } from '../../core/calm/time';
+import { localTimeZone } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
 import { remoteOrchestrator } from '../../core/store/slices/agents';
 import { useNow } from '../countdown/useNow';
@@ -36,11 +37,8 @@ export function RemoteAgentBanner() {
       setBusy(false);
     }
   };
-  const time = formatEventTime(Date.parse(remote.confirmedAt), {
-    locale,
-    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    now,
-  });
+  // the time as the design writes it: relative ("5 min ago"), never milliseconds (06-web.md section 12.3c C7)
+  const time = relativeTime(Date.parse(remote.confirmedAt), { locale, timeZone: localTimeZone(), now });
   return (
     <div
       className="flex flex-wrap items-center gap-4 border-b-2 border-red-700 bg-red-50 px-4 py-2 text-red-900"

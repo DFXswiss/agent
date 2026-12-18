@@ -5416,6 +5416,8 @@ Everything above is the **light theme**.
   (`text-gray-600` is `text-muted`, `bg-white` is `surface`, a border without a colour class is `border`), its light
   value is the value of that step above – read from the palette, so the light theme is the base look colour for
   colour – and only the dark value is new.
+  The dark values of the surfaces, texts and lines are the prototype's near-black neutral greys (page `#111214`,
+  surface `#1a1b1e`, raised `#232428`, line `#2c2d31`, text `#ececee`, secondary `#a1a1a8`, tertiary `#8e8e96`).
   `web/theme/tailwind.ts` writes the two sets as custom properties
   (`--theme-<name>`, an RGB triple, so the opacity forms keep working) and draws each class with its property; every
   token is also a colour of the namespace `theme` (`bg-theme-surface`, `fill-theme-mark-closed`), which new parts use.

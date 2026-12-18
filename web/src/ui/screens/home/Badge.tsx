@@ -18,7 +18,9 @@ function DecisionCount({ org }: { readonly org: string }) {
   if (count === 0) return null;
   return (
     <span
-      className="ml-1 inline-flex min-w-5 items-center justify-center rounded-full bg-red-700 px-1 text-xs text-white"
+      // the prototype's red count (`.count.attn`): 18 px high, at least 20 px wide, 11 px semibold monospace on the red
+      // pill; the red is the darker one, so the white figure keeps 4.5:1
+      className="ml-1 inline-flex h-[18px] min-w-5 items-center justify-center rounded-full bg-red-700 px-1.5 font-mono text-[11px] font-semibold leading-none text-white"
       data-testid="shell.badge.attention"
       data-count={count}
     >

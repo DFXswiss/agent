@@ -30,4 +30,4 @@ export function lookOf(choice: ThemeChoice | null, deviceDark: boolean): Look {
 }
 
 /** The surface of each look as the browser's `theme-color` (the token `surface` of `theme/tokens.ts`). */
-export const THEME_COLOR: Readonly<Record<Look, string>> = { light: '#ffffff', dark: '#111b2e' };
+export const THEME_COLOR: Readonly<Record<Look, string>> = { light: '#ffffff', dark: '#1a1b1e' };

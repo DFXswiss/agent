@@ -74,28 +74,31 @@ const text = (step: string, name: string, dark: string): PaletteToken => ({ name
 const border = (step: string, name: string, dark: string): PaletteToken => ({ name, uses: { border: [step] }, dark });
 
 export const PALETTE_TOKENS: readonly PaletteToken[] = [
+  // the dark values of the surfaces, texts and lines are the prototype's near-black neutral greys (theme-dark.css of
+  // the DFX Work design: bg #111214, surface #1a1b1e, surface-2 #232428, border #2c2d31, text #ececee / #a1a1a8 /
+  // #8e8e96)
   // surfaces: the page, what lies on it (header, navigation, cards, sheets, menus), and their steps
-  bg('white', 'surface', '#111b2e'),
-  bg('gray-50', 'surface-page', '#0b1426'),
-  bg('gray-100', 'surface-sunken', '#1a2740'),
-  bg('gray-200', 'surface-strong', '#26354d'),
-  bg('gray-400', 'surface-mark', '#7d8aa0'),
+  bg('white', 'surface', '#1a1b1e'),
+  bg('gray-50', 'surface-page', '#111214'),
+  bg('gray-100', 'surface-sunken', '#232428'),
+  bg('gray-200', 'surface-strong', '#2c2d31'),
+  bg('gray-400', 'surface-mark', '#7c7d85'),
   // toasts, tooltips and command blocks stay dark (06-web.md section 12.3a): a step lighter, so they stand out
-  bg('gray-900', 'surface-inverse', '#2a3a55'),
+  bg('gray-900', 'surface-inverse', '#2c2d31'),
   // text on a surface, from the strongest to the quietest
-  text('gray-900', 'text', '#f1f5fb'),
-  text('gray-800', 'text-emphasis', '#e3eaf4'),
-  text('gray-700', 'text-body', '#c9d3e1'),
-  text('gray-600', 'text-muted', '#a9b5c7'),
-  text('gray-500', 'text-subtle', '#97a4b8'),
+  text('gray-900', 'text', '#ececee'),
+  text('gray-800', 'text-emphasis', '#dcdce0'),
+  text('gray-700', 'text-body', '#c4c4ca'),
+  text('gray-600', 'text-muted', '#a1a1a8'),
+  text('gray-500', 'text-subtle', '#8e8e96'),
   // lines: `border` is also the colour of a border without a colour class (Tailwind's default)
-  border('gray-100', 'border-subtle', '#1a2740'),
-  { name: 'border', uses: { border: ['gray-200', 'DEFAULT'], stroke: ['gray-200'] }, dark: '#26354d' },
-  border('gray-300', 'border-strong', '#3a4a63'),
-  { name: 'border-control', uses: { border: ['gray-400'], decoration: ['gray-400'] }, dark: '#6b7a92' },
-  border('gray-900', 'border-emphasis', '#e3eaf4'),
+  border('gray-100', 'border-subtle', '#232428'),
+  { name: 'border', uses: { border: ['gray-200', 'DEFAULT'], stroke: ['gray-200'] }, dark: '#2c2d31' },
+  border('gray-300', 'border-strong', '#3a3b40'),
+  { name: 'border-control', uses: { border: ['gray-400'], decoration: ['gray-400'] }, dark: '#6a6b73' },
+  border('gray-900', 'border-emphasis', '#ececee'),
   // the accent: links, the active entry, chosen and informing parts
-  bg('blue-50', 'accent-surface', '#10294f'),
+  bg('blue-50', 'accent-surface', '#1b2841'),
   bg('blue-100', 'accent-surface-strong', '#163766'),
   bg('blue-200', 'accent-surface-heavy', '#1d4580'),
   text('blue-700', 'accent-text-soft', '#6aa5ff'),
@@ -175,14 +178,14 @@ function workPairs(pairs: readonly (readonly [string, string, string, string, st
 
 export const OWN_TOKENS: readonly OwnToken[] = [
   // the mark of a closed task (`ui/screens/tasks/StatusMark.tsx`): a filled disc with a check
-  { name: 'mark-closed', light: '#0b1426', dark: '#c9d3e1' },
-  { name: 'mark-closed-check', light: '#ffffff', dark: '#0b1426' },
+  { name: 'mark-closed', light: '#0b1426', dark: '#c4c4ca' },
+  { name: 'mark-closed-check', light: '#ffffff', dark: '#111214' },
   // the fill of the design's ghost button (the organization switch of the header, `shell/header/org-switcher.tsx`):
   // the surface in the light theme, one step lighter than the surface in the dark one (the prototype's `surface-2`
   // under `.btn-ghost` in theme-dark.css), so it stands out from the header as in the prototype
-  { name: 'ghost-surface', light: '#ffffff', dark: '#1a2740' },
+  { name: 'ghost-surface', light: '#ffffff', dark: '#232428' },
   // the letters of the start loader (`ui/app/BootLoader.tsx`)
-  { name: 'loader', light: '#072440', dark: '#dde5f0' },
+  { name: 'loader', light: '#072440', dark: '#dcdce0' },
   // the charts (`ui/charts/colors.ts`): canvas and SVG colours, read from the stylesheet when a chart is drawn
   { name: 'chart-series-1', light: '#1d4ed8', dark: '#7aa7ff', raw: true },
   { name: 'chart-series-2', light: '#b45309', dark: '#f0a04b', raw: true },
@@ -194,32 +197,32 @@ export const OWN_TOKENS: readonly OwnToken[] = [
   { name: 'chart-series-6', light: '#be185d', dark: '#f472b6', raw: true },
   { name: 'chart-preview-fill', light: '#eff6ff', dark: '#10294f', raw: true },
   { name: 'chart-preview-text', light: '#1e40af', dark: '#a9cdff', raw: true },
-  { name: 'chart-now', light: '#111827', dark: '#f1f5fb', raw: true },
+  { name: 'chart-now', light: '#111827', dark: '#ececee', raw: true },
   // uPlot's own defaults in the light theme, so its axes are drawn as before
-  { name: 'chart-axis', light: '#000', dark: '#c9d3e1', raw: true },
+  { name: 'chart-axis', light: '#000', dark: '#c4c4ca', raw: true },
   { name: 'chart-grid', light: 'rgba(0,0,0,0.07)', dark: 'rgba(255,255,255,0.12)', raw: true },
   // the shared parts of work management (ADR-906 section 10; WM-06, `ui/work/`). Every text pair has at least 4.5:1
   // and every icon colour at least 3:1 on the surface, in both themes (`tests/ui/work/tokens.test.ts`).
   // the lozenge of a status in the colour of its category: to do, in progress, completed
   ...workPairs([
-    ['work-todo', '#dde5f0', '#1d2a3d', '#3b4658', '#eef3fa'],
+    ['work-todo', '#dde5f0', '#1d2a3d', '#3a3b40', '#ececee'],
     ['work-progress', '#d4e5ff', '#0a4080', '#0a4080', '#d4e5ff'],
     ['work-done', '#dcfce7', '#166534', '#14532d', '#dcfce7'],
   ]),
   // the type icons of the five built-in types, the platform's own pairing of shape and colour
   { name: 'work-type-epic', light: '#4f46e5', dark: '#a5b4fc' },
   { name: 'work-type-story', light: '#0b57cf', dark: '#7db3ff' },
-  { name: 'work-type-task', light: '#566174', dark: '#a9b5c7' },
+  { name: 'work-type-task', light: '#566174', dark: '#a1a1a8' },
   { name: 'work-type-bug', light: '#dc2626', dark: '#f87171' },
-  { name: 'work-type-subtask', light: '#5f6b7a', dark: '#97a4b8' },
+  { name: 'work-type-subtask', light: '#5f6b7a', dark: '#8e8e96' },
   // the priority signal: the lit bars, the fourth level, the unlit bars
-  { name: 'work-priority', light: '#566174', dark: '#a9b5c7' },
+  { name: 'work-priority', light: '#566174', dark: '#a1a1a8' },
   { name: 'work-priority-urgent', light: '#dc2626', dark: '#f87171' },
-  { name: 'work-priority-off', light: '#c5d0de', dark: '#3a4a63' },
+  { name: 'work-priority-off', light: '#c5d0de', dark: '#3a3b40' },
   // the eight colour names of labels (ADR-455 section 3) for avatars, epic badges and own types: a surface and the text
   // on it; the text is also the stroke of an own type's icon
   ...workPairs([
-    ['work-gray', '#e5e9f0', '#374151', '#2a3a55', '#e3eaf4'],
+    ['work-gray', '#e5e9f0', '#374151', '#2c2d31', '#dcdce0'],
     ['work-red', '#fee2e2', '#991b1b', '#5c1f24', '#fecaca'],
     ['work-orange', '#ffedd5', '#9a3412', '#5a2a0e', '#fed7aa'],
     ['work-yellow', '#fef9c3', '#854d0e', '#4a3d0b', '#fef08a'],
@@ -263,4 +266,4 @@ export const SAME: Readonly<Record<string, string>> = {
 };
 
 /** The surface of each theme as the browser's `theme-color` (`surface` of the list above, as hex). */
-export const THEME_COLOR = { light: '#ffffff', dark: '#111b2e' } as const;
+export const THEME_COLOR = { light: '#ffffff', dark: '#1a1b1e' } as const;
