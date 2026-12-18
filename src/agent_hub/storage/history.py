@@ -571,6 +571,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "merge_grant": (Kept(WG, ("id",)),),
         "merge_request": (Kept(WG, ("id",)),),
         "merge_freeze": (Kept(ORG, ("org_id",)),),
+        # release approvals (ADR-1684, 20261218190614_release_approvals): never changed or deleted; the writer may only
+        # insert, and the trigger keeps a row an owner's statement would change
+        "release_approval": (Kept(WG, ("id",)),),
         # auto-fix of conflicts (ADR-1088, 20261214082911_pr_auto_fix): the setting of a pull request, overwritten by
         # a person's next change, and the hub's orders, which end by their state (autofix/store.py)
         "pr_fix_setting": (Kept(ORG, ("pull_id",)),),

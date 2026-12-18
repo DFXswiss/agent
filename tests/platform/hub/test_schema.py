@@ -1242,6 +1242,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("set_by", U),
         ("set_at", TS),
     ],
+    # two-key release approvals (ADR-1684, migration 20261218190614_release_approvals)
+    "release_approval": [
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("repo", T),
+        ("number", INT),
+        ("base", T),
+        ("head_sha", T),
+        ("credential_id", B),
+        ("approved_by", U),
+        ("signature", T),
+        ("created_at", TS),
+    ],
     # auto-fix of conflicts (ADR-1088 as reworked, migration 20261214082911_pr_auto_fix): a person's setting of a pull
     # request of the central state, the hub's orders and blocked conflicts, and the newest version decided
     "pr_fix_setting": [("pull_id", U), ("org_id", U), ("setting", T), ("set_by", U), ("set_at", TS)],
@@ -3213,6 +3227,9 @@ PLAINTEXT_ALLOWED = {
     # of the eight repositories of the owner's mandate in lower case (a CHECK of the table) - a name, never content
     ("merge_grant", "repo"),
     ("merge_request", "repo"),
+    # the repository of a release approval (ADR-1684, migration 20261218190614_release_approvals): one of the same
+    # eight repositories in lower case (a CHECK of the table) - a name, never content
+    ("release_approval", "repo"),
     # the address of a central executor's archive channel, routing metadata the executor reports from its setting
     # `ARCHIVE_URL` - an operator's host, never a user's content (ADR-538 section 4b point 3, migration
     # 20261216122457_central_channel)
@@ -4098,10 +4115,11 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table == "job_memory":
             # the timeline of an ended job is inserted once and kept (E-66, JOB-TIMELINE, 20261210090918_cpu_health)
             assert granted == {"SELECT", "INSERT"}, table
-        elif table in ("github_delivery", "task_mention", "task_due_day"):
+        elif table in ("github_delivery", "task_mention", "task_due_day", "release_approval"):
             # a verified GitHub delivery, append-only by its grant (E-66, ADR-798 A1.1, 0100_github_webhooks); a
             # mention is stored once and kept, append-only by its grant (E-66; ADR-906 section 9, migration
-            # 20261211180947_work_watchers); a due day the job reached likewise (20261216091853_work_dates)
+            # 20261211180947_work_watchers); a due day the job reached likewise (20261216091853_work_dates); a release
+            # approval is never changed or deleted (E-66, ADR-1684, 20261218190614_release_approvals)
             assert granted == {"SELECT", "INSERT"}, table
         elif table in ("github_hook", "github_delivery_count"):
             # a hook is retired, never deleted; the daily counters only grow (E-66, ADR-798 A1.2)

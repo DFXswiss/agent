@@ -419,6 +419,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("merge_grant", "wg_id = ANY(%(wgs)s)"),
     TableRule("merge_request", "wg_id = ANY(%(wgs)s)"),
     TableRule("merge_freeze", "org_id = %(org)s"),
+    # the release approvals of a workgroup (ADR-1684): inserted once, never changed
+    TableRule("release_approval", "wg_id = ANY(%(wgs)s)", append_only=True),
     TableRule("log_query", WG_ROWS),
     # the laptop bridge (ADR-904 stage S4a): the switch of the org's users, the releases to its workgroups and the
     # requests of its workgroups' sessions (their sealed answers, which only the workgroup's key holders open)

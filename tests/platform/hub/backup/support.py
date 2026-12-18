@@ -848,6 +848,14 @@ class Estate:
                 (new_id(), org, wg, "a" * 40, writer.id, new_id(), "c" * 40, now, now, now),
             ),
             (
+                # a release approval of a person with an approval passkey (ADR-1684, migration
+                # 20261218190614_release_approvals)
+                "INSERT INTO hub.release_approval (id, org_id, wg_id, repo, number, base, head_sha, credential_id,"
+                " approved_by, signature, created_at) VALUES (%s, %s, %s, 'dfxswiss/agent', 7, 'main', %s, %s, %s,"
+                " 'armored', %s)",
+                (new_id(), org, wg, "a" * 40, b"\x01\x02", writer.id, now),
+            ),
+            (
                 # the merge freeze of the organization (ADR-1660 section 6)
                 "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, %s)",
                 (org, writer.id, now),
