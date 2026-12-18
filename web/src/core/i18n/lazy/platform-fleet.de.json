@@ -219,5 +219,6 @@
   "landing.sort.vms": "VMs",
   "landing.sort.active": "Aktive Arbeit",
   "landing.attention": "Braucht Aufmerksamkeit",
-  "col.vms.short": "VMs"
+  "col.vms.short": "VMs",
+  "col.actions": "Aktionen"
 }

@@ -104,7 +104,8 @@ import { NameWithId } from '../../calm/NameWithId';
 import { Card } from '../../calm/Card';
 import { Meter } from '../../calm/Meter';
 import { OVERVIEW_LIMIT } from '../../calm/Overview';
-import { type Column, ResponsiveTable, type TableFooter, type TableSort } from '../../calm/ResponsiveTable';
+import { type Column, ResponsiveTable, ROW_HIT, type TableFooter, type TableSort } from '../../calm/ResponsiveTable';
+import { RowMenu } from '../../calm/RowMenu';
 import { StateLabel } from '../../calm/StateLabel';
 import { TimeLabel } from '../../calm/TimeLabel';
 import type { Tone } from '../../calm/tone';
@@ -508,14 +509,15 @@ function useDeviceItems(fleet: Fleet | null, names: KnownNames): readonly Device
   }, [fleet, names, t, units]);
 }
 
-/** The name of a device as the way to its page, with the copy control of its ID. A label shown without the hardware it
- *  also writes (`shortLabel`) keeps its whole text as the link's title. */
+/** The name of a device as the way to its page, in the plain look of a table's title (the copy control of its ID is
+ *  the row menu's "Copy ID"). A label shown without the hardware it also writes (`shortLabel`) keeps its whole text as
+ *  the link's title. */
 function DeviceName({ item }: { readonly item: DeviceItem }) {
   const { full } = item.shown;
   return (
-    <NameWithId name={item.name} id={item.device.device_id} testId="platform-fleet.device.name">
+    <span data-testid="platform-fleet.device.name">
       <Link
-        className={LINK}
+        className={ROW_HIT}
         to={devicePath(item.device)}
         data-testid="platform-fleet.device.link"
         data-source={item.shown.source}
@@ -524,9 +526,14 @@ function DeviceName({ item }: { readonly item: DeviceItem }) {
       >
         {item.name}
       </Link>
-    </NameWithId>
+    </span>
   );
 }
+
+/** The CPU of a device in percent: the newest sample of its host (`cpu_share`), else the CPU use of the hub's load
+ *  measurement (`load.cpu_pct`); null where the hub has neither. */
+const cpuPercent = (device: FleetDevice): number | null =>
+  device.cpu_share !== null ? Math.round(device.cpu_share * 100) : (device.load?.cpu_pct ?? null);
 
 /** The device's VMs as the hub lists them – the whole inventory – with its groups that hold any, in words; without
  *  them (`groups` false) on the device page, whose group disclosures carry the same counts (06-web.md §12.3b). */
@@ -678,7 +685,14 @@ function GlanceSum(props: {
 type Presence = 'online' | 'limited' | 'offline';
 const PRESENCE_TONE: Readonly<Record<Presence, Tone>> = { online: 'good', limited: 'warn', offline: 'bad' };
 export const presenceOf = (device: FleetDevice): Presence =>
-  !device.online ? 'offline' : device.capacity_low ? 'limited' : 'online';
+  !device.online ? 'offline' : device.capacity_low || nearlyFull(device) ? 'limited' : 'online';
+
+/** The prototype's threshold of a device that needs attention (used / total at 80 % or more, as on the devices page,
+ *  `devices/DeviceCard.tsx` `LIMITED_SHARE`), on the hub's figures: the occupied VM slots or the memory share. */
+const nearlyFull = (device: FleetDevice): boolean => {
+  const { vm_slots_total: total, vm_slots_free: free } = device.capacity;
+  return (total > 0 && (total - free) / total >= 0.8) || device.memory_use.share >= 0.8;
+};
 
 const TILE =
   'grid min-h-11 min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-gray-200 ' +
@@ -740,14 +754,14 @@ function useTotalFooter(total: HardwareTotal | null): TableFooter | undefined {
     label: t('platform-fleet.total'),
     cells: {
       name: (
-        <span className="flex min-w-0 flex-col" data-testid="platform-fleet.total.name">
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-4" data-testid="platform-fleet.total.name">
           <span className="font-semibold">{t('platform-fleet.total')}</span>
-          <span className="text-xs font-normal text-gray-600">
+          <span>
             {total.devices === 1
               ? t('platform-fleet.total.devices.one')
               : t('platform-fleet.total.devices.many', { count: units.number(total.devices) })}
           </span>
-          <span className="flex flex-col text-sm font-medium" data-testid="platform-fleet.total.glance">
+          <span className="flex flex-wrap gap-x-4" data-testid="platform-fleet.total.glance">
             <GlanceSum id="cores" text={cores} reported={total.cpus_devices} devices={total.devices} />
             <GlanceSum id="ram" text={ram} reported={total.memory_devices} devices={total.devices} />
           </span>
@@ -854,11 +868,11 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       header: t('monitoring.cpu'),
       kind: 'extra',
       cell: (item) =>
-        item.device.cpu_share === null ? (
+        cpuPercent(item.device) === null ? (
           <span data-testid="platform-fleet.device.cpu">–</span>
         ) : (
           <Meter
-            value={Math.round(item.device.cpu_share * 100)}
+            value={cpuPercent(item.device)!}
             max={100}
             label={t('platform-fleet.bar.cpu', { name: item.name })}
             testId="platform-fleet.device.cpu"
@@ -889,8 +903,28 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           <TimeLabel at={Date.parse(item.device.last_seen_at)} testId="platform-fleet.device.seen" />
         ),
     },
+    {
+      id: 'menu',
+      header: t('platform-fleet.col.actions'),
+      kind: 'menu',
+      cell: (item) => (
+        <RowMenu
+          name={item.name}
+          items={[
+            {
+              id: 'copy-id',
+              label: t('calm.copy-id'),
+              onSelect: () => void navigator.clipboard.writeText(item.device.device_id).catch(() => undefined),
+              testId: 'platform-fleet.device.copy-id',
+            },
+          ]}
+          testId="platform-fleet.device.menu"
+        />
+      ),
+    },
   ];
-  const filtered = presence !== null || search !== '' || kind !== '' || attention !== '';
+  // Reset where the prototype shows it: while a filter or an order is chosen
+  const filtered = presence !== null || search !== '' || kind !== '' || attention !== '' || sort !== null;
   return (
     <>
       <Truncated fleet={fleet} />
@@ -1012,7 +1046,6 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           getKey={deviceKey}
           rowAttributes={(item) => ({ ...deviceAttributes(item), 'data-presence': presenceOf(item.device) })}
           empty={items.length === 0 ? t('platform-fleet.empty') : t('platform-fleet.filter.none')}
-          {...(footer !== undefined && { footer })}
           {...(sort !== null && { sort })}
           onSort={(column) =>
             setSort({
@@ -1022,6 +1055,16 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           }
           testId="platform-fleet.devices"
         />
+        {/* the hub's sums of the listed devices: no row of the prototype's table, a quiet line below it */}
+        {footer !== undefined && (
+          <div
+            className="border-t border-gray-200 px-4 py-2 text-sm text-gray-600"
+            aria-label={footer.label}
+            data-testid="platform-fleet.total"
+          >
+            {footer.cells.name}
+          </div>
+        )}
         {rows.length > OVERVIEW_LIMIT && (
           <div className="px-4 py-2">
             <Link className={LINK} to={`${FLEET}/all`} data-testid="platform-fleet.show-all">

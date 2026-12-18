@@ -256,14 +256,19 @@ describe('platform overview: the landing page', () => {
       within(table)
         .getAllByRole('columnheader')
         .map((header) => header.textContent),
-    ).toEqual(['Device', 'State', 'Capacity', 'CPU', 'VMs', 'Last seen']);
+    ).toEqual(['Device', 'State', 'Capacity', 'CPU', 'VMs', 'Last seen', 'Actions']);
     // no sideways scrolling: the table has no frame of its own that scrolls
     expect(screen.queryByTestId('platform-fleet.devices.frame')).toBeNull();
     const [studio, other] = devices() as [HTMLElement, HTMLElement];
     const link = within(studio).getByTestId('platform-fleet.device.link');
     expect(link).toHaveTextContent(/^Mac Studio M5 Ultra$/);
     expect(link).toHaveAttribute('href', `/platform/fleet/${DEVICE}`);
-    expect(within(studio).getByRole('button', { name: 'Copy the ID of Mac Studio M5 Ultra' })).toBeInTheDocument();
+    // the name is plain (no underline, no copy control beside it); "Copy ID" is an item of the row menu
+    expect(link).not.toHaveClass('underline');
+    expect(within(studio).queryByRole('button', { name: 'Copy the ID of Mac Studio M5 Ultra' })).toBeNull();
+    fireEvent.click(within(studio).getByTestId('platform-fleet.device.menu.more'));
+    expect(within(studio).getByTestId('platform-fleet.device.copy-id')).toHaveTextContent('Copy ID');
+    fireEvent.click(within(studio).getByTestId('platform-fleet.device.menu.more'));
     expect(within(studio).getByTestId('platform-fleet.device.online')).toHaveTextContent(/^Online$/);
     expect(within(studio).getByTestId('platform-fleet.device.online')).toHaveAttribute('data-tone', 'good');
     expect(within(studio).queryByTestId('platform-fleet.device.state')).toBeNull();
@@ -287,7 +292,7 @@ describe('platform overview: the landing page', () => {
     expect(unnamed).toHaveAttribute('data-source', 'none');
     expect(unnamed).toHaveAttribute('data-number', '1');
     expect(
-      within(other).getByRole('button', { name: /Copy the ID of Device without a readable name · no. 1/ }),
+      within(other).getByRole('button', { name: /Actions for Device without a readable name · no. 1/ }),
     ).toBeVisible();
     expect(within(other).getByTestId('platform-fleet.device.paused')).toHaveTextContent(/^Paused$/);
     expect(within(other).getByTestId('platform-fleet.device.paused')).toHaveAttribute('data-tone', 'warn');
@@ -1399,9 +1404,9 @@ describe('platform overview: devices of one model and their work', () => {
       'Mac mini M4 · no. 1',
       'Device without a readable name · no. 1',
     ]);
-    // each name is also the accessible name of its bars and of its copy control
+    // each name is also the accessible name of its bars and of its row menu ("Copy ID" is an item of it)
     expect(screen.getByRole('img', { name: /^CPU use of Mac mini M4 · no. 2/ })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'Copy the ID of Mac mini M4 · no. 1' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Actions for Mac mini M4 · no. 1' })).toBeVisible();
     // the label its organization gives a device comes first, as soon as the admin's client verified it
     act(() => deviceLabel(w, DEVICE, 'Rack A', 300));
     await waitFor(() => expect(link(DEVICE)).toHaveTextContent(/^Rack A$/));
@@ -1517,7 +1522,7 @@ describe('platform overview: devices of one model and their work', () => {
       within(screen.getByRole('table'))
         .getAllByRole('columnheader')
         .map((header) => header.textContent),
-    ).toEqual(['Gerät', 'Zustand', 'Kapazität', 'CPU', 'VMs', 'Zuletzt gesehen']);
+    ).toEqual(['Gerät', 'Zustand', 'Kapazität', 'CPU', 'VMs', 'Zuletzt gesehen', 'Aktionen']);
     expect(tile('limited')).toHaveTextContent('Eingeschränkt');
     cleanup();
     // the full list keeps the active work and the groups of the VMs in German
@@ -1760,7 +1765,7 @@ describe('platform overview: live values first, short names and the total (after
     expect(link(8)).toHaveTextContent(/^Mac Studio M3 Ultra · no\. 1$/);
     expect([link(7).dataset.source, link(8).dataset.source]).toEqual(['label', 'hint']);
     // the copy control, the way to the device and the bars are named by the short name; still no ID on the page
-    expect(within(row(0)).getByRole('button', { name: 'Copy the ID of dfx02' })).toBeInTheDocument();
+    expect(within(row(0)).getByRole('button', { name: 'Actions for dfx02' })).toBeInTheDocument();
     expect(link(0)).toHaveAttribute('href', `/platform/fleet/${id(0)}`);
     expect(within(row(0)).getByRole('img', { name: 'CPU use of dfx02: 10 %' })).toBeInTheDocument();
     expect(screen.getByTestId('platform-fleet.screen').textContent).not.toMatch(UUID);
@@ -1775,16 +1780,13 @@ describe('platform overview: live values first, short names and the total (after
     // sums only: no share, no bar, no percentage in the row
     expect(within(total()).queryByRole('img')).toBeNull();
     expect(total().textContent).not.toMatch(/%/);
-    // the row stands after the rows, in its own row group, whatever the order
-    const last = () => {
-      const all = screen.getAllByRole('row');
-      return all[all.length - 1];
-    };
-    expect(last()).toBe(total());
-    expect(total().closest('tfoot')).not.toBeNull();
+    // a quiet line below the table (the prototype's table has no total row), whatever the order
+    const table = screen.getByRole('table', { name: 'Devices of the platform' });
+    expect(table).not.toContainElement(total());
+    expect(table.compareDocumentPosition(total()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     for (const column of ['name', 'name', 'vms', 'cpu', 'state']) {
       sortBy(column);
-      expect(last()).toBe(total());
+      expect(table.compareDocumentPosition(total()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     }
     expect(total()).toHaveAttribute('aria-label', 'Total');
   });

@@ -116,9 +116,7 @@ describe('workgroup screen', () => {
     const opener = within(opened(row())).getByTestId('workgroups.placement.open');
     expect(opener).toHaveTextContent('Where tasks run');
     act(() => release());
-    await waitFor(() =>
-      expect(within(row()).getByTestId('workgroups.item.placement')).toHaveTextContent(/^Automatic/),
-    );
+    await waitFor(() => expect(within(row()).getByTestId('workgroups.item.placement')).toHaveTextContent(/^Automatic/));
     expect(within(row()).getByTestId('workgroups.item.placement')).toHaveAttribute('data-device', '');
     // the hub's `default_stale`: the old default is named as no longer applied
     expect(within(row()).getByTestId('workgroups.item.stale')).toHaveTextContent(
