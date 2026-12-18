@@ -146,6 +146,7 @@ So, in every core repository with a release gate:
 - Every run of the gate posts only the statuses that changed (section 8 for the required run).
 
 This section changes only what the gate shows, and when; section 8 changes who starts the heavy suites of item 2 of section 4 in `DFXswiss/agent`.
+Section 10 shows the items in the job summary of the gate's run behind the one status `release gate` instead of a status each.
 
 ### 8. Amendment of 2026-12-16: green CI on the newest commit, the suites start by themselves
 
@@ -216,6 +217,32 @@ So, for the newest staging head and changing how section 8 starts the suites:
 - Only a push to `staging` starts it; an ordinary pull request gets no run and no gate job from it.
 - The statuses, the records, the required status `release gate`, the exact head and its comparison with case stay as
   in sections 7 and 8.
+
+### 10. Addendum of 2026-12-18: one status, the items in the job summary
+
+A user asked for a concise Checks display on the release pull request DFXswiss/agent#1560: next to the native jobs of
+the release suites, the gate added seven statuses (`release gate` and one per suite and record) that repeated what the
+jobs show.
+
+So, changing only how section 7 shows the items:
+
+- The gate creates one commit status on the head, `release gate`, the one `main`'s ruleset requires. Its description
+  says how many items passed and which are open (`N of M passed; waiting for: ...`) or the first that failed.
+- Its link opens the judging run, whose job summary lists every item - each light check, each heavy suite with its
+  progress, each record - with its kind, state, detail and deciding run, job log or comment, every job that did not
+  pass with a link to its log, and which reviews are still open.
+- The link carries a fragment of the digest of every item (`#gate-<digest>`): a changed detail posts the status again
+  with the link of the run that shows it; another evaluation of the same state posts nothing.
+- No item status (`release gate / <suite>`, `release gate / release review`, `release gate / Cloudflare security
+  review`) is created. A head that already carries one, posted by an older gate file (the file of `main` that the
+  required `pull_request` run uses until this change is released), keeps it updated under the rules of section 7, so it
+  never stands stale; GitHub deletes no status.
+- Every state, rule and link of section 7 stays: a suite not started or running and a record not posted are `pending`,
+  never `failure`; the overall status is `success` only when every item passed, on exactly the head.
+- GitHub limits what stays visible: the check run `release gate run` of the required `pull_request` run, the job
+  `release source branch`, the jobs of each called suite and the four jobs `report <suite>` remain checks of their own.
+  The gate's job cannot carry the name `release gate` (a skipped check run of that name would satisfy the required
+  status, section 7), and the jobs of a called workflow always show one by one.
 
 ## Consequences
 

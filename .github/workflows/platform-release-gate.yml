@@ -1,23 +1,31 @@
 # Stage 3 of the test and review protocol (docs/a38.md, "Test and review protocol"; ADR-1065, with the owner's
 # decision of 2026-12-14): the release gate of the release pull request staging -> main. Before every merge into main
 # the exact head of that pull request has a green run of each light check and of each heavy suite, a release review
-# record and a Cloudflare security review record. This workflow judges that and shows it on the head as commit
-# statuses: one per heavy suite (`release gate / <suite>`), one per record (`release gate / release review`,
-# `release gate / Cloudflare security review`) and the overall `release gate`. The ruleset of main requires the status
+# record and a Cloudflare security review record. This workflow judges that and shows it on the head as ONE commit
+# status, `release gate` (concise Checks, user request on DFXswiss/agent#1560): its description says how many of the
+# items passed and which are open or failed, and its link opens the judging run, whose job summary lists every item -
+# each light check, each heavy suite with its progress, each record - with its state, its detail and its deciding run,
+# job log or comment, and every job that did not pass with a link to its log. The ruleset of main requires the status
 # `release gate` from the source GitHub Actions; that status holds the merge (owner's choice "c" of 2026-12-16), since
 # the required `pull_request` run of this workflow always ends green unless it breaks. No check, status, job or workflow
 # name of it contains the name of the standard.
 #
-# The states of an item, on the head and with the deciding run (or comment) as its link: a heavy suite without a counted
-# run is `pending` ("not started - the release gate starts it on the next event"), its newest counted run queued,
-# waiting or in progress is `pending` ("running (attempt N)"; for a suite the release suites call: "queued (attempt N)"
-# or "running (attempt N): D of J jobs done, F not passed"), a newest run that succeeded with every job of its latest
-# attempt succeeded is `success`, anything else (failure, cancelled, timed out, skipped, a job that did not succeed) is
-# `failure` ("failed: <conclusion>; start a new run by hand"). A record kind without any entry is `pending` ("not
-# recorded yet"), one that passes the record rule below is `success`, a `fail` or a blocked entry is `failure` with its
-# fixed reason. The overall `release gate` is `success` only when every item (the light checks and the head included) is
-# `success`, `failure` when any item is `failure`, else `pending`. The light checks get no status of their own (their
-# push runs are checks of the head already); they count for the overall status.
+# An item status (`release gate / <suite>`, `release gate / release review`, `release gate / Cloudflare security
+# review`) is created on no head, and no ruleset requires one. A head that already carries one (posted by an older gate
+# file, such as the one of main that the release pull request's required run uses until this file is released) keeps
+# it updated under the same rules, so it never stands stale; GitHub deletes no status.
+#
+# The states of an item, in the summary and with the deciding run (or comment) as its link: a heavy suite without
+# a counted run is `pending` ("not started - the release gate starts it on the next event"), its newest counted run
+# queued, waiting or in progress is `pending` ("running (attempt N)"; for a suite the release suites call:
+# "queued (attempt N)" or "running (attempt N): D of J jobs done, F not passed"), a newest run that succeeded with
+# every job of its latest attempt succeeded is `success`, anything else (failure, cancelled, timed out, skipped, a job
+# that did not succeed) is `failure` ("failed: <conclusion>; start a new run by hand"). A record kind without any
+# entry is `pending` ("not recorded yet"), one that passes the record rule below is `success`, a `fail` or a blocked
+# entry is `failure` with its fixed reason. The overall `release gate` is `success` only when every item (the light
+# checks and the head included) is `success`, `failure` when any item is `failure`, else `pending` ("N of M passed;
+# waiting for: ..."): a review record not posted yet, like a suite not started or still running, is `pending`, never
+# `failure`.
 #
 # The status alone is forgeable. A commit status cannot be tied to one workflow file: every account that can push a
 # branch of this repository - a person or an agent - can add a workflow with a `push` or `pull_request` trigger and
@@ -91,11 +99,14 @@
 #
 # Statuses are posted only when they change (state, the description as posted - at most 140 characters - and the link
 # compared with the newest status of the context on the head; the link of an item is its deciding run, its comment or
-# the workflow's page, so a newer run that now decides is posted even with the same text, while the overall status
-# links this evaluation's own run and compares no link), so no run re-posts an unchanged status; their texts are
-# built from fixed words, workflow names, conclusions, attempt numbers, job counts and comment IDs only, never from a
-# comment, a title or a branch name. A judging run that breaks sets the overall `release gate` to `pending` ("could
-# not judge this head"), which blocks the merge (fail closed). The status belongs to the commit, so a newer head starts
+# the workflow's page, so a newer run that now decides is posted even with the same text; the overall status links
+# this evaluation's own run with a fragment `#gate-<digest>` of every item's state, detail and link, and only that
+# fragment is compared, so a change of any detail - a suite's progress, a newer deciding run - moves the link to the
+# run whose summary shows it, while another evaluation of the same state posts nothing), so no run re-posts an
+# unchanged status; the texts of statuses and summary are built from fixed words, workflow and job names, conclusions,
+# attempt numbers, job counts and comment IDs only, never from a comment, a title or a branch name. A judging run
+# that breaks sets the overall `release gate` to `pending` ("could not judge this head"), which blocks the merge (fail
+# closed). The status belongs to the commit, so a newer head starts
 # without one: a missing required status blocks the merge as well.
 #
 # Counted runs: for each light workflow (platform-static, platform-pr-check) and each heavy suite (test,
@@ -183,11 +194,12 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          import json, os, re, subprocess, sys, time
+          import hashlib, json, os, re, subprocess, sys, time
 
           CONTEXT = "release gate"
           # Every light workflow and every heavy suite of the agent row of stage 3 (file -> workflow name); every job of
-          # each must succeed. Only the heavy suites and the records get a status of their own.
+          # each must succeed. Only the overall `release gate` is created as a status; every item is a row of the job
+          # summary (an item status that already stands on a head is kept up to date).
           LIGHT = {"platform-static.yml": "platform-static", "platform-pr-check.yml": "platform-pr-check"}
           HEAVY = {
               "test.yml": "test",
@@ -224,6 +236,9 @@ jobs:
           POLL_SECONDS = 15
           APPEAR_SECONDS = 120
           PASSED_OVER = ("skipped", "cancelled")
+          LIGHT_KIND = "light check"
+          RECORD_KIND = "review record"
+          ICONS = {"success": "✅", "pending": "⏳", "failure": "❌"}
 
 
           class Superseded(Exception):
@@ -242,20 +257,36 @@ jobs:
               return [json.loads(line) for line in gh("api", "--paginate", path, "--jq", jq).splitlines() if line]
 
 
-          def item(name, context, state, description, url):
-              return {"name": name, "context": context, "state": state, "description": description[:LIMIT], "url": url}
+          def item(name, context, state, description, url, kind="heavy suite", failed=()):
+              """One item of the verdict. `failed` lists the jobs that did not pass as (name, conclusion, log link), for
+              the summary only."""
+              return {
+                  "name": name, "context": context, "state": state, "description": description[:LIMIT], "url": url,
+                  "kind": kind, "failed": list(failed),
+              }
+
+
+          def not_passed(jobs):
+              """The completed jobs of a list that did not succeed, as (name, conclusion, log link)."""
+              return [
+                  (str(job.get("name") or ""), str(job.get("conclusion")), job.get("html_url") or "")
+                  for job in jobs
+                  if job.get("status", "completed") == "completed" and job.get("conclusion") != "success"
+              ]
 
 
           def post(repo, sha, wanted, current, ordered=True):
               """Post the status of a context only when it differs from the newest one on the head, as posted: its state,
               its description and its link - a run or comment link, so a status never keeps the link of a run that no
-              longer decides. An entry that links this evaluation's own run (the overall status) compares no link,
-              since every evaluation is another run. Before it posts, a run that is superseded stops (`ordered`); the
-              fail-closed `pending` of a broken run is posted without that check, since a pending status never lets a
-              merge pass."""
-              own = wanted["url"] == os.environ.get("RUN_URL", "")
+              longer decides. An entry that links this evaluation's own run (the overall status) compares only the
+              link's fragment, the digest of every item, since every evaluation is another run. Before it posts, a run
+              that is superseded stops (`ordered`); the fail-closed `pending` of a broken run is posted without that
+              check, since a pending status never lets a merge pass."""
+              own = wanted["url"].partition("#")[0] == os.environ.get("RUN_URL", "")
               have = current.get(wanted["context"])
-              if have is not None and have[:2] == (wanted["state"], wanted["description"]) and (own or have[2] == wanted["url"]):
+              if have is not None and have[:2] == (wanted["state"], wanted["description"]) and (
+                  have[2].partition("#")[2] == wanted["url"].partition("#")[2] if own else have[2] == wanted["url"]
+              ):
                   return
               if ordered:
                   check_superseded(repo)
@@ -521,28 +552,31 @@ jobs:
               return cache[key]
 
 
-          def suite_item(repo, workflow, name, context, head, release, cache):
+          def suite_item(repo, workflow, name, context, head, release, cache, kind="heavy suite"):
               """The item of a light workflow or heavy suite at `head`: the newest counted run decides."""
               page = f"{os.environ.get('SERVER', 'https://github.com')}/{repo}/actions/workflows/{workflow}"
               runs = suite_runs(repo, workflow, head, release)
               if not runs:
-                  return item(name, context, "pending", NOT_STARTED, page)
+                  return item(name, context, "pending", NOT_STARTED, page, kind)
               run = max(runs, key=lambda entry: entry["id"])
               if run.get("called"):
                   return called_item(repo, run, name, context, cache)
               url = run.get("html_url") or page
               attempt = run.get("run_attempt") or 1
               if run.get("status") != "completed":
-                  return item(name, context, "pending", f"running (attempt {attempt})", url)
+                  return item(name, context, "pending", f"running (attempt {attempt})", url, kind)
               if run.get("conclusion") != "success":
-                  return item(name, context, "failure", f"failed: {run.get('conclusion')}; {RERUN}", url)
-              jobs = lines(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100", ".jobs[] | tojson")
+                  # the jobs that did not pass, for the summary's links to their logs (the verdict is already failure)
+                  failed = not_passed(jobs_of(repo, run, cache))
+                  return item(name, context, "failure", f"failed: {run.get('conclusion')}; {RERUN}", url, kind, failed)
+              jobs = jobs_of(repo, run, cache)
               if not jobs:
-                  return item(name, context, "failure", f"failed: no job; {RERUN}", url)
+                  return item(name, context, "failure", f"failed: no job; {RERUN}", url, kind)
               for job in jobs:
                   if job.get("conclusion") != "success":
-                      return item(name, context, "failure", f"failed: {job.get('conclusion')}; {RERUN}", url)
-              return item(name, context, "success", f"passed (attempt {attempt})", url)
+                      text = f"failed: {job.get('conclusion')}; {RERUN}"
+                      return item(name, context, "failure", text, url, kind, not_passed(jobs))
+              return item(name, context, "success", f"passed (attempt {attempt})", url, kind)
 
 
           def called_item(repo, run, name, context, cache):
@@ -561,13 +595,13 @@ jobs:
                   done = [job for job in mine if job.get("status") == "completed"]
                   failed = [job for job in done if job.get("conclusion") != "success"]
                   text = f"running (attempt {attempt}): {len(done)} of {len(mine)} jobs done, {len(failed)} not passed"
-                  return item(name, context, "pending", text, url)
+                  return item(name, context, "pending", text, url, failed=not_passed(failed))
               if not mine:
                   return item(name, context, "failure", f"failed: {run.get('conclusion') or 'no job'}; {RERUN}", url)
               for job in mine:
                   if job.get("conclusion") != "success":
                       text = f"failed: {job.get('conclusion')}; {RERUN}"
-                      return item(name, context, "failure", text, job.get("html_url") or url)
+                      return item(name, context, "failure", text, job.get("html_url") or url, failed=not_passed(mine))
               return item(name, context, "success", f"passed (attempt {attempt})", url)
 
 
@@ -620,35 +654,48 @@ jobs:
                           text = f"{newest_bad[2]} (comment {newest_bad[0]})"
                       else:
                           text = f"failed: record (comment {newest_bad[0]}) says {newest_bad[1]}"
-                      items.append(item(label, context, "failure", text, links.get(newest_bad[0], pull_url)))
+                      items.append(item(label, context, "failure", text, links.get(newest_bad[0], pull_url), RECORD_KIND))
                   elif entries:
                       newest = max(entries)
-                      items.append(item(label, context, "success", f"passed (comment {newest[0]})", links[newest[0]]))
+                      text = f"passed (comment {newest[0]})"
+                      items.append(item(label, context, "success", text, links[newest[0]], RECORD_KIND))
                   else:
-                      items.append(item(label, context, "pending", "not recorded yet", pull_url))
+                      # a review not recorded yet is open, never failed
+                      items.append(item(label, context, "pending", "not recorded yet", pull_url, RECORD_KIND))
               return items
+
+
+          def digest(items):
+              """A short fingerprint of every item's state, detail, link and jobs not passed: the fragment of the
+              overall status's link, so a changed detail moves the link to the run whose summary shows it."""
+              keys = [(e["name"], e["state"], e["description"], e["url"], e["failed"]) for e in items]
+              return hashlib.sha256(json.dumps(keys, sort_keys=True).encode()).hexdigest()[:12]
 
 
           def overall(repo, pull, items):
               """The overall `release gate`: success only when every item succeeded and the head is staging of this
-              repository, failure when any of them failed, else pending."""
-              url = os.environ.get("RUN_URL", "")
+              repository, failure when any of them failed, else pending. It links this run's summary."""
+              url = f"{os.environ.get('RUN_URL', '')}#gate-{digest(items)}"
               if pull["head"].get("ref") != "staging" or (pull["head"].get("repo") or {}).get("full_name") != repo:
-                  return item(CONTEXT, CONTEXT, "failure", "the head is not staging of this repository", url)
+                  return item(CONTEXT, CONTEXT, "failure", "the head is not staging of this repository", url, "")
               failed = [entry for entry in items if entry["state"] == "failure"]
               if failed:
-                  return item(CONTEXT, CONTEXT, "failure", f"{failed[0]['name']}: {failed[0]['description']}", url)
+                  return item(CONTEXT, CONTEXT, "failure", f"{failed[0]['name']}: {failed[0]['description']}", url, "")
               waiting = [entry["name"] for entry in items if entry["state"] != "success"]
               if waiting:
-                  return item(CONTEXT, CONTEXT, "pending", "waiting for: " + ", ".join(waiting), url)
-              return item(CONTEXT, CONTEXT, "success", "all suites and both records passed", url)
+                  passed = len(items) - len(waiting)
+                  text = f"{passed} of {len(items)} passed; waiting for: " + ", ".join(waiting)
+                  return item(CONTEXT, CONTEXT, "pending", text, url, "")
+              return item(CONTEXT, CONTEXT, "success", "all suites and both records passed", url, "")
 
 
           def judge(repo, pull, allowed):
               """Every item of the head and the overall verdict."""
               head = pull["head"]["sha"]
               release, cache = release_runs(repo, head), {}
-              items = [suite_item(repo, workflow, name, None, head, (), cache) for workflow, name in LIGHT.items()]
+              items = [
+                  suite_item(repo, workflow, name, None, head, (), cache, LIGHT_KIND) for workflow, name in LIGHT.items()
+              ]
               items += [
                   suite_item(repo, workflow, name, f"{CONTEXT} / {name}", head, release, cache)
                   for workflow, name in HEAVY.items()
@@ -661,21 +708,76 @@ jobs:
               return items, verdict
 
 
+          def cell(text):
+              """A table cell of the summary: one line, no column break."""
+              return " ".join(str(text).split()).replace("|", "/")
+
+
+          def summarize(text):
+              """Append Markdown to this run's job summary (the page the overall status links); without a summary file
+              (a run outside GitHub) it is printed only."""
+              path = os.environ.get("GITHUB_STEP_SUMMARY", "")
+              if not path:
+                  return
+              try:
+                  with open(path, "a", encoding="utf-8") as out:
+                      out.write(text.rstrip("\n") + "\n\n")
+              except OSError as error:
+                  print(f"release gate: the job summary was not written: {error}")
+
+
+          def report(pull, items, verdict):
+              """The job summary of one release pull request: the verdict, one row per item with its state, detail and
+              deciding link, and every job that did not pass with its log."""
+              head = pull["head"]["sha"]
+              out = [
+                  f"## {ICONS[verdict['state']]} release gate: {verdict['state']}",
+                  "",
+                  f"Release pull request [#{pull['number']}]({pull.get('html_url') or ''}) `staging` -> `main`,"
+                  f" head `{head}`.",
+                  "",
+                  f"**{cell(verdict['description'])}**",
+                  "",
+                  "| Item | Kind | State | Detail | Link |",
+                  "| --- | --- | --- | --- | --- |",
+              ]
+              for entry in items:
+                  link = f"[open]({entry['url']})" if entry["url"] else ""
+                  state = f"{ICONS[entry['state']]} {entry['state']}"
+                  out.append(
+                      f"| {cell(entry['name'])} | {entry['kind']} | {state} | {cell(entry['description'])} | {link} |"
+                  )
+              failed = [(entry["name"], job) for entry in items for job in entry["failed"]]
+              if failed:
+                  out += ["", "### Jobs that did not pass", ""]
+                  for name, (job, conclusion, url) in failed:
+                      log = f" - [log]({url})" if url else ""
+                      out.append(f"- {cell(name)}: `{cell(job)}` {cell(conclusion)}{log}")
+              open_records = [entry["name"] for entry in items if entry["kind"] == RECORD_KIND and entry["state"] == "pending"]
+              if open_records:
+                  out += ["", f"Open reviews ({', '.join(open_records)}) are pending, not failed: a listed recorder posts the record comment on the pull request."]
+              summarize("\n".join(out))
+
+
           def publish(repo, pull, allowed):
-              """Post every status that changed. A run that breaks sets the overall status to pending (fail closed)
+              """Post the overall status when it changed, and an item status only where one already stands on
+              the head; write the job summary. A run that breaks sets the overall status to pending (fail closed)
               before it ends red; a superseded run stops without a post."""
               head = pull["head"]["sha"]
               try:
                   items, verdict = judge(repo, pull, allowed)
                   current = statuses(repo, head)
-                  for entry in [*items, verdict]:
-                      if entry["context"]:
+                  report(pull, items, verdict)
+                  for entry in items:
+                      if entry["context"] and entry["context"] in current:
                           post(repo, head, entry, current)
+                  post(repo, head, verdict, current)
               except Superseded:
                   raise
               except Exception:
                   wanted = item(CONTEXT, CONTEXT, "pending", "could not judge this head; it is judged again on the next event", os.environ.get("RUN_URL", ""))
                   post(repo, head, wanted, {}, ordered=False)
+                  summarize(f"## ⏳ release gate: pending\n\nHead `{head}` could not be judged; see the log of this run.")
                   raise
 
 
@@ -720,6 +822,7 @@ jobs:
                   raise
               if not pulls:
                   print("release gate: no open release pull request staging -> main; nothing posted")
+                  summarize("No open release pull request `staging` -> `main`; nothing judged.")
                   return
               allowed = recorders()
               for pull in pulls:
@@ -736,6 +839,7 @@ jobs:
                   # a newer run judges the same state later; this run ends green, never cancelled, so no cancelled
                   # check run stays on the newest commit
                   print(f"release gate: superseded; run {newer.args[0]} judges")
+                  summarize(f"Superseded: the newer run {newer.args[0]} of the release gate judges; this run posted nothing more.")
                   return
               # every event ends green here, the required run included (owner's choice "c" of 2026-12-16): the merge
               # into main is held by the status `release gate`, never by this run's check
