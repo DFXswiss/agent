@@ -727,8 +727,8 @@ describe('task list and home', () => {
     const now = Date.UTC(2026, 11, 8, 12, 0, 0);
     const ago = (ms: number) => relativeTime(now - ms, { locale: 'en', timeZone: 'UTC', now });
     expect(ago(3 * 86_400_000)).toBe('3 days ago');
-    expect(ago(2 * 3_600_000)).toBe('2 hr. ago');
-    expect(ago(5 * 60_000)).toBe('5 min. ago');
+    expect(ago(2 * 3_600_000)).toBe('2 h ago');
+    expect(ago(5 * 60_000)).toBe('5 min ago');
     // never seconds: within a minute, and for a time just ahead of the clock, the label reads "now"
     expect(ago(12_000)).toBe('now');
     expect(ago(-5)).toBe('now');

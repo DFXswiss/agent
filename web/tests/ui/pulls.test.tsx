@@ -1103,7 +1103,7 @@ describe('situation view line', () => {
       ['linked', 'unreported'],
     ]);
     expect(shown[0]).toHaveTextContent(
-      "Conflict not told to the agent: the device of the task's session is offline · conflict reported 20 min. ago",
+      "Conflict not told to the agent: the device of the task's session is offline · conflict reported 20 min ago",
     );
     expect(shown[1]).toHaveTextContent('State not read: no device could read the pull request · last read');
     expect(shown[2]).toHaveTextContent('State not read: no device has reported on this pull request yet · linked');

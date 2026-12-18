@@ -1,5 +1,5 @@
-// Times of calm pages (ADR-796, 06-web.md section 12.4): never milliseconds. A list shows a relative label ("5 min.
-// ago", "yesterday", by locale through `Intl.RelativeTimeFormat`) with the exact local date and time on demand, a log
+// Times of calm pages (ADR-796, 06-web.md section 12.4): never milliseconds. A list shows a relative label ("5 min
+// ago", "yesterday", by locale through `Intl.RelativeTimeFormat`, the English minutes and hours in the prototype's words) with the exact local date and time on demand, a log
 // the absolute `HH:MM:SS` (the date in front when it is not today), and a reset the time left ("2 hr 14 min"). Only
 // formatting: every time is Unix milliseconds, the zone and the clock come from the caller.
 import type { I18n } from '../i18n';
@@ -37,10 +37,21 @@ function dayNumber(epochMs: number, timeZone: string): number {
   return Date.UTC(part('year'), part('month') - 1, part('day')) / DAY;
 }
 
+/** The prototype's English words of the minutes and hours (its `PROTO.time`: "12 min ago", "1 h ago", "in 5 min"),
+ *  where `Intl.RelativeTimeFormat` writes "12 min. ago" and "1 hr. ago"; German keeps the locale's own short form
+ *  ("vor 12 Min.", "vor 1 Std."). */
+const NEAR_UNITS = { minute: 'min', hour: 'h' } as const;
+
+function near(locale: Locale, format: Intl.RelativeTimeFormat, amount: number, unit: 'minute' | 'hour'): string {
+  if (locale !== 'en') return format.format(amount, unit);
+  const words = `${Math.abs(amount)} ${NEAR_UNITS[unit]}`;
+  return amount < 0 ? `${words} ago` : `in ${words}`;
+}
+
 /**
  * The relative label of a time: "now" within a minute, then whole minutes and hours, from 24 hours on calendar days of
- * the zone ("yesterday", "3 days ago"), then weeks, months and years. A time ahead reads the same way ("in 5 min.",
- * "tomorrow").
+ * the zone ("yesterday", "3 days ago"), then weeks, months and years; in English the minutes and hours in the
+ * prototype's words ("12 min ago", "1 h ago", `near`). A time ahead reads the same way ("in 5 min", "tomorrow").
  */
 export function relativeTime(epochMs: number, { locale, timeZone, now }: TimeOptions): string {
   const format = cached(
@@ -52,8 +63,8 @@ export function relativeTime(epochMs: number, { locale, timeZone, now }: TimeOpt
   const size = Math.abs(delta);
   const sign = delta < 0 ? -1 : 1;
   if (size < MINUTE) return format.format(0, 'second');
-  if (size < HOUR) return format.format(sign * Math.floor(size / MINUTE), 'minute');
-  if (size < DAY) return format.format(sign * Math.floor(size / HOUR), 'hour');
+  if (size < HOUR) return near(locale, format, sign * Math.floor(size / MINUTE), 'minute');
+  if (size < DAY) return near(locale, format, sign * Math.floor(size / HOUR), 'hour');
   // 24 hours and more within one calendar day (the day a clock is set back) are still a day apart
   const days = dayNumber(epochMs, timeZone) - dayNumber(now, timeZone) || sign;
   const count = Math.abs(days);

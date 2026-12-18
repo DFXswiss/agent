@@ -1239,7 +1239,7 @@ describe('agent tree', () => {
     // a closed task reads the hub's "Closed" and when it was finished: a relative time on the line, the exact local
     // time in the detail (never milliseconds)
     expect(within(entry('d')).getByTestId('attention.item.state')).toHaveTextContent(/^Closed$/);
-    expect(within(entry('d')).getByTestId('attention.item.since')).toHaveTextContent(/^Finished 1 hr\. ago$/);
+    expect(within(entry('d')).getByTestId('attention.item.since')).toHaveTextContent(/^Finished 1 h ago$/);
     expect(within(entry('d')).getByTestId('attention.item.since.exact')).toHaveTextContent(/11\/21\/2026, 11:00$/);
     fireEvent.click(within(entry('d')).getByTestId('attention.item.toggle'));
     await waitFor(() =>

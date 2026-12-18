@@ -770,7 +770,7 @@ describe('who used how much: one subscription', () => {
       'aria-valuetext',
       '40%',
     );
-    expect(within(facts).getByTestId('subusage.measured')).toHaveTextContent('Measured 5 min. ago');
+    expect(within(facts).getByTestId('subusage.measured')).toHaveTextContent('Measured 5 min ago');
     expect(within(facts).getByTestId('subusage.measured')).toHaveTextContent('Reset in 2 hr');
     expect(within(facts).queryByTestId('subusage.foreign')).toBeNull();
     expect(within(facts).queryByTestId('subusage.subscription.id')).toBeNull();

@@ -283,7 +283,7 @@ describe('TimeLabel', () => {
 
   it('is plain text inside another control', () => {
     mount(<TimeLabel at={NOW - 3 * 60 * MINUTE} now={NOW} timeZone={ZURICH} plain />);
-    expect(screen.getByTestId('calm.time')).toHaveTextContent(/^3 hr\. ago$/);
+    expect(screen.getByTestId('calm.time')).toHaveTextContent(/^3 h ago$/);
     expect(screen.getByTestId('calm.time').tagName).toBe('TIME');
     expect(screen.queryByRole('button')).toBeNull();
   });
@@ -292,9 +292,9 @@ describe('TimeLabel', () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
     mount(<TimeLabel at={NOW - 5 * MINUTE} />);
-    expect(screen.getByTestId('calm.time.toggle')).toHaveTextContent('5 min. ago');
+    expect(screen.getByTestId('calm.time.toggle')).toHaveTextContent('5 min ago');
     act(() => void vi.advanceTimersByTime(CLOCK_MS * 2));
-    expect(screen.getByTestId('calm.time.toggle')).toHaveTextContent('6 min. ago');
+    expect(screen.getByTestId('calm.time.toggle')).toHaveTextContent('6 min ago');
   });
 });
 

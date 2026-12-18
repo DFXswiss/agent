@@ -54,7 +54,7 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   // reachable by keyboard and by touch – shows the exact local time (C7)
   const activity = secondRow.getByTestId('tasks.row.activity');
   const exactTime = activity.getByTestId('tasks.row.activity.toggle');
-  await expect(exactTime).toHaveText(/^(now|\d+ min\. ago)$/);
+  await expect(exactTime).toHaveText(/^(now|\d+ min ago)$/);
   await expect(activity.locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
   await expect(secondRow.locator('a button')).toHaveCount(0);
   const box = (await exactTime.boundingBox())!;

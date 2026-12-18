@@ -819,8 +819,8 @@ describe('a task list row and the entry of a task outside a list', () => {
     expect(activity.querySelector('time')).toHaveAttribute('datetime', ACTIVITY);
     const toggle = screen.getByTestId('tasks.row.activity.toggle');
     expect(toggle.tagName).toBe('BUTTON');
-    expect(toggle.textContent).toBe('5 min. ago');
-    expect(toggle).toHaveAccessibleName('5 min. ago – show the exact time');
+    expect(toggle.textContent).toBe('5 min ago');
+    expect(toggle).toHaveAccessibleName('5 min ago – show the exact time');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
     // a full touch target
     expect(toggle).toHaveClass('min-h-11', 'min-w-11');
@@ -834,7 +834,7 @@ describe('a task list row and the entry of a task outside a list', () => {
     cleanup();
     // before that time the row carries no badge; a time ahead reads the same way
     mount(t, [{ path: '/', element: <TaskItem item={item({ now: Date.parse('2026-11-21T11:45:00.000Z') })} /> }], '/');
-    expect((await screen.findByTestId('tasks.row.activity.toggle')).textContent).toBe('in 10 min.');
+    expect((await screen.findByTestId('tasks.row.activity.toggle')).textContent).toBe('in 10 min');
     expect(screen.queryByTestId('tasks.row.no_pr')).toBeNull();
     cleanup();
     // the overview's row: the time is its last cell, labelled on a phone, outside the link that spans the other cells
@@ -913,7 +913,7 @@ describe('a task list row and the entry of a task outside a list', () => {
     const activity = screen.getByTestId('tasks.row.activity');
     expect(activity.parentElement).not.toHaveAttribute('title');
     expect(activity.querySelector('time')).toHaveAttribute('datetime', ACTIVITY);
-    expect(screen.getByTestId('tasks.row.activity.toggle').textContent).toBe('5 min. ago');
+    expect(screen.getByTestId('tasks.row.activity.toggle').textContent).toBe('5 min ago');
     expect(screen.getByTestId('tasks.row.activity.exact')).toBeEmptyDOMElement();
     fireEvent.click(screen.getByTestId('tasks.row.activity.toggle'));
     expect(screen.getByTestId('tasks.row.activity.exact').textContent).toBe(exact(ACTIVITY));

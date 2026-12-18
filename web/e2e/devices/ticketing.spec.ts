@@ -442,7 +442,7 @@ test('edits custom cells, filters a range and a date, groups by label and person
   // captured moments ago: a relative time without milliseconds (ADR-796 C7); a click on it shows the exact local date
   // and time to the minute beside it (the date of the locale, for example 12/07/2026 or 07.12.2026, then the time)
   const created = cellOf(runbook, 'created').getByTestId('table.value');
-  await expect(created.getByTestId('table.value.toggle')).toHaveText(/^(now|\d+ min\. ago)$/);
+  await expect(created.getByTestId('table.value.toggle')).toHaveText(/^(now|\d+ min ago)$/);
   await expect(created.getByTestId('table.value.exact')).toBeHidden();
   await created.getByTestId('table.value.toggle').click();
   await expect(created.getByTestId('table.value.exact')).toHaveText(/^\d{1,4}[./-]\d{1,2}[./-]\d{1,4},? \d{2}:\d{2}$/);

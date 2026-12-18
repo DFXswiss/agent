@@ -60,16 +60,16 @@ describe('relativeTime', () => {
 
   it('counts whole minutes and hours below a day', () => {
     expect(relative('de', NOW - 5 * MINUTE)).toBe('vor 5 Min.');
-    expect(relative('en', NOW - 5 * MINUTE)).toBe('5 min. ago');
+    expect(relative('en', NOW - 5 * MINUTE)).toBe('5 min ago');
     expect(relative('de', NOW - (HOUR - 1))).toBe('vor 59 Min.');
     expect(relative('de', NOW - 3 * HOUR)).toBe('vor 3 Std.');
-    expect(relative('en', NOW - 3 * HOUR - 59 * MINUTE)).toBe('3 hr. ago');
+    expect(relative('en', NOW - 3 * HOUR - 59 * MINUTE)).toBe('3 h ago');
     expect(relative('de', NOW - (DAY - 1))).toBe('vor 23 Std.');
   });
 
   it('reads a time ahead the same way', () => {
     expect(relative('de', NOW + 5 * MINUTE)).toBe('in 5 Min.');
-    expect(relative('en', NOW + 2 * HOUR)).toBe('in 2 hr.');
+    expect(relative('en', NOW + 2 * HOUR)).toBe('in 2 h');
     expect(relative('de', NOW + DAY)).toBe('morgen');
     expect(relative('en', NOW + DAY)).toBe('tomorrow');
     expect(relative('de', NOW + 800 * DAY)).toBe('in 2 Jahren');
