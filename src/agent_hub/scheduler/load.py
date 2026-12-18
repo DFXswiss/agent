@@ -84,6 +84,14 @@ with `Candidate.runs_model` False (`with_model`): an older runner reads past `mo
 default. So the hub places, moves (`elsewhere`) and resumes such a task only on a device that runs its model, and the
 task waits `device_outdated` while none does; one outdated device no longer holds back the choice of a model in the
 whole organization.
+
+A monitor's keys (ADR-940 section 2): for a task whose monitor may run and has a check, a device without a wrap of
+every workgroup key epoch the sealed check and the newest sealed state name counts with `keys` False
+(`with_monitor_keys`, `agent_hub.monitor.keys`) while a candidate the scheduler can choose holds them all (`usable`): a
+device assigned later holds only the epochs from its assignment on and would end every run with `key_missing`
+(monitor #1635 on 2026-12-18). Every decision of a session of a task (`decide` with `task`, `elsewhere`) applies it
+after the runtime and model filters; the monitor's own placement (`agent_hub.monitorops.placement`) passes its task
+too.
 """
 
 from __future__ import annotations
@@ -103,6 +111,7 @@ from agent_hub.device import runner_version
 from agent_hub.device.features import TASK_MODEL, outdated_devices
 from agent_hub.features import MAC_BOOKING, MULTI_AGENT, VM_CLASSES, Switches
 from agent_hub.macbooking import store as mac_store
+from agent_hub.monitor import keys as monitor_keys
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler import health, occupancy, settings
 from agent_hub.scheduler.core import (
@@ -359,6 +368,64 @@ def with_owner(connection: Connection, found: list[Candidate], owner: UUID | str
     ]
 
 
+def with_monitor_keys(
+    connection: Connection, found: list[Candidate], wg_id: UUID | str, task: UUID | str | None
+) -> list[Candidate]:
+    """The candidates for a session of `task`: when the task is an active monitor with a check, a device without a
+    wrap of every workgroup key epoch its sealed check and newest state name counts with `keys` False
+    (`agent_hub.monitor.keys`): it would end every run with `key_missing`. Only while a candidate the scheduler can
+    choose (`usable`: online, with the keys, at the minimum runner version, paid, running the task's model) holds them
+    all - else the candidates stay as they are, so the monitor never waits for a device that may never come. Called on
+    the candidates after the runtime and model filters (`decide`, `elsewhere`). Unchanged for any other task."""
+    if task is None:
+        return found
+    missing = _monitor_missing(connection, found, wg_id, task)
+    if not missing or not any(usable(item) and item.device_id not in missing for item in found):
+        return found
+    return [replace(item, keys=False) if item.device_id in missing else item for item in found]
+
+
+def usable(item: Candidate) -> bool:
+    """Whether the scheduler may choose the candidate on the points that do not depend on its room: online, with the
+    keys, at the minimum runner version, paid and running the task's model (`agent_hub.scheduler.core`, points 1-3)."""
+    return item.online and item.keys and not item.below_minimum and not item.unpaid and item.runs_model
+
+
+def _monitor_missing(connection: Connection, found: list[Candidate], wg_id: UUID | str, task: UUID | str) -> set[str]:
+    """The candidates with the keys that lack an epoch the task's monitor needs (`agent_hub.monitor.keys`)."""
+    epochs = monitor_keys.needed(connection, task)
+    return monitor_keys.lacking(connection, wg_id, [item.device_id for item in found if item.keys], epochs)
+
+
+@dataclass(frozen=True)
+class MonitorTask:
+    """The task of a monitor whose holders `monitor_holder` judges."""
+
+    task_id: UUID | str
+    wg_id: UUID | str
+    owner: UUID | str
+
+
+def monitor_holder(
+    connection: Connection, task: MonitorTask, source: Source, now: datetime, online_seconds: int
+) -> bool:
+    """Whether a usable candidate the task's session may move to off `source` holds every key epoch its monitor needs,
+    judged exactly as the move judges it (`elsewhere` with the task's model, as `agent_hub.failover.outdated.decision`
+    does): what `agent_hub.failover.keyless` checks before it takes a lock."""
+    rest = elsewhere(
+        connection,
+        task.wg_id,
+        source,
+        now,
+        task_id=task.task_id,
+        owner=task.owner,
+        online_seconds=online_seconds,
+        model=task_model(connection, task.task_id),
+    ).candidates
+    missing = _monitor_missing(connection, rest, task.wg_id, task.task_id)
+    return any(usable(item) and item.device_id not in missing for item in rest)
+
+
 PROGRAM = "SELECT agent_program FROM hub.task_combination WHERE task_id = %s"
 
 
@@ -520,6 +587,8 @@ def elsewhere(
             )
         }
         rest = [item for item in rest if item.device_id in own]
+    # ADR-940 section 5: a monitor's session only where its check's key epochs are held (`with_monitor_keys`)
+    rest = with_monitor_keys(connection, rest, wg_id, task_id if session else None)
     # a task whose program not every runner runs and that has no candidate left: no other device runs the program
     runtime = runtime_of(connection, task_id) if session and not rest else None
     return Inputs(rest, preferred if any(item.device_id == preferred for item in rest) else None, runtime)
@@ -590,4 +659,6 @@ def decide(
         return no_runtime(found.runtime)
     if not found.candidates:
         return without_device(connection, wg_id)
-    return choose(refreshed(connection, found.candidates), now=now, preferred=found.preferred)
+    # ADR-940 section 5: a monitor's session only where its check's key epochs are held (`with_monitor_keys`)
+    keyed = with_monitor_keys(connection, found.candidates, wg_id, task)
+    return choose(refreshed(connection, keyed), now=now, preferred=found.preferred)

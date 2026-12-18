@@ -7,7 +7,7 @@
 // the owner may give it a right of its own): the controls are shown to `manage`, which the settings page passes as
 // the hub's answer of who may manage merges (today the admins of the organization), and the hub refuses everyone else.
 // A grant for a release base (`staging`, `main`) is a release grant, said so beside the form.
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { type GrantList, listGrants, loadFreeze, revokeGrant, setFreeze, setGrant } from '../../core/merges/api';
 import { isBranch, isReleaseBase, type MergeFreeze, type MergeGrant } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
@@ -15,6 +15,7 @@ import { NameWithId } from '../calm/NameWithId';
 import { OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
 import { Disclosure } from '../calm/Disclosure';
 import { TimeLabel } from '../calm/TimeLabel';
+import { Picker } from '../lists/Picker';
 import type { RowProps } from '../lists/WindowedList';
 import { useI18n } from '../i18n';
 import { knownPersonName } from '../names/names';
@@ -136,6 +137,34 @@ function GrantList({ items }: { readonly items: readonly GrantItem[] }) {
   );
 }
 
+/** One person a grant may name, as a choice of the form's searchable picker (ADR-086: the members grow with the
+ *  organization). */
+interface PersonChoice {
+  readonly id: string;
+  readonly name: string;
+  readonly group: string;
+  readonly chosen: boolean;
+  readonly choose: (id: string) => void;
+}
+
+const choiceKey = (item: PersonChoice): string => item.id;
+const choiceText = (item: PersonChoice): string => item.name;
+
+function PersonRow({ item }: RowProps<PersonChoice>) {
+  return (
+    <label className="flex min-h-11 items-center gap-2 text-sm">
+      <input
+        type="radio"
+        name={item.group}
+        checked={item.chosen}
+        onChange={() => item.choose(item.id)}
+        data-testid="merge.grants.person.choice"
+      />
+      {item.name}
+    </label>
+  );
+}
+
 function GrantForm({
   candidates,
   org,
@@ -158,6 +187,17 @@ function GrantForm({
   const untilAt = until === '' ? null : new Date(until);
   const untilValid = untilAt === null || !Number.isNaN(untilAt.getTime());
   const valid = candidates.includes(person) && REPO.test(repo) && isBranch(base) && untilValid;
+  const choices = useMemo(
+    () =>
+      candidates.map((candidate) => ({
+        id: candidate,
+        name: knownPersonName(t, directory, candidate) ?? t('merge.person.unknown'),
+        group: `${id}-person`,
+        chosen: candidate === person,
+        choose: setPerson,
+      })),
+    [candidates, t, directory, id, person],
+  );
   return (
     <form
       className="flex flex-col gap-2"
@@ -168,22 +208,26 @@ function GrantForm({
       }}
     >
       <h4 className="text-sm font-semibold">{t('merge.grants.add')}</h4>
-      <label className="flex flex-col gap-1 text-sm" htmlFor={`${id}-person`}>
-        {t('merge.grants.person')}
-        <select
-          id={`${id}-person`}
-          className={FIELD}
-          value={person}
-          onChange={(event) => setPerson(event.target.value)}
-          data-testid="merge.grants.person"
-        >
-          {candidates.map((candidate) => (
-            <option key={candidate} value={candidate}>
-              {knownPersonName(t, directory, candidate) ?? t('merge.person.unknown')}
-            </option>
-          ))}
-        </select>
-      </label>
+      {/* Enter in the picker's search field narrows the list, never submits the grant form (implicit submission) */}
+      <fieldset
+        className="flex flex-col gap-1 text-sm"
+        data-testid="merge.grants.person"
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.type === 'search') {
+            event.preventDefault();
+          }
+        }}
+      >
+        <legend>{t('merge.grants.person')}</legend>
+        <Picker
+          items={choices}
+          getKey={choiceKey}
+          text={choiceText}
+          Row={PersonRow}
+          testId="merge.grants.person"
+          label={t('merge.grants.person.search')}
+        />
+      </fieldset>
       <label className="flex flex-col gap-1 text-sm" htmlFor={`${id}-repo`}>
         {t('merge.grants.repo')}
         <input

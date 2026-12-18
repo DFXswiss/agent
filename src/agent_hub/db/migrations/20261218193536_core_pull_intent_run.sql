@@ -1,4 +1,4 @@
--- 20261218185801_core_pull_intent_run: the runs of the recorded GitHub writes of the hub's pull request orchestration (ADR-1661 step 5), append-only
+-- 20261218193536_core_pull_intent_run: the runs of the recorded GitHub writes of the hub's pull request orchestration (ADR-1661 step 5), append-only
 --
 -- The job `prflow.live` (`agent_hub.prflow.live`) carries out a recorded intent of `hub.core_pull_intent` that is a
 -- GitHub write of the hub (`agent_hub.prflow.plan.WRITES`) through the hub's writer, once, and records how it ended:

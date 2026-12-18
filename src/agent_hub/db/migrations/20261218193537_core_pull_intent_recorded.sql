@@ -1,4 +1,4 @@
--- 20261218185802_core_pull_intent_recorded: an index of the recorded intents by their time, for the live job of ADR-1661 step 5
+-- 20261218193537_core_pull_intent_recorded: an index of the recorded intents by their time, for the live job of ADR-1661 step 5
 -- transaction: none
 --
 -- The live job of the hub's pull request orchestration (`agent_hub.prflow.live`, ADR-1661 step 5) reads the GitHub
