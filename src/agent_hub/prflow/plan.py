@@ -14,8 +14,9 @@ them:
   merged pull request. Never for the push runs of a branch of the chain (they are the light checks themselves).
 - `draft_hold`: a Ready pull request whose assessment holds it (`Assessment.holds`) goes back to draft, as the guard
   returns a pull request to draft on a blocking failure today.
-- `status`: the hub's explaining status `CONTEXT` on the head, with the planner's explanation; one per head and
-  explanation, so a changed explanation is a new record and an unchanged one none.
+- `status`: the hub's explaining status `CONTEXT` on the head, with the planner's explanation, whenever it differs
+  from the one the head carries (`Done.status`); its attempt counts the head's statuses, so an explanation that
+  returns to an earlier text is a new record, and an unchanged one none.
 - `review_1`, `review_2`, `fix_review`: the review runs and their fixes the hub orders (today the coordinator's jobs,
   ADR-1417 section 5); the session or the hub's review runner carries them out.
 - `ci_dispatch`: the light checks of the head after a clean Review 1 (ADR-902), once per head, never for a fork's
@@ -98,6 +99,11 @@ class Done:
     """The head got its one `ci_recover`."""
     light_seen: bool = False
     """A light check run of the head exists (any state)."""
+    status: str | None = None
+    """The explanation the newest `status` intent of the view's head carried."""
+    status_writes: int = 0
+    """How many `status` intents the view's head got: the attempt of the next one, so an explanation that returns to
+    an earlier text is written again."""
 
 
 @dataclass(frozen=True)
@@ -171,7 +177,8 @@ def plan(
         return _bounded(wanted, budget, explanation)
     if step.kind != "off_route" and assessment is not None and assessment.head_sha == view.head_sha:
         _transitions(view, assessment, step, done=done, now=now, want=want)
-    want("status", attempt=explanation, description=explanation)
+    if explanation != done.status:
+        want("status", attempt=f"{done.status_writes}:{explanation}", description=explanation)
     return _bounded(wanted, budget, explanation)
 
 

@@ -132,6 +132,9 @@ The job of step 2 runs outside every request, each pull request in a statement o
 - Every commit must be verified by GitHub.
 - A change of `.github/`, a workflow, an action, the owners file or the trusted pipeline files is refused: it needs a person's reviewed path.
 - A fork's head is never pushed into a branch of the repository, where its workflow files would run with the repository's secrets; the planner gives a fork's head no CI either.
+- A path that is no plain repository path (absolute, with a `.` or `..` segment, a backslash or a control character) fails closed like a protected one.
+- Since the employee cannot change `.github/`, the branch keeps the workflow files of its base.
+- The light checks still run the scripts of the employee's branch after Review 1, as they run a session's today; a light workflow therefore holds no deploy or production secret, which part 5 checks per repository before the migration.
 
 ## Consequences
 

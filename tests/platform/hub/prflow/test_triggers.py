@@ -151,6 +151,13 @@ def test_bot_records_carry_no_authority_once_migrated() -> None:
     assert (result.acts, result.evidence, result.restricts) == (False, False, False)
 
 
+def test_records_holds_and_approvals_do_not_act_today() -> None:
+    for name in ("bot:PR-GUARD:A38:v1", "label:waits-for", "event:pull_request_review", "command:unknown"):
+        result = authority(triggers.Classified(triggers.BY_NAME[name]), migrated=False)
+        assert not result.acts, name
+    assert authority(classify_comment("<!-- PR-GUARD:CI-AUTH:v1 -->"), migrated=False).acts
+
+
 def test_today_commands_still_act_while_not_migrated() -> None:
     assert authority(classify_comment("/agent-ci run " + "a" * 40), migrated=False).acts
     assert authority(classify_label("ci"), migrated=False).acts

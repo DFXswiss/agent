@@ -43,6 +43,8 @@ class Trigger:
     """The workflows (`.github/workflows/<file>`) and modules that act on it today."""
     today: str
     migrated: Migrated
+    acts_today: bool = True
+    """It starts or permits something today (a record that only reports, a hold and a GitHub approval do not)."""
 
 
 TRIGGERS: tuple[Trigger, ...] = (
@@ -59,6 +61,7 @@ TRIGGERS: tuple[Trigger, ...] = (
         (),
         "nothing today; any other slash command a person or a bot types",
         "ignored",
+        acts_today=False,
     ),
     Trigger(
         "label:ci",
@@ -73,6 +76,7 @@ TRIGGERS: tuple[Trigger, ...] = (
         ("src/agent_hub/openpulls/store.py", "src/agent_hub/notices/pull.py"),
         "the pull request waits for a named person (ADR-1517)",
         "hold",
+        acts_today=False,
     ),
     Trigger(
         "evidence:A38-REVIEW:v1",
@@ -108,6 +112,7 @@ TRIGGERS: tuple[Trigger, ...] = (
         ("src/agent_cli/a38_guard.py",),
         "the guard's assessment comment",
         "ignored",
+        acts_today=False,
     ),
     Trigger(
         "bot:PR-GUARD:LIFECYCLE:v1",
@@ -115,6 +120,7 @@ TRIGGERS: tuple[Trigger, ...] = (
         ("src/agent_cli/a38_guard.py",),
         "the guard's Ready and draft transitions",
         "ignored",
+        acts_today=False,
     ),
     Trigger(
         "bot:PR-GUARD:CI-AUTH:v1",
@@ -143,6 +149,7 @@ TRIGGERS: tuple[Trigger, ...] = (
         (),
         "a GitHub approval; no rule reads it (ADR-1137 section 5), branch protection may",
         "ignored",
+        acts_today=False,
     ),
     Trigger(
         "event:workflow_dispatch",
@@ -249,7 +256,7 @@ def authority(classified: Classified, *, migrated: bool) -> Authority:
     if trigger is None:
         return Authority(False, False, False, "no_trigger")
     if not migrated:
-        acts = trigger.kind in {"command", "label", "event"} and trigger.migrated != "hold" and not classified.truncated
+        acts = trigger.acts_today and not classified.truncated
         return Authority(acts, trigger.kind == "evidence", trigger.migrated == "hold", "github_today")
     if trigger.migrated == "evidence":
         return Authority(False, not classified.truncated, False, "evidence_validated_by_hub")

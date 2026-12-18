@@ -188,5 +188,13 @@ def test_workflows_and_trusted_configuration_need_a_person(path: str) -> None:
     assert decide(request(paths=("src/ok.py", path))) == "protected_path"
 
 
+@pytest.mark.parametrize(
+    "path",
+    ["", "/etc/passwd", "src/../.github/workflows/x.yml", "./.github/x.yml", "a//b", "a\\b", "a\nb", "src/./x.py"],
+)
+def test_a_path_that_is_no_plain_repository_path_fails_closed(path: str) -> None:
+    assert decide(request(paths=(path,))) == "protected_path"
+
+
 def test_a_path_that_only_looks_alike_is_allowed() -> None:
     assert decide(request(paths=("docs/github/notes.md", "src/.github_helper.py"))) == "allowed"

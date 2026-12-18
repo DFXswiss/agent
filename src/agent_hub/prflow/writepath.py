@@ -26,7 +26,8 @@ installation writes only the one ref this check allowed, as a fast-forward to ex
 - `not_fast_forward`: the new head does not contain the current one.
 - `unsigned_commit`: a commit GitHub does not show as verified.
 - `protected_path`: a change of `.github/`, a workflow, an action, the owners file or the trusted pipeline and policy
-  files (`PROTECTED_PATHS`); such a change needs a person's reviewed path, not an employee's scoped write.
+  files (`PROTECTED_PATHS`); such a change needs a person's reviewed path, not an employee's scoped write. A path
+  that is no plain repository path fails closed the same way.
 
 An allowed request names the ref, the expected and the new head, and whether the pull request opens as draft (always,
 for `create_draft`).
@@ -99,7 +100,7 @@ class WriteRequest:
     """The repository the commits were pushed from."""
     commits: tuple[Commit, ...]
     paths: tuple[str, ...]
-    """The paths the new commits change, as names only."""
+    """The paths the new commits change, as names only; a rename names both its old and its new path."""
     issued_at: datetime
 
 
@@ -148,6 +149,13 @@ def protected_ref(branch: str, chain: Chain, protected: Sequence[str]) -> bool:
 
 
 def protected_path(path: str) -> bool:
+    """A path of `PROTECTED_PATHS`, or one that is no plain repository path (empty, absolute, with a `.` or `..`
+    segment, a backslash or a control character): such a path fails closed."""
+    segments = path.split("/")
+    if not path or "\\" in path or any(ord(char) < 0x20 or ord(char) == 0x7F for char in path):
+        return True
+    if any(segment in {"", ".", ".."} for segment in segments):
+        return True
     return any(path == prefix or path.startswith(prefix) for prefix in PROTECTED_PATHS)
 
 

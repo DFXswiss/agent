@@ -193,6 +193,23 @@ def test_a_changed_explanation_is_a_new_status() -> None:
     assert [intent.kind for intent in second.intents] == ["review_2", "status"]
 
 
+def test_an_explanation_that_returns_is_written_again() -> None:
+    """A -> B -> A: the head shows B, so A is a new status, not a key already recorded."""
+    first = plan(view(), assessment(review1="missing"), FULL, Done(), now=NOW, budget=10)
+    keys = {intent.key for intent in first.intents}
+    done = Done(keys=frozenset(keys), status="review1_missing", status_writes=1)
+    second = plan(view(), assessment(review1="defects"), FULL, done, now=NOW, budget=10)
+    keys |= {intent.key for intent in second.intents}
+    assert [intent.kind for intent in second.intents] == ["fix_review", "status"]
+    done = Done(keys=frozenset(keys), status="review1_defects", status_writes=2)
+    third = plan(view(), assessment(review1="missing"), FULL, done, now=NOW, budget=10)
+    assert [(intent.kind, intent.detail.get("description")) for intent in third.intents] == [
+        ("status", "review1_missing")
+    ]
+    unchanged = Done(keys=frozenset(keys), status="review1_missing", status_writes=3)
+    assert plan(view(), assessment(review1="missing"), FULL, unchanged, now=NOW, budget=10).intents == ()
+
+
 def test_keys_name_pull_request_head_kind_and_attempt() -> None:
     keys = {
         intent_key(REPO, 7, HEAD, "status", "a"),
