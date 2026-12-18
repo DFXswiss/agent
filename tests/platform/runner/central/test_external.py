@@ -634,6 +634,38 @@ def test_onbuild_and_heredocs_are_no_recipe(text: str) -> None:
         external.check_dockerfile(text.encode())
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        f'FROM rust{PIN}\nCOPY --fr"om"=busybox /x /y\n',
+        f'FROM rust{PIN}\nRUN --mo"unt"=type=bind,from=alpine,target=/s true\n',
+    ],
+)
+def test_a_flag_only_buildkit_reads_is_checked(text: str) -> None:
+    """`_check_instruction` reads the flags twice (Review 2 at 66451148: a mutation that kept one reading survived).
+    BuildKit's reading (`builder_flags`) finds a flag name in quotes that no word of the line shows."""
+    assert external.builder_flags('--fr"om"=busybox /x /y')[1] == ["--from=busybox"]
+    words = '--fr"om"=busybox /x /y'.split()  # noqa: SIM905 - the words `_check_instruction` reads
+    assert not any(word.startswith("--from=") for word in words)
+    with pytest.raises(Refused, match=external.FROM_UNPINNED):
+        external.check_dockerfile(text.encode())
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"FROM rust{PIN}\nCOPY -- --from=busybox /x /y\n",
+        f"FROM rust{PIN}\nRUN -- --mount=from=alpine,target=/s true\n",
+    ],
+)
+def test_a_flag_only_the_stricter_reading_finds_is_checked(text: str) -> None:
+    """The other reading of `_check_instruction`: every word of the line, stricter than BuildKit, which takes a word
+    after `--` for an argument (`builder_flags` reads no flag there)."""
+    assert external.builder_flags("-- --from=busybox /x /y")[1] == []
+    with pytest.raises(Refused, match=external.FROM_UNPINNED):
+        external.check_dockerfile(text.encode())
+
+
 def test_the_default_escape_and_a_comment_like_it_pass() -> None:
     external.check_dockerfile(f"# escape=\\\nFROM rust{PIN}\nCOPY \\\n    --from=0 /x /y\n".encode())
     external.check_dockerfile(f"FROM rust{PIN}\n# escape=`\n".encode())  # no directive after the first instruction

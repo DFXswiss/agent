@@ -236,6 +236,27 @@ def test_an_external_rule_needs_no_record_only_an_executor_with_the_socket(
         assert not store.holds(connection, UUID(executor.id), "registry-1.docker.io", "example-builds")
 
 
+BUILD_OF_VERSION = "01a27e33-0000-7000-8000-00000000b001"
+
+
+def test_only_a_held_external_version_publishes_a_digest(
+    desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any
+) -> None:
+    """`store._external` (Review 2 at 66451148): the build's own rule version decides; a version the hub does not hold
+    is no external rule, so its `published` takes no digest (fails closed)."""
+
+    def build(version: int) -> loop.Build:
+        return loop.Build(BUILD_OF_VERSION, RULE_ID, version, "api-beta", "example-org/api", HEAD, loop.PUBLISH)
+
+    with records(executor) as connection:
+        assert not store._external(connection, build(1))  # a branch rule
+        wired[0] = {**item(), "rule": EXTERNAL_RULE}
+        assert store._external(connection, build(1))
+        assert not store._external(connection, build(2))  # the hub holds no version 2: neither newest nor stored
+        wired[:] = []
+        assert not store._external(connection, build(1))  # the rule is gone: no version at all
+
+
 def test_a_branch_rule_still_needs_its_records_and_ignores_the_socket(
     desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any
 ) -> None:
