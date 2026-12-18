@@ -450,12 +450,14 @@ def _first_placement(keys: Keys) -> dict[str, list[float]]:
         stayed,
     )
     with keys.hub.pool.connection() as connection:
-        found = limits.ordered_before(connection, UUID(stayed), STAYED)
+        # timed from the first call on, its result checked after
+        before: list[Any] = []
+        figures[f"_ORDERED at the newest of {STAYED} orders on one access (limits.ordered_before)"] = _slowest(
+            lambda: before.append(limits.ordered_before(connection, UUID(stayed), STAYED))
+        )
+        found = before[0]
         assert found is not None
         assert found[2] is False
-        figures[f"_ORDERED at the newest of {STAYED} orders on one access (limits.ordered_before)"] = _slowest(
-            lambda: limits.ordered_before(connection, UUID(stayed), STAYED)
-        )
     keys.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", stayed)
     placed: list[str] = []
 
@@ -496,10 +498,12 @@ def _after_only(keys: Keys, codex: str, own: str, now: datetime) -> dict[str, li
     owners = sorted({str(row[1]) for row in found})
     read = [limits.own_key(found, FAMILY) for found in owners] + [limits.own_key(found) for found in owners]
     with keys.hub.pool.connection() as connection:
-        assert occasions.unserved(connection, read, keys.hub.config) == without
+        # timed from the first call on, its result checked after
+        unserved: list[Any] = []
         figures["occasions.unserved (own:<family>:<owner>)"] = _slowest(
-            lambda: occasions.unserved(connection, read, keys.hub.config)
+            lambda: unserved.append(occasions.unserved(connection, read, keys.hub.config))
         )
+        assert unserved[0] == without
     return figures
 
 
@@ -519,10 +523,30 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
     with keys.hub.pool.connection() as connection:
         facts = access.facts_of(connection, codex, now, keys.hub.config.platform_root_key)
         assert facts is not None
-        ordered = limits.ordered(connection, session, 1)
+        # timed from the first call on; the checks of the results and of the plans come after the timed calls
+        results: dict[str, list[Any]] = {"ordered": [], "refused": []}
+        figures = {
+            "_ORDERED (limits.ordered)": _slowest(
+                lambda: results["ordered"].append(limits.ordered(connection, session, 1))
+            ),
+            "_PLACED": _slowest(lambda: connection.execute(limits._PLACED, (session,)).fetchone()),
+            "_REFUSED_ORDER": _slowest(
+                lambda: results["refused"].append(connection.execute(limits._REFUSED_ORDER, (session, 1)).fetchone())
+            ),
+            "_SESSIONS (limits.sessions_on)": _slowest(lambda: limits.sessions_on(connection, [own, api])),
+            "_SESSIONS waiting": _slowest(lambda: limits.sessions_on(connection, [own], waiting=True)),
+            "_UNDECIDED (limits.undecided)": _slowest(lambda: limits.undecided(connection, now)),
+            "_RENEWED (limits._renewed_since)": _slowest(
+                lambda: limits._renewed_since(connection, own, now - timedelta(hours=1))
+            ),
+            "limits.refused": _slowest(lambda: limits.refused(connection, own, UUID(keys.device.id), now)),
+            "limits.active": _slowest(lambda: limits.active(connection, [own], now)),
+            "access.program_step": _slowest(lambda: access.program_step(connection, facts)),
+        }
+        ordered = results["ordered"][0]
         assert ordered is not None
         assert ordered[0] == own
-        assert connection.execute(limits._REFUSED_ORDER, (session, 1)).fetchone() == (own,)
+        assert results["refused"][0] == (own,)
         assert limits.sessions_on(connection, [own]) == [session]
         # the reads of the live sessions' orders start from the live sessions: their plans read hub.session through
         # the index session_live (migration 20261215134311_session_live) and never scan the table
@@ -537,20 +561,6 @@ def test_the_second_programs_limit_statements_answer_within_100_ms_at_production
                 continue
             assert scans == [], nodes
             assert any(node.get("Index Name") == "session_live" for node in nodes), nodes
-        figures = {
-            "_ORDERED (limits.ordered)": _slowest(lambda: limits.ordered(connection, session, 1)),
-            "_PLACED": _slowest(lambda: connection.execute(limits._PLACED, (session,)).fetchone()),
-            "_REFUSED_ORDER": _slowest(lambda: connection.execute(limits._REFUSED_ORDER, (session, 1)).fetchone()),
-            "_SESSIONS (limits.sessions_on)": _slowest(lambda: limits.sessions_on(connection, [own, api])),
-            "_SESSIONS waiting": _slowest(lambda: limits.sessions_on(connection, [own], waiting=True)),
-            "_UNDECIDED (limits.undecided)": _slowest(lambda: limits.undecided(connection, now)),
-            "_RENEWED (limits._renewed_since)": _slowest(
-                lambda: limits._renewed_since(connection, own, now - timedelta(hours=1))
-            ),
-            "limits.refused": _slowest(lambda: limits.refused(connection, own, UUID(keys.device.id), now)),
-            "limits.active": _slowest(lambda: limits.active(connection, [own], now)),
-            "access.program_step": _slowest(lambda: access.program_step(connection, facts)),
-        }
     figures["access.decide (pinned session)"] = _slowest(lambda: _decide(keys, codex, now, again=True))
     # the device's outbox (`POST /v1/device/outbox`, an open call of ADR-1191 section 5) with the items whose handlers
     # read the orders and limits this change touches (`agent_hub.models.outbox`: `limits.ordered`, `observe`,

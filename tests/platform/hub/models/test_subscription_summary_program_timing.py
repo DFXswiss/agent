@@ -201,6 +201,16 @@ def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms
     span = history.checked(course["since"], course["until"], course["step"], keys.hub.clock())
     user = UUID(writer.id)
     with keys.hub.pool.connection() as connection:
+        # timed from the first call on; the checks of the rows and of the plans come after the timed calls
+        rows: list[Any] = []
+        figures["history.own_rows (24 h span)"] = _slowest(
+            lambda: rows.append(history.own_rows(connection, user, span))
+        )
+        if not BEFORE:
+            figures["history.own_rows (24 h span, with the families)"] = _slowest(
+                lambda: rows.append(history.own_rows(connection, user, span, families=True))
+            )
+        assert all(rows), rows
         # the samples before the span: read through the partial indexes of hub.credential, never the whole table
         params = {**history._params(span), "user": user}
         statements = {"OWN_BEFORE": history.OWN_BEFORE}
@@ -210,12 +220,6 @@ def test_the_summary_with_the_second_programs_subscription_answers_within_100_ms
             nodes = _plan(connection, statement, params)
             print(f"\nPLAN {name}: {json.dumps(_brief(nodes))}")
             assert [node for node in nodes if _scans_credential(node)] == [], nodes
-        assert history.own_rows(connection, user, span)
-        figures["history.own_rows (24 h span)"] = _slowest(lambda: history.own_rows(connection, user, span))
-        if not BEFORE:
-            figures["history.own_rows (24 h span, with the families)"] = _slowest(
-                lambda: history.own_rows(connection, user, span, families=True)
-            )
     figures.update(_pushes(keys))
     if not BEFORE:  # this change's own statements (module docstring)
         figures.update(_after_only(keys))
@@ -290,19 +294,23 @@ def _after_only(keys: Keys) -> dict[str, list[float]]:
     now = keys.hub.clock()
     with keys.hub.pool.connection() as connection:
         platform = platform_state(connection, keys.hub.config.platform_root_key)
-        found = store.family_records(connection, writer)
+        # timed from the first call on; each series' results are checked after it
+        records: list[Any] = []
+        figures = {"store.family_records": _slowest(lambda: records.append(store.family_records(connection, writer)))}
+        found = records[0]
         assert [str(item.identity.id) for item in found] == [PROGRAM]
         identities = [item.identity for item in found]
+        figures["verdict.verdicts (the second program's record)"] = _slowest(
+            lambda: verdict_rule.verdicts(connection, writer, identities, platform)
+        )
+        rows: list[Any] = []
+        figures["summary.program_rows"] = _slowest(
+            lambda: rows.append(summary.program_rows(connection, writer, now, platform))
+        )
         # the record is signed under the writer's `CK` epoch: the rows the routes read verify it
-        [row] = summary.program_rows(connection, writer, now, platform)
+        [row] = rows[0]
         assert row.verdict == verdict_rule.VERIFIED
-        return {
-            "store.family_records": _slowest(lambda: store.family_records(connection, writer)),
-            "verdict.verdicts (the second program's record)": _slowest(
-                lambda: verdict_rule.verdicts(connection, writer, identities, platform)
-            ),
-            "summary.program_rows": _slowest(lambda: summary.program_rows(connection, writer, now, platform)),
-            "history.record_family_reading (UPSERT_SAMPLE)": _slowest(
-                lambda: history.record_family_reading(connection, writer, FAMILY)
-            ),
-        }
+        figures["history.record_family_reading (UPSERT_SAMPLE)"] = _slowest(
+            lambda: history.record_family_reading(connection, writer, FAMILY)
+        )
+        return figures
