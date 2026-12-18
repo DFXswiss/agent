@@ -519,6 +519,33 @@ def test_the_end_of_the_run_waits_for_its_threads_and_names_one_that_still_runs(
     assert "late statement" not in "\n".join(lines)
 
 
+def test_the_end_of_the_run_waits_for_daemon_threads_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A daemon thread started during the run (the hub's bus or load watch are such threads) is waited for like any
+    other: its slow statement shortly after the last test fails the run in every worker, and one still running after
+    the grace time is named - the exit check of the process would come too late for an xdist controller."""
+    router = statement_budget.Router()
+    monkeypatch.setattr(statement_budget, "ROUTER", router)
+    monkeypatch.setattr(statement_budget, "GRACE_SECONDS", 2.0)
+    release = threading.Event()
+
+    def late() -> None:
+        time.sleep(0.2)
+        router.filter(_record(WRITTEN))
+
+    finishing = threading.Thread(target=late, name="late daemon", daemon=True)
+    stuck = threading.Thread(target=release.wait, name="stuck daemon", daemon=True)
+    finishing.start()
+    stuck.start()
+    try:
+        lines = statement_budget.finish(SimpleNamespace())  # type: ignore[arg-type]
+    finally:
+        release.set()
+        stuck.join()
+    assert WRITTEN in lines
+    assert "thread 'stuck daemon' still runs after the last test" in "\n".join(lines)
+    assert "late daemon" not in "\n".join(lines)
+
+
 def test_the_end_of_the_run_waits_for_a_busy_executor_and_names_one_still_busy(monkeypatch: pytest.MonkeyPatch) -> None:
     """A worker of an executor (the scheduler's signal workers, for example) that took its job from the queue has an
     empty queue but is busy: the end of the run waits until every job submitted before has finished, proven by no-ops

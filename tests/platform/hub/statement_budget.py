@@ -11,11 +11,12 @@ up (`begin`) and close it after the last one is torn down (`end`): every record 
 the window is open - in the setup and teardown of its fixtures of every scope, in its call, from any thread - fails
 the test with each statement, owner and duration. A record made while no window is open - at collection, between
 two tests, in a thread of an earlier test or a process-wide executor - fails the next test; one made after the last
-test fails the run (`finish`, `Plugin.pytest_sessionfinish`, also for xdist workers, whose lines the controller takes in
-`Plugin.pytest_testnodedown`), after it waited a bounded time for the threads started during the run and named every
-one still running; one made later still ends the process with status 1 at its exit (`at_exit`). There is no tolerance,
-no retry and no marker that lets a test opt out. A hub process a test starts writes the same line to its stderr;
-`fail_on_slow_statements` fails the test on each such line of it, wherever it stands in the line.
+test fails the run (`finish`, `Plugin.pytest_sessionfinish`, also for xdist workers, whose lines the controller
+takes in `Plugin.pytest_testnodedown`), after it waited a bounded time for the threads started during the run, daemon
+threads included, and named every one still running; one made later still ends the process with status 1 at its exit
+(`at_exit`). There is no tolerance, no retry and no marker that lets a test opt out. A hub process a test starts
+writes the same line to its stderr; `fail_on_slow_statements` fails the test on each such line of it, wherever it
+stands in the line.
 
 **A second channel.** A logger can be switched off and on again within a test (`disabled`, a removed filter, a
 replaced `isEnabledFor`), and a record that is never made reaches no filter. So the window also reads the hub's own
@@ -486,16 +487,16 @@ def drained(
 
 
 def settle() -> list[str]:
-    """Wait up to `GRACE_SECONDS` in all for the threads started during the run (not daemons): a plain thread until it
-    ends, the workers of an executor until every job submitted before has finished (`drained`); the names of those still
-    running after it: a slow statement they make later would be seen only at the process's exit, which an xdist
-    controller does not read."""
+    """Wait up to `GRACE_SECONDS` in all for the threads started during the run, daemon threads included: a plain or
+    daemon thread until it ends, the workers of an executor until every job submitted before has finished (`drained`);
+    the names of those still running after it: a slow statement they make later would be seen only at the process's
+    exit, which an xdist controller does not read, and a daemon thread may not even reach that exit."""
     deadline = time.monotonic() + GRACE_SECONDS
     alive: list[str] = []
     executors: dict[ThreadPoolExecutor, list[threading.Thread]] = {}
     plain: list[threading.Thread] = []
     for thread in threading.enumerate():
-        if thread is threading.current_thread() or thread in _BASELINE or thread.daemon:
+        if thread is threading.current_thread() or thread in _BASELINE:
             continue
         executor = executor_of(thread)
         if executor is not None:
@@ -533,8 +534,8 @@ def settle() -> list[str]:
 def at_exit() -> None:
     """The last check, when the interpreter exits (after its non-daemon threads and executor workers have ended): a
     slow statement made after `finish` is written to stderr and the process exits with status 1. An xdist controller
-    has the worker's result before this runs, so the run's own check is `finish`: `settle` leaves no thread of the run
-    running unnamed, and this only catches work started after it (a daemon thread's)."""
+    has the worker's result before this runs, so the run's own check is `finish`: `settle` leaves no thread of the run,
+    daemon or not, running unnamed, and this only catches work started after it."""
     lines = ROUTER.drain()
     if lines:
         sys.stderr.write(report(lines) + "\n  (made after the end of the run)\n")
