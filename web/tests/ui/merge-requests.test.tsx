@@ -354,9 +354,14 @@ describe('merge through the hub', () => {
     serveEmpty(t);
     let up = false;
     t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: [request(t, { state: 'refused' })], cut: false }));
-    t.client.on(auditPath(t), () => {
+    t.client.on(auditPath(t), (_body, target) => {
       if (!up) throw new HubError('unavailable', 503);
-      return { rows: [auditRow(REQUEST_ID, { event: 'refused', state: 'refused' })], next_before: 'more' };
+      // the first page holds the row, every later page none, and there are always more pages than a history reads
+      const first = !target.includes('before=');
+      return {
+        rows: first ? [auditRow(REQUEST_ID, { event: 'refused', state: 'refused' })] : [],
+        next_before: 'more',
+      };
     });
     renderSection(t);
     const failed = await screen.findByTestId('merge.history.failed');

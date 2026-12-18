@@ -164,7 +164,10 @@ def test_every_command_ends_while_the_switch_is_off(tool: Tool, hub: HubFake, ac
             before = len(hub.requests)
             found = tool.run(*argv)[1]
             assert (found["error"], found["reason"]) == ("hub_refused", "merge_requests_off"), (features, argv)
-            assert set(asked_paths(hub)[before:]) <= {"/v1/config"}
+            # nothing of merges is asked: only the switch (and the tool's own account reads, such as /v1/agent/me)
+            asked = asked_paths(hub)[before:]
+            assert "/v1/config" in asked
+            assert not [p for p in asked if "merge" in p or "/pulls/" in p or p.endswith("/audit")], asked
 
 
 # --- the exact target and the request ---
