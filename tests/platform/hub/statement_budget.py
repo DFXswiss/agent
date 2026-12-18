@@ -20,12 +20,20 @@ each such line of it, wherever it stands in the line.
 of a fixture runs to prepare or remove its data, outside any request and outside the test's call. Such code runs inside
 `fixture_setup(<name>)`. A slow statement counts as fixture setup only when all of these hold where its record is made:
 the marker of `fixture_setup` is set in the context, the test is in its setup or teardown phase (never its call,
-`IN_CALL`), and the statement has no owner (`agent_hub.http.timing.CURRENT` is empty: no request, job, signal, thread
-or task of the hub runs it, so its line names `(unattributed)`). Such a statement does not fail the test but stays
+`IN_CALL`), the statement has no owner (`agent_hub.http.timing.CURRENT` is empty: no request, job, signal, thread or
+task of the hub runs it, so its line names `(unattributed)`), and no code of the hub stands on the stack that runs it
+other than its connection plumbing (`PLUMBING`): a job, route or helper of the hub called straight from a fixture has
+no owner either, but it is hub work, so it fails. Such a statement does not fail the test but stays
 visible: its `hub.statement` line is written as always, the test gets the warning `SlowFixtureStatement` (pytest's
 warnings summary, with the test's ID) and the user property `slow_fixture_statement` (the JUnit report). Every other
 slow statement fails: one inside a request, one of a job or task, one of unknown origin, one in the call phase also
-under the marker, one of another thread that does not carry the marker. No pattern of statements decides it.
+under the marker, one of another thread that does not carry the marker, one the hub's own code runs. No pattern of
+statements decides it.
+
+**Origin.** Every line of a statement the hub's timing wrote (`statement_done`) names where it was run, read from the
+stack of the thread that ran it (`origin`): the innermost code of the hub outside its plumbing (`hub ...`), or `hub
+none` when there is none, and the innermost frames of the tests (`test ...`). A failure and a report of fixture setup
+carry it, so each slow statement is told apart as a test's own SQL or as hub work by evidence, not by its text.
 
 Only a test of the timing machinery itself makes a statement slow on purpose (`pg_sleep` on the server) to prove that
 the line is written. It takes exactly the records it caused with `SlowStatements.take`, which fails when they are
@@ -37,6 +45,7 @@ from __future__ import annotations
 
 import atexit
 import contextlib
+import functools
 import json
 import logging
 import os
@@ -48,7 +57,9 @@ import warnings
 from collections.abc import Callable, Iterable, Iterator
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path
+from types import FrameType
 
 import pytest
 
@@ -68,6 +79,72 @@ IN_CALL = threading.Event()
 phase counts as fixture setup."""
 COLLECTOR = pytest.StashKey["SlowStatements"]()
 """The collector of the running test (`begin`)."""
+
+_THIS = os.path.realpath(__file__)
+_TIMING = os.path.realpath(timing.__file__)
+_HUB_SOURCE = os.path.dirname(os.path.dirname(_TIMING))
+"""`src/agent_hub`."""
+PLUMBING = frozenset({_TIMING, os.path.join(_HUB_SOURCE, "db", "pool.py")})
+"""The hub's connection plumbing: the timing of a statement and the pool. A frame of it says nothing about who runs a
+statement, so `origin` passes over it."""
+_TESTS = os.path.dirname(os.path.dirname(os.path.dirname(_THIS)))
+"""`tests`."""
+_REPO = os.path.dirname(_TESTS)
+TEST_FRAMES = 3
+"""How many frames of the tests `origin` names, innermost first."""
+ORIGIN = "statement_budget_origin"
+"""The attribute of a `hub.statement` record that holds its `Origin` (`stamp`)."""
+
+
+@functools.cache
+def _real(filename: str) -> str:
+    return os.path.realpath(filename)
+
+
+@dataclass(frozen=True)
+class Origin:
+    """Where a slow statement was run (module docstring, "Origin"): the innermost frame of the hub's own code outside
+    its plumbing (`hub`, None when there is none) and the innermost frames of the tests (`tests`)."""
+
+    hub: str | None
+    tests: tuple[str, ...]
+
+    def text(self) -> str:
+        return f"[hub {self.hub or 'none'}; test {' < '.join(self.tests) or 'none'}]"
+
+
+def _where(frame: FrameType, path: str, root: str) -> str:
+    return f"{os.path.relpath(path, root)}:{frame.f_lineno} in {frame.f_code.co_name}"
+
+
+def origin(frame: FrameType | None) -> Origin:
+    """The `Origin` of the statement whose record is made in `frame`'s thread, read from `frame` outwards."""
+    hub: str | None = None
+    tests: list[str] = []
+    while frame is not None and (hub is None or len(tests) < TEST_FRAMES):
+        path = _real(frame.f_code.co_filename)
+        if path in PLUMBING or path == _THIS:
+            pass
+        elif path.startswith(_HUB_SOURCE + os.sep):
+            hub = hub or _where(frame, path, os.path.dirname(_HUB_SOURCE))
+        elif path.startswith(_TESTS + os.sep) and len(tests) < TEST_FRAMES:
+            tests.append(_where(frame, path, _REPO))
+        frame = frame.f_back
+    return Origin(hub, tuple(tests))
+
+
+def stamp(record: logging.LogRecord) -> None:
+    """Give a record that `statement_done` wrote its `Origin`, read in the thread that writes it; once."""
+    if hasattr(record, ORIGIN) or record.funcName != "statement_done" or _real(record.pathname) != _TIMING:
+        return
+    setattr(record, ORIGIN, origin(sys._getframe(1)))
+
+
+def describe(record: logging.LogRecord) -> str:
+    """The message of a slow statement's record with its `Origin` where `stamp` gave it one."""
+    found: Origin | None = getattr(record, ORIGIN, None)
+    message = record.getMessage()
+    return message if found is None else f"{message} {found.text()}"
 
 
 class SlowFixtureStatement(UserWarning):
@@ -102,6 +179,9 @@ def setup_of(record: logging.LogRecord) -> str | None:
         return None
     if not record.getMessage().startswith(UNOWNED):
         return None
+    found: Origin | None = getattr(record, ORIGIN, None)
+    if found is None or found.hub is not None:  # no stack read, or the hub's own code ran it
+        return None
     return name
 
 
@@ -126,6 +206,7 @@ class SlowStatements(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         if slow(record):
+            stamp(record)
             fixture = setup_of(record)
             with self._lock_records:
                 if fixture is None:
@@ -177,6 +258,7 @@ class Router(logging.Filter):
 
     def filter(self, record: logging.LogRecord) -> bool:
         if slow(record):
+            stamp(record)
             with self._lock:
                 if self.current is not None:
                     self.current.filter(record)  # classified in the thread and context that wrote it
@@ -187,7 +269,7 @@ class Router(logging.Filter):
     def open(self, collector: SlowStatements) -> None:
         """Open the window of a test: the statements kept outside so far move to its collector."""
         with self._lock:
-            collector.outside = [record.getMessage() for record in self.outside]
+            collector.outside = [describe(record) for record in self.outside]
             self.outside.clear()
             self.current = collector
 
@@ -198,7 +280,7 @@ class Router(logging.Filter):
 
     def drain(self) -> list[str]:
         with self._lock:
-            messages = [record.getMessage() for record in self.outside]
+            messages = [describe(record) for record in self.outside]
             self.outside.clear()
         return messages
 
@@ -265,7 +347,7 @@ def fail_on(collector: SlowStatements, *, attached: bool = True) -> None:
     longer attached at the test's end (`detach`), or when the timing logger is `disabled` (its records never reach a
     filter): each of the last two would hide every later overrun. A level or `logging.disable` cannot hide one
     (`_always_warns`)."""
-    left = [record.getMessage() for record in collector.records]
+    left = [describe(record) for record in collector.records]
     before = [f"{line} (made outside any test's window before this test)" for line in collector.outside]
     if left or before:
         pytest.fail(report(before + left), pytrace=False)
@@ -278,7 +360,7 @@ def fail_on(collector: SlowStatements, *, attached: bool = True) -> None:
 def report_setup(collector: SlowStatements, item: pytest.Item | None = None) -> list[str]:
     """Make each slow statement of fixture setup visible with the test: the warning `SlowFixtureStatement` and, with
     `item`, its user property `slow_fixture_statement`; the lines, each with its fixture."""
-    lines = [f"fixture {name}: {record.getMessage()}" for name, record in collector.setup_records]
+    lines = [f"fixture {name}: {describe(record)}" for name, record in collector.setup_records]
     for line in lines:
         warnings.warn(
             SlowFixtureStatement(f"slow statement of fixture setup, reported (not failed): {line}"), stacklevel=2

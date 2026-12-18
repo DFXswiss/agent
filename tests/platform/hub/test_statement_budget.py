@@ -12,19 +12,23 @@ import json
 import logging
 import logging.config
 import os
+import re
 import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import patch
 
 import pytest
 
 from agent_hub.http import timing
+from agent_hub.platform import invites
 from tests.platform.hub import statement_budget
 
 WRITTEN = 'hub.statement owner="GET /v1/x" ms=176.0 statement=23e5e1f7f52f sql="COMMIT"'
+_HERE = re.escape("tests/platform/hub/test_statement_budget.py")
 
 
 def _written(sql: str) -> str:
@@ -219,6 +223,30 @@ def module_seed() -> None:
     _slow("INSERT INTO module_seed VALUES (?)")
 
 
+class _Connection:
+    """A connection whose every statement is slow, as the hub's pool reports it."""
+
+    def execute(self, query: str, params: Any = None) -> SimpleNamespace:
+        _slow(query)
+        return SimpleNamespace(fetchone=lambda: None)
+
+
+@pytest.fixture
+def hub_code_in_marked_seed() -> None:
+    """A fixture whose marked setup calls the hub's own code straight, outside any request or job: the statement has no
+    owner, but it is hub work, so the marker does not apply."""
+    with statement_budget.fixture_setup("hub_code_in_marked_seed"):
+        assert invites.invites_open(_Connection()) is False  # type: ignore[arg-type]
+
+
+@pytest.fixture
+def unread_in_marked_seed() -> None:
+    """A fixture whose marked setup writes a slow statement's line that no stack was read for (not `statement_done`'s
+    own record): nothing proves where it ran, so it fails."""
+    with statement_budget.fixture_setup("unread_in_marked_seed"):
+        timing.LOG.warning(_line("SELECT unread"))
+
+
 def test_a_slow_statement_inside_a_request_fails(slow_statements: statement_budget.SlowStatements) -> None:
     with _owner(timing.Owner("GET", "/v1/tasks/{task}")):
         _slow("SELECT in_request")
@@ -256,7 +284,9 @@ def test_only_marked_fixture_setup_outside_a_request_is_reported_and_not_failed(
     item = SimpleNamespace(user_properties=[])
     with pytest.warns(statement_budget.SlowFixtureStatement, match="fixture marked_seed: hub.statement owner="):
         lines = statement_budget.report_setup(slow_statements, item)  # type: ignore[arg-type]
-    assert lines == [f"fixture marked_seed: {record.getMessage()}"]
+    assert lines == [f"fixture marked_seed: {statement_budget.describe(record)}"]
+    # the evidence that it is the fixture's own SQL: no code of the hub on its stack, the fixture's line on it
+    assert re.search(rf"\[hub none; test {_HERE}:\d+ in _slow < {_HERE}:\d+ in marked_seed[\] ]", lines[0]), lines[0]
     assert item.user_properties == [("slow_fixture_statement", lines[0])]
     slow_statements.take(_is("INSERT INTO seed_marked VALUES (?)"), setup=True)
     # the teardown of `marked_seed` is reported by the hooks after this call (warning and user property)
@@ -291,6 +321,47 @@ def test_a_slow_statement_of_a_wider_fixture_fails_the_test_that_set_it_up(
     module_seed: None, slow_statements: statement_budget.SlowStatements
 ) -> None:
     slow_statements.take(_is("INSERT INTO module_seed VALUES (?)"))
+
+
+def test_the_marker_exempts_no_code_of_the_hub(
+    hub_code_in_marked_seed: None, slow_statements: statement_budget.SlowStatements
+) -> None:
+    assert slow_statements.setup_records == []
+    (record,) = slow_statements.records
+    found: statement_budget.Origin = getattr(record, statement_budget.ORIGIN)
+    assert re.fullmatch(r"agent_hub/platform/invites\.py:\d+ in invites_open", found.hub or ""), found
+    assert re.match(rf"{_HERE}:\d+ in _slow$", found.tests[0]), found
+    with pytest.raises(pytest.fail.Exception, match=r"\[hub agent_hub/platform/invites\.py:\d+ in invites_open; test "):
+        statement_budget.fail_on(slow_statements)
+    slow_statements.take(_is(timing.shape_of('SELECT "on" FROM hub.platform_policy WHERE name = %s').text))
+
+
+def test_the_marker_exempts_no_line_without_its_stack(
+    unread_in_marked_seed: None, slow_statements: statement_budget.SlowStatements
+) -> None:
+    assert slow_statements.setup_records == []
+    (record,) = slow_statements.records
+    assert not hasattr(record, statement_budget.ORIGIN)
+    assert statement_budget.describe(record) == _line("SELECT unread")
+    slow_statements.take(_is("SELECT unread"))
+
+
+def test_every_slow_statement_names_where_it_ran(slow_statements: statement_budget.SlowStatements) -> None:
+    """The stack of the thread that ran it, read once: no code of the hub here, the test's own frames innermost first;
+    the failure carries it."""
+    _slow("SELECT named")
+    (record,) = slow_statements.records
+    found: statement_budget.Origin = getattr(record, statement_budget.ORIGIN)
+    assert found.hub is None
+    assert re.match(rf"{_HERE}:\d+ in _slow$", found.tests[0]), found
+    assert re.match(rf"{_HERE}:\d+ in test_every_slow_statement_names_where_it_ran$", found.tests[1]), found
+    assert len(found.tests) <= statement_budget.TEST_FRAMES
+    statement_budget.stamp(record)  # once: a second filter keeps the first reading
+    assert getattr(record, statement_budget.ORIGIN) is found
+    with pytest.raises(pytest.fail.Exception, match=rf"sql=\"SELECT named\" \[hub none; test {_HERE}:\d+ in _slow < "):
+        statement_budget.fail_on(slow_statements)
+    slow_statements.take(_is("SELECT named"))
+    assert statement_budget.origin(None).text() == "[hub none; test none]"
 
 
 def _record(message: str) -> logging.LogRecord:
