@@ -195,11 +195,12 @@ describe('slices of a long read (KOR-35)', () => {
     expect(clock.timers).toEqual([]);
   });
 
-  it('writes live entries that arrive during a direct read with it, and the frame timer runs again after it', async () => {
+  it('writes live entries by their frame timer while a direct read still runs (HOT-05)', async () => {
     taking(10);
     const read = reader.ingest(ORG, SCOPE, [1, 2, 3].map(stored));
     await settle();
-    // a live delivery while the pull waits between two slices: no frame timer of its own
+    // a live delivery while the pull waits between two slices: its own frame timer writes it, the pull's
+    // settled entries stay pending until the pull ends
     vi.mocked(reader.read).mockImplementationOnce(async (entry: EventEntry) => ({
       ...entry,
       status: 'verified',
@@ -207,12 +208,13 @@ describe('slices of a long read (KOR-35)', () => {
       body: {},
     }));
     await reader.ingest(ORG, SCOPE, [stored(9)], { defer: true });
-    expect(clock.timers).toHaveLength(1);
-    clock.advance(0);
+    expect(clock.timers).toHaveLength(2);
+    // the frame passes: the live entry's timer writes it at once, the pull goes on with its next slice afterwards
+    clock.advance(FRAME_MS);
+    const byStatus = () => Object.fromEntries(statuses());
+    expect(byStatus()).toEqual({ 1: 'pending', 2: 'pending', 3: 'pending', 9: 'verified' });
     await read;
-    expect(statuses().sort(([a], [b]) => Number(a) - Number(b))).toEqual(
-      [1, 2, 3, 9].map((seq) => [seq, 'verified']),
-    );
+    expect(byStatus()).toEqual({ 1: 'verified', 2: 'verified', 3: 'verified', 9: 'verified' });
     expect(clock.timers).toEqual([]);
     // the retry of a long read slices and holds the same way
     vi.mocked(reader.read).mockImplementation(async (entry: EventEntry) => entry);
@@ -227,6 +229,20 @@ describe('slices of a long read (KOR-35)', () => {
     await reader.ingest(ORG, SCOPE, [stored(13)], { defer: true });
     expect(clock.timers).toHaveLength(1);
   });
+});
+
+it('drops what a direct read read when the store was signed out during it', async () => {
+  vi.mocked(reader.read).mockImplementation(async (entry: EventEntry) => {
+    clock.time += 10;
+    return { ...entry, status: 'verified', header: { id: `id-${entry.scopeSeq}` }, body: {} };
+  });
+  const read = reader.ingest(ORG, SCOPE, [1, 2, 3].map(stored));
+  for (let round = 0; round < 20; round += 1) await Promise.resolve();
+  store.reset();
+  clock.advance(0);
+  await read;
+  expect(store.getState().events).toEqual({});
+  expect(clock.timers).toEqual([]);
 });
 
 describe('live bulk events no view shows (ADR-086)', () => {

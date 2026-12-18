@@ -135,8 +135,6 @@ export class EventReader {
   #bufferGeneration = 0;
   #timer: unknown = null;
   #lastFlush = Number.NEGATIVE_INFINITY;
-  /** Direct reads under way (`#held`). */
-  #holding = 0;
   constructor(store: Store, runner: Pick<JobRunner, 'trigger'>, clock: ReaderClock = SYSTEM_CLOCK) {
     this.#store = store;
     this.#runner = runner;
@@ -191,43 +189,43 @@ export class EventReader {
     }));
     if (options.defer === true) {
       this.#queue(entries, true);
-      await this.#settleAll(entries);
+      await this.#settleAll(entries, (next) => this.#queue([next], false));
       return;
     }
     this.flush();
     putEvents(this.#store, scopeId, entries);
-    await this.#held(() => this.#settleAll(entries));
+    await this.#held(entries);
   }
 
   /**
-   * Runs a direct read (an `ingest` without `defer`, a `retry`) and writes its entries when it ends: the frame timer
-   * writes nothing meanwhile, so the slices of `#settleAll` do not turn the one write of a pulled page into one per
-   * frame (each write runs every view's selectors again). Live entries that arrive meanwhile are written with it.
+   * Reads `entries` as a direct read (an `ingest` without `defer`, a `retry`) and writes them when it ends: they wait
+   * in a buffer of the read's own, so the slices of `#settleAll` do not turn the one write of a pulled page into one
+   * per frame (each write runs every view's selectors again). The live channel's entries keep their frame timer
+   * meanwhile (HOT-05), and a sign-out during the read drops what it read.
    */
-  async #held(read: () => Promise<void>): Promise<void> {
-    this.#holding += 1;
-    try {
-      await read();
-    } finally {
-      this.#holding -= 1;
-    }
+  async #held(entries: readonly EventEntry[]): Promise<void> {
+    const generation = this.#store.generation;
+    const read: EventEntry[] = [];
+    await this.#settleAll(entries, (next) => read.push(next));
+    if (this.#store.generation === generation && read.length > 0) this.#queue(read, false);
     this.flush();
   }
 
   /**
-   * Reads `entries` in order, handing the main thread back once a frame (`FRAME_MS`) has passed: the checks of an
-   * event settle on microtasks, so a pulled page of a thousand events was read in one task of half a second and more
-   * on a phone, during which no input, frame or timer ran (KOR-35: the tab "Consumption" pulls ten such pages after it
-   * is shown). Between two slices the timers, input and rendering of the page run; the work and its order stay.
+   * Reads `entries` in order and hands each settled one to `done`, handing the main thread back once a frame
+   * (`FRAME_MS`) has passed: the checks of an event settle on microtasks, so a pulled page of a thousand events was
+   * read in one task of half a second and more on a phone, during which no input, frame or timer ran (KOR-35: the tab
+   * "Consumption" pulls ten such pages after it is shown). Between two slices the timers, input and rendering of the
+   * page run; the work and its order stay.
    */
-  async #settleAll(entries: readonly EventEntry[]): Promise<void> {
+  async #settleAll(entries: readonly EventEntry[], done: (next: EventEntry) => void): Promise<void> {
     let slice = this.#clock.now();
     for (const entry of entries) {
       if (this.#clock.now() - slice >= FRAME_MS) {
         await new Promise<void>((resolve) => this.#clock.setTimeout(resolve, 0));
         slice = this.#clock.now();
       }
-      await this.#settle(entry);
+      await this.#settle(entry, done);
     }
   }
 
@@ -239,7 +237,7 @@ export class EventReader {
       this.#store.getState().events,
       (entry) => (entry.status === 'pending' || entry.status === 'locked') && entry.org === org,
     ).sort((a, b) => a.scopeSeq - b.scopeSeq);
-    await this.#held(() => this.#settleAll(open));
+    await this.#held(open);
   }
 
   /** Writes the buffered entries now (one store update per scope). */
@@ -270,17 +268,16 @@ export class EventReader {
       this.#buffer.set(entry.scopeId, writes);
       writes.set(entry.scopeSeq, { entry, fresh: fresh || writes.get(entry.scopeSeq)?.fresh === true });
     }
-    // a direct read under way writes them when it ends (`#held`)
-    if (this.#timer !== null || this.#holding > 0) return;
+    if (this.#timer !== null) return;
     const wait = Math.max(0, this.#lastFlush + FRAME_MS - this.#clock.now());
     this.#timer = this.#clock.setTimeout(() => this.flush(), wait);
   }
 
-  async #settle(entry: EventEntry): Promise<void> {
+  async #settle(entry: EventEntry, done: (next: EventEntry) => void): Promise<void> {
     const generation = this.#store.generation;
     const next = this.#unique(await this.read(entry));
     if (next.status === 'pending' || this.#store.generation !== generation) return;
-    this.#queue([next], false);
+    done(next);
   }
 
   /** A second position of an already read event ID is `event_conflict` (the hub repeated or moved it). */
