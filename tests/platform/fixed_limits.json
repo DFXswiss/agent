@@ -1901,6 +1901,9 @@
    "MAX_BYTES": "size",
    "MAX_KEY_CHARS": "size"
   },
+  "src/agent_runner/central/external.py": {
+   "ID_MAX": "integer"
+  },
   "src/agent_runner/ci/signing.py": {
    "MAX_PAYLOAD": "size"
   },
