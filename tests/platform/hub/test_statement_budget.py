@@ -108,12 +108,30 @@ def test_a_slow_statement_fails_the_test_with_its_statement_owner_and_duration()
     )
 
 
-def test_a_silenced_timing_logger_fails_the_test(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_disabled_timing_logger_fails_the_test(monkeypatch: pytest.MonkeyPatch) -> None:
     collector = statement_budget.SlowStatements()
     statement_budget.fail_on(collector)  # nothing slow, the logger writes: no failure
     monkeypatch.setattr(timing.LOG, "disabled", True)
-    with pytest.raises(pytest.fail.Exception, match="no longer writes its WARNING lines"):
+    with pytest.raises(pytest.fail.Exception, match="is disabled"):
         statement_budget.fail_on(collector)
+
+
+def test_no_level_hides_a_slow_statement(
+    caplog: pytest.LogCaptureFixture, slow_statements: statement_budget.SlowStatements
+) -> None:
+    """A test that raises the root level (`caplog.at_level(logging.ERROR)` without a logger), the timing logger's own
+    level or `logging.disable` keeps no slow statement from the collector; below WARNING the levels decide as before."""
+    with caplog.at_level(logging.ERROR):
+        timing.LOG.warning(WRITTEN)
+        assert not timing.LOG.isEnabledFor(logging.INFO)
+    with caplog.at_level(logging.CRITICAL, logger=timing.LOGGER):
+        timing.LOG.warning(WRITTEN)
+    logging.disable(logging.CRITICAL)
+    try:
+        timing.LOG.warning(WRITTEN)
+    finally:
+        logging.disable(logging.NOTSET)
+    assert slow_statements.take(lambda text: text == WRITTEN, 3) == [WRITTEN] * 3
 
 
 def test_every_slow_statement_line_of_a_hub_process_fails_the_test() -> None:

@@ -72,18 +72,39 @@ class SlowStatements(logging.Filter):
         return messages
 
 
+def _always_warns(level: int) -> bool:
+    """`isEnabledFor` of the timing logger while a test runs: WARNING and above always, whatever a level of the logger
+    or of an ancestor (`caplog.at_level(logging.ERROR)` without a logger raises the root's) or `logging.disable` says,
+    so `statement_done` always creates its `hub.statement` record and the collector sees it; below WARNING as before.
+    Each handler still decides by its own level what it writes."""
+    return level >= logging.WARNING or logging.Logger.isEnabledFor(timing.LOG, level)
+
+
+_ATTACHED: list[SlowStatements] = []
+"""The collectors attached now (the fixture's, and one a test of this module attaches beside it)."""
+
+
 def attach() -> SlowStatements:
-    """A collector as a filter of the timing logger (`SlowStatements`)."""
+    """A collector as a filter of the timing logger (`SlowStatements`), whose WARNING records are always created while a
+    collector is attached (`_always_warns`)."""
     collector = SlowStatements()
     timing.LOG.addFilter(collector)
+    timing.LOG.isEnabledFor = _always_warns  # type: ignore[method-assign]
+    _ATTACHED.append(collector)
     return collector
 
 
 def detach(collector: SlowStatements) -> bool:
-    """Remove the collector; whether it was still a filter of the timing logger (else a test removed it, and an overrun
-    after that would have gone unseen)."""
-    attached = collector in timing.LOG.filters
+    """Remove the collector, and `_always_warns` with the last one; whether both were still in place (else a test
+    removed one, and an overrun after that would have gone unseen)."""
+    attached = collector in timing.LOG.filters and timing.LOG.__dict__.get("isEnabledFor") is _always_warns
     timing.LOG.removeFilter(collector)
+    if collector in _ATTACHED:
+        _ATTACHED.remove(collector)
+    if _ATTACHED:
+        timing.LOG.isEnabledFor = _always_warns  # type: ignore[method-assign]
+    else:
+        timing.LOG.__dict__.pop("isEnabledFor", None)
     return attached
 
 
@@ -100,15 +121,15 @@ def report(messages: Iterable[str]) -> str:
 
 def fail_on(collector: SlowStatements, *, attached: bool = True) -> None:
     """Fail the running test when the collector holds a slow statement, when it was no longer attached at the test's
-    end (`detach`), or when the timing logger no longer writes its warnings (a level, `disabled` or `logging.disable`
-    set by the test): each of the last two would hide every later overrun."""
+    end (`detach`), or when the timing logger is `disabled` (its records never reach a filter): each of the last two
+    would hide every later overrun. A level or `logging.disable` cannot hide one (`_always_warns`)."""
     left = [record.getMessage() for record in collector.records]
     if left:
         pytest.fail(report(left), pytrace=False)
     if not attached:
         pytest.fail(f"the collector of slow statements was removed from {timing.LOGGER}: an overrun would be hidden")
-    if not timing.LOG.isEnabledFor(logging.WARNING):
-        pytest.fail(f"the logger {timing.LOGGER} no longer writes its WARNING lines: an overrun would be hidden")
+    if timing.LOG.disabled:
+        pytest.fail(f"the logger {timing.LOGGER} is disabled: an overrun would be hidden")
 
 
 def slow_lines(stderr: str | bytes) -> list[str]:
