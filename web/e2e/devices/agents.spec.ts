@@ -67,9 +67,11 @@ test('groups the situation by person with the agents, their handles, identities 
   const api = await PageUser.open(page, user.recoveryCode);
   await home(page);
   const login = await sendPrompt(page, LOGIN_TITLE);
-  // the task page names the agent by its automatic name (the first words of the title) and its handle
+  // the task page names the agent by its automatic name (the first words of the title) in the card "Agent" of the tab
+  // "Details"; the task's number is the head's sub-line (the DFX Work design)
+  await page.getByTestId('task.tabs.details').click();
   await expect(page.getByTestId('task.agent.name')).toHaveText(automaticName(LOGIN_TITLE));
-  await expect(page.getByTestId('task.agent.handle')).toHaveText('#1');
+  await expect(page.getByTestId('task.subline')).toContainText('#1');
   const main = await working(login);
   await subagent(main, 'Review the login form');
   await home(page);
@@ -151,8 +153,9 @@ test('renames an agent, keeps the name across a reload and names the agents as a
   const user = await freshUser(page, baseURL!);
   const api = await PageUser.open(page, user.recoveryCode);
   const task = await sendPrompt(page, 'Prepare the quarterly report');
+  await page.getByTestId('task.tabs.details').click();
   await expect(page.getByTestId('task.agent.name')).toHaveText('Prepare the quarterly report');
-  await expect(page.getByTestId('task.agent.handle')).toHaveText('#1');
+  await expect(page.getByTestId('task.subline')).toContainText('#1');
   await page.getByTestId('task.agent.rename').click();
   await expect(page.getByTestId('task.agent.rename.input')).toHaveValue('Prepare the quarterly report');
   await page.getByTestId('task.agent.rename.input').fill('x'.repeat(81));

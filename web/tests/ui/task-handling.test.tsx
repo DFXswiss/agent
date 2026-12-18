@@ -817,23 +817,27 @@ describe('the handling on the tab "Details"', () => {
     );
   });
 
-  it('names the default model of a task without one by what it runs on', async () => {
+  it('names the default model of a task without one by what it runs on, in the picker only', async () => {
     const chosen = () => screen.getByTestId('task.model.chosen');
+    // what the default runs on is no sentence under the card's value (the DFX Work design): the picker names it
     const order = () => screen.queryByTestId('task.model.chosen.order');
+    const picked = async () => {
+      fireEvent.click(screen.getByTestId('task.model.change'));
+      return screen.findByTestId('task.model.select.default-order');
+    };
     const ROLE =
       "Without a chosen model: the organization's model for how the task is handled, else the model of your settings.";
     // a to-do takes the organization's model of its handling with its first agent
     await details({ task: { handling: 'todo', main_session_id: null, model_id: null } });
     expect(chosen()).toHaveTextContent(/^Default$/);
-    expect(order()).toHaveTextContent(ROLE);
+    expect(order()).toBeNull();
+    expect(await picked()).toHaveTextContent(ROLE);
     cleanup();
     // what decides is that the task never had an agent, not its handling: a to-do changed to an orchestrator or to one
     // session before its first start still takes the role model with its first agent (handling `on_first_start`)
     for (const handling of ['orchestrator', 'session'] as const) {
       await details({ task: { handling, main_session_id: null, model_id: null } });
-      expect(order()).toHaveTextContent(ROLE);
-      fireEvent.click(screen.getByTestId('task.model.change'));
-      expect(await screen.findByTestId('task.model.select.default-order')).toHaveTextContent(ROLE);
+      expect(await picked()).toHaveTextContent(ROLE);
       cleanup();
     }
     // a task whose agent has started keeps the model of the settings: a role model is stored only with a new task
@@ -841,14 +845,9 @@ describe('the handling on the tab "Details"', () => {
       task: { handling: 'session', main_session_id: '0190f000-0000-7000-8000-0000000000a1', model_id: null },
     });
     expect(chosen()).toHaveTextContent(/^Default$/);
-    expect(order()).toHaveTextContent(
+    expect(await picked()).toHaveTextContent(
       "Without a chosen model: the model of your settings; the organization's model for how a task is handled " +
         'applies only to a new task and to the first agent of a to-do.',
-    );
-    // the picker names the same below its default entry
-    fireEvent.click(screen.getByTestId('task.model.change'));
-    expect(await screen.findByTestId('task.model.select.default-order')).toHaveTextContent(
-      'Without a chosen model: the model of your settings;',
     );
     cleanup();
     // a task pinned to a further program runs that program's default model
@@ -856,7 +855,7 @@ describe('the handling on the tab "Details"', () => {
       config: MULTI,
       task: { handling: 'session', model_id: null, combination: { ...CODEX_KEY, model_id: null } } as Partial<TaskRow>,
     });
-    expect(order()).toHaveTextContent(PROGRAM_LINE);
+    expect(await picked()).toHaveTextContent(PROGRAM_LINE);
     cleanup();
     // task handling off: the settings, as before
     await details({ config: OFF, task: { model_id: null } });

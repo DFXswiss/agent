@@ -256,7 +256,7 @@ test('the orchestrator belongs to no organization: opening and using it keeps th
   // a link of the page to its own task (Details -> "Pull requests") stays at the page's address: no new start, the
   // private org's channel keeps running, Acme stays selected
   await page.getByTestId('task.tabs.details').click();
-  await page.getByTestId('task.details.pulls').click();
+  await page.getByTestId('task.tabs.pulls').click();
   await expect(page).toHaveURL(/\/orchestrator\?tab=pulls$/);
   await expect(page.getByTestId('task.tabs.pulls')).toHaveAttribute('aria-current', 'page');
   await expect(page.getByTestId('hosted.progress')).toHaveCount(0);

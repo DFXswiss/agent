@@ -4,11 +4,15 @@
 // glance while the head shows it, else the task's links the store holds once they were read (no request of its own) -
 // or "no pull request" where the glance says there is none. The first three pull requests stand in three fixed places
 // (`SHOWN_PULLS`), the rest is one counted link "+n" to the same tab, so the head stays one line and no list is drawn
-// by map (U-WEB-list-markup). The state is the hub's state of the task in the five words
+// by map (U-WEB-list-markup). An analysis task (ADR-097 section 6) and a title its session wrote ("Renamed by
+// session", WEB-09) add one quiet word each, in place of a badge. The state is the hub's state of the task in the five words
 // of the design (`work_state` of the attention record, contracts/changes/DFX-WORK-STATES.md), left out while the hub
 // names none.
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
+import { isAnalysis } from '../../../core/analysis/analysis';
+import '../../../core/i18n/lazy/analysis';
+import '../../../core/i18n/lazy/operations';
 import { linkList, listKey } from '../../../core/pulls/state';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { WorkState } from '../../../core/tasks/workStates';
@@ -67,10 +71,13 @@ export function TaskSubLine({
   row,
   workgroup,
   glance,
+  renamed = false,
 }: {
   readonly row: TaskRow;
   readonly workgroup: string;
   readonly glance: readonly Pull[] | null;
+  /** The newest title was written by a session of the task (WEB-09). */
+  readonly renamed?: boolean;
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
@@ -109,6 +116,19 @@ export function TaskSubLine({
         </Link>
       )}
       {none && <span data-testid="task.subline.none">{t('task.head.pulls.none')}</span>}
+      {/* an analysis task (ADR-097 section 6) and a title its session wrote (WEB-09): one quiet word each */}
+      {isAnalysis(row) && (
+        <>
+          <span aria-hidden="true">·</span>
+          <span data-testid="task.analysis">{t('analysis.badge')}</span>
+        </>
+      )}
+      {renamed && (
+        <>
+          <span aria-hidden="true">·</span>
+          <span data-testid="task.renamed">{t('operations.renamed')}</span>
+        </>
+      )}
     </p>
   );
 }

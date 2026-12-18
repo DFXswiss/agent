@@ -5,7 +5,7 @@
 // section there - watchers and time (WM-17), sprint and points (WM-21), the dates (WM-22), the offer of a rule (WM-15) -
 // without changing this column. Every value is the hub's or the sealed field the store holds; the column computes no
 // figure (invariant 7). Changes of the person, the urgency and the topic stay in the one ticket form ("Edit").
-import type { ComponentType } from 'react';
+import type { ComponentType, ReactNode } from 'react';
 import { useMemo } from 'react';
 import { selectMeta, EMPTY_META, taskAssignee, taskTopic, taskUrgency } from '../../../../core/tasks/tickets';
 import type { TaskRow } from '../../../../core/store/slices/tasks';
@@ -129,8 +129,14 @@ export const DETAIL_SECTIONS: readonly DetailSection[] = [
   { id: 'github', Component: GithubSection },
 ];
 
-/** The detail column of `row` (module comment): every section of `DETAIL_SECTIONS`. */
-export function DetailColumn({ row, writer, directory }: DetailSectionProps & { readonly row: TaskRow }) {
+/** The detail column of `row` (module comment): the status (`status`, the status button) and every section of
+ *  `DETAIL_SECTIONS`. */
+export function DetailColumn({
+  row,
+  writer,
+  directory,
+  status,
+}: DetailSectionProps & { readonly row: TaskRow; readonly status?: ReactNode }) {
   const { t } = useI18n();
   return (
     <section className={CARD} aria-label={t('work.page.details')} data-testid="task.detail">
@@ -138,6 +144,11 @@ export function DetailColumn({ row, writer, directory }: DetailSectionProps & { 
         <h2 className={CARD_TITLE}>{t('work.page.details')}</h2>
       </div>
       <dl className="flex min-w-0 flex-col gap-4 px-4 pb-4">
+        {status !== undefined && (
+          <DetailItem label={t('work.page.status.label')} testId="task.details.status">
+            {status}
+          </DetailItem>
+        )}
         {DETAIL_SECTIONS.map(({ id, Component }) => (
           <Component key={id} row={row as WorkRow} writer={writer} directory={directory} />
         ))}

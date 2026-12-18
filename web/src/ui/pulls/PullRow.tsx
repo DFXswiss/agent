@@ -33,8 +33,9 @@
 // reads again), and the feedback of an action. A read the hub cannot answer says why in the hub's words (`useFailure`:
 // a repository it does not keep, no row yet, GitHub's refusal of its App; `hubState.HUB_CODES`).
 //
-// On the task page while its head is the task at a glance, a row of a pull request the head lists leaves out its state
-// word and its conflict state, whose one place is then the head (`GlanceListed`, 06-web.md sections 5.1e and 5.6);
+// On the tab "Pull requests" while the task at a glance shows its pull requests as cards above the rows, a row of a pull
+// request a card lists leaves out its state word and its conflict state, whose one place is then the card
+// (`GlanceListed`, 06-web.md sections 5.1e and 5.6);
 // "Fix conflicts" and everything else of the row stay.
 //
 // Text from GitHub (the title, the branch) is untrusted and only ever rendered as text. The lines wrap on a phone.
@@ -83,7 +84,7 @@ const STATE_TONE: Readonly<Record<string, Tone>> = {
 
 const CONFLICT_TONE: Readonly<Record<string, Tone>> = { conflict: 'bad', checking: 'warn', clean: 'good' };
 
-/** The state words the head with the task at a glance says of a pull request it lists (`GlancePulls.tsx`). */
+/** The state words the card of the task at a glance says of a pull request it lists (`GlancePulls.tsx`). */
 const GLANCE_STATES = new Set(['open', 'draft', 'merged', 'closed']);
 
 type Action = { kind: 'idle' } | { kind: 'busy' } | { kind: 'sent' } | { kind: 'error'; code: string };
@@ -309,8 +310,8 @@ export function PullRow({
     }
   };
   const state = stateOf(display);
-  // on the task page with the task at a glance, the head is the one place of the state word and the conflict state of
-  // the pull requests it lists (`screens/task/glance/context.ts`): the row leaves both out and keeps the rest; a state
+  // on the task page with the task at a glance, its cards are the one place of the state word and the conflict state of
+  // the pull requests they list (`screens/task/glance/context.ts`): the row leaves both out and keeps the rest; a state
   // of the row's own read (being read, not readable, failed) stays
   const glanced = useGlanceLists(pull?.repo ?? null, pull?.number ?? null);
   const headWords = glanced && GLANCE_STATES.has(state);

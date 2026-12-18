@@ -781,7 +781,8 @@ describe('the identity of a task', () => {
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
     t.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({ operations: [], next_before: null }));
     putTasks(t.store, [task]);
-    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=chat`);
+    // the identity is a part of the card "Agent" of the tab "Details" (the DFX Work design)
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=details`);
     await screen.findByTestId('task.screen');
     return w;
   }
@@ -860,11 +861,13 @@ describe('the identity of a task', () => {
     const { t, hub } = await taskPage({ github_identity: null });
     expect(await screen.findByTestId('task.identity.own')).toHaveTextContent('own GitHub account');
     expect(screen.getByTestId('task.identity')).toHaveAttribute('data-company', 'false');
-    expect(screen.queryByTestId('task.identity.private')).toBeNull();
+    expect(screen.getByTestId('task.identity')).toHaveAttribute('data-private', 'false');
+    expect(screen.getByTestId('task.identity.value')).not.toHaveAttribute('title');
     hub.defaults = [{ scope: 'wg', scope_id: t.wg, identity_id: COMPANY, set_by: t.me.id, set_at: TS }];
     fireEvent.click(screen.getByTestId('task.identity.change')); // the choice loads the identities again
     await waitFor(() => expect(screen.getByTestId('task.identity')).toHaveAttribute('data-company', 'true'));
-    expect(screen.getByTestId('task.identity.company')).toHaveTextContent('co-author');
+    // what a company account does is the value's tooltip, no sentence below it
+    expect(screen.getByTestId('task.identity.value')).toHaveAttribute('title', expect.stringContaining('co-author'));
   });
 
   it('says "not verifiable" when the account that acts was written by a replaced agent (ADR-082 §9.14)', async () => {
@@ -883,7 +886,10 @@ describe('the identity of a task', () => {
     const { t } = await taskPage({ github_identity: COMPANY }, { member: true });
     await waitFor(() => expect(screen.getByTestId('identities.name')).toHaveAttribute('data-kind', 'company'));
     expect(screen.getByTestId('identities.name')).toHaveTextContent('a company account of the organization');
-    expect(screen.getByTestId('task.identity.company')).toBeVisible();
+    expect(screen.getByTestId('task.identity.value')).toHaveAttribute(
+      'title',
+      expect.stringContaining('The company account commits'),
+    );
     act(() => putTasks(t.store, [{ ...t.store.getState().tasks.tasks[TASK]!, github_identity: SECOND }]));
     expect(screen.getByTestId('identities.name')).toHaveTextContent('another account');
   });
@@ -901,9 +907,13 @@ describe('the identity of a task', () => {
 
   it('says in a private organization that the own account always acts', async () => {
     await taskPage({ github_identity: null }, { private: true });
-    expect(await screen.findByTestId('task.identity.private')).toHaveTextContent(
-      "always use the task owner's own GitHub account",
+    await waitFor(() =>
+      expect(screen.getByTestId('task.identity.value')).toHaveAttribute(
+        'title',
+        expect.stringContaining("always use the task owner's own GitHub account"),
+      ),
     );
+    expect(screen.getByTestId('task.identity')).toHaveAttribute('data-private', 'true');
     expect(screen.getByTestId('task.identity.own')).toBeVisible();
   });
 
@@ -917,7 +927,7 @@ describe('the identity of a task', () => {
       })),
     );
     await waitFor(() => expect(screen.queryByTestId('task.identity.own')).toBeNull());
-    expect(screen.queryByTestId('task.identity.private')).toBeNull();
+    expect(screen.getByTestId('task.identity')).toHaveAttribute('data-private', 'false');
     expect(screen.getByTestId('task.identity.automatic')).toBeVisible();
   });
 });

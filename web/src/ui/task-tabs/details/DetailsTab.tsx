@@ -1,21 +1,20 @@
 // Tab "Details" of a task (06-web.md section 5.2b): the task itself as a ticket – everything the platform knows about
-// the task as an object, not its terminal, chat or sessions. On top its number, title, workgroup, who created it and
-// when, its last change, the one state of its agent (`AgentStateLine`, the same words as the card of the start page
-// and the head of the task: "Result ready – waiting for you", "Agent is working", …) and the total of its charges
-// (`GET /v1/tasks/{task}/charges`, shown only when the hub lets the user read them, the failure in the words of the
-// tab "Costs"); below them the ticket fields with "Edit" and the status choice for writers (`TaskFields`: the same
-// form and requests as before, no write path of its own) and the link to the tab "Pull requests" (the linked pull
-// requests are shown there only, rule E-61, ADR-642), and what the task has consumed at one glance as a link to the
-// tab "Consumption" (`ConsumptionGlance`, ADR-477); the total of the charges is the link to the tab "Costs"; and
-// the task's model, changed by the task's owner (a writer of an open task) with the picker of the form "New task"
-// (`TaskModel`, ADR-641; the model the main session runs on is shown once, in the head of the conversation); for a
-// task whose monitor exists, the monitor block with pause and resume for writers (`TaskMonitor`, ADR-940 P4); how
-// the task is handled, changed by a writer of an open task (`TaskHandling`, ADR-1012); last the milestones the task
-// belongs to as links (`TaskMilestones`, ADR-1049 section 9, while the hub has them on). While the head of the page
-// shows the task at a glance (`screens/task/glance/`), the summary leaves out what the head shows (number, title,
-// workgroup, the agent's state, creator and creation; 06-web.md section 12.3b), and the consumption line leaves out the
-// runtime and the total of the charges is left out (the head shows them as "Runtime" and "Cost so far",
-// `charges.ts`). Creation and last change are
+// the task as an object, not its terminal, chat or sessions; its number, title and workgroup are the page's head. On
+// the left the ticket fields with "Edit" and the status choice for writers (`TaskFields`, "About this task": the same
+// form and requests as before, no write path of its own) and the card "Activity": who created the task and when, its
+// last change, its runtime, with the task at a glance its last step as a link to its operation (`GlanceLastStep`),
+// the total of its charges (`GET /v1/tasks/{task}/charges`, shown only when the hub lets the user read them, the
+// failure in the words of the tab "Costs"; the link to the tab "Costs") and what the task has consumed at one glance
+// as a link to the tab "Consumption" (`ConsumptionGlance`, ADR-477). On the right the card "Agent": the task's main
+// agent with "Rename" and the one state of the task (`AgentStateLine`, the same words as the card of the start page:
+// "Result ready – waiting for you", "Agent is working", …), the task's model, changed by the task's owner (a writer of
+// an open task) with the picker of the form "New task" (`TaskModel`, ADR-641; the model the main session runs on is
+// shown once, in the head of the conversation), how the task is handled (`TaskHandling`, ADR-1012), its main session
+// with the subagents at work, for a task whose monitor exists the monitor block with pause and resume for writers
+// (`TaskMonitor`, ADR-940 P4), and what the agent is set to (combination, GitHub identity, rights profile, working
+// modes; `TaskAgentParts.tsx`); then the card "Labels" and the milestones the task belongs to as links
+// (`TaskMilestones`, ADR-1049 section 9, while the hub has them on). The linked pull requests are the head's sub-line
+// and the tab "Pull requests" (rule E-61, ADR-642). Creation and last change are
 // relative times with the exact local time on demand (calm pages C7: never milliseconds).
 // Readers see everything read-only. It is the first tab and the default: the plain link
 // of a task opens it (the owner's decision of 2026-12-02, ADR-105 addendum); the task list links here (`?tab=details`)
@@ -33,18 +32,19 @@ import { useConsumption } from '../consumption/ConsumptionTab';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { Directory } from '../../../core/tasks/directory';
 import { lastChange } from '../../../core/tasks/details';
-import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { TaskMilestones } from '../../milestones/TaskMilestones';
 import { knownPersonName } from '../../names/names';
 import type { TaskTabProps } from '../../registries/task-tabs';
-import { AgentStateLine } from '../../screens/home/AgentStateLine';
-import { useGlanceShown } from '../../screens/task/glance/context';
+import { useGlanceNow } from '../../screens/task/glance/context';
+import { GlanceLastStep } from '../../screens/task/glance/TaskGlance';
+import { TaskAgentLines, TaskAgentSettings, useTaskRuntime } from '../../screens/task/TaskAgentParts';
 import { TaskFields } from '../../screens/task/TaskFields';
-import { useDirectory, useOrgView, useOwner, useTitle } from '../../screens/tasks/hooks';
+import { useDirectory, useOrgView, useOwner } from '../../screens/tasks/hooks';
 import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
+import '../../../core/i18n/lazy/glance';
 import '../../../core/i18n/lazy/tasks';
 import { TaskHandling } from './TaskHandling';
 import { TaskModel } from './TaskModel';
@@ -54,19 +54,8 @@ import { TaskMonitor } from './TaskMonitor';
 import { chargesLink, HIDDEN, useTaskCharges } from './charges';
 import { WorkDetails } from '../../screens/task/work/WorkDetails';
 import { useWorkOn } from '../../work/hooks';
-import { useTaskLabel } from '../../work/TaskName';
 import '../../../core/i18n/lazy/tickets';
-import {
-  BUTTON,
-  CARD,
-  CARD_HEAD,
-  CARD_TITLE,
-  COLUMNS,
-  FACT_LABEL,
-  FACT_VALUE,
-  FACTS,
-  LINK,
-} from '../../screens/task/look';
+import { BUTTON, CARD, CARD_HEAD, CARD_TITLE, COLUMNS, FACT_LABEL, FACT_VALUE, FACTS } from '../../screens/task/look';
 
 /** One field of the summary: its label and value. */
 function Item({
@@ -137,8 +126,6 @@ function ConsumptionGlance({ row }: { readonly row: TaskRow }) {
   const { t, locale } = useI18n();
   const reason = useReason();
   const [read, again] = useConsumption(row.task_id, row.state_at, row.state === 'working');
-  // the head with the task at a glance shows the runtime: not again here
-  const glance = useGlanceShown();
   if (read.status === 'error' && HIDDEN.has(read.code)) return null;
   return (
     <Item label={t('consumption.glance.label')} testId="task.details.consumption" state={read.status}>
@@ -159,7 +146,7 @@ function ConsumptionGlance({ row }: { readonly row: TaskRow }) {
           to={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}?tab=consumption`}
           data-testid="task.details.consumption.link"
         >
-          {t(glance ? 'consumption.glance.rest' : 'consumption.glance', {
+          {t('consumption.glance', {
             equivalent: formatUsd(read.found.total.equivalent.totalMicroUsd, locale),
             tokens: formatNumber(read.found.total.tokens, locale),
             value: formatUsd(read.found.total.valueMicroUsd, locale),
@@ -179,10 +166,10 @@ function ConsumptionGlance({ row }: { readonly row: TaskRow }) {
   );
 }
 
-/** Number, title, workgroup, creation, last change, the agent's state, the charges and what the task has consumed
- * (`ConsumptionGlance`; module comment). `work`: the tab in two columns (work management, WM-08), whose detail column
- * names the creator, and the number of a task it names by its handle, and whose status shows the agent's state beside
- * it - not again here. */
+/** Who created the task and when, its last change, its runtime, its last step (with the glance), the charges and what
+ * the task has consumed (`ConsumptionGlance`; module comment) - the card "Activity" of the design. Its number,
+ * workgroup and title are the page's head, the agent's state is the card "Agent". `work`: the tab in two columns (work
+ * management, WM-08), whose detail column names the creator - not again here. */
 function Summary({
   row,
   directory,
@@ -192,20 +179,12 @@ function Summary({
   readonly directory: Directory;
   readonly work?: boolean;
 }) {
-  const { app } = useAppEnv();
   const { t } = useI18n();
   const id = useId();
-  const title = useTitle(row);
   const owner = useOwner(row);
-  const now = useNow(false);
-  const record = useStore((state) => state.attention.rows[row.task_id] ?? null, app.store);
-  const agent = record?.agent_state;
   const changed = lastChange(row);
-  // the head of the page shows the task at a glance: its fields are not repeated here (06-web.md section 12.3b)
-  const glance = useGlanceShown();
-  // in two columns the detail column names a task without a key by its handle `#<number>`: not again here
-  const label = useTaskLabel(row);
-  const handled = work && label !== null && label.kind === 'handle';
+  const runtime = useTaskRuntime(row);
+  const glance = useGlanceNow();
   return (
     <section className={CARD} aria-labelledby={id} data-testid="task.details.summary">
       <div className={CARD_HEAD}>
@@ -215,37 +194,14 @@ function Summary({
       </div>
       {/* one value below the other on a phone, two side by side from `sm`, three in the wide left column */}
       <dl className={`${FACTS} px-4 pb-4 [@container_(min-width:1100px)]:grid-cols-3`}>
-        {!glance && (
-          <>
-            {!handled && (
-              <Item label={t('task.details.number')} testId="task.details.number">
-                {row.number === undefined ? t('tickets.panel.none') : `#${row.number}`}
-              </Item>
-            )}
-            <Item label={t('task.details.title')} testId="task.details.title" state={title.status}>
-              {title.status === 'verified' && title.text}
-              {title.status === 'missing' && t('tasks.title.loading')}
-              {title.status === 'unverifiable' && t('tasks.title.unverifiable', { code: title.code })}
-            </Item>
-            <Item label={t('task.details.workgroup')} testId="task.details.workgroup">
-              {directory.workgroups.get(row.wg_id) ?? t('names.workgroup.unknown')}
-            </Item>
-            {!work && (
-              <Item label={t('task.details.agent')} testId="task.details.agent" state={agent}>
-                {/* the one state in the words of the start page's card (06-web.md section 4.0) */}
-                <AgentStateLine attention={record} now={now} testId="task.details.agent" />
-              </Item>
-            )}
-            {!work && (
-              <Item label={t('task.details.created-by')} testId="task.details.created-by">
-                {knownPersonName(t, directory, owner) ?? t('tasks.owner.unknown')}
-              </Item>
-            )}
-            <Item label={t('task.details.created')} testId="task.details.created">
-              <TimeLabel at={parseTime(row.created_at)} testId="task.details.created.time" />
-            </Item>
-          </>
+        {!work && (
+          <Item label={t('task.details.created-by')} testId="task.details.created-by">
+            {knownPersonName(t, directory, owner) ?? t('tasks.owner.unknown')}
+          </Item>
         )}
+        <Item label={t('task.details.created')} testId="task.details.created">
+          <TimeLabel at={parseTime(row.created_at)} testId="task.details.created.time" />
+        </Item>
         <Item label={t('task.details.changed')} testId="task.details.changed">
           {/* the hub's `last_change_at`; an older hub sends none */}
           {changed === null ? (
@@ -254,8 +210,17 @@ function Summary({
             <TimeLabel at={parseTime(changed)} testId="task.details.changed.time" />
           )}
         </Item>
-        {/* with the glance the head shows the charges total as "Cost so far" */}
-        {!glance && <ChargesTotal row={row} />}
+        {runtime !== null && (
+          <Item label={t('glance.runtime')} testId="task.runtime">
+            <span className="font-mono text-xs">{runtime}</span>
+          </Item>
+        )}
+        {glance !== null && (
+          <Item label={t('glance.step')} testId="task.details.step">
+            <GlanceLastStep row={row} glance={glance} />
+          </Item>
+        )}
+        <ChargesTotal row={row} />
         <ConsumptionGlance row={row} />
       </dl>
     </section>
@@ -277,26 +242,21 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
     );
   const writer = state !== null && userId !== null && state.canWriteWg(userId, row.wg_id);
   const open = writer && row.state !== 'closed';
-  // the side column of the design (the prototype's `pages/task.js`): the card "Agent" - the model, how the task is
-  // handled (ADR-1012; only while the hub has the feature on), its main session and its monitor - and the card "Labels"
+  // the side column of the design (the prototype's `pages/task.js`): the card "Agent" - the agent with its state line,
+  // the model, how the task is handled (ADR-1012; only while the hub has the feature on), its main session, its
+  // monitor and what the agent is set to (`TaskAgentParts.tsx`) - and the card "Labels"; the linked pull requests are
+  // the head's sub-line and the tab "Pull requests" (rule E-61, ADR-642)
   const rest = (
     <>
       <AgentCard
         row={row}
+        agent={<TaskAgentLines row={row} writer={writer} />}
         model={<TaskModel row={row} writer={open} />}
         handling={<TaskHandling row={row} writer={open} />}
         monitor={<TaskMonitor row={row} writer={open} />}
+        settings={<TaskAgentSettings row={row} writer={writer} directory={directory} />}
       />
       <TaskLabels row={row} writer={writer} />
-      {/* the linked pull requests are the tab "Pull requests", their one place on the task page (rule E-61, ADR-642):
-          here the way to it */}
-      <Link
-        className={`${LINK} self-start text-sm`}
-        to={`/o/${encodeURIComponent(orgId)}/t/${encodeURIComponent(taskId)}?tab=pulls`}
-        data-testid="task.details.pulls"
-      >
-        {t('pulls.tab')}
-      </Link>
       {/* the milestones the task belongs to, as links to their one place (ADR-1049 section 9) */}
       <TaskMilestones org={orgId} task={taskId} />
     </>
@@ -329,15 +289,11 @@ function WorkTab({
   readonly directory: Directory;
   readonly rest: ReactNode;
 }) {
-  const { app } = useAppEnv();
-  const now = useNow(false);
-  const record = useStore((state) => state.attention.rows[row.task_id] ?? null, app.store);
   return (
     <WorkDetails
       row={row}
       writer={writer}
       directory={directory}
-      agent={<AgentStateLine attention={record} now={now} testId="task.details.agent" />}
       fields={(after) => <TaskFields row={row} writer={writer} directory={directory} content={after} />}
       summary={<Summary row={row} directory={directory} work />}
       rest={rest}

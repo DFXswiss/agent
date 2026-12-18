@@ -223,12 +223,16 @@ describe('analysis tasks', () => {
     const { router } = mount(
       t,
       [{ path: '/o/:org/t/:task', element: <TaskScreen /> }],
-      `/o/${t.org}/t/${TASK}?tab=chat`,
+      `/o/${t.org}/t/${TASK}?tab=details`,
     );
-    expect(await screen.findByTestId('task.analysis')).toHaveTextContent('Analysis');
+    // the word in the head's sub-line (no badge), the profile in the card "Agent" with its reason as the tooltip
+    expect(await screen.findByTestId('task.analysis')).toHaveTextContent(/^Analysis$/);
+    expect(within(screen.getByTestId('task.subline')).getByTestId('task.analysis')).toBeInTheDocument();
     expect(screen.getByTestId('task.profile.name')).toHaveAttribute('data-profile', 'analysis');
     expect(screen.queryByTestId('task.profile.change')).toBeNull();
-    expect(screen.getByTestId('task.profile.analysis')).toHaveTextContent(
+    expect(screen.getByTestId('task.profile.name')).toHaveAttribute('data-locked', 'true');
+    expect(screen.getByTestId('task.profile.name')).toHaveAttribute(
+      'title',
       'An analysis task always reads only; start an ordinary task to change something.',
     );
     fireEvent.click(screen.getByTestId('task.profile.new'));
@@ -243,13 +247,14 @@ describe('analysis tasks', () => {
     ]);
     t.client.on(`GET /v1/scopes/${READ_ONLY}/events`, () => ({ events: [], next_after: null, head: 0 }));
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
-    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=chat`);
-    expect(await screen.findByTestId('task.profile.analysis')).toBeInTheDocument();
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=details`);
+    expect(await screen.findByTestId('task.profile.name')).toHaveAttribute('data-locked', 'true');
     expect(screen.queryByTestId('task.profile.new')).toBeNull();
     document.body.innerHTML = '';
-    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/plain?tab=chat`);
+    mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/plain?tab=details`);
     expect(await screen.findByTestId('task.profile.change')).toBeInTheDocument();
-    expect(screen.queryByTestId('task.profile.analysis')).toBeNull();
+    expect(screen.getByTestId('task.profile.name')).toHaveAttribute('data-locked', 'false');
+    expect(screen.getByTestId('task.profile.name')).not.toHaveAttribute('title');
     expect(screen.queryByTestId('task.analysis')).toBeNull();
   });
 

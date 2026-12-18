@@ -1248,17 +1248,19 @@ describe('task page', () => {
     await waitFor(() => expect(t.client.of(`POST /v1/tasks/${row.task_id}/prompts`)).toHaveLength(1));
   });
 
-  it('names device and VM of the main session in the header and the sessions tab (ADR-075)', async () => {
+  it('names device and VM of the main session in the card "Agent" and the sessions tab (ADR-075)', async () => {
     const t = await taskWorld();
     const row = taskRow(t, { state: 'working' });
     putTasks(t.store, [{ ...row, main_session_id: '0190f000-0000-7000-8000-0000000000a1' } as TaskRow]);
     putSession(t.store, sessionRow(t, { state: 'working', vm_id: 'vm-1a2b3c4d' }) as never, [], 0);
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=sessions`);
+    expect(await screen.findByTestId('session.device')).toHaveTextContent('On Device without a name · vm-1a2b3c4d');
+    // the card "Agent" of the tab "Details" names the same (the DFX Work design keeps it out of the head)
+    fireEvent.click(screen.getByTestId('task.tabs.details'));
     const placement = await screen.findByTestId('task.placement');
     expect(placement).toHaveAttribute('data-device', '0190f000-0000-7000-8000-0000000000d1');
     expect(placement).toHaveAttribute('data-vm', 'vm-1a2b3c4d');
     expect(placement).toHaveTextContent('On Device without a name · vm-1a2b3c4d');
-    expect(await screen.findByTestId('session.device')).toHaveTextContent('On Device without a name · vm-1a2b3c4d');
     act(() => putSession(t.store, sessionRow(t, { state: 'working', vm_id: null }) as never, [], 0));
     expect(screen.getByTestId('task.placement')).toHaveAttribute('data-vm', '');
     act(() => putSession(t.store, sessionRow(t, { state: 'requested', device_id: null }) as never, [], 0));

@@ -63,7 +63,7 @@
   "task.own": "the task owner's own GitHub account (where released to this workgroup)",
   "task.private": "Private organization: commits, pushes, pull requests and comments always use the task owner's own GitHub account, where the owner released it to the workgroup.",
   "task.company": "The company account commits and opens the pull requests (GitHub signs a GitHub App's commits); the person who gave the instruction is named as co-author when they have their own GitHub account – for text typed into the task's window, the task owner.",
-  "task.current": "GitHub account:",
+  "task.current": "GitHub account",
   "task.change": "Change",
   "task.save": "Save",
   "company.column.account": "Account",

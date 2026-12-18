@@ -86,8 +86,10 @@ test('the tab "Details" changes the model of a task and clears it', async ({ pag
   // agent has started (the prompt started its main session), so the line names the settings' model (ADR-1012
   // section 4, `on_first_start`)
   await expect(chosen).toHaveText(DEFAULT);
-  await expect(page.getByTestId('task.model.chosen.order')).toHaveText(STARTED_ORDER);
+  // what the default runs on is named in the picker, not as a sentence under the card's value (the DFX Work design)
+  await expect(page.getByTestId('task.model.chosen.order')).toHaveCount(0);
   await page.getByTestId('task.model.change').click();
+  await expect(page.getByTestId('task.model.select.default-order')).toHaveText(STARTED_ORDER);
   await expect(page.getByTestId('task.model.next-turn')).toContainText("applies to the task's next session");
   await page.getByTestId('task.model.select').selectOption('claude-sonnet-5-5');
   const chosenChange = page.waitForRequest(isModelChange);

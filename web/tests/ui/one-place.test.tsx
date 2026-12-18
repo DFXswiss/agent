@@ -128,7 +128,7 @@ const VIEWS: Readonly<Record<string, string>> = {
   AgentDefaultSection: 'src/ui/screens/wg-settings/WgSettingsScreen.tsx',
   // ADR-1027: the agent a task is pinned to and what is missing while it cannot run, only in the head of the task
   // page (its model is the tab "Details", `TaskModel`; the chat's status line names the failure by its title only)
-  TaskCombination: 'src/ui/screens/task/TaskScreen.tsx',
+  TaskCombination: 'src/ui/screens/task/TaskAgentParts.tsx',
   // ADR-1027: the model access records of the family google, plus the kept older rows of the family openai (listed and
   // removable only), only on the page "Model access"
   ModelAccess: 'src/ui/settings/sections/credentials/index.tsx',
@@ -145,15 +145,16 @@ const VIEWS: Readonly<Record<string, string>> = {
   // the period) on its assumptions page only; the overview has one line with the link there
   Tiers: 'src/ui/screens/costs/value/ValueAssumptionsScreen.tsx',
   PeriodAssumptions: 'src/ui/screens/costs/value/ValueAssumptionsScreen.tsx',
-  // TASK-GLANCE: the task at a glance, only in the head of the task page; its pull requests (`GlancePulls`, each a
-  // `PullCard`, `SHARED` with their full list) are the hub's facts of the core pull requests that no other view shows
-  // (branches, the A38 review comments on the head, CI, ready to merge, stages on the release branches, revert), around
-  // the identity of the pull request that its row on the tab "Pull requests" renders (`PullName`, `KEPT`); the head is
-  // the one place of the state word and the conflict state of the pull requests it lists - while it is shown, their rows
-  // on the tab leave both out (`GlanceListed`) - and the tab stays the one place of the task's review verdict, the
-  // actions (fix conflicts, check again, unlink), the migration check, the responsible person and the auto-merge
-  TaskGlance: 'src/ui/screens/task/TaskScreen.tsx',
-  GlancePulls: 'src/ui/screens/task/glance/TaskGlance.tsx',
+  // TASK-GLANCE: the task at a glance, each part in its place of the DFX Work design: the decision it waits for right
+  // below the head of the task page (`GlanceWaiting`); its pull requests (`GlancePulls`, each a `PullCard`, `SHARED`
+  // with their full list) as cards on the tab "Pull requests", the hub's facts of the core pull requests that no other
+  // view shows (branches, the A38 review comments on the head, CI, ready to merge, stages on the release branches,
+  // revert), around the identity of the pull request that its row renders (`PullName`, `KEPT`); the cards are the one
+  // place of the state word and the conflict state of the pull requests they list - their rows leave both out
+  // (`GlanceListed`) - and the tab stays the one place of the task's review verdict, the actions, the migration check
+  // and the responsible person
+  GlanceWaiting: 'src/ui/screens/task/TaskScreen.tsx',
+  GlancePulls: 'src/ui/task-tabs/pulls/PullsTab.tsx',
 };
 
 /** Row components that a list renders through its `Row` prop, with the one module that passes them. */
@@ -284,7 +285,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
     modules: ['src/ui/screens/home/AttentionItem.tsx', 'src/ui/screens/task/glance/TaskGlance.tsx'],
     reason:
       'the one form that answers what a task waits for (the answer field, "Approve" / "Decline", connect, assign, ' +
-      'continue): on an entry of the situation view of the start page, and in the head of the task page where the ' +
+      'continue): on an entry of the situation view of the start page, and right below the head of the task page where the ' +
       'task at a glance shows the waiting decision (TASK-GLANCE) - the same component and the same record, the ' +
       'next step at the two places where a person decides it',
   },
@@ -292,7 +293,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   PullCard: {
     modules: ['src/ui/screens/task/glance/GlancePulls.tsx', 'src/ui/screens/task/glance/GlancePullsScreen.tsx'],
     reason:
-      'the head of the task page shows the first ten pull requests of the task at a glance, its sub-page ' +
+      'the tab "Pull requests" shows the first ten pull requests of the task at a glance, its sub-page ' +
       '`/o/:org/t/:task/pulls` all of them (ADR-796: the overview is the beginning of the list, not a second form ' +
       'of it)',
   },
@@ -461,7 +462,7 @@ const KEPT: Readonly<Record<string, { readonly modules: readonly string[]; reado
   Question: {
     modules: ['src/ui/screens/home/Actions.tsx', 'src/ui/screens/task/glance/TaskGlance.tsx'],
     reason:
-      'the question of the agent above its answer form (`Actions`), and alone for a reader of the task in the head ' +
+      'the question of the agent above its answer form (`Actions`), and alone for a reader of the task below the head ' +
       'of the task page, who may not answer - the same component and the same record, never both on one page',
   },
   // a row of "The organization's subscriptions" in "Model access and quotas"
@@ -562,25 +563,16 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '/o/:org/skills': ['src/ui/screens/notifications/useOpen.ts'],
   // the starts of the organization skills are the audit's session.skills rows (ADR-433 section 6)
   '/o/:org/audit': ['src/ui/settings/sections/org-skills/index.tsx'],
-  // the tab "Pull requests": the line of the start page, the way on the tab "Details", and the numbers of the task's
-  // pull requests in the sub-line of the task page's head (the DFX Work design)
-  '?tab=pulls': [
-    'src/ui/screens/home/PullLine.tsx',
-    'src/ui/screens/task/TaskHeadLine.tsx',
-    'src/ui/task-tabs/details/DetailsTab.tsx',
-  ],
-  // the model of a task in the head with the task at a glance: a link to its one place, the head of the conversation
-  // (06-web.md section 12.3b, a link whose label is the one figure of the place it leads to, TASK-GLANCE)
-  '?tab=chat': ['src/ui/screens/task/glance/TaskGlance.tsx'],
-  // the task's tab "Details": the rows of the task lists, and the head with the glance for the model chosen for a task
-  // without a main session (TASK-GLANCE)
+  // the tab "Pull requests": the line of the start page and the numbers of the task's pull requests in the sub-line of
+  // the task page's head (the DFX Work design)
+  '?tab=pulls': ['src/ui/screens/home/PullLine.tsx', 'src/ui/screens/task/TaskHeadLine.tsx'],
+  // the task's tab "Details": the rows of the task lists
   '?tab=details': [
     'src/ui/screens/tasks/TableView.tsx',
     'src/ui/screens/tasks/TaskCardTable.tsx',
     'src/ui/screens/tasks/TaskItem.tsx',
-    'src/ui/screens/task/glance/TaskGlance.tsx',
   ],
-  // the charges total of a task (`charges.ts`): on the tab "Details", or as "Cost so far" in the head with the glance
+  // the charges total of a task (`charges.ts`) in the card "Activity" of the tab "Details"
   '?tab=charges': ['src/ui/task-tabs/details/charges.ts'],
   // the drill-down of the cost monitoring: person -> tasks -> the task's consumption (ADR-1010 section 7)
   '?tab=consumption': ['src/ui/screens/costs/parts.tsx', 'src/ui/task-tabs/details/DetailsTab.tsx'],

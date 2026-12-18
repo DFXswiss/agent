@@ -63,7 +63,7 @@
   "task.own": "das eigene GitHub-Konto der Person, der der Task gehört (wo für diese Workgroup freigegeben)",
   "task.private": "Private Organisation: Commits, Pushes, Pull Requests und Kommentare nutzen immer das eigene GitHub-Konto der Person, der der Task gehört, wo diese es für die Workgroup freigegeben hat.",
   "task.company": "Das Firmenkonto committet und eröffnet die Pull Requests (die Commits einer GitHub-App signiert GitHub); die Person, die die Anweisung gab, steht als Co-Autor im Commit, wenn sie ein eigenes GitHub-Konto hat – bei Text, der ins Fenster der Aufgabe getippt wurde, die Person, der die Aufgabe gehört.",
-  "task.current": "GitHub-Konto:",
+  "task.current": "GitHub-Konto",
   "task.change": "Ändern",
   "task.save": "Speichern",
   "company.column.account": "Konto",

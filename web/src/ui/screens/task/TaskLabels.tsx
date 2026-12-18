@@ -1,23 +1,139 @@
 // The card "Labels" of the tab "Details" (ADR-455 section 3; the prototype's `pages/task.js`): the task's labels with
-// their count, and for writers "Add label", which opens the dialog where labels are added to the task or removed from
-// it (the organization's labels as a choice, `LabelPicker`), with "Manage labels" for the organization's own list
-// (`LabelsDialog.tsx`). The same function as the labels of the fields panel (`TaskCustomFields.tsx`), which the panel
-// keeps on the other tabs: the task's own newest `task.fields` read from the hub (`useTaskFieldSet`), nothing changed
-// while it is unknown, and a save that applies only the additions and removals of the user to the task's fresh set
-// (`withLabelChanges`), so a label set meanwhile stays.
+// their count, and for writers "Add label", which opens the dialog of the design: the task's labels, each with
+// "Remove", and below them the organization's labels the task does not carry yet, each with "Add" (a search narrows
+// them, `Picker`, ADR-086), then "Save" and "Cancel". Creating, renaming and archiving labels is the organization's own
+// list ("Manage labels", `LabelsDialog.tsx`), reachable from the dialog's foot and from the task list, never the form
+// of this dialog. The same function as the labels of the fields panel (`TaskCustomFields.tsx`): the task's own newest
+// `task.fields` read from the hub (`useTaskFieldSet`), nothing changed while it is unknown, and a save that applies
+// only the additions and removals of the user to the task's fresh set (`withLabelChanges`), so a label set meanwhile
+// stays.
 import { useState } from 'react';
+import type { Label } from '../../../core/tasks/labels';
 import { editTaskFields, EMPTY_SET, withLabelChanges } from '../../../core/tasks/fields';
 import { formatNumber } from '../../../core/i18n';
 import { sendErrorCode } from '../../../core/tasks/send';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { useI18n } from '../../i18n';
+import { Picker } from '../../lists/Picker';
+import type { RowProps } from '../../lists/WindowedList';
 import { DialogActions, Sheet } from '../../responsive/Sheet';
 import { useAppEnv } from '../../shell/context';
 import { LabelChips, useLabels, useTaskFieldSet, valueError } from '../tasks/fieldkit';
-import { LabelPicker, LabelsDialog } from '../tasks/LabelsDialog';
-import { BUTTON, CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, COUNT, PRIMARY, QUIET, TOOLS } from './look';
+import { LabelsDialog } from '../tasks/LabelsDialog';
+import { BUTTON, CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, COUNT, PART_TITLE, PRIMARY, QUIET, TOOLS } from './look';
 import '../../../core/i18n/lazy/ticketing';
 import '../../../core/i18n/lazy/tasks';
+
+/** One label of the dialog: its name and its one action ("Remove" for the task's, "Add" for the others). */
+interface LabelItem {
+  /** The label, or its ID alone where the organization's list does not name it (an unknown or removed label). */
+  readonly id: string;
+  readonly label: Label | undefined;
+  readonly action: 'remove' | 'add';
+  readonly disabled: boolean;
+  readonly onAction: () => void;
+}
+
+/** One row of the dialog: the label's name and its action (a stable component for `Picker`). */
+function LabelRow({ item }: RowProps<LabelItem>) {
+  const { t } = useI18n();
+  const name =
+    item.label === undefined
+      ? t('ticketing.label.unknown')
+      : item.label.archived
+        ? t('ticketing.label.archived', { name: item.label.name })
+        : item.label.name;
+  return (
+    <div
+      className="flex min-h-11 min-w-0 items-center justify-between gap-2 text-sm text-gray-900"
+      data-testid={`task.labels.${item.action === 'remove' ? 'current' : 'offered'}`}
+      data-label={item.id}
+    >
+      <span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
+      <button
+        type="button"
+        className={QUIET}
+        disabled={item.disabled}
+        onClick={item.onAction}
+        aria-label={t(item.action === 'remove' ? 'task.labels.remove.label' : 'task.labels.add.label', { name })}
+        data-testid={`task.labels.${item.action}`}
+      >
+        {t(item.action === 'remove' ? 'task.labels.remove' : 'task.labels.add.one')}
+      </button>
+    </div>
+  );
+}
+
+/** The dialog "Labels" (module comment): `picking` is the choice the user makes, saved with "Save". */
+function LabelsChoice({
+  labels,
+  picking,
+  onChange,
+  busy,
+}: {
+  readonly labels: readonly Label[];
+  readonly picking: readonly string[];
+  readonly onChange: (next: readonly string[]) => void;
+  readonly busy: boolean;
+}) {
+  const { t } = useI18n();
+  const current = picking.map((id): LabelItem => ({
+    id,
+    label: labels.find((label) => label.id === id),
+    action: 'remove',
+    disabled: busy,
+    onAction: () => onChange(picking.filter((item) => item !== id)),
+  }));
+  const offered = labels
+    .filter((label) => !label.archived && !picking.includes(label.id))
+    .map((label): LabelItem => ({
+      id: label.id,
+      label,
+      action: 'add',
+      disabled: busy,
+      onAction: () => onChange([...picking, label.id]),
+    }));
+  const name = (item: LabelItem) => item.label?.name ?? item.id;
+  return (
+    <div className="flex min-w-0 flex-col gap-4" data-testid="task.labels.picker">
+      <div className="flex min-w-0 flex-col" role="group" aria-label={t('task.labels.current')}>
+        {current.length === 0 ? (
+          <p className="text-sm text-gray-500" data-testid="task.labels.picker.empty">
+            {t('task.labels.none')}
+          </p>
+        ) : (
+          <Picker
+            items={current}
+            getKey={(item) => item.id}
+            text={name}
+            Row={LabelRow}
+            testId="task.labels.picker.current"
+            label={t('ticketing.labels.search')}
+          />
+        )}
+      </div>
+      <div className="flex min-w-0 flex-col gap-2 border-t border-gray-200 pt-4">
+        <h3 className={PART_TITLE}>{t('task.labels.offered')}</h3>
+        {offered.length === 0 ? (
+          <p className="text-sm text-gray-500" data-testid="task.labels.picker.none">
+            {t(labels.length === 0 ? 'ticketing.labels.none' : 'task.labels.offered.none')}
+          </p>
+        ) : (
+          <div className="flex min-w-0 flex-col" role="group" aria-label={t('task.labels.offered')}>
+            <Picker
+              items={offered}
+              getKey={(item) => item.id}
+              text={name}
+              Row={LabelRow}
+              testId="task.labels.picker.offered"
+              label={t('ticketing.labels.search')}
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export function TaskLabels({ row, writer }: { readonly row: TaskRow; readonly writer: boolean }) {
   const { app } = useAppEnv();
@@ -26,7 +142,7 @@ export function TaskLabels({ row, writer }: { readonly row: TaskRow; readonly wr
   const read = useTaskFieldSet(row);
   const set = read.set ?? EMPTY_SET;
   const known = read.set !== null;
-  // the dialog "Add label": the choice it started from and the one the user makes
+  // the dialog "Labels": the choice it started from and the one the user makes
   const [picking, setPicking] = useState<readonly string[] | null>(null);
   const [from, setFrom] = useState<readonly string[]>([]);
   const [manage, setManage] = useState(false);
@@ -44,6 +160,13 @@ export function TaskLabels({ row, writer }: { readonly row: TaskRow; readonly wr
       setBusy(false);
     }
   };
+  const failure =
+    code === null
+      ? null
+      : valueError(t, (failed) => error(failed).title, code, {
+          invalid: 'ticketing.labels.refused',
+          failed: 'tickets.panel.failed',
+        });
   return (
     <section className={CARD} aria-labelledby={`${row.task_id}-labels`} data-testid="task.labels">
       <div className={CARD_HEAD}>
@@ -76,27 +199,13 @@ export function TaskLabels({ row, writer }: { readonly row: TaskRow; readonly wr
       <div className={CARD_BODY}>
         {known && set.labels.length === 0 && (
           <p className="text-sm text-gray-500" data-testid="task.labels.empty">
-            {t('ticketing.labels.task-none')}
+            {t('task.labels.none')}
           </p>
         )}
         <LabelChips ids={set.labels} labels={labels} testId="task.labels.chips" />
-        {/* the organization's own list of labels, for every reader as before */}
-        {!manage && (
-          <button
-            type="button"
-            className={`${QUIET} -ml-2 self-start`}
-            onClick={() => setManage(true)}
-            data-testid="task.labels.manage"
-          >
-            {t('ticketing.labels.manage')}
-          </button>
-        )}
-        {code !== null && picking === null && (
+        {failure !== null && picking === null && (
           <p className="text-sm text-red-800" role="alert" data-testid="task.labels.error" data-code={code}>
-            {valueError(t, (failed) => error(failed).title, code, {
-              invalid: 'ticketing.labels.refused',
-              failed: 'tickets.panel.failed',
-            })}
+            {failure}
           </p>
         )}
       </div>
@@ -108,32 +217,27 @@ export function TaskLabels({ row, writer }: { readonly row: TaskRow; readonly wr
           onClose={() => setPicking(null)}
         >
           <div className="flex min-w-0 flex-col gap-4">
-            <LabelPicker
-              labels={labels}
-              chosen={picking}
-              onChange={setPicking}
-              disabled={busy}
-              testId="task.labels.picker"
-            />
-            {code !== null && (
+            <LabelsChoice labels={labels} picking={picking} onChange={setPicking} busy={busy} />
+            {failure !== null && (
+              // each cause by name: too many labels, a stored text that does not fit, or a refused set
               <p className="text-sm text-red-800" role="alert" data-testid="task.labels.error" data-code={code}>
-                {/* each cause by name: too many labels, a stored text that does not fit, or a refused set */}
-                {valueError(t, (failed) => error(failed).title, code, {
-                  invalid: 'ticketing.labels.refused',
-                  failed: 'tickets.panel.failed',
-                })}
+                {failure}
               </p>
             )}
+            {/* the organization's own list of labels (create, rename, color, archive): a way to it, not this form */}
+            <button
+              type="button"
+              className={`${QUIET} -ml-2 self-start`}
+              disabled={busy}
+              onClick={() => {
+                setPicking(null);
+                setManage(true);
+              }}
+              data-testid="task.labels.manage"
+            >
+              {t('ticketing.labels.manage')}
+            </button>
             <DialogActions>
-              <button
-                type="button"
-                className={PRIMARY}
-                disabled={busy}
-                onClick={() => void save(picking)}
-                data-testid="task.labels.save"
-              >
-                {t('ticketing.value.save')}
-              </button>
               <button
                 type="button"
                 className={BUTTON}
@@ -142,6 +246,15 @@ export function TaskLabels({ row, writer }: { readonly row: TaskRow; readonly wr
                 data-testid="task.labels.cancel"
               >
                 {t('ticketing.value.cancel')}
+              </button>
+              <button
+                type="button"
+                className={PRIMARY}
+                disabled={busy}
+                onClick={() => void save(picking)}
+                data-testid="task.labels.save"
+              >
+                {t('ticketing.value.save')}
               </button>
             </DialogActions>
           </div>

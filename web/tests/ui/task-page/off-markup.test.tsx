@@ -4,9 +4,10 @@
 // WM-08, 1ae552d4) by this test with the same world, in an earlier form that let vitest write a file it did not find
 // (`toMatchFileSnapshot` into an empty directory), and committed as they came. The DFX Work design (06-web.md section
 // 12.3a) re-recorded them with this same world: first for its class attributes only, then for the design's task page
-// (pull request #1608; cards with their heads, the tab Details in two columns, and the other tabs without the fields
-// panel, which stands on the tab Details only), by a temporary copy of this test that wrote them and was removed again;
-// the requests stayed as they were. The test now only reads them: no
+// (pull request #1608; cards with their heads, the tab Details in two columns, the other tabs without the fields
+// panel, which stands on the tab Details only, and the head reduced to the title, its sub-line and the state, the parts
+// of the agent moved into the card "Agent"), by a temporary copy of this test that wrote them and was removed again; no
+// request of work management was added. The test now only reads them: no
 // run, also none with `vitest -u`, can write them again, so a change of the markup fails and never updates its
 // reference.
 // The package must leave the markup byte for byte as it is - React's generated IDs included, so a part that only calls

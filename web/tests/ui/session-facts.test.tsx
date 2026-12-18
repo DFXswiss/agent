@@ -97,7 +97,9 @@ describe('runtime and reachability', () => {
       },
       devices: { devices: [device(true)] },
     });
-    expect(screen.getByTestId('task.runtime')).toHaveTextContent('Runtime 10 min');
+    // the runtime of the task is a figure of the card "Activity" of the tab "Details" (the DFX Work design)
+    fireEvent.click(screen.getByTestId('task.tabs.details'));
+    expect(await screen.findByTestId('task.runtime')).toHaveTextContent(/^10 min$/);
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));
     const node = (await screen.findAllByTestId('sessions.node'))[0]!;
     expect(within(node).getAllByTestId('session.runtime')[0]).toHaveTextContent('Runtime 8 min');
@@ -113,7 +115,8 @@ describe('runtime and reachability', () => {
       session: { state: 'stopped', ended_at: '2026-11-21T12:05:00.000Z', runtime_ms: 300_000, runtime_since: null },
       devices: { devices: [device(false)] },
     });
-    expect(screen.getByTestId('task.runtime')).toHaveTextContent('Runtime 30 s');
+    fireEvent.click(screen.getByTestId('task.tabs.details'));
+    expect(await screen.findByTestId('task.runtime')).toHaveTextContent(/^30 s$/);
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));
     const node = (await screen.findAllByTestId('sessions.node'))[0]!;
     expect(within(node).getAllByTestId('session.runtime')[0]).toHaveTextContent('Runtime 5 min');
@@ -160,9 +163,10 @@ describe('runtime and reachability', () => {
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null, head: 0 }));
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=chat`);
     await screen.findByTestId('task.screen');
-    expect(screen.getByTestId('task.runtime')).toHaveTextContent(`Runtime ${formatDuration(3723)}`);
     expect(screen.getByTestId('chat.control.stop')).toBeVisible();
     expect(screen.getByTestId('chat.control.menu')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('task.tabs.details'));
+    expect(await screen.findByTestId('task.runtime')).toHaveTextContent(formatDuration(3723));
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));
     const nodes = await screen.findAllByTestId('sessions.node');
     const runtimes = nodes.map((node) => within(node).getAllByTestId('session.runtime')[0]!.textContent);
@@ -172,6 +176,8 @@ describe('runtime and reachability', () => {
 
   it('shows no reachability when the devices cannot be read and no runtime for a malformed time', async () => {
     await page({ task: { runtime_ms: null, runtime_since: 'garbage' }, devices: { devices: 'nope' } });
+    fireEvent.click(screen.getByTestId('task.tabs.details'));
+    await screen.findByTestId('task.details.summary');
     expect(screen.queryByTestId('task.runtime')).toBeNull();
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));
     const node = (await screen.findAllByTestId('sessions.node'))[0]!;

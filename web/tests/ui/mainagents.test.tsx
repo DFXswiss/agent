@@ -740,7 +740,8 @@ describe('task header', () => {
     ]);
     header(t, row);
     expect(screen.getByTestId('task.agent.name')).toHaveTextContent('Fix it');
-    expect(screen.getByTestId('task.agent.handle')).toHaveTextContent('#42');
+    // the task's number is the head's sub-line (the DFX Work design): the card "Agent" shows no handle of its own
+    expect(screen.queryByTestId('task.agent.handle')).toBeNull();
     fireEvent.click(screen.getByTestId('task.agent.rename'));
     const input = screen.getByTestId('task.agent.rename.input');
     expect(input).toHaveValue('Fix it');

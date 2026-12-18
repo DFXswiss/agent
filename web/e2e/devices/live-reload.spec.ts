@@ -13,6 +13,8 @@ test('a session state sent while the channel was down shows after the reconnect'
   );
   await freshUser(page, baseURL!, { poolReady: 0 });
   const task = await sendPrompt(page, 'What is 2+2?');
+  // the task's state line is the card "Agent" of the tab "Details" (the DFX Work design)
+  await page.getByTestId('task.tabs.details').click();
   const state = page.getByTestId('task.state');
   await expect(state).toHaveAttribute('data-state', 'starting');
   // the state stands in the account menu; the header's live region says it with the menu closed

@@ -191,10 +191,10 @@ describe('the tab Details', () => {
     expect(within(summary).getByRole('heading', { name: 'Activity' })).toBeInTheDocument();
     expect(summary).toHaveAccessibleName('Activity');
     expect(screen.getByTestId('task.fields')).toHaveAccessibleName('About this task');
-    expect(field('number')).toHaveTextContent('#42');
-    expect(field('title')).toHaveTextContent('Review the invoices');
-    expect(field('title')).toHaveAttribute('data-state', 'verified');
-    expect(field('workgroup')).toHaveTextContent('Research');
+    // number, title and workgroup are the page's head (the design's sub-line), not repeated in the card
+    expect(screen.getByTestId('task.title')).toHaveTextContent('Review the invoices');
+    expect(screen.getByTestId('task.subline')).toHaveTextContent('#42·Research');
+    expect(screen.queryByTestId('task.details.number')).toBeNull();
     expect(field('created-by')).toHaveTextContent('Ada Lovelace');
     // relative times with the exact local time on demand, never milliseconds (calm pages C7)
     const created = field('created').querySelector('time')!;
@@ -208,12 +208,13 @@ describe('the tab Details', () => {
     fireEvent.click(screen.getByTestId('task.details.changed.time.toggle'));
     expect(screen.getByTestId('task.details.changed.time.exact').textContent).toMatch(/\d/);
     expect(screen.getByTestId('task.details.changed.time.exact').textContent).not.toMatch(/:\d{2}[.,]\d{3}/);
-    // the agent's state comes with the task's read (`attention`)
+    // the agent's state comes with the task's read (`attention`), once, in the card "Agent"
     await waitFor(() => expect(field('agent')).toHaveAttribute('data-state', 'working'));
     expect(field('agent')).toHaveTextContent(EN.t('attention.state.working'));
-    // the head of the task says the same, once
-    expect(screen.getByTestId('task.agent.state')).toHaveTextContent(EN.t('attention.state.working'));
-    expect(screen.getByTestId('task.state')).not.toHaveTextContent('Working');
+    expect(within(screen.getByTestId('task.details.agent-card')).getByTestId('task.state')).toBe(
+      screen.getByTestId('task.state'),
+    );
+    expect(screen.getAllByTestId('task.details.agent')).toHaveLength(1);
     // the charges total links the tab Costs
     const charges = await screen.findByTestId('task.details.charges.link');
     expect(charges).toHaveTextContent('$1.23');
@@ -223,17 +224,7 @@ describe('the tab Details', () => {
     const terms = within(summary)
       .getAllByRole('term')
       .map((node) => node.textContent);
-    expect(terms).toEqual([
-      'Number',
-      'Title',
-      'Workgroup',
-      'Agent',
-      'Created by',
-      'Created',
-      'Last change',
-      'Costs',
-      'Consumption',
-    ]);
+    expect(terms).toEqual(['Created by', 'Created', 'Last change', 'Runtime', 'Costs', 'Consumption']);
     // what the task consumed at one glance, a link to the tab Consumption (ADR-477)
     const glance = await screen.findByTestId('task.details.consumption.link');
     expect(glance).toHaveTextContent(
@@ -250,10 +241,8 @@ describe('the tab Details', () => {
     expect(screen.getByTestId('task.fields.github-org')).toHaveTextContent('acme');
     expect(screen.getByTestId('task.fields.github-repo')).toHaveTextContent('acme/web');
     expect(screen.getByTestId('task.fields.description')).toHaveTextContent('Check the totals.');
-    // the linked pull requests are the tab "Pull requests", their one place (ADR-642): here the way to it
-    const pulls = screen.getByTestId('task.details.pulls');
-    expect(pulls).toHaveTextContent('Pull requests');
-    expect(pulls).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=pulls`);
+    // the linked pull requests are the head's sub-line and the tab "Pull requests" (ADR-642): no way of its own here
+    expect(screen.queryByTestId('task.details.pulls')).toBeNull();
     expect(screen.queryByTestId('pulls.item')).toBeNull();
   });
 
@@ -300,15 +289,15 @@ describe('the tab Details', () => {
     const lines = screen.getAllByRole('status').filter((node) => node.dataset.testid === 'unlocking');
     expect(lines).toHaveLength(1);
     expect(lines[0]).toHaveAttribute('data-status', 'lost');
-    expect(lines[0]!.compareDocumentPosition(field('number')) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect(lines[0]!.compareDocumentPosition(field('created')) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
     expect(links()).toBe(0);
-    // the metadata stays: number, agent, fields of the hub
-    expect(field('number')).toHaveTextContent('#42');
+    // the metadata stays: creation, agent, fields of the hub
+    expect(field('created')).toBeInTheDocument();
     expect(screen.getByTestId('task.fields.status')).toHaveValue('inProgress');
-    // the key arrives: the line is gone, still no second list of the pull requests here
+    // the key arrives: the line is gone, still no list of the pull requests here
     unlock();
     expect(screen.queryByTestId('unlocking')).toBeNull();
-    expect(screen.getByTestId('task.details.pulls')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=pulls`);
+    expect(screen.queryByTestId('pulls.item')).toBeNull();
     expect(links()).toBe(0);
     // another tab waits for the key instead of its content
     act(() =>
@@ -341,8 +330,8 @@ describe('the tab Details', () => {
     expect(screen.getByTestId('task.fields.status')).toBeDisabled();
     expect(screen.queryByTestId('task.menu')).toBeNull();
     // a reader still sees every field
-    expect(field('number')).toHaveTextContent('#42');
-    expect(field('title')).toHaveTextContent('Review the invoices');
+    expect(field('created-by')).toHaveTextContent('Ada Lovelace');
+    expect(screen.getByTestId('task.title')).toHaveTextContent('Review the invoices');
     expect(screen.getByTestId('task.fields.description')).toHaveTextContent('Check the totals.');
   });
 
@@ -603,19 +592,14 @@ describe('the tab Details', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
     t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_after: null, head: 0 }));
     mount(t, [{ path: '/', element: <DetailsTab orgId={t.org} taskId={TASK} /> }], '/');
-    expect(field('number')).toHaveTextContent('–');
     // the hub computes the last change; without it the tab shows none and picks no time of its own
     expect(field('changed')).toHaveTextContent('–');
     expect(field('changed').querySelector('time')).toBeNull();
-    expect(field('title')).toHaveAttribute('data-state', 'missing');
-    expect(field('title')).toHaveTextContent('Loading title …');
-    expect(field('workgroup')).toHaveTextContent('Workgroup without a name');
     expect(field('created-by')).toHaveTextContent('Member');
     expect(await screen.findByTestId('task.details.charges.link')).toHaveTextContent('$0.00');
-    expect(screen.getByTestId('task.details.pulls')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}?tab=pulls`);
   });
 
-  it('shows an unverifiable title with its code', async () => {
+  it('shows an unverifiable title with its code in the head', async () => {
     const { t } = await detailsPage();
     act(() =>
       putEvents(t.store, t.wg, [
@@ -623,8 +607,7 @@ describe('the tab Details', () => {
       ]),
     );
     act(() => putTasks(t.store, [{ ...t.store.getState().tasks.tasks[TASK]!, title_event_id: 'id-2' }]));
-    expect(field('title')).toHaveAttribute('data-state', 'unverifiable');
-    expect(field('title')).toHaveTextContent('sig_invalid');
+    expect(screen.getByTestId('task.title')).toHaveTextContent('sig_invalid');
   });
 
   it('waits for the task row', async () => {
@@ -642,19 +625,8 @@ describe('the tab Details', () => {
     const terms = within(screen.getByTestId('task.details.summary'))
       .getAllByRole('term')
       .map((node) => node.textContent);
-    expect(terms).toEqual([
-      'Nummer',
-      'Titel',
-      'Workgroup',
-      'Agent',
-      'Erstellt von',
-      'Erstellt',
-      'Letzte Änderung',
-      'Kosten',
-      'Verbrauch',
-    ]);
+    expect(terms).toEqual(['Erstellt von', 'Erstellt', 'Letzte Änderung', 'Laufzeit', 'Kosten', 'Verbrauch']);
     await waitFor(() => expect(field('agent')).toHaveTextContent('Frage an dich · Der Agent bittet um deine Freigabe'));
-    expect(screen.getByTestId('task.details.pulls')).toHaveTextContent('Pull Requests');
     cleanup();
     await detailsPage({
       locale: 'de',
@@ -669,7 +641,7 @@ describe('the tab Details', () => {
     const list = screen.getByTestId('task.details.summary').querySelector('dl')!;
     expect(list.className).toContain('grid-cols-1');
     expect(list.className).toContain('sm:grid-cols-2');
-    for (const id of ['number', 'title', 'workgroup', 'created-by']) {
+    for (const id of ['created-by']) {
       expect(field(id)).toHaveClass('[overflow-wrap:anywhere]');
     }
     for (const id of ['task.details', 'task.details.summary']) expect(screen.getByTestId(id)).toHaveClass('min-w-0');

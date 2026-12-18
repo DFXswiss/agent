@@ -163,6 +163,9 @@ describe('task page', () => {
       body: null,
     });
     expect(screen.getByTestId('task.title')).toHaveTextContent('Unverifiable title (signature_invalid)');
+    expect(screen.queryByTestId('task.menu')).toBeNull();
+    // the hub's state line of the task is the card "Agent" of the tab "Details" (the DFX Work design)
+    fireEvent.click(screen.getByTestId('task.tabs.details'));
     await waitFor(() => expect(screen.getByTestId('task.state')).toHaveTextContent('Closed'));
     expect(screen.queryByTestId('task.menu')).toBeNull();
   });

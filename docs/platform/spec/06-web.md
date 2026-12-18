@@ -1618,7 +1618,7 @@ workgroup uploads nothing again and re-sends the identical prompt.
   device is back or another suitable device can take it over"); no action: it moves by itself, also when a
   device was chosen for it (rule E-78 point 6).
   Only a failed device interrupts; a device below the minimum runner version (KONZEPT E-89) interrupts no task, its successor waits with `device_outdated` (category `waiting_for_device`).
-- The task header and the sessions tab name device and VM of the running session ("on <device> · vm-…").
+- The card "Agent" of the task page (§5.2b) and the sessions tab name device and VM of the running session ("on <device> · vm-…").
 - `working` reached: panel collapses into a one-line summary "Ready in 4.2 s" (kept in the chat timeline).
 - `failed`: error from the catalog (`state_reason`) and "Retry" (sends the same prompt as a follow-up, §5.2).
 
@@ -2326,34 +2326,32 @@ A failed read is
 - The page reads the list when it opens, on "Try again" and after every reconnect or resync of the live channel
   (`useLiveReload`); nothing is kept across loads.
 
-### 5.1e Task at a glance (head of the task page, `/o/:org/t/:task/pulls`, TASK-GLANCE)
+### 5.1e Task at a glance (`/o/:org/t/:task/pulls`, TASK-GLANCE)
 
-While the hub answers `GET /v1/tasks/{task}/glance` (feature switch `task_glance`, contracts/changes/TASK-GLANCE.md), the head of the task page on every tab but "Claude Code" is the task at a glance (`ui/screens/task/glance/`).
-It answers without scrolling and without the chat, in this order:
+While the hub answers `GET /v1/tasks/{task}/glance` (feature switch `task_glance`, contracts/changes/TASK-GLANCE.md), the task page shows the task at a glance on every tab but "Claude Code" (`ui/screens/task/glance/`), each part in its place of the DFX Work design (§12.3a; the prototype's task page, the owner's order of 2026-12-18):
 
-- **What the task is:** its organization, its workgroup as a link and its number, then its title, who started it (the signed author, as §5.2b names it) and when.
-- **Whether it needs a decision:** a waiting question or approval is the most prominent part of the page, with the controls of the start page (§4.0, `Actions`) for writers; readers see the question and whom it waits for.
-- **What it does now:** the one state word of the glance (working, waiting, done, failed) with an icon and since when, the state line of §4.0, and the last step as a link to its operation.
-- **Its figures:** the runtime, the cost so far (the total of its charges as a link to the tab Costs, a calm word while it is read or not available), the model and the subagents at work.
-- **Its pull requests:** how many, and the newest ten as cards; with more, the link "Show all {n}" leads to their full list `/o/:org/t/:task/pulls` (§12.3c C3, C4).
+- **What the task is:** the design's head (§5.2b): the title, below it the task's number, its workgroup and the glance's pull requests as links to the tab "Pull requests" ("no pull request" when it has none), on the right the state ring and the task menu; who started it and when are the card "Activity".
+- **Whether it needs a decision:** a waiting question or approval stands right below the head, before the tabs, with the controls of the start page (§4.0, `Actions`) for writers; readers see the question and whom it waits for.
+- **What it does now:** the hub's state line of §4.0 in the card "Agent", the last step as a link to its operation in the card "Activity" of the tab "Details".
+- **Its figures:** the runtime and the cost so far (the total of its charges as a link to the tab Costs) in the card "Activity", the model in the card "Agent" (§5.2b), and the subagents at work beside the main session in the card "Agent".
+- **Its pull requests:** how many, and the newest ten as cards above the rows of the tab "Pull requests" (§5.6); with more, the link "Show all {n}" leads to their full list `/o/:org/t/:task/pulls` (§12.3c C3, C4).
 
 A card shows the identity of the pull request as its row on the tab "Pull requests" renders it (`PullName`: `owner/name#n` as the link to GitHub, and its title).
 Beside it the card shows the state of the pull request (draft, open, merged, closed), below it its author and branches, Review 1 and Review 2 on the current head, the CI and, for an open pull request, whether it merges without a conflict and whether the hub counts it ready to merge.
 A merged pull request shows the branches of its repository's release flow as a stepper: whether each contains the change, since when and how the hub knows it, the release pull request, the hub's reason in words for an unknown stage, and when the hub last checked a stage not reached.
 A reverted pull request names the pull request that took it back.
-The head is the one place of the state word and the conflict state of the pull requests it lists (rule E-61, §12.3b): while it is shown, the row of such a pull request on the tab "Pull requests" leaves both out (§5.6).
+The cards are the one place of the state word and the conflict state of the pull requests they list (rule E-61, §12.3b): while they are shown, the row of such a pull request on the tab "Pull requests" leaves both out (§5.6).
 The tab stays the one place of the task's review verdict, the actions, the migration check and the responsible person.
 A row is matched to a card by the repository and the number of the task's link the reader opened, since a link's tag and body are sealed and the hub cannot name it (04-crypto.md §4.11, §4.11a).
-The model is a link to its one place, whose label is the model (§12.3b, as "Cost so far" is the total of the tab Costs): the model of the main session, linked to the head of the conversation (the tab Chat); before a main session, the model chosen for the task, or "The owner's default", linked to the tab "Details" (§5.2b).
-The task's agent, the analysis badge, its placement, the agent combination, the GitHub identity, the profile, the working modes and the task menu stay in the head.
+The task's agent, its placement, the agent combination, the GitHub identity, the profile and the working modes are the card "Agent" (§5.2b); "Analysis" is a word of the head's sub-line; the task menu stays in the head.
 Every value is the hub's answer; the client derives no state of its own.
-The head reads the glance when the page opens, shortly after every task or attention frame of the task, after every reconnect and every 60 seconds while the page is visible.
-A later read that fails keeps the last answer and says so with "Try again".
-Without a glance (the switch off, an older hub, a first read that failed) the head is the one of §2.4 and §5.
+The page reads the glance when it opens, shortly after every task or attention frame of the task, after every reconnect and every 60 seconds while the page is visible.
+A later read that fails keeps the last answer and says so below the head with "Try again".
+Without a glance (the switch off, an older hub, a first read that failed) the page is the one of §2.4 and §5: the head's sub-line names the pull requests the page holds.
 
 The full list `/o/:org/t/:task/pulls` (`GlancePullsScreen.tsx`) shows every pull request the hub answered as the same cards, newest first and at most 100, with "The newest 100 of n are shown" when the task has more.
 It is a sub-page in the shared shell of §12.3c: the way back to the task, a search over repository, number, title and branches, and the order newest or oldest first, each in the address.
-It reads the task first when a link opens it directly, and the glance as the head reads it.
+It reads the task first when a link opens it directly, and the glance as the task page reads it.
 While the hub has no glance it says that the overview is not available.
 
 ### 5.2a Claude Code (`/o/:org/t/:task?tab=terminal`, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
@@ -2511,33 +2509,26 @@ the UI health report names it `task.details`.
 The task list links here
 (a row of §5.1 and §5.1a opens `?tab=details`); every link with a `tab` keeps opening that tab.
 
-- **About this task** (`task.details.summary`): number (`#<number>`, "–" from a hub before KOR-52), title, workgroup
-  ("Workgroup without a name" until its name is known), the one state of the task's agent – the line of the start
-  page's card (§4.0 "One state per card": "Result ready – waiting for you", "Agent is working", "Failed · …", "No agent
-  started", …, the hub's `agent_state` of the task's attention record: `attention` of `GET /v1/tasks/{task}`, then the
-  `attention` frames; no state is shown until the hub's record arrives), the same line as in the head of the task –, created by (the
-  signed author, KOR-04) and when, the last change (the hub's `last_change_at`: the later of the last activity and the
-  last state change; "–" from an older hub), and the
-  total of the task's charges as a link
-  to the tab Costs (`GET /v1/tasks/{task}/charges`, read again when the task changes its state and after a reconnect;
-  left out when the hub refuses it with `forbidden` or `not_found`; any other failure is the Costs tab's alert with
-  "Reload").
-  While the head of the page shows the task at a glance (§5.1e), the summary shows only the last change and the consumption.
-  The number, the title, the workgroup, the agent's state, who created the task and when are then in the head, and so is the total of the charges, as "Cost so far".
+- **Activity** (`task.details.summary`): created by (the signed author, KOR-04) and when, the last change (the hub's
+  `last_change_at`: the later of the last activity and the last state change; "–" from an older hub), the runtime of
+  the task (KOR-40), with the task at a glance (§5.1e) its last step as a link to its operation, and the total of the
+  task's charges as a link to the tab Costs (`GET /v1/tasks/{task}/charges`, read again when the task changes its state
+  and after a reconnect; left out when the hub refuses it with `forbidden` or `not_found`; any other failure is the
+  Costs tab's alert with "Reload").
+  The number, the title and the workgroup are the page's head, the agent's state is the card "Agent".
 - **Consumption** (`task.details.consumption`, [ADR-477](../adr/477-what-every-task-has-consumed.md)): what the task
   has consumed at one glance - the USD equivalent at market prices, tokens, the comparison value (never money
   charged), the CPU core time, the memory peak and the runtime of its sessions, "not measured" for what was never
   measured - as a link to the tab Consumption
   (§5.2c; `GET /v1/tasks/{task}/consumption`, read as the tab reads it; left out when the hub refuses it with
   `forbidden` or `not_found`, any other failure an alert with "Reload").
-  While the head shows the task at a glance, the line leaves out the runtime, which the head shows as "Runtime".
 - **Fields**: the ticket fields panel of E-41 (status, urgency, person, topic, GitHub organisation, repository,
   description) with "Edit" and the status choice for writers – the same form and requests (`TaskFields`); readers see
   it read-only.
   On this tab the panel is not repeated below the page header.
 - **Model** (`task.model`, [ADR-641](../adr/641-choose-the-model-of-every-task.md) §§1, 3, 7): the model chosen for the
-  task (`task_row.model_id`; when none is chosen the default entry of §4.1 - with `task_handling` on "Default" and a
-  line: for a to-do the organization's model of its handling, which its first agent takes, for a task whose agent has
+  task (`task_row.model_id`; when none is chosen the default entry of §4.1 - with `task_handling` on "Default"; the
+  picker names below its default entry what it runs on, never a sentence under the card's value: for a to-do the organization's model of its handling, which its first agent takes, for a task whose agent has
   started the person's default, since a role model is stored only with a new task, a to-do's first agent or a change
   of the role, ADR-1012 §4; for a task pinned to another program the default model of that agent program), for the
   task's owner with its reason when no
@@ -2642,8 +2633,9 @@ The task list links here
   the same link) is not retried: the links are read again so the existing one shows (the link's own text); `409
   id_conflict` (the link ID is another link's) makes the next attempt a new link with a new ID; `413 quota_exceeded`
   with `detail.quota.scope` `task` (at most 1000 links per task) reads as such.
-- **Pull requests**: the link to the tab "Pull requests" (§5.6), the one place of the task's linked pull requests on
-  its page ([ADR-642](../adr/642-every-view-in-one-place.md); until then this tab listed them a second time).
+- **Pull requests**: the head's sub-line names them by number as links to the tab "Pull requests" (§5.6), the one place
+  of the task's linked pull requests on its page ([ADR-642](../adr/642-every-view-in-one-place.md)); this tab has no
+  way of its own to them.
 - **Monitor** (`TaskMonitor`, [ADR-940](../adr/940-monitor-mode.md) §8): the task's monitor from
   `GET /v1/tasks/{task}/monitor` - the state word with its reason ("paused by a person", "too many wake-ups within one
   hour", "daily cost cap reached", "the check failed", "the check ran out of time") and since when, the interval, the
@@ -2665,11 +2657,11 @@ The task list links here
   it: the metadata stays visible; the title shows as loading and the panel's sealed fields (description, GitHub
   organisation, repository) as "–" (one status line, not two).
 - Phone: one column, long values wrap; the tab never scrolls sideways at 375 px.
-- From 1100 px of content the tab has the two columns of the DFX Work design (§12.3a), one column below: on the left the card "About this task" (the fields panel) and the card "Activity" (the facts of the task); on the right the card "Agent", the card "Labels", the way to the pull requests and the milestones.
-- The card "Agent" holds the model, the handling, the main session as a link with its short ID and its state, and the monitor, each a part of the one card with its own actions.
-- The card "Labels" shows the task's labels with their count; "Add label" opens the dialog in which a writer adds labels to the task or removes them (the organization's labels as a choice), and "Manage labels" opens the organization's own list.
+- From 1100 px of content the tab has the two columns of the DFX Work design (§12.3a), one column below, the cards right after the head and the tabs: on the left the card "About this task" (the fields panel) and the card "Activity" (the facts of the task); on the right the card "Agent", the card "Labels" and the milestones.
+- The card "Agent" holds the task's main agent with "Rename" (§4.0a, without its handle: the number is the head's), the hub's state line of §4.0 (`task.state`), where its main session runs and the agent combination (ADR-1027) with the card of a session that waits for or failed with `combination_unavailable`; the model, the handling, the main session as a link with its short ID, its state and the subagents at work, the monitor, the GitHub account (ADR-078), the rights profile (ADR-094) and the working modes (ADR-098, quiet rows, no chips), each a part of the one card with its title and its own actions. What a value means (a company account, a private organization, an analysis task's profile) is its tooltip, never a sentence below it.
+- The card "Labels" shows the task's labels with their count ("No labels yet." without one); "Add label" opens the dialog of the design: the task's labels, each with "Remove", the organization's other labels, each with "Add" (a search narrows them beyond 20), and "Save" and "Cancel"; creating, renaming and archiving labels is the organization's own list, "Manage labels" in the foot of that dialog and on the task list, never the form of the dialog.
 - The fields of the task stand on this tab only: the other tabs show their own content, as the design does (the owner's order of 2026-12-18), and every field is one click away, on this tab.
-- The head names below the title the task's number, its workgroup and its pull requests (as links to the tab "Pull requests", where the page holds them), and on the right the state of the task in the five words of the design with its ring.
+- The head is the title, below it one quiet line - the task's number, its workgroup, its pull requests (the first three as links to the tab "Pull requests", where the page holds them, the rest as one counted link "+n"), "Analysis" for an analysis task and "Renamed by session" - and on the right the state of the task in the five words of the design with its ring and the task menu; nothing else. The notices of the task (§5.2) and a decision the task waits for (§5.1e) stand between the head and the tabs.
 - While the hub has work management on, the tab is in two columns (§5.2e); this section describes it while the switch
   is off, as before.
 
@@ -2680,7 +2672,7 @@ Off, and for a hub from before
 the switch, the task page is exactly §5.2 and §5.2b - compared as markup by `web/tests/ui/task-page/off-markup.test.tsx`
 against its reference files - and the page requests nothing of this section.
 The reference files were written on the base of WM-08 and re-recorded by the DFX Work design of §12.3a, first for its class attributes only.
-The design's task page (pull request #1608) re-recorded them again with the test's own world, by a temporary copy of the test that wrote them and was removed: its cards with their heads, the two columns of the tab and their order changed the structure, while the text and the requests stayed as they were.
+The design's task page (pull request #1608) re-recorded them again with the test's own world, by a temporary copy of the test that wrote them and was removed: its cards with their heads, the two columns of the tab and their order, and the head reduced to the title, its sub-line and the state with the parts of the agent moved into the card "Agent", changed the structure, while no request of work management was added.
 The test itself only reads them.
 The parts are in
 `web/src/ui/screens/task/work/`, their reads in `web/src/core/work/` (`transitions.ts`, `resolutions.ts`,
@@ -2693,11 +2685,10 @@ blocks (§12.3c).
   status, person, topic and GitHub (`TaskFields` with `content`) - the description, then the children
   (`task.children`), the custom fields, the links, "Start agent" -, then the card "Activity", the facts of the task (`task.details.summary` without the agent's state and the
   creator, which the column and the status say).
-  On the right (at least 280 px): the status with the
-  agent's state beside it (`task.details.status`, the agent's state with "Agent:" for a screen reader), below it the
-  detail column (`task.detail`), the card "Agent", the card "Labels", the way to the pull requests and the milestones (§5.2b).
-  On a phone one column in the order of reading: the status, the
-  content, the details; nothing scrolls sideways at 390 px.
+  On the right (at least 280 px): the
+  detail column (`task.detail`, the card "Details") with the status as its first item (`task.details.status`, no card
+  of its own; the agent's state is the card "Agent"), the card "Agent", the card "Labels" and the milestones (§5.2b).
+  On a phone one column: the content, then the details; nothing scrolls sideways at 390 px.
   The other tabs show their own content only (§5.2b); the status button stands on this tab.
 - **The status button** (`task.status`): the lozenge of the status (an own status by its sealed name, the category
   for a default status and for a reader without the organization key, ADR-906 §12 invariant 16).
@@ -4138,7 +4129,7 @@ App with its App ID and key, the operator's account as before).
 The workgroup settings offer the workgroup's default (company accounts of its organization; admins and writers).
 The
 composer offers "GitHub account" (Automatic, own accounts, company accounts of the task's organization; `github_identity` of
-`POST /v1/tasks`); the task header shows the task's account and lets a writer change or clear it.
+`POST /v1/tasks`); the card "Agent" of the task page (§5.2b) shows the task's account and lets a writer change or clear it.
 The operations tab
 shows "as <login>, triggered by <member>" (or "a company account of <org>", "another account").
 `409 peer_outdated`
@@ -4157,9 +4148,9 @@ The
 workgroup's default and the composer's "GitHub account" offer only company accounts enabled for the workgroup, none in a
 private organization, where a line says that commits, pushes, pull requests and comments always use the task owner's
 released own account.
-The task header names the account that acts – the chosen one or, for "Automatic", the enabled
+The card "Agent" of the task page names the account that acts – the chosen one or, for "Automatic", the enabled
 workgroup or organization default, else "the task owner's own GitHub account (where released to this workgroup)" – and,
-for a company account, that it commits and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and
+as the value's tooltip (no sentence below it, the DFX Work design), for a company account that it commits and opens the pull requests (GitHub signs a GitHub App's commits, ADR-681) and
 names the person who gave the instruction as co-author (when that person has an own GitHub account; the task owner for a
 typed turn, ADR-636).
 Which accounts a workgroup offers and which account "Automatic" names the hub computes per

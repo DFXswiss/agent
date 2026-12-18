@@ -2,14 +2,15 @@
 // "Automatic" the account that applies as the hub names it (`choices`, E-58: the workgroup's or organization's company
 // account when it is enabled for the workgroup, else "the own account of the task owner", ADR-628); "another account"
 // when the browser
-// cannot name it. A company account comes with the line that it commits and opens the pull requests and names the
-// person who gave the instruction as co-author (when that person has an own GitHub account); a private organization with the line that every GitHub action uses
-// the task owner's own account; a company account whose newest version a replaced or disconnected agent wrote with the
+// cannot name it. It is a part of the card "Agent" (the DFX Work design): its title "GitHub account", the account and
+// "Change". A company account names as the value's tooltip that it commits and opens the pull requests and names the
+// person who gave the instruction as co-author (when that person has an own GitHub account); a private organization
+// that every GitHub action uses the task owner's own account; a company account whose newest version a replaced or disconnected agent wrote with the
 // line "Not verifiable (author_not_writer)" and its reconnect (ADR-082 section 9.14). Writers of the workgroup may "Change" it – the identities the task may use or
 // "Automatic" – saved with `PUT /v1/tasks/{task}/github-identity` (`409 peer_outdated` names the devices to update,
 // `403 identity_forbidden` is refused by the hub).
 import '../../../core/i18n/lazy/github';
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { automaticIdentity, setTaskIdentity, type GithubIdentity } from '../../../core/github/identities';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { AUTOMATIC, IdentityChoice } from '../../composer/IdentityChoice';
@@ -20,8 +21,7 @@ import { IdentityName, useIdentities } from '../../settings/sections/github/iden
 import { ChangeFailed } from '../github-accounts/Outdated';
 import { useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/identities';
-
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm';
+import { BUTTON, FACT_VALUE, PART, PART_HEAD, PART_TITLE, PRIMARY, QUIET, TOOLS } from './look';
 
 export function TaskIdentity({
   row,
@@ -34,6 +34,7 @@ export function TaskIdentity({
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
+  const heading = useId();
   useIdentities();
   const identities = useStore((state) => state.githubIdentities, app.store);
   const { state: log } = useOrgView(row.org_id);
@@ -68,10 +69,43 @@ export function TaskIdentity({
       setBusy(false);
     }
   };
+  // what a private organization or a company account means is the value's tooltip, never a sentence below it (the
+  // design's rule: no explanatory sentences)
+  const meaning =
+    log !== null && log.private ? t('identities.task.private') : company ? t('identities.task.company') : undefined;
   return (
-    <div className="flex flex-col gap-2 text-sm" data-testid="task.identity" data-company={company ? 'true' : 'false'}>
-      <p className="flex flex-wrap items-center gap-2">
-        <span>{t('identities.task.current')}</span>
+    <section
+      className={PART}
+      aria-labelledby={heading}
+      data-testid="task.identity"
+      data-company={company ? 'true' : 'false'}
+      data-private={log !== null && log.private ? 'true' : 'false'}
+    >
+      <div className={PART_HEAD}>
+        <h3 id={heading} className={PART_TITLE}>
+          {t('identities.task.current')}
+        </h3>
+        {writer && !editing && (
+          <div className={TOOLS}>
+            <button
+              type="button"
+              className={QUIET}
+              onClick={() => {
+                setValue(start);
+                setEditing(true);
+              }}
+              data-testid="task.identity.change"
+            >
+              {t('identities.task.change')}
+            </button>
+          </div>
+        )}
+      </div>
+      <p
+        className={`${FACT_VALUE} flex flex-wrap items-center gap-x-2`}
+        title={meaning}
+        data-testid="task.identity.value"
+      >
         {chosen === null && <span data-testid="task.identity.automatic">{t('identities.task.automatic')}</span>}
         {acting !== null ? (
           <IdentityName id={acting} orgName={orgName} />
@@ -79,30 +113,7 @@ export function TaskIdentity({
           // until the organization's log is known the browser cannot tell which account "Automatic" names
           log !== null && <span data-testid="task.identity.own">{t('identities.task.own')}</span>
         )}
-        {writer && !editing && (
-          <button
-            type="button"
-            className={BUTTON}
-            onClick={() => {
-              setValue(start);
-              setEditing(true);
-            }}
-            data-testid="task.identity.change"
-          >
-            {t('identities.task.change')}
-          </button>
-        )}
       </p>
-      {log !== null && log.private && (
-        <p className="text-xs text-gray-600" data-testid="task.identity.private">
-          {t('identities.task.private')}
-        </p>
-      )}
-      {company && (
-        <p className="text-xs text-gray-600" data-testid="task.identity.company">
-          {t('identities.task.company')}
-        </p>
-      )}
       {refused && (
         <p className="text-sm font-semibold text-red-800" role="alert" data-testid="task.identity.unverifiable">
           {t('identities.company.unverifiable')}
@@ -123,7 +134,7 @@ export function TaskIdentity({
           />
           <button
             type="button"
-            className="min-h-11 rounded bg-blue-700 px-4 text-white"
+            className={PRIMARY}
             disabled={busy}
             onClick={() => void save()}
             data-testid="task.identity.save"
@@ -142,7 +153,7 @@ export function TaskIdentity({
         </div>
       )}
       {failed !== null && <ChangeFailed org={row.org_id} error={failed} testId="task.identity.failed" />}
-    </div>
+    </section>
   );
 }
 

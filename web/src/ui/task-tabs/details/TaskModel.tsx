@@ -1,7 +1,7 @@
 // The model of a task on the tab "Details" (ADR-641 sections 1, 3 and 7; 06-web.md section 5.2b): the model chosen for
 // the task (when none is chosen the default entry of `ModelChoice`, `useDefaultModel`: "Default (settings)" while the hub
-// has `task_handling` off, else "Default" with the line that names what applies) with its reason when no access offers
-// it now. The model the
+// has `task_handling` off, else "Default"; what that default runs on is named in the picker below its default entry,
+// never as a sentence under the card's value) with its reason when no access offers it now. The model the
 // task's main session runs on is shown once, in the head of its conversation (`claude-items`, rule E-61 of ADR-642),
 // not here. Labels come from the hub's list of the organization (`GET /v1/orgs/{org}/models`); a model the list does
 // not name shows Claude Code's name of its ID. Only the task's owner (`task_row.owner_id`), while a writer of the workgroup and the task is open, may
@@ -128,11 +128,6 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
                 </span>
               )}
             </dd>
-            {chosen === null && order !== null && (
-              <dd className="text-xs text-gray-500" data-testid="task.model.chosen.order">
-                {order}
-              </dd>
-            )}
           </div>
         </dl>
         {editing && models.status === 'loading' && (

@@ -1,5 +1,5 @@
 // U-WEB-task-page-columns (ADR-906 section 10; WM-08): with work management on, the tab "Details" in two columns -
-// the content on the left, the status with the agent's state and the detail column on the right, the facts without
+// the content on the left, the detail column with the status as its first item on the right, the facts without
 // what the column says already - in the width of a wide screen; the fields panel above every other tab with the status
 // button; the link form that accepts a key; the full list of the children as a route of the feature.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -87,11 +87,11 @@ describe('the tab Details in two columns', () => {
     expect(screen.getByTestId('task.screen').className).not.toContain('max-w');
     expect(screen.getByTestId('task.screen').className).toContain('[container-type:inline-size]');
     expect(details.className).toContain('[@container_(min-width:1100px)]:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]');
+    // the status is the first item of the card "Details" (no card of its own); the agent's state is the card "Agent"
     const status = screen.getByTestId('task.details.status');
-    expect(status).toHaveAccessibleName('Status');
+    expect(within(screen.getByTestId('task.detail')).getAllByRole('term')[0]).toHaveTextContent('Status');
     expect(within(status).getByTestId('task.status.button')).toHaveAccessibleName('Status: Begun – change');
-    // the agent's state beside the status, named for a screen reader
-    expect(within(status).getByText('Agent:')).toHaveClass('sr-only');
+    expect(within(screen.getByTestId('task.details.agent-card')).getByTestId('task.state')).toBeInTheDocument();
     const content = screen.getByTestId('task.details.content');
     expect(content).toHaveAccessibleName('The task');
     // the fields panel as the content: the description, the children after it, the links - no status, no person
@@ -100,18 +100,18 @@ describe('the tab Details in two columns', () => {
     expect(within(content).getByTestId('task.links')).toBeInTheDocument();
     expect(within(content).queryByTestId('task.fields.status')).toBeNull();
     expect(within(content).queryByTestId('task.fields.person')).toBeNull();
-    // the right column: the details, the cards "Agent" and "Labels" and the way to the pull requests
+    // the right column: the details, the cards "Agent" and "Labels" (the pull requests are the head's sub-line)
     const side = screen.getByTestId('task.details.side');
     expect(within(side).getByTestId('task.detail')).toBeInTheDocument();
     expect(within(side).getByTestId('task.key.value')).toHaveTextContent('SEC-7');
     expect(within(side).getByTestId('task.details.agent-card')).toBeInTheDocument();
     expect(within(side).getByTestId('task.labels')).toBeInTheDocument();
-    expect(within(side).getByTestId('task.details.pulls')).toBeInTheDocument();
+    expect(screen.queryByTestId('task.details.pulls')).toBeNull();
     // the activity below the content, without the agent's state and the creator (said in the column)
     const summary = within(content).getByTestId('task.details.summary');
     expect(within(summary).queryByTestId('task.details.agent')).toBeNull();
     expect(within(summary).queryByTestId('task.details.created-by')).toBeNull();
-    expect(within(summary).getByTestId('task.details.number')).toHaveTextContent('#42');
+    expect(within(summary).queryByTestId('task.details.number')).toBeNull();
     // the heading names the task by its key
     expect(screen.getByTestId('task.title')).toHaveTextContent('SEC-7 Review the invoices');
     // the page reads its children at once; the moves only once the person reaches for the status button, so they never
@@ -131,7 +131,7 @@ describe('the tab Details in two columns', () => {
     const summary = screen.getByTestId('task.details.summary');
     expect(within(summary).queryByTestId('task.details.number')).toBeNull();
     // the other facts of the summary stay
-    expect(within(summary).getByTestId('task.details.title')).toHaveTextContent('Review the invoices');
+    expect(within(summary).getByTestId('task.details.created')).toBeInTheDocument();
     expect(within(screen.getByTestId('task.details')).getAllByText('#42')).toHaveLength(1);
   });
 });

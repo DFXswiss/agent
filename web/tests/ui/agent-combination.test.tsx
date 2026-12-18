@@ -490,7 +490,8 @@ describe('the agent on the task page', () => {
     const { router } = mount(
       t,
       [{ path: '/o/:org/t/:task', element: <TaskScreen /> }],
-      `/o/${t.org}/t/${TASK}?tab=${options.tab ?? 'chat'}`,
+      // the agent is the card "Agent" of the tab "Details" (the DFX Work design)
+      `/o/${t.org}/t/${TASK}?tab=${options.tab ?? 'details'}`,
       options.locale ?? 'en',
     );
     await screen.findByTestId('task.screen');

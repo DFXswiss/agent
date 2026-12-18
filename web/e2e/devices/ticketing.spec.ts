@@ -142,7 +142,8 @@ test('defines fields, labels and links, shows the history and the table of the l
   await expect(field(page, 'Dringlichkeit').getByTestId('task.custom.value')).toHaveText('7');
   await expect(field(page, 'Aktiv').getByTestId('task.custom.value')).toHaveText('Yes');
 
-  // a label of the organization on the task
+  // a label of the organization on the task: "Manage labels" in the dialog "Labels" creates it, "Add" puts it on
+  await page.getByTestId('task.labels.edit').click();
   await page.getByTestId('task.labels.manage').click();
   const labels = page.getByTestId('labels.dialog');
   await expect(page.getByRole('dialog', { name: 'Labels' })).toHaveAttribute('aria-modal', 'true');
@@ -152,7 +153,8 @@ test('defines fields, labels and links, shows the history and the table of the l
   await expect(labels.getByTestId('labels.item.name')).toHaveValue('Backend');
   await labels.getByTestId('labels.close').click();
   await page.getByTestId('task.labels.edit').click();
-  await page.getByTestId('task.labels.picker.option').check();
+  await page.getByTestId('task.labels.offered').getByTestId('task.labels.add').click();
+  await expect(page.getByTestId('task.labels.current')).toHaveText(/Backend/);
   await page.getByTestId('task.labels.save').click();
   await expect(page.getByTestId('task.labels.chips.chip')).toHaveText(['Backend']);
   await fits(page);
@@ -369,6 +371,7 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await expect(field(page, 'Key').getByTestId('task.custom.checked')).toHaveText(
     'No other task of the topic holds this value.',
   );
+  await page.getByTestId('task.labels.edit').click();
   await page.getByTestId('task.labels.manage').click();
   const labels = page.getByTestId('labels.dialog');
   await labels.getByTestId('labels.new.name').fill('Infra');
@@ -376,7 +379,7 @@ test('edits custom cells, filters a range and a date, groups by label and person
   await expect(labels.getByTestId('labels.item.name')).toHaveValue('Infra');
   await labels.getByTestId('labels.close').click();
   await page.getByTestId('task.labels.edit').click();
-  await page.getByTestId('task.labels.picker.option').check();
+  await page.getByTestId('task.labels.offered').getByTestId('task.labels.add').click();
   await page.getByTestId('task.labels.save').click();
   await expect(page.getByTestId('task.labels.chips.chip')).toHaveText(['Infra']);
 
