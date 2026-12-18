@@ -356,7 +356,8 @@
   },
   "src/agent_hub/audit/query.py": {
    "LIST_MAX": "page",
-   "MAX_ACTION": "size"
+   "MAX_ACTION": "size",
+   "SEQ_MAX": "integer"
   },
   "src/agent_hub/auth/ceremonies.py": {
    "MAX_AUDIT_REFERENCE": "size"
