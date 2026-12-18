@@ -21,4 +21,6 @@ These five are pure: no database, no GitHub call, no clock of its own.
 - `store`, `assessors`, `jobs`: the shadow of ADR-1661 step 2. The job `prflow.shadow` runs only while the switch
   `hub_pr_orchestration` is on; it reads the hub's own tables, plans with the modules above and records the intents in
   `hub.core_pull_intent`. It never writes on GitHub, tells no device and starts no session.
+- `handoff`: step 4. While the switch `hub_pr_merge_handoff` is on as well, a merge request the job has just recorded
+  enters the hub's merge queue of ADR-1660 with the origin `coordinator`; the queue's executor revalidates it.
 """

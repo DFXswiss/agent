@@ -260,15 +260,15 @@ def test_a_failing_decision_rolls_back_and_the_pass_goes_on(
     repo = _repo(owner)
     _pull(owner, repo, 7)
     _pull(owner, repo, 8)
-    recorded = store.record
+    recorded = store.record_new
 
-    def flaky(connection: Any, pull: store.Pull, intents: Any, now: datetime) -> int:
+    def flaky(connection: Any, pull: store.Pull, intents: Any, now: datetime) -> list[Any]:
         added = recorded(connection, pull, intents, now)
         if pull.view.number == 7:
             raise RuntimeError("the write failed after the insert")
         return added
 
-    monkeypatch.setattr(store, "record", flaky)
+    monkeypatch.setattr(store, "record_new", flaky)
     assert jobs.sweep(_context(hub_pool, clock)) == {"failed": 1, "planned": 1, "recorded": 1}
     assert _intents(owner, 7) == []
     assert len(_intents(owner, 8)) == 1

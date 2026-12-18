@@ -156,7 +156,12 @@ def read_done(connection: Connection[Any], pull: Pull) -> Done:
 
 def record(connection: Connection[Any], pull: Pull, intents: Sequence[Intent], now: datetime) -> int:
     """The intents, each once per key (module docstring); the number of new rows."""
-    added = 0
+    return len(record_new(connection, pull, intents, now))
+
+
+def record_new(connection: Connection[Any], pull: Pull, intents: Sequence[Intent], now: datetime) -> list[Intent]:
+    """The intents, each once per key (module docstring); those that were new, in their order."""
+    added: list[Intent] = []
     for intent in intents:
         cursor = connection.execute(
             _RECORD,
@@ -173,5 +178,6 @@ def record(connection: Connection[Any], pull: Pull, intents: Sequence[Intent], n
                 now,
             ),
         )
-        added += cursor.rowcount
+        if cursor.rowcount:
+            added.append(intent)
     return added
