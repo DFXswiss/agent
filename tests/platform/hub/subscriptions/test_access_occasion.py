@@ -20,6 +20,7 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.credentials import records
 from agent_hub.models import limits, occasions
 from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.subscriptions import accounts
 from tests.platform.hub.central.test_renewals import online, polls
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.credentials.test_device import (
@@ -247,6 +248,50 @@ def test_an_upload_names_its_account_over_a_reading_ahead_of_the_hubs_clock(
         return _open(desk, key) == 1
 
     assert [upload(2, other), upload(3, other), upload(4, one)] == [False, True, False]
+    # a device's login after an upload, then a reading of that account by a device whose clock is ahead of the hub's:
+    # the next upload of the account is another login (the device's version was never named by an upload)
+    desk.hub.clock.advance(60)
+    request = _request(desk, writer, desk.scene.device)
+    newer = desk.record(writer, KIND, version=5, author=desk.scene.device, record_id=record_id)
+    assert _own_device_put(desk.client(desk.scene.device), writer, newer, 4, request).status_code == 200
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        accounts.measured(connection, UUID(writer.id), None, one, desk.hub.clock() + timedelta(hours=1))
+    assert upload(6, one) is False
+
+
+def test_a_reading_of_the_former_token_ahead_of_the_hubs_clock_never_makes_its_account_the_same(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The upload names account B; a reading of the former token (account A), taken before the upload by a device
+    whose clock is ahead of the hub's, arrives after it with a later time: it replaces the naming, but an upload of A
+    is then no login of the same account (a measured naming never is), and the marks end. A reading of B itself leaves
+    the upload's naming, so the next upload of B keeps them."""
+    monkeypatch.setattr(occasions, "credential", lambda *_args, **_options: [])
+    writer = desk.scene.writer
+    key = limits.own_key(writer.id)
+    one, other = "a" * 64, "b" * 64
+    first = desk.record(writer, KIND)
+    record_id = first["header"]["id"]
+    assert writer.browser.put(
+        f"/v1/me/credentials/{KIND}", json={"record": first, "expected_version": 0, "account_ref": other}
+    ).json() == {"version": 1}
+
+    def measured(ref: str) -> None:
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            accounts.measured(connection, UUID(writer.id), None, ref, desk.hub.clock() + timedelta(hours=1))
+
+    def upload(version: int, ref: str) -> bool:
+        desk.hub.clock.advance(60)
+        _mark(desk, key)
+        record = desk.record(writer, KIND, version=version, record_id=record_id)
+        body = {"record": record, "expected_version": version - 1, "account_ref": ref}
+        assert writer.browser.put(f"/v1/me/credentials/{KIND}", json=body).status_code == 200
+        return _open(desk, key) == 1
+
+    measured(other)
+    assert upload(2, other) is True
+    measured(one)
+    assert upload(3, one) is False
 
 
 def test_the_marks_end_with_the_write_also_when_the_occasion_fails(desk: Desk, calls: list[Call]) -> None:

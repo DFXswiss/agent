@@ -429,6 +429,8 @@ The hub never sees a token, so whoever holds one names its account:
   address.
   `hub.subscription_account` keeps the newest naming per record (`upload` or `measured`; NULL when a write
   named none, so a late reading of a replaced token cannot name the old account again).
+  Amended 2026-12-18 (ADR-818 §6 amendment 2026-12-17): an upload's naming carries the hub's time of its write, and a
+  measurement that names the same account leaves it as it is; one that names another account replaces it as before.
 - **Duplicate**: an own subscription (the primary record) whose account is named by a further subscription record whose
   mirrored use lists an organization the owner is an active member of (amended by
   [ADR-788](788-one-rule-for-the-subscription-list-and-placement.md): and the further record's owner as well - the one

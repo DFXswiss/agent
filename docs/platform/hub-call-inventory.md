@@ -900,6 +900,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Volume: the sessions, decisions, limits and observations of `tests/platform/hub/models/test_program_limits_timing.py`, the requests, records and notices of `tests/platform/hub/credentials/login_timing.py` and a naming of the account of every record (`hub.subscription_account`).
 - A login of another account (a mark ended), base 250e7d1 / #1496 at 567982f: 40.7 and 37.8 / 31.8, 28.9 and 37.5 ms.
 - #1496 at 7e3a246, with the lock of the owner's principal in `occasions.new_version` (0.9 ms with a mark to end): another account 26.9 ms, the same login again 30.5 ms (2026-12-18).
+- #1496 at cad1f50 (the upload's naming as its own statement, `accounts.UPLOADED`): another account 27.2 ms, the same login again 36.1 ms; after it, with the upload naming timed by the hub and `same` reading it alone: 20.4 and 22.7 ms on a 2-core work VM (2026-12-18).
 - The same login again (the mark kept): 30.5 and 21.1 / 43.7, 32.4 and 42.4 ms.
 - The first base run, on a cold cache right after the checkout, took 142.4 and 396.5 ms; the four runs after it on the same VM, base and head in turn, stayed under 45 ms.
 - The second program's own subscription by the owner (`openai_subscription`, a block ended, `tests/platform/hub/credentials/test_program_login_store_timing.py`): base 23.8 ms, head 25.4 ms.

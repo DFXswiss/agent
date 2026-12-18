@@ -4,6 +4,7 @@ The hub never sees a token; the agent tool that uploads a login and the device t
 account as `account_ref` (`agent_runner.quota.account`). `hub.subscription_account` keeps the newest naming per record
 (`account_ref` None when a write named none; the newer `seen_at` wins, so a late reading of a replaced token does not
 name the old account again).
+A measurement that names the account an upload named already leaves that naming as it is (`same`).
 
 An account is **an organization's subscription for a user** when a further subscription record (of any owner) names
 it and the plaintext mirror of its use (`hub.subscription_use`) lists an organization the user and the record's owner
@@ -23,8 +24,9 @@ selection (ADR-081 section 3) and spend the same quota twice.
 - `duplicate_owners(connection, owners)`: the owners among `owners` (all owners when None) whose primary record is a
   duplicate.
 - `same(connection, owner, ref)`: an upload of the owner's primary record is a login of the account its current
-  version was named with - the naming made since that version was written (by its upload or its measurement) names
-  `ref`; never for an upload that names no account. A new version of such a login keeps the `exhausted` marks of the
+  version was named with - the upload of that version named `ref` and no measurement of another account replaced
+  the naming since; never for an upload that names no account, and never by a measured naming alone. A new version
+  of such a login keeps the `exhausted` marks of the
   own subscription (`agent_hub.models.occasions.new_version`).
 """
 
@@ -69,7 +71,11 @@ NAME = (
     " AND ((%(id)s::uuid IS NULL AND c.is_primary) OR (c.id = %(id)s::uuid AND NOT c.is_primary))"
     " ON CONFLICT (credential_id) DO UPDATE SET account_ref = EXCLUDED.account_ref, seen_at = EXCLUDED.seen_at,"
     " source = EXCLUDED.source WHERE hub.subscription_account.seen_at <= EXCLUDED.seen_at"
+    " AND NOT (hub.subscription_account.source = 'upload'"
+    " AND hub.subscription_account.account_ref IS NOT DISTINCT FROM EXCLUDED.account_ref)"
 )
+"""A measurement that names the account an upload named already leaves that naming as it is (`same` reads it); one
+that names another account replaces it, the newer time winning."""
 
 
 def org_holds(connection: Connection, user: UUID, ref: str) -> bool:
@@ -93,11 +99,10 @@ UPLOADED = (
     " SELECT c.id, c.owner_id, %(ref)s, %(at)s, 'upload' FROM hub.credential c"
     " WHERE c.owner_id = %(owner)s AND c.kind = 'claude_subscription' AND c.is_primary"
     " ON CONFLICT (credential_id) DO UPDATE SET account_ref = EXCLUDED.account_ref,"
-    " seen_at = GREATEST(hub.subscription_account.seen_at, EXCLUDED.seen_at), source = EXCLUDED.source"
+    " seen_at = EXCLUDED.seen_at, source = EXCLUDED.source"
 )
-"""The upload names the version it writes, also over a reading whose device time is ahead of the hub's, and keeps
-the later of the two times: a reading of the former token made before it still cannot name the old account again,
-and `same` never reads the former version's account as the current one."""
+"""The upload names the version it writes with the hub's time of that write, also over a reading whose device time
+is ahead of the hub's: `same` compares it with the hub's time of the next write only, never with a device's."""
 
 
 def uploaded(connection: Connection, owner: UUID, ref: str | None, now: datetime) -> None:
@@ -113,9 +118,11 @@ def measured(connection: Connection, owner: UUID, subscription: UUID | None, ref
 SAME = (
     "SELECT 1 FROM hub.subscription_account p"
     " JOIN hub.credential c ON c.id = p.credential_id AND c.kind = 'claude_subscription' AND c.is_primary"
-    " WHERE p.owner_id = %s AND p.account_ref = %s AND p.seen_at >= c.updated_at"
+    " WHERE p.owner_id = %s AND p.account_ref = %s AND p.source = 'upload' AND p.seen_at >= c.updated_at"
 )
-"""The naming of the owner's primary record names the account and was made since its current version was written."""
+"""The upload of the owner's primary record's current version named the account: both times are the hub's (`UPLOADED`,
+kept current by a rotation, `agent_hub.credentials.records._NAMED_SINCE`). A measured naming carries a device's time,
+which cannot be compared with the hub's write, so it never makes a login the same account."""
 
 
 def same(connection: Connection, owner: UUID, ref: str | None) -> bool:
