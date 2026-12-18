@@ -6,7 +6,14 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
-import { loadOpenCounts, loadOverviewSetting, parseRepos, refusedEntries } from '../../src/core/repos/openCounts';
+import {
+  loadOpenCounts,
+  loadOverviewSetting,
+  parseLines,
+  parseRepos,
+  refusedEntries,
+  refusedLines,
+} from '../../src/core/repos/openCounts';
 import { frames } from '../../src/core/store/slices/repos';
 import { navEntries } from '../../src/ui/nav';
 import { screenRoutes } from '../../src/ui/router';
@@ -171,6 +178,24 @@ describe('the page "Open pull request overview"', () => {
     expect(screen.getByTestId('pull-overview.repos')).toHaveAttribute('aria-invalid', 'true');
   });
 
+  it('names the lines of the field, also below blank lines (Review 2 of #1516)', async () => {
+    const t = await page({
+      save: () => {
+        throw new HubError('params_invalid', 400, { pointers: ['/repos/1'] });
+      },
+    });
+    fireEvent.change(await screen.findByTestId('pull-overview.repos'), {
+      target: { value: '\nexample-org/app\n\n  \nno slash\n' },
+    });
+    fireEvent.click(screen.getByTestId('pull-overview.save'));
+    // the hub refuses the second entry; it stands on line 5 of the field
+    expect(await screen.findByTestId('pull-overview.invalid')).toHaveTextContent(/\b5\b/);
+    expect(screen.getByTestId('pull-overview.invalid')).not.toHaveTextContent(/\b2\b/);
+    expect(t.client.of(`PUT /v1/orgs/${t.org}/pull-overview`).map((call) => call.body)).toEqual([
+      { repos: ['example-org/app', 'no slash'] },
+    ]);
+  });
+
   it('is read-only for a member', async () => {
     const t = await page({
       member: true,
@@ -230,5 +255,8 @@ describe('the core reads of the overview', () => {
     expect(refusedEntries(new HubError('params_invalid', 400, null))).toEqual([]);
     expect(refusedEntries(new HubError('params_invalid', 400, { pointers: 'x' }))).toEqual([]);
     expect(refusedEntries(new Error('x'))).toEqual([]);
+    expect(parseLines('\n a/b \n\n c/d\n')).toEqual({ repos: ['a/b', 'c/d'], lines: [2, 4] });
+    const refused = new HubError('params_invalid', 400, { pointers: ['/repos/1', '/repos/9'] });
+    expect(refusedLines(refused, [2, 4])).toEqual([4]);
   });
 });

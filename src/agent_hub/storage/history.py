@@ -487,6 +487,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                     "asked_session",
                     "asked_ended_at",
                     "asked_end_reason",
+                    "down_since",
+                    "down_restart",
+                    "down_ok_at",
                 ),
             ),
         ),
@@ -560,7 +563,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the pull requests of the core repositories (ADR-1137 section 4, 20261214110324_core_pulls): the sync job and
         # the reader overwrite the current rows; a re-read that changes nothing but its time and source keeps nothing;
         # `core_pull_change` and `core_pull_task` are append-only
-        "core_repo": (Kept(ORG, ("id",), bumped=("read_at",)),),
+        # `reconciled_at` moves with every completed reconciliation (ADR-1490, 20261217214854_core_repo_reconciled)
+        "core_repo": (Kept(ORG, ("id",), bumped=("read_at", "reconciled_at")),),
         "core_branch": (Kept(ORG, ("id",), bumped=("read_at",)),),
         # `claimed` is derived from the append-only links (migration 20261214231556_core_pull_claimed), `changed_at`
         # from the writes of the row, its checks and its review comments (20261215213012_core_pull_facts)
@@ -990,6 +994,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted; delivered_at and delivered_by are set once by the device that served the owner's hosted"
             " orchestrator, audited (monitor.notice; 20261211195311_monitor_notice, monitorops/notices.py)",
+        ),
+        "monitor_message": (
+            "kept",
+            "never deleted; outcome, outcome_at and outcome_by are set once by the device that handed the message,"
+            " the order and the outcome audited (monitor.message; 20261217171500_monitor_message,"
+            " monitorops/messages.py)",
         ),
         "log_query": (
             "kept",

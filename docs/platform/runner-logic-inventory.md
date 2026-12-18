@@ -75,16 +75,18 @@ added what the first reading missed (the `additions-*` files):
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 142 | 10 | 4 | 156 |
-| medium | 195 | 24 | 13 | 232 |
-| low | 91 | 23 | 80 | 194 |
-| total | 428 | 57 | 97 | 582 |
+| medium | 195 | 23 | 13 | 231 |
+| low | 92 | 23 | 82 | 197 |
+| total | 429 | 56 | 99 | 584 |
 
-582 items in 908 modules; 428 modules decide nothing (their line in the module table names why).
+584 items in 907 modules; 428 modules decide nothing (their line in the module table names why).
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
 The items of the device read of pull-request states (GB-21, GB-22) are removed with their code: the hub keeps the state of the pull requests itself (ADR-1137, ADR-1316 work package P2).
 Its module `src/agent_runner/github/pull_status.py` is gone and has no line in the module table.
+The item of the runner's copy of the hub's rule for the hosted orchestrator's requests (MI-21) is removed with its code: the hub alone decides which routes that agent calls (ADR-1528).
+Its module `src/agent_runner/orchestrator/scope.py` is gone and has no line in the module table.
 
 ## The five highest risks
 
@@ -1751,7 +1753,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: schedule, threshold, admit, local-state
-  - Where: `src/agent_runner/pings/wake.py` `FREE` (58), `WINDOW_S` (59), `_CANDIDATES` (84), `expect` (123), `_due` (136), `hand_over` (156), `run_once` (187); `src/agent_runner/prompts/wake.py` `instruction_waits` (23), `wake_vm` (36); `src/agent_runner/pings/note.py` `noted` (41)
+  - Where: `src/agent_runner/pings/wake.py` `FREE` (58), `WINDOW_S` (59), `_CANDIDATES` (84), `expect` (123), `_due` (136), `hand_over` (156), `run_once` (187); `src/agent_runner/prompts/wake.py` `instruction_waits` (26), `wake_vm` (39); `src/agent_runner/pings/note.py` `noted` (41)
   - Decides: that a stored `subagent.finished` or `operation.finished` ping wakes its session only while it is younger than 3600 s, only for an `idle` or `suspended` main session, never for an operation of the class `ask` or one a working mode's driver wakes for itself; that a waiting instruction of a person, a credit or model pause or a VM that cannot take it defers the wake;
     and that the answers of `get_operation` and `get_subagent_result` carry the wake note only where such a wake follows.
   - Package: WP-12
@@ -2832,7 +2834,7 @@ covers that.
   - Verdict: moves
   - Kind: fallback, retry-policy, threshold
   - Where: `src/agent_runner/workvm/browser.py` `Browsers._run` (470), `Browsers._ensure` (653), `Browsers._start_vm` (617), `Browsers._lose` (674), `Browsers.sweep` (769); `browser_live.py` `LiveStreams._stream` (171)
-  - Decides: a helper that fails its probe (10 s) or answers outside the schema loses its VM with all cookies and sign-ins; the next call starts a fresh VM by itself; a start is probed twice at 45 s.
+  - Decides: a helper that fails its probe (10 s) or answers outside the schema loses its VM with all cookies and sign-ins, and so does a call the linger bound refused (WV-48) of a VM whose silence alarm is raised (`WorkVms.alerted`, WV-44); the next call starts a fresh VM by itself; a start is probed twice at 45 s.
   - Package: WP-04
 - ID: WV-33
   - Risk: medium
@@ -2926,13 +2928,6 @@ covers that.
   - Where: `src/agent_runner/github/keeper.py` `watch` (1168), `_tell_conflict` (1189)
   - Decides: reads GitHub's `mergeable` each round and tells the conflict once per base tip; never merges into a fork.
   - Package: WP-28
-- ID: MI-21
-  - Risk: medium
-  - Verdict: removed
-  - Kind: policy-check, admit
-  - Where: `src/agent_runner/orchestrator/scope.py` `relay_allowed` (43), `ORCHESTRATION_WRITES` (24), `AGENT_ROUTES` (40); called in `src/agent_runner/orchestrator/journal.py` `hub_relay` (270-284)
-  - Decides: Which HTTP requests of a session with the profile `orchestrator` are forwarded to the hub at all (every GET, the agent routes, ten named writes); anything else is answered `refused` on the device.
-  - Package: WP-13
 - ID: MI-39
   - Risk: medium
   - Verdict: removed
@@ -3764,7 +3759,7 @@ covers that.
   - Verdict: moves
   - Kind: threshold, measure-decide
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms.unheard` (2904), `WorkVms.health_pass` (2922), `WorkVms._measured` (1376), `WorkVms._slow_start` (1379)
-  - Decides: when a silent VM (120 s) or a waiting start (60 s) becomes an alarm, and skips asking an alarmed VM at teardown.
+  - Decides: when a silent VM (120 s) or a waiting start (60 s) becomes an alarm, and skips asking an alarmed VM at teardown; the browser loses an alarmed VM on a call the linger bound refused (`browser.py` `Browsers._run`, WV-32, WV-48).
   - Package: WP-03
 - ID: CR-09
   - Risk: low
@@ -4489,6 +4484,14 @@ covers that.
     also its `session_vm_only` for the forwarding's VM; after a hub out of reach, the hub's `Retry-After`, else `sync.backoff.Backoff` (transport, ADR-820 section 3.2): new connections and messages that need a fresh decision are closed without asking the hub until then;
     `READY_SECONDS` and `STOP_WAIT` transport, `MAX_CHANNELS` a concurrency (rate) bound of the job's open connections, `MAX_PER_VM` a bound of the device's own relay processes; it carries out the hub's `session_vm_only` (`manager.WorkVms._ssh`) and tells the job's end from a VM that went by the job's state in the VM (`WorkVms._job_over`).
   - Package: -
+- ID: WV-48
+  - Risk: low
+  - Verdict: stays
+  - Kind: admit
+  - Where: `src/agent_runner/workvm/shell.py` `VmShell.__call__`, `LINGER_LIMIT`, `EXIT_REFUSED`, `lingering`
+  - Decides: that a `limactl shell` call to a VM with `LINGER_LIMIT` calls still lingering (timed out, their descendant still holding stdout) starts no process, answers `EXIT_REFUSED` and logs `runner.workvm shell_refused`: a bound of the device's own processes and descriptors (ADR-820 section 3 item 2, like `MAX_PER_VM` of WV-47), so a guest that answers nothing costs a bounded number of them.
+    The callers read the code as no answer from the VM, as a time-out (the job helper's answers `workvm_answer_invalid`, the health pass a silent VM with its alarm, the browser `timeout`, or a lost VM once that alarm is raised); a refusal code of its own in the answers and a metric for the hub are still missing (ADR-820 section 5).
+  - Package: -
 
 ## Areas
 
@@ -4503,7 +4506,7 @@ covers that.
 | guest agent and legacy modules | [guest.md](runner-logic-inventory/guest.md) | 36 |
 | sessions, subagents, prompts and operations | [sessions.md](runner-logic-inventory/sessions.md) | 64 |
 | VMs, Macs, screens and host | [vm-host.md](runner-logic-inventory/vm-host.md) | 57 |
-| work VMs | [workvm.md](runner-logic-inventory/workvm.md) | 45 |
+| work VMs | [workvm.md](runner-logic-inventory/workvm.md) | 46 |
 | additions for the CI start rule (#889, #895, #900) | [additions-ci-start-rule.md](runner-logic-inventory/additions-ci-start-rule.md) | 5 |
 | additions for device code develop changed up to ffdd2a3 | [additions-develop-2.md](runner-logic-inventory/additions-develop-2.md) | 6 |
 | additions for device code develop changed up to ceded4c | [additions-develop-3.md](runner-logic-inventory/additions-develop-3.md) | 5 |
@@ -5752,13 +5755,11 @@ covers that.
 - Module: `src/agent_runner/orchestrator/hints.py`
   - Items: none - wakes reconcile only
 - Module: `src/agent_runner/orchestrator/journal.py`
-  - Items: MI-21, MI-23
+  - Items: MI-23
 - Module: `src/agent_runner/orchestrator/moves.py`
   - Items: MI-22
 - Module: `src/agent_runner/orchestrator/reconcile.py`
   - Items: none - runs hub's items in order
-- Module: `src/agent_runner/orchestrator/scope.py`
-  - Items: MI-21
 - Module: `src/agent_runner/orchestrator/store.py`
   - Items: MI-24
 - Module: `src/agent_runner/orchestrator/vm_retire.py`
@@ -6397,7 +6398,7 @@ covers that.
 - Module: `src/agent_runner/workvm/session_state.py`
   - Items: WV-24
 - Module: `src/agent_runner/workvm/shell.py`
-  - Items: WV-22
+  - Items: WV-22, WV-48
 - Module: `src/agent_runner/workvm/shutdown.py`
   - Items: none - ends own processes
 - Module: `src/agent_runner/workvm/sshagent.py`

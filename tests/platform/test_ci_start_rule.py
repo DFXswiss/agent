@@ -14,8 +14,9 @@ cancels everything of the older one at once without a runner (`ci-cancel.yml`, o
 enters the group of one light workflow or heavy suite of the branch and only calls `ci-cancel-nothing.yml`, whose job
 is skipped by `if: false`; a heavy suite a person started by hand on develop, staging or main runs to its end, except
 on staging, where the release gate's run on a newer head replaces it). A heavy suite starts only by hand, except that
-the release gate starts each one on the newest staging head (`RELEASE_GATE_STARTS`, ADR-1065 section 8); the deploy
-workflows keep their serialization.
+on the newest staging head the push to staging runs each one through the release suites (`RELEASE_SUITES_FILE`,
+ADR-1065 section 9) and the release gate starts each one that has no run there (`RELEASE_GATE_STARTS`, section 8);
+the deploy workflows keep their serialization.
 
 The allowlists below are explicit: a new workflow or job has to be named in one of them before it may start on an
 automatic trigger, and what a light, control, gate or deploy job may run is pinned (a control workflow's triggers and
@@ -32,6 +33,7 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
@@ -86,6 +88,55 @@ RELEASE_GATE_FILE = "platform-release-gate.yml"
 """Stage 3 (ADR-1065): the release gate of the release pull request staging -> main; it reads the runs and the records
 of the head through the API and posts the commit statuses `release gate / <item>` and `release gate`, the one main's
 ruleset requires."""
+RELEASE_SUITES_FILE = "platform-release-suites.yml"
+"""ADR-1065 section 9, addendum of 2026-12-17: the heavy suites of the newest staging head as called workflows of one
+push run of staging, so every job of every suite shows in the Checks of the release pull request staging -> main (a run
+the workflow token dispatched shows in no pull request's Checks and starts no `workflow_run` event). Its triggers are a
+push to staging and a dispatch; its jobs are exactly one call per heavy suite, skipped on any other branch, and one
+`report <suite>` job per suite that only dispatches the release gate on main once the suite ended
+(`RELEASE_SUITES_JOBS`). The file is pinned whole (`CONTROL_FILE_PINS`)."""
+RELEASE_SUITES_CONDITION = "github.ref == 'refs/heads/staging'"
+"""The exact condition of each call of a heavy suite in the release suites: staging only (a dispatch on another branch
+skips them)."""
+RELEASE_REPORT_STEP: dict[str, Any] = {
+    "name": "Let the release gate judge the suite",
+    "env": {"GH_TOKEN": "${{ github.token }}", "REPO": "${{ github.repository }}"},
+    "run": (
+        'if gh api "repos/$REPO/contents/.github/workflows/platform-release-gate.yml?ref=main" --jq .content |\n'
+        "  base64 -d | grep -q platform-release-suites.yml; then\n"
+        '  gh api -X POST "repos/$REPO/actions/workflows/platform-release-gate.yml/dispatches" -f ref=main ||\n'
+        '    echo "::warning::release gate not dispatched; the run\'s events and its schedule judge the suite"\n'
+        "else\n"
+        '  echo "::notice::not dispatched: the gate of main does not name the release suites or was not read"\n'
+        "fi\n"
+    ),
+}
+"""The one step of a `report <suite>` job: it dispatches the release gate on main (a dispatch with the workflow token
+starts a run, no other event of the run would), but only when main's gate file names the release suites: an older gate
+of main would dispatch each suite's own workflow, which cancels the called suite in its group and runs it again (Review
+2 of #1498, finding 1). A failed read or dispatch is a notice or a warning, never a red check. The required
+`pull_request` run of main's older gate is not reached by this step and may still run a suite twice on the release
+that brings the release suites (`.github/workflows/platform-release-suites.yml`, its header)."""
+
+
+def release_suites_jobs() -> dict[str, dict[str, Any]]:
+    """The exact jobs of the release suites: a call and a report job per heavy suite."""
+    jobs: dict[str, dict[str, Any]] = {}
+    for target in sorted(HEAVY_SUITES):
+        suite = stem(target)
+        jobs[suite] = {"name": suite, "if": RELEASE_SUITES_CONDITION, "uses": f"./.github/workflows/{target}"}
+        jobs[f"report-{suite}"] = {
+            "name": f"report {suite}",
+            "needs": [suite],
+            "if": "${{ always() && " + RELEASE_SUITES_CONDITION + " }}",
+            "runs-on": "ubuntu-latest",
+            "timeout-minutes": 2,
+            "permissions": {"actions": "write", "contents": "read"},
+            "steps": [RELEASE_REPORT_STEP],
+        }
+    return jobs
+
+
 CONTROL = frozenset({"platform-release-source.yml", "auto-release-pr.yaml", RELEASE_GATE_FILE})
 """Control workflows: no build and no test; their triggers and jobs are pinned exactly (`CONTROL_PINS`). The A38 guard
 (`a38-guard.yml`) and its release signal (`a38-pr-event.yml`) are no workflows of this repository any more: the approval
@@ -97,7 +148,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "44a69b62c919a7bbe5e2ef67a953429cfe6d420218d121133ebb4bcdcd0c95b0",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
-    RELEASE_GATE_FILE: "0a98d6791d61329aaa504679953cf47e9407905f58bb66e9f44b63f090fddde7",
+    RELEASE_GATE_FILE: "5d2db9ac1c5aa0e23d64bc09bc582887b14caf2769624db2c0ea8c1ff4ff1057",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -114,10 +165,11 @@ SCRIPT = re.compile(
 WF = ".github/workflows/"
 CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "ec3434d1cb67f039bdcad548008ac36f59aa8c449955bdd4dc6fbcc77ab19e38",
-    f"{WF}ci-cancel.yml": "f6b3ad77b6dcdd869bc3742a076185350bc51ec3c0c144c0d00008e6c919ad46",
+    f"{WF}ci-cancel.yml": "775fd4649c5485c18b246a6fcd922fbfb889ab6b4a087912b9ff5dc26fc36c15",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
-    f"{WF}{RELEASE_GATE_FILE}": "6c00ec49571d6ce4e03324ecdcc7b0b4db44387039f06905116144eeb7bff18e",
+    f"{WF}{RELEASE_GATE_FILE}": "9f8e5ad52fc2efc6f3d80e58be0a6e5fb5786afaa605e7d6e109c45cbe32d6e0",
+    f"{WF}{RELEASE_SUITES_FILE}": "18e8331f18d1bebf4c92a5d96de6060d9cbc0a9f5d98f4a795959698b3da30b6",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -219,13 +271,23 @@ LIGHT_TRIGGERS = frozenset({"push", "workflow_dispatch"})
 """A light workflow has no `pull_request` trigger at all (ADR-957): the release pull requests take the result of the
 push run of their head's commit."""
 BRANCHES = frozenset({"develop", "staging", "main"})
-CANCEL_PUSH = {"branches": ["**", "!develop", "!staging", "!main", "!gh-readonly-queue/**"]}
+CANCEL_PATHS = ["**", ".*", ".*/**", "**/.*", "**/.*/**"]
+"""The path filter of the canceller's push (ADR-957, addendum "No canceller run on a release commit"): every file, dot
+files included (the dot patterns are a margin in case GitHub's `**` skipped them). With a path filter GitHub starts a
+push run only when the push changes a file that matches, so the creation of a branch at an existing commit - the tip of
+develop, whose checks would show on the release pull request - starts no run, whoever creates the branch."""
+CANCEL_PUSH = {"branches": ["**", "!develop", "!staging", "!main", "!gh-readonly-queue/**"], "paths": CANCEL_PATHS}
 """The push trigger of the canceller: every branch, nested names included, but exactly develop, staging and main and
 the merge queue's branches (ADR-957, addendum; ADR-1458). A push to develop, staging or main starts no canceller run,
 so it shows no cancel check and cancels nothing: the push runs of these branches are the light checks and the release
 pull requests' results, and a heavy suite a person started there runs to its end. The queue's run of a light workflow
 is keyed by its branch, and a canceller of the queue's push would join that group and cancel the run. A filter of
-branches alone starts no run for a tag push."""
+branches alone starts no run for a tag push. Only a push that changes a file starts one (`CANCEL_PATHS`)."""
+CANCEL_CLOSE = {"types": ["closed"], "branches-ignore": ["staging", "main"]}
+"""The close trigger of the canceller: the close of a pull request into any base but the release bases. A release pull
+request's close ran on its head, the tip of develop or staging - the head of a release pull request - and keyed its own
+`refs/pull/<n>/merge`, in which no light workflow or heavy suite runs, so it cancelled nothing (ADR-957, addendum "No
+canceller run on a release commit")."""
 RELEASE_BASES = frozenset({"staging", "main"})
 """The bases of the release pull requests: the only `pull_request` branch filter a workflow may have."""
 RELEASE_TYPES = ["opened", "synchronize", "reopened"]
@@ -282,8 +344,10 @@ RELEASE_GATE_FOLLOWS = [
     "platform-runner",
     "platform-web",
     "platform-web-e2e",
+    "release suites",
 ]
-"""The workflows whose runs the release gate follows (`workflow_run`): the six workflows it judges."""
+"""The workflows whose runs the release gate follows (`workflow_run`): the six workflows it judges and the release
+suites, which run the heavy suites on the push to staging."""
 RELEASE_GATE_FOLLOW_TYPES = ["requested", "in_progress", "completed"]
 """The run events the release gate follows: a run that is requested, in progress or completed, so a heavy suite shows
 `running` on the release head while it runs and its result once it ended (owner decision of 2026-12-14)."""
@@ -329,7 +393,9 @@ TOOLS = re.compile(r"(?:^|[\s;&|(`])(?:npm|npx|node|pip3?|pytest|make|docker|pyt
 STARTS = re.compile(r"gh\s+workflow\s+run|/dispatches\b|gh\s+run\s+rerun|/rerun\b")
 """A step that starts another workflow run."""
 RELEASE_GATE_STARTS = frozenset({f"{RELEASE_GATE_FILE}/gate"})
-"""The one control job that starts workflow runs: the release gate dispatches each heavy suite that has no counted run
+"""The one control job that starts workflow runs of the heavy suites (the `report <suite>` jobs of the release
+suites, `RELEASE_SUITES_FILE`, dispatch only the release gate itself): the release gate dispatches each heavy suite
+that has no counted run
 at the newest staging head, once per head (owner's words of 2026-12-16, overriding ADR-863 and ADR-902 for that head:
 "das scheint mir ein fehler zu sein" on suites that wait for a person to start them). Its script is pinned by
 `CONTROL_PINS` and `CONTROL_FILE_PINS`, and `tests/platform/test_release_gate.py` runs it and proves that it dispatches
@@ -377,9 +443,9 @@ LIGHT_TRIGGER_SET = {
     "push": {"branches": ["develop", "staging", "main"]},
 }
 SIGNAL_TYPES = ["opened", "reopened", "synchronize", "edited", "ready_for_review"]
-CANCEL_TRIGGER_SET = {"push": CANCEL_PUSH, "pull_request": {"types": ["closed"]}}
-"""The canceller: a push to every branch but develop, staging, main and the merge queue's (ADR-957, ADR-1458) and the
-close of a pull request."""
+CANCEL_TRIGGER_SET = {"push": CANCEL_PUSH, "pull_request": CANCEL_CLOSE}
+"""The canceller: a push that changes a file of every branch but develop, staging, main and the merge queue's (ADR-957,
+ADR-1458) and the close of a pull request into any base but staging and main."""
 CANCEL_EXPRESSION = (
     "github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name == github.repository && "
     "github.head_ref != 'develop' && github.head_ref != 'staging' && github.head_ref != 'main' && "
@@ -418,12 +484,56 @@ def _glob(pattern: str) -> re.Pattern[str]:
     return re.compile(out)
 
 
-def push_starts_a_run(spec: Any, ref: str) -> bool:
-    """Whether GitHub starts a `push` run of a workflow whose push trigger is `spec` for the pushed `ref`: no filter
-    runs for every branch and tag; a filter of branches alone (`branches` or `branches-ignore`) runs for no tag, and a
-    filter of tags alone for no branch. Under `branches` the patterns are read in order, a `!` pattern excludes what an
-    earlier one included, and the last match decides."""
+def _matches(patterns: Any, name: str) -> bool:
+    """GitHub's ordered patterns: a `!` pattern excludes what an earlier one included, and the last match decides."""
+    matched = False
+    for pattern in patterns or []:
+        text = str(pattern)
+        if text.startswith("!"):
+            matched = matched and not _glob(text[1:]).fullmatch(name)
+        elif _glob(text).fullmatch(name):
+            matched = True
+    return matched
+
+
+def paths_start_a_run(spec: Any, changed: Sequence[str]) -> bool:
+    """Whether the path filter of a trigger (`paths` or `paths-ignore`) lets a run start for the `changed` files:
+    without one every push runs; with `paths` at least one changed file must match, with `paths-ignore` at least one
+    must not be ignored. A push that changes no file - the creation of a branch at an existing commit, an empty commit
+    - starts no run under either filter."""
     spec = spec if isinstance(spec, dict) else {}
+    if "paths" in spec:
+        return any(_matches(spec["paths"], path) for path in changed)
+    if "paths-ignore" in spec:
+        return any(not _matches(spec["paths-ignore"], path) for path in changed)
+    return True
+
+
+def close_starts_a_run(spec: Any, base: str) -> bool:
+    """Whether GitHub starts a `pull_request` run for the close of a pull request into `base`: its `branches` and
+    `branches-ignore` name the base branch (never the head)."""
+    spec = spec if isinstance(spec, dict) else {}
+    if "closed" not in (spec.get("types") or []):
+        return False
+    if "branches-ignore" in spec:
+        return not any(_glob(str(pattern)).fullmatch(base) for pattern in spec["branches-ignore"])
+    if "branches" in spec:
+        return _matches(spec["branches"], base)
+    return True
+
+
+def push_starts_a_run(spec: Any, ref: str, changed: Sequence[str] = ("src/app.py",)) -> bool:
+    """Whether GitHub starts a `push` run of a workflow whose push trigger is `spec` for the pushed `ref` that changes
+    the files `changed` (empty: a branch created at an existing commit, or an empty commit): no filter runs for every
+    branch and tag; a filter of branches alone (`branches` or `branches-ignore`) runs for no tag, and a filter of tags
+    alone for no branch. Under `branches` the patterns are read in order, a `!` pattern excludes what an earlier one
+    included, and the last match decides; a path filter decides last (`paths_start_a_run`)."""
+    spec = spec if isinstance(spec, dict) else {}
+    return _ref_starts_a_run(spec, ref) and paths_start_a_run(spec, changed)
+
+
+def _ref_starts_a_run(spec: dict[str, Any], ref: str) -> bool:
+    """The branch and tag part of `push_starts_a_run`."""
     branch = ref.removeprefix("refs/heads/") if ref.startswith("refs/heads/") else None
     tag = ref.removeprefix("refs/tags/") if ref.startswith("refs/tags/") else None
     has_branches = "branches" in spec or "branches-ignore" in spec
@@ -441,17 +551,11 @@ def push_starts_a_run(spec: Any, ref: str) -> bool:
         return False
     if ignore is not None:
         return not any(_glob(str(pattern)).fullmatch(name) for pattern in ignore)
-    matched = False
-    for pattern in include or []:
-        text = str(pattern)
-        if text.startswith("!"):
-            matched = matched and not _glob(text[1:]).fullmatch(name)
-        elif _glob(text).fullmatch(name):
-            matched = True
-    return matched
+    return _matches(include, name)
 
 
-MANUAL_ONLY: dict[str, dict[str, Any]] = {"workflow_dispatch": {}}
+HEAVY_TRIGGER_SET: dict[str, dict[str, Any]] = {"workflow_dispatch": {}, "workflow_call": {}}
+"""A heavy suite: by hand, or called by the release suites on the push to staging (`RELEASE_SUITES_FILE`)."""
 TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     "agent-core-dev.yaml": {"push": {"branches": ["develop"]}, "workflow_dispatch": {}},
     "agent-core-prd.yaml": {"push": {"branches": ["main"]}, "workflow_dispatch": {}},
@@ -471,11 +575,12 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
         # gate started normally within about 15 minutes, off the full hour (ADR-1065 section 8)
         "schedule": {"cron": ["7,22,37,52 * * * *"]},
     },
-    "platform-runner.yml": MANUAL_ONLY,
+    RELEASE_SUITES_FILE: {"push": {"branches": ["staging"]}, "workflow_dispatch": {}},
+    "platform-runner.yml": HEAVY_TRIGGER_SET,
     "platform-static.yml": LIGHT_TRIGGER_SET,
-    "platform-web-e2e.yml": MANUAL_ONLY,
-    "platform-web.yml": MANUAL_ONLY,
-    "test.yml": MANUAL_ONLY,
+    "platform-web-e2e.yml": HEAVY_TRIGGER_SET,
+    "platform-web.yml": HEAVY_TRIGGER_SET,
+    "test.yml": HEAVY_TRIGGER_SET,
 }
 """The complete trigger set of EVERY workflow (`trigger_set`): its events with their branches, ignored branches,
 types, paths, followed workflows, crons and dispatch input names. A new workflow, a new event, a new branch or type,
@@ -564,6 +669,18 @@ def _light_trigger_breaches(name: str, on: dict[str, Any]) -> list[str]:
     return found
 
 
+def _heavy_group_breaches(name: str, data: dict[Any, Any], group: str | None, cancel: Any) -> list[str]:
+    """A heavy suite's group names it in words: in a run the release suites call, `github.workflow` is the caller's
+    name, which would put all four suites into one group with the caller (a deadlock, and suites that cancel each
+    other); by hand it is the same group as `REF_GROUP`, the one the canceller of its branch joins."""
+    want = f"{data.get('name')}-${{{{ github.ref }}}}"
+    if group != normal(want):
+        return [f"{name}: concurrency group is not {want}"]
+    if cancel is not True:
+        return [f"{name}: concurrency without cancel-in-progress: true"]
+    return []
+
+
 def _concurrency_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) -> list[str]:
     """K and E: the group and the cancel of every workflow."""
     concurrency = data.get("concurrency")
@@ -580,6 +697,8 @@ def _concurrency_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) -
             found.append(f"{name}: serialized workflow's group changed")
         elif pinned is not None and cancel is not False:
             found.append(f"{name}: serialized workflow must keep cancel-in-progress: false")
+    elif name in HEAVY_SUITES:
+        found += _heavy_group_breaches(name, data, group, cancel)
     elif not ("workflow_call" in on and not set(on) - MANUAL):  # only a workflow run by hand or called by one runs
         # in its caller's group; one with an automatic trigger next to `workflow_call` needs its own
         if name in LIGHT_FILES:
@@ -622,9 +741,7 @@ def _pull_request_breaches(name: str, data: dict[Any, Any], on: dict[str, Any]) 
         for event in sorted(set(on) & FORBIDDEN_EVENTS)
     ]
     jobs = data.get("jobs") or {}
-    closed_only = on.get("pull_request") == {"types": ["closed"]} and all(
-        _takes_no_runner(job) for job in jobs.values()
-    )
+    closed_only = on.get("pull_request") == CANCEL_CLOSE and all(_takes_no_runner(job) for job in jobs.values())
     if "pull_request" in on and not (name == CANCEL_FILE and closed_only):
         found += _release_breaches(name, jobs, on.get("pull_request"))
         found += _release_trigger_breaches(name, on.get("pull_request"))
@@ -909,6 +1026,93 @@ def test_the_canceller_runs_for_feature_pushes_only(ref: str, starts: bool) -> N
     assert push_starts_a_run(triggers(committed()[CANCEL_FILE])["push"], ref) is starts
 
 
+@pytest.mark.parametrize("ref", ["refs/heads/feature", "refs/heads/fix/agent-parity-github-pull-screen"])
+def test_a_branch_created_at_an_existing_commit_starts_no_canceller_run(ref: str) -> None:
+    """ADR-957, addendum "No canceller run on a release commit": the creation of a feature branch at the tip of develop
+    - by `github.create_branch`, a `git push` of an existing commit or GitHub's web page - changes no file, so GitHub
+    starts no canceller run and no cancel check lands on the release pull request whose head is that commit (#1537,
+    `5518400`, run 50164700882). An empty commit changes no file either."""
+    on = triggers(committed()[CANCEL_FILE])
+    assert push_starts_a_run(on["push"], ref, changed=()) is False
+    # without the path filter the same push ran (the former trigger)
+    assert push_starts_a_run({"branches": on["push"]["branches"]}, ref, changed=()) is True
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        ["src/agent_runner/github/push.py"],
+        ["README.md"],
+        [".gitignore"],
+        [".github/workflows/ci-cancel.yml"],
+        ["web/.env.example"],
+        ["web/.storybook/main.ts"],
+        ["docs/a.md", "src/b.py"],
+    ],
+)
+def test_a_push_that_changes_a_file_still_starts_a_canceller_run(changed: list[str]) -> None:
+    """Every push of a feature branch that changes any file, a dot file or a file below a dot directory included, still
+    starts the canceller run that cancels the older runs of its branch (no loss of coverage beyond a push without a
+    changed file)."""
+    on = triggers(committed()[CANCEL_FILE])
+    assert push_starts_a_run(on["push"], "refs/heads/feature", changed=changed) is True
+    for branch in sorted(BRANCHES):
+        assert push_starts_a_run(on["push"], f"refs/heads/{branch}", changed=changed) is False
+
+
+@pytest.mark.parametrize(
+    ("base", "starts"),
+    [
+        ("develop", True),
+        ("feature", True),
+        ("fix/a", True),
+        ("staging", False),
+        ("main", False),
+        ("staging2", True),
+        ("main-hotfix", True),
+    ],
+)
+def test_only_the_close_of_a_release_pull_request_starts_no_canceller_run(base: str, starts: bool) -> None:
+    """The close of a pull request into staging or main - a release pull request, whose head is develop or staging -
+    runs on that head and keyed its own `refs/pull/<n>/merge`, in which no target runs, so it starts no run any more;
+    the close of a pull request into develop or any other base (feature, fork, back-merge) cancels as before. The
+    filter of `pull_request` names the base, so the exact names only."""
+    on = triggers(committed()[CANCEL_FILE])
+    assert close_starts_a_run(on["pull_request"], base) is starts
+
+
+def test_no_target_runs_in_the_group_of_a_release_pull_request_s_close() -> None:
+    """Why leaving out the close of a release pull request loses no cancellation: no light workflow or heavy suite runs
+    on `pull_request`, so none of their runs is keyed `refs/pull/<n>/merge`."""
+    workflows = committed()
+    for target in sorted(CANCEL_TARGETS):
+        assert "pull_request" not in triggers(workflows[target]), target
+        assert "pull_request_target" not in triggers(workflows[target]), target
+
+
+@pytest.mark.parametrize(
+    ("spec", "changed", "starts"),
+    [
+        (None, [], True),
+        ({"paths": ["**"]}, [], False),
+        ({"paths": ["**"]}, ["a/b.py"], True),
+        ({"paths": ["src/**"]}, ["docs/a.md"], False),
+        ({"paths": ["**", "!docs/**"]}, ["docs/a.md"], False),
+        ({"paths": ["**", "!docs/**"]}, ["docs/a.md", "src/b.py"], True),
+        ({"paths-ignore": ["docs/**"]}, [], False),
+        ({"paths-ignore": ["docs/**"]}, ["docs/a.md"], False),
+        ({"paths-ignore": ["docs/**"]}, ["src/b.py"], True),
+        ({"paths": ["*"]}, ["a/b.py"], False),
+        ({"paths": [".*"]}, [".gitignore"], True),
+        ({"paths": ["**/.*/**"]}, ["web/.storybook/main.ts"], True),
+    ],
+)
+def test_the_path_filter_model_follows_github_s_rules(spec: Any, changed: list[str], starts: bool) -> None:
+    """The model of `paths_start_a_run`: no filter runs always; `paths` needs one changed file that matches (the last
+    matching pattern decides), `paths-ignore` one that is not ignored; no changed file starts no run under either."""
+    assert paths_start_a_run(spec, changed) is starts
+
+
 @pytest.mark.parametrize(
     ("spec", "ref", "starts"),
     [
@@ -1049,12 +1253,8 @@ def _canceller_breaches(name: str, data: dict[Any, Any], workflows: dict[str, di
         return _nothing_breaches(name, data)
     found: list[str] = []
     on = triggers(data)
-    if (
-        set(on) != {"push", "pull_request"}
-        or on.get("push") != CANCEL_PUSH
-        or on.get("pull_request") != {"types": ["closed"]}
-    ):
-        found.append(f"{name}: canceller trigger is not a push {CANCEL_PUSH!r} and a closed pull request")
+    if set(on) != {"push", "pull_request"} or on.get("push") != CANCEL_PUSH or on.get("pull_request") != CANCEL_CLOSE:
+        found.append(f"{name}: canceller trigger is not a push {CANCEL_PUSH!r} and a close {CANCEL_CLOSE!r}")
     if data.get("permissions") != {}:
         found.append(f"{name}: canceller with permissions")
     if "concurrency" in data:
@@ -1122,6 +1322,18 @@ def _required_name_breaches(name: str, data: dict[Any, Any]) -> list[str]:
     ]
 
 
+def _release_suites_breaches(name: str, data: dict[Any, Any]) -> list[str]:
+    """The release suites (`RELEASE_SUITES_FILE`): only `contents: read` for the run, and exactly the jobs of
+    `release_suites_jobs` - a call of each heavy suite on staging only and a report job that only dispatches the release
+    gate on main. No other job, step, `with`, `secrets`, runner or permission."""
+    found: list[str] = []
+    if data.get("permissions") != {"contents": "read"}:
+        found.append(f"{name}: permissions {data.get('permissions')!r} are not contents: read")
+    if data.get("jobs") != release_suites_jobs():
+        found.append(f"{name}: the release suites' jobs are not exactly a call and a report per heavy suite")
+    return found
+
+
 def _workflow_breaches(name: str, data: dict[Any, Any]) -> list[str]:
     """The rules D, E, H, K, R and e on the workflow level."""
     found: list[str] = []
@@ -1143,6 +1355,8 @@ def _workflow_breaches(name: str, data: dict[Any, Any]) -> list[str]:
     # the control workflows' triggers and jobs are pinned exactly
     if name in CONTROL and pin(data) != CONTROL_PINS.get(name):
         found.append(f"{name}: control workflow changed its triggers or jobs (pin {pin(data)})")
+    if name == RELEASE_SUITES_FILE:
+        found += _release_suites_breaches(name, data)
     found += _trigger_set_breaches(name, data)
     found += _pull_request_breaches(name, data, on)
     found += _concurrency_breaches(name, data, on)
@@ -1375,6 +1589,10 @@ def violations(workflows: dict[str, dict[Any, Any]], read: Any = read_script) ->
             found.append(f"{name}: a canceller outside {CANCEL_FILE} (one run per push, ADR-957)")
         # every job condition raw first, before any normalising: a padded template is a string, always true on GitHub
         found += example_breaches(name, data)
+        if name == RELEASE_SUITES_FILE:
+            # the one automatic workflow that calls the heavy suites and dispatches a run: its jobs equal
+            # `release_suites_jobs` exactly (`_release_suites_breaches`), which allows nothing else
+            continue
         for job_name, job in (data.get("jobs") or {}).items():
             found += _job_breaches(name, job_name, job, triggers(data))
     return found
@@ -1450,13 +1668,14 @@ def test_contributing_scopes_the_guard_statements_and_names_no_guard_ready_hold(
 
 
 def test_exactly_the_stable_control_files_are_pinned_whole() -> None:
-    """The gate, the canceller and the workflow it calls, `release source branch` and the two consumer examples: none
+    """The gate, the canceller and the workflow it calls, `release source branch`, the release gate, the release suites
+    and the two consumer examples: none
     may drop out of the pins. The guard and `a38 pr event` left with ADR-871 section 7 phase 3 (`GUARD_REMOVED`); the
     examples stay."""
     required = (
         {f"{WF}{GATE_FILE}"}
         | {f"{WF}{name}" for name in CANCELLERS}
-        | {f"{WF}platform-release-source.yml", f"{WF}{RELEASE_GATE_FILE}"}
+        | {f"{WF}platform-release-source.yml", f"{WF}{RELEASE_GATE_FILE}", f"{WF}{RELEASE_SUITES_FILE}"}
         | {"examples/a38-guard.yml", "examples/a38-pr-event.yml"}
     )
     assert set(CONTROL_FILE_PINS) == required
@@ -1587,13 +1806,113 @@ def test_the_adr_s_rule_names_the_review_process_exception() -> None:
 
 def test_every_allowlisted_workflow_exists() -> None:
     names = set(committed())
-    assert LIGHT_FILES | HEAVY_SUITES | CONTROL | DEPLOY | set(SERIALIZED_GROUPS) | CANCELLERS | {GATE_FILE} <= names
+    allowlisted = LIGHT_FILES | HEAVY_SUITES | CONTROL | DEPLOY | set(SERIALIZED_GROUPS) | CANCELLERS | {GATE_FILE}
+    assert allowlisted | {RELEASE_SUITES_FILE} <= names
 
 
 def test_the_heavy_suites_start_only_by_hand() -> None:
+    """By hand, or called by the release suites; the release suites start only on a push to staging (or by hand)."""
     for name in sorted(HEAVY_SUITES):
-        assert set(triggers(load(WORKFLOWS / name))) == {"workflow_dispatch"}, name
+        assert set(triggers(load(WORKFLOWS / name))) == MANUAL, name
     assert set(triggers(load(WORKFLOWS / "platform-guest-linux.yml"))) == MANUAL
+    callers = {
+        name: job["uses"]
+        for name, data in committed().items()
+        for job in data["jobs"].values()
+        if _workflow_file(str(job.get("uses") or "")) in HEAVY_SUITES
+    }
+    assert set(callers) == {RELEASE_SUITES_FILE}, callers
+    assert TRIGGER_SETS[RELEASE_SUITES_FILE] == {"push": {"branches": ["staging"]}, "workflow_dispatch": {}}
+
+
+def test_the_release_suites_call_every_heavy_suite_once_on_staging_only() -> None:
+    data = load(WORKFLOWS / RELEASE_SUITES_FILE)
+    assert _release_suites_breaches(RELEASE_SUITES_FILE, data) == []
+    called = sorted(_workflow_file(job["uses"]) for job in data["jobs"].values() if "uses" in job)
+    assert called == sorted(HEAVY_SUITES)
+    for job in data["jobs"].values():
+        assert "staging" in str(job["if"])
+    # its own group by the ref, distinct from every suite's group, so neither cancels the other
+    assert _resolved_group(data) == "release suites-${{ github.ref }}"
+    assert data["concurrency"]["cancel-in-progress"] is True
+    assert _resolved_group(data) not in {_resolved_group(load(WORKFLOWS / name)) for name in HEAVY_SUITES}
+
+
+REPORT_FAKE_GH = """#!/bin/sh
+echo "$*" >> "$CALLS"
+case "$*" in
+  *"/contents/"*)
+    [ "$MAIN_GATE" = fail ] && { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
+    printf '%s' "$MAIN_GATE" | base64 ;;
+  *"/dispatches"*)
+    [ "$DISPATCH" = fail ] && { echo "gh: Server Error (HTTP 500)" >&2; exit 1; }
+    : ;;
+esac
+"""
+
+
+@pytest.mark.parametrize(
+    ("main_gate", "dispatch", "dispatched", "says"),
+    [
+        ("SUITES = 'platform-release-suites.yml'", "ok", True, ""),
+        ("SUITES = 'platform-release-suites.yml'", "fail", True, "::warning::release gate not dispatched"),
+        ("HEAVY = {'test.yml': 'test'}", "ok", False, "::notice::not dispatched"),
+        ("fail", "ok", False, "::notice::not dispatched"),
+    ],
+)
+def test_the_report_step_dispatches_only_a_gate_of_main_that_knows_the_release_suites(
+    tmp_path: Path, main_gate: str, dispatch: str, dispatched: bool, says: str
+) -> None:
+    """Review 2 of #1498, finding 1: main's gate before this change dispatches each suite's own workflow, which cancels
+    the called suite and runs it again; the step runs as GitHub runs it (`bash -e`) with a fake `gh` and never fails."""
+    step = load(WORKFLOWS / RELEASE_SUITES_FILE)["jobs"]["report-test"]["steps"][0]
+    assert step == RELEASE_REPORT_STEP
+    gh = tmp_path / "gh"
+    gh.write_text(REPORT_FAKE_GH, encoding="utf-8")
+    gh.chmod(0o755)
+    calls = tmp_path / "calls"
+    env = {
+        "PATH": f"{tmp_path}{os.pathsep}{os.environ.get('PATH', '')}",
+        "CALLS": str(calls),
+        "MAIN_GATE": main_gate,
+        "DISPATCH": dispatch,
+        "REPO": "DFXswiss/agent",
+    }
+    done = subprocess.run(["bash", "-e", "-c", step["run"]], env=env, capture_output=True, text=True, check=False)
+    assert done.returncode == 0, done.stderr
+    made = [line for line in calls.read_text().splitlines() if "/dispatches" in line]
+    assert made == (
+        ["api -X POST repos/DFXswiss/agent/actions/workflows/platform-release-gate.yml/dispatches -f ref=main"]
+        if dispatched
+        else []
+    )
+    assert says in done.stdout
+
+
+@pytest.mark.parametrize(
+    ("label", "change"),
+    [
+        ("extra-job", lambda jobs: jobs.update({"more": {"runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}})),
+        ("any-branch", lambda jobs: jobs["test"].pop("if")),
+        ("with-secrets", lambda jobs: jobs["test"].update({"secrets": "inherit"})),
+        ("another-suite", lambda jobs: jobs["test"].update({"uses": "./.github/workflows/platform-static.yml"})),
+        ("report-runs-more", lambda jobs: jobs["report-test"]["steps"].append({"run": "pytest"})),
+        (
+            "report-dispatches-a-suite",
+            lambda jobs: jobs["report-test"]["steps"][0].update(
+                {"run": RELEASE_REPORT_STEP["run"].replace("platform-release-gate.yml", "test.yml")}
+            ),
+        ),
+        ("report-more-rights", lambda jobs: jobs["report-test"].update({"permissions": "write-all"})),
+        ("report-red", lambda jobs: jobs["report-test"]["steps"][0].update({"run": "gh api -X POST x"})),
+    ],
+)
+def test_a_change_of_the_release_suites_is_a_breach(label: str, change: Any) -> None:
+    workflows = committed()
+    change(workflows[RELEASE_SUITES_FILE]["jobs"])
+    assert f"{RELEASE_SUITES_FILE}: the release suites' jobs are not exactly a call and a report per heavy suite" in (
+        violations(workflows)
+    ), label
 
 
 def test_the_guard_ignores_the_runs_of_the_gate_and_the_cancellers() -> None:
@@ -1874,10 +2193,34 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "trigger set changed",
     ),
     (
-        "D-heavy-suite-called",
+        "D-heavy-suite-pushed",
         "platform-web.yml",
-        lambda d: d[True].update({"workflow_call": None}),
+        lambda d: d[True].update({"push": {"branches": ["staging"]}}),
         "trigger set changed",
+    ),
+    (
+        "D-release-suites-on-develop",
+        RELEASE_SUITES_FILE,
+        lambda d: d[True]["push"].update({"branches": ["staging", "develop"]}),
+        "trigger set changed",
+    ),
+    (
+        "D-release-suites-on-pull-request",
+        RELEASE_SUITES_FILE,
+        lambda d: d[True].update({"pull_request": {"branches": ["main"]}}),
+        "trigger set changed",
+    ),
+    (
+        "K-release-suites-shares-a-suite-group",
+        RELEASE_SUITES_FILE,
+        lambda d: d["concurrency"].update({"group": "test-${{ github.ref }}"}),
+        "concurrency group is not",
+    ),
+    (
+        "K-heavy-group-of-the-caller",
+        "test.yml",
+        lambda d: d["concurrency"].update({"group": REF_GROUP}),
+        "concurrency group is not",
     ),
     (
         "D-release-source-into-develop-too",
@@ -2335,7 +2678,8 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         (
             f"X-canceller-push-{label}",
             CANCEL_FILE,
-            lambda d, push=push: d[True].update({"push": push}),
+            # the path filter stays, so only the branch filter of the mutant differs
+            lambda d, push=push: d[True].update({"push": push if push is None else {**push, "paths": CANCEL_PATHS}}),
             "canceller trigger",
         )
         for label, push in (
@@ -2363,6 +2707,37 @@ BREACHES: list[tuple[str, str, Any, str]] = [
                 "with-tags",
                 {"branches": ["**", "!develop", "!staging", "!main", "!gh-readonly-queue/**"], "tags": ["**"]},
             ),
+        )
+    ],
+    # ADR-957 addendum "No canceller run on a release commit": without the path filter the creation of a branch at the
+    # tip of develop runs the canceller on the release pull request's head; a narrower filter or `paths-ignore` would
+    # let a push with a change outside it cancel nothing; the close of a release pull request would run on its head
+    *[
+        (
+            f"X-canceller-paths-{label}",
+            CANCEL_FILE,
+            lambda d, change=change: change(d[True]["push"]),
+            "canceller trigger",
+        )
+        for label, change in (
+            ("removed", lambda push: push.pop("paths")),
+            ("narrowed", lambda push: push.update({"paths": ["src/**", "tests/**"]})),
+            ("no-dot-files", lambda push: push.update({"paths": ["**"]})),
+            ("ignore-instead", lambda push: (push.pop("paths"), push.update({"paths-ignore": ["docs/**"]}))),
+        )
+    ],
+    *[
+        (
+            f"X-canceller-close-{label}",
+            CANCEL_FILE,
+            lambda d, change=change: change(d[True]["pull_request"]),
+            "canceller trigger",
+        )
+        for label, change in (
+            ("takes-the-release-bases", lambda close: close.pop("branches-ignore")),
+            ("takes-main", lambda close: close.update({"branches-ignore": ["staging"]})),
+            ("takes-staging", lambda close: close.update({"branches-ignore": ["main"]})),
+            ("leaves-out-develop", lambda close: close.update({"branches-ignore": ["develop", "staging", "main"]})),
         )
     ],
     # the close of a release pull request cancels its own runs, never a long-lived branch's push runs
@@ -5116,12 +5491,15 @@ def test_the_workflow_comments_state_that_a_bot_s_association_never_counts(relat
 
 
 CANCEL_EXCEPTIONS_RULE = (
-    "A newer commit or the close of a pull request cancels nothing in four cases, each stated below: the close of a "
+    "A newer commit or the close of a pull request cancels nothing in five cases, each stated below: the close of a "
     "pull request that GitHub reports as conflicting, a newer commit that leaves a release pull request with a merge "
-    "conflict, a commit with a skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), and a "
-    "newer commit pushed to a branch created before this rule, until `develop` is merged into it once."
+    "conflict, a commit with a skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), a "
+    "newer commit pushed to a branch created before this rule, until `develop` is merged into it once, and a push that "
+    "changes no file (an empty commit, or a forced push to a commit with the same tree)."
 )
-"""A review of another repository of the rule: the cancellers' exceptions, all four, where the cancel rule is stated."""
+"""A review of another repository of the rule: the cancellers' exceptions, all five, where the cancel rule is stated
+(the fifth is the path filter of ADR-957, addendum "No canceller run on a release commit": no loss of coverage stays
+unstated)."""
 CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
     "CONTRIBUTING.md": (
         "(2) the label `ci` does not lift that gate, and a new commit voids it until a Review 1 comment names the new "
@@ -5144,10 +5522,11 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
         "The label `ci` does not lift the gate; a new commit voids it.",
         "A newer commit cancels everything of the older one at once, without a runner (`ci-cancel.yml`, one run per "
         "push, [ADR-957](platform/adr/957-fewer-ci-runs-per-head.md)), apart from the "
-        "four cases CONTRIBUTING.md states: the close of a pull request that GitHub reports as conflicting, a newer "
+        "five cases CONTRIBUTING.md states: the close of a pull request that GitHub reports as conflicting, a newer "
         "commit that leaves a release pull request with a merge conflict, a commit with a skip instruction "
-        "(`[skip ci]` and the like, or the trailer `skip-checks: true`), and a newer commit pushed to a branch created "
-        "before this rule, until `develop` is merged into it once.",
+        "(`[skip ci]` and the like, or the trailer `skip-checks: true`), a newer commit pushed to a branch created "
+        "before this rule, until `develop` is merged into it once, and a push that changes no file (an empty commit, "
+        "or a forced push to a commit with the same tree).",
         "A heavy suite a person started by hand on develop, staging or main runs to its end: a newer commit of that "
         "branch does not cancel it, and the suite reports on the commit it started on.",
         "A Review 1 comment for the head is an issue comment by an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` "
@@ -5157,20 +5536,21 @@ CI_START_SENTENCES: dict[str, tuple[str, ...]] = {
     "docs/platform/adr/902-no-ci-before-review-1.md": (
         "The label `ci` does not lift that gate, and a new commit voids it.",
         "Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; "
-        "a newer commit cancels everything of the older one at once without a runner, apart from the four cases of "
+        "a newer commit cancels everything of the older one at once without a runner, apart from the five cases of "
         "section 1 point 3 (a conflicted close, a conflicted release pull request, a skip instruction, a push to a "
-        "branch created before this rule); a heavy suite a person started by hand on develop, staging or main runs to "
-        "its end; the deploy workflows keep their serialization.",
+        "branch created before this rule, a push that changes no file); a heavy suite a person started by hand on "
+        "develop, staging or main runs to its end; the deploy workflows keep their serialization.",
         "Only the bot-opened release pull requests keep their light checks without a Review 1 comment.",
-        "a newer commit cancels everything of the older one at once (apart from the four cases of section 1 point 3; a "
+        "a newer commit cancels everything of the older one at once (apart from the five cases of section 1 point 3; a "
         "heavy suite a person started by hand on develop, staging or main runs to its end);",
         "The only exception to the Review 1 hold: the bot-opened release pull requests",
         CANCEL_EXCEPTIONS_RULE,
     ),
 }
 """The CI start rule itself, pinned word for word in CONTRIBUTING and the ADR's summary: the label `ci` does not lift
-the gate, a new commit voids it, a draft also needs `ci`, heavy suites only by hand (except the release gate's start
-on the newest staging head, `RELEASE_GATE_STARTS`), a newer commit cancels the older
+the gate, a new commit voids it, a draft also needs `ci`, heavy suites only by hand (except on the newest staging
+head: the push run of the release suites, `RELEASE_SUITES_FILE`, and the release gate's start as its fallback,
+`RELEASE_GATE_STARTS`), a newer commit cancels the older
 one apart from the four cases of the cancellers' limits, and the release pull requests are the only exception to the
 Review 1 hold."""
 EXCEPTION_WRONG = (
@@ -5179,6 +5559,9 @@ EXCEPTION_WRONG = (
     "The one exception is the release pull request",
     "a newer commit cancels everything of the older one at once without a runner; the deploy",
     "a newer commit cancels everything of the older one at once; the deploy",
+    # the fifth case (a push that changes no file, ADR-957 addendum "No canceller run on a release commit")
+    "cancels nothing in four cases",
+    "apart from the four cases",
 )
 """A review of another repository of the rule: no text names fewer exceptions than the cancellers' limits list, or calls
 the release pull

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/monitor.orchestrator.json",
+  "title": "audit detail monitor.orchestrator",
+  "description": "detail of audit rows with action monitor.orchestrator: the hub placed a new main session of an owner's hosted orchestrator because monitor notices or dead-man messages waited while its newest main session had ended (ADR-1495 section 3; actor the hub, target the orchestrator's task): the new session, the ended one with its state and reason, and the number of such placements of the task within the hour (at most 3). Metadata only; every value is flat.",
+  "type": "object",
+  "properties": {
+    "session_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "ended_session_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "ended_state": {
+      "type": "string",
+      "enum": [
+        "stopped",
+        "failed"
+      ]
+    },
+    "ended_reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_]{0,63}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3
+    }
+  },
+  "required": [
+    "session_id",
+    "ended_session_id",
+    "ended_state",
+    "ended_reason",
+    "attempt"
+  ],
+  "additionalProperties": false
+}

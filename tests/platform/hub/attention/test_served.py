@@ -82,6 +82,7 @@ BY_RECORD = {
     "blocked/skills_unavailable": "failed",
     "blocked/conflict_untold": "failed",  # ADR-608 amendment of 2026-12-12: nobody was told of a conflict
     "blocked/urgency_hold": "paused",  # ADR-1148 section 7: it continues by itself, like a quota wait
+    "blocked/pulls_unfinished": "failed",  # ADR-1490: the agent stopped with review work open, a person looks
     "working/queued": "starting",
     "working/starting": "starting",
     "working/working": "working",
@@ -134,6 +135,8 @@ def test_every_record_has_one_state_word_with_its_since_line() -> None:
         ("blocked", "skills_unavailable", None),
         # "Open task": the pull request's link names why (ADR-608 amendment of 2026-12-12)
         ("blocked", "conflict_untold", None),
+        # "Open task" and write to the agent: the platform's one wake did not finish the reviews (ADR-1490)
+        ("blocked", "pulls_unfinished", None),
         # it continues by itself: nothing to do
         ("blocked", "quota_wait", None),
         # it continues by itself, and a raised urgency lifts the hold at once (ADR-1148 section 7 point 5)

@@ -452,6 +452,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per change of the review facts a device reported for a merged pull-request link: a few per merged"
             " link, kept by decision (E-66, ADR-1153), append-only",
         ),
+        "task_supervision": (
+            "record",
+            "one per decision of the hub's supervision of a task and per reported delivery: at most two wakes, their"
+            " deliveries, one escalation per case and its clearing per input of a person, kept by decision (E-66,"
+            " ADR-1490), append-only",
+        ),
         "session": ("entity", "one per session of a task"),
         "vm": ("entity", "one per VM, removed when deleted"),
         "mac_booking": (
@@ -680,6 +686,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per brake, stale, recovery or told end of a turn of a monitor (ADR-940 section 7), never deleted;"
             " the device state lists at most 100 undelivered of an owner",
+        ),
+        "monitor_message": (
+            "record",
+            "one per restart of a monitor's session (at most 3 per monitor and hour) and per change of its dead-man"
+            " state (down, restart failed, up), plus a person's test messages, at most one open per owner (ADR-1495),"
+            " never deleted",
         ),
         "host_request": (
             "record",

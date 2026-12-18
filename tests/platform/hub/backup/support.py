@@ -276,6 +276,14 @@ class Estate:
                 " VALUES (%s, %s, %s, 'turn_end', %s, %s, %s)",
                 (new_id(), self.task, scene.writer.id, now, now, scene.device.id),
             ),
+            (
+                # a message of the dead-man alert, handed to the owner's orchestrator by the device (ADR-1495,
+                # 20261217171500_monitor_message)
+                "INSERT INTO hub.monitor_message (id, task_id, owner_id, channel, event, text, ordered_at, outcome,"
+                " outcome_at, outcome_by) VALUES (%s, %s, %s, 'orchestrator', 'down', 'Monitor #1 läuft seit 01:15"
+                " nicht mehr: keine Prüfung gemeldet. Neustart läuft.', %s, 'delivered', %s, %s)",
+                (new_id(), self.task, scene.writer.id, now, now, scene.device.id),
+            ),
         ]
 
     def _rows(self) -> None:
@@ -560,6 +568,12 @@ class Estate:
                 # a merged link whose review facts the device has not read yet (ADR-1153)
                 "INSERT INTO hub.merge_review (wg_id, epoch, tag, seq, at) VALUES (%s, 1, 'merged-link', 1, %s)",
                 (wg, now),
+            ),
+            (
+                # the hub woke the task's session for its unfinished pull request work (ADR-1490)
+                "INSERT INTO hub.task_supervision (id, org_id, task_id, session_id, event, key, person_at, heads, at)"
+                " VALUES (%s, %s, %s, %s, 'woken', %s, %s, '[]', %s)",
+                (new_id(), org, self.task, self.session, "0" * 64, now, now),
             ),
             (
                 # the writer watches the task and was named as mentioned in one of its events (ADR-906 section 9)

@@ -299,6 +299,9 @@ RULES: tuple[TableRule, ...] = (
     # the notices of the org's monitors to their owner's hosted orchestrator (ADR-940 section 7, migration
     # 20261211195311_monitor_notice)
     TableRule("monitor_notice", TASK_ROWS),
+    # the restart prompts and dead-man messages of the org's monitors (ADR-1495, migration
+    # 20261217171500_monitor_message); a person's test message has no task and belongs to no organization's export
+    TableRule("monitor_message", TASK_ROWS),
     # the links between the org's tasks (ADR-455 section 4): both tasks are the org's, after the task rows
     TableRule("task_link", ORG_ROWS),
     # the tasks a person pinned to the top of "Who started whom" (ADR-715), open and ended ones: the org's rows
@@ -345,6 +348,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("merge_obligation", WG_ROWS, append_only=True),
     TableRule("merge_obligation_step", OBLIGATION_ROWS, append_only=True),
     TableRule("merge_review", WG_ROWS, append_only=True),
+    # the hub's supervision of a task's unfinished pull request work: every wake, delivery, escalation and clearing
+    # (ADR-1490, migration 20261217164326_task_supervision), append-only (E-66)
+    TableRule("task_supervision", ORG_ROWS, append_only=True),
     # the dedicated Macs the org's workgroups booked and who held them (ADR-1106, migration 20261214091252_mac_booking):
     # the booking before its holders (foreign key); a holder is a session and task of the booking's workgroup, so it is
     # selected by its task. Ended and void bookings and every past holder are rows too (E-66).

@@ -15,13 +15,14 @@ Extended by [ADR-1065](1065-a38-test-and-review-protocol.md), which changes none
 Review 1 cover the light tests a change touches, and every heavy suite, still started by hand, is a condition of the
 merge of the release pull request `staging` -> `main`.
 Amended by [ADR-1065](1065-a38-test-and-review-protocol.md) section 8 for the newest staging head: the release gate starts the heavy suites there (see the addendum at the end).
+Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 9 the push to `staging` runs the heavy suites as the called workflows of one run of `release suites` (`.github/workflows/platform-release-suites.yml`), whose jobs show in the Checks of the release pull request, and the gate's own start is the fallback when no such run shows.
 Amended narrowly by [ADR-1478](1478-coordinator-light-checks-on-push.md) (the owner's decision it records with its date): the light checks of a task in the working mode `coordinator` start on push, in parallel with Review 1, behind the switch `coordinator_light_on_push`; section "Addendum: light checks on push for tasks in the working mode coordinator".
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
 - Summary: On a pull request no run that takes a runner starts before a Review 1 comment names its current head: no light check, no control or signal workflow, no check of the platform CI controller.
   The label `ci` does not lift that gate, and a new commit voids it.
-  Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; a newer commit cancels everything of the older one at once without a runner, apart from the four cases of section 1 point 3 (a conflicted close, a conflicted release pull request, a skip instruction, a push to a branch created before this rule);
+  Then only the light checks start automatically (a draft only with the label `ci`); heavy suites only by hand; a newer commit cancels everything of the older one at once without a runner, apart from the five cases of section 1 point 3 (a conflicted close, a conflicted release pull request, a skip instruction, a push to a branch created before this rule, a push that changes no file);
   a heavy suite a person started by hand on develop, staging or main runs to its end; the deploy workflows keep their serialization.
   Only the bot-opened release pull requests keep their light checks without a Review 1 comment.
   ADR-1478 amends this summary narrowly: a task in the working mode `coordinator` starts the light checks of its own branch on push, in parallel with Review 1, without the label `ci` (section "Addendum: light checks on push for tasks in the working mode coordinator").
@@ -55,7 +56,7 @@ ADR-1478 amends this narrowly with a second exception (section "Addendum: light 
 
 Combined with ADR-889: draft or not, no CI until the Review 1 comment for the head; then only light checks
 automatically (a draft additionally needs the label `ci`); heavy suites only by manual start; a newer commit cancels
-everything of the older one at once (apart from the four cases of section 1 point 3; a heavy suite a person started by
+everything of the older one at once (apart from the five cases of section 1 point 3; a heavy suite a person started by
 hand on develop, staging or main runs to its end); the deploy workflows keep their serialization.
 
 Before this change, a pull request that was no draft started `platform-static` and `platform-pr-check` on every push,
@@ -190,9 +191,13 @@ and the pull request through the API, check out no code of it and build or test 
    replaces a waiting one of the same group, and the newest run decides; the deploy workflows (`agent-core-dev`,
    `agent-core-prd`) keep their serialization as it is, which today is no concurrency group at all.
    A newer commit or the
-   close of a pull request cancels nothing in four cases, each stated below: the close of a pull request that GitHub
+   close of a pull request cancels nothing in five cases, each stated below: the close of a pull request that GitHub
    reports as conflicting, a newer commit that leaves a release pull request with a merge conflict, a commit with a
-   skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), and a newer commit pushed to a branch created before this rule, until `develop` is merged into it once.
+   skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), a newer commit pushed to a branch created before this rule, until `develop` is merged into it once, and a push that changes no file (an empty commit, or a forced push to a commit with the same tree).
+   A push that changes no file starts no canceller run (the path filter of ADR-957, addendum "No canceller run on a
+   release commit"), so the creation of a branch at the tip of `develop` puts no cancel check on the release pull
+   request whose head is that commit; the runs of the older commit go on until the next push with a change, the close
+   of the pull request or a newer run of the same target cancels them.
    A commit message with
    `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]`, or with the trailer `skip-checks: true`
    or `skip-checks:true`, starts no `push` and no `pull_request` workflow for that commit (a dispatch and the gate are not skipped): in a push it skips that push's cancellers, so the runs
@@ -457,6 +462,7 @@ The gate, its path lists, the canceller, `.github/pr-guard.json`, `.agent/ci.jso
 ## Addendum: the release gate starts the heavy suites of the newest staging head
 
 By the owner's words quoted in [ADR-1065](1065-a38-test-and-review-protocol.md) section 8, the release gate dispatches each heavy suite that has no run at the newest staging head, once per head, on GitHub Actions.
+Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 9 the push to `staging` runs the heavy suites as the called workflows of one run of `release suites` (`.github/workflows/platform-release-suites.yml`), whose jobs show in the Checks of the release pull request, and the gate's own start is the fallback when no such run shows.
 This overrides the rule "heavy suites only by hand" of the summary and the Decision for that head only; no pull request into `develop` gets a heavy suite without a person's start.
 It also overrides section 1 point 3 and the summary ("a heavy suite a person started by hand on develop, staging or main runs to its end") for staging: the gate's run of a suite on a newer staging head replaces a run of an older staging head in the suite's group, also one a person started there, while develop and main keep the rule that a newer commit cancels no heavy suite.
 The release gate has no concurrency group any more: a run that finds a newer judging run ends green as superseded, so no cancelled check run stays on the newest commit.

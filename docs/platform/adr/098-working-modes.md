@@ -8,6 +8,7 @@ for the hosted orchestrator's linked Telegram accounts, pending the owner's E-57
 never switches a mode on (`runner.session.turn_typed`, stamped on the operation as `actor_typed`); and in sections 3
 ("The chooser's rights count") and 4 a driver's operations act with the task's access (the task owner's records, the workgroup's settings), not with the
 chooser's rights - the chooser is their acting user for the audit only.
+Amended by [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) (2026-12-17, the owner's decision): section 3's rule that a session's agent switches a mode on only with a quoted instruction does not hold for the user's hosted orchestrator, which switches a mode on for its user (way `tool`, chosen by the user); every other session's agent keeps it.
 The switch-off when the chooser loses
 `wg:write` (`chooser_left`, and the hold until it reaches the device) stays: it ends a mode whose chooser may no
 longer write there, it grants nothing.

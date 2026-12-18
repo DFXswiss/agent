@@ -234,6 +234,31 @@ describe('parseFleet', () => {
       ['stopped', 1, 1],
       ['broken', 1, 1],
     ]);
+    // the hub's sums of the listed devices' hardware: its one device reported 36 CPUs and no RAM
+    expect(fleet.hardware_total).toEqual({
+      devices: 1,
+      cpus: 36,
+      cpus_devices: 1,
+      memory_total_mib: null,
+      memory_devices: 0,
+    });
+  });
+
+  it('takes the hub’s hardware total as it came, and none from an older hub or a malformed one', () => {
+    const total = { devices: 9, cpus: 212, cpus_devices: 9, memory_total_mib: 1376 * 1024, memory_devices: 9 };
+    expect(parseFleet({ ...body(), hardware_total: total }).hardware_total).toEqual(total);
+    expect(parseFleet(body()).hardware_total).toBeNull();
+    for (const bad of [
+      null,
+      [],
+      { ...total, devices: -1 },
+      { ...total, cpus: '212' },
+      { ...total, cpus_devices: null },
+      { ...total, memory_total_mib: 1.5 },
+      { ...total, memory_devices: undefined },
+    ]) {
+      expect(parseFleet({ ...body(), hardware_total: bad }).hardware_total, JSON.stringify(bad)).toBeNull();
+    }
   });
 
   it('is read with GET /v1/platform/fleet', async () => {

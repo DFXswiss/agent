@@ -20,7 +20,8 @@
             "enum": [
               "monitor",
               "coordinator",
-              "pull"
+              "pull",
+              "supervision"
             ]
           },
           "session_id": {

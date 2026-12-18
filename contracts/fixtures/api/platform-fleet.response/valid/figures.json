@@ -226,6 +226,13 @@
     "active_vms": 1,
     "active_sessions": 2
   },
+  "hardware_total": {
+    "devices": 1,
+    "cpus": 36,
+    "cpus_devices": 1,
+    "memory_total_mib": null,
+    "memory_devices": 0
+  },
   "devices_truncated": true,
   "vms_truncated": true
 }

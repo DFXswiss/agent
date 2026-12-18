@@ -346,6 +346,54 @@ def test_a_resting_hosted_orchestrator_with_an_undelivered_notice_continues_else
         assert outdated.monitor_work(connection, [UUID(task)], two.hub.clock()) == set()
 
 
+def test_a_resting_hosted_orchestrator_with_an_open_message_continues_elsewhere(two: Desk, fleet: Fleet) -> None:
+    """ADR-1495 section 2: an open orchestrator message of the owner (`hub.monitor_message`, channel `orchestrator`) is
+    work for the hosted orchestrator like an undelivered notice - an old device lists none, and the resting session
+    continues on a compliant device, which lists the message once the session is live there. A restart prompt of the
+    channel `session` and a delivered message are no such work."""
+    device, other = two.scene.device, two.scene.other_device
+    task, lost = working(two)
+    two.transition(lost, "idle")
+    now = two.hub.clock()
+    owner = two.scene.writer.id
+    two.execute(
+        "INSERT INTO hub.hosted_orchestrator_task (task_id, user_id, created_at, number) VALUES (%s, %s, %s, 1)",
+        task,
+        owner,
+        now,
+    )
+    insert = (
+        "INSERT INTO hub.monitor_message (id, task_id, owner_id, channel, event, text, session_id, ordered_at,"
+        " outcome, outcome_at, outcome_by) VALUES (%s, %s, %s, %s, %s, 'Testnachricht', %s, %s, %s, %s, %s)"
+    )
+    # delivered, and a restart prompt of another (ended) session: no work for the orchestrator
+    two.execute(insert, new_id(), None, owner, "orchestrator", "test", None, now, "delivered", now, other.id)
+    two.execute(insert, new_id(), task, owner, "session", "restart", new_id(), now, None, None, None)
+    with two.hub.pool.connection() as connection:
+        assert outdated.monitor_work(connection, [UUID(task)], now) == set()
+    message = new_id()
+    two.execute(insert, message, None, owner, "orchestrator", "test", None, now, None, None, None)
+    assert _notices(fleet, device) == [message]
+    _old(two, device)
+    assert _notices(fleet, device) == []
+    with two.hub.pool.connection() as connection:
+        assert outdated.monitor_work(connection, [UUID(task)], two.hub.clock()) == {UUID(task)}
+        assert outdated.due(connection, {device.id}, two.hub.clock()) == [UUID(task)]
+    assert sweep(two) == 1
+    successor = mains(two, task)[1]
+    assert successor[3:] == (other.id, lost)
+    two.walk(successor[0], "vm_assigning", "prompt_delivering", "idle", device=other)
+    assert _notices(fleet, other) == [message]
+    two.execute(
+        "UPDATE hub.monitor_message SET outcome = 'delivered', outcome_at = %s, outcome_by = %s WHERE id = %s",
+        now,
+        other.id,
+        message,
+    )
+    with two.hub.pool.connection() as connection:
+        assert outdated.monitor_work(connection, [UUID(task)], two.hub.clock()) == set()
+
+
 def test_a_presence_from_before_the_migration_ends_nothing(two: Desk) -> None:
     """A connection made before the migration (`runner_reported` false) names a version nobody reported yet: the sweep
     ends no session of that device for it; once the runner connects to this hub and is judged, it does."""

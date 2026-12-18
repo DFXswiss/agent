@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.capacity import starts
 from tests.platform.hub.capacity.test_moves import ROOM, Moves
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import World
@@ -86,6 +87,70 @@ def test_occupancy_orders_before_the_load_score(scene: Moves) -> None:
     scene.desk.online(scene.room, ROOM, load=(5, 10))
     client = scene.fleet.client(scene.short)
     assert client.post(PATH, json=request(session)).json() == {"state": "grant"}
+
+
+def test_tickets_waiting_on_another_device_never_hold_back_a_start_on_an_idle_device(scene: Moves) -> None:
+    """The yield to an older ticket looks only at tickets of the same device: starts that wait on a full device do not
+    starve a later start on an idle one (Review 2 of pull request 1515, finding 2)."""
+    blocked = [scene.task(state="working")[1] for _ in range(6)]
+    scene.desk.offline(scene.room)
+    short = scene.fleet.client(scene.short)
+    answers = [short.post(PATH, json=request(session)).json()["state"] for session in blocked]
+    assert answers == ["grant"] + ["waiting"] * 5
+    scene.desk.hub.clock.advance(3)  # the waiting tickets of the full device are due again now
+    scene.desk.online(scene.room, ROOM)
+    _task, later = scene.desk.started()
+    scene.desk.walk(later, "vm_assigning", "prompt_delivering", "working", device=scene.room)
+    room = scene.fleet.client(scene.room)
+    assert room.post(PATH, json=request(later, 7)).json() == {"state": "grant"}
+
+
+def test_older_due_tickets_of_the_device_never_hold_back_a_move(scene: Moves) -> None:
+    """Older tickets of the same device that are due take its local grant first, but a younger start is still judged
+    for a move: two older CI tickets that cannot move do not starve it (Review 2 of #1536, finding 1)."""
+    checks = [scene.task(state="working")[1] for _ in range(3)]
+    _, work = scene.task(state="working")
+    scene.desk.online(scene.short, ROOM, load=(55, 30))
+    scene.desk.online(scene.room, ROOM, load=(5, 10))
+    short = scene.fleet.client(scene.short)
+    answers = []
+    for session in checks:
+        answers.append(short.post(PATH, json={**request(session), "kind": "ci"}).json()["state"])
+        scene.desk.hub.clock.advance(1)
+    assert answers == ["grant", "waiting", "waiting"]
+    scene.desk.hub.clock.advance(2)  # both waiting checks are due now and have not polled since
+    assert short.post(PATH, json=request(work, 9)).json() == {"state": "moving"}
+    assert scene.mark(work).target == scene.room.id
+
+
+def test_an_older_due_ticket_takes_the_local_grant_first(scene: Moves) -> None:
+    """While an older ticket of the device is due, a younger one does not take the device's local grant: the older
+    one gets it at its next poll (the device's order, Review 1 of #1559)."""
+    first, older, younger = (scene.task(state="working")[1] for _ in range(3))
+    scene.desk.offline(scene.room)
+    short = scene.fleet.client(scene.short)
+    assert short.post(PATH, json=request(first)).json() == {"state": "grant"}
+    assert short.post(PATH, json=request(older, 2)).json() == {"state": "waiting"}
+    assert short.post(PATH, json=request(first, action="close")).json() == {"state": "closed"}
+    scene.desk.hub.clock.advance(3)  # the older ticket is due and has not polled since
+    assert short.post(PATH, json=request(younger, 3)).json() == {"state": "waiting"}
+    assert short.post(PATH, json=request(older, 2)).json() == {"state": "grant"}
+
+
+def test_a_target_without_room_before_its_bookings_is_not_weighed(scene: Moves) -> None:
+    """Targets that have no room for the task and its VM by their reported RAM are passed without reading their
+    bookings: four of them ahead of a fifth with room do not use up `starts.WEIGHED` (Review 2 of #1536, finding 2)."""
+    tight = [scene.device() for _ in range(starts.WEIGHED)]
+    roomy = scene.device()
+    _, session = scene.task(state="working", away=(*tight, roomy))
+    scene.desk.offline(scene.room)
+    scene.desk.online(scene.short, ROOM, load=(70, 50))
+    for device in tight:
+        scene.desk.online(device, {**ROOM, "memory_free_mib": 6000}, load=(1, 2))
+    scene.desk.online(roomy, ROOM, load=(20, 30))
+    client = scene.fleet.client(scene.short)
+    assert client.post(PATH, json=request(session)).json() == {"state": "moving"}
+    assert scene.mark(session).target == roomy.id
 
 
 def test_a_lease_renews_while_its_grant_is_polled(scene: Moves) -> None:

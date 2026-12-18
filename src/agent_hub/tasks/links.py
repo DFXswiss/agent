@@ -165,9 +165,10 @@ def create(
 def _lock_tasks(connection: Connection, tasks: tuple[UUID, UUID]) -> set[UUID]:
     """Locks both task rows until the commit, in the order of their IDs: concurrent links of the same task are decided
     one after the other (the stored link and the bound of `_check_room` read after the one before committed). Returns
-    the IDs of the rows locked: a task deleted meanwhile is absent."""
+    the IDs of the rows locked: a task deleted meanwhile is absent. `FOR NO KEY UPDATE`, as `taskstate.lock_tasks`: the
+    insert of a link holds both rows `FOR KEY SHARE` by its foreign keys, which never waits for a writer's lock."""
     rows = connection.execute(
-        "SELECT id FROM hub.task WHERE id = ANY(%s) ORDER BY id FOR UPDATE", (sorted(tasks),)
+        "SELECT id FROM hub.task WHERE id = ANY(%s) ORDER BY id FOR NO KEY UPDATE", (sorted(tasks),)
     ).fetchall()
     return {row[0] for row in rows}
 

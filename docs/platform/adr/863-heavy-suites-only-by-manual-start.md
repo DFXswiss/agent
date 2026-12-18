@@ -128,4 +128,5 @@ guard runs per real pull request event.
 The owner's words of 2026-12-16 on the release gate showing the four heavy suites as "not started - start by hand": "das scheint mir ein fehler zu sein".
 And on where they run: "das muss wo immer möglich immer auf github laufen, Minuten auf 0 gilt nur für privat repos".
 So, overriding this ADR for the newest staging head only, the release gate (`.github/workflows/platform-release-gate.yml`) dispatches each heavy suite that has no run at that head, once per head, on GitHub Actions ([ADR-1065](1065-a38-test-and-review-protocol.md) section 8).
+Since [ADR-1065](1065-a38-test-and-review-protocol.md) section 9 the push to `staging` runs the heavy suites as the called workflows of one run of `release suites` (`.github/workflows/platform-release-suites.yml`), whose jobs show in the Checks of the release pull request, and the gate's own start is the fallback when no such run shows.
 Every other branch keeps the manual start.

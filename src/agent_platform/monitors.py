@@ -17,8 +17,7 @@
 The tool computes nothing of a monitor: state, reason, counters and hits are the hub's (E-58). The hub's refusals
 become clear next steps (`refusal`): `not_found` (a task that never had the mode, or an unknown task) is `not_found`
 with the reason `monitor_or_task`, `409 conflict` with `detail.reason` `monitor_off` (the mode is off or the task is
-closed) is `hub_refused` with the reason `monitor_off`, `403 forbidden` with `detail.reason` `paused_only` (the hosted
-orchestrator's agent set more than `paused`, ADR-940 section 7) is `hub_refused` with the reason `paused_only`.
+closed) is `hub_refused` with the reason `monitor_off`.
 
 Every monitor of the list and every answer about one carries the task's link `url`, from the organization the hub's
 record names (`agent_platform.weblinks`).
@@ -77,7 +76,7 @@ def refusal(error: PlatformError) -> PlatformError:
     if code == "not_found":
         return PlatformError("not_found", hub_error=code, reason="monitor_or_task")
     reason = error.detail.get("reason")
-    if (code, reason) in (("conflict", "monitor_off"), ("forbidden", "paused_only")):
+    if (code, reason) == ("conflict", "monitor_off"):
         return PlatformError("hub_refused", **{**error.fields, "reason": reason})
     return error
 

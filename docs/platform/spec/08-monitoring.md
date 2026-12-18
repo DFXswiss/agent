@@ -20,7 +20,7 @@ Sampling interval 15 s (same as the existing scrape interval).
 All values historised (§4, §5).
 
 - Metric (logical): CPU
-  - Device (physical Mac): `host_statistics` via `sysctl`/`top -l 1` parsing → used cores ratio
+  - Device (physical Mac): `top -l 2 -n 0 -s 1`, the busy share of the second sample (the first counts since boot), `(100 - idle %) / 100`, times `hw.ncpu` → used cores (`agent_runner.metrics.device`, idle from `parsers.parse_top_idle`)
   - VM (Lima): VZ process `%cpu` (`ps -o %cpu,rss,etime -p <pid>`) and guest `cpu_usage_usec` delta
   - Session (sandbox unit): cgroup `cpu.stat usage_usec` delta
 - Metric (logical): RAM
@@ -172,7 +172,7 @@ It also covers the device's capacity warning and load score (`03-api.md` §4.6.2
 **What belongs to the device.**
 Only values of the physical host belong to device monitoring, each with its source and whether the runner reports it today:
 
-- Host CPU: `cpu_ratio` of the device sample against the device's `cpus` (`host_statistics` through `top -l 1`, §1); reported.
+- Host CPU: `cpu_ratio` of the device sample against the device's `cpus` (the busy share of the second sample of `top -l 2 -n 0 -s 1`, `(100 - idle %) / 100`, times `hw.ncpu`, §1); reported.
 - Physical RAM in use: `mem_used_bytes` against `mem_limit_bytes` of the device sample (`vm_stat` and `hw.memsize`, counted as macOS counts it, ADR-953); reported.
 - macOS memory pressure (the system's own pressure level of the host): not reported by the runner today (ADR-953 reads the page counts, not `memory_pressure`).
 - Host swap in use: not reported by the runner today.
@@ -216,8 +216,15 @@ On the page of one device the groups of its VMs, each VM with its own memory lig
 A VM start that failed, a VM set aside after a failed restart (`broken`), a VM or work VM that does not answer and work VM steps that keep failing are events of the VM.
 They show at the VM, in the group "set aside" of the page of one device, and in the VM alerts of §5, which may name the device only as the place where it happened; a device list counts them only as neutral inventory.
 They are no device notice, set no device "needs attention" and change no device state or capacity.
-The one place where they count per device is placement: the hub counts the failed starts of a device's sessions and work VMs and takes a device whose starts keep failing out of the candidates for new work (`03-api.md` §4.6.2 point 8), with the alert `agent-hub-device-start-failing` (§5).
-That count is a placement signal of the scheduler and an alert of VM lifecycle located at the device; it is no host value, no capacity reason, no device state and no notice or attention of a device view.
+Five alerts of §5 count them per device, each a VM lifecycle alert counted at the device:
+- `agent-runner-vm-start-failed` (failed VM and work VM starts, `sum by (server)`);
+- `agent-runner-workvm-steps-failing` (failed work VM steps, `sum by (server)`);
+- `agent-runner-workvm-unresponsive` (running work VMs that do not answer, `max by (server)`);
+- `agent-runner-vm-broken` (VMs set aside, `agent_runner_device_vms_broken` by `server`);
+- `agent-hub-device-start-failing` (the hub's count of a device's failed starts of sessions and work VMs, `max by (server, device)`), with which the scheduler takes a device whose starts keep failing out of the candidates for new work (`03-api.md` §4.6.2 point 8).
+
+The last is also a placement signal of the scheduler.
+None of the five is a host value, a capacity reason, a device state, or a notice or attention of a device view; the device in their labels names only the place where the VMs failed.
 A device that is itself unreachable or offline is a device state; the VMs it can no longer report are then unknown, not failed.
 
 **Missing data.**
@@ -701,7 +708,20 @@ never pushed there; `PROJECT.md`):
   - Target path in the infrastructure repo: `fleet-host-memory-absent` selector + own zero fallback
   - Content: for a new runner device
 
-Alert rules (all `severity` + `component="agent-platform"`):
+Alert rules (all `severity` + `component="agent-platform"`).
+Where each rule counts under §1.2:
+- Device alerts (the host and its runner's link to the hub): `agent-runner-textfile-absent`, `agent-runner-textfile-stale`, `agent-runner-capacity-low`, `agent-runner-sync-fatal`, `agent-runner-hub-disconnected`, `agent-runner-hub-unreachable`.
+- Runner alerts at the device (the runner process, its store, queues, volumes and accounts; no host value and no device state of a device view):
+  - the process: `agent-runner-self-check-failed`, `agent-runner-threads-high`, `agent-runner-memory-high`, `agent-runner-loop-stalls`;
+  - its store, queues and reads: `agent-runner-store-pool-timeouts`, `agent-runner-admission-wait`, `agent-runner-reads-slow`, `agent-runner-outbox-rejected`, `agent-runner-task-wipe-failed`;
+  - its work VM boundary and volume: `agent-runner-workvm-boundary`, `agent-runner-workvm-volume`;
+  - its accounts: `agent-runner-github-identity-foreign`, `agent-runner-github-quota-low`, `agent-runner-subscription-unmeasurable`.
+- VM and session alerts (the device in their labels is only the place):
+  - inside a VM or session: `agent-runner-vm-probe-failed`, `agent-runner-vm-memory`, `agent-runner-vm-disk-low`, `agent-runner-guest-memory-high`, `agent-runner-guest-memory-growing`, `agent-runner-session-oom`, `agent-runner-agent-start-timeout`;
+  - the VM lifecycle alerts counted at the device of §1.2: `agent-runner-vm-start-failed`, `agent-runner-workvm-steps-failing`, `agent-runner-workvm-unresponsive`, `agent-runner-vm-broken`, `agent-hub-device-start-failing`.
+- Hub alerts (no device): every other `agent-hub-*` rule.
+
+The rules:
 
 - Rule: `agent-runner-textfile-absent`
   - Expression (sketch): `count_over_time(agent_runner_textfile_timestamp_seconds{server=…}[10m]) < 20 or label_replace(vector(0),…)` (pushed metrics go stale, `up` is useless – existing guest-memory pattern)
@@ -797,6 +817,9 @@ Alert rules (all `severity` + `component="agent-platform"`):
   - For: 0m
 - Rule: `agent-runner-workvm-steps-failing` (critical)
   - Expression (sketch): `sum by (server)(increase(agent_runner_workvm_step_failures_total[10m])) > 100` (one VM whose every step fails makes about 50; log lines `runner.workvm step_failed` name step, VM, error type and place)
+  - For: 0m
+- Rule: `agent-runner-workvm-unresponsive` (critical, HOT-45)
+  - Expression (sketch): `max by (server) (agent_runner_workvm_unresponsive) > 0` (running work VMs whose control channel has not answered for 2 minutes, 13-work-vm.md §7; the runner counts the two minutes itself)
   - For: 0m
 - Rule: `agent-runner-self-check-failed` (critical)
   - Expression (sketch): `sum by (server)(increase(agent_runner_device_self_check_failures_total[15m])) + sum by (server)(increase(agent_runner_device_self_restarts_total{reason!="vm_class"}[15m])) > 0` (log lines `runner.alert pass_failing area=selfcheck` and `self_restart` name the reason; a restart for a new class of the device, reason `vm_class`, is planned and left out)

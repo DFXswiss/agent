@@ -191,6 +191,14 @@ describe('device list', () => {
     );
   });
 
+  it('names the source of the host values and the unmeasured pressure and swap in German (08-monitoring.md §1.2)', async () => {
+    await import('../../src/core/i18n/lazy/device-card');
+    const i18n = createI18n('de');
+    expect(i18n.t('device-card.host.source')).toMatch(/^Auf dem Host von seinem Runner gemessen:/);
+    expect(i18n.t('device-card.host.pressure')).toBe('Speicherdruck von macOS: nicht gemessen');
+    expect(i18n.t('device-card.host.swap')).toBe('Auslagerung des Hosts: nicht gemessen');
+  });
+
   it('shows labels, kind, presence, version, workgroups and capacity; readers get no controls', async () => {
     const { w, one, pdev } = await deviceWorld({ as: 'bob', private: true });
     label(w, w.others.dev1.id, 'Studio');
@@ -477,6 +485,9 @@ describe('hub paging', () => {
     // every device of the log is listed; the one the hub did not send with presence unknown
     expect(screen.getAllByTestId('devices.item')).toHaveLength(2);
     expect(within(item(w.others.dev1.id)).getByTestId('devices.item.online')).toHaveTextContent('Status unknown');
+    // without the hub's row and without measured values the card has no capacity: no section of measured values
+    expect(within(item(w.others.dev1.id)).queryByTestId('devices.item.values')).toBeNull();
+    expect(within(item(w.others.dev2.id)).getByTestId('devices.item.values')).toBeInTheDocument();
     expect(screen.queryByTestId('devices.list.load-more')).toBeNull();
     expect(w.client.of(`GET /v1/orgs/${w.org}/devices`).map((call) => call.target)).toEqual([
       `/v1/orgs/${w.org}/devices?limit=200`,

@@ -369,6 +369,12 @@ SUPPORT_TYPES = frozenset({"support_grant", "support_revoke"})
 TRUST_TYPES = frozenset({"trust"})
 
 
+def trust_entry(body: object) -> bool:
+    """Whether an entry's body is the person's confirmation of an organization (`trust`, ADR-082 section 9.1), which
+    the log route refuses to an agent paired to a session (ADR-1528 section 3)."""
+    return isinstance(body, dict) and body.get("type") in TRUST_TYPES
+
+
 def require_support_feature(
     connection: Connection, before: VerifiedLog, after: VerifiedLog, bodies: Sequence[Body]
 ) -> None:

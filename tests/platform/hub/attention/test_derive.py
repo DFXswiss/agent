@@ -197,6 +197,21 @@ def test_every_outcome_of_every_table_is_a_listed_reason_of_its_category() -> No
             _inputs("idle", main_state="idle", conflict_untold=True, asked=_op("human.question", "succeeded")),
             Attention("needs_decision", "question", "operation", OP),
         ),
+        # ADR-1490: an escalation of the hub's supervision comes before the merge, after an untold conflict and a
+        # question, and never while the task works
+        (
+            _inputs("idle", main_state="idle", pulls_open=True, pulls_unfinished=True),
+            Attention("blocked", "pulls_unfinished", "session", MAIN),
+        ),
+        (
+            _inputs("idle", main_state="idle", conflict_untold=True, pulls_unfinished=True),
+            Attention("blocked", "conflict_untold", "session", MAIN),
+        ),
+        (
+            _inputs("idle", main_state="idle", pulls_unfinished=True, asked=_op("human.question", "succeeded")),
+            Attention("needs_decision", "question", "operation", OP),
+        ),
+        (_inputs("working", main_state="working", pulls_unfinished=True), Attention("working", "working")),
         # ... and never a closed task
         (
             _inputs("closed", main_state="stopped", asked=_op("human.question", "succeeded")),

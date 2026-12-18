@@ -31,7 +31,8 @@
         "quota_wait",
         "skills_unavailable",
         "conflict_untold",
-        "urgency_hold"
+        "urgency_hold",
+        "pulls_unfinished"
       ]
     },
     {

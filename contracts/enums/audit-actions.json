@@ -1570,7 +1570,23 @@
       "group": "task"
     },
     {
+      "action": "monitor.restart",
+      "group": "task"
+    },
+    {
+      "action": "monitor.message",
+      "group": "task"
+    },
+    {
+      "action": "monitor.orchestrator",
+      "group": "task"
+    },
+    {
       "action": "task.mode_driver",
+      "group": "task"
+    },
+    {
+      "action": "task.supervision",
       "group": "task"
     },
     {

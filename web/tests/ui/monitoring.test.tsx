@@ -681,6 +681,62 @@ describe('monitoring screen', () => {
 });
 
 describe('the measured values of a device card as a collapsible section (06-web.md section 12.3c)', () => {
+  it('stay closed on a calm host whose VM alone raised a memory alarm (08-monitoring.md section 1.2)', async () => {
+    const storage = new Map<string, string>();
+    const prefs = new Prefs({
+      getItem: (key) => storage.get(key) ?? null,
+      setItem: (key, value) => void storage.set(key, value),
+      removeItem: (key) => void storage.delete(key),
+    });
+    await setup({
+      path: devicesPath,
+      body: (w) => {
+        const body = overview(w, Date.now());
+        return {
+          ...body,
+          summary: { ...body.summary, memory_alarms: 1, capacity_low: 0 },
+          // the host itself is calm: reachable, its capacity not low
+          devices: body.devices.map((item) => ({
+            ...item,
+            capacity_low: false,
+            capacity_reasons: [],
+            latest: { ...sample(Date.now()), reachable: true },
+            stale: false,
+          })),
+          vms: body.vms.map((item) =>
+            item.vm_id === 'vm-00000001'
+              ? {
+                  ...item,
+                  latest: {
+                    ...sample(Date.now()),
+                    guest_mem_total_bytes: 8 * GIB,
+                    guest_mem_available_bytes: 256 * 2 ** 20,
+                    guest_mem_available_share: 0.03,
+                    mem_reserve_bytes: 820 * 2 ** 20,
+                    swap_total_bytes: 0,
+                    mem_psi_some_avg10: 30,
+                    mem_psi_some_avg60: 20,
+                    mem_psi_full_avg10: 5,
+                    mem_psi_full_avg60: 4,
+                    oom_kills: 3,
+                    mem_state: 'full',
+                    mem_alarms: ['reserve', 'pressure', 'oom'],
+                  },
+                  stale: false,
+                }
+              : item,
+          ),
+        };
+      },
+      locks: prefsCollapseLocks(prefs, 'user-test'),
+    });
+    await cards();
+    const values = within(device(DEV)).getByTestId('devices.item.values');
+    expect(values).not.toHaveAttribute('data-attention', 'true');
+    expect(values).toHaveAttribute('data-open', 'false');
+    expect(within(device(DEV)).queryByTestId('devices.item.capacity-low')).toBeNull();
+  });
+
   it('are closed on a calm card, open on a card with a warning, and keep their lock across a reload', async () => {
     const storage = new Map<string, string>();
     const page = () =>
@@ -969,6 +1025,14 @@ describe('work VMs (KOR-29)', () => {
       t.router.navigate(devicesPath(t.w));
     });
     await cards();
+    // a calm host with an alarming guest (08-monitoring.md section 1.2): the card's own values gain no attention, its
+    // values name their source, and the host's pressure and swap read "not measured", never the guest's 1.25 % or swap
+    const card = within(device(DEV));
+    expect(card.queryByTestId('devices.item.capacity-low')).toBeNull();
+    expect(card.getByTestId('devices.item.host-source')).toHaveTextContent(/^Measured on the host by its runner:/);
+    expect(card.getByTestId('devices.item.pressure')).toHaveTextContent(/^macOS memory pressure: not measured$/);
+    expect(card.getByTestId('devices.item.swap')).toHaveTextContent(/^Swap of the host: not measured$/);
+    expect(card.getByTestId('devices.item.not-measured')).not.toHaveTextContent(/%|GiB/);
     fireEvent.click(within(device(DEV)).getByTestId('devices.item.vms-toggle'));
     const vm1 = within(vm('vm-00000001'));
     const badge = vm1.getByTestId('monitoring.vm.memory-state');
