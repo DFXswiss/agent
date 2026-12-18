@@ -634,12 +634,17 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
     await within(chart).findByTestId('uplot');
     // a screen reader and the Tab key reach it; seen, it takes no space until it has the keyboard focus
     const toggle = within(chart).getByRole('button', { name: 'Datentabelle' });
-    expect(toggle).toHaveClass('sr-only', 'focus:not-sr-only', 'min-h-11');
+    // out of sight it is the box of one pixel: its 44 px target and padding only with the focus, else the hidden box
+    // would cut its words off sideways (06-web.md section 12.3c C12)
+    expect(toggle).toHaveClass('sr-only', 'focus:not-sr-only', 'focus:min-h-11', 'focus:px-2');
+    expect(toggle).not.toHaveClass('min-h-11');
+    expect(toggle).not.toHaveClass('px-2');
     // opened, the table shows and its control stays in sight, so the mouse closes it again
     fireEvent.click(toggle);
     expect(within(chart).getByTestId('monitoring.chart.table')).toBeInTheDocument();
     expect(toggle).toHaveAttribute('aria-pressed', 'true');
     expect(toggle).not.toHaveClass('sr-only');
+    expect(toggle).toHaveClass('min-h-11', 'px-2');
     fireEvent.click(toggle);
     expect(within(chart).queryByTestId('monitoring.chart.table')).toBeNull();
     expect(toggle).toHaveClass('sr-only');
