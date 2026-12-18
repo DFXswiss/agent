@@ -284,10 +284,21 @@ def test_the_wishes_of_ready_and_dispatch_follow_auto_merge() -> None:
     assert (dispatch.ready, dispatch.dispatch) == (False, True)
 
 
+GUARDED = load(
+    {
+        **SHIPPED,
+        "repositories": [*SHIPPED["repositories"], "example/*"],
+        "a38": {**SHIPPED["a38"], "inline": ["DFXswiss/agent"], "guard_removed": ["DFXswiss/agent"]},
+    }
+)
+"""The shipped policy as before the hub-only merge of 2026-12-18: `APP` still judged by its guard's status, the case of
+every repository whose guard still runs."""
+
+
 def test_the_guard_divergence_is_observed_only_for_a_guard_status() -> None:
-    passes = assess(_inputs(facts=feature_facts(APP, review2="missing")))
-    fails = assess(_inputs(facts=feature_facts(APP, guard="failure")))
-    pending = assess(_inputs(facts=feature_facts(APP, guard="pending")))
+    passes = assess(_inputs(policy=GUARDED, facts=feature_facts(APP, review2="missing")))
+    fails = assess(_inputs(policy=GUARDED, facts=feature_facts(APP, guard="failure")))
+    pending = assess(_inputs(policy=GUARDED, facts=feature_facts(APP, guard="pending")))
     agent = assess(_inputs(repo=AGENT.name, config=AGENT.config(), facts=feature_facts(AGENT, review2="missing")))
     assert passes.observations == fails.observations == ("guard_divergence",)
     assert pending.observations == agent.observations == ()
@@ -478,7 +489,8 @@ def test_main_direct_into_another_base_is_off_path() -> None:
 
 
 def test_provenance_names_every_trusted_input() -> None:
-    found = assess(_inputs(guard_pin="b" * 40))
+    found = assess(_inputs(policy=GUARDED, guard_pin="b" * 40, facts=feature_facts(APP, guard_source="status")))
+    assert assess(_inputs()).provenance["guard_source"] == "approval"  # the shipped policy: `APP`'s guard is retired
     assert found.provenance == {
         "profile_reason": "a38.exclude names staging and main: the path runs through staging",
         "default_branch": "develop",
