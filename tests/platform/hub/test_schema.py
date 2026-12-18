@@ -3031,6 +3031,8 @@ APPEND_ONLY = (
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
+    # one open decision per occasion, subject and trigger (migration 20261218193348_access_pending)
+    "access_pending": ("occasion", "subject", "trigger"),
     # the figure of an organization per variant the hub last computed for the holds by urgency (ADR-1148 section 7,
     # migration 20261215092422_urgency_figure)
     "urgency_figure": ("org_id", "variant"),

@@ -939,6 +939,19 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Measured: 2026-12-18 by #1663 with the client as the tests measure (an upper bound of ADR-1191 section 2), on one work VM with 4 cores (aarch64) and PostgreSQL 16; the statements from the hub's own recording (`agent_hub.http.timing`).
 - The tests bind every measured call to 100 ms since #1663 (`_bound` of `tests/platform/hub/urgency/test_timing.py`); CI's timing job has not run them on the head yet.
 - GitHub's runners ran the base 1.3 to 1.6 times slower than this VM, so the slowest head figures (settings 68.7 and outbox change 65.3 ms on 419fc61, credential store 70.4 ms on fd6ed9b) leave no margin at the upper factor.
+- #1673 takes the decisions out of these requests (ADR-1191 section 4): each writes its change and one open row of `hub.access_pending` in its transaction (migration `20261218193348_access_pending`), and the notification worker decides right after the answer, one session per transaction (`agent_hub.models.pending`).
+- The same holds for `POST /v1/tasks/{task}/model-consent`, the stores and removals of `/v1/me/credentials/{kind}`, `/v1/device/credentials/{owner}/{kind}`, `/v1/subscriptions/{id}` and `/v1/device/subscriptions/{id}`, and the outbox facts of a model access; `GET /v1/me` counts a person's open rows (`access_decisions`, one indexed statement).
+- The request's work no longer grows with the live sessions; the worker's grows, one short transaction per session.
+- Median and slowest of 30 requests in ms, base e3dc522 then head, two rounds each, "nothing held / every session held", in the same tests (`_writes` binds the real worker and waits for it after each request, outside the measure).
+- Settings: base 26.2, 42.1 and 28.5, 40.7 / 29.7, 38.9 and 37.1, 64.2; head 8.9, 15.6 and 8.3, 13.1 / 8.7, 14.4 and 7.9, 13.2.
+- Credential store: base 30.3, 32.6 and 36.2, 41.8 / 38.2, 44.5 and 39.5, 47.4; head 11.5, 13.1 and 12.7, 15.2 / 12.8, 17.4 and 12.6, 15.1.
+- Task model: base 15.4, 18.0 and 16.6, 20.1 / 17.8, 22.5 and 21.1, 27.7; head 9.6, 14.6 and 9.7, 13.6 / 9.5, 13.9 and 8.4, 11.0.
+- Outbox reading: base 13.8, 15.7 and 16.0, 18.8 / 38.5, 73.5 and 41.1, 46.4; head 15.1, 17.6 and 17.0, 21.0 / 14.6, 25.4 and 12.5, 18.5; the reading that changes every order: base 36.4, 48.9 and 34.5, 51.9, head 16.1, 19.2 and 17.0, 20.8.
+- Consent: base 8.7, 10.5 and 10.9, 14.0 / 9.5, 11.2 and 11.4, 13.6; head 11.0, 13.2 and 11.2, 14.0 / 11.2, 14.1 and 11.0, 13.3 (one session; the request now writes the open row).
+- `GET /v1/me` with `access_decisions` (head only): 4.7, 5.3 and 4.8, 5.9 / 4.6, 5.6 and 4.7, 6.0.
+- The worker after them: about 430 statements per settings change or credential store of 15 sessions, 150 per task model change of 5, 510 per outbox reading of 15 held sessions; 0 of every statement of the worker over 100 ms, the longest 3.5 ms (`agent_hub.http.timing`, owner `signal notifications`).
+- The tests bind every measured request and every statement of the worker after it to 100 ms (`_writes` and `_bound` of `tests/platform/hub/urgency/test_timing.py`), the reading that changes every order as well since #1673.
+- Measured: 2026-12-18 by #1673 with the client as the tests measure (an upper bound of ADR-1191 section 2), on one work VM with 4 cores (aarch64) and PostgreSQL 16.
 - Calls: the eight routes of merge grants, merge requests and the merge freeze (ADR-1660), 200 requests each after 20 warm ones, slowest / p99 / median in ms; 0 of 2,000 over 100 ms.
 - `GET /v1/workgroups/{wg}/merge-requests` (the 500 live requests, the list's cap, and the newest 100 of 1,901 ended ones, `cut`): 7.2 / 6.0 / 4.9.
 - `POST /v1/workgroups/{wg}/merge-requests`: a new request with its audit row 4.1 / 3.7 / 3.0; the repetition with the same key (unchanged) 2.6 / 2.5 / 2.2.
@@ -1443,7 +1456,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/mailboxes/{id}` | browser | plain | not measured |
 | PUT | `/v1/mailboxes/{id}` | browser | plain | open, section 5 |
 | PUT | `/v1/mailboxes/{id}/write` | browser | plain | not measured |
-| GET | `/v1/me` | browser | plain | not measured |
+| GET | `/v1/me` | browser | plain | holds [M49](#m49) |
 | DELETE | `/v1/me/agents` | browser | plain | not measured |
 | GET | `/v1/me/agents` | browser | plain | not measured |
 | POST | `/v1/me/agents` | browser | plain | open, section 5 |
@@ -1674,7 +1687,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/tasks/{task}/logs/{object}/chunks/{index}` | browser | plain | open, section 5 |
 | POST | `/v1/tasks/{task}/mentions` | browser | plain | not measured |
 | PUT | `/v1/tasks/{task}/model` | browser | plain | holds [M49](#m49) |
-| POST | `/v1/tasks/{task}/model-consent` | browser | plain | not measured |
+| POST | `/v1/tasks/{task}/model-consent` | browser | plain | holds [M49](#m49) |
 | DELETE | `/v1/tasks/{task}/modes/{mode}` | browser | plain | partly measured [P8](#p8) |
 | PUT | `/v1/tasks/{task}/modes/{mode}` | browser | plain | partly measured [P8](#p8) |
 | GET | `/v1/tasks/{task}/monitor` | browser | plain | not measured |

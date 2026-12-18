@@ -167,11 +167,9 @@ def credential_sessions(
 ) -> list[UUID]:
     """A record of the owner's model access was stored, or `removed` (module docstring): `record` names a further
     subscription, None the owner's own (primary) record of `kind`. The sessions to decide again (with the trigger
-    `access.STORED`, for a further subscription `access.RELEASE`, `agent_hub.models.pending`); none for any other
-    kind. A stored own subscription ends the blocks of its key here, in the caller's transaction, before any of
-    the sessions is decided."""
-    if kind not in KINDS:
-        return []
+    `access.STORED`, for a further subscription `access.RELEASE`, `agent_hub.models.pending`); `kind` is one of
+    `KINDS` - `pending.credential` leaves no row for any other kind. A stored own subscription ends the blocks of its
+    key here, in the caller's transaction, before any of the sessions is decided."""
     bound.bind(config)
     # an own record serves its owner's sessions only - the waiting ones among them are asked with the others
     found = set(_sessions(connection, _OF_OWNER, owner))
