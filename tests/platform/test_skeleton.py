@@ -88,6 +88,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "platform",
         "platformjoin",
         "platformkey",
+        "prflow",
         "profiles",
         "pulls",
         "push",
