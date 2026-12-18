@@ -430,6 +430,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Without the wait for the replay nonce's flush (#1507 measured the same change #1499 brought, same base, same work VM): median 4.78 to 4.23 ms, slowest 8.88 to 9.20 ms on the plain disk; median 24.39 to 15.95 ms on a disk whose flush takes 10 ms, where one of the request's two flushes was the replay nonce's.
 - The test seeded a million audit rows without `quiet`, so the server's checkpoint and autovacuum of the seed fell into its measured requests (slowest 85.6 ms on that disk before #1509, 27.1 ms with it).
 - Repair: in part #1499 (the replay nonce's flush, see [V17](#v17)) and #1509 (the measurement quiets its seed); a run on GitHub's runners decides.
+- #1632 adds the report `published` of an external rule with `digest` and `tag` (one more row and its audit row, as before) and measures it at the same volume, 1,000 of the seeded rows with a digest and a tag.
+- #1632 figures, 2026-12-18 on a work VM with 8 cores (warm, plain disk): 200 requests of `steps` (100 `judge` to `fetch`, 100 `published` with digest and tag), median 5.82 ms, p99 11.95 ms, slowest 13.44 ms; `reports` median 4.40 ms, slowest 6.10 ms; 0 over 100 ms.
+- The entry stays a violation until a run on GitHub's runners decides, as above.
 
 ### V19
 
@@ -650,12 +653,16 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 - Call: `POST /v1/platform/central-secrets` with one new version of a `registry_token` (stored, with its audit row): 100 requests, median 10.5 ms, p99 16.0 ms, slowest 18.1 ms; 0 of 100 over 100 ms.
 - Volume and measurement: as M23.
+- #1632: a version of a kind of the image builds also reads whether another device holds that version (one recipient, `agent_hub.central.secrets.OTHER_RECIPIENT`, an index-only scan of the primary key); 2026-12-18 on a work VM with 8 cores at the volume of M23 plus V18's builds: 100 requests, median 5.24 ms, p99 7.19 ms, slowest 8.87 ms; 0 over 100 ms.
 
 ### M23
 
 - Call: `GET /v1/platform/build-rules` (the newest version of every build rule): 100 requests, median 8.5 ms, p99 12.8 ms, slowest 14.3 ms; 0 of 100 over 100 ms.
 - Volume: 201 rules in 2,100 versions (production holds a handful), 200 central secrets in 2,000 versions, 100,000 tasks, 1,000,000 audit rows.
 - Measured: 2026-12-16 by #1397 at the hub, from the request handed to the application to the last byte, in the test `tests/platform/hub/central/test_build_rules_timing.py` on a work VM with 4 cores.
+- #1632: the answer lists `published`, the newest image of every external rule (`agent_hub.centralbuilds.store.PUBLISHED_ROWS`), read through the partial index `central_build_published` of migration `20261218133619_central_build_external` (a bitmap scan of 1,000 published rows, never the whole table).
+- #1632 volume: as above plus `hub.central_build` at V18's volume, 200 rules with 10,000 builds in 60,000 rows, 1,000 of them published with a digest and a tag (100 external rules).
+- #1632 figures, 2026-12-18 on a work VM with 8 cores: 100 requests, median 5.51 ms, p99 7.61 ms, slowest 7.62 ms; 0 over 100 ms; `POST /v1/platform/build-rules` ([M24](#m24)) median 6.85 ms, slowest 10.55 ms at the same volume.
 
 ### M24
 
