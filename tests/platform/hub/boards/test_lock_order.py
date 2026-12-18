@@ -144,6 +144,46 @@ def test_a_move_waits_for_a_held_lock_of_the_ranks(desk: Desk) -> None:
     assert moved.done().status_code == 200
 
 
+def test_a_move_beside_an_insert_that_names_its_task_never_deadlocks(desk: Desk) -> None:
+    """Review 2 of #1554: a move in the rank writes a key of the task (`task_rank_unique`), so its update takes the row
+    `FOR UPDATE`. Three transactions: X holds the audit lock; I holds the task's row `FOR KEY SHARE` (an insert that
+    names the task, as `POST /v1/device/pr-involvement`) and waits for the audit lock; F, the move, then starts; X
+    last locks the task as a writer (`taskstate.lock_task`). The move takes the row `FOR UPDATE` from the start
+    (`taskstate.KEY_LOCK`), so it waits for I's share holding no lock of the row, and X locks the task at once; had the
+    move taken a writer's lock and upgraded it at its update, X would wait for the move, the move for I and I for X.
+    Bounded: X's statements have a `statement_timeout`, its wait is asserted below 0.5 s, every thread is joined."""
+    from agent_hub.sessions import taskstate  # noqa: PLC0415
+
+    first, second = capture(desk), capture(desk)
+
+    def share() -> None:
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            connection.execute("SET LOCAL statement_timeout = '15s'")
+            connection.execute("SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE", (second,))
+            connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+
+    with desk.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SET LOCAL statement_timeout = '5s'")
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        inserting = _Run(share)
+        deadline = time.monotonic() + WAIT
+        while _waiting(desk) < 1:
+            assert time.monotonic() < deadline, "the insert never waited for the audit lock"
+            time.sleep(0.02)
+        moved = _Run(lambda: move(desk, second, before=first))
+        while _waiting(desk) < 2:
+            assert time.monotonic() < deadline, "the move never waited for the insert's share"
+            time.sleep(0.02)
+        started = time.monotonic()
+        assert taskstate.lock_task(holder, second) is not None
+        assert time.monotonic() - started < 0.5  # the writer never waited for the move
+    assert inserting.done() is None
+    answer = moved.done()
+    assert isinstance(answer, httpx.Response), answer
+    assert answer.status_code == 200, answer.text
+    assert rank_of(desk, second) < rank_of(desk, first)
+
+
 # ------------------------------------------------------------------------------------------------ the order itself
 
 

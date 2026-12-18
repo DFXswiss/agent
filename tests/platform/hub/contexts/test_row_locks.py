@@ -1,11 +1,14 @@
 """The row lock of a task and a session (`agent_hub.sessions.taskstate.ROW_LOCK`, the deadlocks of 2026-12-17): every
 writer locks these rows `FOR NO KEY UPDATE`, never `FOR UPDATE`, so an insert that names the row - whose foreign key
 holds it `FOR KEY SHARE` until its commit and which then waits for the global audit lock - never waits for a writer
-that holds the audit lock, and that writer never waits for it.
+that holds the audit lock, and that writer never waits for it. The one exception is a write of a task's `rank`, a key:
+a board move and `PUT /v1/tasks/{task}/fields` with `rank` take `FOR UPDATE` from the start (`EXEMPT`, `KEY_WRITES`,
+`taskstate.KEY_LOCK`), as their update would anyway.
 
-The rule twice: in the source (no statement of the hub takes `FOR UPDATE` of `hub.task` or `hub.session`), and on a
-real PostgreSQL (a writer's lock and the updates the writers make leave a foreign key's share free, and still exclude
-the next writer; no writer updates a column a foreign key could reference)."""
+The rule twice: in the source (no other statement of the hub takes `FOR UPDATE` of `hub.task` or `hub.session`), and
+on a real PostgreSQL (a writer's lock and the updates the writers make leave a foreign key's share free, and still
+exclude the next writer; no writer but those of `rank` updates a column a foreign key could reference). The source
+cannot show an update that upgrades a held lock by changing a key: `boards/test_lock_order.py` races the single move."""
 
 from __future__ import annotations
 
@@ -30,6 +33,13 @@ EXEMPT = frozenset({"boards/ranks.py"})
 """A board move writes `rank`, a key of the task (`task_rank_unique`): its update takes the row `FOR UPDATE` whatever it
 locked before, so it locks `FOR UPDATE` from the start (its lock order: the organization's rank lock, the rows, the
 audit lock - it never holds the audit lock while it waits for a row)."""
+KEY_WRITES: dict[tuple[str, str], str] = {
+    ("sessions/taskstate.py", 'KEY_LOCK = "FOR UPDATE"'): (
+        "the lock of a write of a task's `rank` (`PUT /v1/tasks/{task}/fields`, `lock_task(..., key=True)`), taken"
+        " first because the update takes it anyway (boards/test_lock_order.py, the move beside an insert)"
+    ),
+}
+"""The other `FOR UPDATE` of a task the hub takes on purpose, each with why: a writer that changes a key."""
 _SUFFIX = 'suffix = " FOR UPDATE" if lock else ""'
 SEEN: dict[tuple[str, str], str] = {
     ("auth/passkeys_manage.py", _SUFFIX): "passkey",
@@ -170,6 +180,8 @@ def offenders(root: Path = SOURCE, exempt: frozenset[str] = EXEMPT) -> list[str]
             if index + 1 in prose or stripped.startswith("#"):
                 continue
             code = stripped.split("  # ")[0]
+            if (name, stripped) in KEY_WRITES:
+                continue
             if _STRENGTH.search(code) and (name, stripped) not in STRENGTHS:
                 found.append(f"{name}:{index + 1}")
             for clause in _LOCK.finditer(code):
@@ -186,6 +198,7 @@ def offenders(root: Path = SOURCE, exempt: frozenset[str] = EXEMPT) -> list[str]
 
 def test_no_statement_locks_a_task_or_a_session_for_update() -> None:
     assert taskstate.ROW_LOCK == "FOR NO KEY UPDATE"
+    assert taskstate.KEY_LOCK == "FOR UPDATE"
     assert offenders() == []
     seen = offenders(exempt=frozenset())  # the scan sees the board move's two locks
     assert len(seen) == 2
@@ -269,11 +282,12 @@ _KEYS = (
 one): an update of such a column takes the row `FOR UPDATE` by itself, whatever the writer locked before."""
 
 
-def test_only_a_board_move_updates_a_key_of_a_task_or_a_session(ops: Ops) -> None:
+def test_only_a_write_of_the_rank_updates_a_key_of_a_task_or_a_session(ops: Ops) -> None:
     """The keys of both tables are columns no writer changes after the insert (the ID, the organization's number, a
-    session's place under its task) except a task's `rank`, which only a board move writes (`agent_hub.boards.ranks`,
-    the one module `EXEMPT` names): every other update takes the row `FOR NO KEY UPDATE` like the writer's own lock. A
-    new unique index on a column the writers update would bring the deadlock back: it fails here first."""
+    session's place under its task) except a task's `rank`, which a board move (`agent_hub.boards.ranks`, `EXEMPT`) and
+    `PUT /v1/tasks/{task}/fields` with `rank` write, both under `FOR UPDATE` from the start (`KEY_WRITES`): every other
+    update takes the row `FOR NO KEY UPDATE` like the writer's own lock. A new unique index on a column the writers
+    update would bring the deadlock back: it fails here first."""
     assert ops.desk.rows(_KEYS, "hub.task") == [(["id"],), (["org_id", "number"],), (["org_id", "rank"],)]
     assert ops.desk.rows(_KEYS, "hub.session") == [(["id"],), (["task_id", "agent_path"],)]
     task, _session = ops.session()
