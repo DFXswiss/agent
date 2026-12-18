@@ -1,0 +1,102 @@
+"""U-HUB-prflow facts (ADR-1661 step 3; `agent_hub.prflow.facts`): the assessment of a head from the hub's own facts,
+decided as auto-merge decides; the mapping without a database and the assessor against a real PostgreSQL."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.automerge import hubfacts
+from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.ids import uuid7
+from agent_hub.prflow import facts, store
+from tests.platform.hub.automerge.test_conditions import NOW, PASSING
+
+HEAD = "a" * 40
+ORG = UUID("01930000-0000-7000-8000-000000000003")
+CLASSED = replace(PASSING, head_sha=HEAD)
+
+
+def test_facts_that_pass_allow_the_merge() -> None:
+    found = facts.assessment_of(CLASSED, NOW)
+    assert (found.head_sha, found.review1, found.review2, found.light) == (HEAD, "clean", "clean", "passed")
+    assert (found.merge_allowed, found.ready_allowed, found.holds, found.explanation) == (True, False, (), "")
+
+
+def test_a_draft_that_meets_every_condition_may_become_ready() -> None:
+    found = facts.assessment_of(replace(CLASSED, draft=True), NOW)
+    assert (found.ready_allowed, found.merge_allowed, found.explanation) == (True, False, "draft")
+
+
+def test_the_reviews_checks_and_holds_map_to_the_planner_s_words() -> None:
+    found = facts.assessment_of(
+        replace(CLASSED, review1="defects", review2="n_a", checks="pending", draft_hold="person"), NOW
+    )
+    assert (found.review1, found.review2, found.light) == ("defects", "missing", "pending")
+    assert found.holds == ("draft_hold:person",)
+    assert not found.merge_allowed
+    assert facts.assessment_of(replace(CLASSED, checks="failure"), NOW).light == "failed"
+    assert facts.assessment_of(replace(CLASSED, checks="none"), NOW).light == "missing"
+    assert facts.assessment_of(replace(CLASSED, review1="missing"), NOW).review1 == "missing"
+
+
+def test_a_head_in_no_class_is_not_merged_unattended() -> None:
+    found = facts.assessment_of(replace(CLASSED, change_class="none"), NOW)
+    assert (found.merge_allowed, found.explanation) == (False, "not_eligible")
+
+
+def _kept_facts() -> dict[str, Any]:
+    known = {name: value for name, value in CLASSED.__dict__.items() if name not in ("head_key", "facts_key")}
+    known["head_at"] = format_time(known["head_at"])
+    known["merge_methods"] = list(known["merge_methods"])
+    known.pop("head_sha")
+    return known
+
+
+def _seed(owner: psycopg.Connection[Any], *, built_ago: timedelta, built_head: str = HEAD) -> store.Pull:
+    repo = UUID(str(uuid7()))
+    owner.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, listed_at, reader, reconcile_seconds, private)"
+        " VALUES (%s, %s, %s, now(), 'ok', 60, false)",
+        (repo, ORG, f"invented-org/core-{repo.hex[-8:]}"),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 7,"
+        " 'Invented change', 'dev-one', false, 'open', 'develop', 'feature', %s, now() - interval '1 day',"
+        " now() - interval '1 day', 'waiting', true, false, false, now() - interval '1 day', 'reconcile')",
+        (uuid7(), ORG, repo, HEAD),
+    )
+    owner.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) VALUES (%s, 7, %s, %s, 'develop', %s, true, now() - %s, now() - %s)",
+        (repo, ORG, built_head, json.dumps(_kept_facts()), built_ago, built_ago),
+    )
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    return pull
+
+
+def test_the_assessor_reads_fresh_facts_of_exactly_the_head(owner: psycopg.Connection[Any]) -> None:
+    pull = _seed(owner, built_ago=timedelta(seconds=1))
+    found = facts.FactsAssessor().assess(owner, pull)
+    assert found is not None
+    assert (found.head_sha, found.merge_allowed) == (HEAD, True)
+
+
+def test_old_facts_or_facts_of_another_head_are_no_assessment(owner: psycopg.Connection[Any]) -> None:
+    aged = _seed(owner, built_ago=timedelta(seconds=hubfacts.MAX_AGE_S + 60))
+    assert facts.FactsAssessor().assess(owner, aged) is None
+    other = _seed(owner, built_ago=timedelta(seconds=1), built_head="b" * 40)
+    assert facts.FactsAssessor().assess(owner, other) is None
+
+
+def test_a_pull_request_the_reader_no_longer_keeps_is_no_assessment(owner: psycopg.Connection[Any]) -> None:
+    pull = _seed(owner, built_ago=timedelta(seconds=1))
+    gone = replace(pull, repo_id=UUID(int=1))
+    assert facts.FactsAssessor().assess(owner, gone) is None

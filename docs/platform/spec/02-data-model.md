@@ -671,6 +671,11 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Keys: UNIQUE (`org_id`, `key`) (`core_pull_intent_key`), index (`repo_id`, `number`, `head_sha`, `recorded_at`); and on `core_pull` the indexes (`closed_at`, `repo_id`, `number`) WHERE `state` <> 'open' (`core_pull_ended`) and (`repo_id`, `number`) WHERE `state` = 'open' (`core_pull_open_number`), both of hub migration `20261218175406_core_pull_ended`
   - Notes: the intents the shadow of the hub's pull request orchestration recorded (ADR-1661 step 2, hub migration `20261218175158_pr_flow_intent`, `agent_hub.prflow.store`): once per key, metadata only, never carried out.
     The writer only reads and inserts; never changed or deleted (E-66), a change of the owner is kept by `hub.keep_row()`.
+- Table: `core_pull_intent_run` **(new, ADR-1661)**
+  - Columns: `id` uuid PK, `org_id`, `key` (the key of a `core_pull_intent` row, 64 lower-case hex), `outcome` (`done`, `stale`, `failed` or `refused:<code>`), `ran_at`
+  - Keys: UNIQUE (`org_id`, `key`) (`core_pull_intent_run_key`); and on `core_pull_intent` the index (`recorded_at`, `org_id`, `key`) (`core_pull_intent_recorded`, hub migration `20261218185802_core_pull_intent_recorded`)
+  - Notes: the runs of the recorded GitHub writes of the hub's pull request orchestration (ADR-1661 step 5, hub migration `20261218185801_core_pull_intent_run`, `agent_hub.prflow.live`): one per intent, metadata only.
+    The writer only reads and inserts; never changed or deleted (E-66), a change of the owner is kept by `hub.keep_row()`.
 
 #### 2.4.3 Shared sessions (KOR-46, ADR-083)
 

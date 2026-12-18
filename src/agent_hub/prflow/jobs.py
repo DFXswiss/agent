@@ -37,8 +37,9 @@ from agent_hub.features import HUB_PR_MERGE_HANDOFF, HUB_PR_ORCHESTRATION
 from agent_hub.jobs import Job
 from agent_hub.pulls import core_repos
 
-from . import handoff, plan, routes, store
-from .assessors import Assessor, Unassessed
+from . import handoff, live, plan, routes, store
+from .assessors import Assessor
+from .facts import FactsAssessor
 
 LOG = logging.getLogger("agent_hub.prflow")
 SWEEP_INTERVAL_SECONDS = 60.0
@@ -48,8 +49,9 @@ WRITE_BUDGET = 1000
 way it will live, so the comparison sees the deferrals a live pass would make."""
 _after: list[tuple[UUID, int]] = [store.FIRST]
 """The last pull request of the pass before; a position of this process only, never a fact."""
-ASSESSOR: list[Assessor] = [Unassessed()]
-"""The assessor of the passes: `Unassessed` until the decision engine of ADR-1658 is wired in (ADR-1661 step 3)."""
+ASSESSOR: list[Assessor] = [FactsAssessor()]
+"""The assessor of the passes (ADR-1661 step 3): the hub's own facts of the head, decided as auto-merge decides
+(`facts.FactsAssessor`)."""
 
 
 def chains(entries: Any = None) -> Mapping[str, routes.Chain]:
@@ -152,4 +154,5 @@ def sweep(context: Any) -> dict[str, int]:
     return counted
 
 
-JOBS = (Job("prflow.shadow", SWEEP_INTERVAL_SECONDS, sweep),)
+JOBS = (Job("prflow.shadow", SWEEP_INTERVAL_SECONDS, sweep), *live.JOBS)
+"""The shadow job of step 2 and the live job of step 5 (`live`); the hub discovers jobs only here."""

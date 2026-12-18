@@ -172,6 +172,26 @@ The job of step 2 runs outside every request, each pull request in a statement o
 - Each outcome is counted per pass: `enqueued`, `needs_person`, `unlinked` or `refused:<reason>` of the queue; a refused handoff is not tried again for the same head, and a person can always ask through the Agent.
 - Live writes of the other intents wait for the hub's own write credential (ADR-1316 D-1, the owner's decision) and for the parity of section 6.
 
+## Addendum: steps 3 and 5 as built (pull request #1674)
+
+### Step 3: the assessor of the hub's own facts
+
+- The job's assessor is `agent_hub.prflow.facts.FactsAssessor`: the facts the hub's reader built for exactly the current head (`hub.core_pull_facts`, ADR-1316 P5), decided by the functions auto-merge decides with (`conditions.first_missing`, `conditions.ready_wanted`).
+- The facts count only while auto-merge itself may decide on them (`hubfacts.fresh`); otherwise there is no assessment and the job plans only what needs none.
+- The merge is allowed exactly when auto-merge would order it, so the orchestration never acts on facts the hub would not merge by; a head in no class and without a person's merge order stays a person's request through the Agent.
+- The decision engine of ADR-1658 keeps its own shadow comparison with these decisions; it replaces this assessor only after that comparison shows parity.
+
+### Step 5: the hub carries out its recorded writes
+
+- The job `prflow.live` (`agent_hub.prflow.live`) runs while the switches `hub_pr_orchestration` and `hub_pr_live` are on (set in `src/agent_hub/features.json`) and the hub's writer is available.
+- It takes the recorded writes of the last hour without a run (`status`, `ready`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`), oldest first, each in a transaction of its own under the hub's advisory lock of its key.
+- It revalidates each against the reader's newest row: a write for another head or for a pull request no longer open is `stale`, except a cancellation, which is made for exactly such a head.
+- It records each outcome once in `hub.core_pull_intent_run` (`done`, `stale`, `refused:<code>`, `failed`); a recorded write is never run again.
+- The writer is the hub's own GitHub write installation; `GitHubWriter` carries a write out over one authenticated call of it and never holds a token, and the light workflows a dispatch starts are named with it per repository.
+- Until the owner provides that installation the writer is `Unconfigured`: the job reads and writes nothing.
+- A merge is never written by this job: a merge request goes to the single merge executor of ADR-1660 (step 4).
+- The pending read is measured within 100 ms on every call over 100,000 older intents (`tests/platform/hub/prflow/test_live_timing.py`).
+
 ## Consequences
 
 - No GitHub command, label or bot comment starts or permits anything in a migrated repository; the hub alone decides from validated facts.

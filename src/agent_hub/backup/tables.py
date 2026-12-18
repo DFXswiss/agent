@@ -598,6 +598,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("core_pull_order", ORG_ROWS),
     # the intents of the shadow of the hub's pull request orchestration (ADR-1661): rows of the org
     TableRule("core_pull_intent", ORG_ROWS),
+    # the runs of the recorded GitHub writes of the hub's pull request orchestration (ADR-1661 step 5): rows of the org
+    TableRule("core_pull_intent_run", ORG_ROWS),
     # who took part in a pull request (ADR-650): rows of a workgroup, by their task
     TableRule("pr_involvement", WG_ROWS),
     # attachments of prompts (ADR-109): the chunks reference their object

@@ -580,6 +580,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the intents of the shadow of the hub's pull request orchestration (ADR-1661, 20261218175158_pr_flow_intent):
         # the writer only inserts; a change of the owner is kept
         "core_pull_intent": (Kept(ORG, ("id",)),),
+        # the runs of the recorded GitHub writes (ADR-1661 step 5, 20261218185801_core_pull_intent_run): inserted once
+        "core_pull_intent_run": (Kept(ORG, ("id",)),),
         "pr_involvement": (Kept(WG, ("id",)),),
         # the pull requests of the core repositories (ADR-1137 section 4, 20261214110324_core_pulls): the sync job and
         # the reader overwrite the current rows; a re-read that changes nothing but its time and source keeps nothing;

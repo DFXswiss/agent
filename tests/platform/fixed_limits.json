@@ -2378,6 +2378,10 @@
   "src/agent_hub/prflow/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
+  "src/agent_hub/prflow/live.py": {
+   "DESCRIPTION_MAX": "external",
+   "LIVE_LIMIT": "page"
+  },
   "src/agent_hub/prflow/store.py": {
    "KEYS_LIMIT": "page"
   },
