@@ -4591,6 +4591,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     A CI caller on another device needs a workgroup assignment and a pull-request link of the session.
     Each device can collect and close only its own tickets.
     The hub derives the RAM from the device class and the requested cores.
+    The hub takes the placement lock (the global audit lock) before the task and session rows and takes those rows `SKIP LOCKED` (`agent_hub.capacity.starts`, "Lock order").
+    While another writer holds either row, a `poll` or `refuse` answers `503 unavailable` with `Retry-After: 1` and changes nothing; the runner sends the same action again, and a `close` needs neither row.
     Stored in `hub.work_start` (no audit row of its own: the generic `request.write`); see 13-work-vm.md §2 and §7.
 - Endpoint: `POST /v1/device/github-budgets` **(ADR-1051)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)
