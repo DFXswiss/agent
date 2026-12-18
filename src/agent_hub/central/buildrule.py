@@ -40,7 +40,7 @@ immutable. Its fields (`EXTERNAL_NAMES`) are those of a branch rule without `tag
   `signing_key` (the key the image's digest is signed with) and `app_key` (the build App's private key).
 
 An external rule's credentials are never central secrets of the hub: the hub holds no value of them, not even sealed
-(the DFX credentials rule, DFXServer/server `docs/policy/credentials.md`), and the executor never takes one from its
+(the operator's credentials policy), and the executor never takes one from its
 central records instead of the socket. A branch rule keeps its `registry_token` and `github_app` central secrets.
 
 An external rule writes no channel tag: its tags are the immutable revision tags `<TAG>-<sha8>-r<REVISION>` of its

@@ -1,5 +1,5 @@
 """The credentials of an external image rule, read from the secrets socket of the central executor's own device
-(ADR-538 section 4c, amendment of #1632; the DFX credentials rule, DFXServer/server `docs/policy/credentials.md`).
+(ADR-538 section 4c, amendment of #1632; the operator's credentials policy).
 
 DFX keeps the secrets of a device in the operator's per-device secrets repository (`secrets/README.md`): one age file
 per value, encrypted for exactly one recipient, the attested YubiKey of that device (`secrets/devices/<device>/`:

@@ -366,7 +366,7 @@ agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <la
   The frontend is found as BuildKit v0.29.0 finds it: after a BOM and a `#!` line, a `#` or `//` syntax directive, or the `syntax` of a JSON document; a JSON document or a Dockerfile without `FROM` is `build_conf_invalid`.
   It also refuses with `source_tag_missing`, `source_tag_moved` (the tag no longer names `COMMIT` on the source remote), `source_commit_mismatch`.
 - Every step first reads the socket (section 9a) and refuses before anything else without its answer: `credential_socket_unavailable`, `credential_socket_invalid`, `credential_missing`.
-- It refuses the built image in the step `publish` with: the archive checks of `publish.check_archive` (one manifest, `linux/arm64`), `image_user_root` (no user, `root`, or uid 0 in any form),
+- It refuses the built image in the step `publish` with: the archive checks of `publish.check_archive` (one manifest, `linux/arm64`), `image_user_root` (the user is not a numeric uid other than 0, such as `USER 10001:10001`; a name is refused),
   `image_label_mismatch` (the labels `org.opencontainers.image.revision`, `.version`, `.source` are not `COMMIT`, `TAG`, `REPO`), `sbom_missing`, `scan_missing`, `scan_finding` (a finding of `--fail-on` or above).
   It also refuses with `revision_tag_bound`, `signature_invalid`, `digest_mismatch`.
 - Check: the command prints `build-rule <label> version <n>: stored`; after a build, `agent-hub platform central-builds --key-file <root key file> --hub <hub>` prints `<label> <image>@sha256:<digest> tag <revision tag> head <recipe head> at <time>` - the reference a consumer pins (also in the audit row `central_build.state` of the row `published`).
@@ -383,7 +383,7 @@ After a new central executor is named (section 4), run each `secret` command aga
 
 ## 9a. The credentials of the external image rules: the executor device's secrets socket
 
-Under the DFX credentials rule (DFXServer/server `docs/policy/credentials.md`) the four values of an external image rule - the registry token, its account, the image signing key and the private key of the builds' GitHub App - exist once, encrypted for exactly one recipient: the attested YubiKey of the central executor's own device.
+Under the operator's credentials policy the four values of an external image rule - the registry token, its account, the image signing key and the private key of the builds' GitHub App - exist once, encrypted for exactly one recipient: the attested YubiKey of the central executor's own device.
 They use DFX's established per-device mechanism of the operator's per-device secrets repository (its `secrets/README.md`).
 One age file per value; a launchd LaunchDaemon on the Mac decrypts them per connection with the YubiKey and serves `NAME=value` lines on a Unix socket (`bin/serve.sh`), plaintext only in memory (the secrets-socket runbook of a device there).
 No value goes to the hub (not even sealed), to the Vault or to a GitHub secret, and the executor never falls back to a central secret.

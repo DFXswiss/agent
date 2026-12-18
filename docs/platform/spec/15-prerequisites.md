@@ -493,7 +493,7 @@ packages that add them.
 - Code: `image_user_root`
   - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
   - Class: `technical`
-  - Why it is needed: the built image runs as no user, `root` or a uid that is 0 in any form (`0`, `00`, `+0`, `0:<gid>`) (ADR-538 §4c point 11)
+  - Why it is needed: the built image's user is not a numeric uid other than 0 with an optional numeric gid (`10001:10001`): empty, `root`, a uid 0 in any form, or any name, whose uid the image's own `/etc/passwd` decides (ADR-538 §4c point 11)
   - Handling: the step the platform starts (E-05): the hub shows the build as `failed`; the recipe's owner adds a `USER` that is not root; the next head is built
   - Started by: operator
 - Code: `invalid_response`
