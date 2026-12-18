@@ -3207,6 +3207,9 @@
   "contracts/api/health-backup.response.json": {
    "/properties/reasons/maxItems": "answer"
   },
+  "contracts/api/health-subscriptions.response.json": {
+   "/properties/causes/maxItems": "answer"
+  },
   "contracts/api/platform-invites-list.response.json": {
    "/properties/invites/maxItems": "answer"
   },

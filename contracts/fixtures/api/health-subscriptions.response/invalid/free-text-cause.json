@@ -1,0 +1,13 @@
+{
+  "status": "waiting",
+  "checked_at": "2026-12-18T00:00:00.000Z",
+  "waiting": 1,
+  "causes": [
+    {
+      "cause": "Hanna: renewal failed",
+      "blocker": "human_check",
+      "count": 1
+    }
+  ],
+  "oldest_since": null
+}

@@ -1280,6 +1280,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/github/webhooks` | anon | plain | not measured |
 | GET | `/v1/health` | anon | plain | not measured |
 | GET | `/v1/health/backup` | anon | plain | not measured |
+| GET | `/v1/health/subscriptions` | anon | plain | not measured |
 | POST | `/v1/invites/lookup` | anon | plain | not measured |
 | DELETE | `/v1/mailboxes/{id}` | browser | plain | not measured |
 | GET | `/v1/mailboxes/{id}` | browser | plain | not measured |

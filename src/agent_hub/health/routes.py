@@ -6,7 +6,14 @@ script (`agent_hub.health.backup`): `200` with the state for `ok` and `degraded`
 `503 backup_unhealthy` with the state as its `detail` for `failed`, `stale` and `unknown`, both cacheable for the
 rest of the state's `backup.CACHE_SECONDS` (`max-age`, 0 for `unknown` without a stored state). The route reads only
 the state that the job `health.backup_state` stored (`backup.STATES`): no file, no database, no wait (ADR-1191).
-`404 not_found` while `AGENT_HUB_BACKUP_STATUS_DIR` is not set."""
+`404 not_found` while `AGENT_HUB_BACKUP_STATUS_DIR` is not set.
+
+`GET /v1/health/subscriptions` (anon): how many subscriptions of the one organization
+`AGENT_HUB_HEALTH_SUBSCRIPTION_ORG` wait for their owner's login or check, by cause and blocker, and the oldest since
+(`agent_hub.health.subscriptions`): counts and fixed words only, no name, label, ID, owner or organization. `200` for
+`ok` and `waiting`, cacheable for the rest of `subscriptions.CACHE_SECONDS`; `503 unavailable` while no state of the
+job is fresh. The route takes no parameter and reads only the state the job `health.subscription_state` stored.
+`404 not_found` while the setting is not set."""
 
 from __future__ import annotations
 
@@ -17,7 +24,7 @@ from fastapi.responses import JSONResponse
 
 from agent_hub import __version__
 from agent_hub.errors import HubError
-from agent_hub.health import backup
+from agent_hub.health import backup, subscriptions
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
 
@@ -49,4 +56,16 @@ async def health_backup(context: Context) -> JSONResponse:
     headers = {"Cache-Control": f"public, max-age={served.keep_seconds}"}
     if not served.state.healthy:
         raise HubError("backup_unhealthy", detail=served.state.body(), headers=headers)
+    return JSONResponse(served.state.body(), headers=headers)
+
+
+@router.get("/v1/health/subscriptions", auth="anon", right="anon")
+async def health_subscriptions(context: Context) -> JSONResponse:
+    org = context.config.health_subscription_org
+    if org is None:
+        raise HubError("not_found")
+    served = subscriptions.STATES.served(org, context.clock())
+    if not served.state.known:
+        raise HubError("unavailable", headers={"Cache-Control": "no-store"})
+    headers = {"Cache-Control": f"public, max-age={served.keep_seconds}"}
     return JSONResponse(served.state.body(), headers=headers)

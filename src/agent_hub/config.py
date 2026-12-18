@@ -45,6 +45,8 @@ DOWNLOADS_DIR = "AGENT_HUB_DOWNLOADS_DIR"
 TEXTFILE_DIR = "AGENT_HUB_TEXTFILE_DIR"
 DATA_VOLUME_DIR = "AGENT_HUB_DATA_VOLUME_DIR"
 BACKUP_STATUS_DIR = "AGENT_HUB_BACKUP_STATUS_DIR"
+HEALTH_SUBSCRIPTION_ORG = "AGENT_HUB_HEALTH_SUBSCRIPTION_ORG"
+"""The one organization whose subscriptions `GET /v1/health/subscriptions` counts (`agent_hub.health.subscriptions`)."""
 DEVICE_ONLINE_SECONDS = "AGENT_HUB_DEVICE_ONLINE_SECONDS"
 PLATFORM_BUDGET = "AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY"
 START_CREDIT = "AGENT_HUB_BILLING_START_CREDIT_USD"
@@ -98,6 +100,7 @@ KNOWN_VARIABLES = frozenset(
         TEXTFILE_DIR,
         DATA_VOLUME_DIR,
         BACKUP_STATUS_DIR,
+        HEALTH_SUBSCRIPTION_ORG,
         DEVICE_ONLINE_SECONDS,
         PLATFORM_BUDGET,
         START_CREDIT,
@@ -380,6 +383,11 @@ class HubConfig:
     """`AGENT_HUB_BACKUP_STATUS_DIR`: the directory, mounted read-only, in which the backup script of the hub host
     writes `agent_hub_backup.prom`; the job `health.backup_state` reads it for `GET /v1/health/backup`
     (`agent_hub.health.backup`). None = the job reads nothing and the route answers `404 not_found`."""
+    health_subscription_org: str | None = None
+    """`AGENT_HUB_HEALTH_SUBSCRIPTION_ORG`: the ID (lower-case UUID) of the one organization whose subscriptions the job
+    `health.subscription_state` counts for `GET /v1/health/subscriptions` (`agent_hub.health.subscriptions`): only the
+    subscriptions released for it, never another organization's or a member's private one. None = the job reads
+    nothing and the route answers `404 not_found`."""
     capacity_refusals: int = DEFAULT_CAPACITY_REFUSALS
     refusal_hold_seconds: int = DEFAULT_REFUSAL_HOLD_SECONDS
     device_failover_seconds: int = DEFAULT_DEVICE_FAILOVER_SECONDS
@@ -801,6 +809,15 @@ def parse_core_repos_org(value: str | None) -> str | None:
     return value
 
 
+def parse_org_id(value: str | None, name: str) -> str | None:
+    """An organization's ID setting (`name`): a UUID in lower case, or unset."""
+    if value is None:
+        return None
+    if _UUID_RE.fullmatch(value) is None:
+        raise ConfigError(f"{name} must be an organization ID (a UUID in lower case)")
+    return value
+
+
 def parse_core_repo_aliases(value: str | None, named: frozenset[str] = frozenset()) -> Mapping[str, str]:
     """`AGENT_HUB_CORE_REPO_ALIASES` (ADR-1137 section 1): comma-separated `alias=owner/name`, each alias once and each
     repository once, none of `named` (the lower-case names `core_repos.json` lists itself: one repository has one row);
@@ -907,6 +924,7 @@ def load_config(
         textfile_dir=_downloads_dir(environ, TEXTFILE_DIR),
         data_volume_dir=_downloads_dir(environ, DATA_VOLUME_DIR),
         backup_status_dir=_downloads_dir(environ, BACKUP_STATUS_DIR),
+        health_subscription_org=parse_org_id(_value(environ, HEALTH_SUBSCRIPTION_ORG), HEALTH_SUBSCRIPTION_ORG),
         capacity_refusals=_bounded_int(
             environ, CAPACITY_REFUSALS, DEFAULT_CAPACITY_REFUSALS, _SECONDS_RE, MAX_CAPACITY_REFUSALS
         ),
