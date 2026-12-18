@@ -55,7 +55,8 @@ describe('the tab People', () => {
     expect(screen.queryByTestId('task.people.sessions')).toBeNull();
     expect(screen.queryByRole('columnheader', { name: 'Sessions' })).toBeNull();
     expect(within(of(t.me.id)).getByTestId('task.people.name')).toHaveTextContent('You');
-    expect(screen.getByTestId('task.people.card.count')).toHaveTextContent(String(rows.length));
+    // no number of people beside the title: the hub lists at most 100 sessions of a task, the page counts none
+    expect(screen.queryByTestId('task.people.card.count')).toBeNull();
   });
 
   it('says when nobody takes part yet', async () => {

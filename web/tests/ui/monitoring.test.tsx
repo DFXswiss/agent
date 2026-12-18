@@ -260,52 +260,23 @@ describe('monitoring screen', () => {
     await waitFor(() => expect(titleReads()).toBeGreaterThan(0));
   });
 
-  it('shows the devices as the prototype: tiles of the hub figures and the card table with each presence', async () => {
+  it('shows no device: each device is its card on the page "Devices" (ADR-760), the page only the hub figures', async () => {
     await setup({
       body: (w) => ({
         ...overview(w, Date.now()),
-        summary: { capacity_low: 4, memory_alarms: 2, unassigned: 3 },
+        summary: { capacity_low: 1, memory_alarms: 0, unassigned: 3 },
         sessions_total: 7,
       }),
     });
-    const card = await screen.findByTestId('monitoring.devices');
-    // the tiles carry the hub's figures, not counts of the two listed devices
-    expect(within(card).getByTestId('monitoring.devices.tile.capacity-low')).toHaveTextContent(
-      'Devices short of capacity4',
-    );
-    expect(within(card).getByTestId('monitoring.devices.tile.memory-alarms')).toHaveTextContent(
-      'VMs with a memory alarm2',
-    );
-    expect(within(card).getByTestId('monitoring.devices.tile.sessions')).toHaveTextContent('Sessions running7');
-    expect(within(card).getByTestId('monitoring.devices.tile.unassigned')).toHaveTextContent('Tasks not assigned3');
-    expect(within(card).getByTestId('monitoring.devices.tile.unassigned')).toHaveAttribute(
-      'href',
-      expect.stringContaining('/monitoring/unassigned'),
-    );
-    // no figure the client would count itself: no tile per presence, no VMs or sessions per device
-    for (const counted of ['online', 'limited', 'offline']) {
-      expect(within(card).queryByTestId(`monitoring.devices.tile.${counted}`)).toBeNull();
-    }
-    expect(within(card).queryByRole('columnheader', { name: /^VMs/ })).toBeNull();
-    expect(within(card).queryByRole('columnheader', { name: /^Sessions/ })).toBeNull();
-    // one device online but short of capacity (limited), one offline: the state of each row is its own presence
-    expect(
-      within(card)
-        .getAllByTestId('monitoring.devices.table.row')
-        .map((row) => row.dataset.presence),
-    ).toEqual(['limited', 'offline']);
-    expect(
-      within(card)
-        .getAllByTestId('monitoring.devices.state')
-        .map((state) => state.textContent),
-    ).toEqual(['Limited', 'Offline']);
-  });
-
-  it('leaves the tile of the running sessions out while the hub sends no total', async () => {
-    await setup();
-    const card = await screen.findByTestId('monitoring.devices');
-    expect(within(card).getByTestId('monitoring.devices.tile.capacity-low')).toBeInTheDocument();
-    expect(within(card).queryByTestId('monitoring.devices.tile.sessions')).toBeNull();
+    // the hub's figures with their ways: the low capacity as the warning, the entries not assigned as the quiet link
+    expect(await screen.findByTestId('monitoring.capacity-warning')).toHaveTextContent('Capacity low on 1 device(s)');
+    expect(screen.getByTestId('monitoring.unassigned.link')).toHaveTextContent('Not assigned (3)');
+    expect(screen.getByTestId('monitoring.devices.link')).toHaveAttribute('href', expect.stringContaining('/devices'));
+    // no device card, table, row or tile, and no figure the client counts of the listed devices
+    expect(screen.queryByTestId('monitoring.devices')).toBeNull();
+    expect(screen.queryByTestId('monitoring.devices.table')).toBeNull();
+    expect(screen.queryByTestId('monitoring.devices.tiles')).toBeNull();
+    expect(screen.queryByRole('table')).toBeNull();
   });
 
   it('says that nothing needs attention while the hub counts no warning', async () => {

@@ -21,7 +21,6 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { orgSection } from '../../../core/calm/collapse';
 import { CapacityCharts } from './CapacityCharts';
-import { DeviceTiles } from './DeviceTiles';
 import { RunnerHoursChart } from './RunnerHoursChart';
 import { useUnits } from './units';
 import { loadOverview } from '../../../core/store/slices/monitoring';
@@ -112,8 +111,6 @@ export function MonitoringScreen() {
           <StateLabel label={t('device-card.calm')} tone="good" wrap />
         </p>
       )}
-      {/* the devices as the prototype's tiles and table, from the overview the page reads */}
-      {overview !== null && <DeviceTiles org={org} overview={overview} />}
       {/* each section closed while calm, the net free chart open by itself while the hub reports low capacity, each with
           its lock (`calm/Disclosure.tsx`) */}
       {charts && <CapacityCharts org={org} attention={low > 0} />}

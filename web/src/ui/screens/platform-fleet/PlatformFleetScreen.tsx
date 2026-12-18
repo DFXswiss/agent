@@ -87,7 +87,6 @@ import {
   type HardwareTotals,
   hostValues,
   NUMERIC_SORTS,
-  vmCount,
   vmStateKey,
 } from '../../../core/platform/fleet-view';
 import { isRecord } from '../../../core/registry';
@@ -419,7 +418,7 @@ function DeviceState({ device }: { readonly device: FleetDevice }) {
 
 /** What is wrong with the host of a device, in words: its hub cannot reach it, its capacity is low. Nothing for a
  *  device without either, so its card on a phone has no line "Notice" with nothing beside it. A VM set aside is no
- *  notice of its device (08-monitoring.md section 1.2): the row counts it among its VMs in neutral words (`VmTotal`). */
+ *  notice of its device (08-monitoring.md section 1.2): the row names it among its VMs in neutral words (`VmGroups`). */
 function DeviceWarnings({ device }: { readonly device: FleetDevice }) {
   const { t } = useI18n();
   const reachable = device.latest?.reachable ?? null;
@@ -536,17 +535,18 @@ function DeviceName({ item }: { readonly item: DeviceItem }) {
 const cpuPercent = (device: FleetDevice): number | null =>
   device.cpu_share !== null ? Math.round(device.cpu_share * 100) : (device.load?.cpu_pct ?? null);
 
-/** The device's VMs as the hub lists them – the whole inventory – with its groups that hold any, in words; without
- *  them (`groups` false) on the device page, whose group disclosures carry the same counts (06-web.md §12.3b). */
-function VmTotal({ device, groups = true }: { readonly device: FleetDevice; readonly groups?: boolean }) {
+/** The device's VMs as the hub counts them per group (`group_counts`), the groups that hold any in words, "No VMs"
+ *  while none does; no total over the groups (rule E-58: the hub sends none per device, the page adds nothing up). */
+function VmGroups({ device }: { readonly device: FleetDevice }) {
   const { t } = useI18n();
   const units = useUnits();
-  const held = groups ? GROUPS.filter((group) => device.group_counts[group] > 0) : [];
+  const held = GROUPS.filter((group) => device.group_counts[group] > 0);
   return (
-    <span className="flex min-w-0 flex-col" data-testid="platform-fleet.device.vms" data-total={vmCount(device)}>
-      <span>{units.number(vmCount(device))}</span>
-      {held.length > 0 && (
-        <span className="text-xs text-gray-600" data-testid="platform-fleet.device.vms.groups">
+    <span className="min-w-0" data-testid="platform-fleet.device.vms">
+      {held.length === 0 ? (
+        t('platform-fleet.inventory.none')
+      ) : (
+        <span data-testid="platform-fleet.device.vms.groups">
           {held
             .map((group) => {
               const count = device.group_counts[group];
@@ -745,7 +745,7 @@ function useTotalFooter(total: HardwareTotal | null): TableFooter | undefined {
 /** The landing page in the prototype's layout: the card of tiles with the hub's figures of the whole platform (devices,
  *  online, paused while the hub sends it, VMs), the filter card (search, sort, state, kind, needs attention - each
  *  applies on change to the rows the page has, without a count of them), the card table of the devices (name, state,
- *  capacity, CPU, VMs, last seen) with the hub's total, and the work starts. */
+ *  capacity, CPU, last seen) with the hub's total, "Show all" with the hub's number of devices, and the work starts. */
 function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: KnownNames }) {
   const { t, locale } = useI18n();
   const units = useUnits();
@@ -851,18 +851,6 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       sortable: true,
     },
     {
-      id: 'vms',
-      header: t('platform-fleet.col.vms.short'),
-      kind: 'num',
-      cell: (item) => (
-        <span data-testid="platform-fleet.device.vms" data-total={vmCount(item.device)}>
-          {units.number(vmCount(item.device))}
-          <span className="md:hidden">{` ${t('platform-fleet.col.vms.short')}`}</span>
-        </span>
-      ),
-      sortable: true,
-    },
-    {
       id: 'seen',
       header: t('platform-fleet.col.seen'),
       kind: 'time',
@@ -936,7 +924,6 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               <option value="name">{t('platform-fleet.landing.sort.name')}</option>
               <option value="state">{t('platform-fleet.landing.sort.state')}</option>
               <option value="cpu">{t('platform-fleet.landing.sort.cpu')}</option>
-              <option value="vms">{t('platform-fleet.landing.sort.vms')}</option>
               <option value="active">{t('platform-fleet.landing.sort.active')}</option>
             </select>
           </label>
@@ -1005,7 +992,9 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
           )}
         </div>
       </Card>
-      <Card title={t('platform-fleet.devices')} count={rows.length} testId="platform-fleet.devices.section">
+      {/* no number beside the title: the rows are the loaded devices (the hub may cut them) after the filters; the
+          hub's total is the tile "Devices" */}
+      <Card title={t('platform-fleet.devices')} testId="platform-fleet.devices.section">
         <ResponsiveTable
           label={t('platform-fleet.devices')}
           columns={columns}
@@ -1035,7 +1024,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
         {rows.length > OVERVIEW_LIMIT && (
           <div className="px-4 py-2">
             <Link className={LINK} to={`${FLEET}/all`} data-testid="platform-fleet.show-all">
-              {t('platform-fleet.show-all', { count: units.number(items.length) })}
+              {t('platform-fleet.show-all', { count: units.number(counts.devices) })}
             </Link>
           </div>
         )}
@@ -1213,7 +1202,7 @@ function DeviceLine({ item }: RowProps<DeviceItem>) {
         {t('platform-fleet.col.active')}: <ActiveWork device={device} />
       </span>
       <span className="flex min-w-0 items-start gap-1 text-sm text-gray-700">
-        {t('platform-fleet.col.vms')}: <VmTotal device={device} />
+        {t('platform-fleet.col.vms')}: <VmGroups device={device} />
       </span>
       <span className="flex min-w-0 items-center gap-2 text-sm text-gray-700">
         {t('monitoring.cpu')}
@@ -1804,9 +1793,6 @@ function DeviceDetail({
           <dl className="grid min-w-0 grid-cols-2 gap-2 sm:grid-cols-4">
             <Metric label={t('platform-fleet.col.active')} testId="platform-fleet.device.work">
               <ActiveWork device={device} />
-            </Metric>
-            <Metric label={t('platform-fleet.col.vms')} testId="platform-fleet.device.inventory">
-              <VmTotal device={device} groups={false} />
             </Metric>
             {/* the hardware name the runner proposed, beside a label only: without a label it is the page's title */}
             {shown.source === 'label' && device.name_hint !== undefined && (

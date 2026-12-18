@@ -1,12 +1,12 @@
 // Tab "People" of a task (the DFX Work design, the prototype's `pages/task.js` `peopleTab`): the people who take part in
 // the task, from what the page holds already - who created it (the signed author of its title, `useOwner`), its
 // person (the ticket's assignee) and who started its sessions (each session's `triggered_by`, ADR-083) - one row per
-// person with their name and their roles. It counts nothing of its own (rule E-58: the hub sends no sessions per
-// person, and the store may hold only some of them). The tab reads nothing of its own: the task row and its sessions
+// person with their name and their roles. It counts nothing of its own, neither sessions per person nor the people
+// (rule E-58: the hub sends no such figure, and it lists at most 100 sessions of a task, so the store may hold only
+// some of them). The tab reads nothing of its own: the task row and its sessions
 // are in the store (the task page loads them), the names come from the member directory (`usePeople`, "you" for
 // oneself). The consumption per person is the tab "Costs" (rule E-61).
 import { useMemo } from 'react';
-import { formatNumber } from '../../../core/i18n';
 import { taskAssignee } from '../../../core/tasks/tickets';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { useStore } from '../../hooks/useStore';
@@ -46,7 +46,7 @@ export function participants(
 
 export function PeopleTab({ orgId, taskId }: TaskTabProps) {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
+  const { t } = useI18n();
   // the tab is shown for a loaded task only (`TaskView`)
   const row = useStore((state) => state.tasks.tasks[taskId]!, app.store);
   const owner = useOwner(row);
@@ -93,7 +93,6 @@ export function PeopleTab({ orgId, taskId }: TaskTabProps) {
     <ResponsiveTable
       label={t('task.people.label')}
       title={t('task.tab.people')}
-      count={formatNumber(rows.length, locale)}
       card
       columns={columns}
       rows={rows}

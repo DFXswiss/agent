@@ -3869,19 +3869,18 @@ all still shown, in these places:
 
 - **The landing page** `/platform/fleet`: the tiles of the hub's `summary` – devices (`devices`), online (`online`), "Paused" (`paused`, absent while an older hub sends none) and VMs (`vms`) – and at most ten devices as one row each: name with the copy control of its ID (or "Device
   without a readable name"), the state in words (online or offline, and a certification state other than active),
-  the number of its VMs (the sum of the hub's `group_counts` over its six groups, the counts the device page shows
-  per group; a row value, not a summary figure), a notice of the host (unreachable, the capacity-low badge) and CPU and memory as bars
-  of the hub's shares.
+  a notice of the host (unreachable, the capacity-low badge) and CPU and memory as bars of the hub's shares.
   The hub's `summary.memory_alarms` is no figure, banner or sentence of this page (`08-monitoring.md` §1.2).
   Set-aside VMs appear in a row only in the neutral words of its groups ("2 set aside"), never as a notice, a warning or in red.
   The page counts no listed device itself (rule E-58): no tile counts the rows by presence, since the hub sends no such figure and the list may be cut.
   The select "State" of the filter card shows only the listed devices online, limited or offline, without a number.
   Beside online or offline a row says "Paused" for a device with a `pause`.
   Each row also shows its active work, the hub's `active` as "n sessions" and "n active VMs", and a dash where the hub sent none.
-  Below the number of its VMs a row names the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped".
+  A row of the full list names its VMs as the hub counts them per group (`group_counts`), the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped", and "No VMs" while none does.
+  No page adds the groups of a device up (rule E-58): the hub sends no total of VMs per device, so there is no column, order or figure of it.
   A pool, stopped, set-aside or stale VM counts in the inventory only, never as active work: what is active the hub decides (`03-api.md` §4.11).
   The live values come first, in this order: the name, the state, the active work, and CPU, memory and disk use of the host as bars of the hub's shares (`cpu_share`, `mem_share` and `disk_share` of the newest device sample), each bar of a fixed width.
-  The number of VMs with its groups and the notice follow them.
+  The VMs in their groups and the notice follow them.
   After them a row shows the hardware in columns of its own: type, model, chip and variant of the hardware name, the CPU cores, the total memory and the total disk.
   The name column shows only the device's own name: a label that also writes hardware (the hardware name, a Mac's hardware name in any case, a chip or a size such as "96 GB" or "28 cores") is shown without it, for example "dfx02" for "dfx02 Mac Studio M3 Ultra" or "dfx256" for "Mac mini M4 Pro (dfx256)" (`shortLabel`).
   The whole label stays the title of the name's link, a term of the search of the full list and a value "Label" on the device's page.
@@ -3897,7 +3896,8 @@ all still shown, in these places:
   It stays last in every order, is read again with every refresh of the overview, and on a phone is a card of its own with exactly these three lines.
   While not every listed device reported a figure, the hub's two counts stand below its sum ("reported by 8 of 9 devices", `cpus_devices` or `memory_devices` of `devices`); a sum no device reported is a dash, and an older hub that sends no `hardware_total` shows no total row.
   A click on a column orders the rows (a number with the most first, a second click turns it).
-  "Show all {n}" leads to the full list.
+  "Show all {n}" leads to the full list, {n} the hub's number of devices (`summary.devices`), never the length of the list the hub may cut.
+  The card of the rows names no number beside its title: its rows are the loaded devices after the filters.
   Below `md`, where every row is a stacked card, the landing page shows the first five rows of the chosen order (`PHONE_ROWS`; ten cards made the page 2 969 px high, over C2), and "Show all {n}" appears once there are more than five devices, so every device stays reachable.
   What the hub cut stands above the rows.
   Above the rows a sentence names their source: each row shows its physical host, CPU and memory measured on the host by its runner, its state and notice; a VM's own values and alarms are on the page of its device (`platform-fleet.devices.source`).
@@ -3911,7 +3911,7 @@ all still shown, in these places:
   An older hub without `work_starts` reads "not reported", never zero, and a wait sets no notice, figure, tone, order, filter or "needs attention" of a device.
 - **Every device** `/platform/fleet/all` (`FullListPage`, list `platform.fleet`): the same row per device in the
   hub's order, the newest enrolment first (the default, "newest first"), with a search by name, the further orders
-  "needs attention first", name, most VMs, highest CPU use, highest memory use and highest disk use, and the filters state (visible),
+  "needs attention first", name, highest CPU use, highest memory use and highest disk use, and the filters state (visible),
   kind and "needs attention" (behind "More filters").
   A device needs attention only for its host: offline, a certification state other than active, unreachable, or the capacity-low badge; a VM set aside or a VM's memory alarm does not make its device need attention (`08-monitoring.md` §1.2).
   The rows of the full list follow the landing page: no guest memory alarm, no VM attention and no warning tone for set-aside VMs.

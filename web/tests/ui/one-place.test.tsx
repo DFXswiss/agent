@@ -538,10 +538,9 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
   '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
   // the account menu of the header (the DFX Work design's shell) names the devices of the active organization; the
-  // card "Devices" of the monitoring (the prototype's tiles and table) leads to all of them
+  // monitoring page, which shows no device (ADR-760), links there from its head
   '/o/:org/devices': [
     'src/ui/screens/home/Actions.tsx',
-    'src/ui/screens/monitoring/DeviceTiles.tsx',
     'src/ui/screens/monitoring/MonitoringScreen.tsx',
     'src/ui/shell/AccountMenu.tsx',
   ],
