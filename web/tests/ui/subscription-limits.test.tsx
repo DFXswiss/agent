@@ -12,7 +12,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { setPhase } from '../../src/core/store/slices/session';
 import { KIND } from '../../src/core/subscriptions/subscriptions';
 import { routes } from '../../src/ui/screens/subscriptions/routes';
-import { SubscriptionLimitsScreen } from '../../src/ui/screens/subscriptions/SubscriptionLimitsScreen';
+import { LIMITS_MAX_ROWS, SubscriptionLimitsScreen } from '../../src/ui/screens/subscriptions/SubscriptionLimitsScreen';
 import { credWorld, type CredWorld, storedRecord, SUBSCRIPTION } from '../core/credentials/world';
 import { T0 } from '../core/log/world';
 import { mount } from './chat-world';
@@ -226,6 +226,23 @@ describe('refusals and limits of a subscription', () => {
     expect(kinds()).toEqual(['blocked', 'blocked', 'deferred']);
     expect(screen.queryByTestId('sublimits.page.rows.load-more')).toBeNull();
     expect(screen.getByTestId('sublimits.page.count')).toHaveTextContent('3');
+  });
+
+  it('renders at most LIMITS_MAX_ROWS limits, below the window of a table, however often the window moves', async () => {
+    const t = await world();
+    const many = Array.from({ length: 300 }, (_, index) =>
+      limit(index, { id: `0190f000-0000-7000-8000-${String(index).padStart(12, '0')}` }),
+    );
+    t.client.on(LIMITS, () => page(many));
+    open(t);
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    // a limit is a heavy row of four lines (KOR-35): four pages of 25, not the 200 of a table
+    expect(LIMITS_MAX_ROWS).toBe(100);
+    for (let move = 0; move < 8 && screen.queryByTestId('sublimits.page.rows.older') !== null; move += 1) {
+      fireEvent.click(screen.getByTestId('sublimits.page.rows.older'));
+      expect(rows().length).toBeLessThanOrEqual(LIMITS_MAX_ROWS);
+    }
+    expect(rows()).toHaveLength(LIMITS_MAX_ROWS);
   });
 
   /** A first page of two limits with a further page, whose answer `further` gives. */

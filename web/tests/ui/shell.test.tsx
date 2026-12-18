@@ -1,5 +1,7 @@
 import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { IDBFactory } from 'fake-indexeddb';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { signIn } from '../../src/core/account/login';
 import { register } from '../../src/core/account/register';
@@ -22,6 +24,7 @@ import { MENU_ICON_IDS, ShellIcon } from '../../src/ui/shell/icons';
 import { navTarget } from '../../src/ui/shell/Nav';
 import { browserSupported, type SupportScope } from '../../src/ui/shell/support';
 import { FakeAuthenticator } from '../core/account/authenticator';
+import { WEB_DIR } from '../helpers';
 import { CONFIG, ORIGIN, SimHub } from '../core/account/hub';
 import { type makeApp, renderApp } from './harness';
 import { pushPage } from './push-page';
@@ -82,12 +85,31 @@ describe('helpers', () => {
     expect(needsUnlock('/support')).toBe(true);
     expect(needsUnlock('/support/o/w')).toBe(true);
     expect(needsUnlock('/login')).toBe(false);
+    expect(needsUnlock('/monitors')).toBe(true);
+    expect(needsUnlock('/monitors/all')).toBe(true);
+    expect(needsUnlock('/monitorsx')).toBe(false);
     expect(loginTarget('/o/x', '?a=1')).toBe('/login?next=%2Fo%2Fx%3Fa%3D1');
     expect(safeNext('/o/x')).toBe('/o/x');
     expect(safeNext('//evil.example')).toBeNull();
     expect(safeNext('/\\evil.example')).toBeNull();
     expect(safeNext('https://evil.example')).toBeNull();
     expect(safeNext(null)).toBeNull();
+  });
+
+  it('guards every route of the route table whose right is not anon (06-web.md section 2.4)', () => {
+    // every `- Route:` entry with its `Right:` line; the paths are the entry's code spans that start with `/`, each
+    // parameter (`:org`) as a value and the shortened forms (`…/all`) left out
+    const spec = readFileSync(join(WEB_DIR, '..', 'docs', 'platform', 'spec', '06-web.md'), 'utf8');
+    const guarded: string[] = [];
+    for (const entry of spec.split('\n- Route: ').slice(1)) {
+      const right = /\n {2}- Right: ([^\n]*)/.exec(entry)?.[1] ?? '';
+      if (right.startsWith('anon') || right.startsWith('–')) continue;
+      const head = entry.split('\n')[0]!;
+      for (const [, path] of head.matchAll(/`(\/[^`]*)`/g)) guarded.push(path!.replace(/:([a-z]+)/g, '$1'));
+    }
+    // the table names the account, organization and platform pages, among them the monitors (ADR-940 P4)
+    expect(guarded).toEqual(expect.arrayContaining(['/o/org', '/settings', '/monitors', '/monitors/all']));
+    expect(guarded.filter((path) => !needsUnlock(path))).toEqual([]);
   });
 
   it('carries the fragment of a page through the sign-in in the fragment of the login address, never in next', () => {

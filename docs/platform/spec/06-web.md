@@ -1676,9 +1676,10 @@ row's link, which covers the other cells: a control never stands inside a link.
 
 **Volume (ADR-086 §1).**
 The rows are a windowed list (`tasks.list`; the home screen's recent tasks use the same list
-with 5 rows and no paging): newest first, 100 rows at first, 50 more per "older" move, at most 200 rows rendered;
+with 5 rows and no paging): newest first, 100 rows at first, 50 more per "older" move, at most 100 rows rendered;
 "Load more" (`next_before`, 50 per page) appears only when the window reaches the loaded end and loads on request only
 – no automatic infinite scroll.
+A task row is a heavy row, so the list and the board render two pages at most (`LIST_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"): 200 rows measured 8 311 elements and 200 board cards 7 259, over the page budget of 6 000 (KOR-35); the grouped list of the dashboard keeps its window of 200 (§5.1a).
 Titles and owners of the rows and the attention map each come from one store selector
 per list; every row receives its own attention record and is memoized on that content; time formats are created once
 per locale.
@@ -3263,6 +3264,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   On the task page while its head is the task at a glance (§5.1e), the row of a pull request the head lists leaves out the state word open, draft, merged or closed and the conflict state, whose one place is then the head; a state of the row's own read (being read, not readable, failed) and everything else of the row stay.
   `github_not_connected` offers "Connect GitHub" in the row
   (§8.1, E-05); other failures show their reason and "Check again".
+  A failed read says "State not readable" in the row and its reason in the row's "Details" (ADR-796 C6), so ten rows of the landing page stay within three phone screens (C2).
   The hub's row names no head repository, so the row takes the pull request's own repository as its head's (`core/pulls/checks.ts` `fromHub`) and offers a conflict of a pull request from a fork as fixable.
   This is a declared limit (ADR-1316 P2): the session of the linked task finds out when it pushes.
   A link the hub knows as merged or closed (its
@@ -3300,6 +3302,7 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   stopped) or, without one, the setting (on, off, by default), the reason of the closed list
   `enums/auto-merge-reasons.json` in the user's language (for example "release branch, a person merges it",
   "protected path, a person merges it", "A38 is not approved (the guard, or the approval gate where the guard is removed)") and the refused attempts of the head.
+  Below `sm` the row says the state alone and its "Details" the whole line (§5.6 "Calm pages").
   `inherit` is the default since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default"): the hub merges the pull request once it is finished, since ADR-1276 only when its head is in a class that changes nothing in production, which the hub decides itself for every setting and mode (ADR-1316 P5, ADR-1276 addendum of 2026-12-16).
   A pull request a person's merge order covers needs no class (ADR-1433): the hub merges it on the mechanical conditions alone, and the link's `auto_merge` names the order (`merge_order`).
   A head in no class shows "Auto-merge: waiting – not eligible: <class_reason>" (`pulls.auto-merge.reason.not_eligible.why` with `pulls.auto-merge.class-reason.<class_reason>`, the hub's `class_reason`; without it the rule itself, `pulls.auto-merge.reason.not_eligible`).
@@ -3409,13 +3412,15 @@ Every frame `pulls` of the org reads the pages again; the pages compute no figur
   While the hub sends `stale_people`, the page reads the hub's figures anew after a change of the person by hand (`refreshCounts`); without them it reads nothing more, because the counts do not change with a person.
   A row is two short lines: the state in words with its tone, the conflict state, `owner/name#n` as the link to GitHub, the title and the actions.
   The second line holds the task, the responsible person, the age, the hub's reader when it is not `ok` (`ReaderLine`: throttled by GitHub until a time, or without the hub's GitHub App, so the row is the hub's last read), the migration check in one sentence, the review verdict, the auto-merge line and "Details".
+  "Details" stands right after the task, so on a phone both share one line of targets, and a phone's row says the auto-merge state alone ("Auto-merge: waiting") with the whole line "Auto-merge: <state> – <reason>" in "Details" (C2, C6); from `sm` on the row says the whole line.
   The age reads "Opened …" for a pull request a session opened and "Linked …" for one a person linked, with "Older than 24 h" in the warning tone where the hub says so.
   The actions are "Fix conflicts" as the one primary button, and "Check again" with "Unlink" apart (danger tone, C13) in the row's menu.
   "Details" holds who opened it, the responsible person by hand, the auto-merge settings and "Who worked on it"; the task tab shows the same rows.
   The responsible person by hand is offered to users who may write in the workgroup: "As the task" or a member (`PUT …/pr-links/{epoch}/{tag}/assignee`, `task:write`).
 - **Volume** (ADR-086 §1): the rows of the full list and of the tab are windowed lists (lists `pulls` and `task.pulls`,
-  rows added per move, at most 200 rendered; only rendered rows read their state) over the hub's cursor pages
+  rows added per move; only rendered rows read their state) over the hub's cursor pages
   ("Load more"); the landing page renders ten.
+  The tab renders at most 200 rows, and the full list at most 100, since a pull request row is heavy (`PULLS_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"): 175 rows measured 6 515 elements, over the page budget of 6 000 (KOR-35).
   A situation-view entry names at most 3 links of its task and counts the rest of the hub's `pr_links`
   with a link to the task's tab; the task choice of "Paste a pull-request address" offers the first page of the workgroup's tasks (50).
 - Test IDs: `pulls.screen`, `pulls.level`, `pulls.item` (`data-pull`, `data-state`, `data-conflict`), `pulls.state`
@@ -3625,6 +3630,7 @@ Both pages are calm pages (ADR-796): a landing page with the newest ten and "Sho
 - Volume (ADR-086 §1): the members, the open invitations and every other list of §7.1–§7.4 are windowed lists
   (§12.4: 100 rows at first, "show" adds 50, at most 200 rendered) in the order stated here (members: admins first,
   then by name).
+  The device cards of §7.3 are heavy rows: their list renders at most one page of 50 (`DEVICE_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"), since 100 cards measured 6 103 elements, over the page budget of 6 000 (KOR-35).
   The rows are built once per change of their inputs (log, names, the hub's list) and re-render only
   when their content changed.
   A row's workgroup chips show the first 8 and "N more – show".
@@ -3910,6 +3916,7 @@ all still shown, in these places:
   While not every listed device reported a figure, the hub's two counts stand below its sum ("reported by 8 of 9 devices", `cpus_devices` or `memory_devices` of `devices`); a sum no device reported is a dash, and an older hub that sends no `hardware_total` shows no total row.
   A click on a column orders the rows (a number with the most first, a second click turns it).
   "Show all {n}" leads to the full list.
+  Below `md`, where every row is a stacked card, the landing page shows the first five rows of the chosen order (`PHONE_ROWS`; ten cards made the page 2 969 px high, over C2), and "Show all {n}" appears once there are more than five devices, so every device stays reachable.
   What the hub cut stands above the rows.
   Above the rows a sentence names their source: each row shows its physical host, CPU and memory measured on the host by its runner, its state and notice; a VM's own values and alarms are on the page of its device (`platform-fleet.devices.source`).
   The CPU, memory and disk bars and the notice "Unreachable" of a sample past its `stale_at` or of an offline device are greyed with the words "(last report)"; the last reachability the device reported still counts for "needs attention", its order and its filter.

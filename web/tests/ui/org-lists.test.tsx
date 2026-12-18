@@ -1,6 +1,6 @@
 // U-WEB-ui-org-lists (ADR-086 section 1, 06-web.md sections 7.1–7.4): the organization lists at volume – members,
 // workgroups, devices, the open org and device invitations and the platform invitations render only their window
-// (two pages at first, at most `MAX_ROWS`), the chips of a row are bounded with "N more – show", server paging shows
+// (two pages at first, at most `MAX_ROWS`; the heavy device cards one page, `DEVICE_MAX_ROWS`), the chips of a row are bounded with "N more – show", server paging shows
 // "Load more", and the rows' memo compares content (`sameValue`).
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -14,7 +14,7 @@ import type { InviteRow } from '../../src/core/org/invites';
 import type { MemberRow } from '../../src/core/org/members';
 import type { WorkgroupRow } from '../../src/core/org/workgroups';
 import type { PlatformInviteRow } from '../../src/core/platform/invites';
-import { DeviceList, deviceListRows } from '../../src/ui/screens/devices/DevicesScreen';
+import { DEVICE_MAX_ROWS, DeviceList, deviceListRows } from '../../src/ui/screens/devices/DevicesScreen';
 import { CHIP_LIMIT } from '../../src/ui/screens/members/Chips';
 import { MAX_ROWS, PAGE, sameValue } from '../../src/ui/screens/members/lists';
 import { MemberList } from '../../src/ui/screens/members/MembersScreen';
@@ -133,10 +133,11 @@ describe('organization lists at volume', () => {
     }));
     const context = { admin: false, toOrg: false, names, onOpen: () => undefined };
     show(<DeviceList items={deviceListRows(rows, context, null)} actions={{ org: 'o', flip: () => undefined }} />);
-    expect(shown('devices.list').rows).toBe(2 * PAGE);
+    // its cards are heavy rows: a window of one page (`DEVICE_MAX_ROWS`, ADR-086 section 1), not the table's
+    expect(shown('devices.list').rows).toBe(DEVICE_MAX_ROWS);
     expect(screen.getByTestId('devices.list.older')).toHaveTextContent('more entries – show');
     showAll('devices.list');
-    expect(shown('devices.list').rows).toBe(MAX_ROWS);
+    expect(shown('devices.list').rows).toBe(DEVICE_MAX_ROWS);
     const first = screen.getAllByTestId('devices.item')[0]!;
     expect(within(first).getByTestId('devices.item.wgs').querySelectorAll('[data-wg]')).toHaveLength(CHIP_LIMIT);
     expect(within(first).getByTestId('devices.item.wgs.more')).toHaveTextContent('12 more – show');

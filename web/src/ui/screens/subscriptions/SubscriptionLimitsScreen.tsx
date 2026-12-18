@@ -42,6 +42,12 @@ interface LimitItem {
 }
 
 const limitKey = (item: LimitItem): string => item.limit.id;
+
+/** The most rows the list renders: four of its pages of 25. A limit is a heavy row of four lines (kind, time and answer;
+ *  model, version and reason; its end; session, task and device with their copy controls), so the list sets its window
+ *  from that weight, below the 200 of a table (ADR-086 section 1, "Weight, not only rows"; 06-web.md: heavy rows
+ *  fewer): 175 rows measured 6 662 elements, over the page budget of 6 000 (KOR-35). */
+export const LIMITS_MAX_ROWS = 100;
 const limitAttributes = (item: LimitItem) => ({
   'data-testid': 'sublimits.limit',
   'data-kind': item.limit.kind,
@@ -294,6 +300,7 @@ function Limits({ id }: { readonly id: string }) {
       filters={filters}
       matches={matchesLimit}
       ready={state.limits !== null}
+      maxRows={LIMITS_MAX_ROWS}
       hasMore={state.hasMore}
       loading={state.loading}
       onLoadMore={state.loadMore}
