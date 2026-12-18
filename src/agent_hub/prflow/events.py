@@ -38,10 +38,9 @@ A pull request event carries the whole state (`parse` requires every field of it
 deliveries in any order either agree in every field but `seen`, `version`, `touched`, `previous_head`, `left`,
 `arrived_at`, `cycle` and the order of `labels`, or are both `tied` and plan nothing until the reconciliation.
 `previous_head` names the head the view left last in arrival order: which intermediate head gets a `ci_cancel` may
-differ, never the head
-the view ends on, and GitHub's canceller ends the runs of an older head on every push anyway. `cycle` counts the
-reopens the view saw: a close that arrived after its reopen is stale, so the view never held it closed, and the
-planner neither cancelled for it nor needs a new attempt.
+differ, never the head the view ends on, and GitHub's canceller ends the runs of an older head on every push anyway.
+`cycle` counts the reopens the view saw: a close that arrived after its reopen is stale, so the view never held it
+closed, and the planner neither cancelled for it nor needs a new attempt.
 
 `parse` checks every field of an event before it enters a view (hostile input); a field out of form refuses the whole
 event with `OutOfForm`, which names the field, so nothing of it is folded. Times must carry a time zone and may lie at

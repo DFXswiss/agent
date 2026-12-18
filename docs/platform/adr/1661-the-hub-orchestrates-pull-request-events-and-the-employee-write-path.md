@@ -163,6 +163,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 - A pull request event of a later second than the view takes its own receipt as `View.arrived_at`, so a newer event heals an unknown arrival; an event of the view's second keeps the later of both receipts.
 - Cancels: the cancel of a closed or merged pull request names its reason in its attempt, apart from the cancel of the same head for a moved head.
 - A head the branch returns to and leaves again or closes on gets a new cancel: the view counts the heads it left (`View.left`), and the attempt adds `return<n>` for a head left `n` times before; the cancel of a head left once keeps its key.
+- The shadow job's store (`agent_hub.prflow.store`, step 2) builds its view from the reader's row and does not fill `View.left`, `View.cycle` or `Done.transition_shown` yet, so there a returned head, a reopened pull request and a second Ready click on a held head get no new intent; the follow-up pull request #1674 fills them, and it is owed before the parity of section 6 step 3.
 - Labels are compared as a set.
 - Write path: a branch name follows the rules of `agent_runner.operations.rules.branch_valid` (repeated in the hub, which does not ship `agent_runner`, and compared by the tests), and the repository's protected branches are matched as patterns as `agent_runner.operations.rules.protected` matches them, without case.
 
