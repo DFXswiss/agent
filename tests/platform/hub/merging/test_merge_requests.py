@@ -197,6 +197,51 @@ def test_a_grant_needs_an_active_member_room_and_a_live_workgroup(
     assert grant(checkpoints, scene_.reader.id) == (403, {"error": "forbidden"})
 
 
+def test_the_lists_answer_open_grants_and_live_requests_and_say_when_they_cut(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    scene_, clock = checkpoints.scene, checkpoints.outbox.hub.clock
+    reader, admin = scene_.reader.browser, scene_.admin.browser
+    status, first = grant(checkpoints, scene_.writer.id)
+    assert status == 200
+    again = grant(checkpoints, scene_.writer.id)  # the same open grant again changes nothing
+    assert (again[0], again[1]["id"]) == (200, first["id"])
+    clock.advance(1)
+    other = grant(checkpoints, scene_.admin.id)[1]
+    for ident in (first["id"], other["id"]):
+        assert error(admin.post(f"{grants_path(checkpoints)}/{ident}/revoke", json={}))[0] == 200
+    clock.advance(1)
+    kept = grant(checkpoints, scene_.writer.id)[1]
+    status, listed = error(reader.get(grants_path(checkpoints)))
+    assert (status, listed["cut"]) == (200, False)
+    assert [item["id"] for item in listed["grants"]] == [kept["id"], other["id"], first["id"]]
+    assert listed["grants"][0] == kept
+    monkeypatch.setattr(grants, "ENDED_SHOWN", 1)
+    cut = error(reader.get(grants_path(checkpoints)))[1]
+    assert ([item["id"] for item in cut["grants"]], cut["cut"]) == ([kept["id"], other["id"]], True)
+    assert error(admin.post(f"{grants_path(checkpoints)}/{new_id()}/revoke", json={})) == (404, {"error": "not_found"})
+    for number in (22, 23):
+        clock.advance(1)
+        pull(checkpoints, number)
+        assert ask(checkpoints, scene_.writer, number)[0] == 200
+    monkeypatch.setattr(requests, "LIVE_SHOWN", 1)
+    shown = error(reader.get(requests_path(checkpoints)))[1]
+    assert ([item["number"] for item in shown["requests"]], shown["cut"]) == ([23], True)
+
+
+def test_a_session_cannot_cancel_and_an_unknown_request_is_not_found(checkpoints: Checkpoints) -> None:
+    scene_ = checkpoints.scene
+    pull(checkpoints, 24)
+    assert grant(checkpoints, scene_.admin.id)[0] == 200
+    status, made = ask(checkpoints, scene_.admin, 24)
+    assert status == 200
+    agent = session_client(checkpoints, scene_.admin.id)
+    path = f"{requests_path(checkpoints)}/{made['id']}/cancel"
+    assert error(agent.post(path, json={})) == (403, {"error": "mode_needs_instruction"})
+    unknown = f"{requests_path(checkpoints)}/{new_id()}/cancel"
+    assert error(scene_.admin.browser.post(unknown, json={})) == (404, {"error": "not_found"})
+
+
 def test_thawing_an_organization_that_was_never_frozen_changes_nothing(checkpoints: Checkpoints) -> None:
     desk, admin = checkpoints.outbox.desk, checkpoints.scene.admin.browser
     assert error(admin.put(freeze_path(checkpoints), json={"frozen": False})) == (

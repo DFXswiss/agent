@@ -1,7 +1,7 @@
 """The job of the merge executor (ADR-1660 sections 4 and 7): `merging.execute` every 10 seconds, first after 30
-seconds, runs one pass of `executor.run_pass`. While the feature `merge_executor` is off - in every environment as it
-ships - it does nothing; with it on, the fail-closed writer (`policy.Unconfigured`) still claims nothing until the
-hub holds its own write credential (ADR-1316 D-1)."""
+seconds, runs one pass of `executor.run_pass`. While the feature `merge_executor` of `features.json` is off it does
+nothing; with it on, the fail-closed writer (`policy.Unconfigured`) still claims nothing until the hub holds its own
+write credential (ADR-1316 D-1)."""
 
 from __future__ import annotations
 

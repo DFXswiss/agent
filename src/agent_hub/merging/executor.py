@@ -19,6 +19,7 @@
   An unclear answer or a lost lease is never written again blindly: the request returns to `queued`, and every later
   attempt first asks the writer whether the pull request is already merged at the pinned head and then ends `merged`
   without a write. After `MAX_ATTEMPTS` the request ends `failed` (`attempts_exhausted`), and only after that read too.
+  A refusal of GitHub is recorded `refused` only after the same read, since a late earlier write is refused again.
 - **Audited**: every transition is one `pr.merge_request` row (`requests.audit`).
 
 What stays open between the second check and the write (a cancel, a revoke or a freeze in that moment) is not honoured;
@@ -243,17 +244,17 @@ def _cleared(
     pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessor: Assessor, assessment: Assessment | None
 ) -> str | None:
     """Revalidate the claimed request in one transaction and settle it when a check fails; None when the write may
-    follow. With `assessment` (the second check, right before the write) a failed assessment ends it as well, the lease
-    must still hold, and it is renewed for the write."""
+    follow. With `assessment` (the second check, right before the write) the lease must still hold, a failed assessment
+    ends it after every other check (`assessment_failed` is the last reason, ADR-1660 section 4), and the lease is
+    renewed for the write."""
     with pool.connection() as connection, connection.transaction():
         now = clock()
         fresh = _fresh(connection, row)
         if fresh is None or (assessment is not None and fresh[18] <= now):
             return "lost"  # the lease ran out: another pass may hold the request; this one writes nothing
-        if assessment is not None and not _passes(assessment, pinned(fresh)):
-            _end(connection, fresh, "refused", "assessment_failed", now)
-            return "assessment_failed"
         reason = revalidate(connection, fresh, now, assessor)
+        if reason is None and assessment is not None and not _passes(assessment, pinned(fresh)):
+            reason = "assessment_failed"
         if reason is not None:
             _settle(connection, fresh, reason, now)
             return reason
@@ -286,13 +287,19 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
     stopped = _cleared(pool, clock, row, assessor, assessment)
     if stopped is not None:
         return stopped
-    return _record(pool, clock, row, writer.merge(request, cast(str, assessment.method)))
+    return _record(pool, clock, row, writer, writer.merge(request, cast(str, assessment.method)))
 
 
-def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], written: Written) -> str:
-    """Record the writer's answer: `merged`, `refused` (`github_refused`), or back to `queued` after an unclear one."""
+def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], writer: Writer, written: Written) -> str:
+    """Record the writer's answer: `merged`; for a refusal first the read whether an earlier unclear write of this
+    request merged it after all (GitHub refuses a second write of a merged pull request), else `refused`
+    (`github_refused`); back to `queued` after an unclear one."""
     if written.outcome == "merged" and written.merge_sha is not None:
         return _merged(pool, clock, row, written.merge_sha)
+    if written.outcome == "refused":
+        sha = writer.merged_at(pinned(row))
+        if sha is not None:
+            return _merged(pool, clock, row, sha)
     with pool.connection() as connection, connection.transaction():
         fresh = _fresh(connection, row)
         if fresh is None:

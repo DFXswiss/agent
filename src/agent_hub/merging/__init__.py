@@ -12,6 +12,8 @@
 
 from __future__ import annotations
 
+from agent_hub.operations.releases import RELEASE_BASES
+
 MERGE_REPOS = frozenset(
     {
         "dfxswiss/agent",
@@ -25,14 +27,11 @@ MERGE_REPOS = frozenset(
     }
 )
 """The repositories of the owner's mandate (ADR-1660 section 1); the tables refuse any other (`CHECK`)."""
-RELEASE_BASES = frozenset({"staging", "main"})
-"""The release bases: a grant for one of them is a release grant (ADR-1660 section 1)."""
-LIVE = ("queued", "running")
-ENDED = ("merged", "refused", "cancelled", "failed")
 ENDED_SHOWN = 100
 """The newest ended rows a list answers beside every live one; `cut` says when older ones were left out."""
 
 
 def is_release(base: str) -> bool:
-    """`base` is a release base (compared in lower case, as the table's `CHECK` does)."""
+    """`base` is a release base of `operations.releases.RELEASE_BASES`, the bases no merge order names either: a grant
+    for one of them is a release grant (ADR-1660 section 1), compared in lower case as the table's `CHECK` does."""
     return base.lower() in RELEASE_BASES

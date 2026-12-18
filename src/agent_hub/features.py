@@ -174,8 +174,8 @@ MERGE_REQUESTS = "merge_requests"
 `agent_hub.merging.routes`. Off, none of them exists; the tables stay. Nothing merges through them while
 `merge_executor` is off."""
 MERGE_EXECUTOR = "merge_executor"
-"""The hub's single merge executor (ADR-1660 sections 4 and 7): the job `merging.execute`. Off in every environment as
-it ships; on, it still claims nothing until the hub holds its own write credential (ADR-1316 D-1)."""
+"""The hub's single merge executor (ADR-1660 sections 4 and 7): the job `merging.execute`. Where it is on, it still
+claims nothing until the hub holds its own write credential (ADR-1316 D-1)."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,

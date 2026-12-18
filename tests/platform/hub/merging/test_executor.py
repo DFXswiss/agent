@@ -339,6 +339,99 @@ def test_a_frozen_or_busy_base_takes_no_place_of_the_pass(
     assert state(checkpoints, ident)[0] == "merged"
 
 
+def test_facts_that_changed_at_execution_stop_the_merge(checkpoints: Checkpoints) -> None:
+    """At execution the hub reader's facts decide again: a pull request closed, moved to another base, or no longer
+    held as a coordinated repository of the organization (`pull_unknown`)."""
+    engine, writer = Engine(), Writer()
+    closed = queued(checkpoints, 64, engine)
+    set_pull(checkpoints, 64, state="closed")
+    run(checkpoints, engine, writer)
+    moved = queued(checkpoints, 65, engine)
+    set_pull(checkpoints, 65, base="feature-x")
+    run(checkpoints, engine, writer)
+    gone = queued(checkpoints, 66, engine)
+    checkpoints.outbox.desk.execute("UPDATE hub.core_repo SET coordinated = false WHERE full_name = 'dfxswiss/agent'")
+    run(checkpoints, engine, writer)
+    assert [state(checkpoints, ident)[:2] for ident in (closed, moved, gone)] == [
+        ("refused", "not_open"),
+        ("refused", "base_mismatch"),
+        ("refused", "pull_unknown"),
+    ]
+    assert writer.calls == []
+
+
+def test_the_job_runs_a_pass_with_the_configured_seams(checkpoints: Checkpoints) -> None:
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 67, engine)
+    policy.configure(assessor=engine, writer_=writer)
+    hub = checkpoints.outbox.hub
+    context = SimpleNamespace(
+        pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=Switches("local", frozenset({MERGE_EXECUTOR})))
+    )
+    assert jobs.execute(context) == 1
+    assert state(checkpoints, ident)[0] == "merged"
+
+
+def test_a_refusal_after_an_unclear_write_that_went_through_ends_merged(checkpoints: Checkpoints) -> None:
+    """The first write timed out but GitHub merged late; the retry's read did not see it yet, the second write is
+    refused as already merged - the read after the refusal finds the merge, so the request ends `merged`."""
+    engine, writer = Engine(), Writer(answer="unclear")
+    ident = queued(checkpoints, 68, engine)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:3] == ("queued", "unclear", 1)
+    reads: list[str | None] = [None, "c" * 40]  # before the second write: not yet; after its refusal: merged
+    writer.answer = "refused"
+    writer.merged_at = lambda request: reads.pop(0)  # type: ignore[method-assign]
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("merged", None, 1, "c" * 40)
+    assert reads == []
+
+
+def test_a_cancel_during_a_failing_assessment_ends_cancelled(checkpoints: Checkpoints) -> None:
+    """The second check runs every other check before it judges the assessment (`assessment_failed` is the last
+    reason): a cancellation that came while the engine failed the head ends the request `cancelled`."""
+    desk = checkpoints.outbox.desk
+    engine, writer = Engine(refuse=("review2_missing",)), Writer()
+    ident = queued(checkpoints, 69, engine)
+    engine.during = lambda: desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", ident)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("cancelled", "cancelled")
+
+
+def test_a_busy_base_takes_no_place_of_a_pass_of_one(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An older base of the organization with a running request (and an older request queued behind it) is left out,
+    so a pass of one base still merges the request of a free base."""
+    desk = checkpoints.outbox.desk
+
+    def row(state_: str, key: str, number: int) -> None:
+        running_ = state_ == "running"
+        desk.execute(
+            "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id,"
+            " origin, grant_id, idempotency_key, state, lease_until, claim_id, created_at, updated_at) VALUES (%s, %s,"
+            " %s, 'dfxswiss/agent', %s, 'feature-y', %s, 'user', %s, 'api', %s, %s, %s, %s, %s,"
+            " now() - interval '1 hour', now() - interval '1 hour')",
+            uuid7(),
+            desk.org,
+            desk.wg,
+            number,
+            HEAD,
+            checkpoints.scene.admin.id,
+            uuid7(),
+            key,
+            state_,
+            checkpoints.outbox.hub.clock() + timedelta(hours=1) if running_ else None,
+            uuid7() if running_ else None,
+        )
+
+    row("running", "busy-key-1", 901)
+    row("queued", "busy-key-2", 902)
+    monkeypatch.setattr(executor, "BASES_PER_PASS", 1)
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 70, engine)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[0] == "merged"
+
+
 def test_an_error_of_one_request_never_stops_the_pass(checkpoints: Checkpoints) -> None:
     engine, writer = Engine(), Writer()
     ident = queued(checkpoints, 63, engine)

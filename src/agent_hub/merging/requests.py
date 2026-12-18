@@ -60,10 +60,11 @@ PULL = (
     "SELECT p.state, p.base, p.head_sha, EXISTS (SELECT 1 FROM hub.core_pull_task ct"
     " JOIN hub.task t ON t.id = ct.task_id WHERE ct.repo_id = r.id AND ct.number = p.number AND t.wg_id = %(wg)s)"
     " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
-    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL"
+    " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
 )
 """The hub reader's facts of a pull request of the organization's repository (ADR-1137): state, base, head and whether
-a task of the workgroup is linked to it; no row for a repository of another organization or an unknown number."""
+a task of the workgroup is linked to it; no row for a repository of another organization, one the hub reads only for
+the overview (`coordinated` false, ADR-1516 section 2) or an unknown number."""
 
 
 @dataclass(frozen=True)
