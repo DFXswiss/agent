@@ -919,9 +919,10 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Task model: base 63.3, 101.4 and 46.5, 63.2 / 62.6, 67.2 and 63.9, 84.3; head 19.9, 22.9 and 20.1, 22.8 / 22.2, 26.0 and 21.5, 25.2.
 - Outbox reading with every session held: base 180.6, 212.9 and 182.6, 196.9; head 47.6, 53.1 and 48.4, 52.7.
 - Outbox reading that changes every order: base 80.5, 120.9 and 79.5, 119.0; head 46.4, 58.9 and 46.3, 65.3.
-- A third head run had one outbox request of the held scenario at 173.5 ms (median 45.0): a single request, not the decision's statements, which summed to about 25 ms in the traced requests.
+- Of five head runs of `test_timing_held.py`, one failed the bound on a single outbox request of the held scenario at 173.5 ms (median 45.0), a P1 overrun whose cause is not traced (the traced requests of that call spend about 25 ms in statements).
 - Measured: 2026-12-18 by #1663 with the client as the tests measure (an upper bound of ADR-1191 section 2), on one work VM with 4 cores (aarch64) and PostgreSQL 16; the statements from the hub's own recording (`agent_hub.http.timing`).
 - The tests bind every measured call to 100 ms since #1663 (`_bound` of `tests/platform/hub/urgency/test_timing.py`); CI's timing job has not run them on the head yet.
+- GitHub's runners ran the base 1.3 to 1.6 times slower than this VM, so the slowest head figures (settings 68.7 and outbox change 65.3 ms on 419fc61, credential store 70.4 ms on fd6ed9b) leave no margin at the upper factor.
 
 ## Partly measured
 
