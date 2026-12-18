@@ -800,23 +800,20 @@ def _shared(connection: Connection, scope: Scope) -> list[Draft]:
     """The further subscriptions the one rule releases for the organization (ADR-788), each with the limit the hub
     keeps centrally for it (`limits.state`) - the state "My subscriptions" shows of it. The reads that do not depend
     on the session are made once per organization in a pass of `decide_again` (`Scope.shared`, `OrgReads`), and the
-    owners the device may open once per organization and device; every read covers all subscriptions in one statement
-    (ADR-1191 section 4: no statement per subscription and session)."""
+    drafts with the owners the device may open once per device and model family; every read covers all subscriptions
+    in one statement (ADR-1191 section 4: no statement per subscription and session)."""
     kept = {} if scope.shared is None else scope.shared
     org_key = ("org", scope.org, scope.platform is None, scope.now)
     reads = kept.get(org_key)
     if reads is None:
         reads = kept[org_key] = _org_reads(connection, scope)
     releases, rows, held, stale, readings = reads.releases, reads.rows, reads.held, reads.stale, reads.readings
-    device_key = ("device", *org_key, scope.device)
     # the drafts depend on the session only by its device (eligibility) and its model's family (`subscription_state`)
     drafts_key = ("drafts", *org_key, scope.device, scope.family)
     if drafts_key in kept:
         return list(kept[drafts_key])
-    eligible = kept.get(device_key)
-    if eligible is None:
-        owners = [release.owner for release, row in zip(releases, rows, strict=True) if row.verdict == summary.VERIFIED]
-        eligible = kept[device_key] = eligible_owners(connection, scope.device, owners)
+    owners = [release.owner for release, row in zip(releases, rows, strict=True) if row.verdict == summary.VERIFIED]
+    eligible = eligible_owners(connection, scope.device, owners)
     found = []
     for release, row in zip(releases, rows, strict=True):
         key = str(release.id)
@@ -1230,10 +1227,11 @@ class Pass:
         self.figures = urgency.Kept()
         self.holds = urgency_store.Holds()
         self.shared: dict[Any, Any] | None = None
-        """While `decide_again` decides for several sessions in one transaction: the organizations' subscriptions
-        as `_shared` reads them, by organization (`OrgReads`), and the owners among them each device may open, by
-        organization and device - none of it is written by a decision, so the sessions after the first read nothing
-        of it again. None outside such a pass: every decision reads them itself."""
+        """While `decide_again` decides for several sessions in one transaction, what no decision writes, read once:
+        the organizations' subscriptions as `_shared` reads them (`OrgReads`), the drafts per device and model family
+        with the owners the device may open (`_shared`), an owner's own record (`has_record`) and duplicate
+        account (`_walked`), the limits and the records on probation of the same keys (`candidates`), and that the
+        transaction holds the two locks of `pool`. None outside such a pass: every decision reads them itself."""
 
     def __call__(self, connection: Connection) -> PlatformState | None:
         if not self._found:
