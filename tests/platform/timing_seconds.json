@@ -26,7 +26,7 @@
   "hub/credentials/test_program_login_timing.py": 34.8,
   "hub/events/test_removed_timing.py": 30.6,
   "hub/glance/test_glance_timing.py": 12.0,
-  "hub/mainagents/test_volume.py": 26.1,
+  "hub/mainagents/test_volume.py": 34.0,
   "hub/models/test_access_none_timing.py": 33.6,
   "hub/models/test_program_limits_timing.py": 107.2,
   "hub/models/test_program_quota_timing.py": 98.4,
