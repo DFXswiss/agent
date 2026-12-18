@@ -138,7 +138,8 @@ OCCUPYING = occupancy.OCCUPYING
 _PENDING_STATES = ", ".join(f"'{state}'" for state in OCCUPYING)
 """`OCCUPYING` as the SQL literal list of the partial index `session_device_pending` (migration
 `20261218125813_admission_pending_and_release_marks`): written into `_rows` as literals, so the planner proves the
-index's predicate."""
+index's predicate; `test_the_pending_count_of_the_candidates_names_the_states_of_its_index`
+(`tests/platform/hub/scheduler/test_symmetric.py`) keeps the two equal."""
 _SOLD_CLASSES = ", ".join(f"'{name}'" for name, found in vm_size.CLASSES.items() if found.sold)
 SIZE_ALLOWS = vm_size.offered_sql("d", "w.session_vm_cpus")
 """SQL over a device `d` and the workgroup `w` of the work, whatever the switch `vm_classes`: the stored class of the
