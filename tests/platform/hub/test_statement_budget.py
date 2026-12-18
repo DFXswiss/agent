@@ -78,7 +78,7 @@ def test_the_collector_outlives_a_log_configuration_of_the_test(
     try:
         logging.config.dictConfig(own)
         assert [type(handler) for handler in timing.LOG.handlers] == [logging.StreamHandler]
-        assert slow_statements in timing.LOG.filters
+        assert statement_budget.ROUTER in timing.LOG.filters
         assert timing.LOG.propagate is False
         timing.LOG.warning(WRITTEN)
     finally:
@@ -288,6 +288,60 @@ def test_a_slow_statement_of_a_wider_fixture_fails_the_test_that_set_it_up(
     module_seed: None, slow_statements: statement_budget.SlowStatements
 ) -> None:
     slow_statements.take(_is("INSERT INTO module_seed VALUES (?)"))
+
+
+def _record(message: str) -> logging.LogRecord:
+    return logging.LogRecord(timing.LOGGER, logging.WARNING, __file__, 0, message, None, None)
+
+
+def test_a_slow_statement_outside_any_window_fails_the_next_test() -> None:
+    """At collection, between two tests or in a thread of an earlier test no window is open: the router keeps the
+    statement, and the next test's window takes it and fails on it."""
+    router = statement_budget.Router()
+    assert router.filter(_record(WRITTEN))
+    assert router.filter(_record("hub.load reason=heartbeat"))  # no slow statement
+    collector = statement_budget.SlowStatements()
+    router.open(collector)
+    assert collector.outside == [WRITTEN]
+    assert router.outside == []
+    assert router.filter(_record(WRITTEN))  # inside the window: the test's own
+    assert [record.getMessage() for record in collector.records] == [WRITTEN]
+    with pytest.raises(pytest.fail.Exception) as failed:
+        statement_budget.fail_on(collector)
+    assert f"  {WRITTEN} (made outside any test's window before this test)\n  {WRITTEN}" in str(failed.value)
+    router.close(collector)
+    assert router.filter(_record(WRITTEN))
+    assert len(collector.records) == 1
+    assert router.drain() == [WRITTEN]  # closed: kept for the next window again
+
+
+def test_a_slow_statement_after_the_last_test_fails_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`finish` hands what is left after the last test to the run: on the config, and to the controller of an xdist
+    worker in `workeroutput`; `tests/platform/conftest.py` sets the exit status and prints it."""
+    router = statement_budget.Router()
+    router.filter(_record(WRITTEN))
+    monkeypatch.setattr(statement_budget, "ROUTER", router)
+    config = SimpleNamespace(workeroutput={})
+    assert statement_budget.finish(config) == [WRITTEN]  # type: ignore[arg-type]
+    assert getattr(config, statement_budget.OUTSIDE_TESTS) == [WRITTEN]
+    assert config.workeroutput == {statement_budget.OUTSIDE_TESTS: [WRITTEN]}
+    assert statement_budget.finish(SimpleNamespace()) == []  # type: ignore[arg-type]
+
+
+def test_a_take_outside_the_tests_of_the_timing_machinery_fails_the_test() -> None:
+    """No hub test can take its own overrun away: `take` is only for `TAKERS`, and the fixture `slow_statements` is
+    refused elsewhere."""
+    elsewhere = SimpleNamespace(
+        stash=pytest.Stash(), path=statement_budget.HUB_TESTS / "tasks" / "test_x.py", user_properties=[]
+    )
+    assert not statement_budget.taker(elsewhere)  # type: ignore[arg-type]
+    assert statement_budget.taker(SimpleNamespace(path=statement_budget.HUB_TESTS / "core" / "test_timing.py"))  # type: ignore[arg-type]
+    collector = statement_budget.SlowStatements()
+    collector.filter(_record(WRITTEN))
+    collector.take(lambda text: True)
+    elsewhere.stash[statement_budget.COLLECTOR] = collector
+    with pytest.raises(pytest.fail.Exception, match="only the tests of the timing machinery may take"):
+        statement_budget.end(elsewhere)  # type: ignore[arg-type]
 
 
 def test_the_marker_names_its_fixture() -> None:

@@ -3,12 +3,16 @@
 
 The hub writes one `hub.statement` warning on the logger `agent_hub.timing` for every statement over
 `agent_hub.http.timing.BUDGET_SECONDS` (`statement_done`). A test never leaves such a line out, filters it or
-tolerates it. The hooks of `tests/platform/hub/conftest.py` attach a collector before the first fixture of a test is set
-up (`begin`) and check it after the last one is torn down (`end`): every record of that logger that names a slow
-statement while the test runs - in the setup and teardown of its fixtures of every scope, in its call, from any
-thread - counts, and the test fails with each statement, owner and duration. There is no tolerance, no retry and no
-marker that lets a test opt out. A hub process a test starts writes the same line to its stderr;
-`fail_on_slow_statements` fails the test on each such line of it, wherever it stands in the line.
+tolerates it. One filter of that logger (`ROUTER`) is installed for the whole hub run when
+`tests/platform/hub/conftest.py` is imported, before the hub's test files are collected. The hooks of that conftest open
+a test's window before the first fixture of the test is set up (`begin`) and close it after the last one is torn down
+(`end`): every record that names a slow statement while the window is open - in the setup and teardown of its fixtures
+of every scope, in its call, from any thread - fails the test with each statement, owner and duration. A record made
+while no window is open - at collection, between two tests, in a thread of an earlier test or a process-wide executor -
+fails the next test; one made after the last test fails the run (`finish`, with `pytest_sessionfinish` of
+`tests/platform/conftest.py`, also for xdist workers). There is no tolerance, no retry and no marker that lets a test
+opt out. A hub process a test starts writes the same line to its stderr; `fail_on_slow_statements` fails the test on
+each such line of it, wherever it stands in the line.
 
 **Fixture setup.** One kind of statement is told apart, and only when it is identified positively: a statement the code
 of a fixture runs to prepare or remove its data, outside any request and outside the test's call. Such code runs inside
@@ -23,7 +27,8 @@ under the marker, one of another thread that does not carry the marker. No patte
 
 Only a test of the timing machinery itself makes a statement slow on purpose (`pg_sleep` on the server) to prove that
 the line is written. It takes exactly the records it caused with `SlowStatements.take`, which fails when they are
-missing; every other record still fails the test.
+missing; every other record still fails the test. Only the files of `TAKERS` may take a record: the fixture
+`slow_statements` is refused elsewhere, and a `take` in any other test fails it (`end`).
 """
 
 from __future__ import annotations
@@ -36,6 +41,7 @@ import threading
 import warnings
 from collections.abc import Callable, Iterable, Iterator
 from contextvars import ContextVar
+from pathlib import Path
 
 import pytest
 
@@ -106,6 +112,10 @@ class SlowStatements(logging.Filter):
         self._lock_records = threading.Lock()
         self._records: list[logging.LogRecord] = []
         self._setup: list[tuple[str, logging.LogRecord]] = []
+        self.outside: list[str] = []
+        """The slow statements made outside any test's window before this test (`Router`): they fail it too."""
+        self.taken: list[str] = []
+        """The messages `take` removed: allowed only in `TAKERS` (`end`)."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if slow(record):
@@ -140,8 +150,60 @@ class SlowStatements(logging.Filter):
                 for record in found:
                     self._records.remove(record)
         messages = [record.getMessage() for record in found]
+        self.taken.extend(messages)
         assert len(messages) == count, f"expected {count} induced slow statement(s), found {messages}"
         return messages
+
+
+class Router(logging.Filter):
+    """The one filter of the timing logger for the whole hub run (`install`): it hands every slow statement to the
+    collector of the test whose window is open (`begin` to `end`), and keeps every one made while no window is open -
+    at collection, between two tests, in a thread of an earlier test or a process-wide executor, after the last test -
+    in `outside`. The next test fails on them (`begin`); what is left at the end of the run fails the run (`finish`).
+    It lets every record through."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._lock = threading.Lock()
+        self.current: SlowStatements | None = None
+        self.outside: list[logging.LogRecord] = []
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if slow(record):
+            with self._lock:
+                if self.current is not None:
+                    self.current.filter(record)  # classified in the thread and context that wrote it
+                else:
+                    self.outside.append(record)
+        return True
+
+    def open(self, collector: SlowStatements) -> None:
+        """Open the window of a test: the statements kept outside so far move to its collector."""
+        with self._lock:
+            collector.outside = [record.getMessage() for record in self.outside]
+            self.outside.clear()
+            self.current = collector
+
+    def close(self, collector: SlowStatements) -> None:
+        with self._lock:
+            if self.current is collector:
+                self.current = None
+
+    def drain(self) -> list[str]:
+        with self._lock:
+            messages = [record.getMessage() for record in self.outside]
+            self.outside.clear()
+        return messages
+
+
+ROUTER = Router()
+TAKERS = frozenset({"core/test_timing.py", "test_statement_budget.py"})
+"""The test files below `tests/platform/hub` that may `take` a record: the tests of the timing machinery and of this
+module, which make a statement slow on purpose. A `take` in any other test fails it (`end`)."""
+HUB_TESTS = Path(__file__).resolve().parent
+OUTSIDE_TESTS = "slow_statements_outside_tests"
+"""The key of the lines `finish` leaves: in `config.workeroutput` of an xdist worker, read by the controller
+(`tests/platform/conftest.py`), and the attribute of the config that run's summary prints."""
 
 
 def _always_warns(level: int) -> bool:
@@ -173,7 +235,7 @@ def detach(collector: SlowStatements) -> bool:
     timing.LOG.removeFilter(collector)
     if collector in _ATTACHED:
         _ATTACHED.remove(collector)
-    if _ATTACHED:
+    if _ATTACHED or ROUTER in timing.LOG.filters:
         timing.LOG.isEnabledFor = _always_warns  # type: ignore[method-assign]
     else:
         timing.LOG.__dict__.pop("isEnabledFor", None)
@@ -197,8 +259,9 @@ def fail_on(collector: SlowStatements, *, attached: bool = True) -> None:
     filter): each of the last two would hide every later overrun. A level or `logging.disable` cannot hide one
     (`_always_warns`)."""
     left = [record.getMessage() for record in collector.records]
-    if left:
-        pytest.fail(report(left), pytrace=False)
+    before = [f"{line} (made outside any test's window before this test)" for line in collector.outside]
+    if left or before:
+        pytest.fail(report(before + left), pytrace=False)
     if not attached:
         pytest.fail(f"the collector of slow statements was removed from {timing.LOGGER}: an overrun would be hidden")
     if timing.LOG.disabled:
@@ -218,21 +281,68 @@ def report_setup(collector: SlowStatements, item: pytest.Item | None = None) -> 
     return lines
 
 
+def install() -> None:
+    """Make `ROUTER` a filter of the timing logger for the rest of the run, with `_always_warns` (the import of
+    `tests/platform/hub/conftest.py`, before the hub's test files are collected)."""
+    if ROUTER not in timing.LOG.filters:
+        timing.LOG.addFilter(ROUTER)
+    timing.LOG.isEnabledFor = _always_warns  # type: ignore[method-assign]
+
+
+def router_in_place() -> bool:
+    return ROUTER in timing.LOG.filters and timing.LOG.__dict__.get("isEnabledFor") is _always_warns
+
+
 def begin(item: pytest.Item) -> None:
-    """Attach the collector of `item` before the first of its fixtures is set up (`pytest_runtest_setup`)."""
-    item.stash[COLLECTOR] = attach()
+    """Open the window of `item` before the first of its fixtures is set up (`pytest_runtest_setup`); it fails on
+    every slow statement made outside any window before it."""
+    install()
+    collector = SlowStatements()
+    ROUTER.open(collector)
+    item.stash[COLLECTOR] = collector
+
+
+def taker(item: pytest.Item) -> bool:
+    """`item` lies in a file of `TAKERS`."""
+    try:
+        return item.path.resolve().relative_to(HUB_TESTS).as_posix() in TAKERS
+    except ValueError:
+        return False
 
 
 def end(item: pytest.Item) -> None:
     """After the last fixture of `item` is torn down (`pytest_runtest_teardown`, also those of a wider scope that end
-    with it): report its fixture setup and fail it on every other slow statement (`fail_on`)."""
+    with it): close its window, report its fixture setup and fail it on every other slow statement (`fail_on`), on a
+    `take` outside `TAKERS`, and when the router was removed from the timing logger."""
     collector = item.stash.get(COLLECTOR, None)
     if collector is None:
         return
     del item.stash[COLLECTOR]
-    attached = detach(collector)
+    ROUTER.close(collector)
+    attached = router_in_place()
+    install()
     report_setup(collector, item)
+    if collector.taken and not taker(item):
+        pytest.fail(
+            "only the tests of the timing machinery may take a slow statement (statement_budget.TAKERS); this test "
+            "took:\n" + "\n".join(f"  {line}" for line in collector.taken),
+            pytrace=False,
+        )
     fail_on(collector, attached=attached)
+
+
+def finish(config: pytest.Config) -> list[str]:
+    """At the end of the run (`pytest_sessionfinish`): the slow statements made outside any window after the last
+    test, as failure lines. An xdist worker hands them to the controller in `config.workeroutput`; a run without
+    workers keeps them on the config. The caller fails the run on any."""
+    lines = ROUTER.drain()
+    if lines:
+        found = [*getattr(config, OUTSIDE_TESTS, []), *lines]
+        setattr(config, OUTSIDE_TESTS, found)
+        workeroutput = getattr(config, "workeroutput", None)
+        if isinstance(workeroutput, dict):
+            workeroutput[OUTSIDE_TESTS] = found
+    return lines
 
 
 def slow_lines(stderr: str | bytes) -> list[str]:

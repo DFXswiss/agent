@@ -15,6 +15,7 @@ from coverage import Coverage
 
 from agent_hub import features
 from tests.platform import feature_switches, timing_guard
+from tests.platform.hub import statement_budget
 
 # A thread a test starts has ended with the test's teardown (HOT-15, E-19): the hooks of the class check.
 from tests.platform.threadcheck import pytest_fixture_setup, pytest_runtest_setup, pytest_runtest_teardown
@@ -205,3 +206,28 @@ def pytest_ignore_collect(collection_path: Path, config: pytest.Config) -> bool 
     if config.inipath != PLATFORM_INI:
         return True
     return None
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node: object, error: object) -> None:
+    """The controller of xdist workers takes the hub statements over the budget a worker saw outside any test's window
+    after its last test (`tests/platform/hub/statement_budget.py`, `finish`)."""
+    found = getattr(node, "workeroutput", {}).get(statement_budget.OUTSIDE_TESTS, [])
+    if found:
+        config: pytest.Config = node.config  # type: ignore[attr-defined]
+        setattr(config, statement_budget.OUTSIDE_TESTS, [*getattr(config, statement_budget.OUTSIDE_TESTS, []), *found])
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    """Priority 1: a hub statement over the budget outside any test's window after the last test fails the run (a run
+    without workers and the controller of xdist workers alike; `tests/platform/hub/statement_budget.py`)."""
+    if getattr(session.config, statement_budget.OUTSIDE_TESTS, []) and session.exitstatus == pytest.ExitCode.OK:
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+def pytest_terminal_summary(terminalreporter: pytest.TerminalReporter) -> None:
+    found = getattr(terminalreporter.config, statement_budget.OUTSIDE_TESTS, [])
+    if found:
+        terminalreporter.section("hub statements over the budget outside any test (priority 1)", red=True)
+        terminalreporter.write_line(statement_budget.report(found))
