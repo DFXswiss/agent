@@ -7,7 +7,7 @@
 Producer: the hub; consumer: the web client and the agent tool.
 
 - `api/org-audit-verify.response.json` (`GET /v1/orgs/{org}/audit/verify`):
-  - optional `reads_waiting {waiting, oldest_at, refused}`: the first rows of reads that are committed but still wait for their place in the chain because a writer held the audit lock (`hub.audit_read_wait`, `agent_hub.audit.readwait.status`): how many wait now, the read time of the oldest of them (null when none waits), and how many the chain refused and keeps unchained.
+  - optional `reads_waiting {waiting, oldest_at}`: the first rows of reads that are committed but still wait for their place in the chain because a writer held the audit lock (`hub.audit_read_wait`, `agent_hub.audit.readwait.status`): how many wait now and the read time of the oldest of them (null when none waits).
   - They are no part of `head`, `unverified` or `state` until the read log's sweeper appends them.
   - Every hub of this change sends the field; a client that does not know it keeps reading the answer as before.
   - Fixtures: `valid/reads-waiting.json`, `invalid/reads-waiting-negative.json`.

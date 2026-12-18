@@ -18,7 +18,6 @@
   "anchor": null,
   "reads_waiting": {
     "waiting": 3,
-    "oldest_at": "2026-11-21T11:59:58.000Z",
-    "refused": 0
+    "oldest_at": "2026-11-21T11:59:58.000Z"
   }
 }

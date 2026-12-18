@@ -183,7 +183,7 @@
       ]
     },
     "reads_waiting": {
-      "description": "the first rows of reads that are committed but still wait for their place in the chain because a writer held the audit lock (hub.audit_read_wait, ADR-063 section 3 amendment of 2026-12-18): waiting the rows that wait now, oldest_at the read time of the oldest of them (null when none waits), refused the rows the chain refused and keeps unchained. Not part of head, unverified or state until appended. Sent by every hub since that change.",
+      "description": "the first rows of reads that are committed but still wait for their place in the chain because a writer held the audit lock (hub.audit_read_wait, ADR-063 section 3 amendment of 2026-12-18): waiting the rows that wait now, oldest_at the read time of the oldest of them (null when none waits). Not part of head, unverified or state until appended. Sent by every hub since that change.",
       "type": "object",
       "properties": {
         "waiting": {
@@ -198,15 +198,11 @@
               "type": "null"
             }
           ]
-        },
-        "refused": {
-          "$ref": "../common.json#/$defs/count"
         }
       },
       "required": [
         "waiting",
-        "oldest_at",
-        "refused"
+        "oldest_at"
       ],
       "additionalProperties": false
     },

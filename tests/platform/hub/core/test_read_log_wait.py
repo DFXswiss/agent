@@ -4,14 +4,15 @@ committed before `ReadLog.admit` returns, and the read log's sweeper appends it 
 (`agent_hub.audit.readwait`). In production a `GET /v1/orgs/{org}/pulls/open-counts` waited 3558 ms for that lock.
 
 Each test holds the lock in a real transaction of its own. The worker thread's executor is the outer block and the
-lock the inner one, so a regression that blocks `admit` fails on the bound of `future.result`, the lock is released
-when the inner block ends and the executor's exit then finds the thread done: the test fails, it never hangs."""
+lock the inner one, so a regression that blocks fails on the bound of `future.result`, the lock is released when the
+inner block ends and the executor's exit then finds the thread done: the test fails, it never hangs."""
 
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Iterator
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from typing import Any
 
@@ -28,7 +29,7 @@ from tests.platform.hub.conftest import FIXED_NOW
 from tests.platform.hub.core.test_read_log import make_row, stored
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
-WAITING = "SELECT id, action, chained_seq, refused_at FROM hub.audit_read_wait ORDER BY id"
+WAITING = "SELECT id, action, chained_seq FROM hub.audit_read_wait ORDER BY id"
 
 
 @contextmanager
@@ -49,6 +50,12 @@ def status(pool: Pool) -> dict[str, Any]:
         return readwait.status(connection)
 
 
+def still_waiting(future: Future[Any]) -> bool:
+    """The work of `future` has not ended after a moment: it waits for the lock the test holds."""
+    time.sleep(0.3)
+    return not future.done()
+
+
 def test_a_read_does_not_wait_for_the_audit_lock_and_is_chained_later(hub_pool: Pool) -> None:
     log = ReadLog(hub_pool)
     row = make_row()
@@ -57,9 +64,9 @@ def test_a_read_does_not_wait_for_the_audit_lock_and_is_chained_later(hub_pool: 
         worker.submit(log.admit, row).result(timeout=10)
         worker.submit(log.admit, row).result(timeout=10)  # a repeat in the window only counts
         # committed before the answer: the read's record, outside the chain while the lock is held
-        [(waiting_id, action, chained_seq, refused_at)] = waiting_rows(hub_pool)
-        assert (action, chained_seq, refused_at) == ("read.me", None, None)
-        assert status(hub_pool) == {"waiting": 1, "oldest_at": "2026-11-21T12:00:00.123Z", "refused": 0}
+        [(waiting_id, action, chained_seq)] = waiting_rows(hub_pool)
+        assert (action, chained_seq) == ("read.me", None)
+        assert status(hub_pool) == {"waiting": 1, "oldest_at": "2026-11-21T12:00:00.123Z"}
         # the sweeper does not wait for the lock either: nothing is appended, the window stays open
         assert worker.submit(log.flush, all_windows=False).result(timeout=10) == 0
         assert log.pending() == 1
@@ -71,8 +78,8 @@ def test_a_read_does_not_wait_for_the_audit_lock_and_is_chained_later(hub_pool: 
     assert (first.row.actor_id, first.row.at) == (row.actor_id, row.at)
     assert repeat.row.action == "audit.repeat"
     assert dict(repeat.row.detail) == {"action": "read.me", "repeats": 1, "first_seq": first.seq, "window_s": 300}
-    assert waiting_rows(hub_pool) == [(waiting_id, "read.me", first.seq, None)]
-    assert status(hub_pool) == {"waiting": 0, "oldest_at": None, "refused": 0}
+    assert waiting_rows(hub_pool) == [(waiting_id, "read.me", first.seq)]
+    assert status(hub_pool) == {"waiting": 0, "oldest_at": None}
     with hub_pool.connection() as connection:
         assert verify_chain(connection).ok
 
@@ -93,7 +100,7 @@ def test_a_row_waiting_from_another_process_is_appended_once(hub_pool: Pool) -> 
         worker.submit(first_log.admit, row).result(timeout=10)
         worker.submit(first_log.admit, row).result(timeout=10)
     assert other_log.flush() == 0  # the other process has no window, but appends the waiting row
-    assert readwait.chain(hub_pool, FIXED_NOW) == {}  # nothing waits any more
+    assert readwait.chain(hub_pool) == {}  # nothing waits any more
     assert readwait.chained(hub_pool, []) == {}
     assert first_log.flush() == 1
     with hub_pool.connection() as connection:
@@ -119,75 +126,75 @@ def test_an_outbox_read_counts_in_a_window_whose_first_row_waits(hub_pool: Pool)
 
 
 def test_more_waiting_windows_than_max_keys_wait_for_the_lock(hub_pool: Pool) -> None:
-    """A window ended beyond `max_keys` while its first row waits stays until its first row has its place; once more
-    windows wait than `max_keys`, the sweep waits for the lock (background work), so they stay bounded."""
+    """A window ended beyond `max_keys` while its first row waits stays until its first row has its place. Once more
+    windows wait than `max_keys`, the sweep waits for the lock (background work) - it does not end while the lock is
+    held - and then chains every waiting row, so the windows that wait stay bounded."""
     log = ReadLog(hub_pool, max_keys=1)
     first, second = make_row(), make_row(resource="me.devices")
-    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
-        worker.submit(log.admit, first).result(timeout=10)
-        worker.submit(log.admit, first).result(timeout=10)
-        worker.submit(log.admit, second).result(timeout=10)  # ends the first window early: it waits in `_ended`
-        assert log.pending() == 1
-    assert log.flush(all_windows=False) == 1  # two waiting windows, `max_keys` 1: the sweep chained them
-    actions = [item.row.action for item in stored(hub_pool)]
-    assert actions == ["read.me", "read.me.devices", "audit.repeat"]
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        with audit_lock_held(hub_pool):
+            worker.submit(log.admit, first).result(timeout=10)
+            worker.submit(log.admit, first).result(timeout=10)
+            worker.submit(log.admit, second).result(timeout=10)  # ends the first window early: it waits in `_ended`
+            assert log.pending() == 1
+            sweep = worker.submit(log.flush, all_windows=False)
+            assert still_waiting(sweep)  # two waiting windows, `max_keys` 1: the sweep waits for the lock
+        assert sweep.result(timeout=10) == 1
+    assert [item.row.action for item in stored(hub_pool)] == ["read.me", "read.me.devices", "audit.repeat"]
 
 
-def test_the_final_flush_chains_the_waiting_rows(hub_pool: Pool) -> None:
+def test_the_final_flush_waits_for_the_lock_and_chains_every_waiting_row(hub_pool: Pool) -> None:
+    """A stop drops no repeat count: its final flush waits for the lock (it does not end while the lock is held) and
+    then chains every waiting row, and every window's repeat names its first row's place."""
     log = ReadLog(hub_pool)
-    row = make_row()
-    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
-        worker.submit(log.admit, row).result(timeout=10)
-        worker.submit(log.admit, row).result(timeout=10)
-    assert log.flush(final=True) == 1
+    rows = [make_row(resource=resource) for resource in ("me", "me.devices", "me.agents")]
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        with audit_lock_held(hub_pool):
+            for row in rows:
+                worker.submit(log.admit, row).result(timeout=10)
+                worker.submit(log.admit, row).result(timeout=10)
+            final = worker.submit(log.flush, final=True)
+            assert still_waiting(final)
+        assert final.result(timeout=10) == 3
     assert log.pending() == 0
+    assert status(hub_pool) == {"waiting": 0, "oldest_at": None}
 
 
-def test_a_refused_waiting_row_holds_up_no_other(hub_pool: Pool, caplog: pytest.LogCaptureFixture) -> None:
-    """A waiting row whose form the chain no longer accepts (an action a later release removed) gets `refused_at`,
-    is logged and stays; the rows after it are appended."""
+def test_the_passes_go_on_until_no_row_waits(hub_pool: Pool) -> None:
+    log = ReadLog(hub_pool)
+    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
+        for resource in ("me", "me.devices", "me.agents"):
+            worker.submit(log.admit, make_row(resource=resource)).result(timeout=10)
+    found = readwait.chain_all(hub_pool, wait=False, batch=1)
+    assert len(found) == 3
+    assert [row[2] for row in waiting_rows(hub_pool)] == sorted(found.values())
+
+
+def test_a_row_this_release_cannot_append_waits_and_holds_up_no_other(
+    hub_pool: Pool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A waiting row of an action this release does not know (stored by a newer release before a rollback) is not read;
+    one of a known action whose form this release does not accept is logged and left out of this process's later passes.
+    Both stay waiting - nothing is marked for good - and the rows after them are appended."""
     with hub_pool.connection() as connection:
-        connection.execute(
-            "INSERT INTO hub.audit_read_wait (at, actor_kind, action, result, detail)"
-            " VALUES (%s, 'user', 'read.removed_by_a_later_release', 'ok', %s)",
-            (FIXED_NOW, Jsonb({})),
-        )
+        for action, detail in (("read.added_by_a_newer_release", {}), ("read.me", {"unexpected": 1})):
+            connection.execute(
+                "INSERT INTO hub.audit_read_wait (at, actor_kind, action, result, detail)"
+                " VALUES (%s, 'user', %s, 'ok', %s)",
+                (FIXED_NOW, action, Jsonb(detail)),
+            )
     log = ReadLog(hub_pool)
     with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
         worker.submit(log.admit, make_row()).result(timeout=10)
     with caplog.at_level(logging.ERROR, logger="agent_hub.readlog"):
-        found = readwait.chain(hub_pool, FIXED_NOW)
-    refused, appended = waiting_rows(hub_pool)
-    assert found[refused[0]] is readwait.REFUSED
-    assert (refused[2], refused[3]) == (None, FIXED_NOW)
-    assert appended[2] == found[appended[0]] is not None
-    assert "is refused by the chain" in caplog.text
-    assert status(hub_pool) == {"waiting": 0, "oldest_at": None, "refused": 1}
-    assert readwait.chained(hub_pool, [refused[0]]) == {refused[0]: None}
-
-
-def test_a_window_of_a_refused_first_row_writes_no_repeat(hub_pool: Pool, caplog: pytest.LogCaptureFixture) -> None:
-    """The whole path: the waiting first row's form no longer passes the chain's check (as after a release that removed
-    its action), the sweep refuses it in the database, and its window ends without a repeat row, logged."""
-    log = ReadLog(hub_pool)
-    row = make_row()
-    with ThreadPoolExecutor(max_workers=1) as worker, audit_lock_held(hub_pool):
-        worker.submit(log.admit, row).result(timeout=10)
-        worker.submit(log.admit, row).result(timeout=10)
-    [(waiting_id, *_rest)] = waiting_rows(hub_pool)
-    with hub_pool.connection() as connection:
-        connection.execute(
-            "UPDATE hub.audit_read_wait SET action = 'read.removed_by_a_later_release' WHERE id = %s", (waiting_id,)
-        )
-    with caplog.at_level(logging.ERROR, logger="agent_hub.readlog"):
-        assert log.flush() == 0
-    assert "is refused by the chain" in caplog.text
-    assert "1 repeats of a refused first row are not written" in caplog.text
-    assert log.pending() == 0
-    [(found_id, action, chained_seq, refused_at)] = waiting_rows(hub_pool)
-    assert (found_id, action, chained_seq) == (waiting_id, "read.removed_by_a_later_release", None)
-    assert refused_at is not None
-    assert stored(hub_pool) == []
+        found = readwait.chain(hub_pool)
+    newer, unaccepted, appended = waiting_rows(hub_pool)
+    assert (newer[2], unaccepted[2]) == (None, None)
+    assert found == {appended[0]: appended[2]}
+    assert "does not pass this release's check" in caplog.text
+    assert readwait.chain(hub_pool) == {}  # neither is read again by this process
+    assert status(hub_pool) == {"waiting": 2, "oldest_at": "2026-11-21T12:00:00.123Z"}
+    readwait._skipped.discard(unaccepted[0])  # another process's state for the next tests
 
 
 def test_a_failed_chain_pass_keeps_the_windows(
@@ -199,7 +206,7 @@ def test_a_failed_chain_pass_keeps_the_windows(
         worker.submit(log.admit, row).result(timeout=10)
         worker.submit(log.admit, row).result(timeout=10)
 
-    def broken(*_args: Any, **_kwargs: Any) -> dict[int, int | None]:
+    def broken(*_args: Any, **_kwargs: Any) -> dict[int, int]:
         raise RuntimeError("database gone")
 
     monkeypatch.setattr(readlog.readwait, "chain", broken)

@@ -90,7 +90,7 @@ def test_an_empty_audit(writer: psycopg.Connection[Any]) -> None:
         "swept": None,
         "proof": "full",
         "anchor": None,
-        "reads_waiting": {"waiting": 0, "oldest_at": None, "refused": 0},
+        "reads_waiting": {"waiting": 0, "oldest_at": None},
     }
 
 
@@ -112,7 +112,7 @@ def test_the_tail_and_the_sweep_verify_the_chain_in_steps(writer: psycopg.Connec
         "swept": {"started_at": format_time(T0), "seq": 7},
         "proof": "full",
         "anchor": None,
-        "reads_waiting": {"waiting": 0, "oldest_at": None, "refused": 0},
+        "reads_waiting": {"waiting": 0, "oldest_at": None},
     }
     # new rows: only the tail moves, the sweep is not due again before a day
     append(writer, 2)

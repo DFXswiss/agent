@@ -46,7 +46,7 @@ by its key in the same snapshot: `proof` is `from_anchor` (else `full`) and `anc
 needs the anchor's signature under the hub key, an anchor that does not verify makes `state` `broken`, and a newest
 checkpoint whose row the anchor's removal took holds by its signature alone (`checkpoint_valid` with the anchor).
 `reads_waiting` (`agent_hub.audit.readwait.status`, read in the same snapshot) says how many first rows of reads are
-committed but still wait for their place in the chain, since when, and how many the chain refused (ADR-063 section 3,
+committed but still wait for their place in the chain and since when (ADR-063 section 3,
 amendment of 2026-12-18); they are no part of `head`, `unverified` or `state` until they are appended.
 
 **Where the cursors start** (`chain_start`): at the row before `seq` 1 (`seq` 0, no hash), or at the signed anchor's

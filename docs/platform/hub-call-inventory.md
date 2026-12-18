@@ -486,7 +486,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `GET /v1/orgs/{org}/audit/verify`.
 - Slowest single call 16.3 ms at 12 million audit rows, 33.2 ms while the job `audit.verify` catches up (1 million rows); before, the route recomputed the chain per call: 19.4 s at 1 million rows.
 - Measured by #1312 (merged 2026-12-15), through the hub's application in a test process on a work VM with 4 cores.
-- Since #1653 the answer also reads `reads_waiting` (`agent_hub.audit.readwait.status`): one statement of three counts over the partial indexes of the waiting and of the refused rows of `hub.audit_read_wait`, never the chained rows; not measured yet, so the figures above are those of the answer without it.
+- Since #1653 the answer also reads `reads_waiting` (`agent_hub.audit.readwait.status`): one statement over the partial index of the waiting rows of `hub.audit_read_wait`, never the chained rows; not measured yet, so the figures above are those of the answer without it.
 
 ### M3
 
@@ -851,8 +851,10 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
   Every line also has 130 to 280 ms outside its statements, which that line did not break down; since #1653 it names `pool_wait_ms` and `thread_wait_ms`.
 - Production, a later line: 3829.9 ms, `db_ms=3582.9`, `pool_wait_ms=39.3`, `thread_wait_ms=199.3`; its `hub.statement` line names the statement `42389f250fe9` of `agent_hub/audit/chain.py`, the audit lock, at 3558 ms: the read log's first row waited for a writer of the chain.
   Repair (#1653, ADR-063 section 3 amendment of 2026-12-18): a read's first row takes the audit lock only with `pg_try_advisory_xact_lock` and otherwise waits in `hub.audit_read_wait` for the read log's sweeper; no read waits for the lock.
-  Not measured after the repair yet.
-  Open: `thread_wait_ms` of 199.3 ms is a wait for a worker thread of the hub process, not of this route; this repair does not touch it.
+  Measured with `tests/platform/hub/pulls/routes/test_open_counts_audit_lock_timing.py`: a writer holds the audit lock 2 s at a time throughout, every read is the first of its read-log key, 100 reads of a member at the volume above, in a work VM with 4 cores and PostgreSQL 16 on 2026-12-18.
+  Before, develop 5775d4e3: median 2012.7 ms, p95 2020.9 ms, slowest 2022.5 ms, 100 of 100 over 100 ms.
+  After, #1653: median 4.8 ms, p95 6.0 ms, slowest 6.7 ms, 0 of 100 over 100 ms; every read's row in the chain once the lock was free, and the chain verifies.
+  The `thread_wait_ms` of the same lines is a wait for a worker thread while device calls hold them all; #1697 repairs it (V22).
 
 ### M42
 

@@ -152,12 +152,12 @@ The contracts change additively (`contracts/changes/KOR-40.md`).
   What changes: under contention the row's place in the chain comes after rows of writers that committed meanwhile,
   so its `seq` order can differ from its `at` order by the seconds the lock was held, and between the answer and that
   pass the record is a committed row of `hub.audit_read_wait`, outside the hash chain.
-  `GET /v1/orgs/{org}/audit/verify` names those rows (`reads_waiting`: how many wait, since when, how many refused).
-  A stop drops no repeat count: its final flush waits for the lock to chain the waiting rows, as its repeat rows always
+  `GET /v1/orgs/{org}/audit/verify` names those rows (`reads_waiting`: how many wait and since when).
+  A stop drops no repeat count: its final flush waits for the lock, pass after pass, until no waiting row is left, as its repeat rows always
   did; a sweep with more waiting windows than `MAX_KEYS` waits too, so the windows that wait stay bounded.
-  A waiting row whose form the chain no longer accepts (an action a later release removed) gets `refused_at`, is logged
-  and stays in the table as the read's record, so it never holds up the rows after it; its repeat count is logged as
-  not written.
+  A pass reads only the rows whose action its release knows and checks each again: a row it cannot append (an action
+  of a newer release before a rollback, a form it does not accept) is logged and stays waiting for a release that can,
+  without holding up the rows after it; nothing is marked for good.
   The write log's rows (`request.write`, `request.refused`) and the first rows of the reads a runner reports through
   its outbox are appended as before; an outbox read counts in a window whose first row waits, like in any other.
 

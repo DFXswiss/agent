@@ -7,7 +7,6 @@
   "checkpoint": null,
   "reads_waiting": {
     "waiting": -1,
-    "oldest_at": null,
-    "refused": 0
+    "oldest_at": null
   }
 }
