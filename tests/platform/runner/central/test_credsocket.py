@@ -1,6 +1,6 @@
 """The credentials of an external image rule from the secrets socket of the executor's own device
-(`agent_runner.central.credsocket`; ADR-538 section 4c, amendment of #1632): a fake of DFXServer/dfxcore's `serve.sh`
-answers on a real Unix socket, and every way the socket can fail refuses - never a fall back."""
+(`agent_runner.central.credsocket`; ADR-538 section 4c, amendment of #1632): a fake of the socket's `serve.sh` answers
+on a real Unix socket, and every way the socket can fail refuses - never a fall back."""
 
 from __future__ import annotations
 
@@ -70,8 +70,8 @@ def short_dir() -> Iterator[Path]:
 
 @contextlib.contextmanager
 def served(data: bytes | None, *, mode: int = 0o600, hold: threading.Event | None = None) -> Iterator[Path]:
-    """A fake of dfxcore's `serve.sh`: every connection gets `data` and is closed (None: closed at once, as `serve.sh`
-    on a failure of its own); with `hold`, the answer waits for it."""
+    """A fake of the socket's `serve.sh`: every connection gets `data` and is closed (None: closed at once, as
+    `serve.sh` on a failure of its own); with `hold`, the answer waits for it."""
     with short_dir() as directory:
         path = directory / "builds.sock"
         server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)

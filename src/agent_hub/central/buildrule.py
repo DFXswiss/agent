@@ -117,7 +117,7 @@ SOCKET_VALUES = ("registry_token", "registry_username", "signing_key", "app_key"
 """The values an external rule reads from the socket, each by the name `credentials` gives it."""
 CREDENTIAL_NAMES = frozenset({"source", "app_id", "token_host", *SOCKET_VALUES})
 SOCKET_NAME_RE = re.compile(r"^[A-Z_][A-Z0-9_]{0,63}$")
-"""The name of a value on the secrets socket (the `NAME` of its `NAME=value` line, DFXServer/dfxcore `serve.sh`)."""
+"""The name of a value on the secrets socket (the `NAME` of a `NAME=value` line its `serve.sh` writes)."""
 MAX_APP_ID = 2**53 - 1
 PATH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}(/[A-Za-z0-9][A-Za-z0-9._-]{0,99}){0,9}$")
 """The recipe directory of an external rule: segments that start with a letter or digit, never `..`."""

@@ -342,8 +342,8 @@ It builds a third party's source from a recipe directory of the rule's repositor
 `build.conf` may hold blank lines and `#` comments of any UTF-8 text; each value is `KEY=VALUE` without quotes or blank space, and `IMAGE` names the repository without tag or digest.
 The build passes `--build-arg CARGO_BUILD_JOBS=<cores of the build VM>`, which a recipe that declares `ARG CARGO_BUILD_JOBS` uses and every other recipe ignores.
 
-Example, the rule `breez-lnurl`: DFXServer/dfxcore, branch `develop`, path `infrastructure/images/breez-lnurl`, whose `build.conf` at ccac3706 holds `REPO=https://github.com/breez/spark-sdk.git`, `TAG=0.28.3`, `COMMIT=a273276885f94cdc52366b9c85993648cd1d7445`, `REVISION=1`, `IMAGE=dfxswiss/breez-lnurl`.
-Its revision tag is `0.28.3-a2732768-r1`; the older recipe `infrastructure/dfxcoredev/breez-lnurl/build.conf` keeps its local image name on purpose and is no recipe of a rule.
+Example, the rule `breez-lnurl`: the operator's recipe repository, branch `develop`, path `infrastructure/images/breez-lnurl`, whose `build.conf` at ccac3706 holds `REPO=https://github.com/breez/spark-sdk.git`, `TAG=0.28.3`, `COMMIT=a273276885f94cdc52366b9c85993648cd1d7445`, `REVISION=1`, `IMAGE=dfxswiss/breez-lnurl`.
+Its revision tag is `0.28.3-a2732768-r1`; an older `build.conf` of the same image elsewhere in that repository keeps its local image name on purpose and is no recipe of a rule.
 
 ```sh
 agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <label> --kind external \
@@ -383,18 +383,18 @@ After a new central executor is named (section 4), run each `secret` command aga
 ## 9a. The credentials of the external image rules: the executor device's secrets socket
 
 Under the DFX credentials rule (DFXServer/server `docs/policy/credentials.md`) the four values of an external image rule - the registry token, its account, the image signing key and the private key of the builds' GitHub App - exist once, encrypted for exactly one recipient: the attested YubiKey of the central executor's own device.
-They use DFX's established per-device mechanism of DFXServer/dfxcore ([`secrets/README.md`](https://github.com/DFXServer/dfxcore/blob/develop/secrets/README.md)).
-One age file per value; a launchd LaunchDaemon on the Mac decrypts them per connection with the YubiKey and serves `NAME=value` lines on a Unix socket (`bin/serve.sh`), plaintext only in memory ([runbook of dfxcorestg](https://github.com/DFXServer/dfxcore/blob/develop/infrastructure/dfxcorestg/secrets-socket/README.md)).
+They use DFX's established per-device mechanism of the operator's per-device secrets repository (its `secrets/README.md`).
+One age file per value; a launchd LaunchDaemon on the Mac decrypts them per connection with the YubiKey and serves `NAME=value` lines on a Unix socket (`bin/serve.sh`), plaintext only in memory (the secrets-socket runbook of a device there).
 No value goes to the hub (not even sealed), to the Vault or to a GitHub secret, and the executor never falls back to a central secret.
 
 **The gap (2026-12-18).**
 The central executor runs on the hub host (D-538-2), a Lima VM on a Mac Studio (section 1).
-That device has no entry `secrets/devices/<device>` in DFXServer/dfxcore (no attested YubiKey recipient: no `device.conf`, `recipient.txt` or attestation), no age ciphertexts of the four values, and no secrets socket or LaunchDaemon, and the executor's `BUILD_CREDENTIALS_SOCKET` is unset.
+That device has no entry `secrets/devices/<device>` in the operator's per-device secrets repository (no attested YubiKey recipient: no `device.conf`, `recipient.txt` or attestation), no age ciphertexts of the four values, and no secrets socket or LaunchDaemon, and the executor's `BUILD_CREDENTIALS_SOCKET` is unset.
 So every step of an external rule is refused (`credential_socket_unavailable`) and nothing is built or published until an admin carries out the steps below; the branch rules are unaffected.
 
-**Steps of an admin** (in DFXServer/dfxcore, each by a pull request there, as its runbooks do for dfxcorestg, dfxcoredev and dfxcoreprd):
+**Steps of an admin** (in the operator's per-device secrets repository, each by a pull request there, as its runbooks do for the devices enrolled already):
 
-1. The device's attested age recipient: a YubiKey at the Mac of the hub host, a P-256 key generated in a retired PIV slot (normally 82) with `age-plugin-yubikey --type tag`, PIN policy ONCE, touch policy NEVER ([dfxcorestg runbook step 2](https://github.com/DFXServer/dfxcore/blob/develop/infrastructure/dfxcorestg/secrets-socket/README.md)).
+1. The device's attested age recipient: a YubiKey at the Mac of the hub host, a P-256 key generated in a retired PIV slot (normally 82) with `age-plugin-yubikey --type tag`, PIN policy ONCE, touch policy NEVER (step 2 of the secrets-socket runbook of an enrolled device there).
    Then, by one pull request, `secrets/devices/<device>/device.conf` (device, YubiKey model, serial, firmware, `AGE_SLOT`, `AGE_TYPE=tag`, the policies), `recipient.txt` (exactly one `age1tag1…`), `attestation/slot.pem` and `attestation/f9.pem`, checked by the layout test.
 2. The registry token and its account, each by `add-secret` for that device into one stack (for example `secrets/<device>/image-builds/`), from a pipe, never as an argument.
    `<command that prints the token> | secrets/bin/add-secret <device> image-builds REGISTRY_TOKEN`, and the same for `REGISTRY_USERNAME`; the token is a new one, issued at the registry for this executor only, with read and write on exactly the images of the external rules.
@@ -409,7 +409,7 @@ So every step of an external rule is refused (`credential_socket_unavailable`) a
 - Check: a waiting build of an external rule leaves the reason `no_socket_executor` and goes to `judge` (`SELECT state, reason FROM hub.central_build WHERE label = '<label>' ORDER BY n DESC LIMIT 1`), and `judge` reports no `credential_socket_unavailable`.
 - Way back: the setting removed and the runner restarted; every step of an external rule is refused again, nothing else changes.
 - A value is replaced with `add-secret --replace` and needs no restart: the socket decrypts at each connection.
-- A lost or broken YubiKey: [`secrets/README.md` § Ein Empfänger je Gerät](https://github.com/DFXServer/dfxcore/blob/develop/secrets/README.md#ein-empfänger-je-gerät): a new key, new values issued at the registry, at GitHub and a new signing key, the old ones revoked.
+- A lost or broken YubiKey, as that repository's `secrets/README.md` prescribes for one recipient per device: a new key, new values issued at the registry, at GitHub and a new signing key, the old ones revoked.
 
 ## 10. Image builds: the loop at the hub (P4, Q3, part B)
 

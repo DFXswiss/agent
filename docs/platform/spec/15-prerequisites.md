@@ -297,19 +297,19 @@ packages that add them.
   - Where: step of a central image build of an external image rule (`POST /v1/device/central-builds/steps`, reason of `error`)
   - Class: `technical`
   - Why it is needed: the secrets socket of the executor's device holds no value, or an empty one, under a name the rule's `credentials` give; the credentials of an external rule come only from that per-device socket, never from the hub (ADR-538 §4c point 11, the DFX credentials rule)
-  - Handling: the step the platform starts (E-05): an admin adds the value for the executor's device in DFXServer/dfxcore (`secrets/bin/add-secret`, runbook central-executor.md section 9a), and the next head is built
+  - Handling: the step the platform starts (E-05): an admin adds the value for the executor's device in the operator's per-device secrets repository (`secrets/bin/add-secret`, runbook central-executor.md section 9a), and the next head is built
   - Started by: operator
 - Code: `credential_socket_invalid`
   - Where: step of a central image build of an external image rule (`POST /v1/device/central-builds/steps`, reason of `error`)
   - Class: `technical`
   - Why it is needed: the secrets socket answered out of form (no UTF-8, no final line break, a line that is no `NAME=value`, a name twice), or a named value is out of the form its use needs (a token with a blank, a key that is no base64 of a PEM key, a signing key that is no ECDSA P-256 key) (ADR-538 §4c point 11)
-  - Handling: the step the platform starts (E-05): an admin replaces the value with `add-secret --replace` in DFXServer/dfxcore (runbook central-executor.md section 9a), and the next head is built
+  - Handling: the step the platform starts (E-05): an admin replaces the value with `add-secret --replace` in the operator's per-device secrets repository (runbook central-executor.md section 9a), and the next head is built
   - Started by: operator
 - Code: `credential_socket_unavailable`
   - Where: step of a central image build of an external image rule (`POST /v1/device/central-builds/steps`, reason of `error`)
   - Class: `technical`
   - Why it is needed: `BUILD_CREDENTIALS_SOCKET` is unset, or its path is missing, no socket, of another owner, open to others, in a directory others may write, or the socket did not answer completely in time or answered nothing; without that per-device socket nothing of an external rule is built, and nothing falls back to a central secret (ADR-538 §4c point 11)
-  - Handling: the step the platform starts (E-05): an admin enrolls the executor's device in DFXServer/dfxcore and provisions its secrets socket and the setting (runbook central-executor.md section 9a), and the next head is built
+  - Handling: the step the platform starts (E-05): an admin enrolls the executor's device in the operator's per-device secrets repository and provisions its secrets socket and the setting (runbook central-executor.md section 9a), and the next head is built
   - Started by: operator
 - Code: `credit_exhausted`
   - Where: task wait, session suspension, operation

@@ -990,7 +990,7 @@ Until then they stay with the CI controller on the pool device, which takes no b
 - A build rule with `kind` `external` builds them; the branch rule stays unchanged and the default (a rule without `kind`).
 - Its fields: those of a branch rule without `tag`, plus `path` (the recipe directory with `Dockerfile` and `build.conf`), `sources` (the signed allowlist of the source git URLs), `fail_on` (the lowest severity of a scan finding that refuses the image, default `critical`) and `credentials` (where its credentials are read, below); 04-crypto.md §4.15i.
 - **Credentials** (the DFX credentials rule, DFXServer/server `docs/policy/credentials.md`): the registry token and its account, the image signing key and the private key of the builds' App come only from the secrets socket of the central executor's own device.
-- That socket is DFX's per-device mechanism of DFXServer/dfxcore (`secrets/README.md`): one age file per value, encrypted for exactly one recipient, the attested YubiKey of that device (`secrets/devices/<device>/`: `device.conf`, `recipient.txt`, `attestation/`).
+- That socket is DFX's per-device mechanism of the operator's per-device secrets repository (`secrets/README.md`): one age file per value, encrypted for exactly one recipient, the attested YubiKey of that device (`secrets/devices/<device>/`: `device.conf`, `recipient.txt`, `attestation/`).
   A daemon of the device (on its Macs a launchd LaunchDaemon, `serve.sh`) decrypts them per connection and serves them as `NAME=value` lines on a Unix socket, plaintext only in memory.
 - The rule's `credentials` are `{source: "socket", app_id, token_host, registry_token, registry_username, signing_key, app_key}`: the source, the App's numeric ID, the registry's token host and the names of the four values on that socket; the rule names no value.
 - The executor reads them at each step from the socket of its setting `BUILD_CREDENTIALS_SOCKET` (unset by default) into memory only, never to disk, never into a log line (`agent_runner.central.credsocket`); the keys travel as the base64 of their PEM text in one line.
@@ -1002,7 +1002,7 @@ Until then they stay with the CI controller on the pool device, which takes no b
 - The hub needs no record for it either: an external rule's `app` and `registry` name the App's slug and the registry host, no central secret.
   An executor announces `central.builds.socket` next to `central.builds` only while its socket is set and passes the checks above (`buildrun.socket_ready`); that announcement is the hub's one signal to start an external rule's `judge` there, while a branch rule still needs an executor that holds its two records.
   Without such an executor the build waits with the reason `no_socket_executor`, shown once (`agent_hub.centralbuilds.store.executor_for`).
-- **Gap** (2026-12-18): the central executor's device, the hub host (D-538-2), has no entry `secrets/devices/<device>` in DFXServer/dfxcore (no attested YubiKey recipient), no age ciphertexts of these four values and no secrets socket or daemon.
+- **Gap** (2026-12-18): the central executor's device, the hub host (D-538-2), has no entry `secrets/devices/<device>` in the operator's per-device secrets repository (no attested YubiKey recipient), no age ciphertexts of these four values and no secrets socket or daemon.
   So nothing of an external rule can be built or published until an admin enrolls it (central-executor.md section 9a).
 - `build.conf` holds `REPO`, `TAG`, `COMMIT` (40 hex), `REVISION` and `IMAGE`, read as text and never sourced.
 - Before the build the executor checks: `REPO` on the signed allowlist, `IMAGE` the rule's image, `TAG` resolving peeled to `COMMIT` on the source remote, every image the Dockerfile builds on or copies from pinned by `@sha256:` digest or an earlier stage, and every cargo build `--locked`.
@@ -1017,7 +1017,7 @@ Until then they stay with the CI controller on the pool device, which takes no b
 - It reports the digest and the tag with `published`; the hub keeps them on the row, in the audit row `central_build.state` and in `published` of `GET /v1/platform/build-rules`, so a consumer pins exactly that digest and promotes it unchanged; nothing is built again per environment.
 - A head whose revision tag exists is `unchanged`: a recipe change builds only with a new `REVISION` (or `TAG` and `COMMIT`).
 - Residual (section 8): the SBOM and the scan come from the build VM on a runner device, whose host could forge them as it could forge the image itself; the signature names what the executor checked, not what a compromised device built.
-- Release order: the hub (migration `20261218133619_central_build_external`), the runner devices, the central executor; the operator's steps are central-executor.md sections 9 (step 6), 9a (the device's enrollment in DFXServer/dfxcore) and 10, each with its way back.
+- Release order: the hub (migration `20261218133619_central_build_external`), the runner devices, the central executor; the operator's steps are central-executor.md sections 9 (step 6), 9a (the device's enrollment in the operator's per-device secrets repository) and 10, each with its way back.
 
 ### 5. Migration of existing data
 

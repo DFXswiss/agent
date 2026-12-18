@@ -316,7 +316,7 @@ CPU and disk.
     While one is missing or the TLS material does not load the executor announces no `central.builds` (`agent_runner.central.buildseams.channel_ready`)
 - Name: `BUILD_CREDENTIALS_SOCKET`
   - Default: empty
-  - Notes: amendment of #1632, a central executor only (refused on org devices), an absolute path: the secrets socket of the executor's own device, DFX's per-device mechanism of DFXServer/dfxcore (one age file per value for the attested YubiKey of that device, served as `NAME=value` lines).
+  - Notes: amendment of #1632, a central executor only (refused on org devices), an absolute path: the secrets socket of the executor's own device, DFX's per-device mechanism of the operator's per-device secrets repository (one age file per value for the attested YubiKey of that device, served as `NAME=value` lines).
     An external image rule reads its credentials there at each step, into memory only (`agent_runner.central.credsocket`); unset, or a socket that is missing, no socket, of another owner, open to others or does not answer, refuses every step of such a rule, which never falls back to a central secret.
     While the builds are configured and the socket passes those checks, the executor announces `central.builds.socket`, by which alone the hub gives it an external rule
 - Name: `MAC_MDM_COMMAND` / `MAC_OPERATORS`

@@ -334,7 +334,7 @@ class Config:
     build_credentials_socket: Path | None = None
     """`BUILD_CREDENTIALS_SOCKET`: the secrets socket of this central executor's own device, where an external image
     rule's credentials are read at each step (`agent_runner.central.credsocket`; DFX's per-device age and YubiKey
-    mechanism of DFXServer/dfxcore). Unset: every step of an external rule is refused
+    mechanism of the operator's per-device secrets repository). Unset: every step of an external rule is refused
     (`credential_socket_unavailable`); its credentials never come from the central records."""
     operator_subscription_orgs: frozenset[str] = frozenset()
     """Organizations whose sessions may use the operator's subscriptions; only together with the directory."""

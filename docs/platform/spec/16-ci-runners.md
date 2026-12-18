@@ -2923,5 +2923,5 @@ Tests:
 - `tests/platform/runner/central/test_archive.py`: the archive channel of both ends, its refusals and a real TLS front;
 - `tests/platform/runner/central/test_external.py`, `test_builds_external.py`: the external rules' checks and steps;
 - `tests/platform/runner/ci/test_signing.py`: the signature and the immutable revision tag; `test_signing_registry.py` (live): the same against a local `registry:2`, verified with `cosign`;
-- `tests/platform/runner/central/test_credsocket.py`: the secrets socket against a fake of dfxcore's `serve.sh`, and every refusal;
+- `tests/platform/runner/central/test_credsocket.py`: the secrets socket against a fake of the secrets repository's `serve.sh`, and every refusal;
 - `tests/platform/hub/central/test_build_rules_external.py`: the format, the store and the operator's commands.

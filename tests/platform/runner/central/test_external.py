@@ -54,7 +54,7 @@ def test_build_conf_is_read_as_text_and_checked() -> None:
 
 
 def test_build_conf_comments_may_hold_any_text() -> None:
-    """The recipe of DFXServer/dfxcore at ccac3706 comments its keys in German (`Schlüssel`): a comment is any UTF-8
+    """The real recipe at ccac3706 comments its keys in German (`Schlüssel`): a comment is any UTF-8
     text, while every value keeps its ASCII form."""
     commented = "# Quelle des Abbilds, eine Zeile je Schlüssel; nie per source gelesen.\n".encode() + CONF
     assert external.parse_conf(commented) == external.parse_conf(CONF)

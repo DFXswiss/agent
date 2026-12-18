@@ -1,28 +1,28 @@
 """The credentials of an external image rule, read from the secrets socket of the central executor's own device
 (ADR-538 section 4c, amendment of #1632; the DFX credentials rule, DFXServer/server `docs/policy/credentials.md`).
 
-DFX keeps the secrets of a device in DFXServer/dfxcore (`secrets/README.md`): one age file per value, encrypted for
-exactly one recipient, the attested YubiKey of that device (`secrets/devices/<device>/`: `device.conf`,
-`recipient.txt`, `attestation/`). A daemon of the device (on its Macs a launchd LaunchDaemon,
+DFX keeps the secrets of a device in the operator's per-device secrets repository (`secrets/README.md`): one age file
+per value, encrypted for exactly one recipient, the attested YubiKey of that device (`secrets/devices/<device>/`:
+`device.conf`, `recipient.txt`, `attestation/`). A daemon of the device (on its Macs a launchd LaunchDaemon,
 `infrastructure/<device>/secrets-socket/bin/serve.sh`) decrypts them for each connection and answers every value of
 its stack as `NAME=value` lines on a Unix socket; the plaintext is only in memory, and a failure answers nothing. This
-module is the executor's client of that socket, the same reading as dfxcore's own clients (`container/fetch.js`,
-`container/files.py`):
+module is the executor's client of that socket, the same reading as the secrets repository's own clients
+(`container/fetch.js`, `container/files.py`):
 
 - **Where** (`read`): the path of the executor's setting `BUILD_CREDENTIALS_SOCKET`
   (`RunnerConfig.build_credentials_socket`). Unset is refused. The path must be a socket itself (no link to one),
   owned by this process's user and open to nobody else (no permission bit for group or others), in a directory owned by
   this user or root that nobody else may write.
-- **The answer**: one connection, at most `MAX_BYTES` within `TIMEOUT_S` (dfxcore's clients wait as long: two
-  connections at once share the device's one YubiKey, `serve.sh`'s lock). It is UTF-8, ends with a line break, and
-  every line is `NAME=value` with a name of `NAME_RE` and a value without CR or NUL, each name once.
+- **The answer**: one connection, at most `MAX_BYTES` within `TIMEOUT_S` (the secrets repository's clients wait as
+  long: two connections at once share the device's one YubiKey, `serve.sh`'s lock). It is UTF-8, ends with a line
+  break, and every line is `NAME=value` with a name of `NAME_RE` and a value without CR or NUL, each name once.
 - **What is kept**: only the values the rule names (`agent_hub.central.buildrule`, `credentials`); every other value of
   the answer and the raw answer are dropped before `read` returns. Nothing is written to a file, and no value enters an
   error, a log line or a report: a refusal names its code only.
 - **The forms of the values** (`external`): the registry token and its account one printable line each
   (`TOKEN_RE`); the signing key (an unencrypted ECDSA P-256 key) and the build App's private key each the standard
   base64 of its PEM text in one line, because the socket carries one line per value (`base64 -w0 key.pem` piped into
-  dfxcore's `secrets/bin/add-secret`).
+  the secrets repository's `secrets/bin/add-secret`).
 
 Every failure is a refusal of the step, never a fall back to another source (the executor holds central records for
 the branch rules only, and an external rule never reads them):
@@ -59,9 +59,9 @@ INVALID = "credential_socket_invalid"
 MISSING = "credential_missing"
 """The refusal of a step whose socket holds no value, or an empty one, under a name the rule gives."""
 MAX_BYTES = 1024 * 1024
-"""The largest answer taken, as dfxcore's `fetch.js` and `files.py`."""
+"""The largest answer taken, as the secrets repository's `fetch.js` and `files.py`."""
 TIMEOUT_S = 180.0
-"""How long one answer may take, as dfxcore's `fetch.js` and `files.py` wait."""
+"""How long one answer may take, as the secrets repository's `fetch.js` and `files.py` wait."""
 NAME_RE = re.compile(r"^[A-Z_][A-Z0-9_]*$")
 LINE_RE = re.compile(r"^([A-Z_][A-Z0-9_]*)=([^\r\n\x00]*)$")
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
