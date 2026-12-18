@@ -364,6 +364,9 @@ Mandatory owner rules of priority 1 for DFXswiss/agent, in the owner's words:
 
 The sections "The frontend shows what the database holds", "Every page within 100 ms" and "Every hub call within 100 ms" below apply these rules; where they are stricter, they stay as they are.
 
+Open deviation for the owner to decide: the agent pairing of an existing account posts the handover secret from the browser to the local agent's loopback listener `http://127.0.0.1:<port>/agent-pairing` ([11-agent-access.md](docs/platform/spec/11-agent-access.md) sections 5.1 and 8.2), not through the Agent API.
+It stays as it is only until the owner grants it as an exception or orders it rebuilt; being named here is no exemption, and no new frontend access outside the Agent API may follow it.
+
 ## The frontend shows what the database holds
 
 Owner rule of 2026-12-10, binding for `web/`, `native/` and the hub routes they read: "Das Frontend zeigt an, was in der Datenbank steht.
@@ -372,6 +375,7 @@ Nichts anderes.
 Wenn das heute nicht der Fall ist, dann ist das ein Bug."
 
 - The client reads data and runs operations only through the Agent API, in every view including live dashboards; it never calls GitHub, another external service, a local proxy or another data source ("Priority 1 owner rules" above).
+  The loopback handover of the agent pairing is the open deviation named there.
 - Every value a page shows comes from the hub's answer, and the hub reads it from the database at request time.
   The hub answers from no in-memory copy that can differ from the database.
 - The client computes no figure, total, count or state of its own, keeps no copy of a hub answer across loads (no module-level or `WeakMap` cache, no "kept answer" reused by version), and reloads everything it shows with the data, also what it loaded once before.
