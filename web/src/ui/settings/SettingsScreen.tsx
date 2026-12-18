@@ -9,8 +9,9 @@
 // former address `/settings#<section>` of a section that is on another page now leads there (`formerTarget`). An address
 // with the anchor of a section (`#settings-<id>`, `sectionAnchor`, as the credential list's link to the section
 // "Telegram") scrolls that section into view once it is on the page, also after lazy sections rendered
-// (`useHashScroll`).
-import { useRef, useState } from 'react';
+// (`useHashScroll`). A page with sections in a second column (`SECOND_COLUMN`) shows their cards beside the others from
+// `lg` on, one column below it (ADR-796 C2).
+import { type ReactNode, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { featureCheck } from '../../core/work/features';
 import { settingsSections, shownSections, type SettingsSection } from '../registries/settings-sections';
@@ -18,7 +19,7 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { signOutHere } from '../push/start';
 import { useAppEnv } from '../shell/context';
-import { formerTarget, PAGE_TITLES, sectionAnchor, type SettingsPage } from './pages';
+import { formerTarget, PAGE_TITLES, SECOND_COLUMN, sectionAnchor, type SettingsPage } from './pages';
 import { useHashScroll } from './useHashScroll';
 import { PAGE, PageHead } from '../calm/Page';
 import { CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, COUNT, QUIET, TOOLS } from '../screens/task/look';
@@ -45,6 +46,15 @@ export function SettingsScreen({
   const title = t(PAGE_TITLES[page]);
   // the one section of a page that has the page's name is the page itself: no second heading of that name below it
   const alone = shown.length === 1 && t(shown[0]!.titleKey) === title;
+  // a page with a second column on a wide screen (`SECOND_COLUMN`): its sections after the others, the first of them
+  // starting the second column (ADR-796 C2)
+  const aside = SECOND_COLUMN[page] ?? [];
+  const second = shown.filter((section) => aside.includes(section.id));
+  const columns = second.length > 0 && second.length < shown.length;
+  const ordered = columns ? [...shown.filter((section) => !aside.includes(section.id)), ...second] : shown;
+  /** The card's place in the two columns: whole in one column, the first of `SECOND_COLUMN` starting the second. */
+  const place = (id: string) =>
+    columns ? ` lg:mb-6 lg:break-inside-avoid${id === second[0]!.id ? ' lg:break-before-column' : ''}` : '';
   const signOut = async () => {
     setLeaving(true);
     await signOutHere(app);
@@ -67,82 +77,118 @@ export function SettingsScreen({
         </button>
       </>
     ) : undefined;
+  // one column below `lg`; from `lg` two, the second starting with the first section of `SECOND_COLUMN`
+  const wrap = (cards: ReactNode) =>
+    columns ? (
+      <div className="flex flex-col gap-6 lg:block lg:columns-2 lg:gap-x-6" data-testid="settings.columns">
+        {cards}
+      </div>
+    ) : (
+      cards
+    );
   return (
-    <main ref={main} className={PAGE} data-testid="settings.page" data-page={page}>
+    <main
+      ref={main}
+      className={`${PAGE}${columns ? ' lg:max-w-6xl' : ''}`}
+      data-testid="settings.page"
+      data-page={page}
+    >
       <PageHead title={title} tools={tools} testId="settings.head" />
       {page === 'account' && app.landingOrg() === null && (
         <p className="text-sm text-gray-700" data-testid="settings.no-org">
           {t('settings.no-org')}
         </p>
       )}
-      {cardsOf(shown).map((group) => {
-        const first = group[0]!;
-        if (alone) {
-          const { id, Component } = first;
+      {wrap(
+        cardsOf(ordered).map((group) => {
+          const first = group[0]!;
+          if (alone) {
+            const { id, Component } = first;
+            return (
+              <section
+                key={id}
+                id={sectionAnchor(id)}
+                className="flex min-w-0 flex-col gap-4"
+                aria-label={title}
+                data-testid={`settings.${id}`}
+              >
+                <Component />
+              </section>
+            );
+          }
+          if (first.card !== undefined) {
+            // one card for the sections that share it: its heading, then each section with its own field label
+            const cardId = `settings-card-${first.card.replace(/\W+/g, '-')}`;
+            return (
+              <section
+                key={cardId}
+                className={`${CARD}${place(first.id)}`}
+                aria-labelledby={cardId}
+                data-testid={`settings.card.${first.id}`}
+              >
+                <div className={CARD_HEAD}>
+                  <h2 id={cardId} className={CARD_TITLE}>
+                    {t(first.card)}
+                  </h2>
+                </div>
+                {/* the sections side by side from `md` (the design's Interface: Theme beside Language) */}
+                <div className={`${CARD_BODY} gap-6 md:grid md:grid-cols-2`}>
+                  {group.map(({ id, Component }) => (
+                    <div
+                      key={id}
+                      id={sectionAnchor(id)}
+                      className="flex min-w-0 flex-col"
+                      data-testid={`settings.${id}`}
+                    >
+                      <Component />
+                    </div>
+                  ))}
+                </div>
+              </section>
+            );
+          }
+          const { id, titleKey, Component, Count, Tools } = first;
+          if (first.ownHead === true) {
+            return (
+              <section
+                key={id}
+                className={`${CARD}${place(id)}`}
+                aria-labelledby={sectionAnchor(id)}
+                data-testid={`settings.${id}`}
+              >
+                <Component />
+              </section>
+            );
+          }
           return (
             <section
               key={id}
-              id={sectionAnchor(id)}
-              className="flex min-w-0 flex-col gap-4"
-              aria-label={title}
+              className={`${CARD}${place(id)}`}
+              aria-labelledby={sectionAnchor(id)}
               data-testid={`settings.${id}`}
             >
-              <Component />
-            </section>
-          );
-        }
-        if (first.card !== undefined) {
-          // one card for the sections that share it: its heading, then each section with its own field label
-          const cardId = `settings-card-${first.card.replace(/\W+/g, '-')}`;
-          return (
-            <section key={cardId} className={CARD} aria-labelledby={cardId} data-testid={`settings.card.${first.id}`}>
               <div className={CARD_HEAD}>
-                <h2 id={cardId} className={CARD_TITLE}>
-                  {t(first.card)}
+                <h2 id={sectionAnchor(id)} className={CARD_TITLE}>
+                  {t(titleKey)}
                 </h2>
-              </div>
-              {/* the sections side by side from `md` (the design's Interface: Theme beside Language) */}
-              <div className={`${CARD_BODY} gap-6 md:grid md:grid-cols-2`}>
-                {group.map(({ id, Component }) => (
-                  <div key={id} id={sectionAnchor(id)} className="flex min-w-0 flex-col" data-testid={`settings.${id}`}>
-                    <Component />
+                {Count !== undefined && (
+                  <span className={COUNT} data-testid={`settings.${id}.count`}>
+                    <Count />
+                  </span>
+                )}
+                {Tools !== undefined && (
+                  <div className={TOOLS}>
+                    <Tools />
                   </div>
-                ))}
+                )}
+              </div>
+              <div className={CARD_BODY}>
+                <Component />
               </div>
             </section>
           );
-        }
-        const { id, titleKey, Component, Count, Tools } = first;
-        if (first.ownHead === true) {
-          return (
-            <section key={id} className={CARD} aria-labelledby={sectionAnchor(id)} data-testid={`settings.${id}`}>
-              <Component />
-            </section>
-          );
-        }
-        return (
-          <section key={id} className={CARD} aria-labelledby={sectionAnchor(id)} data-testid={`settings.${id}`}>
-            <div className={CARD_HEAD}>
-              <h2 id={sectionAnchor(id)} className={CARD_TITLE}>
-                {t(titleKey)}
-              </h2>
-              {Count !== undefined && (
-                <span className={COUNT} data-testid={`settings.${id}.count`}>
-                  <Count />
-                </span>
-              )}
-              {Tools !== undefined && (
-                <div className={TOOLS}>
-                  <Tools />
-                </div>
-              )}
-            </div>
-            <div className={CARD_BODY}>
-              <Component />
-            </div>
-          </section>
-        );
-      })}
+        }),
+      )}
     </main>
   );
 }

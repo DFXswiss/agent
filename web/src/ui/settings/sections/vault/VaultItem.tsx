@@ -67,12 +67,27 @@ export function VaultItem({
       data-testid={`vault.item.${meta.id}`}
       data-status={item.status}
     >
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex min-w-0 flex-col">
+      {/* the name with its facts beside the actions, which keep their row (ADR-796 C2: a compact card); kind, version,
+          revocation and expiry in one line that wraps where the width ends */}
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 flex-1 flex-col">
           <h3 className="break-words font-semibold">{item.name ?? t('vault-view.unverifiable.name')}</h3>
-          <p className="text-sm text-gray-700" data-testid="vault.item.facts">
-            {t(`vault-view.kind.${meta.kind}`)} · {t('vault-view.version', { version: meta.version })}
-          </p>
+          <div className="flex flex-wrap items-baseline gap-x-2 text-sm text-gray-700">
+            <span data-testid="vault.item.facts">
+              {t(`vault-view.kind.${meta.kind}`)} · {t('vault-view.version', { version: meta.version })}
+            </span>
+            {!live && (
+              <span className="font-medium text-red-800" data-testid="vault.item.revoked">
+                {t('vault-view.revoked')} <TimeLabel at={Date.parse(meta.revokedAt!)} testId="vault.item.revoked-at" />
+              </span>
+            )}
+            {meta.expiresAt !== null && (
+              <span data-testid="vault.item.expires">
+                {t('vault-view.expires')}{' '}
+                <TimeLabel at={Date.parse(meta.expiresAt)} variant="until" testId="vault.item.expiry" />
+              </span>
+            )}
+          </div>
         </div>
         <ActionGroup
           {...(changes && verified && FORM_KINDS.includes(meta.kind) && { primary: action('edit', true)[0]! })}
@@ -82,25 +97,19 @@ export function VaultItem({
           testId={`vault.actions.${meta.id}`}
         />
       </div>
-      {!live && (
-        <p className="self-start text-sm font-medium text-red-800" data-testid="vault.item.revoked">
-          {t('vault-view.revoked')} <TimeLabel at={Date.parse(meta.revokedAt!)} testId="vault.item.revoked-at" />
-        </p>
-      )}
-      {meta.expiresAt !== null && (
-        <p className="text-sm text-gray-700" data-testid="vault.item.expires">
-          {t('vault-view.expires')}{' '}
-          <TimeLabel at={Date.parse(meta.expiresAt)} variant="until" testId="vault.item.expiry" />
-        </p>
-      )}
-      {item.purpose !== null && (
-        <p className="text-sm text-gray-700" data-testid="vault.item.purpose">
-          {item.purpose}
-        </p>
-      )}
-      {item.tags.length > 0 && (
-        <p className="text-sm text-gray-600" data-testid="vault.item.tags">
-          {t('vault-view.tags', { tags: item.tags.join(', ') })}
+      {/* the purpose and the tags in one line that wraps where the width ends */}
+      {(item.purpose !== null || item.tags.length > 0) && (
+        <p className="flex flex-wrap gap-x-3 text-sm">
+          {item.purpose !== null && (
+            <span className="min-w-0 break-words text-gray-700" data-testid="vault.item.purpose">
+              {item.purpose}
+            </span>
+          )}
+          {item.tags.length > 0 && (
+            <span className="min-w-0 break-words text-gray-600" data-testid="vault.item.tags">
+              {t('vault-view.tags', { tags: item.tags.join(', ') })}
+            </span>
+          )}
         </p>
       )}
       {!verified && (

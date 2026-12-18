@@ -1,8 +1,9 @@
 // The landing pages the calm-page guard lets exceed C2 (ADR-796 section 8 point 6, `e2e/volume/calm.ts`): each names a
-// route the web client registers and its decision, and for it the guard skips C2 only, at both sizes.
+// view the volume suite measures - a route the web client registers, or such a route under the feature switch a spec
+// measures it with - and its decision, and for it the guard skips C2 only, at both sizes.
 import { describe, expect, it } from 'vitest';
 import { C2_ACCEPTED, CALM, problemsOf } from '../../e2e/volume/calm.ts';
-import { discovered } from '../../e2e/volume/completeness.ts';
+import { covered, discovered } from '../../e2e/volume/completeness.ts';
 import { WEB_DIR } from '../helpers';
 
 const raw = (height: number, fullList = false) => ({
@@ -18,19 +19,38 @@ const raw = (height: number, fullList = false) => ({
 });
 
 describe('calm guard: C2 accepted', () => {
-  it('names registered routes, each with its decision', () => {
+  it('names views of registered routes that a volume spec measures, each with its decision', () => {
     const routes = new Set(discovered(WEB_DIR));
+    // every id a volume spec names (`COVERS`)
+    const measured = covered(WEB_DIR);
     for (const [id, reason] of Object.entries(C2_ACCEPTED)) {
-      expect(routes.has(id), id).toBe(true);
+      // a registered route, or one under the feature switch its spec names: `route:<path> (<switch>)`
+      const route = /^(route:\S+)(?: \(([a-z_]+)\))?$/.exec(id);
+      expect(route, id).not.toBeNull();
+      expect(routes.has(route![1]!), id).toBe(true);
+      expect(measured.has(id), id).toBe(true);
       expect(reason).toMatch(/^ADR-\d+ /);
     }
   });
 
-  it.each(['desktop', 'phone'] as const)('skips C2 only for an accepted route at %s', (size) => {
+  it.each(['desktop', 'phone'] as const)('skips C2 only for an accepted view at %s', (size) => {
     const tall = raw(CALM[size].max + 1);
     expect(problemsOf(size, tall, null, 'route:/subscriptions')).toEqual(['C3 list list shows 12 rows > 10']);
     expect(problemsOf(size, tall, null, 'route:/subscriptions/usage')[0]).toMatch(/^C2 height /);
     expect(problemsOf(size, tall, null)[0]).toMatch(/^C2 height /);
     expect(problemsOf(size, raw(CALM[size].max), null)).toEqual(['C3 list list shows 12 rows > 10']);
   });
+
+  it.each(['desktop', 'phone'] as const)(
+    'skips C2 for the start page of net free, not for the situation view of the same route, at %s',
+    (size) => {
+      const tall = raw(CALM[size].max + 1);
+      // ADR-1291 section 6 accepts the start page of net free with the device charts (`NetFreeScreen`), which the
+      // volume suite measures as `route:/o/:org (start_net_free)`; `route:/o/:org` is the situation view
+      expect(problemsOf(size, tall, null, 'route:/o/:org (start_net_free)')).toEqual([
+        'C3 list list shows 12 rows > 10',
+      ]);
+      expect(problemsOf(size, tall, null, 'route:/o/:org')[0]).toMatch(/^C2 height /);
+    },
+  );
 });
