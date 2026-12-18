@@ -689,6 +689,12 @@ def test_the_executor_counts_the_wait_for_a_thread(figures: timing.Timings) -> N
     assert executor.queued == 0
 
 
+def _named(names: list[str]) -> int:
+    """Note the name of the thread that runs this; 1."""
+    names.append(threading.current_thread().name)
+    return 1
+
+
 def test_device_calls_cannot_take_the_threads_of_other_work(figures: timing.Timings) -> None:
     """ADR-1191 section 3: the work of the device calls runs on a lane of its own. While it holds every device thread
     and more device work waits, the work of a browser read and of a job starts at once on the general lane; the device
@@ -711,7 +717,7 @@ def test_device_calls_cannot_take_the_threads_of_other_work(figures: timing.Timi
     assert (executor.busy, executor.queued, executor.device_busy, executor.device_queued) == (1, 1, 1, 1)
     token = timing.CURRENT.set(browser)
     try:
-        read = executor.submit(lambda: names.append(threading.current_thread().name) or 1)
+        read = executor.submit(_named, names)
     finally:
         timing.CURRENT.reset(token)
     assert read.result(5) == 1  # not behind the device work: the device lane is still full
