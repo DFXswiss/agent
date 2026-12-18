@@ -12,9 +12,11 @@ earlier rows of `hub.task_supervision`.
   works, starts, failed, a person's prompt waits, or its turn ended for a credit, a quota or a device), the turn ended
   less than `GRACE` ago, an operation of the task runs, the task's attention record is not one of `QUIET` (a question,
   an approval, a refused operation, a wait the platform continues by itself, an untold conflict: their own record
-  shows them), or the hub has not read a pull request since the turn ended (`Facts.unread`) and the turn ended less
-  than `READ_BOUND` ago. After that bound the stored state decides: a reader that is not configured or keeps failing
-  never holds a task silently for good.
+  shows them), or the hub has not read a pull request since the turn ended (`Facts.unread`) or an unfinished head
+  holds a stored conflict that is not current (`Pull.conflicted`: the base moved, and GitHub has not answered again),
+  and the turn ended less than `READ_BOUND` ago. After that bound the stored state decides: a reader that is not
+  configured or keeps failing never holds a task silently for good, and a stored conflict at the current head leaves
+  that pull request to the rules of conflicts (ADR-608, ADR-1088) as a current one does, so it is never woken for.
 - a `Case`: the unfinished pull requests and their key.
 
 `decide(facts, rows, now)` then answers at most one new row:
@@ -32,9 +34,11 @@ earlier rows of `hub.task_supervision`.
   device (`agent_hub.notices.supervision`) and the task no longer a candidate of every pass (`store.candidates`).
 
 Nothing else writes a row: a case that is already escalated is escalated once, so neither a wake nor an escalation
-repeats, and a person's new input starts a new count. An ended wake still counts for its key and its input but decides
-nothing more: the same unfinished heads under the same input are neither woken again nor escalated, only a new head or
-a new input of a person is decided anew. The task's newest row is always its newest row that is not
+repeats, and a person's new input starts a new count. An escalation counts for its key and its input wherever it
+stands in the rows (`_escalated`): when its case resolved and was `cleared` and the same heads come back unfinished
+under the same input, they are neither woken nor escalated again. An ended wake still counts for its key and its
+input but decides nothing more: the same unfinished heads under the same input are neither woken again nor escalated,
+only a new head or a new input of a person is decided anew. The task's newest row is always its newest row that is not
 `delivered` (`newest`): a device's report of a delivery is stored also when it comes after the hub escalated that
 wake (E-66), and it never takes the place of the escalation.
 """
@@ -84,6 +88,9 @@ class Pull:
     guarded: bool = False
     """The guard of ADR-1517 ordered a notice or a start for this head of the task (`facts`, only while its switch is
     on): the head is the guard's, and the supervision takes no case for it (`case`)."""
+    conflicted: bool = False
+    """GitHub reported a conflict for exactly this head, and the hub has not had its answer since the base moved
+    (`mergeable_current` false, `facts`): the head is never taken for a case, and it holds the decision (`case`)."""
 
     @property
     def unfinished(self) -> bool:
@@ -114,7 +121,8 @@ class Facts:
     running: bool
     """An operation of the task is accepted or executing."""
     pulls: tuple[Pull, ...]
-    """The open pull requests the task changed after `person_at` with a head that is not in a conflict, each once."""
+    """The open pull requests the task changed after `person_at` with a head that is not in a current conflict, each
+    once; a stored conflict at the head that is not current is kept and marked (`Pull.conflicted`)."""
     unread: bool
     """The hub has not read one of them since the turn ended: neither its row was written since then nor did a
     reconciliation of its repository that started since then complete (`agent_hub.supervision.facts`)."""
@@ -162,9 +170,11 @@ def case(facts: Facts, now: datetime) -> Case | str:
     """What the facts say (module docstring): `RESOLVED`, `WAIT` or a `Case`."""
     if not facts.task_open or facts.coordinator or facts.stopped or facts.interrupted or facts.person_at is None:
         return RESOLVED
-    unfinished = tuple(pull for pull in facts.pulls if pull.unfinished and not pull.guarded)
+    pending = tuple(pull for pull in facts.pulls if pull.unfinished and not pull.guarded)
+    unfinished = tuple(pull for pull in pending if not pull.conflicted)
     ended = facts.turn_ended_at
-    unread = facts.unread and ended is not None and now - ended < READ_BOUND
+    # an unread pull request and a stored conflict GitHub has not answered again since the base moved hold the decision
+    unread = ended is not None and now - ended < READ_BOUND and (facts.unread or len(unfinished) < len(pending))
     if not unfinished and not unread:
         return RESOLVED
     if facts.session_state not in TURN_ENDED or ended is None or ended <= facts.person_at:
@@ -182,8 +192,8 @@ def decide(facts: Facts, rows: Sequence[Row], now: datetime) -> Decision | None:
         # an escalation is cleared, a wake ended; nothing else is open
         event = None if held is None else {ESCALATED: CLEARED, WOKEN: ENDED}.get(held.event)
         return None if event is None else Decision(event)
-    if not isinstance(found, Case) or _escalated(held, found, facts):
-        return None  # escalated once: neither a wake nor an escalation repeats
+    if not isinstance(found, Case) or _escalated(rows, found, facts):
+        return None  # escalated once, also when cleared since: neither a wake nor an escalation repeats
     current = [row for row in rows if row.event == WOKEN and row.person_at == facts.person_at]
     wake = next((row for row in current if row.key == found.key), None)
     if wake is None:
@@ -196,9 +206,11 @@ def newest(rows: Sequence[Row]) -> Row | None:
     return next((row for row in reversed(rows) if row.event != DELIVERED), None)
 
 
-def _escalated(held: Row | None, found: Case, facts: Facts) -> bool:
-    """The task's newest row (`newest`) escalated this case under the newest input of a person."""
-    return held is not None and held.event == ESCALATED and held.key == found.key and held.person_at == facts.person_at
+def _escalated(rows: Sequence[Row], found: Case, facts: Facts) -> bool:
+    """A row of the task escalated this case under the newest input of a person, wherever it stands in the rows (as
+    `_ends` reads the end of a wake): a `cleared` row after it ends the escalation's record, never the case, so the
+    same heads under the same input are not escalated again when they come back."""
+    return any(row.event == ESCALATED and row.key == found.key and row.person_at == facts.person_at for row in rows)
 
 
 def _ends(row: Row, wake: Row) -> bool:

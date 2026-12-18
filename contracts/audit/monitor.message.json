@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/monitor.message.json",
+  "title": "audit detail monitor.message",
+  "description": "detail of audit rows with action monitor.message: a message of a monitor's self-heal or dead-man alert (ADR-1495) - the restart prompt of a session the hub placed after a failed one (channel session, event restart) or a German text the owner's hosted orchestrator passes on to the user word for word (channel orchestrator, events down, restart_failed, up, or test from POST /v1/me/telegram/test) - ordered (actor the hub, or the user of the test) or delivered (actor the device; for the channel orchestrator delivery_id names the key of the orchestrator prompt it went with, else null); target the task, or the user for a test message. Metadata only; every value is flat.",
+  "type": "object",
+  "properties": {
+    "notice_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "channel": {
+      "type": "string",
+      "enum": [
+        "orchestrator",
+        "session"
+      ]
+    },
+    "event": {
+      "type": "string",
+      "enum": [
+        "down",
+        "restart_failed",
+        "up",
+        "test",
+        "restart"
+      ]
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "ordered",
+        "delivered"
+      ]
+    },
+    "delivery_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "notice_id",
+    "channel",
+    "event",
+    "outcome",
+    "delivery_id"
+  ],
+  "additionalProperties": false
+}

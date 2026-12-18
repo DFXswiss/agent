@@ -56,7 +56,7 @@ def wake(decision: store.Decision, order: store.Order, *, online_seconds: int) -
         decision.audit(blocked, store.BLOCKED)
         store.notify(decision, blocked)
         return
-    if not _prompt_lock(connection, order.task) or not watch._task_free(connection, order.task, "UPDATE"):
+    if not _prompt_lock(connection, order.task) or not watch._task_free(connection, order.task, write=True):
         return  # a person's prompt or another writer holds the task: the next pass wakes it
     task = cast(TaskRow, lock_task(connection, order.task))
     if task.state == "closed":

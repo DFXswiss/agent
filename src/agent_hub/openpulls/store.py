@@ -300,7 +300,7 @@ def step(
     found = _unlocked(pull)
     if isinstance(found, Step):
         return found
-    if not _prompt_lock(connection, found) or not watch._task_free(connection, found, "UPDATE"):
+    if not _prompt_lock(connection, found) or not watch._task_free(connection, found, write=True):
         return Step("busy")
     # `tasks.responsible` names only a task of `hub.task`, and the hub never deletes a task (E-66); `_unlocked` returned
     # a task, so the pull request was read and is not None - the casts only narrow the types

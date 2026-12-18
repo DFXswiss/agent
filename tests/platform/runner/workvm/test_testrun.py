@@ -1089,8 +1089,8 @@ def test_after_a_restart_a_run_whose_guest_does_not_answer_ends_and_the_reconcil
 ) -> None:
     """Seen 2026-12-17: the test runs' reconciliation asked the job list of a run VM whose guest did not answer and
     hung in the cleanup of that call for hours, before `wait_clear` and the work VM reconciliation. With a real
-    `limactl shell` whose descendant keeps stdout open: the list ends at its time limit, the second ask of the same
-    list starts no second process while the first lingers, the run ends `error` without log and its VM goes."""
+    `limactl shell` whose descendant keeps stdout open: the list and its second ask each end at their time limit, the
+    run ends `error` without log and its VM goes."""
     world.scripts["forever"] = (b"some output", "running", None)
     starts, orphans = tmp_path / "starts", tmp_path / "orphans"
     limactl = tmp_path / "blocked-limactl"
@@ -1127,7 +1127,7 @@ def test_after_a_restart_a_run_whose_guest_does_not_answer_ends_and_the_reconcil
     assert found == 1
     assert took < 5.0  # the 0.3 s limits, not the 30 s of the descendant
     assert cleared
-    assert len(starts.read_text(encoding="utf-8").splitlines()) == 1  # the list asked again started nothing
+    assert len(starts.read_text(encoding="utf-8").splitlines()) == 2  # the list, and once more after the look
     (row,) = run_rows(world)
     assert (row["state"], row["result"]["reason"], row["result"]["log"]) == ("error", "restart", None)
     (vm,) = vm_rows(world)

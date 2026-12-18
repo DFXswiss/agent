@@ -1,0 +1,375 @@
+"""The row lock of a task and a session (`agent_hub.sessions.taskstate.ROW_LOCK`, the deadlocks of 2026-12-17): every
+writer locks these rows `FOR NO KEY UPDATE`, never `FOR UPDATE`, so an insert that names the row - whose foreign key
+holds it `FOR KEY SHARE` until its commit and which then waits for the global audit lock - never waits for a writer
+that holds the audit lock, and that writer never waits for it. The one exception is a write of a task's `rank`, a key:
+a board move and `PUT /v1/tasks/{task}/fields` with `rank` take `FOR UPDATE` of the moved task and of a spread's
+neighbours before the audit lock (`KEY_WRITES`, `taskstate.KEY_LOCK`), as their update would anyway.
+
+The rule twice: in the source (no other statement of the hub takes `FOR UPDATE` of `hub.task` or `hub.session`), and
+on a real PostgreSQL (a writer's lock and the updates the writers make leave a foreign key's share free, and still
+exclude the next writer; no writer but those of `rank` updates a column a foreign key could reference). The source
+cannot show an update that upgrades a held lock by changing a key: `boards/test_lock_order.py` races the single move."""
+
+from __future__ import annotations
+
+import ast
+import re
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub.sessions import taskstate
+from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.operations.support import Ops
+
+SOURCE = Path(__file__).resolve().parents[4] / "src" / "agent_hub"
+GUARDED = frozenset({"task", "session"})
+"""The tables whose rows no statement locks `FOR UPDATE`."""
+EXEMPT: frozenset[str] = frozenset()
+"""Files the scan leaves out: none (each deliberate lock is one entry of `KEY_WRITES`)."""
+KEY_WRITES: dict[tuple[str, str], str] = {
+    ("sessions/taskstate.py", 'KEY_LOCK = "FOR UPDATE"'): (
+        "the lock of a write of a task's `rank` (`PUT /v1/tasks/{task}/fields`, `lock_task(..., key=True)`), taken"
+        " first because the update takes it anyway (boards/test_lock_order.py, the move beside an insert)"
+    ),
+    (
+        "boards/ranks.py",
+        'f"SELECT {_ROW}, rank FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE", (list(tasks),)',
+    ): "the moved tasks of `POST /v1/tasks/rank` (`move_many`): the rank lock, these rows, then the audit lock",
+    ("boards/ranks.py", '"SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE",'): (
+        "the neighbours of a spread (`lock_neighbours`), locked when the spread is planned, before the audit lock"
+        " (boards/test_lock_order.py, the drop with a spread beside an insert)"
+    ),
+    (
+        "boards/ranks.py",
+        'connection.execute("SELECT id FROM hub.task WHERE id = ANY(%s::uuid[]) ORDER BY id FOR UPDATE", (ids,))',
+    ): (
+        "the neighbours again where they are written (`store_neighbours`): `move_many` writes them before its audit"
+        " rows, the fields route after `lock_neighbours` took them, so it waits for nothing there"
+    ),
+}
+"""The `FOR UPDATE` of a task the hub takes on purpose, each with why: a writer that changes a key (`rank`) and takes
+the lock before the audit lock."""
+_SUFFIX = 'suffix = " FOR UPDATE" if lock else ""'
+SEEN: dict[tuple[str, str], str] = {
+    ("auth/passkeys_manage.py", _SUFFIX): "passkey",
+    ("boards/store.py", 'held = _row(connection, board, " FOR UPDATE")'): "board",
+    ("boards/store.py", 'stored = {row[0]: row for row in _columns(connection, board, " FOR UPDATE")}'): "board_column",
+    (
+        "credentials/records.py",
+        'connection.execute(f"SELECT 1 FROM {table} WHERE id = %s FOR UPDATE", (owner,))',
+    ): "org",
+    ("credentials/records.py", _SUFFIX): "credential",
+    (
+        "macbooking/store.py",
+        'return _booking(connection.execute(query + (" FOR UPDATE" if lock else ""), (wg_id,)).fetchone())',
+    ): "mac_booking",
+    ("model_credentials/store.py", _SUFFIX): "central_credential",
+    ("orgs/logs.py", 'suffix = " FOR UPDATE" if lock else " FOR SHARE" if share else ""'): "org",
+    ("requests/store.py", _SUFFIX): "device_request",
+    ("vault/store.py", _SUFFIX): "vault_item",
+    (
+        "workflows/store.py",
+        'stored_statuses = {row[0]: row for row in _statuses(connection, workflow, " FOR UPDATE")}',
+    ): "workflow_status",
+    (
+        "workflows/store.py",
+        'stored_transitions = {row[0]: row for row in _transitions(connection, workflow, " FOR UPDATE")}',
+    ): "workflow_transition",
+    ("workflows/store.py", 'before = topic_workflow(connection, topic, " FOR UPDATE")'): "topic_workflow",
+    ("workitems/store.py", 'rows = _topic_rows(connection, topic, " FOR UPDATE")'): "topic_type",
+    ("workplan/store.py", 'held = find(connection, sprint, " FOR UPDATE")'): "sprint",
+    ("workplan/store.py", 'held = of_org(connection, org, sprint, " FOR UPDATE")'): "sprint",
+    ("workplan/store.py", 'target = find(connection, to, " FOR UPDATE")'): "sprint",
+}
+"""Lock clauses whose table the scan cannot see in their statement - a lock passed to a helper or put after a table
+named at run time (`credentials.records.lock_owner`: `hub.org` or `hub.principal`) - each with the table the helper
+reads; any other clause without a table fails the scan, so a new form is looked at once."""
+STRENGTHS: dict[tuple[str, str], str] = {
+    ("contexts/watch.py", 'f"SELECT 1 FROM hub.task WHERE id = %s FOR {strength} SKIP LOCKED", (task_id,)'): (
+        "`NO KEY UPDATE` or `KEY SHARE` by the flag `write` (`test_the_watch_tries_only_the_weak_locks`)"
+    ),
+    ("stream/presence.py", 'row = connection.execute(f"{_DEVICE} FOR {lock} OF d", (device_id,)).fetchone()'): (
+        "a row of `hub.device` (`OF d`)"
+    ),
+}
+"""Lock clauses whose strength is given at run time (`FOR {...}`), each with why it is never `FOR UPDATE` of a task or a
+session; any other such clause fails the scan."""
+_STRENGTH = re.compile(r"\bFOR \{\w+\}")
+_LOCK = re.compile(r"\bFOR UPDATE\b(?: OF ([\w, ]+?))?(?= SKIP| NOWAIT|\)|\"|$)")
+_TABLE = re.compile(
+    r"\bhub\.(\w+)(?:\s+(?:AS\s+)?(?!WHERE|ON|JOIN|SET|ORDER|LEFT|USING|FOR|GROUP|LIMIT)([a-z]\w{0,3})\b)?"
+)
+_CODE = re.compile(r"^\s*(?:f?\"|\+ |.*\bexecute\(|.*= f?\"|.*\(f?\")")
+"""A line that continues an SQL text upwards (a string literal, a concatenation, the call that starts it)."""
+
+
+@pytest.fixture
+def ops(checkpoints: Checkpoints, fleet: Fleet) -> Ops:
+    return Ops(checkpoints.outbox, fleet)
+
+
+def _text(node: ast.AST, constants: dict[str, str]) -> str | None:
+    """The SQL text of a constant's value: a string, the literal parts of an f-string, a sum of them, a constant."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        parts = [part.value for part in node.values if isinstance(part, ast.Constant)]
+        return " ".join(part for part in parts if isinstance(part, str))
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _text(node.left, constants), _text(node.right, constants)
+        return None if left is None or right is None else left + right
+    if isinstance(node, ast.Name):
+        return constants.get(node.id)
+    return None
+
+
+def _module(source: str) -> tuple[dict[str, str], set[int]]:
+    """The module's string constants by name (their SQL text) and the lines of its docstrings (prose, never SQL)."""
+    tree = ast.parse(source)
+    constants: dict[str, str] = {}
+    for statement in tree.body:
+        target = statement.targets[0] if isinstance(statement, ast.Assign) and len(statement.targets) == 1 else None
+        if isinstance(statement, ast.AnnAssign):
+            target = statement.target
+        value = getattr(statement, "value", None)
+        if isinstance(target, ast.Name) and value is not None and (text := _text(value, constants)) is not None:
+            constants[target.id] = text
+    prose: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str):
+            prose.update(range(node.lineno, (node.end_lineno or node.lineno) + 1))
+    return constants, prose
+
+
+def _statement(lines: list[str], index: int) -> str:
+    """The code a lock clause's line ends: the lines from the one that starts the statement to the clause's line."""
+    start = index
+    while start > 0 and index - start < 15 and _CODE.match(lines[start - 1]) and "execute(" not in lines[start]:
+        start -= 1
+    return " ".join(line.strip() for line in lines[start : index + 1])
+
+
+_GROUP = re.compile(r"\([^()]*\)")
+UNKNOWN = "?"
+"""The table of a lock clause the scan cannot resolve (no table before it, or an `OF` name it does not find)."""
+
+
+def _locked(head: str, of: str | None) -> set[str]:
+    """The tables a lock clause locks, read from the SQL before it (`head`): those of its `OF` list, else every table
+    there; `UNKNOWN` for what it cannot resolve. A closed parenthesis is left out (a subquery, `EXISTS (SELECT ...)`):
+    `FOR UPDATE` locks only the rows of the statement's own `FROM`."""
+    while (shorter := _GROUP.sub(" ", head)) != head:
+        head = shorter
+    aliases: dict[str, str] = {}
+    for table, alias in _TABLE.findall(head):
+        aliases[table] = table
+        if alias:
+            aliases[alias] = table
+    if of is None:
+        return set(aliases.values()) or {UNKNOWN}
+    return {aliases.get(name.strip(), UNKNOWN) for name in of.split(",")}
+
+
+def offenders(
+    root: Path = SOURCE, exempt: frozenset[str] = EXEMPT, keys: dict[tuple[str, str], str] | None = None
+) -> list[str]:
+    """Every `file:line` of the hub's code (but `exempt`) whose statement locks a row of `GUARDED` `FOR UPDATE`, or
+    whose locked table the scan cannot tell (not listed in `SEEN`). Every code line counts, not docstrings and
+    comments; module constants a statement names are read as their SQL (`_TASK + " FOR UPDATE"`)."""
+    found: list[str] = []
+    for path in sorted(root.rglob("*.py")):
+        name = path.relative_to(root).as_posix()
+        if name in exempt:
+            continue
+        source = path.read_text(encoding="utf-8")
+        if "FOR UPDATE" not in source:
+            continue
+        constants, prose = _module(source)
+        lines = source.splitlines()
+        for index, line in enumerate(lines):
+            stripped = line.strip()
+            if index + 1 in prose or stripped.startswith("#"):
+                continue
+            code = stripped.split("  # ")[0]
+            if (name, stripped) in (KEY_WRITES if keys is None else keys):
+                continue
+            if _STRENGTH.search(code) and (name, stripped) not in STRENGTHS:
+                found.append(f"{name}:{index + 1}")
+            for clause in _LOCK.finditer(code):
+                statement = _statement(lines, index)
+                head = statement[: len(statement) - len(stripped)] + code[: clause.start()]
+                named = [constants[word] for word in re.findall(r"\b\w+\b", head) if word in constants]
+                tables = _locked(" ".join([*named, head]), clause.group(1))
+                if (name, stripped) in SEEN:
+                    tables = {SEEN[(name, stripped)]}
+                if tables & (GUARDED | {UNKNOWN}):
+                    found.append(f"{name}:{index + 1}")
+    return found
+
+
+def test_no_statement_locks_a_task_or_a_session_for_update() -> None:
+    assert taskstate.ROW_LOCK == "FOR NO KEY UPDATE"
+    assert taskstate.KEY_LOCK == "FOR UPDATE"
+    assert offenders() == []
+    seen = offenders(keys={})  # the scan sees every deliberate lock of `KEY_WRITES`, one per entry
+    assert len(seen) == len(KEY_WRITES)
+    assert {entry.split(":")[0] for entry in seen} == {name for name, _line in KEY_WRITES}
+
+
+def test_the_scan_finds_the_locks_it_guards_against(tmp_path: Path) -> None:
+    """The scan itself: it names a `FOR UPDATE` of a task or a session in each form the hub writes, and none of the
+    weaker locks or of another table."""
+    (tmp_path / "bad.py").write_text(
+        '_TASK = "SELECT id, state FROM hub.task WHERE id = %s"\n'
+        "def a(c):\n"
+        '    c.execute("SELECT id FROM hub.task WHERE id = ANY(%s) ORDER BY id FOR UPDATE", (x,))\n'
+        "    c.execute(\n"
+        '        "SELECT s.id FROM hub.session s JOIN hub.task t ON t.id = s.task_id"\n'
+        '        " WHERE s.id = %s FOR UPDATE OF s SKIP LOCKED",\n'
+        "    )\n"
+        '    c.execute("SELECT 1 FROM hub.dfx_key_cost c JOIN hub.session s ON s.id = c.session_id FOR UPDATE")\n'
+        '    task = c.execute(_TASK + " FOR UPDATE SKIP LOCKED", (x,)).fetchone()\n'
+        '    rows = helper(c, x, " FOR UPDATE")\n'
+        '    c.execute(f"SELECT 1 FROM {table} q WHERE q.id = %s FOR UPDATE OF q", (x,))\n'
+        '    c.execute(f"SELECT 1 FROM hub.task WHERE id = %s FOR {mode} SKIP LOCKED", (x,))\n',
+        encoding="utf-8",
+    )
+    (tmp_path / "good.py").write_text(
+        '_LINK = "SELECT 1 FROM hub.pr_link WHERE tag = %s"\n'
+        "def b(c):\n"
+        '    c.execute("SELECT id FROM hub.task WHERE id = %s FOR NO KEY UPDATE", (x,))\n'
+        '    c.execute("SELECT 1 FROM hub.agent a JOIN hub.session s ON s.id = a.session_id FOR UPDATE OF a")\n'
+        '    c.execute("SELECT 1 FROM hub.pr_link WHERE tag = %s FOR UPDATE", (x,))\n'
+        '    c.execute(_LINK + " FOR UPDATE", (x,))\n'
+        '    c.execute("SELECT w.id FROM hub.monitor_wake w WHERE EXISTS (SELECT 1 FROM hub.session s"\n'
+        '              " WHERE s.id = w.session_id AND s.state = ANY(%s)) FOR UPDATE", (x,))\n'
+        '    c.execute("SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE", (x,))\n'
+        '    """A docstring that says the rows are held FOR UPDATE of hub.task."""\n'
+        "    # a comment that says hub.task is held FOR UPDATE\n",
+        encoding="utf-8",
+    )
+    # bad.py: plain, `OF` an alias over lines, a join without `OF`, a module constant, a lock passed to a helper (no
+    # table to see), an `OF` name the scan cannot resolve and a strength given at run time
+    assert offenders(tmp_path) == [
+        "bad.py:3",
+        "bad.py:6",
+        "bad.py:8",
+        "bad.py:9",
+        "bad.py:10",
+        "bad.py:11",
+        "bad.py:12",
+    ]
+
+
+def test_the_watch_tries_only_the_weak_locks(ops: Ops) -> None:
+    """`contexts.watch._task_free`, the one clause of `STRENGTHS` on a task: `write` tries the writer's lock
+    (`taskstate.ROW_LOCK`), else a key share - never `FOR UPDATE`, so a foreign key's share never makes it give up."""
+    from agent_hub.contexts import watch  # noqa: PLC0415
+
+    task, _session = ops.session()
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE", (task,))  # an insert that names the task
+        with ops.hub.pool.connection() as other, other.transaction():
+            assert watch._task_free(other, UUID(task), write=True)
+            assert not _probe(ops, "SELECT 1 FROM hub.task WHERE id = %s FOR NO KEY UPDATE", task)  # it holds ROW_LOCK
+        with ops.hub.pool.connection() as other, other.transaction():
+            assert watch._task_free(other, UUID(task), write=False)
+            assert _probe(ops, "SELECT 1 FROM hub.task WHERE id = %s FOR NO KEY UPDATE", task)  # only a key share
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute(f"SELECT 1 FROM hub.task WHERE id = %s {taskstate.ROW_LOCK}", (task,))  # a writer
+        with ops.hub.pool.connection() as other, other.transaction():
+            assert not watch._task_free(other, UUID(task), write=True)
+            assert watch._task_free(other, UUID(task), write=False)
+
+
+_KEYS = (
+    "SELECT array_agg(a.attname::text ORDER BY k.ord) FROM pg_index i"
+    " CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY AS k(attnum, ord)"
+    " JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum"
+    " WHERE i.indrelid = %s::regclass AND i.indisunique AND i.indpred IS NULL"
+    " AND i.indexprs IS NULL AND k.ord <= i.indnkeyatts GROUP BY i.indexrelid ORDER BY 1"
+)
+"""The column lists of the unique indexes PostgreSQL counts as keys (no predicate, no expression; also a deferrable
+one): an update of such a column takes the row `FOR UPDATE` by itself, whatever the writer locked before."""
+
+
+def test_only_a_write_of_the_rank_updates_a_key_of_a_task_or_a_session(ops: Ops) -> None:
+    """The keys of both tables are columns no writer changes after the insert (the ID, the organization's number, a
+    session's place under its task) except a task's `rank`, which a board move (`agent_hub.boards.ranks`) and
+    `PUT /v1/tasks/{task}/fields` with `rank` write, both under `FOR UPDATE` from the start (`KEY_WRITES`): every other
+    update takes the row `FOR NO KEY UPDATE` like the writer's own lock. A new unique index on a column the writers
+    update would bring the deadlock back: it fails here first."""
+    assert ops.desk.rows(_KEYS, "hub.task") == [(["id"],), (["org_id", "number"],), (["org_id", "rank"],)]
+    assert ops.desk.rows(_KEYS, "hub.session") == [(["id"],), (["task_id", "agent_path"],)]
+    task, _session = ops.session()
+    with ops.hub.pool.connection() as mover, mover.transaction():
+        mover.execute("SET LOCAL lock_timeout = '5s'")
+        mover.execute("UPDATE hub.task SET rank = rank || 'z' WHERE id = %s", (task,))
+        assert not _probe(ops, "SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE", task)  # a key changed
+        raise psycopg.Rollback()
+
+
+def _probe(ops: Ops, statement: str, row: str) -> bool:
+    """Whether another transaction gets `statement`'s lock of the row at once (`NOWAIT`)."""
+    with ops.hub.pool.connection() as probe, probe.transaction():
+        try:
+            probe.execute(statement + " NOWAIT", (row,))
+        except psycopg.errors.LockNotAvailable:
+            return False
+        return True
+
+
+@pytest.mark.parametrize(
+    "update",
+    [
+        "UPDATE hub.task SET last_activity_at = now() WHERE id = %s",
+        "UPDATE hub.task SET state = 'closed', state_reason = NULL, closed_at = now() WHERE id = %s",
+        "UPDATE hub.task SET status_at = now(), move_after_turn = now() WHERE id = %s",
+    ],
+    ids=["activity", "close", "fields"],
+)
+def test_a_writer_of_a_task_leaves_a_foreign_keys_share_free(ops: Ops, update: str) -> None:
+    """`taskstate.lock_task` and the updates the tasks area makes under it, in a real open transaction: another
+    transaction takes the row `FOR KEY SHARE` at once (an insert that names the task), and never the writer's lock."""
+    task, _session = ops.session()
+    with ops.hub.pool.connection() as writer, writer.transaction():
+        writer.execute("SET LOCAL lock_timeout = '5s'")
+        assert taskstate.lock_task(writer, task) is not None
+        writer.execute(update, (task,))
+        assert _probe(ops, "SELECT 1 FROM hub.task WHERE id = %s FOR KEY SHARE", task)
+        assert not _probe(ops, f"SELECT 1 FROM hub.task WHERE id = %s {taskstate.ROW_LOCK}", task)
+
+
+def test_a_writer_of_a_session_leaves_a_foreign_keys_share_free(ops: Ops) -> None:
+    task, session = ops.session()
+    lock = "SELECT id FROM hub.session WHERE id = %s"
+    with ops.hub.pool.connection() as writer, writer.transaction():
+        writer.execute("SET LOCAL lock_timeout = '5s'")
+        assert writer.execute(f"{lock} {taskstate.ROW_LOCK}", (session,)).fetchone() is not None
+        writer.execute("UPDATE hub.session SET state = 'stopping' WHERE id = %s", (session,))
+        assert _probe(ops, f"{lock} FOR KEY SHARE", session)
+        assert not _probe(ops, f"{lock} {taskstate.ROW_LOCK}", session)
+    assert task
+
+
+def test_an_insert_that_names_a_held_task_never_waits(ops: Ops) -> None:
+    """The cycle itself with real rows: a writer holds the task (`lock_task`) and has updated it; a second transaction
+    inserts a row whose foreign key names the task (`hub.pr_involvement`, as the device's route) without waiting."""
+    task, session = ops.session()
+    row: Any = ops.desk.rows("SELECT wg_id FROM hub.task WHERE id = %s", task)[0]
+    with ops.hub.pool.connection() as writer, writer.transaction():
+        assert taskstate.lock_task(writer, task) is not None
+        writer.execute("UPDATE hub.task SET last_activity_at = now() WHERE id = %s", (task,))
+        with ops.hub.pool.connection() as other, other.transaction():
+            other.execute("SET LOCAL lock_timeout = '2s'")  # a regression raises LockNotAvailable, it never hangs
+            other.execute(
+                "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at,"
+                " created_at) VALUES (gen_random_uuid(), %s, 1, %s, %s, %s, 'read', %s, now(), now())",
+                (row[0], "A" * 43, task, session, "A" * 379),  # the forms the checks of `tag` and `sealed` ask for
+            )
+            raise psycopg.Rollback()  # the row was inserted beside the writer; nothing of it stays

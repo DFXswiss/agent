@@ -218,6 +218,45 @@ def test_a_delivery_reported_after_the_escalation_never_takes_its_place() -> Non
     assert rules.decide(_facts(pulls=(DONE,)), [woken, escalated, late], NOW) == Decision(rules.CLEARED)
 
 
+def test_a_cleared_escalation_is_never_escalated_again_for_the_same_case() -> None:
+    """Review 2 finding 6 of #1490: after `cleared` the same heads under the same input of a person come back
+    unfinished; the escalation counts wherever it stands in the rows, so neither a wake nor a second escalation
+    follows (one escalation per case), while a new head and a new input of a person are new cases."""
+    woken = _row(rules.WOKEN, at=ENDED - timedelta(minutes=3))
+    delivered = _row(rules.DELIVERED, id=UUID(int=200), wake_id=woken.id, at=ENDED - timedelta(minutes=2))
+    escalated = _row(rules.ESCALATED, reason=rules.NO_PROGRESS, id=UUID(int=300), at=ENDED + timedelta(minutes=1))
+    cleared = _row(rules.CLEARED, id=UUID(int=301), at=ENDED + timedelta(minutes=2))
+    rows = [woken, delivered, escalated, cleared]
+    assert rules.decide(_facts(), rows, NOW) is None  # the case is back: no second escalation, no flip
+    assert rules.decide(_facts(), [*rows, replace(cleared, id=UUID(int=302))], NOW) is None
+    assert rules.decide(_facts(pulls=(DONE,)), rows, NOW) is None  # resolved again: nothing open to clear
+    spent = replace(escalated, reason=rules.SPENT)
+    assert rules.decide(_facts(), [spent, cleared], NOW) is None  # without a wake of the key as well
+    moved = replace(OPEN, head="c" * 40)
+    assert rules.decide(_facts(pulls=(moved, DONE)), rows, NOW) == Decision(
+        rules.WOKEN, case=Case(rules.key_of([moved]), (moved,))
+    )
+    newer = PERSON + timedelta(minutes=1)
+    assert rules.decide(_facts(person_at=newer), rows, NOW) == Decision(rules.WOKEN, case=FOUND)
+
+
+def test_a_conflict_that_is_not_current_holds_the_decision_until_the_bound() -> None:
+    """Review 2 finding 7 of #1490: every push to the base makes a stored conflict not current until GitHub answers
+    again; the head holds the decision instead of being woken for, and after `READ_BOUND` the stored conflict leaves
+    it out as a current one does (`facts` never lists a current conflict)."""
+    held = replace(OPEN, conflicted=True)
+    assert rules.case(_facts(pulls=(held, DONE)), NOW) == rules.WAIT
+    assert rules.decide(_facts(pulls=(held, DONE)), [], NOW) is None
+    assert rules.case(_facts(pulls=(held, OPEN)), NOW) == rules.WAIT  # it holds the other heads too
+    assert rules.case(_facts(pulls=(replace(held, guarded=True), DONE)), NOW) == rules.RESOLVED  # the guard's head
+    finished = replace(DONE, conflicted=True)
+    assert rules.case(_facts(pulls=(finished, OPEN)), NOW) == FOUND  # a reviewed head holds nothing
+    late = {"person_at": NOW - rules.READ_BOUND - timedelta(minutes=2), "turn_ended_at": NOW - rules.READ_BOUND}
+    assert rules.case(_facts(pulls=(held, DONE), **late), NOW) == rules.RESOLVED
+    assert rules.case(_facts(pulls=(held, OPEN), **late), NOW) == FOUND
+    assert rules.case(_facts(pulls=(OPEN, DONE)), NOW) == FOUND  # GitHub answered clean: a case
+
+
 def test_the_text_names_each_head_and_what_is_missing() -> None:
     def named(pull: Pull, **changes: object) -> dict[str, object]:
         return {**pull.json(), "repo": pull.repo, "number": pull.number, **changes}
