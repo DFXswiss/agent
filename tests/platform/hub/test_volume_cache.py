@@ -340,7 +340,8 @@ def test_a_waiting_lane_seeds_its_own_once_a_restore_no_longer_fits_its_start(
     restored = {"WEB_E2E_VOLUME_STATE": json.dumps({"state": {"state": "done"}})}
     assert data(server.RESTORE_RESERVE + 5) == ("22" * 32, restored)
     assert now[0] == 1.0
-    # late with the lock free (its holder ended): the lane takes it and seeds as the first lane does
+    # late with the lock free (its holder ended, here with an entry): the lane takes no entry, a restore would no
+    # longer fit; it takes the lock and seeds as the first lane does
     lock.unlink()
     key, environ = data(server.RESTORE_RESERVE)
     assert key == "11" * 32

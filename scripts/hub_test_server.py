@@ -157,8 +157,9 @@ def volume_data(
     An entry that cannot be restored is removed, the database made anew (`renew`) and the data set seeded instead.
 
     `deadline` (on `clock`) is the moment the lane's hub must answer: once a restore no longer fits before it
-    (`RESTORE_RESERVE`), the lane stops waiting and takes no entry any more. A free seeding lock it still takes and
-    seeds as the first lane does (the holder ended); while another lane holds it, it returns no environment, so its
+    (`RESTORE_RESERVE`), the lane stops waiting and takes no entry any more, also one stored a moment ago: its restore
+    would no longer fit. A free seeding lock (its holder ended, with or without an entry) it still takes and seeds as
+    the first lane does; while another lane holds it, it returns no environment, so its
     device double seeds when the lane's first volume worker asks for the data set (`POST /volume/seed`), and that seed
     is not stored. Waiting longer could only make the lane miss its start; the other lane's seed runs on untouched
     until then."""

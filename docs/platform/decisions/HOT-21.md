@@ -99,9 +99,10 @@ Two things made it serial:
      failed snapshot only costs the next run a seed.
    - **Bounded wait** (amendment 2026-12-18, #1641): a lane without the seeding lock waits for the other lane's entry
      only while a restore still fits before its own start deadline (`--ready-within`, the 25 min the global setup
-     waits for the lane's hub, less `RESTORE_RESERVE`); then it takes no entry any more.
-     A free seeding lock it still takes and seeds as the first lane does; while the other lane holds it, the lane seeds
-     its own data set, which is not stored.
+     waits for the lane's hub, less `RESTORE_RESERVE`); then it takes no entry any more, also not one the other lane
+     stored a moment before, because its restore would no longer fit.
+     A free seeding lock (its holder ended, with or without an entry) it still takes and seeds as the first lane does;
+     while the other lane holds it, the lane seeds its own data set, which is not stored.
      Before, its hub waited for the other lane's whole seed, `pg_dump` and its own restore within those 25 min, and
      under the full suite's load the whole of `volume-mobile` failed with "hub test server not healthy after
      1500000 ms" (job 155125207425).
