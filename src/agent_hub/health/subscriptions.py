@@ -23,11 +23,14 @@ decision" (`summary.owner_keys`, `Row.asks`), applied for each subscription's ow
 provider, else an unreadable reading) names a blocker, or a token file that cannot be read. A record that does not
 verify is not counted, as the page leaves it out.
 
-**What leaves the hub.** The route is anonymous like `GET /v1/health/backup` (the outside monitor has no login at the
-hub), so the answer holds no tenant data at all: no name, label, record ID, owner, device, organization ID or free text
-- only the number of waiting subscriptions, their number per cause and blocker (fixed words of the hub, `need.py`) and
-the oldest `since`. Who and which subscription is seen only on the protected page "My subscriptions" of the owner
-(`/subscriptions?waiting=1`), behind the hub's login and its rights; the monitor links there.
+**Who reads it.** Only the internal monitor that holds the dedicated read-only token: the route answers only a request
+with `Authorization: Bearer <token>` whose SHA-256 is `AGENT_HUB_HEALTH_SUBSCRIPTION_TOKEN_SHA256`
+(`agent_hub.health.routes`), never an anonymous one, and never lets a shared cache keep the answer. The hub holds only
+the hash; the token lives in the monitor's deployment environment, in no repository. Even then the answer holds no
+name, label, record ID, owner, device, organization ID or free text - only the number of waiting subscriptions, their
+number per cause and blocker (fixed words of the hub, `need.py`) and the oldest `since`. Who and which subscription is
+seen only on the protected page "My subscriptions" of the owner (`/subscriptions?waiting=1`), behind the hub's login
+and its rights; the monitor links there.
 
 **When.** The job `health.subscription_state` (`agent_hub.health.jobs`) computes the state every `REFRESH_SECONDS`
 and puts it into `STATES`; the route reads only that and never the database (ADR-1191 section 4). A stored state older
@@ -68,6 +71,8 @@ CACHE_SECONDS = 300
 """A stored state is served for this long after its computation: five runs of the job."""
 REFRESH_SECONDS = 60.0
 """The job `health.subscription_state` computes the state this often."""
+MAX_TOKEN_CHARS = 512
+"""A longer bearer token is refused without hashing it."""
 FILE_CAUSE = UNREADABLE
 """The cause of a token file that cannot be read: its operator logs it in on the device (`summary.file_row`)."""
 NEEDS_SELECT = "SELECT credential_id, cause, blocker, since FROM hub.subscription_need WHERE credential_id = ANY(%s)"
@@ -173,7 +178,7 @@ def compute(connection: Connection, org: UUID, now: datetime, platform: Platform
 
 @dataclass(frozen=True)
 class Served:
-    """A state and the seconds a shared cache may keep the answer (`Cache-Control: max-age`)."""
+    """A state and the seconds it stays fresh (the route sends `no-store` whatever they are)."""
 
     state: SubscriptionState
     keep_seconds: int

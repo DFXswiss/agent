@@ -47,6 +47,9 @@ DATA_VOLUME_DIR = "AGENT_HUB_DATA_VOLUME_DIR"
 BACKUP_STATUS_DIR = "AGENT_HUB_BACKUP_STATUS_DIR"
 HEALTH_SUBSCRIPTION_ORG = "AGENT_HUB_HEALTH_SUBSCRIPTION_ORG"
 """The one organization whose subscriptions `GET /v1/health/subscriptions` counts (`agent_hub.health.subscriptions`)."""
+HEALTH_SUBSCRIPTION_TOKEN_SHA256 = "AGENT_HUB_HEALTH_SUBSCRIPTION_TOKEN_SHA256"
+"""The SHA-256 (64 lower-case hex) of the read token of `GET /v1/health/subscriptions`; the token itself is only in the
+environment of the monitor that reads the route, never in the hub's."""
 DEVICE_ONLINE_SECONDS = "AGENT_HUB_DEVICE_ONLINE_SECONDS"
 PLATFORM_BUDGET = "AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY"
 START_CREDIT = "AGENT_HUB_BILLING_START_CREDIT_USD"
@@ -101,6 +104,7 @@ KNOWN_VARIABLES = frozenset(
         DATA_VOLUME_DIR,
         BACKUP_STATUS_DIR,
         HEALTH_SUBSCRIPTION_ORG,
+        HEALTH_SUBSCRIPTION_TOKEN_SHA256,
         DEVICE_ONLINE_SECONDS,
         PLATFORM_BUDGET,
         START_CREDIT,
@@ -387,7 +391,11 @@ class HubConfig:
     """`AGENT_HUB_HEALTH_SUBSCRIPTION_ORG`: the ID (lower-case UUID) of the one organization whose subscriptions the job
     `health.subscription_state` counts for `GET /v1/health/subscriptions` (`agent_hub.health.subscriptions`): only the
     subscriptions released for it, never another organization's or a member's private one. None = the job reads
-    nothing and the route answers `404 not_found`."""
+    nothing and the route answers `404 not_found`. Set only together with `health_subscription_token_sha256`."""
+    health_subscription_token_sha256: bytes | None = field(default=None, repr=False)
+    """`AGENT_HUB_HEALTH_SUBSCRIPTION_TOKEN_SHA256`: the SHA-256 of the dedicated read-only token the route
+    `GET /v1/health/subscriptions` requires as `Authorization: Bearer <token>` (`agent_hub.health.routes`). Both
+    settings or neither, else the hub does not start (fail closed)."""
     capacity_refusals: int = DEFAULT_CAPACITY_REFUSALS
     refusal_hold_seconds: int = DEFAULT_REFUSAL_HOLD_SECONDS
     device_failover_seconds: int = DEFAULT_DEVICE_FAILOVER_SECONDS
@@ -818,6 +826,25 @@ def parse_org_id(value: str | None, name: str) -> str | None:
     return value
 
 
+_SHA256_HEX_RE = re.compile(r"[0-9a-f]{64}")
+
+
+def _health_subscriptions(environ: Mapping[str, str]) -> dict[str, Any]:
+    """`AGENT_HUB_HEALTH_SUBSCRIPTION_ORG` and `AGENT_HUB_HEALTH_SUBSCRIPTION_TOKEN_SHA256`: both or neither (an
+    organization without a token would publish its counts, a token without an organization guards nothing); the
+    message never names the value."""
+    org = parse_org_id(_value(environ, HEALTH_SUBSCRIPTION_ORG), HEALTH_SUBSCRIPTION_ORG)
+    digest = _value(environ, HEALTH_SUBSCRIPTION_TOKEN_SHA256)
+    if (org is None) != (digest is None):
+        raise ConfigError(f"{HEALTH_SUBSCRIPTION_ORG} and {HEALTH_SUBSCRIPTION_TOKEN_SHA256} must be set together")
+    if digest is not None and _SHA256_HEX_RE.fullmatch(digest) is None:
+        raise ConfigError(f"{HEALTH_SUBSCRIPTION_TOKEN_SHA256} must be a SHA-256 in 64 lower-case hex digits")
+    return {
+        "health_subscription_org": org,
+        "health_subscription_token_sha256": None if digest is None else bytes.fromhex(digest),
+    }
+
+
 def parse_core_repo_aliases(value: str | None, named: frozenset[str] = frozenset()) -> Mapping[str, str]:
     """`AGENT_HUB_CORE_REPO_ALIASES` (ADR-1137 section 1): comma-separated `alias=owner/name`, each alias once and each
     repository once, none of `named` (the lower-case names `core_repos.json` lists itself: one repository has one row);
@@ -924,7 +951,7 @@ def load_config(
         textfile_dir=_downloads_dir(environ, TEXTFILE_DIR),
         data_volume_dir=_downloads_dir(environ, DATA_VOLUME_DIR),
         backup_status_dir=_downloads_dir(environ, BACKUP_STATUS_DIR),
-        health_subscription_org=parse_org_id(_value(environ, HEALTH_SUBSCRIPTION_ORG), HEALTH_SUBSCRIPTION_ORG),
+        **_health_subscriptions(environ),
         capacity_refusals=_bounded_int(
             environ, CAPACITY_REFUSALS, DEFAULT_CAPACITY_REFUSALS, _SECONDS_RE, MAX_CAPACITY_REFUSALS
         ),

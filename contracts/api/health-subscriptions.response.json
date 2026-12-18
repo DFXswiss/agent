@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/health-subscriptions.response.json",
   "title": "GET /v1/health/subscriptions response",
-  "description": "How many subscriptions of the one organization of the hub's setting AGENT_HUB_HEALTH_SUBSCRIPTION_ORG wait for their owner's login or check (03-api.md section 4.1, contracts/changes/HEALTH-SUBSCRIPTIONS.md): only the subscriptions released for that organization, never another organization's or a member's private one. Counts and fixed words only: no name, label, record ID, owner, device or organization ID. No fresh state is the error 503 unavailable.",
+  "description": "How many subscriptions of the one organization of the hub's setting AGENT_HUB_HEALTH_SUBSCRIPTION_ORG wait for their owner's login or check (03-api.md section 4.1, contracts/changes/HEALTH-SUBSCRIPTIONS.md): only the subscriptions released for that organization, never another organization's or a member's private one. Only for the internal monitor holding the dedicated read-only bearer token (AGENT_HUB_HEALTH_SUBSCRIPTION_TOKEN_SHA256); any other request is 401 unauthorized. Counts and fixed words only: no name, label, record ID, owner, device or organization ID. No fresh state is the error 503 unavailable.",
   "type": "object",
   "properties": {
     "status": {

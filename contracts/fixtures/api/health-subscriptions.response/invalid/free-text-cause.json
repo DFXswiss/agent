@@ -4,7 +4,7 @@
   "waiting": 1,
   "causes": [
     {
-      "cause": "Hanna: renewal failed",
+      "cause": "Example: renewal failed",
       "blocker": "human_check",
       "count": 1
     }
