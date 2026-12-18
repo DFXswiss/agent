@@ -211,6 +211,30 @@ describe('boot', () => {
     close.mockRestore();
   });
 
+  it('shows the error page of a refused configuration also when the support check fails meanwhile', async () => {
+    const container = document.createElement('div');
+    let failed = false;
+    const missing = async (): Promise<never> => {
+      failed = true;
+      throw new Error('no support check');
+    };
+    const result = await boot({
+      container,
+      fetch: vi.fn<typeof globalThis.fetch>(async () => Response.json(config)),
+      rootKey: 'A'.repeat(43),
+      origin,
+      languages: [],
+      ...platform,
+      indexedDB: new IDBFactory(),
+      missing,
+      longTasks: () => undefined,
+    });
+    // the failure of the check that ran meanwhile neither replaces the error page nor escapes as an unhandled rejection
+    expect(failed).toBe(true);
+    expect(result).toEqual({ ok: false, code: 'platform_root_mismatch' });
+    await waitFor(() => expect(container.textContent).toContain('Untrusted server'));
+  });
+
   it('shows the unsupported page without waiting for a storage that does not answer', async () => {
     const container = document.createElement('div');
     // an IndexedDB whose open never answers
