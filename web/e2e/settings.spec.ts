@@ -12,7 +12,7 @@ test('the language is saved for the account', async ({ page, baseURL }) => {
   await onboard(page, { origin: baseURL! });
   await page.getByTestId('shell.settings').click();
   await page.getByTestId('shell.account.profile').click();
-  await expect(page.getByTestId('settings.page')).toContainText('Account and security');
+  await expect(page.getByTestId('settings.page')).toContainText('Account');
   await page.getByTestId('shell.subnav.settings-preferences').click();
   await expect(page.getByTestId('settings.page')).toContainText('Preferences');
   await page.getByTestId('settings.language.select').selectOption('de');

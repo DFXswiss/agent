@@ -25,7 +25,7 @@ export const isSettingsPage = (value: unknown): value is SettingsPage =>
 
 /** The heading of each page (first-load texts). */
 export const PAGE_TITLES: Readonly<Record<SettingsPage, string>> = {
-  account: 'shell.page.account',
+  account: 'shell.page.account-title',
   preferences: 'shell.page.preferences',
   connections: 'shell.page.connections',
   manage: 'shell.page.manage',

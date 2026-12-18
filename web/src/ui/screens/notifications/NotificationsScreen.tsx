@@ -7,7 +7,8 @@
 // selector of the list, never one per row.
 import { useEffect, useMemo, useState } from 'react';
 import { parseTime } from '../../../core/encoding/time';
-import { formatClock, localTimeZone } from '../../../core/i18n';
+import { exactTime, relativeTime } from '../../../core/calm/time';
+import { localTimeZone } from '../../../core/i18n';
 import { loadNotifications, readAll } from '../../../core/notifications/actions';
 import { type Names } from '../../../core/notifications/text';
 import { type NotificationRow, sortedRows } from '../../../core/store/slices/notifications';
@@ -69,11 +70,12 @@ function Row({ item }: RowProps<Item>) {
       </span>
       {at !== 0 && (
         <time
-          className="shrink-0 whitespace-nowrap font-mono text-xs font-normal text-gray-500"
+          className="shrink-0 whitespace-nowrap font-mono text-xs font-normal text-gray-500 md:w-40 md:text-right"
           dateTime={new Date(at).toISOString()}
+          title={exactTime(at, { locale, timeZone: localTimeZone() })}
           data-testid="notifications.item.time"
         >
-          {formatClock(at, { locale, timeZone: localTimeZone(), now: app.tasks.now() })}
+          {relativeTime(at, { locale, timeZone: localTimeZone(), now: app.tasks.now() })}
         </time>
       )}
     </button>
@@ -147,6 +149,15 @@ export function NotificationsScreen() {
       )}
       {/* the rows in one card, the design's card table without a second heading of the page's name */}
       <div className={`${CARD} overflow-hidden ${rows.length === 0 && list.nextBefore === null ? 'hidden' : ''}`}>
+        {/* the head of the card table: the columns Notification and When (from `md`; a phone shows two lines) */}
+        <div
+          className="hidden border-b border-gray-200 px-4 py-2 text-xs font-medium text-gray-600 md:flex md:gap-4"
+          aria-hidden="true"
+          data-testid="notifications.head.columns"
+        >
+          <span className="flex-1">{t('notifications.col.text')}</span>
+          <span className="w-40 text-right">{t('notifications.col.when')}</span>
+        </div>
         <WindowedList
           listId="notifications"
           items={items}

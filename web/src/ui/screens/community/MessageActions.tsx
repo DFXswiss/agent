@@ -52,13 +52,18 @@ export function MessageActions({
     <>
       <button
         type="button"
-        className="ml-auto flex min-h-11 min-w-11 items-center justify-center rounded text-lg leading-none text-gray-700 hover:bg-gray-200"
+        className="ml-auto inline-flex h-11 w-11 items-center justify-center rounded text-gray-600 hover:bg-gray-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:h-8 md:w-8"
         aria-haspopup="dialog"
         aria-label={t('community.menu', { name })}
         onClick={() => setOpen(true)}
         data-testid="community.message.menu"
       >
-        ⋯
+        {/* the design's row menu: three dots, 16 px, no frame */}
+        <svg viewBox="0 0 16 16" className="h-4 w-4" aria-hidden="true" focusable="false">
+          <circle cx="8" cy="3.25" r="1.15" fill="currentColor" />
+          <circle cx="8" cy="8" r="1.15" fill="currentColor" />
+          <circle cx="8" cy="12.75" r="1.15" fill="currentColor" />
+        </svg>
       </button>
       {open && (
         <Sheet title={t('community.menu.title')} testId="community.actions" busy={busy} onClose={close}>

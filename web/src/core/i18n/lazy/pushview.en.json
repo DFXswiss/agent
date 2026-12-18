@@ -29,5 +29,10 @@
   "remove": "Remove",
   "remove.label": "Remove {device}, added {time}",
   "removed": "The device was removed.",
-  "remove-failed": "The device could not be removed: {reason}"
+  "remove-failed": "The device could not be removed: {reason}",
+  "col.device": "Device",
+  "col.added": "Added",
+  "col.last": "Last notification",
+  "col.actions": "Actions",
+  "remove.name": "{device}, added {time}"
 }

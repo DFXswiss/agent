@@ -19,6 +19,8 @@ import {
   pushSupport,
 } from '../../../../core/push/device';
 import { useNow } from '../../../countdown/useNow';
+import { ResponsiveTable } from '../../../calm/ResponsiveTable';
+import { RowMenu } from '../../../calm/RowMenu';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { errorCode } from '../../../shell/errors';
@@ -152,7 +154,6 @@ export function PushView({ env: given }: { readonly env?: PushEnv | undefined })
           {notice.text}
         </p>
       )}
-      <h3 className="text-sm font-semibold text-gray-900">{t('pushview.devices.title')}</h3>
       {devices.kind === 'loading' && (
         <p aria-live="polite" data-testid="push.devices.loading">
           {t('pushview.devices.loading')}
@@ -172,51 +173,74 @@ export function PushView({ env: given }: { readonly env?: PushEnv | undefined })
         <p data-testid="push.devices.empty">{t('pushview.devices.empty')}</p>
       )}
       {devices.kind === 'ready' && devices.items.length > 0 && (
-        <ul className="flex flex-col gap-4" data-testid="push.devices">
-          {devices.items.map((device) => {
-            const own = device.endpointSha256 === devices.own;
-            return (
-              <li
-                key={device.id}
-                className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-gray-300 p-4"
-                data-testid="push.devices.item"
-                data-id={device.id}
-              >
-                <div className="flex flex-col gap-1">
-                  <span className="font-semibold">
-                    {service(device.service)}
-                    {own && (
-                      <span className="ml-2 text-sm font-normal text-gray-700" data-testid="push.devices.own">
+        // the devices as the design's card table (Device, Added, Last notification, the row's menu), across the card
+        <div className="-mx-4 min-w-0" data-testid="push.devices">
+          <ResponsiveTable
+            label={t('pushview.devices.title')}
+            rows={devices.items}
+            limit={devices.items.length}
+            getKey={(device) => device.id}
+            rowAttributes={(device) => ({ 'data-testid': 'push.devices.item', 'data-id': device.id })}
+            testId="push.table"
+            columns={[
+              {
+                id: 'device',
+                header: t('pushview.col.device'),
+                kind: 'title',
+                cell: (device) => (
+                  <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                    <span>{service(device.service)}</span>
+                    {device.endpointSha256 === devices.own && (
+                      <span className="text-xs font-normal text-gray-500" data-testid="push.devices.own">
                         {t('pushview.this-device')}
                       </span>
                     )}
                   </span>
-                  <span className="text-sm text-gray-700">
-                    {t('pushview.created', { time: when(device.createdAt) })}
+                ),
+              },
+              {
+                id: 'added',
+                header: t('pushview.col.added'),
+                kind: 'extra',
+                cell: (device) => (
+                  <span
+                    className="font-mono text-xs text-gray-500"
+                    title={t('pushview.created', { time: when(device.createdAt) })}
+                  >
+                    {when(device.createdAt)}
                   </span>
-                  <span className="text-sm text-gray-700">
-                    {device.lastUsedAt === null
-                      ? t('pushview.never-used')
-                      : t('pushview.last-used', { time: when(device.lastUsedAt) })}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className={BUTTON}
-                  aria-label={t('pushview.remove.label', {
-                    device: service(device.service),
-                    time: when(device.createdAt),
-                  })}
-                  onClick={() => void remove(device, own)}
-                  disabled={busy}
-                  data-testid="push.devices.remove"
-                >
-                  {t('pushview.remove')}
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+                ),
+              },
+              {
+                id: 'last',
+                header: t('pushview.col.last'),
+                kind: 'time',
+                cell: (device) => (device.lastUsedAt === null ? t('pushview.never-used') : when(device.lastUsedAt)),
+              },
+              {
+                id: 'menu',
+                header: t('pushview.col.actions'),
+                kind: 'menu',
+                cell: (device) => (
+                  <RowMenu
+                    name={t('pushview.remove.name', { device: service(device.service), time: when(device.createdAt) })}
+                    testId="push.devices.menu"
+                    items={[
+                      {
+                        id: 'remove',
+                        label: t('pushview.remove'),
+                        danger: true,
+                        disabled: busy,
+                        testId: 'push.devices.remove',
+                        onSelect: () => void remove(device, device.endpointSha256 === devices.own),
+                      },
+                    ]}
+                  />
+                ),
+              },
+            ]}
+          />
+        </div>
       )}
     </div>
   );

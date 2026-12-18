@@ -13,7 +13,7 @@
 // stored on the hub for the person (E-50) and the tree is read again. The rows go through `WindowedList`
 // (`starts.tree`), memoized on their content.
 import '../../../core/i18n/lazy/starts';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { formatClock, formatNumber, localTimeZone } from '../../../core/i18n';
 import { parseTime } from '../../../core/encoding/time';
@@ -51,6 +51,7 @@ import { PAGE as PAGE_FRAME, PAGE_TITLE } from '../../calm/Page';
 import { RowMenu } from '../../calm/RowMenu';
 import { initials } from '../../work/Avatar';
 import { BUTTON } from '../task/look';
+import { WorkStateLabel } from '../tasks/WorkStateLabel';
 
 /** Rows shown at first, added per move, rendered at most. */
 export const WINDOW = 100;
@@ -175,16 +176,23 @@ function Started({ count }: { readonly count: number }) {
 }
 
 /** The quiet facts at the right of a row: the model, the start time and what it started (on a phone a second line). */
-function Meta({ session, started }: { readonly session: StartSession | null; readonly started: number }) {
+function Meta(props: {
+  readonly session: StartSession | null;
+  readonly started: number;
+  /** The task's state as ring and word (a task's main session); absent on every other row. */
+  readonly state?: ReactNode;
+}) {
+  const { session, started } = props;
+  // the columns of the design's rows from `md` (model, time, what it started, the state): fixed widths, so the rows of a
+  // card line up as a table; on a phone the facts are the row's second line
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 max-md:basis-full max-md:pl-11 md:ml-auto md:flex-nowrap md:justify-end">
-      {session !== null && (
-        <>
-          <ModelBadge model={session.model_id} />
-          <StartTime at={session.created_at} />
-        </>
-      )}
-      <Started count={started} />
+      <span className="md:w-16 md:text-right">{session !== null && <ModelBadge model={session.model_id} />}</span>
+      <span className="md:w-[17ch] md:text-right">{session !== null && <StartTime at={session.created_at} />}</span>
+      <span className="md:w-[13ch] md:text-right">
+        <Started count={started} />
+      </span>
+      {props.state !== undefined && <span className="flex md:w-48 md:justify-end">{props.state}</span>}
     </span>
   );
 }
@@ -289,7 +297,11 @@ function Node({ item }: { readonly item: Item }) {
           id
         )}
       </span>
-      <Meta session={session} started={node.children.length} />
+      <Meta
+        session={session}
+        started={node.children.length}
+        state={task === null ? undefined : <WorkStateLabel task={task.task.task_id} testId="starts.state" />}
+      />
       {level}
       <span className="flex h-11 w-11 shrink-0 items-center justify-end">
         {task !== null && (

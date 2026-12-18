@@ -29,5 +29,10 @@
   "remove": "Entfernen",
   "remove.label": "{device} entfernen, hinzugefügt {time}",
   "removed": "Das Gerät wurde entfernt.",
-  "remove-failed": "Das Gerät konnte nicht entfernt werden: {reason}"
+  "remove-failed": "Das Gerät konnte nicht entfernt werden: {reason}",
+  "col.device": "Gerät",
+  "col.added": "Hinzugefügt",
+  "col.last": "Letzte Benachrichtigung",
+  "col.actions": "Aktionen",
+  "remove.name": "{device}, hinzugefügt {time}"
 }

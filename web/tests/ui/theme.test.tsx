@@ -264,9 +264,9 @@ describe('the app on a hub with work management switched on', () => {
     expect(document.getElementById('settings-appearance')).toBe(appearance);
     const group = screen.getByRole('group', { name: 'Theme of the interface' });
     expect([...group.querySelectorAll('button')].map((button) => button.textContent)).toEqual([
-      'Like the device',
       'Light',
       'Dark',
+      'System',
     ]);
     // nobody chose yet: the hub's value of such a person is "like the device"
     expect(screen.getByTestId('settings.appearance.theme.system')).toHaveAttribute('aria-pressed', 'true');
@@ -293,7 +293,7 @@ describe('the app on a hub with work management switched on', () => {
     expect(await screen.findByTestId('settings.language.saved')).toBeVisible();
     expect([...harness.hub.users.values()][0]!.settings).toMatchObject({ locale: 'de', theme: 'dark' });
     expect(screen.getByRole('heading', { level: 2, name: 'Oberfläche' })).toBeVisible();
-    expect(screen.getByTestId('settings.appearance.theme.system')).toHaveTextContent('Wie das Gerät');
+    expect(screen.getByTestId('settings.appearance.theme.system')).toHaveTextContent('System');
   });
 
   it('keeps the stored choice when the hub refuses, and says so', async () => {

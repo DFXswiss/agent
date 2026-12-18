@@ -50,6 +50,12 @@ const ROW = {
   keys: {},
 };
 
+/** "Remove" of a device's row: the row's menu opened first (the card table's row menu). */
+function removeIn(item: HTMLElement): HTMLElement {
+  fireEvent.click(within(item).getByTestId('push.devices.menu.more'));
+  return within(item).getByTestId('push.devices.remove');
+}
+
 describe('settings section "Push notifications"', () => {
   it('is registered and loads its view on demand', async () => {
     expect(section).toMatchObject({ id: 'push', titleKey: 'push.title' });
@@ -93,8 +99,9 @@ describe('settings section "Push notifications"', () => {
     expect(within(item).getByTestId('push.devices.own')).toHaveTextContent('this device');
     expect(item).toHaveTextContent('Chrome or Android (Google)');
     expect(item).toHaveTextContent('No notification yet');
-    expect(within(item).getByTestId('push.devices.remove')).toHaveAccessibleName(
-      /^Remove Chrome or Android \(Google\), added /,
+    // the row's menu names the device it removes
+    expect(within(item).getByTestId('push.devices.menu.more')).toHaveAccessibleName(
+      /^Actions for Chrome or Android \(Google\), added /,
     );
 
     fireEvent.click(toggle);
@@ -202,14 +209,14 @@ describe('settings section "Push notifications"', () => {
     expect(screen.queryByTestId('push.devices.own')).toBeNull();
 
     const apple = items.find((item) => item.getAttribute('data-id') === 'a')!;
-    fireEvent.click(within(apple).getByTestId('push.devices.remove'));
+    fireEvent.click(removeIn(apple));
     expect(await screen.findByTestId('push.notice')).toHaveTextContent('The device was removed.');
     await waitFor(() => expect(screen.getAllByTestId('push.devices.item')).toHaveLength(3));
     expect(t.hub.rows.map((row) => row.subscription_id)).not.toContain('a');
 
     t.hub.failures.set('DELETE /v1/me/push-subscriptions/m', new HubError('forbidden', 403));
     const mozilla = screen.getAllByTestId('push.devices.item').find((item) => item.getAttribute('data-id') === 'm')!;
-    fireEvent.click(within(mozilla).getByTestId('push.devices.remove'));
+    fireEvent.click(removeIn(mozilla));
     expect(await screen.findByTestId('push.notice')).toHaveTextContent(/^The device could not be removed: /);
     expect(screen.getByTestId('push.notice')).toHaveAttribute('role', 'alert');
   });
@@ -223,7 +230,7 @@ describe('settings section "Push notifications"', () => {
     const own = await screen.findByTestId('push.devices.own');
     expect(screen.getByTestId('push.device')).toHaveAttribute('aria-checked', 'true');
     expect(sha256(mine.endpoint)).toHaveLength(64);
-    fireEvent.click(within(own.closest('li')!).getByTestId('push.devices.remove'));
+    fireEvent.click(removeIn(own.closest('[data-testid="push.devices.item"]')! as HTMLElement));
     expect(await screen.findByTestId('push.notice')).toHaveTextContent('The device was removed.');
     expect(screen.getByTestId('push.device')).toHaveAttribute('aria-checked', 'false');
     expect(mine.unsubscribe).toHaveBeenCalled();
@@ -239,7 +246,7 @@ describe('settings section "Push notifications"', () => {
     mount(t.env, t.hub);
     const own = await screen.findByTestId('push.devices.own');
     expect(screen.getByTestId('push.device')).toHaveAttribute('aria-checked', 'true');
-    fireEvent.click(within(own.closest('li')!).getByTestId('push.devices.remove'));
+    fireEvent.click(removeIn(own.closest('[data-testid="push.devices.item"]')! as HTMLElement));
     expect(await screen.findByTestId('push.notice')).toHaveTextContent(/^The device could not be removed: /);
     // this browser unsubscribed even though the hub refused
     await waitFor(() => expect(screen.getByTestId('push.device')).toHaveAttribute('aria-checked', 'false'));

@@ -62,6 +62,8 @@
   "page.manage": "Manage subscriptions",
   "page.access": "Model access",
   "page.account": "Account and security",
+  "page.profile": "Profile",
+  "page.account-title": "Account",
   "page.preferences": "Preferences",
   "page.connections": "Connections",
   "link.subscriptions": "Go to your AI subscriptions",

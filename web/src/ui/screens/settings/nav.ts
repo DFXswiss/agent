@@ -9,7 +9,8 @@ export const nav: NavEntry[] = [
     id: 'settings',
     order: 90,
     to: '/settings',
-    labelKey: 'shell.page.account',
+    // the design's name of the tab: the account's profile, passkeys and agents
+    labelKey: 'shell.page.profile',
     category: 'account',
     hidden: signedOut,
   },

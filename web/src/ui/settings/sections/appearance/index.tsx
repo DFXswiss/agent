@@ -4,7 +4,7 @@
 // that has it switched off the page "Preferences" does not show it. The chosen button is the hub's stored value, not
 // the click: while the hub has not answered, and when it refuses, the choice stays what it was.
 import { useState } from 'react';
-import { THEMES, type ThemeChoice } from '../../../../core/theme/theme';
+import type { ThemeChoice } from '../../../../core/theme/theme';
 import { WORK_MANAGEMENT } from '../../../../core/work/features';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
@@ -12,6 +12,9 @@ import type { SettingsSection } from '../../../registries/settings-sections';
 import { ToggleGroup } from '../../../responsive/ToggleGroup';
 import { useAppEnv } from '../../../shell/context';
 import { errorCode } from '../../../shell/errors';
+
+/** The choices in the prototype's order and words: Light, Dark, System. */
+const ORDER: readonly ThemeChoice[] = ['light', 'dark', 'system'];
 
 type Status = 'idle' | 'saving' | 'saved' | { readonly code: string };
 
@@ -37,7 +40,7 @@ export function AppearanceSection() {
       </span>
       <ToggleGroup
         value={stored ?? 'system'}
-        values={THEMES}
+        values={ORDER}
         label={t('settings.appearance.label')}
         text={(theme) => t(`settings.appearance.${theme}`)}
         onChange={(theme) => void change(theme)}

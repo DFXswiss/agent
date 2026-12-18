@@ -43,7 +43,8 @@ test('a notified entry reaches the member live: badge, toast, center, read @R-12
   await expect(row).toHaveCount(1);
   await expect(row).toHaveAttribute('data-unread', 'true');
   await expect(row.getByTestId('notifications.text')).toHaveText(ORG_TEXT);
-  await expect(row.getByTestId('notifications.item.time')).toHaveText(/^\d{2}:\d{2}:\d{2}\.\d{3}$/);
+  // the time relative to now, as the design's lists show it (the exact time is its title)
+  await expect(row.getByTestId('notifications.item.time')).not.toBeEmpty();
   // the toast closes by itself after 6 s
   await expect(bob.page.getByTestId('bell.toast')).toHaveCount(0, { timeout: 9_000 });
   // the author is not notified of her own entry: Ada's only notification is Bob's accepted invitation

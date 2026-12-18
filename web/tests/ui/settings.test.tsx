@@ -40,7 +40,7 @@ describe('settings', () => {
   it('shows the pages of the category "Account" with their sub-navigation (ADR-642)', async () => {
     const harness = await settingsPage();
     expect(screen.getByTestId('settings.page')).toHaveAttribute('data-page', 'account');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Account and security');
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Account');
     expect(screen.getByTestId('settings.passkeys')).toBeVisible();
     expect(screen.queryByTestId('settings.language')).toBeNull();
     const sub = screen.getByTestId('shell.subnav');
