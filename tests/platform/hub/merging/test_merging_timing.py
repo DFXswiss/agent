@@ -25,6 +25,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
+from agent_hub.automerge import store as automerge_store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import limits
 from agent_hub.mergepolicy import engine as merge_engine
@@ -278,6 +279,10 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
             {"org": org, "repo": "dfxswiss/wallet-api", "base": "b-7", "recheck": now},
         ),
         "mergepolicy.engine._ROW": (merge_engine._ROW, (MEASURED_REQUEST,)),
+        # the device report's reads of auto-merge's hand-over (ADR-1660 section 3): the executor's request of an
+        # attempt by its key, and the repository and base of the link's pull request
+        "automerge.store._EXECUTED": (automerge_store._EXECUTED, (scene_.wg, "auto-" + str(uuid7()))),
+        "automerge.store._PULL_OF": (automerge_store._PULL_OF, (500, agent_repo(owner, org))),
     }
     measured: dict[str, list[float]] = {}
     with hub.pool.connection() as connection:
@@ -297,3 +302,12 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
         for name, durations in measured.items()
     }
     assert not any(over.values()), {name: found for name, found in over.items() if found}
+
+
+def agent_repo(owner: psycopg.Connection[Any], org: UUID) -> Any:
+    """The core repository `dfxswiss/agent` of the measured organization (`VOLUME`)."""
+    row = owner.execute(
+        "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = 'dfxswiss/agent'", (org,)
+    ).fetchone()
+    assert row is not None
+    return row[0]
