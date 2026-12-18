@@ -30,7 +30,7 @@ export interface StateLabelProps {
   readonly data?: Readonly<Record<`data-${string}`, string>>;
   /** `status` for a state a screen reader announces when it changes (a warning with its reasons). */
   readonly role?: 'status';
-  /** A label that is a sentence (a state with its reason): it wraps within its line instead of staying on one line,
+  /** A label that may be wider than its place (a sentence, a state in a narrow row): it wraps within its line instead,
    *  so it never makes a phone's page scroll sideways (06-web.md section 12.3c, C12). */
   readonly wrap?: boolean;
   /** A lozenge: the word on the surface of this category instead of the ring (module comment). */

@@ -350,8 +350,96 @@ def test_scope_of_a_merge_names_the_files_and_what_they_import(history: dict) ->
     assert text.startswith(COMPLIANCE_PROMPT + "\n")
     assert "reduced review of head" in text and "pull request #7" in text
     assert "pkg/lib.py" in text and "pkg/far.py" not in text
+    assert f"Base change in pkg/lib.py (merge {history['merged']}): +1 -1." in text
+    assert "only what each merge resolved itself" in text
+    # A clean merge resolved nothing itself: the base's change is named with its size, not repeated.
+    assert scope.resolutions == {history["merged"]: ""}
+    assert diff_of(repo, scope) == ""
+
+
+def test_the_diff_of_a_merge_is_its_conflict_resolution_only(history: dict) -> None:
+    """Both sides changed one line: the diff holds the resolution, not the base's other change in the same file."""
+    repo = history["repo"]
+    _run(repo, "checkout", "-q", "develop")
+    base = _commit(
+        repo,
+        {"pkg/app.py": "BASE_ONLY = 1\n# A\n# b\n# c\nfrom .lib import f\n", "pkg/lib.py": "def f():\n    return 3\n"},
+        "Develop again.",
+    )
+    _run(repo, "checkout", "-q", "feature")
+    reviewed = _commit(repo, {"pkg/lib.py": "def f():\n    return 5\n"}, "Feature again.")
+    subprocess.run(["git", "-C", str(repo), "merge", "-q", "--no-edit", "develop"], capture_output=True, check=False)
+    assert "BASE_ONLY" in (repo / "pkg/app.py").read_text(encoding="utf-8")  # merged cleanly, no markers
+    _commit(repo, {"pkg/lib.py": "def f():\n    return 8\n"}, "Merge develop.")
+    head = _run(repo, "rev-parse", "HEAD")
+    scope = scope_of(repo, reviewed=reviewed, head=head, base=base)
+    assert scope.head_class == MERGE and scope.files == ["pkg/app.py", "pkg/lib.py"]
+    diff = diff_of(repo, scope)
+    assert "+    return 8" in diff and "return 3" in diff and "return 5" in diff
+    assert "BASE_ONLY" not in diff
+    assert "Base change in pkg/app.py" in start_text(scope, compliance=COMPLIANCE_PROMPT, number=None)
+
+
+def _failing(monkeypatch: pytest.MonkeyPatch, flag: str) -> None:
+    """Every git command with ``flag`` fails, as an old git or a broken clone would."""
+    from agent_cli import a38_head_class
+
+    real = a38_head_class._git
+
+    def failing(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+        if flag in args:
+            return subprocess.CompletedProcess(args, 129, "", "unknown option")
+        return real(repo, *args)
+
+    monkeypatch.setattr(a38_head_class, "_git", failing)
+
+
+def _unrelated_merge(history: dict) -> tuple[str, str, str]:
+    """A merge of the base that changes only a file the pull request neither changes nor imports."""
+    repo = history["repo"]
+    _run(repo, "checkout", "-q", "develop")
+    base = _commit(repo, {"pkg/far.py": "x = 3\n"}, "Develop far only.")
+    _run(repo, "checkout", "-q", "feature")
+    _run(repo, "merge", "-q", "--no-edit", "develop")
+    return history["merged"], _run(repo, "rev-parse", "HEAD"), base
+
+
+def test_a_merge_that_brings_nothing_into_the_pull_request_has_no_diff(history: dict) -> None:
+    repo = history["repo"]
+    reviewed, head, base = _unrelated_merge(history)
+    scope = scope_of(repo, reviewed=reviewed, head=head, base=base)
+    assert scope.head_class == MERGE
+    assert (scope.files, scope.dependencies, scope.brought) == ([], [], [])
+    assert scope.resolutions == {head: ""}
+    assert diff_of(repo, scope) == ""
+    text = start_text(scope, compliance=COMPLIANCE_PROMPT, number=None)
+    assert "Files of the pull request the merges changed: none." in text
+    assert "Files they import that the merges changed: none." in text
+
+
+def test_without_remerge_diff_a_merge_without_files_has_no_diff(history: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    _failing(monkeypatch, "--remerge-diff")
+    repo = history["repo"]
+    reviewed, head, base = _unrelated_merge(history)
+    scope = scope_of(repo, reviewed=reviewed, head=head, base=base)
+    assert scope.resolutions is None
+    assert diff_of(repo, scope) == ""
+
+
+@pytest.mark.parametrize("flag", ["--remerge-diff", "--numstat"])
+def test_an_unreadable_merge_fact_gives_the_complete_diff(
+    history: dict, monkeypatch: pytest.MonkeyPatch, flag: str
+) -> None:
+    """A git without --remerge-diff, or a failed --numstat, falls back to everything the merges changed in the files
+    (fail complete): the start text never claims a list of base changes it does not hold."""
+    _failing(monkeypatch, flag)
+    repo = history["repo"]
+    scope = scope_of(repo, reviewed=history["reviewed"], head=history["merged"], base=history["base"])
+    assert scope.resolutions is None
     diff = diff_of(repo, scope)
     assert "return 2" in diff and "x = 2" not in diff
+    text = start_text(scope, compliance=COMPLIANCE_PROMPT, number=None)
+    assert "everything the merges changed" in text and "Base change in" not in text
 
 
 def test_scope_of_a_markdown_head(history: dict) -> None:
@@ -424,7 +512,7 @@ def test_scope_of_a_merge_head_reads_its_markdown_commits_too(history: dict) -> 
     assert "docs/a.md" in start_text(scope, compliance=COMPLIANCE_PROMPT, number=None)
     diff = diff_of(repo, scope)
     assert "Rule text." in diff
-    assert "return 2" in diff
+    assert "return 2" not in diff
 
 
 def test_merge_scope_with_only_markdown_commits_reads_their_text() -> None:
@@ -469,7 +557,9 @@ def test_review_scope_command(history: dict, tmp_path: Path, capsys: pytest.Capt
     printed = json.loads(capsys.readouterr().out)
     assert printed["class"] == MERGE and printed["files"] == ["pkg/app.py"]
     written = prompt.read_text(encoding="utf-8")
-    assert COMPLIANCE_PROMPT in written and "```diff" in written
+    assert COMPLIANCE_PROMPT in written and "Base change in pkg/lib.py" in written
+    # The clean merge resolved nothing itself, so the prompt carries no diff of what the base brought.
+    assert "```diff" not in written
 
 
 def test_review_scope_command_without_prompt_or_diff(
