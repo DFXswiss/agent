@@ -39,9 +39,11 @@ export const LOOPBACK_PORT = 40123;
 
 /**
  * The address of a computer of its own for each new pairing, named in `X-Forwarded-For`: a random address of the
- * benchmarking network 198.18.0.0/15 (RFC 2544), which no real client has. The lane's hub trusts its own loopback as
- * a reverse proxy (`AGENT_HUB_TRUSTED_PROXIES` of `scripts/hub_test_server.py`), so it counts the pairing for that
- * address, as it counts a real agent's behind the production proxy. The hub keeps at most three unexpired open
+ * loopback network 127.0.0.0/8 outside 127.0.0.0/16, which no other computer has and which the repository's hygiene
+ * rule allows (`tests/platform/test_hygiene.py`). The lane's hub trusts only 127.0.0.1 as a reverse proxy
+ * (`AGENT_HUB_TRUSTED_PROXIES` of `scripts/hub_test_server.py`), so it counts the pairing for that address, as it
+ * counts a real agent's behind the production proxy; the address is only named, no socket binds it, so it works on
+ * macOS as on Linux. The hub keeps at most three unexpired open
  * pairings per source address and ten per network (`MAX_OPEN_PER_SOURCE` and `NETWORK_LIMITS` of
  * `agent_hub.agents.store`), and a pairing stays open for ten minutes unless it is claimed: from the one shared
  * loopback address the specs of a lane that run side by side (`connect.spec.ts`, `invite-agent.spec.ts`) used one
@@ -49,8 +51,8 @@ export const LOOPBACK_PORT = 40123;
  * pairing of another `rate_limited`. The limits themselves are covered by the hub's tests (`tests/platform/hub/agents`).
  */
 function ownComputer(): string {
-  const [network, third, fourth] = random(3);
-  return `198.${18 + (network! % 2)}.${third!}.${(fourth! % 254) + 1}`;
+  const [second, third, fourth] = random(3);
+  return `127.${(second! % 255) + 1}.${third!}.${(fourth! % 254) + 1}`;
 }
 
 export class TestAgent {
