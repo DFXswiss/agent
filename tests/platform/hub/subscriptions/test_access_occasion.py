@@ -204,6 +204,22 @@ def test_a_rotation_between_two_uploads_of_the_same_account_keeps_the_marks(
     assert _open(desk, key) == 1
 
 
+def test_a_rotation_never_moves_the_time_of_a_naming_back(desk: Desk) -> None:
+    """A naming a device measured with a clock ahead of the hub's keeps its time through a rotation, so the guard of
+    `accounts.NAME` (the newer time wins) still holds against a reading made between the two times."""
+    writer = desk.scene.writer
+    first = desk.record(writer, KIND)
+    assert writer.browser.put(
+        f"/v1/me/credentials/{KIND}", json={"record": first, "expected_version": 0, "account_ref": "a" * 64}
+    ).json() == {"version": 1}
+    ahead = desk.hub.clock() + timedelta(hours=1)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.subscription_account SET seen_at = %s WHERE owner_id = %s", (ahead, writer.id))
+    desk.hub.clock.advance(60)
+    assert _rotate(writer, 2, _wraps(desk, writer), _rotated(desk, writer, {KIND: first})).status_code == 200
+    assert desk.world.rows("SELECT seen_at FROM hub.subscription_account WHERE owner_id = %s", writer.id) == [(ahead,)]
+
+
 def test_the_marks_end_with_the_write_also_when_the_occasion_fails(desk: Desk, calls: list[Call]) -> None:
     """The marks end in the transaction of the record's write (`occasions.new_version`), not in the decision after
     its commit: an occasion that fails is only logged, and the new login is not left unused until the mark's time."""

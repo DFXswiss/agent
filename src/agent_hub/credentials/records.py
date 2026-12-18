@@ -740,7 +740,8 @@ def _check_rotation_wraps(wraps: Sequence[Mapping[str, Any]], owner: UUID, epoch
 
 
 _NAMED_SINCE = (
-    "UPDATE hub.subscription_account p SET seen_at = %s FROM hub.credential c WHERE c.id = p.credential_id"
+    "UPDATE hub.subscription_account p SET seen_at = GREATEST(p.seen_at, %s) FROM hub.credential c"
+    " WHERE c.id = p.credential_id"
     " AND c.owner_id = %s AND p.seen_at >= c.updated_at"
 )
 """The namings of the owner's records made since their last version, kept current by a rotation (`rotate`)."""

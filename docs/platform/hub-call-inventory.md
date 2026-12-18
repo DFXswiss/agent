@@ -157,8 +157,9 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Measured: 2026-12-16 by #1382, the volume test runs above; runs 1 to 7 measured a session of the measured device, since #1382's sixth round the test measures a session of its own on another device.
 - Not known: whether the requests over 100 ms of run 1, on a machine slow overall, are the code or the machine; a run on a dedicated runner decides.
 - Since #1496 an `access_observation` `429` of an owner's own subscription also reads the time of the record's write, and a `quota` item of the own subscription that the usage endpoint refused decides again for a session waiting on it.
-- Their figures in `tests/platform/hub/models/test_program_limits_timing.py` (its volume of 300,000 sessions, 2,000,000 decisions, 500,000 limits, 2,000,000 observations; 20 pushes each, the slowest), base 250e7d1 and head of #1496 on the same 4-core work VM: the `429` 29.4 and 30.7 ms (medians about 9.6 and 10.0 ms); the refused reading 24.2 and 26.7 ms (medians about 20 and 23 ms).
-- On a second, slower work VM, base and the final head of #1496: the `429` 35.3 and 42.9 ms (medians about 13.5 and 14.5 ms); the refused reading 31.0 and 36.5 ms (medians about 28 and 31 ms).
+- Their figures in `tests/platform/hub/models/test_program_limits_timing.py` (its volume of 300,000 sessions, 2,000,000 decisions, 500,000 limits, 2,000,000 observations; 20 pushes each, the slowest), base 250e7d1 and #1496 at ed23203 on the same 4-core work VM: the `429` 29.4 and 30.7 ms (medians about 9.6 and 10.0 ms); the refused reading 24.2 and 26.7 ms (medians about 20 and 23 ms).
+- On a second, slower work VM, base and a head of #1496 before 251fc4c (without the row locks): the `429` 35.3 and 42.9 ms (medians about 13.5 and 14.5 ms); the refused reading 31.0 and 36.5 ms (medians about 28 and 31 ms).
+- #1496 at 7e3a246, with the share lock of the owner's principal in the grace read and the streak counted after a mark's end by a version: the `429` 36.0 ms, the refused reading 17.7 ms (2026-12-18, one 4-core work VM).
 - Measured: 2026-12-17 by #1496; 0 of 160 pushes over 100 ms.
 - Repair: none yet.
 - #1403 measured a `quota` item with `family` (the second agent program's own login) warm at the volume named in [V11](#v11), the slowest of 20 single requests per run, three runs per source, work VM with 4 cores and 8 GiB on an Apple silicon host.
@@ -897,7 +898,8 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `PUT /v1/me/credentials/{kind}`: the next version of the owner's own subscription with an `account_ref`, through the hub's application from the request to the last byte, 20 calls per case, the slowest named.
 - Since #1496 the route reads whether the upload is a login of the same account and, for another account, ends the used-up marks of the own key before the write's audit rows; the decision after the commit decides again for the owner's two live sessions.
 - Volume: the sessions, decisions, limits and observations of `tests/platform/hub/models/test_program_limits_timing.py`, the requests, records and notices of `tests/platform/hub/credentials/login_timing.py` and a naming of the account of every record (`hub.subscription_account`).
-- A login of another account (a mark ended), base 250e7d1 / head of #1496: 40.7 and 37.8 / 31.8, 28.9 and 37.5 ms.
+- A login of another account (a mark ended), base 250e7d1 / #1496 at 567982f: 40.7 and 37.8 / 31.8, 28.9 and 37.5 ms.
+- #1496 at 7e3a246, with the lock of the owner's principal in `occasions.new_version` (0.9 ms with a mark to end): another account 26.9 ms, the same login again 30.5 ms (2026-12-18).
 - The same login again (the mark kept): 30.5 and 21.1 / 43.7, 32.4 and 42.4 ms.
 - The first base run, on a cold cache right after the checkout, took 142.4 and 396.5 ms; the four runs after it on the same VM, base and head in turn, stayed under 45 ms.
 - The second program's own subscription by the owner (`openai_subscription`, a block ended, `tests/platform/hub/credentials/test_program_login_store_timing.py`): base 23.8 ms, head 25.4 ms.
@@ -908,7 +910,8 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `PUT /v1/device/credentials/{owner}/{kind}`: the next version of the owner's second program's subscription by the device answering the owner's `program.login`, a block of the family's key ended, through the hub's application, 20 calls, the slowest named.
 - Since #1496 the route ends the used-up marks of the own key before the write's audit rows, unless the write is a renewal of the stored login.
 - Volume: as [M49](#m49) without the namings.
-- Base 250e7d1: 17.5 ms; head of #1496: 17.0 ms.
+- Base 250e7d1: 17.5 ms; #1496 at 567982f: 17.0 ms.
+- Since 7e3a246 the route's only added work is the lock of the owner's principal in `occasions.new_version`, 0.9 ms with a mark to end, a lock the write takes next anyway (`records.put_record`).
 - Measured: 2026-12-17 by #1496 on a 4-core work VM with PostgreSQL 16, `tests/platform/hub/credentials/test_program_login_store_timing.py`.
 
 ### M51
@@ -916,7 +919,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `POST /v1/me/credentials/rotate`: the rotation of every record of the owner to the next epoch, through the hub's application from the request to the last byte, 20 calls, the slowest named.
 - Since #1496 the rotation keeps the namings of the owner's records made since their last version current (`records._NAMED_SINCE`), so a later upload of the same account still counts as the same login.
 - Volume: as [M49](#m49), with a naming of every record of the owner as well.
-- Base b4b17bf: 17.5 ms; head of #1496: 18.1 and 21.1 ms; the statement `_NAMED_SINCE` alone 0.4 and 0.5 ms.
+- Base b4b17bf: 17.5 ms; #1496 at f1ce39f: 18.1 and 21.1 ms, at 7e3a246: 23.8 ms, with `seen_at` never moved back (`GREATEST`): 24.9 ms; the statement `_NAMED_SINCE` alone 0.4 and 0.5 ms (f1ce39f), 0.5 ms with `GREATEST`.
 - Measured: 2026-12-18 by #1496 on a 4-core work VM with PostgreSQL 16, `tests/platform/hub/credentials/test_own_login_store_timing.py`.
 
 ## Partly measured
