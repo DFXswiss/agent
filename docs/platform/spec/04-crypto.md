@@ -1308,8 +1308,7 @@ until P6.
   `[A-Za-z0-9._-]{1,64}`); `id` a UUIDv7 of the secret, the same for its versions and recipients; `version` from 1;
   `device` the recipient; `created_at` a time of §1.
   The image builds of the CI controller's loop (ADR-538 §4c point 1, step P4) add `registry_token` (name the registry host, also a host name such as `registry-1.docker.io`) and `github_app` (name the App's slug), each name `[A-Za-z0-9._-]{1,64}`; the build rules are no central secret (§4.15i).
-  The external image rules (amendment of #1632) add `image_signing` (name the rules' `signing`): body `{secret, recipients}`, an unencrypted ECDSA P-256 key in PKCS#8 PEM form, with which the executor signs the digest of every image it publishes in the simple signing form `cosign` verifies (`agent_runner.ci.signing`).
-  The bodies of `registry_token` (`{secret, username, token_host, recipients}`), `github_app` (`{secret, app_id, recipients}`) and `image_signing` name `recipients`, which must be 1: such a version is sealed to exactly one central executor (`build_secret_recipients` otherwise, ADR-538 §4c point 1).
+  The external image rules (amendment of #1632) add no kind: their credentials are never central secrets, the executor reads them from its own device's secrets socket (§4.15i).
   Anything else is `header_invalid`.
 - **Body.**
   Body JSON `{secret}` - one printable token, or null for a removed secret - and for `operator_subscription`
@@ -1465,8 +1464,11 @@ A build rule of the image builds of branch heads, signed by the platform root an
   `{created_at, id, label, removed, rule, version}`: `id` a UUIDv7 of the rule, the same for its versions; `label` the operator's name of it, `[A-Za-z0-9._-]{1,64}`, which belongs to one ID for good (a removed rule comes back under its own ID); `version` from 1; `created_at` a time of §1.
   `removed` is a boolean: true for the version that ends the rule (`--remove`, ADR-538 §4c point 1), whose `rule` is then null.
   For every other version `removed` is false and `rule` is `{task, repo, branch, app, registry, image, tag, cpus, timeout_seconds, max_bytes}`; `task` (a UUIDv7) names the repository's fixed task, which the build VM belongs to and is billed to; `app` names the `github_app` and `registry` the `registry_token` central secret (§4.15e).
-  An external image rule (amendment of #1632) has `rule` `{kind: "external", task, repo, branch, path, sources, app, registry, image, fail_on, signing, cpus, timeout_seconds, max_bytes}`: no `tag` (its tags are the immutable revision tags `<TAG>-<sha8>-r<REVISION>` of its `build.conf`), `path` the recipe directory, `sources` one to 16 `https` git URLs without credential, port or query.
-  `fail_on` one of `low`, `medium`, `high`, `critical`, and `signing` the name of its `image_signing` central secret (§4.15e); the content check refuses anything else with `build_rule_invalid`.
+  An external image rule (amendment of #1632) has `rule` `{kind: "external", task, repo, branch, path, sources, app, registry, image, fail_on, credentials, cpus, timeout_seconds, max_bytes}`.
+  It has no `tag` (its tags are the immutable revision tags `<TAG>-<sha8>-r<REVISION>` of its `build.conf`); `path` is the recipe directory, `sources` one to 16 `https` git URLs without credential, port or query, `fail_on` one of `low`, `medium`, `high`, `critical`.
+  `credentials` is `{source: "socket", app_id, token_host, registry_token, registry_username, signing_key, app_key}`: the secrets socket of the executor's own device (`agent_runner.central.credsocket`), the build App's numeric ID, the registry's token host and four different names `[A-Z_][A-Z0-9_]{0,63}` of the values on that socket.
+  The rule names no value, and its `app` and `registry` name no central secret.
+  The content check refuses anything else with `build_rule_invalid`.
   Anything else is `header_invalid`.
 - **Signature.**
   Ed25519 of the platform root over `P‖"build-rule-sig\0"‖canonical(fields)`, beside the fields as `sig`.

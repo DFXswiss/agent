@@ -100,12 +100,6 @@ packages that add them.
   - Why it is needed: the recipe's `build.conf` is not exactly `REPO`, `TAG`, `COMMIT` (40 hex), `REVISION`, `IMAGE` in their form, or its Dockerfile is no text of a recipe (too large, no UTF-8, a JSON document, no `FROM`) (ADR-538 §4c point 11)
   - Handling: the step the platform starts (E-05): the recipe's owner corrects `build.conf` or the Dockerfile; the next head is built
   - Started by: operator
-- Code: `build_secret_recipients`
-  - Where: `agent-hub platform secret --kind registry|github-app|image-signing`, the result of an item of `POST /v1/platform/central-secrets`, and the refusal of such a record at the central executor
-  - Class: `technical`
-  - Why it is needed: a renewable credential of the image builds exists exactly once, encrypted for exactly one recipient (the DFX credential policy, ADR-538 §4c point 1), so it is never sealed to a second central executor
-  - Handling: the step the platform starts (E-05): the operator keeps exactly one valid central executor for the builds, or replaces the executor and issues new values for it (runbook central-executor.md section 9, **One recipient**)
-  - Started by: operator
 - Code: `cargo_unlocked`
   - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
   - Class: `technical`
@@ -299,6 +293,24 @@ packages that add them.
   - Why it is needed: the passkey credential is malformed; the passkey is the account's protection against others
   - Handling: the step the platform starts (E-05): the browser starts the ceremony again (E-12: a passkey without PRF is refused at registration with the clear hint)
   - Started by: browser
+- Code: `credential_missing`
+  - Where: step of a central image build of an external image rule (`POST /v1/device/central-builds/steps`, reason of `error`)
+  - Class: `technical`
+  - Why it is needed: the secrets socket of the executor's device holds no value, or an empty one, under a name the rule's `credentials` give; the credentials of an external rule come only from that per-device socket, never from the hub (ADR-538 §4c point 11, the DFX credentials rule)
+  - Handling: the step the platform starts (E-05): an admin adds the value for the executor's device in DFXServer/dfxcore (`secrets/bin/add-secret`, runbook central-executor.md section 9a), and the next head is built
+  - Started by: operator
+- Code: `credential_socket_invalid`
+  - Where: step of a central image build of an external image rule (`POST /v1/device/central-builds/steps`, reason of `error`)
+  - Class: `technical`
+  - Why it is needed: the secrets socket answered out of form (no UTF-8, no final line break, a line that is no `NAME=value`, a name twice), or a named value is out of the form its use needs (a token with a blank, a key that is no base64 of a PEM key, a signing key that is no ECDSA P-256 key) (ADR-538 §4c point 11)
+  - Handling: the step the platform starts (E-05): an admin replaces the value with `add-secret --replace` in DFXServer/dfxcore (runbook central-executor.md section 9a), and the next head is built
+  - Started by: operator
+- Code: `credential_socket_unavailable`
+  - Where: step of a central image build of an external image rule (`POST /v1/device/central-builds/steps`, reason of `error`)
+  - Class: `technical`
+  - Why it is needed: `BUILD_CREDENTIALS_SOCKET` is unset, or its path is missing, no socket, of another owner, open to others, in a directory others may write, or the socket did not answer completely in time or answered nothing; without that per-device socket nothing of an external rule is built, and nothing falls back to a central secret (ADR-538 §4c point 11)
+  - Handling: the step the platform starts (E-05): an admin enrolls the executor's device in DFXServer/dfxcore and provisions its secrets socket and the setting (runbook central-executor.md section 9a), and the next head is built
+  - Started by: operator
 - Code: `credit_exhausted`
   - Where: task wait, session suspension, operation
   - Class: `credit`
@@ -1054,12 +1066,6 @@ packages that add them.
   - Why it is needed: the request is not signed; only the account's own keys may act for it
   - Handling: the step the platform starts (E-05): the client signs in again or re-signs the request; an agent uses its own key (E-27)
   - Started by: client
-- Code: `signing_key_missing`
-  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
-  - Class: `technical`
-  - Why it is needed: the central executor holds no `image_signing` record of the external rule's `signing`, so it would publish unsigned (ADR-538 §4c point 11)
-  - Handling: the step the platform starts (E-05): the hub shows the build as `error`; the operator stores the key with `agent-hub platform secret --kind image-signing` (runbook central-executor.md section 9 step 6), and the next head is built
-  - Started by: operator
 - Code: `size_exceeded`
   - Where: operation, request
   - Class: `technical`

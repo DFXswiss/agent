@@ -3792,7 +3792,7 @@ judges only the newest of each device, the one with the highest `seq`.
   - Answer: `{secrets: [{id, kind, name, version, devices}]}`: the newest version of every central secret, metadata only (ADR-538 §5; read resource `platform.central_secrets`)
 - Method and path: `POST /v1/platform/central-secrets`
   - Auth, right: root
-  - Answer: body `{items}` (1-100 items of 04-crypto.md §4.15e) → `{results: [{id, device, version, result}]}`: `stored`, `kept`, `not_central`, `stale`, `conflict` or `build_secret_recipients` (below); a bad signature `400 params_invalid`; audit `central_secret.put` `{stored, kept, refused}` when one was stored; hint `reconcile` to every executor that got one
+  - Answer: body `{items}` (1-100 items of 04-crypto.md §4.15e) → `{results: [{id, device, version, result}]}`: `stored`, `kept`, `not_central`, `stale` or `conflict` (below); a bad signature `400 params_invalid`; audit `central_secret.put` `{stored, kept, refused}` when one was stored; hint `reconcile` to every executor that got one
 - Method and path: `GET /v1/platform/build-rules` **(step P4)**
   - Auth, right: root
   - Answer: `{rules: [item], published: [{rule_id, label, image, head, digest, tag, at}]}`: the newest version of every build rule as its root-signed item of 04-crypto.md §4.15i, removed rules included, by label, and the newest image every external image rule published with its signed digest and revision tag (ADR-538 §4c; read resource `platform.build_rules`)
@@ -3971,7 +3971,7 @@ the runners provision their sessions directly again and return to the relay once
 The operator names a central executor with
 `agent-hub platform central --device ID`, which signs the certificate at the head of the platform log it verified
 itself.
-A version of `registry_token`, `github_app` or `image_signing` goes to exactly one recipient: items of one request for several devices, and an item whose version is stored for another device, are `build_secret_recipients` (ADR-538 §4c point 1, the DFX credential policy).
+The external image rules (amendment of #1632) store no central secret: their credentials stay on the executor's own device, in its secrets socket (`agent_runner.central.credsocket`).
 
 **The operation protocol** (ADR-538 §4b, step P4; `limits.api` 6): the transfer relay and the six routes above marked as step P4 are built (`agent_hub.central.transfer`, `agent_hub.central.transfers`).
 The hub's side of the hand-over of a registration is built as well (`handover`, `boot_key`, `boot_sig`, §8.3): the registration is routed only to the executor of the operation's newest route, else `rejected` with `params_lost` (`agent_hub.central.store.route_operation`).

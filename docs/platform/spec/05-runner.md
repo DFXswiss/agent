@@ -314,6 +314,10 @@ CPU and disk.
   - Default: empty / empty
   - Notes: D-538-6, pull request #1632, a central executor only (both or neither, only with `ARCHIVE_URL`, refused on org devices): the `host:port` its archive channel listens on with its own TLS front, and the directory with that front's `cert.pem` and `key.pem` for the name of `ARCHIVE_URL`.
     While one is missing or the TLS material does not load the executor announces no `central.builds` (`agent_runner.central.buildseams.channel_ready`)
+- Name: `BUILD_CREDENTIALS_SOCKET`
+  - Default: empty
+  - Notes: amendment of #1632, a central executor only (refused on org devices), an absolute path: the secrets socket of the executor's own device, DFX's per-device mechanism of DFXServer/dfxcore (one age file per value for the attested YubiKey of that device, served as `NAME=value` lines).
+    An external image rule reads its credentials there at each step, into memory only (`agent_runner.central.credsocket`); unset, or a socket that is missing, no socket, of another owner, open to others or does not answer, refuses every step of such a rule, which never falls back to a central secret
 - Name: `MAC_MDM_COMMAND` / `MAC_OPERATORS`
   - Default: empty / empty
   - Notes: ADR-325 §6a/§6b: the operator's MDM connector (absolute path of a file; verbs and answers in 17-dedicated-mac.md §6), without one every MDM erase fails and a box cabled for DFU is restored instead; the user IDs (comma-separated UUIDs) that may ask this device for a DFU restore (`mac.restore`)

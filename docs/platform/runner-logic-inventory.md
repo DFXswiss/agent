@@ -3547,9 +3547,10 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: measure-decide
-  - Where: `src/agent_runner/central/buildrun.py` `configured`, `builds_step`, `serve` (`CENTRAL_BUILDS`); `central/archive.py`, `central/external.py`
+  - Where: `src/agent_runner/central/buildrun.py` `configured`, `builds_step`, `serve` (`CENTRAL_BUILDS`); `central/archive.py`, `central/external.py`, `central/credsocket.py`
   - Decides: the image builds' steps run only in a central executor whose setting `CENTRAL_BUILDS` is on and whose archive channel is set up (ADR-538 section 4c point 9); it carries out each step the hub orders once per attempt and reports it - what, when and which head come from the hub.
     The archive channel of the builds (`src/agent_runner/central/archive.py`, `TIMEOUT_S`, settings `ARCHIVE_LISTEN`, `ARCHIVE_TLS`) serves only the placements of the executor's own orders, and the checks of an external rule (`src/agent_runner/central/external.py`, `GIT_TIMEOUT_S`) are fixed format checks of the signed rule.
+    An external rule's credentials come only from the secrets socket of the executor's own device (`src/agent_runner/central/credsocket.py`, `TIMEOUT_S`, setting `BUILD_CREDENTIALS_SOCKET`); a socket that is unset or fails refuses the step, nothing is chosen.
     The time limits bound one request or one git call, never a choice of the device.
     No runner device runs it; a runner device only builds what the hub placed on it (`src/agent_runner/ci/central_build.py`).
   - Package: -
@@ -4918,6 +4919,8 @@ covers that.
   - Items: none - the inputs other pull requests build (the rule's verification, the records, the archive channel); nothing is chosen
 - Module: `src/agent_runner/central/channel.py`
   - Items: none - a central executor reports its setting `ARCHIVE_URL` to the hub (ADR-538 section 4b point 3) while the hub's level and the root's certificate allow it; nothing is chosen
+- Module: `src/agent_runner/central/credsocket.py`
+  - Items: MQ-55
 - Module: `src/agent_runner/central/external.py`
   - Items: MQ-55
 - Module: `src/agent_runner/central/handover.py`

@@ -653,7 +653,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 - Call: `POST /v1/platform/central-secrets` with one new version of a `registry_token` (stored, with its audit row): 100 requests, median 10.5 ms, p99 16.0 ms, slowest 18.1 ms; 0 of 100 over 100 ms.
 - Volume and measurement: as M23.
-- #1632: a version of a kind of the image builds also reads whether another device holds that version (one recipient, `agent_hub.central.secrets.OTHER_RECIPIENT`, an index-only scan of the primary key); 2026-12-18 on a work VM with 8 cores at the volume of M23 plus V18's builds: 100 requests, median 5.24 ms, p99 7.19 ms, slowest 8.87 ms; 0 over 100 ms.
+- #1632 leaves the route as it is on develop (its one-recipient read was removed again: the external rules' credentials never reach the hub); 2026-12-18 on a work VM with 8 cores at the volume of M23 plus V18's builds, still with that extra read: 100 requests, median 5.24 ms, p99 7.19 ms, slowest 8.87 ms; 0 over 100 ms.
 
 ### M23
 
