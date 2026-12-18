@@ -38,8 +38,9 @@ import { requestText, sha256Hex } from '../../src/core/net/responseCheck';
 export const LOOPBACK_PORT = 40123;
 
 /**
- * The address of a computer of its own for each new pairing, named in `X-Forwarded-For`: a random address of the
- * benchmarking network 198.18.0.0/15 (RFC 2544), which no real client has. The lane's hub trusts its own loopback as
+ * The address of a computer of its own for each new pairing, named in `X-Forwarded-For`: an address of the IPv6
+ * documentation prefix (RFC 3849), which no real client has, in a /56 network of its own (random bits 33 to 56; the
+ * hub counts IPv6 per /64, /56 and /48). The lane's hub trusts its own loopback as
  * a reverse proxy (`AGENT_HUB_TRUSTED_PROXIES` of `scripts/hub_test_server.py`), so it counts the pairing for that
  * address, as it counts a real agent's behind the production proxy. The hub keeps at most three unexpired open
  * pairings per source address and ten per network (`MAX_OPEN_PER_SOURCE` and `NETWORK_LIMITS` of
@@ -49,8 +50,9 @@ export const LOOPBACK_PORT = 40123;
  * pairing of another `rate_limited`. The limits themselves are covered by the hub's tests (`tests/platform/hub/agents`).
  */
 function ownComputer(): string {
-  const [network, third, fourth] = random(3);
-  return `198.${18 + (network! % 2)}.${third!}.${(fourth! % 254) + 1}`;
+  const [high, low, network] = random(3);
+  const hex = (value: number) => value.toString(16).padStart(2, '0');
+  return `2001:db8:${hex(high!)}${hex(low!)}:${hex(network!)}00::1`;
 }
 
 export class TestAgent {
