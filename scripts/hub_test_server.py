@@ -22,7 +22,8 @@ of `scripts/hub_test_volume_cache.py`: a usable entry is restored into the migra
 (with the entry's hub signing key, its state handed to the device double); without one, the lane that takes the
 seeding lock lets its device double seed at once and store a new entry, and the other lanes wait for it - with
 `--ready-within SECONDS` (the caller's wait for the hub) only while a restore still fits before that deadline; then
-such a lane seeds its own data set without storing it (`volume_data`).
+such a lane takes the seeding lock if it is free and seeds as the first lane does, else it seeds its own data set
+without storing it (`volume_data`).
 
 The lanes of a run start side by side on one PostgreSQL server, and each migration applies every file in one
 transaction that holds a lock on each object it creates until it commits. Several such transactions at once overflow
@@ -126,7 +127,8 @@ def volume_cache() -> Any:
 WAIT_SECONDS = 2.0
 """How often a lane waiting for another lane's seed looks for the entry."""
 STARTED = time.monotonic()
-"""When this process started: the caller's wait for the hub (`--ready-within`) runs from its spawn."""
+"""When this module was loaded, a few seconds after the caller spawned the process and started its wait for the hub
+(`--ready-within`); `RESTORE_RESERVE` covers that difference."""
 RESTORE_RESERVE = 240.0
 """Seconds of a lane's start deadline (`--ready-within`) kept for noticing the entry, restoring it and starting the hub:
 a lane waits for another lane's entry only until `deadline - RESTORE_RESERVE`, then seeds its own data set. Measured
@@ -155,10 +157,11 @@ def volume_data(
     An entry that cannot be restored is removed, the database made anew (`renew`) and the data set seeded instead.
 
     `deadline` (on `clock`) is the moment the lane's hub must answer: once a restore no longer fits before it
-    (`RESTORE_RESERVE`), the lane stops waiting and takes no entry any more; it returns no environment, so its device
-    double seeds when the lane's first volume worker asks for the data set (`POST /volume/seed`), and that seed is not
-    stored. Waiting longer could only make the lane miss its start; the other lane's seed runs on untouched until
-    then."""
+    (`RESTORE_RESERVE`), the lane stops waiting and takes no entry any more. A free seeding lock it still takes and
+    seeds as the first lane does (the holder ended); while another lane holds it, it returns no environment, so its
+    device double seeds when the lane's first volume worker asks for the data set (`POST /volume/seed`), and that seed
+    is not stored. Waiting longer could only make the lane miss its start; the other lane's seed runs on untouched
+    until then."""
     module = volume_cache()
     name = module.key(server_major=module.server_major(admin_url))
     waiting = False

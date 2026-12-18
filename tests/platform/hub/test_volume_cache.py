@@ -340,8 +340,14 @@ def test_a_waiting_lane_seeds_its_own_once_a_restore_no_longer_fits_its_start(
     restored = {"WEB_E2E_VOLUME_STATE": json.dumps({"state": {"state": "done"}})}
     assert data(server.RESTORE_RESERVE + 5) == ("22" * 32, restored)
     assert now[0] == 1.0
-    assert not renewed
+    # late with the lock free (its holder ended): the lane takes it and seeds as the first lane does
     lock.unlink()
+    key, environ = data(server.RESTORE_RESERVE)
+    assert key == "11" * 32
+    assert environ["WEB_E2E_VOLUME_LOCK"] == str(lock)
+    assert lock.read_text() == str(os.getpid())
+    cache_module.release(lock)
+    assert not renewed
     # the deadline runs from the start of the hub test server's process
     assert server.deadline_of(None) is None
     assert server.deadline_of(1500.0) == server.STARTED + 1500.0
