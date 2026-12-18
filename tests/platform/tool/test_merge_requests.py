@@ -524,7 +524,7 @@ def test_grants_are_listed_set_and_revoked(tool: Tool, hub: HubFake, account: Us
     person = given["person_id"]
     argv = ("merge", "grant-set", "--wg", wg, "--person", person, "--repo", "DFXswiss/agent")
     assert tool.run(*argv, "--base", "develop")[1]["grant"] == given
-    serve(hub, "POST", path, 201, {"grant": grant(base="main", release=True)})  # a wrapped answer is read too
+    serve(hub, "POST", path, 200, {"grant": grant(base="main", release=True)})  # a wrapped answer is read too
     tool.run(*argv, "--base", "main", "--release", "--until", TIME)
     assert bodies(hub, "POST", "/merge-grants") == [
         {"person_id": person, "repo": "dfxswiss/agent", "base": "develop", "release": False},
