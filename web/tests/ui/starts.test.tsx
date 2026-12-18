@@ -239,21 +239,34 @@ describe('who started whom', () => {
       [FABLE, '2', 'Fable 5.22'],
       ['', '1', 'Model unknown1'],
     ]);
-    // a node: its short ID, the model in colour and name, its start time and what it started
+    // a node: no ID in the row (the design keeps IDs in the menu and on hover), the model, its start time relative to
+    // now with the exact time as its title, and what it started in the design's words
     const main = screen.getAllByTestId('starts.session').find((item) => item.dataset.session === sid(1))!;
-    expect(within(main).getByText('0190f000-0000')).toBeTruthy();
+    expect(main.textContent).not.toContain('0190f000');
     const badge = within(main).getByTestId('starts.model');
     expect(badge.textContent).toBe('Fable 5.2');
     expect(badge.className).toContain(FAMILY.fable.badge);
     expect(main.className).toContain(FAMILY.fable.edge);
-    expect(within(main).getByTestId('starts.time').textContent).toMatch(/^\d\d:00$/);
+    const time = within(main).getByTestId('starts.time');
+    expect(time.textContent).not.toMatch(/^\d\d:00$/);
+    expect(time.getAttribute('title')).toMatch(/\d\d:00/);
     expect(within(main).getByTestId('starts.started').dataset.count).toBe('2');
+    expect(within(main).getByTestId('starts.started').textContent).toBe('2 subagents');
     expect(within(main).getByTestId('starts.task').textContent).toBe('Review the login flow');
     const titles = screen.getAllByTestId('starts.task').map((item) => item.textContent);
     expect(titles).toEqual(['Review the login flow', 'Task without a title', 'Task #2']);
     expect(within(main).getByTestId('starts.task').getAttribute('href')).toBe(`/o/${t.org}/t/${T1}`);
-    expect(within(main).getByTestId('starts.link').getAttribute('href')).toBe(`/o/${t.org}/s/${sid(1)}`);
+    // the main session's page is an item of the row's menu
+    expect(within(main).queryByTestId('starts.link')).toBeNull();
+    const mainNode = screen.getAllByTestId('starts.node').find((item) => item.dataset.key === sid(1))!;
+    fireEvent.click(within(mainNode).getByTestId('starts.row.more'));
+    expect(within(mainNode).getByTestId('starts.link').textContent).toBe('Open the session');
+    fireEvent.click(within(mainNode).getByTestId('starts.row.more'));
     const leaf = screen.getAllByTestId('starts.session').find((item) => item.dataset.session === sid(4))!;
+    // a subagent: "Subagent", a link to its session page, the ID only on hover
+    expect(within(leaf).getByTestId('starts.link').textContent).toBe('Subagent');
+    expect(within(leaf).getByTestId('starts.link').getAttribute('href')).toBe(`/o/${t.org}/s/${sid(4)}`);
+    expect(within(leaf).getByTestId('starts.link').getAttribute('title')).toBe(sid(4));
     expect(within(leaf).queryByTestId('starts.started')).toBeNull();
     expect(within(leaf).queryByTestId('starts.pin')).toBeNull();
     expect(
@@ -269,7 +282,8 @@ describe('who started whom', () => {
     // named the way people and agents are named everywhere (`personName`): never by a piece of the ID, which stays in
     // the tooltip
     const agent = screen.getAllByTestId('starts.origin')[1]!;
-    expect(agent.textContent).toContain('Created by Name not known yet');
+    expect(agent.textContent).toContain('Name not known yet');
+    expect(agent.textContent).not.toContain('Created by');
     expect(agent.textContent).not.toContain('0190f000');
     expect(within(agent).getByTestId('starts.origin.name').dataset.id).toBe(AGENT);
     expect(screen.queryByTestId('starts.more')).toBeNull();

@@ -24,5 +24,11 @@
   "tab.started_at": "started {time}",
   "tab.started_count": "started {time}, started {count}",
   "expand": "Show what it started",
-  "collapse": "Hide what it started"
+  "collapse": "Hide what it started",
+  "subagents": "{count} subagents",
+  "subagents.one": "1 subagent",
+  "tasks": "started {count} tasks",
+  "tasks.one": "started 1 task",
+  "subagent": "Subagent",
+  "open-session": "Open the session"
 }

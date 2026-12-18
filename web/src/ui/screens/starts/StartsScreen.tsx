@@ -14,7 +14,8 @@
 // (`starts.tree`), memoized on their content.
 import '../../../core/i18n/lazy/starts';
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { exactTime, relativeTime } from '../../../core/calm/time';
 import { formatClock, formatNumber, localTimeZone } from '../../../core/i18n';
 import { parseTime } from '../../../core/encoding/time';
 import { indentLevel, INDENT_LEVELS } from '../../../core/sessions/tree';
@@ -147,7 +148,8 @@ export function ModelBadge({ model }: { readonly model: string | null }) {
   const family = modelFamily(model);
   return (
     <span
-      className={`whitespace-nowrap text-sm ${FAMILY[family].badge}`}
+      className={`block max-w-full truncate whitespace-nowrap text-sm ${FAMILY[family].badge}`}
+      title={modelLabel(model) ?? t('starts.model.unknown')}
       data-testid="starts.model"
       data-family={family}
     >
@@ -156,21 +158,30 @@ export function ModelBadge({ model }: { readonly model: string | null }) {
   );
 }
 
+/** The start time relative to now (the design's lists), the exact time as its title. */
 function StartTime({ at }: { readonly at: string }) {
   const { app } = useAppEnv();
   const { locale } = useI18n();
+  const ms = parseTime(at);
+  const options = { locale, timeZone: localTimeZone(), now: app.tasks.now() };
   return (
-    <span className="whitespace-nowrap font-mono text-xs text-gray-500" data-testid="starts.time">
-      {formatClock(parseTime(at), { locale, timeZone: localTimeZone(), now: app.tasks.now() })}
+    <span
+      className="whitespace-nowrap font-mono text-xs text-gray-500"
+      title={exactTime(ms, options)}
+      data-testid="starts.time"
+    >
+      {relativeTime(ms, options)}
     </span>
   );
 }
 
-function Started({ count }: { readonly count: number }) {
+/** What a row started in the design's words: "1 subagent", "3 subagents" (a creator: "started 15 tasks"). */
+function Started({ count, tasks = false }: { readonly count: number; readonly tasks?: boolean }) {
   const { t, locale } = useI18n();
+  const key = tasks ? 'starts.tasks' : 'starts.subagents';
   return count === 0 ? null : (
     <span className="whitespace-nowrap font-mono text-xs text-gray-500" data-testid="starts.started" data-count={count}>
-      {t('starts.started', { count: formatNumber(count, locale) })}
+      {t(count === 1 ? `${key}.one` : key, { count: formatNumber(count, locale) })}
     </span>
   );
 }
@@ -187,7 +198,9 @@ function Meta(props: {
   // card line up as a table; on a phone the facts are the row's second line
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 max-md:basis-full max-md:pl-11 md:ml-auto md:flex-nowrap md:justify-end">
-      <span className="md:w-16 md:text-right">{session !== null && <ModelBadge model={session.model_id} />}</span>
+      <span className="min-w-0 max-w-40 md:w-28 md:text-right">
+        {session !== null && <ModelBadge model={session.model_id} />}
+      </span>
       <span className="md:w-[17ch] md:text-right">{session !== null && <StartTime at={session.created_at} />}</span>
       <span className="md:w-[13ch] md:text-right">
         <Started count={started} />
@@ -211,11 +224,12 @@ function originLabel(
 ) {
   if (origin.kind === 'unknown') return t('starts.origin.unknown');
   if (origin.kind === 'session') return t(ROLE[origin.role]);
-  return t('starts.origin.by', { name: personName(t, directory, origin.id) });
+  return personName(t, directory, origin.id);
 }
 
 function Node({ item }: { readonly item: Item }) {
   const { t } = useI18n();
+  const navigate = useNavigate();
   const { node, depth } = item.row;
   const level =
     depth > INDENT_LEVELS ? (
@@ -248,7 +262,10 @@ function Node({ item }: { readonly item: Item }) {
         >
           {initials(item.label)}
         </span>
-        <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+        <span
+          className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2"
+          title={session === null ? undefined : session.session_id}
+        >
           <b className="min-w-0 font-semibold [overflow-wrap:anywhere]">
             {origin.kind === 'agent' || origin.kind === 'user' ? (
               <NoName t={t} text={item.label} id={origin.id} testId="starts.origin.name" />
@@ -256,17 +273,17 @@ function Node({ item }: { readonly item: Item }) {
               item.label
             )}
           </b>
-          {session !== null && <code className="font-mono text-xs text-gray-500">{shortId(session.session_id)}</code>}
+          <Started count={node.children.length} tasks />
         </span>
-        <Meta session={session} started={node.children.length} />
+        {session !== null && <Meta session={session} started={0} />}
         {level}
         {toggle}
       </div>
     );
   }
   const session = node.session;
-  const id = <code className="font-mono text-xs text-gray-500">{shortId(session.session_id)}</code>;
   const task = node.task;
+  const sessionPath = `/o/${encodeURIComponent(item.org)}/s/${encodeURIComponent(session.session_id)}`;
   return (
     <div
       className={`flex min-h-11 min-w-0 flex-wrap items-center gap-x-2 rounded-lg ${INDENT[indentLevel(depth)]!}`}
@@ -285,17 +302,22 @@ function Node({ item }: { readonly item: Item }) {
           </Link>
         )}
         {node.role !== null && <b className="font-semibold">{t(ROLE[node.role])}</b>}
-        {item.linked ? (
-          <Link
-            className="hover:underline"
-            to={`/o/${encodeURIComponent(item.org)}/s/${encodeURIComponent(session.session_id)}`}
-            data-testid="starts.link"
-          >
-            {id}
-          </Link>
-        ) : (
-          id
-        )}
+        {/* a subagent's row: "Subagent", its session page (the ID only on hover: the design shows no ID) */}
+        {task === null &&
+          (item.linked ? (
+            <Link
+              className="font-semibold text-gray-900 hover:underline"
+              to={sessionPath}
+              title={session.session_id}
+              data-testid="starts.link"
+            >
+              {t('starts.subagent')}
+            </Link>
+          ) : (
+            <span className="font-semibold text-gray-900" title={session.session_id}>
+              {t('starts.subagent')}
+            </span>
+          ))}
       </span>
       <Meta
         session={session}
@@ -316,6 +338,17 @@ function Node({ item }: { readonly item: Item }) {
                 testId: 'starts.pin',
                 onSelect: () => item.onPin(task.task.task_id, !item.pinned),
               },
+              // the main session's page (its ID is the menu's, as the design keeps IDs out of the rows)
+              ...(item.linked
+                ? [
+                    {
+                      id: 'session',
+                      label: t('starts.open-session'),
+                      testId: 'starts.link',
+                      onSelect: () => navigate(sessionPath),
+                    },
+                  ]
+                : []),
             ]}
           />
         )}
