@@ -20,6 +20,9 @@ const DEFAULT_ORDER =
  *  section 5.2b). */
 const STARTED_ORDER =
   "Without a chosen model: the model of your settings; the organization's model for how a task is handled applies only to a new task and to the first agent of a to-do.";
+/** The organization's role model of a task handled by one session while it has no setting of its own
+ *  (`session_model` of `agent_hub.handling.settings.DEFAULTS`, ADR-1012 section 4). */
+const ROLE_MODEL = 'claude-opus-5-5';
 
 const isCreate = (request: Request) => request.method() === 'POST' && /\/v1\/tasks$/.test(request.url());
 const isModelChange = (request: Request) =>
@@ -82,11 +85,12 @@ test('the tab "Details" changes the model of a task and clears it', async ({ pag
   expect((await created).postDataJSON()).not.toHaveProperty('model_id');
   await page.getByTestId('task.tabs.details').click();
   const chosen = page.getByTestId('task.model.chosen');
-  // the default entry of section 4.1 (06-web.md section 5.2b), "Default" while `task_handling` is on; the task's
-  // agent has started (the prompt started its main session), so the line names the settings' model (ADR-1012
-  // section 4, `on_first_start`)
-  await expect(chosen).toHaveText(DEFAULT);
-  await expect(page.getByTestId('task.model.chosen.order')).toHaveText(STARTED_ORDER);
+  // a new task without a chosen model is stored with the organization's role model of its handling (ADR-1012
+  // section 4; the hub's defaults: `session_model` Claude Opus 5.5), and the tab names the stored model
+  // (`task_row.model_id`, 06-web.md section 5.2b) without the line of the default entry
+  await expect(chosen).toHaveAttribute('data-model', ROLE_MODEL);
+  await expect(chosen).toHaveText('Claude Opus 5.5');
+  await expect(page.getByTestId('task.model.chosen.order')).toHaveCount(0);
   await page.getByTestId('task.model.change').click();
   await expect(page.getByTestId('task.model.next-turn')).toContainText("applies to the task's next session");
   await page.getByTestId('task.model.select').selectOption('claude-sonnet-5-5');
@@ -103,7 +107,12 @@ test('the tab "Details" changes the model of a task and clears it', async ({ pag
   const cleared = page.waitForRequest(isModelChange);
   await page.getByTestId('task.model.save').click();
   expect((await cleared).postDataJSON()).toEqual({ model_id: null });
+  // cleared: the default entry of section 4.1 (06-web.md section 5.2b), "Default" while `task_handling` is on; the
+  // task's agent has started (the prompt started its main session), so the line names the settings' model (a role
+  // model is stored only with a new task, a to-do's first agent or a change of the role, ADR-1012 section 4)
   await expect(chosen).toHaveText(DEFAULT);
+  await expect(chosen).toHaveAttribute('data-model', '');
+  await expect(page.getByTestId('task.model.chosen.order')).toHaveText(STARTED_ORDER);
   // a touch target of at least 44 px (06-web.md section 12.1)
   expect((await page.getByTestId('task.model.change').boundingBox())!.height).toBeGreaterThanOrEqual(44);
 });
