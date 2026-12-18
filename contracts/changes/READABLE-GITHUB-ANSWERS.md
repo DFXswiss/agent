@@ -16,7 +16,9 @@ Spec: `docs/platform/spec/03-api.md` section 9 (`github.get_pull_request`, `gith
 - `ops/objects.json#/$defs/result_github_get_issue`: the fields `body_offset`, `body_next_offset`, `comment_offset`, `comment_next_offset` and `note`.
   The result stays within 48 KiB as well; comments of the page that do not fit are left out with `truncated` and `note`, and the last one is cut instead of left out.
   On a page of one comment its text starts at `comment_offset` and a cut one goes on with `comment_next_offset`, not `truncated`, so a comment longer than an answer is read whole.
-  `comments_next_page` now has the maximum 100000 instead of 1000 (`pages.next_page` with `pages.MAX_COMMENT_DEPTH // comments_per_page`); a guest without the change is named no page above 1000, as its contract allows: its executor reads with the former bound, and `without_body_window` turns a page above 1000 in an answer read for a newer guest (`get_operation` of another session of the task) into null and `truncated`.
+  `comments_next_page` now has the maximum 100000 instead of 1000 (`pages.next_page` with `pages.MAX_COMMENT_DEPTH // comments_per_page`).
+  A guest without the change is named no page above 1000, as its contract allows: its executor reads with the former bound.
+  `without_body_window` turns a page above 1000 in an answer read for a newer guest (`get_operation` of another session of the task) into null and `truncated`.
   The `note` numbers comments by their place on GitHub's page, so an entry that is no comment of the contract (an author whose account is gone) does not shift them.
 - The guest change `src/agent_guest/contract_changes/READABLE-GITHUB-ANSWERS.json` (ADR-491) gives the guest its new contract version.
   The runner gates it with `guest_features.READABLE`: for a guest without the change the executors cut in the former order (comments before the body, `pulls.readable`), and `guest_features.answer_for` leaves the new fields out of the answer (`without_body_window`) and marks a body or comment that goes on `truncated`.
