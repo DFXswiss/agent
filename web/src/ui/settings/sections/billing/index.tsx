@@ -46,6 +46,7 @@ import { StateLabel } from '../../../calm/StateLabel';
 import { useQueryParam } from '../../../calm/useQuery';
 import { useTableSort } from '../../../calm/useTableSort';
 import { Card } from '../../../calm/Card';
+import type { RowAttributes } from '../../../lists/WindowedList';
 import { BUTTON } from '../../../screens/task/look';
 
 /** A line of the card's own text (a note, a failure), with the card's inset. */
@@ -95,6 +96,8 @@ function BillingTable<T extends Consumption>(props: {
   readonly extra?: Column<T>;
   readonly rows: readonly T[];
   readonly getKey: (row: T) => string;
+  /** Further `data-*` attributes of a row (the person of a row of the people). */
+  readonly rowAttributes?: (row: T) => RowAttributes;
   readonly testId: string;
 }) {
   const { t, locale } = useI18n();
@@ -117,6 +120,7 @@ function BillingTable<T extends Consumption>(props: {
       columns={columns}
       rows={sorted.rows}
       getKey={props.getKey}
+      {...(props.rowAttributes !== undefined && { rowAttributes: props.rowAttributes })}
       limit={props.rows.length}
       sort={sorted.sort}
       onSort={sorted.onSort}
@@ -236,6 +240,7 @@ function BillingPeople({ org, rows }: { readonly org: string; readonly rows: rea
       first={first}
       rows={rows}
       getKey={(row) => row.userId ?? ''}
+      rowAttributes={(row) => ({ 'data-user': row.userId ?? '' })}
       testId="billing.people"
     />
   );

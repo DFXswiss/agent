@@ -302,19 +302,25 @@ describe('consumption per person', () => {
       putEvents(t.store, t.org, [profile(t, BOB, 'Bob')]);
     });
     mount(t, [{ path: '/settings', element: <BillingSection /> }], '/settings');
-    const list = await screen.findByTestId('billing.people');
-    const items = within(list).getAllByTestId('billing.people.item');
+    // the people are one choice of the card "Usage by" (the DFX Work design): a card table, one row per person with
+    // the model, the runtime and the hub's total
+    fireEvent.click(await screen.findByTestId('billing.usage.by.person'));
+    const list = screen.getByTestId('billing.people');
+    const items = within(list).getAllByTestId('billing.people.row');
     expect(items.map((item) => item.getAttribute('data-user'))).toEqual([t.me.id, BOB, '']);
-    expect(items[0]).toHaveTextContent('You: $0.45 (model $0.45, runtime $0.0030)');
-    expect(items[1]).toHaveTextContent('Bob: $0.45 (model $0.45, runtime $0.00)');
-    expect(items[2]).toHaveTextContent('Not attributed: $0.0030');
+    expect(items[0]).toHaveTextContent(/^You\$0\.45\$0\.0030\$0\.45$/);
+    expect(items[1]).toHaveTextContent(/^Bob\$0\.45\$0\.00\$0\.45$/);
+    expect(items[2]).toHaveTextContent(/^Not attributed\$0\.00\$0\.0030\$0\.0030$/);
     answer = { ...BILLING, people: [] };
     fireEvent.click(screen.getByTestId('billing.reload'));
     expect(await screen.findByTestId('billing.people.empty')).toHaveTextContent('No usage yet.');
     answer = BILLING;
     fireEvent.click(screen.getByTestId('billing.reload'));
+    // an older hub sends no people: the choice is gone and the card falls back to the days
     await waitFor(() => expect(screen.queryByTestId('billing.people.empty')).toBeNull());
     expect(screen.queryByTestId('billing.people')).toBeNull();
+    expect(screen.queryByTestId('billing.usage.by.person')).toBeNull();
+    expect(screen.getByTestId('billing.usage.days')).toBeInTheDocument();
     expect(screen.getByTestId('billing.balance')).toBeInTheDocument();
   });
 
