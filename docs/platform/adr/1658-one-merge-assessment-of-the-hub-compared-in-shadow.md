@@ -60,7 +60,7 @@ The differences that matter for one decision:
 
 ### 1. One assessment in one contract
 
-- `agent_hub.mergepolicy.assess.assess` assesses one head and gives an `Assessment` in the words of `merge-assessment/v1` (`agent_hub.mergepolicy.contract`, [contracts/changes/ADR-1658.md](../../../contracts/changes/ADR-1658.md)).
+- `agent_hub.mergepolicy.assess.assess` assesses one head and gives an `Assessment` in the words of `merge-assessment/v1` (`agent_hub.mergepolicy.contract`, `contracts/changes/ADR-1658.md`).
 - The assessment names the profile, the stage, every rule of the stage with its outcome, source, record and explanation, the first failing rule, the verdict, the authorization, the executor and the hub's wishes to mark a draft ready and to start the light checks.
 - The executor is always the hub; a person never executes a merge in this contract, a person authorizes one.
 - The assessment is pure: it reads nothing and writes nothing, so the same inputs give the same assessment to the byte (a replay, a repeated report, a rollback of the switch of section 8).

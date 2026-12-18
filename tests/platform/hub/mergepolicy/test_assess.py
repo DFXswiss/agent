@@ -311,7 +311,7 @@ def test_without_facts_the_verdict_is_unknown() -> None:
 
 
 def _release(**changes: Any) -> Inputs:
-    return _inputs(head_ref="staging", base_ref="main", facts=release_facts(APP), **changes)
+    return _inputs(**{"head_ref": "staging", "base_ref": "main", "facts": release_facts(APP), **changes})
 
 
 def test_a_green_release_needs_a_person_and_never_merges_unattended() -> None:
@@ -379,10 +379,15 @@ def test_release_reviews_where_the_policy_asks_them(review1: str | None, review2
 
 
 def _direct(**changes: Any) -> Inputs:
-    return _inputs(
-        repo=NOTES.name, config={}, default_branch="main", head_ref="notes/x", base_ref="main",
-        facts=direct_facts(NOTES), **changes,
-    )  # fmt: skip
+    direct = {
+        "repo": NOTES.name,
+        "config": {},
+        "default_branch": "main",
+        "head_ref": "notes/x",
+        "base_ref": "main",
+        "facts": direct_facts(NOTES),
+    }
+    return _inputs(**{**direct, **changes})
 
 
 @pytest.mark.parametrize(
