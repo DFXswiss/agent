@@ -231,6 +231,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             "AGENT_HUB_HUB_KEY_ID": "hub-web-test",
             "AGENT_HUB_PLATFORM_ROOT_KEY": args.root_key,
             "AGENT_HUB_HOST": "127.0.0.1",
+            # the suite's own loopback as the reverse proxy: a test agent names the computer it pairs from in
+            # `X-Forwarded-For` (`web/e2e/helpers/agent.ts`), so the hub's limits of open pairings per source count
+            # each agent apart; every request without the header keeps the loopback as its source
+            "AGENT_HUB_TRUSTED_PROXIES": "127.0.0.1",
             "AGENT_HUB_PORT": str(args.port),
             "AGENT_HUB_MODEL_CATALOG": str(MODEL_CATALOG),
         }

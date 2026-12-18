@@ -7,7 +7,6 @@
 // passes back and only then claims (`finishRemote`). The keys of a main orchestrator session (ADR-082 section 6,
 // `session()`) are registered by the session's device, not by the agent; the agent opens the handover the runner
 // passes into its VM and claims (`claimSession`).
-import { request } from 'node:http';
 import type { Page, Request } from '@playwright/test';
 import {
   agentCode,
@@ -39,43 +38,19 @@ import { requestText, sha256Hex } from '../../src/core/net/responseCheck';
 export const LOOPBACK_PORT = 40123;
 
 /**
- * A loopback address of its own for each new pairing, in a /24 network of its own (`127.<1-254>.<0-255>.1`): every
- * test agent is an agent on a computer of its own. The hub counts the unexpired open pairings per source address and
- * per network (`MAX_OPEN_PER_SOURCE` 3 and `NETWORK_LIMITS` of `agent_hub.agents.store`), and a pairing stays open
- * for ten minutes unless it is claimed - from one shared address the specs of a lane that run side by side
- * (`connect.spec.ts`, `invite-agent.spec.ts`) used one budget, so the pairings one of them left open (on purpose, or
- * a test that failed before its claim) made the next pairing of another `rate_limited`. The limits themselves are
- * covered by the hub's tests (`tests/platform/hub/agents`).
+ * The address of a computer of its own for each new pairing, named in `X-Forwarded-For`: a random address of the
+ * benchmarking network 198.18.0.0/15 (RFC 2544), which no real client has. The lane's hub trusts its own loopback as
+ * a reverse proxy (`AGENT_HUB_TRUSTED_PROXIES` of `scripts/hub_test_server.py`), so it counts the pairing for that
+ * address, as it counts a real agent's behind the production proxy. The hub keeps at most three unexpired open
+ * pairings per source address and ten per network (`MAX_OPEN_PER_SOURCE` and `NETWORK_LIMITS` of
+ * `agent_hub.agents.store`), and a pairing stays open for ten minutes unless it is claimed: from the one shared
+ * loopback address the specs of a lane that run side by side (`connect.spec.ts`, `invite-agent.spec.ts`) used one
+ * budget, so the pairings one of them left open (on purpose, or a test that failed before its claim) made the next
+ * pairing of another `rate_limited`. The limits themselves are covered by the hub's tests (`tests/platform/hub/agents`).
  */
 function ownComputer(): string {
-  const [high, low] = random(2);
-  return `127.${(high! % 254) + 1}.${low!}.1`;
-}
-
-/** POST `body` (JSON) to `url` from a loopback address of its own (`ownComputer`); the status and the body text. */
-function postFromOwnComputer(url: URL, body: string): Promise<{ status: number; body: string }> {
-  return new Promise((resolve, reject) => {
-    const sent = request(
-      url,
-      {
-        method: 'POST',
-        // the lane's hub listens on 127.0.0.1 (`scripts/hub_test_server.py`); `localhost` resolves to it as IPv4
-        family: 4,
-        localAddress: ownComputer(),
-        headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) },
-      },
-      (answer) => {
-        const chunks: Buffer[] = [];
-        answer.on('data', (chunk: Buffer) => chunks.push(chunk));
-        answer.on('end', () =>
-          resolve({ status: answer.statusCode ?? 0, body: Buffer.concat(chunks).toString('utf8') }),
-        );
-        answer.on('error', reject);
-      },
-    );
-    sent.on('error', reject);
-    sent.end(body);
-  });
+  const [network, third, fourth] = random(3);
+  return `198.${18 + (network! % 2)}.${third!}.${(fourth! % 254) + 1}`;
 }
 
 export class TestAgent {
@@ -94,12 +69,13 @@ export class TestAgent {
     const pub = keys.public();
     const text = concat(label(LABEL_AGENT_PAIR), canonical({ kem: pub.kem, pairing_id: id, sig: pub.sig }));
     const pop = b64uEncode(await keys.sign(text));
-    const response = await postFromOwnComputer(
-      new URL('/v1/agent-pairings', origin),
-      JSON.stringify({ pairing_id: id, pub, pop, ...(options.remote && { remote: true }) }),
-    );
-    if (response.status < 200 || response.status >= 300) throw new Error(`pairing refused: ${response.body}`);
-    const answer = JSON.parse(response.body) as { remote?: boolean; nonce?: string };
+    const response = await fetch(new URL('/v1/agent-pairings', origin), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-forwarded-for': ownComputer() },
+      body: JSON.stringify({ pairing_id: id, pub, pop, ...(options.remote && { remote: true }) }),
+    });
+    if (!response.ok) throw new Error(`pairing refused: ${await response.text()}`);
+    const answer = (await response.json()) as { remote?: boolean; nonce?: string };
     if (options.remote && (answer.remote !== true || typeof answer.nonce !== 'string')) {
       throw new Error('the hub did not create a remote pairing');
     }
