@@ -47,7 +47,8 @@ SCOPE_MODES = frozenset({"enforce", "exclude"})
 MAX_BRANCH_LIST = 256
 BRANCH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,74}$")
 LIFECYCLE_KEYS = frozenset({"enabled", "auto_ready", "required_workflows", "ignored_workflows"})
-LIFECYCLE_OPTIONAL = frozenset({"conditional_workflows", "required_checks"})
+LIFECYCLE_OPTIONAL = frozenset({"conditional_workflows", "required_checks", "light_workflows"})
+MAX_LIGHT_WORKFLOWS = 16
 OPTIONAL_TOP = frozenset(
     {
         "workflow_approval",
@@ -290,7 +291,26 @@ def _lifecycle(lifecycle: Any, normalized: Mapping[str, Any]) -> dict[str, Any]:
     ):
         raise PrGuardConfigError("auto_ready requires enabled lifecycle, workflow approval and required workflows")
     _required_checks(lifecycle, conditions)
+    _light_workflows(lifecycle)
     return dict(lifecycle)
+
+
+def _light_workflows(lifecycle: Mapping[str, Any]) -> None:
+    """Check the optional `light_workflows`: the workflows the CI controller dispatches itself after Review 1 in a
+    repository without the gate (ADR-902 addendum of 2026-12-18) - 1 to 16 unique workflow YAML paths, none of them
+    ignored."""
+    if "light_workflows" not in lifecycle:
+        return
+    paths = lifecycle["light_workflows"]
+    if (
+        not isinstance(paths, list)
+        or not 1 <= len(paths) <= MAX_LIGHT_WORKFLOWS
+        or not _workflow_paths(paths)
+        or len(set(paths)) != len(paths)
+    ):
+        raise PrGuardConfigError("lifecycle.light_workflows must be a bounded list of unique workflow YAML paths")
+    if set(paths) & set(lifecycle["ignored_workflows"]):
+        raise PrGuardConfigError("light and ignored lifecycle workflows overlap")
 
 
 def _conditions(lifecycle: Mapping[str, Any]) -> list[dict[str, Any]]:

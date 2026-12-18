@@ -21,6 +21,7 @@ The platform's own assessment is the A38 judgment of its pull requests, and a re
 This guard posts no status there, moves no pull request between Draft and Ready and writes no comment; Draft and Ready are the author's ([pull request lifecycle](pull-request-lifecycle.md), without auto-ready), and auto-merge (ADR-695) takes the platform's `agent/approval` from its App (`check_app_id` of the approval policy) where it took the guard's status.
 Until the gate has posted `agent/approval` on that repository's pull requests into `develop` (not yet on 2026-12-12), nothing judges these rules there: the person who merges checks the review comments valid for the head and its light checks by hand, and auto-merge waits (ADR-871, phase-3 addendum).
 The composite action `.github/actions/a38-guard`, the examples and this guide stay unchanged for the repositories that still run the guard.
+A repository whose guard and gate `ci-after-review-1.yml` are retired gets its light checks from the platform's CI controller once its `.github/pr-guard.json` names `lifecycle.light_workflows` ([Optional continuous readiness](#optional-continuous-readiness); [ADR-902](platform/adr/902-no-ci-before-review-1.md), addendum of 2026-12-18).
 
 ## Installation
 
@@ -740,8 +741,13 @@ The same trusted repository configuration can enable CI and conflict monitoring:
 }
 ```
 
-All fields except `conditional_workflows` and `required_checks` are required when `lifecycle` is
+All fields except `conditional_workflows`, `required_checks` and `light_workflows` are required when `lifecycle` is
 present.
+`light_workflows` (optional, 1 to 16 unique workflow paths, none of them ignored) is read by the platform's CI
+controller only, never by this guard: in a repository without the gate `ci-after-review-1.yml` it names the light
+workflows the controller dispatches itself after the defect-free Review 1 comment of the current head
+([ADR-902](platform/adr/902-no-ci-before-review-1.md), addendum of 2026-12-18).
+The guard's schema refused this key before that addendum, so a repository adds it only once the platform with it runs.
 Omission disables lifecycle writes.
 `auto_ready` requires enabled
 workflow approval and a nonempty required-workflow list.
