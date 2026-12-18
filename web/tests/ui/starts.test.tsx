@@ -23,6 +23,7 @@ import { SessionsTab } from '../../src/ui/task-tabs/sessions/SessionsTab';
 import { T0 } from '../core/log/world';
 import { FakeClient, sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { closeSessionSheet, sessionSheet } from './session-sheet';
 
 const T1 = '0190f000-0000-7000-8000-000000000101';
 const T2 = '0190f000-0000-7000-8000-000000000102';
@@ -583,10 +584,17 @@ describe('the tab "Sessions" of a task', () => {
     expect(screen.getByTestId('sessions.starts').textContent).toBe('Who started whom in the organization');
     const started = screen.getAllByTestId('sessions.started');
     expect(started.map((item) => item.dataset.count)).toEqual(['2', '0', '0']);
-    expect(started[0]!.textContent).toMatch(/^started \d\d:00:01\.000, started 2$/);
+    // the start as the kit's relative time with the exact time on demand, never milliseconds
+    expect(within(started[0]!).getByTestId('sessions.started.time.toggle')).toHaveAttribute(
+      'title',
+      expect.not.stringMatching(/\.\d{3}/),
+    );
     // a malformed time sorts first among the children (`core/sessions/tree.ts`) and is shown as received
-    expect(started[1]!.textContent).toBe('started not a time');
-    expect(started[2]!.textContent).toMatch(/^started \d\d:00:02\.000$/);
+    expect(started[1]!.textContent).toBe('not a time');
+    expect(within(started[2]!).getByTestId('sessions.started.time')).toBeInTheDocument();
+    // how many subagents a session started: the row's sheet
+    const sheet = sessionSheet(screen.getAllByTestId('sessions.node')[0]!);
+    expect(within(sheet).getByTestId('sessions.started-count')).toHaveTextContent('Started 2 subagents');
   });
 
   it('says on a stopped session whether its device failed', async () => {
@@ -612,12 +620,14 @@ describe('the tab "Sessions" of a task', () => {
         </MemoryRouter>,
       ),
     );
-    const links = screen.getAllByTestId('sessions.link');
-    expect(links).toHaveLength(3);
-    expect(links.map((link) => within(link).queryByTestId('sessions.device-failed') !== null)).toEqual([
-      false,
-      true,
-      false,
-    ]);
+    const nodes = screen.getAllByTestId('sessions.node');
+    expect(nodes).toHaveLength(3);
+    // the row's sheet says it
+    const failed = nodes.map((node) => {
+      const said = within(sessionSheet(node)).queryByTestId('sessions.device-failed') !== null;
+      closeSessionSheet();
+      return said;
+    });
+    expect(failed).toEqual([false, true, false]);
   });
 });

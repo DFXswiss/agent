@@ -30,6 +30,7 @@ import { idOf } from '../core/log/world';
 import { at, record } from '../core/attention/rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld, type WorldOptions } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { closeSessionSheet, sessionSheet } from './session-sheet';
 
 const ANNA = '0190f000-0000-7000-8000-0000000000c1';
 const ZOE = '0190f000-0000-7000-8000-0000000000c2';
@@ -853,11 +854,14 @@ describe('labels and sessions tab', () => {
     render(wrap(t, <MemoryRouter>{<SessionsTab orgId={t.org} taskId={T1} />}</MemoryRouter>));
     const nodes = screen.getAllByTestId('sessions.node');
     expect(nodes.map((node) => node.dataset.handle)).toEqual(['#5', '#5.3', '#5.4']);
-    // a subagent with the task's identity names none
-    expect(within(nodes[2]!).queryByTestId('sessions.identity')).toBeNull();
     expect(within(nodes[0]!).getAllByTestId('sessions.link')[0]).toHaveTextContent('Main session #5');
     expect(within(nodes[1]!).getByTestId('sessions.link')).toHaveTextContent('Subagent #5.3');
-    expect(within(nodes[1]!).getByTestId('sessions.identity')).toHaveTextContent('acts as another account');
+    // a subagent with the task's identity names none (the row's sheet)
+    expect(within(sessionSheet(nodes[2]!)).queryByTestId('sessions.identity')).toBeNull();
+    closeSessionSheet();
+    expect(within(sessionSheet(nodes[1]!)).getByTestId('sessions.identity')).toHaveTextContent(
+      'acts as another account',
+    );
     await waitFor(() =>
       expect(t.client.of(`GET /v1/scopes/${t.wg}/events`)[0]!.target).toContain('kinds=operation.params'),
     );

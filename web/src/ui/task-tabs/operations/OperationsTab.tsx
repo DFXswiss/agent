@@ -1,21 +1,26 @@
 // Tab "Operations" of a task (06-web.md section 5.4, 03-api.md section 4.7): the task's operations newest first
-// (`GET /v1/tasks/{task}/operations`, older pages on demand, new ones live from `operation` frames), each as an
-// operation card; "Details" (`?tab=operations&op=<id>`) opens a drawer with the transitions (state, error code,
-// time, device or hub), the decrypted parameters and the decrypted result (`GET /v1/operations/{id}` and the
-// operation's events). Times are absolute local times (section 12.4). An operation with a GitHub identity or a
-// triggering human (ADR-078 section 6) says "as <login>, triggered by <name>": the login from the identities the
-// browser can open (a company account by its organization, else "another account"), the name from the members'
+// (`GET /v1/tasks/{task}/operations`, older pages on demand, new ones live from `operation` frames), as the design's
+// card table: Operation (its type), State (ring and word), When (the kit's relative time, the exact time on demand) and
+// the row menu, whose "Details" (`?tab=operations&op=<id>`) opens the dialog with the operation's card (subject, facts,
+// errors), who did it, the transitions (state, error code, the log time, device or hub), the decrypted parameters and
+// the decrypted result (`GET /v1/operations/{id}` and the operation's events). An operation with a GitHub identity or
+// a triggering human (ADR-078 section 6) says there "as <login>, triggered by <name>": the login from the identities
+// the browser can open (a company account by its organization, else "another account"), the name from the members'
 // profiles; both are rendered as text only.
 //
 // Many operations (ADR-086 section 1): the rows are a `WindowedList` (newest first, `WINDOW` rows at first, `PAGE` per
-// move, at most `MAX_ROWS`), older pages from the hub by "Load more"; one selector builds the views of the task's
+// move, at most `MAX_ROWS`) whose window is the capped table (at most 480 px from `md`, its head in view, every row
+// reachable by scrolling), older pages from the hub by "Load more"; one selector builds the views of the task's
 // operations (memoized per row and per operation's events), so a change renders only the changed rows. The detail's
 // JSON is pretty-printed and clipped (`Clipped`, "Show more" and "Download"), built only while the detail is open.
 import { Card } from '../../calm/Card';
-import { BUTTON, CAPPED_FRAME, LINK } from '../../screens/task/look';
+import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
+import { RowMenu } from '../../calm/RowMenu';
+import { TimeLabel } from '../../calm/TimeLabel';
+import { BUTTON } from '../../screens/task/look';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { formatNumber, type I18n } from '../../../core/i18n';
 import { prettyJson } from '../../../core/lists/text';
 import {
   OPERATION_KINDS,
@@ -145,15 +150,6 @@ export function selectTaskOperations(wg: string, task: string): (state: StoreSta
   };
 }
 
-/** The local time of `at` (the time zone is read once per page load). */
-function useTime(): (at: string) => string {
-  const { locale } = useI18n();
-  return (at) => {
-    const ms = Date.parse(at);
-    return Number.isNaN(ms) ? at : formatEventTime(ms, { locale, timeZone: localTimeZone(), now: Date.now() });
-  };
-}
-
 function Json<T>({
   part,
   testId,
@@ -214,7 +210,6 @@ function Detail({
 }) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
-  const time = useTime();
   const typeLabel = useTypeLabel();
   const deviceName = useDeviceNames([org]);
   const view = useStore(
@@ -242,6 +237,7 @@ function Detail({
       onClose={onClose}
     >
       <CardBody view={view} org={org} wg={row.wg_id} task={row.task_id} />
+      <Attribution org={org} row={row} />
       {failed !== null && (
         <p role="alert" className="text-sm text-red-800" data-testid="operations.detail.failed">
           {t('operations.detail.failed', { reason: error(failed).title })}
@@ -262,7 +258,11 @@ function Detail({
               data-state={step.state}
             >
               <StateBadge state={step.state} />
-              <time dateTime={step.at}>{time(step.at)}</time>
+              {Number.isNaN(Date.parse(step.at)) ? (
+                <span>{step.at}</span>
+              ) : (
+                <TimeLabel at={Date.parse(step.at)} variant="log" testId="operations.transition.time" />
+              )}
               <span className="text-gray-600">
                 {step.by_id === null
                   ? t('operations.detail.by-hub')
@@ -297,27 +297,64 @@ function Detail({
   );
 }
 
-function Item({ item: view }: { readonly item: OperationView }) {
+/** When an operation was created: the kit's relative time with the exact time on demand; a time the browser cannot read
+ *  as received. */
+function When({ at }: { readonly at: string }) {
+  const ms = Date.parse(at);
+  return Number.isNaN(ms) ? <span>{at}</span> : <TimeLabel at={ms} testId="operations.when" />;
+}
+
+/** The row menu of an operation: "Details" opens its dialog (`?tab=operations&op=<id>`). */
+function ItemMenu({ view }: { readonly view: OperationView }) {
   const { t } = useI18n();
-  const time = useTime();
+  const navigate = useNavigate();
+  const typeLabel = useTypeLabel();
   // the views of the list come from the task's rows: each has its row
   const row = view.row!;
   return (
-    <div className="flex flex-col gap-1">
-      <time className="font-mono text-xs text-gray-500" dateTime={row.created_at}>
-        {time(row.created_at)}
-      </time>
-      <CardBody view={view} org={row.org_id} wg={row.wg_id} task={row.task_id} />
-      <Attribution org={row.org_id} row={row} />
-      <Link
-        className={`${LINK} self-start text-sm`}
-        to={operationLink(row.org_id, row.task_id, row.operation_id)}
-        data-testid="operations.open"
-      >
-        {t('operations.open')}
-      </Link>
-    </div>
+    <RowMenu
+      name={typeLabel(view.type)}
+      items={[
+        {
+          id: 'open',
+          label: t('operations.open'),
+          onSelect: () => navigate(operationLink(row.org_id, row.task_id, row.operation_id)),
+          testId: 'operations.open',
+        },
+      ]}
+      testId="operations.menu"
+    />
   );
+}
+
+/** The operation's name in its row: its type in words. */
+function TypeName({ view }: { readonly view: OperationView }) {
+  const typeLabel = useTypeLabel();
+  return (
+    <span className="font-semibold text-gray-900" data-testid="operation.type">
+      {typeLabel(view.type)}
+    </span>
+  );
+}
+
+/** The columns of the operations table, as the prototype's: Operation, State, When and the row menu. */
+function columns(t: I18n['t']): readonly Column<OperationView>[] {
+  return [
+    { id: 'operation', header: t('operations.col.operation'), kind: 'title', cell: (view) => <TypeName view={view} /> },
+    {
+      id: 'state',
+      header: t('operations.col.state'),
+      kind: 'status',
+      cell: (view) => <StateBadge state={view.state} />,
+    },
+    { id: 'when', header: t('operations.col.when'), kind: 'time', cell: (view) => <When at={view.row!.created_at} /> },
+    { id: 'menu', header: t('operations.col.menu'), kind: 'menu', cell: (view) => <ItemMenu view={view} /> },
+  ];
+}
+
+/** The rows of the window are the cells of `ResponsiveTable` (`renderWindow`): no row component of its own. */
+function Unused(): null {
+  return null;
 }
 
 const key = (view: OperationView): string => view.id;
@@ -382,43 +419,41 @@ export function OperationsTab({ orgId, taskId }: TaskTabProps) {
           {t('operations.loading')}
         </p>
       )}
-      {/* the design's capped card table (`CAPPED_FRAME`): at most 480 px from `md`, scrollable by mouse and keyboard */}
-      <div
-        className={`${CAPPED_FRAME} border-t border-gray-200`}
-        tabIndex={0}
-        role="region"
-        aria-label={t('operations.label')}
-        data-capped=""
-        data-testid="operations.frame"
-      >
-        <WindowedList
-          listId="task.operations"
-          items={views}
-          getKey={key}
-          Row={Item}
-          newest="start"
-          size={WINDOW}
-          page={PAGE}
-          maxRows={MAX_ROWS}
-          as="ol"
-          className="flex flex-col"
-          rowClassName="border-b border-gray-100 px-4 py-4 last:border-b-0"
-          rowHeight="lg"
-          rowAttributes={attributes}
-          testId="operations.list"
-          testIds={{ loadMore: 'operations.more' }}
-          hasMore={page !== null && page.nextBefore !== null}
-          loading={loading}
-          onLoadMore={more}
-          empty={
-            page !== null && (
-              <p className="px-4 py-4 text-sm text-gray-500" data-testid="operations.empty">
-                {t('operations.empty')}
-              </p>
-            )
-          }
-        />
-      </div>
+      <WindowedList
+        listId="task.operations"
+        items={views}
+        getKey={key}
+        Row={Unused}
+        newest="start"
+        size={WINDOW}
+        page={PAGE}
+        maxRows={MAX_ROWS}
+        testId="operations.list"
+        testIds={{ loadMore: 'operations.more' }}
+        hasMore={page !== null && page.nextBefore !== null}
+        loading={loading}
+        onLoadMore={more}
+        empty={
+          page !== null && (
+            <p className="px-4 py-4 text-sm text-gray-500" data-testid="operations.empty">
+              {t('operations.empty')}
+            </p>
+          )
+        }
+        renderWindow={(shown) => (
+          // the design's capped card table: at most 480 px from `md` with its head in view, every row reachable
+          <ResponsiveTable
+            label={t('operations.label')}
+            columns={columns(t)}
+            rows={shown}
+            getKey={key}
+            limit={shown.length}
+            capped
+            rowAttributes={attributes}
+            testId="operations.table"
+          />
+        )}
+      />
       {openedRow !== null && <Detail key={openedRow.operation_id} org={orgId} row={openedRow} onClose={close} />}
     </Card>
   );

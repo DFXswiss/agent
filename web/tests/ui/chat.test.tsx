@@ -22,6 +22,7 @@ import { record } from '../core/attention/rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
 import { labelDevice } from './device-labels';
+import { closeSessionSheet, sessionSheet } from './session-sheet';
 
 /** The chat reads newest first (the DFX Work design's conversation card): its rows in the order they happened. */
 const oldestFirst = <T,>(nodes: readonly T[]): T[] => [...nodes].reverse();
@@ -636,6 +637,7 @@ describe('sessions tab', () => {
     const { t } = await taskPage({ session: { state: 'stopped', state_reason: 'device_failed' } });
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));
     await screen.findByTestId('sessions.tree');
+    sessionSheet(screen.getByTestId('sessions.node'));
     expect(screen.getByTestId('sessions.device-failed')).toHaveTextContent('Cancelled because the device failed');
     // another reason, or a live session: no such line
     act(() => putSession(t.store, sessionRow(t, { state: 'stopped', state_reason: 'user' }) as never, [], 0));
@@ -662,13 +664,19 @@ describe('sessions tab', () => {
     );
     const nodes = screen.getAllByTestId('sessions.node');
     expect(nodes.map((node) => node.getAttribute('data-depth'))).toEqual(['0', '1']);
-    expect(within(nodes[0]!).getAllByTestId('session.model')[0]).toHaveTextContent('Modell claude-x');
+    // the model in its column; the device, the usage and the model in words in the row's sheet
+    expect(within(nodes[0]!).getByTestId('sessions.model')).toHaveTextContent('claude-x');
+    expect(within(nodes[1]!).getByTestId('sessions.model')).toHaveTextContent('–');
+    expect(within(nodes[1]!).getByTestId('session.state')).toHaveTextContent('Pausiert');
+    expect(nodes[1]).toHaveTextContent('Subagent 1');
+    let sheet = sessionSheet(nodes[0]!);
+    expect(within(sheet).getByTestId('session.model')).toHaveTextContent('Modell claude-x');
     // the device by its label (until one is read: the neutral name), the usage of each session (KOR-05, B-23)
-    const device = within(nodes[0]!).getAllByTestId('session.device')[0]!;
+    const device = within(sheet).getByTestId('session.device');
     expect(device).toHaveTextContent('Auf Gerät ohne Namen');
     act(() => labelDevice(t.store, t.org, '0190f000-0000-7000-8000-0000000000d1', 'Build box'));
     expect(device).toHaveTextContent('Auf Build box');
-    const usage = within(nodes[0]!).getAllByTestId('session.usage')[0]!;
+    const usage = within(sheet).getByTestId('session.usage');
     expect(usage).toHaveTextContent('Noch kein Verbrauch');
     act(() =>
       putUsage(t.store, TASK, MAIN, {
@@ -687,10 +695,11 @@ describe('sessions tab', () => {
       }),
     );
     expect(usage).toHaveTextContent(/^12\.000 ein, 345 aus, 1,25\s\$ \(Listenpreis\)$/);
-    expect(within(nodes[1]!).getByTestId('session.device')).toHaveTextContent('Kein Gerät');
-    expect(within(nodes[1]!).getByTestId('session.model')).toHaveTextContent('Modell nicht gemeldet');
-    expect(within(nodes[1]!).getByTestId('session.state')).toHaveTextContent('Pausiert');
-    expect(nodes[1]).toHaveTextContent('Subagent 1');
+    closeSessionSheet();
+    sheet = sessionSheet(nodes[1]!);
+    expect(within(sheet).getByTestId('session.device')).toHaveTextContent('Kein Gerät');
+    expect(within(sheet).getByTestId('session.model')).toHaveTextContent('Modell nicht gemeldet');
+    closeSessionSheet();
     act(() => putTasks(t.store, [taskRow(t, { task_id: 'other' }) as TaskRow]));
     const empty = await taskPage({ session: null, task: { main_session_id: null } });
     fireEvent.click(screen.getAllByTestId('task.tabs.sessions').at(-1)!);

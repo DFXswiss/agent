@@ -5,24 +5,28 @@
 // `ui/screens/devices/labels.ts`), model and usage (tokens and cost of the session, slice `usage`), "Cancelled
 // because the device failed" for a session the hub ended when it moved the task to another device (ADR-087
 // section 3); each node links to the session detail `/o/:org/s/:session`
-// (session chat, children, browser). Below each session that has not ended is its button "tmux starten"
-// (`TmuxButton`, KONZEPT E-56 change of 2026-12-04): the Terminal of the person's Mac attached to that session. The tab
-// is the start tree of the task (ADR-715, rule E-61: its one place): every row also shows when the session started and
-// how many subagents it started; above the tree a link leads to "Who started whom" of the organization
+// (session chat, children, browser). The tab is the start tree of the task (ADR-715, rule E-61: its one place).
+//
+// The design's card table (the prototype's `pages/task.js`): the columns Session (the name, indented 16 px a level,
+// the link), Id (`ShortId`), Model, Started (the kit's relative time) and Status (ring and word), and the row menu with
+// "Start tmux" for a session that has not ended (`useTmux`, KONZEPT E-56 change of 2026-12-04: the Terminal of the
+// person's Mac attached to that session) and "Details": the sheet with what the row does not show - the device and its
+// reachability, the runtime, the usage, how many subagents it started, its role, why the hub ended it, who triggered it,
+// a subagent's identity and purpose. Above the table a link leads to "Who started whom" of the organization
 // (`/o/:org/starts`, the same view at the scope of the organization).
 //
 // Many sessions (ADR-086 section 1): the tree is flattened depth first (the depth indents a row) into a
-// `WindowedList` (`WINDOW` rows at first, `PAGE` per move, at most `MAX_ROWS`); one selector delivers the task's
-// sessions and their usage (the same value while neither changed, so other tasks' sessions do not re-render the tab);
-// the device names and the presence of the task's devices are read once for the list, and the rows are memoized on
-// their session, usage, device name and reachability (only the runtime of a running session ticks inside its row).
+// `WindowedList` (`WINDOW` rows at first, `PAGE` per move, at most `MAX_ROWS`) whose window is the capped table (at
+// most 480 px from `md`, its head in view, every row reachable by scrolling); one selector delivers the task's sessions
+// and their usage (the same value while neither changed, so other tasks' sessions do not re-render the tab); the device
+// names and the presence of the task's devices are read once for the list.
 
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { taskNumber } from '../../../core/agents/name';
 import { OPERATION_KINDS } from '../../../core/operations/load';
 import { pullOnce } from '../../../core/tasks/pull';
-import { formatEventTime, formatMoney, formatNumber, type I18n, localTimeZone } from '../../../core/i18n';
+import { formatMoney, formatNumber, type I18n } from '../../../core/i18n';
 import { parseTime } from '../../../core/encoding/time';
 import { formatDuration } from '../../../core/monitoring/units';
 import { runtimeRuns, runtimeSeconds } from '../../../core/sessions/runtime';
@@ -57,9 +61,14 @@ import '../../../core/i18n/lazy/mainagent';
 import '../../../core/i18n/lazy/starts';
 import type { RingKind } from '../../calm/ring';
 import { StateLabel } from '../../calm/StateLabel';
-import { TmuxButton } from './TmuxButton';
+import { INSTALL_COMMAND, NO_PANE, useTmux } from './TmuxButton';
 import { Card } from '../../calm/Card';
-import { BUTTON, CAPPED_FRAME } from '../../screens/task/look';
+import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
+import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
+import { ShortId } from '../../calm/ShortId';
+import { TimeLabel } from '../../calm/TimeLabel';
+import { Sheet } from '../../responsive/Sheet';
+import { BUTTON } from '../../screens/task/look';
 
 /** Rows rendered at first, rows added by a move, the cap. */
 export const WINDOW = 100;
@@ -236,26 +245,35 @@ function NodeFacts({ node, taskIdentity }: { readonly node: SessionNode; readonl
   );
 }
 
-/** When the session started and how many subagents it started (who started whom in this task, ADR-715). */
+/** When the session started, as the kit's relative time with the exact time on demand (the column "Started"); how many
+ *  subagents it started (who started whom in this task, ADR-715) is the tree itself and `data-count`. */
 function StartedAt({ node }: { readonly node: SessionNode }) {
   const { app } = useAppEnv();
-  const { t, locale } = useI18n();
-  let time: string;
+  let at: number | null;
   try {
-    time = formatEventTime(parseTime(node.entry.row.created_at), {
-      locale,
-      timeZone: localTimeZone(),
-      now: app.tasks.now(),
-    });
+    at = parseTime(node.entry.row.created_at);
   } catch {
-    time = node.entry.row.created_at;
+    at = null;
   }
-  const count = node.children.length;
   return (
-    <span className="text-xs text-gray-600" data-testid="sessions.started" data-count={count}>
-      {count === 0
-        ? t('starts.tab.started_at', { time })
-        : t('starts.tab.started_count', { time, count: formatNumber(count, locale) })}
+    <span data-testid="sessions.started" data-count={node.children.length}>
+      {at === null ? (
+        node.entry.row.created_at
+      ) : (
+        <TimeLabel at={at} now={app.tasks.now()} testId="sessions.started.time" />
+      )}
+    </span>
+  );
+}
+
+/** How many subagents a session started, in the words of "Who started whom" (the sheet of the row). */
+function StartedCount({ node }: { readonly node: SessionNode }) {
+  const { t, locale } = useI18n();
+  const count = node.children.length;
+  if (count === 0) return null;
+  return (
+    <span className="text-xs text-gray-600" data-testid="sessions.started-count" data-count={count}>
+      {t('task.sessions.started-count', { count: formatNumber(count, locale) })}
     </span>
   );
 }
@@ -268,61 +286,146 @@ export function sessionName(t: I18n['t'], node: Pick<SessionNode, 'depth' | 'pat
     : t('task.chat.subagent', { path: handle ?? node.path.join('.') });
 }
 
-function Node({ item }: { readonly item: Item }) {
+/** What a row says besides its columns, in the sheet of its row menu ("Details"): its device, runtime, model and usage,
+ *  how many subagents it started, its role, why the hub ended it, who triggered it, a subagent's identity and purpose. */
+function NodeSheet({ item, onClose }: { readonly item: Item; readonly onClose: () => void }) {
   const { t } = useI18n();
   const { node, org, handle } = item;
-  const id = node.entry.row.session_id;
+  const row = node.entry.row;
   return (
-    <>
-      <Link
-        className={`flex min-h-11 flex-wrap items-center gap-x-4 gap-y-2 rounded-lg px-2 py-2 ${
-          item.current ? 'bg-blue-50' : 'hover:bg-gray-50'
-        }`}
-        to={`/o/${encodeURIComponent(org)}/s/${encodeURIComponent(id)}`}
-        aria-current={item.current ? 'page' : undefined}
-        data-testid="sessions.link"
-      >
-        <span className="font-semibold text-gray-900">{sessionName(t, node, handle)}</span>
-        <SessionState state={node.entry.row.state} />
-        <StartedAt node={node} />
-        <RoleBadge session={id} />
-        {node.entry.row.state === 'stopped' && node.entry.row.state_reason === 'device_failed' && (
+    <Sheet
+      title={sessionName(t, node, handle)}
+      testId="sessions.sheet"
+      onClose={onClose}
+      dismiss={t('task.sessions.sheet.close')}
+    >
+      <div className="flex min-w-0 flex-col gap-2 text-sm">
+        <Facts entry={node.entry} device={item.device} reachable={item.reachable} usage={item.usage} />
+        <StartedCount node={node} />
+        <RoleBadge session={row.session_id} />
+        {row.state === 'stopped' && row.state_reason === 'device_failed' && (
           <span className="text-xs text-gray-600" data-testid="sessions.device-failed">
             {t('task.sessions.device_failed')}
           </span>
         )}
-        <Facts entry={node.entry} device={item.device} reachable={item.reachable} usage={item.usage} />
-        <TriggeredBy org={org} user={node.entry.row.triggered_by} testId="session.triggered-by" />
-      </Link>
-      <NodeFacts node={node} taskIdentity={item.taskIdentity} />
-      <TmuxButton task={node.entry.row.task_id} session={id} state={node.entry.row.state} />
-    </>
+        <TriggeredBy org={org} user={row.triggered_by} testId="session.triggered-by" />
+        <NodeFacts node={node} taskIdentity={item.taskIdentity} />
+      </div>
+    </Sheet>
   );
 }
 
-export const sameItem = (a: Item, b: Item): boolean =>
-  a.node.entry === b.node.entry &&
-  a.node.depth === b.node.depth &&
-  a.node.children.length === b.node.children.length &&
-  a.node.path.join('.') === b.node.path.join('.') &&
-  a.org === b.org &&
-  a.handle === b.handle &&
-  a.taskIdentity === b.taskIdentity &&
-  a.device === b.device &&
-  a.reachable === b.reachable &&
-  a.usage === b.usage &&
-  a.current === b.current;
+/** Indentation of a subagent's name by its depth, 16 px a level (static classes, `indentLevel`: deeper rows keep the
+ *  last one), as the prototype's session tree. */
+const INDENT: readonly string[] = ['pl-0', 'pl-4', 'pl-8', 'pl-12', 'pl-16'];
 
-const key = (item: Item): string => item.node.entry.row.session_id;
+/** The name of a row: the link to the session page, indented by its depth; the hint of "Start tmux" below it when no
+ *  handler took the link. */
+function NameCell({ item, missing }: { readonly item: Item; readonly missing: boolean }) {
+  const { t } = useI18n();
+  const { node, org, handle } = item;
+  const id = node.entry.row.session_id;
+  return (
+    <span className={`flex min-w-0 flex-col ${INDENT[indentLevel(node.depth)]!}`}>
+      <Link
+        className="inline-flex min-h-11 min-w-0 items-center truncate font-semibold text-gray-900 hover:underline md:min-h-0"
+        to={`/o/${encodeURIComponent(org)}/s/${encodeURIComponent(id)}`}
+        aria-current={item.current ? 'page' : undefined}
+        data-testid="sessions.link"
+      >
+        {sessionName(t, node, handle)}
+      </Link>
+      {missing && (
+        <span className="text-xs font-normal text-gray-600" data-testid="sessions.tmux.missing">
+          {t('task.sessions.tmux.missing', { command: INSTALL_COMMAND })}
+        </span>
+      )}
+    </span>
+  );
+}
 
-/** Indentation of a subagent row by its depth (static classes, `indentLevel`: deeper rows keep the last one). */
-const INDENT: readonly string[] = ['pl-2', 'pl-6', 'pl-10', 'pl-14', 'pl-[72px]'];
+/** What the rows of one table share: the session whose sheet is open, the sessions whose "Start tmux" no handler took,
+ *  and the actions of their row menus (`TaskSessionTree`). */
+interface Rows {
+  readonly missing: ReadonlySet<string>;
+  readonly tmux: (task: string, session: string) => void;
+  readonly details: (session: string) => void;
+}
 
-/** A row of the card table: a hairline below it (none below the last), 8 px of the card's inset beside the link's own. */
-const ROW = 'min-w-0 border-b border-gray-100 py-1 pr-2 last:border-b-0';
+/** The row menu of a session: "Start tmux" while it has a pane (KONZEPT E-56), "Details" (the sheet). */
+function NodeMenu({ item, rows }: { readonly item: Item; readonly rows: Rows }) {
+  const { t } = useI18n();
+  const { node, handle } = item;
+  const row = node.entry.row;
+  const items: RowMenuItem[] = [];
+  if (!NO_PANE.has(row.state))
+    items.push({
+      id: 'tmux',
+      label: t('task.sessions.tmux'),
+      onSelect: () => rows.tmux(row.task_id, row.session_id),
+      testId: 'sessions.tmux',
+    });
+  items.push({
+    id: 'details',
+    label: t('task.sessions.details'),
+    onSelect: () => rows.details(row.session_id),
+    testId: 'sessions.details',
+  });
+  return <RowMenu name={sessionName(t, node, handle)} items={items} testId="sessions.menu" />;
+}
+
+/** The columns of the session table, as the prototype's: Session, Id, Model, Started, Status and the row menu. */
+function columns(t: I18n['t'], rows: Rows): readonly Column<Item>[] {
+  return [
+    {
+      id: 'session',
+      header: t('task.sessions.col.session'),
+      kind: 'title',
+      cell: (item) => <NameCell item={item} missing={rows.missing.has(key(item))} />,
+    },
+    {
+      id: 'id',
+      header: t('task.sessions.col.id'),
+      kind: 'extra',
+      cell: (item) => <ShortId id={key(item)} testId="sessions.id" />,
+    },
+    {
+      id: 'model',
+      header: t('task.sessions.col.model'),
+      kind: 'extra',
+      cell: (item) => (
+        <span className="whitespace-nowrap font-normal" data-testid="sessions.model">
+          {sessionMeta(item.node.entry).modelId ?? '–'}
+        </span>
+      ),
+    },
+    {
+      id: 'started',
+      header: t('task.sessions.col.started'),
+      kind: 'time',
+      cell: (item) => <StartedAt node={item.node} />,
+    },
+    {
+      id: 'status',
+      header: t('task.sessions.col.status'),
+      kind: 'status',
+      cell: (item) => <SessionState state={item.node.entry.row.state} />,
+    },
+    {
+      id: 'menu',
+      header: t('task.sessions.col.menu'),
+      kind: 'menu',
+      cell: (item) => <NodeMenu item={item} rows={rows} />,
+    },
+  ];
+}
+
+function key(item: Item): string {
+  return item.node.entry.row.session_id;
+}
 
 const attributes = (item: Item): RowAttributes => ({
-  className: `${ROW} ${INDENT[indentLevel(item.node.depth)]!}`,
+  className: item.current ? 'bg-blue-50' : '',
   'data-testid': 'sessions.node',
   'data-session': key(item),
   'data-depth': item.node.depth,
@@ -389,29 +492,49 @@ export function TaskSessionTree({
 }) {
   const { t } = useI18n();
   const items = useTreeItems(orgId, taskId, current);
+  const [sheet, setSheet] = useState<string | null>(null);
+  const [missing, tmux] = useTmux();
+  const rows: Rows = { missing, tmux, details: setSheet };
+  const open = sheet === null ? undefined : items.find((item) => key(item) === sheet);
   return (
-    <WindowedList
-      listId="task.sessions"
-      items={items}
-      getKey={key}
-      Row={Node}
-      same={sameItem}
-      newest="start"
-      size={WINDOW}
-      page={PAGE}
-      maxRows={MAX_ROWS}
-      as="ul"
-      className="flex min-w-0 flex-col border-t border-gray-200"
-      rowHeight="sm"
-      rowAttributes={attributes}
-      testId="sessions.tree"
-      empty={
-        <p className="px-4 py-4 text-sm text-gray-500" data-testid="sessions.empty">
-          {t('task.sessions.empty')}
-        </p>
-      }
-    />
+    <div className="min-w-0">
+      <WindowedList
+        listId="task.sessions"
+        items={items}
+        getKey={key}
+        Row={Unused}
+        newest="start"
+        size={WINDOW}
+        page={PAGE}
+        maxRows={MAX_ROWS}
+        testId="sessions.tree"
+        empty={
+          <p className="px-4 py-4 text-sm text-gray-500" data-testid="sessions.empty">
+            {t('task.sessions.empty')}
+          </p>
+        }
+        renderWindow={(shown) => (
+          // the design's capped card table: at most 480 px from `md` with its head in view, every row reachable
+          <ResponsiveTable
+            label={t('task.sessions.label')}
+            columns={columns(t, rows)}
+            rows={shown}
+            getKey={key}
+            limit={shown.length}
+            capped
+            rowAttributes={attributes}
+            testId="sessions.table"
+          />
+        )}
+      />
+      {open !== undefined && <NodeSheet item={open} onClose={() => setSheet(null)} />}
+    </div>
   );
+}
+
+/** The rows of the window are the cells of `ResponsiveTable` (`renderWindow`): no row component of its own. */
+function Unused(): null {
+  return null;
 }
 
 /** The number of a task's sessions in its tree (the count beside the title of a card "Sessions"). */
@@ -445,17 +568,7 @@ export function SessionsTab({ orgId, taskId }: TaskTabProps) {
         </Link>
       }
     >
-      {/* the design's capped card table (`CAPPED_FRAME`): at most 480 px from `md`, scrollable by mouse and keyboard */}
-      <div
-        className={CAPPED_FRAME}
-        tabIndex={0}
-        role="region"
-        aria-label={t('task.sessions.label')}
-        data-capped=""
-        data-testid="sessions.frame"
-      >
-        <TaskSessionTree orgId={orgId} taskId={taskId} />
-      </div>
+      <TaskSessionTree orgId={orgId} taskId={taskId} />
     </Card>
   );
 }

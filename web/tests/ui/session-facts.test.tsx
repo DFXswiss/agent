@@ -12,6 +12,7 @@ import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { GUEST_ERROR_CODES } from '../../src/ui/chat-items/session.error';
 import { sessionRow, SMALL_FIGURES, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
+import { closeSessionSheet, sessionSheet } from './session-sheet';
 
 /** The chat reads newest first (the DFX Work design's conversation card): its rows in the order they happened. */
 const oldestFirst = <T,>(nodes: readonly T[]): T[] => [...nodes].reverse();
@@ -101,10 +102,10 @@ describe('runtime and reachability', () => {
     fireEvent.click(screen.getByTestId('task.tabs.details'));
     expect(await screen.findByTestId('task.runtime')).toHaveTextContent(/^10 min$/);
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));
-    const node = (await screen.findAllByTestId('sessions.node'))[0]!;
-    expect(within(node).getAllByTestId('session.runtime')[0]).toHaveTextContent('Runtime 8 min');
+    const node = sessionSheet((await screen.findAllByTestId('sessions.node'))[0]!);
+    expect(within(node).getByTestId('session.runtime')).toHaveTextContent('Runtime 8 min');
     await waitFor(() =>
-      expect(within(node).getAllByTestId('session.device.reachable')[0]).toHaveAttribute('data-reachable', 'true'),
+      expect(within(node).getByTestId('session.device.reachable')).toHaveAttribute('data-reachable', 'true'),
     );
     expect(t.client.of(`GET /v1/orgs/${t.org}/devices`).length).toBeGreaterThan(0);
   });
@@ -118,11 +119,12 @@ describe('runtime and reachability', () => {
     fireEvent.click(screen.getByTestId('task.tabs.details'));
     expect(await screen.findByTestId('task.runtime')).toHaveTextContent(/^30 s$/);
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));
-    const node = (await screen.findAllByTestId('sessions.node'))[0]!;
-    expect(within(node).getAllByTestId('session.runtime')[0]).toHaveTextContent('Runtime 5 min');
+    const node = sessionSheet((await screen.findAllByTestId('sessions.node'))[0]!);
+    expect(within(node).getByTestId('session.runtime')).toHaveTextContent('Runtime 5 min');
     await waitFor(() =>
-      expect(within(node).getAllByTestId('session.device.reachable')[0]).toHaveTextContent('(not reachable)'),
+      expect(within(node).getByTestId('session.device.reachable')).toHaveTextContent('(not reachable)'),
     );
+    closeSessionSheet();
     act(() =>
       putSession(
         t.store,
@@ -137,7 +139,7 @@ describe('runtime and reachability', () => {
         0,
       ),
     );
-    const child = screen.getAllByTestId('sessions.node')[1]!;
+    const child = sessionSheet(screen.getAllByTestId('sessions.node')[1]!);
     expect(within(child).queryByTestId('session.runtime')).toBeNull(); // no runtime from the hub (an older hub)
     expect(within(child).queryByTestId('session.device.reachable')).toBeNull();
   });
@@ -169,9 +171,19 @@ describe('runtime and reachability', () => {
     expect(await screen.findByTestId('task.runtime')).toHaveTextContent(formatDuration(3723));
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));
     const nodes = await screen.findAllByTestId('sessions.node');
-    const runtimes = nodes.map((node) => within(node).getAllByTestId('session.runtime')[0]!.textContent);
-    expect(runtimes).toEqual([`Runtime ${formatDuration(3717)}`, `Runtime ${formatDuration(1800)}`]);
-    expect(screen.getAllByTestId('session.role').map((badge) => badge.dataset.role)).toEqual(['review', 'merge']);
+    const facts = nodes.map((node) => {
+      const sheet = sessionSheet(node);
+      const found = [
+        within(sheet).getByTestId('session.runtime').textContent,
+        within(sheet).getByTestId('session.role').dataset.role,
+      ];
+      closeSessionSheet();
+      return found;
+    });
+    expect(facts).toEqual([
+      [`Runtime ${formatDuration(3717)}`, 'review'],
+      [`Runtime ${formatDuration(1800)}`, 'merge'],
+    ]);
   });
 
   it('shows no reachability when the devices cannot be read and no runtime for a malformed time', async () => {

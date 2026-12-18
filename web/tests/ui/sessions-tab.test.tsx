@@ -10,17 +10,11 @@ import { describe, expect, it } from 'vitest';
 import { putSession, putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { putUsage, type SessionUsage } from '../../src/core/store/slices/usage';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
-import {
-  MAX_ROWS,
-  PAGE,
-  sameItem,
-  SessionFacts,
-  selectTaskSessions,
-  WINDOW,
-} from '../../src/ui/task-tabs/sessions/SessionsTab';
+import { MAX_ROWS, PAGE, SessionFacts, selectTaskSessions, WINDOW } from '../../src/ui/task-tabs/sessions/SessionsTab';
 import { sessionRow, SMALL_FIGURES, taskRow, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK } from './chat-world';
 import { appStandIn } from './app-stand-in';
+import { closeSessionSheet, sessionSheet } from './session-sheet';
 
 const OTHER_TASK = '0190f000-0000-7000-8000-000000000002';
 
@@ -77,8 +71,9 @@ describe('sessions tab under volume', () => {
     expect(tree).toHaveAttribute('data-total', String(COUNT + 2));
     // depth first: the first main session, its child, the grandchild, then the next main session
     expect(nodes.slice(0, 4).map((node) => node.getAttribute('data-depth'))).toEqual(['0', '1', '2', '0']);
-    expect(nodes[1]).toHaveClass('pl-6');
-    expect(nodes[2]).toHaveClass('pl-10');
+    // the name is indented 16 px a level, as the prototype's session tree
+    expect(within(nodes[1]!).getByTestId('sessions.link').parentElement).toHaveClass('pl-4');
+    expect(within(nodes[2]!).getByTestId('sessions.link').parentElement).toHaveClass('pl-8');
     expect(nodes[2]).toHaveTextContent('Subagent 1.1');
     expect(screen.getByTestId('sessions.tree.older')).toHaveTextContent(String(COUNT + 2 - WINDOW));
     fireEvent.click(screen.getByTestId('sessions.tree.older'));
@@ -92,11 +87,14 @@ describe('sessions tab under volume', () => {
     putSession(t.store, sessionRow(t, { state: 'working' }) as never, [], 0);
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=sessions`);
     const node = await screen.findByTestId('sessions.node');
+    const sheet = sessionSheet(node);
     act(() => putUsage(t.store, TASK, MAIN, usage(1234)));
-    expect(within(node).getByTestId('session.usage')).toHaveTextContent('1,234 in');
+    expect(within(sheet).getByTestId('session.usage')).toHaveTextContent('1,234 in');
     act(() => putSession(t.store, sessionRow(t, { session_id: id(77), task_id: OTHER_TASK }) as never, [], 0));
     expect(screen.getAllByTestId('sessions.node')).toHaveLength(1);
     expect(screen.getByTestId('sessions.node')).toBe(node);
+    closeSessionSheet();
+    expect(screen.queryByTestId('sessions.sheet')).toBeNull();
   });
 });
 
@@ -153,29 +151,17 @@ describe('facts of the windowed rows', () => {
     putSession(t.store, sessionRow(t, { session_id: id(99), device_id: null, state: 'stopped' }) as never, [], 0);
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=sessions`);
     await screen.findByTestId('sessions.tree');
-    await waitFor(() => expect(screen.getAllByTestId('session.device.reachable')).toHaveLength(30));
-    expect(screen.getAllByTestId('session.runtime').length).toBeGreaterThan(0);
+    const node = (session: string) =>
+      screen.getAllByTestId('sessions.node').find((item) => item.dataset.session === session)!;
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/devices`)).toHaveLength(1));
+    // the sheet of a row reads what the list read for all rows
+    let sheet = sessionSheet(node(id(30)));
+    await waitFor(() => expect(within(sheet).getByTestId('session.device.reachable')).toBeInTheDocument());
+    expect(within(sheet).getByTestId('session.runtime')).toBeInTheDocument();
+    closeSessionSheet();
+    sheet = sessionSheet(node(id(99)));
+    expect(within(sheet).getByTestId('session.device')).toHaveTextContent('No device');
     expect(t.client.of(`GET /v1/orgs/${t.org}/devices`)).toHaveLength(1);
-    const none = screen.getAllByTestId('sessions.node').find((node) => node.dataset.session === id(99))!;
-    expect(within(none).getByTestId('session.device')).toHaveTextContent('No device');
-  });
-
-  it('compares rows by content', () => {
-    const node = { entry: {}, depth: 1, path: [1, 2], children: [] };
-    const item = { node, org: 'o', device: 'd', reachable: true, usage: null } as never;
-    const other = (change: object) => ({ ...(item as object), ...change }) as never;
-    expect(sameItem(item, other({}))).toBe(true);
-    expect(sameItem(item, other({ node: { ...node, path: [1, 2] } }))).toBe(true);
-    for (const change of [
-      { node: { ...node, entry: {} } },
-      { node: { ...node, depth: 2 } },
-      { node: { ...node, path: [1, 3] } },
-      { org: 'p' },
-      { device: null },
-      { reachable: false },
-      { usage: usage(1) },
-    ])
-      expect(sameItem(item, other(change))).toBe(false);
   });
 
   it('shows the facts of one session on the session screens', async () => {

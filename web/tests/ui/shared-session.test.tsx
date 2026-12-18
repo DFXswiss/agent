@@ -14,6 +14,7 @@ import { ChargesTab } from '../../src/ui/task-tabs/charges/ChargesTab';
 import { BILLING, totals } from '../core/billing/world';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
+import { closeSessionSheet, sessionSheet } from './session-sheet';
 
 /** The chat reads newest first (the DFX Work design's conversation card): its rows in the order they happened. */
 const oldestFirst = <T,>(nodes: readonly T[]): T[] => [...nodes].reverse();
@@ -280,9 +281,12 @@ describe('triggered by', () => {
       );
     });
     const nodes = await screen.findAllByTestId('sessions.node');
-    expect(within(nodes[0]!).getAllByTestId('session.triggered-by')[0]).toHaveTextContent('Triggered by Bob');
-    expect(within(nodes[0]!).getAllByTestId('session.triggered-by')[0]).toHaveAttribute('data-user', BOB);
-    expect(within(nodes[1]!).queryByTestId('session.triggered-by')).toBeNull();
+    // in the sheet of the row's menu ("Details")
+    const sheet = sessionSheet(nodes[0]!);
+    expect(within(sheet).getByTestId('session.triggered-by')).toHaveTextContent('Triggered by Bob');
+    expect(within(sheet).getByTestId('session.triggered-by')).toHaveAttribute('data-user', BOB);
+    closeSessionSheet();
+    expect(within(sessionSheet(nodes[1]!)).queryByTestId('session.triggered-by')).toBeNull();
   });
 });
 

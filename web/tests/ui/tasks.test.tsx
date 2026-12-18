@@ -29,6 +29,7 @@ import { MOVE_ACTION } from '../../src/core/sessions/moves';
 import { FROM, moveRow, TO } from '../core/sessions/move-rows';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { closeSessionSheet, sessionSheet } from './session-sheet';
 
 /** The chat reads newest first (the DFX Work design's conversation card): its rows in the order they happened. */
 const oldestFirst = <T,>(nodes: readonly T[]): T[] => [...nodes].reverse();
@@ -243,9 +244,7 @@ describe('countdown panel', () => {
     expect(screen.getByTestId('countdown.delayed')).toHaveTextContent('Verzögert');
     expect(screen.getByTestId('countdown.elapsed')).toHaveTextContent(/^Sandbox bereit – 12,\d s$/);
     // a log time: `HH:MM:SS`, never milliseconds (06-web.md section 12.4)
-    expect(screen.getByTestId('countdown.step.vm-ready').querySelector('time')).toHaveTextContent(
-      /^\d\d:\d\d:\d\d$/,
-    );
+    expect(screen.getByTestId('countdown.step.vm-ready').querySelector('time')).toHaveTextContent(/^\d\d:\d\d:\d\d$/);
     expect(screen.getByTestId('countdown.announce')).toHaveTextContent('Verzögert, 10 Sekunden: Sandbox bereit');
   });
 
@@ -1253,7 +1252,9 @@ describe('task page', () => {
     putTasks(t.store, [{ ...row, main_session_id: '0190f000-0000-7000-8000-0000000000a1' } as TaskRow]);
     putSession(t.store, sessionRow(t, { state: 'working', vm_id: 'vm-1a2b3c4d' }) as never, [], 0);
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${row.task_id}?tab=sessions`);
-    expect(await screen.findByTestId('session.device')).toHaveTextContent('On Device without a name · vm-1a2b3c4d');
+    sessionSheet(await screen.findByTestId('sessions.node'));
+    expect(screen.getByTestId('session.device')).toHaveTextContent('On Device without a name · vm-1a2b3c4d');
+    closeSessionSheet();
     // the card "Agent" of the tab "Details" names the same (the DFX Work design keeps it out of the head)
     fireEvent.click(screen.getByTestId('task.tabs.details'));
     const placement = await screen.findByTestId('task.placement');

@@ -602,6 +602,7 @@ describe('Operations tab', () => {
         }),
       ]),
     );
+    fireEvent.click(within(items[1]!).getByTestId('operations.menu.more'));
     fireEvent.click(within(items[1]!).getByTestId('operations.open'));
     const detail = await screen.findByTestId('operations.detail');
     await waitFor(() => expect(within(detail).getAllByTestId('operations.transition')).toHaveLength(3));

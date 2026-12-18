@@ -989,13 +989,25 @@ describe('operations', () => {
         body: { display_name: 'Ada <b>' },
       },
     ]);
+    for (const item of rows)
+      t.client.on(`GET /v1/operations/${item.operation_id}`, () => ({ operation: item, transitions: [] }));
     mount(t, [{ path: '/o/:org/t/:task', element: <TaskScreen /> }], `/o/${t.org}/t/${TASK}?tab=operations`);
-    await waitFor(() =>
-      expect(screen.getAllByTestId('operations.attribution').map((item) => item.textContent)).toEqual([
-        'as octo-cat, triggered by Ada <b>',
-        'as another account',
-        'triggered by an unknown member',
-      ]),
-    );
+    // the dialog of each row ("Details" of its menu) says it
+    const said = async (operation: string): Promise<string | null> => {
+      const item = (await screen.findAllByTestId('operations.item')).find(
+        (node) => node.dataset.operation === operation,
+      )!;
+      fireEvent.click(within(item).getByTestId('operations.menu.more'));
+      fireEvent.click(within(item).getByTestId('operations.open'));
+      const detail = await screen.findByTestId('operations.detail');
+      const text = within(detail).queryByTestId('operations.attribution')?.textContent ?? null;
+      fireEvent.click(within(detail).getByTestId('operations.detail.close'));
+      await waitFor(() => expect(screen.queryByTestId('operations.detail')).toBeNull());
+      return text;
+    };
+    await waitFor(async () => expect(await said(rows[0]!.operation_id)).toBe('as octo-cat, triggered by Ada <b>'));
+    expect(await said('op-2')).toBe('as another account');
+    expect(await said('op-3')).toBe('triggered by an unknown member');
+    expect(await said('op-4')).toBeNull();
   });
 });
