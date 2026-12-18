@@ -40,7 +40,6 @@ export function CostsPeopleScreen() {
       rowAttributes={personAttributes}
       text={personText}
       searchLabel={t('costs.people.search')}
-      sorts={order.sorts}
       ready={answer !== null}
       tableHead={<PersonHead />}
       page={50}

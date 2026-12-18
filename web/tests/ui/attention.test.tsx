@@ -122,7 +122,7 @@ afterEach(() => {
 });
 
 function wrap(t: TaskWorld, children: ReactNode) {
-  const app = appStandIn({ store: t.store, tasks: t.context });
+  const app = appStandIn({ store: t.store, tasks: t.context, userId: t.me.id });
   return (
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>{children}</I18nProvider>

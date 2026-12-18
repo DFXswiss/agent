@@ -59,7 +59,9 @@ function shell(path: string, options: { signedIn?: boolean; locale?: Locale } = 
     { initialEntries: [path] },
   );
   render(
-    <AppEnvProvider value={{ app: appStandIn({ store }), credentials: {} as never, origin: 'https://hub.example' }}>
+    <AppEnvProvider
+      value={{ app: appStandIn({ store, userId: null }), credentials: {} as never, origin: 'https://hub.example' }}
+    >
       <I18nProvider value={createI18n(options.locale ?? 'en')}>
         <RouterProvider router={router} />
       </I18nProvider>
@@ -201,7 +203,9 @@ describe('the category "AI subscriptions"', () => {
       initialEntries: ['/x'],
     });
     render(
-      <AppEnvProvider value={{ app: appStandIn({ store }), credentials: {} as never, origin: 'https://hub.example' }}>
+      <AppEnvProvider
+        value={{ app: appStandIn({ store, userId: null }), credentials: {} as never, origin: 'https://hub.example' }}
+      >
         <I18nProvider value={createI18n('en')}>
           <RouterProvider router={router} />
         </I18nProvider>
@@ -227,7 +231,9 @@ describe('the category "AI subscriptions"', () => {
     ];
     const router = createMemoryRouter([{ path: '/x', element: <Nav entries={list} /> }], { initialEntries: ['/x'] });
     render(
-      <AppEnvProvider value={{ app: appStandIn({ store }), credentials: {} as never, origin: 'https://hub.example' }}>
+      <AppEnvProvider
+        value={{ app: appStandIn({ store, userId: null }), credentials: {} as never, origin: 'https://hub.example' }}
+      >
         <I18nProvider value={createI18n('en')}>
           <RouterProvider router={router} />
         </I18nProvider>
@@ -253,7 +259,9 @@ describe('the category "AI subscriptions"', () => {
     ];
     const router = createMemoryRouter([{ path: '/x', element: <Nav entries={list} /> }], { initialEntries: ['/x'] });
     render(
-      <AppEnvProvider value={{ app: appStandIn({ store }), credentials: {} as never, origin: 'https://hub.example' }}>
+      <AppEnvProvider
+        value={{ app: appStandIn({ store, userId: null }), credentials: {} as never, origin: 'https://hub.example' }}
+      >
         <I18nProvider value={createI18n('en')}>
           <RouterProvider router={router} />
         </I18nProvider>

@@ -19,7 +19,12 @@ import type { ListId } from '../../core/lists/ids';
 import { useI18n } from '../i18n';
 import { type RowAttributes, type RowProps, WindowedList } from '../lists/WindowedList';
 import { type CustomFilters, FilterBar, type FilterBarProps, type FilterDef } from './FilterBar';
-import { PAGE } from './Page';
+import { PAGE, PAGE_TITLE } from './Page';
+
+/** The way back of a sub-page: the design's quiet button (a line, radius 8, 44 px on a phone). */
+const BACK =
+  'inline-flex min-h-11 shrink-0 items-center rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium ' +
+  'text-gray-900 hover:bg-gray-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-10';
 import { useQueryParam, useUrlFilters } from './useQuery';
 
 /** An order to choose from; the first one is the default and leaves the address as it is. */
@@ -169,18 +174,16 @@ export function FullListPage<T = never>(props: FullListPageProps<T> | FullListBo
   return (
     // the marker tells the calm-page guard that this is a full-list sub-page, which may be long (`e2e/volume/calm.ts`)
     <main className={PAGE} data-calm-page="full-list" data-testid={testId}>
-      <header className="flex flex-col gap-1">
-        <Link
-          className="inline-flex min-h-11 items-center gap-1 self-start text-sm text-blue-800 underline"
-          to={back.to}
-          data-testid={`${testId}.back`}
-        >
-          <span aria-hidden="true">←</span>
-          {back.label}
-        </Link>
-        <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid={`${testId}.title`}>
+      {/* the design's head of a sub-page (`PageHead`'s look): the heading at the left, the way back to the page it
+          belongs to as a quiet button named by that page at the right, wrapping below the heading where the row is
+          too narrow */}
+      <header className="flex min-w-0 flex-wrap items-center gap-4 md:-mb-2">
+        <h1 className={`${PAGE_TITLE} mr-auto`} data-testid={`${testId}.title`}>
           {title}
         </h1>
+        <Link className={BACK} to={back.to} data-testid={`${testId}.back`}>
+          {back.label}
+        </Link>
       </header>
       {props.intro !== undefined && (
         <div className="flex min-w-0 flex-col gap-4" data-testid={`${testId}.intro`}>

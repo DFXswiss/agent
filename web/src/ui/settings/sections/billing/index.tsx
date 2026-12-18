@@ -46,6 +46,8 @@ import { StateLabel } from '../../../calm/StateLabel';
 import { useQueryParam } from '../../../calm/useQuery';
 import { useTableSort } from '../../../calm/useTableSort';
 import { Card } from '../../../calm/Card';
+import { ShortId } from '../../../calm/ShortId';
+import { selectDirectory } from '../../../../core/tasks/directory';
 import type { RowAttributes } from '../../../lists/WindowedList';
 import { BUTTON } from '../../../screens/task/look';
 
@@ -177,18 +179,24 @@ function BillingDays({ days }: { readonly days: readonly Day[] }) {
   );
 }
 
-function BillingWorkgroups({ rows }: { readonly rows: readonly Group[] }) {
+function BillingWorkgroups({ org, rows }: { readonly org: string; readonly rows: readonly Group[] }) {
   const { t } = useI18n();
+  const { app } = useAppEnv();
+  // the names the client already holds for the organization's workgroups; the ID (short) where it holds none
+  const names = useStore(selectDirectory(org), app.store).workgroups;
   const first = useMemo<Column<Group>>(
     () => ({
       id: 'workgroup',
       header: t('billing.usage.workgroup'),
       kind: 'title',
       sortable: true,
-      cell: (row) => row.wgId,
-      sortValue: (row) => row.wgId,
+      cell: (row) => {
+        const name = names.get(row.wgId);
+        return name === undefined ? <ShortId id={row.wgId} testId="billing.workgroups.id" /> : name;
+      },
+      sortValue: (row) => names.get(row.wgId) ?? row.wgId,
     }),
-    [t],
+    [t, names],
   );
   const extra = useMemo<Column<Group>>(
     () => ({
@@ -272,7 +280,7 @@ function Usage({ billing, org }: { readonly billing: OrgBilling; readonly org: s
       testId="billing.usage"
     >
       {by === 'day' && <BillingDays days={billing.days} />}
-      {by === 'workgroup' && <BillingWorkgroups rows={billing.workgroups} />}
+      {by === 'workgroup' && <BillingWorkgroups org={org} rows={billing.workgroups} />}
       {by === 'person' && billing.people !== null && <BillingPeople org={org} rows={billing.people} />}
     </Card>
   );

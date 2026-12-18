@@ -63,6 +63,8 @@
   "sort.number_asc": "Tasknummer, tiefste zuerst",
   "sort.tokens_desc": "Meiste Tokens zuerst",
   "sort.tokens_asc": "Wenigste Tokens zuerst",
+  "sort.by": "Nach {column} ordnen",
+  "sort.label": "Liste ordnen",
   "tasks.search": "Nach Tasknummer oder Person suchen",
   "person.search": "Nach Tasknummer suchen",
   "models.page": "Tokens nach Modell",

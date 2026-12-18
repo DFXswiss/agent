@@ -31,7 +31,6 @@ export function CostsModelsScreen() {
       rowAttributes={modelAttributes}
       text={(row) => row.modelId ?? unknown}
       searchLabel={t('costs.models.search')}
-      sorts={order.sorts}
       ready={answer !== null}
       tableHead={<ModelHead />}
       page={50}

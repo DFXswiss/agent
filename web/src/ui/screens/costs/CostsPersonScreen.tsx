@@ -37,7 +37,6 @@ export function CostsPersonScreen() {
       rowAttributes={taskAttributes}
       text={text}
       searchLabel={t('costs.person.search')}
-      sorts={order.sorts}
       ready={answer !== null}
       tableHead={<TaskHead state />}
       page={50}

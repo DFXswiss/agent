@@ -43,7 +43,6 @@ export function CostsTasksScreen() {
       rowAttributes={taskAttributes}
       text={text}
       searchLabel={t('costs.tasks.search')}
-      sorts={order.sorts}
       ready={answer !== null}
       tableHead={<TaskHead />}
       page={50}

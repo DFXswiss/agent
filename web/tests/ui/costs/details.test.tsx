@@ -175,7 +175,11 @@ describe('the tokens by model', () => {
     const names = screen.getAllByTestId('costs.model.name').map((item) => item.textContent);
     expect(names).toEqual([...MODELS.slice(0, 8).map((item) => item.model_id), 'Model not known']);
     expect(screen.queryByTestId('costs.models.truncated')).toBeNull();
-    fireEvent.change(screen.getByTestId('costs.person.models.page.sort'), { target: { value: 'tokens_asc' } });
+    // the head of the tokens orders by them: the most first, then the fewest
+    const tokens = () => screen.getAllByTestId('costs.list.sort').find((button) => button.dataset.column === 'tokens')!;
+    fireEvent.click(tokens());
+    await waitFor(() => expect(paramsOf(targets().at(-1)!)).toMatchObject({ models_sort: 'tokens_desc' }));
+    fireEvent.click(await waitFor(() => tokens()));
     await waitFor(() =>
       expect(paramsOf(targets().at(-1)!)).toMatchObject({ period: '30d', models_sort: 'tokens_asc' }),
     );

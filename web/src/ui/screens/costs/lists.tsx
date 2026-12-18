@@ -11,6 +11,7 @@ import { type ModelRow, type PersonCosts, type PersonTask, sortOf, type TopTask 
 import { TASK_STATES } from '../../../core/tasks/countdown';
 import type { SortDef } from '../../calm/FullListPage';
 import { Meter } from '../../calm/Meter';
+import { SortArrow } from '../../calm/ResponsiveTable';
 import type { Column } from '../../calm/ResponsiveTable';
 import { StateLabel } from '../../calm/StateLabel';
 import { useQueryParam } from '../../calm/useQuery';
@@ -34,10 +35,12 @@ const MODEL_GRID = 'md:grid-cols-[minmax(0,1fr)_10rem_9rem_8rem_9rem]';
 /** The head of a full list as the card table's: the column names on the card's surface with a line below, from `md`
  *  (the rows name their figures in words on a phone). The column names are `Col`s. */
 function TableHead({ grid, children }: { readonly grid: string; readonly children: ReactNode }) {
+  const { t } = useI18n();
   return (
     <div
       className={`hidden min-w-0 gap-4 border-b border-gray-200 px-4 py-2 text-xs font-medium text-gray-600 md:grid ${grid}`}
-      aria-hidden="true"
+      role="group"
+      aria-label={t('costs.sort.label')}
       data-testid="costs.list.head"
     >
       {children}
@@ -45,9 +48,37 @@ function TableHead({ grid, children }: { readonly grid: string; readonly childre
   );
 }
 
-/** One column name of a `TableHead`; `num`: a column of numbers, named at its end. */
-function Col({ name, num = false }: { readonly name: string; readonly num?: boolean }) {
-  return <span className={num ? 'text-right' : undefined}>{name}</span>;
+/** One column name of a `TableHead`; `num`: a column of numbers, named at its end. With `sort` (the hub's order key
+ *  of the column: `computed`, `real`, `tasks`, `number`, `tokens`) the name is the button that orders the list by it,
+ *  as the design's sortable head: its arrow shows the order, the first click orders descending (the largest first),
+ *  a second click ascending. The order is the hub's (`?sort=`, read by `useHubSort`): the click only writes it. */
+function Col({ name, num = false, sort }: { readonly name: string; readonly num?: boolean; readonly sort?: string }) {
+  const { t } = useI18n();
+  const [value, setValue] = useQueryParam(SORT_KEY);
+  if (sort === undefined) return <span className={num ? 'text-right' : undefined}>{name}</span>;
+  // the hub's default (computed costs, highest first) stands without a key in the address
+  const current = value === '' || value === null ? 'computed_desc' : value;
+  const direction = current === `${sort}_desc` ? 'desc' : current === `${sort}_asc` ? 'asc' : null;
+  const next = direction === 'desc' ? `${sort}_asc` : `${sort}_desc`;
+  return (
+    <span className={num ? 'flex justify-end' : 'flex'}>
+      <button
+        type="button"
+        className={`-my-2 inline-flex min-h-11 items-center gap-1 whitespace-nowrap rounded font-medium hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 ${
+          direction === null ? '' : 'text-gray-900'
+        }`}
+        aria-pressed={direction !== null}
+        aria-label={direction === null ? t('costs.sort.by', { column: name }) : t(`costs.sort.${current}`)}
+        onClick={() => setValue(next === 'computed_desc' ? null : next)}
+        data-testid="costs.list.sort"
+        data-column={sort}
+        data-sorted={direction ?? 'none'}
+      >
+        {name}
+        <SortArrow direction={direction} />
+      </button>
+    </span>
+  );
 }
 
 /** A person of a list with what the page shows of it besides the hub's figures. */
@@ -104,9 +135,9 @@ export function ModelHead() {
   return (
     <TableHead grid={MODEL_GRID}>
       <Col name={t('costs.col.model')} />
-      <Col name={t('costs.col.computed')} num />
-      <Col name={t('costs.col.real')} num />
-      <Col name={t('costs.col.tokens')} num />
+      <Col name={t('costs.col.computed')} num sort="computed" />
+      <Col name={t('costs.col.real')} num sort="real" />
+      <Col name={t('costs.col.tokens')} num sort="tokens" />
       <Col name={t('costs.col.share')} />
     </TableHead>
   );
@@ -223,9 +254,9 @@ export function PersonHead() {
   return (
     <TableHead grid={PERSON_GRID}>
       <Col name={t('costs.col.person')} />
-      <Col name={t('costs.col.tasks')} num />
-      <Col name={t('costs.col.real')} num />
-      <Col name={t('costs.col.computed')} num />
+      <Col name={t('costs.col.tasks')} num sort="tasks" />
+      <Col name={t('costs.col.real')} num sort="real" />
+      <Col name={t('costs.col.computed')} num sort="computed" />
       <Col name={t('costs.col.share')} />
     </TableHead>
   );
@@ -398,10 +429,10 @@ export function TaskHead({ state = false }: { readonly state?: boolean }) {
   const { t } = useI18n();
   return (
     <TableHead grid={TASK_GRID}>
-      <Col name={t('costs.col.task')} />
+      <Col name={t('costs.col.task')} sort="number" />
       <Col name={t(state ? 'costs.col.state' : 'costs.col.person')} />
-      <Col name={t('costs.col.real')} num />
-      <Col name={t('costs.col.computed')} num />
+      <Col name={t('costs.col.real')} num sort="real" />
+      <Col name={t('costs.col.computed')} num sort="computed" />
     </TableHead>
   );
 }
