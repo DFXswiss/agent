@@ -33,6 +33,12 @@ async function membersWorld(as: 'ada' | 'bob' = 'ada') {
   return { w, one };
 }
 
+/** Chooses the action `id` of a row's menu (`members.item.menu`). */
+function rowAction(row: HTMLElement, id: string): void {
+  fireEvent.click(within(row).getByTestId('members.item.menu.more'));
+  fireEvent.click(within(row).getByTestId(id));
+}
+
 const at = (path: string) => [
   { path: '/o/:org/members', element: <MembersScreen /> },
   { path, element: <p /> },
@@ -46,18 +52,28 @@ describe('member screen', () => {
     mount(w, at('/x'), `/o/${w.org}/members`);
     const items = await screen.findAllByTestId('members.item');
     expect(items.map((item) => item.getAttribute('data-member'))).toEqual([ada.id, cy.id, bob.id]);
-    // no name known: a sentence with what happens next, never an ID (ADR-073); the ID on request
+    // no name known: a sentence, never an ID (ADR-073); the ID on request, copied from the row menu
     expect(within(items[1]!).getByTestId('members.item.name')).toHaveTextContent('Name not known yet');
     expect(within(items[1]!).getByTestId('members.item.name')).toHaveAttribute('data-source', 'none');
-    expect(within(items[1]!).getByTestId('members.item.unnamed')).toHaveTextContent('as soon as the person opens');
-    expect(within(items[1]!).getByTestId('members.item.id')).toHaveTextContent(cy.id);
-    expect(within(items[2]!).getByTestId('members.item.access')).toHaveTextContent('StandardWrite');
-    expect(within(items[2]!).getByTestId('members.item.access')).toHaveTextContent('WorkgroupRead');
+    expect(within(items[1]!).queryByText(cy.id)).toBeNull();
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+    rowAction(items[1]!, 'members.item.id');
+    expect(writeText).toHaveBeenCalledWith(cy.id);
+    // the role is a plain word, the access a quiet line
+    expect(within(items[0]!).getByTestId('members.item.role')).toHaveTextContent('Admin');
+    expect(within(items[2]!).getByTestId('members.item.access')).toHaveTextContent('Standard Write');
+    expect(within(items[2]!).getByTestId('members.item.access')).toHaveTextContent('Workgroup Read');
+    fireEvent.click(within(items[0]!).getByTestId('members.item.menu.more'));
     expect(within(items[0]!).queryByTestId('members.item.remove')).toBeNull();
     // cy is an admin: workgroup one is read as admin, with nothing to ungrant (ADR-058)
-    expect(within(items[1]!).getByTestId('members.item.access')).toHaveTextContent('Workgroupreads as admin');
+    expect(within(items[1]!).getByTestId('members.item.access')).toHaveTextContent('Workgroup reads as admin');
+    fireEvent.click(within(items[1]!).getByTestId('members.item.menu.more'));
     expect(within(items[1]!).queryByTestId('members.item.ungrant')).toBeNull();
+    expect(within(items[1]!).getByTestId('members.item.remove')).toBeInTheDocument();
     expect(screen.getByTestId('members.leave')).toBeInTheDocument();
+    // the hub's counts by person are no column while the hub has work management off
+    expect(screen.queryByTestId('members.item.open')).toBeNull();
     expect(one).toBeTruthy();
   });
 
@@ -78,21 +94,21 @@ describe('member screen', () => {
     mount(w, at('/x'), `/o/${w.org}/members`);
     const row = () => screen.getAllByTestId('members.item').find((item) => item.dataset.member === bob.id)!;
     // ungranting a member: it loses the workgroup (the dialog says so); cancelled here
-    fireEvent.click(within(row()).getByTestId('members.item.ungrant'));
+    rowAction(row(), 'members.item.ungrant');
     expect(screen.getByTestId('members.ungrant')).toHaveTextContent('they cannot read new content');
     fireEvent.click(screen.getByTestId('members.ungrant.cancel'));
     // role
-    fireEvent.click(within(row()).getByTestId('members.item.role-change'));
+    rowAction(row(), 'members.item.role-change');
     fireEvent.click(screen.getByTestId('members.role.confirm'));
     await waitFor(() => expect(screen.queryByTestId('members.role')).toBeNull());
     expect(w.world.state.isAdmin(bob.id)).toBe(true);
     // cancel leaves things as they are
-    fireEvent.click(within(row()).getByTestId('members.item.role-change'));
+    rowAction(row(), 'members.item.role-change');
     fireEvent.click(screen.getByTestId('members.role.cancel'));
     expect(screen.queryByTestId('members.role')).toBeNull();
     // grant: cy has no access to workgroup one
     const cyRow = () => screen.getAllByTestId('members.item').find((item) => item.dataset.member === cy.id)!;
-    fireEvent.click(within(cyRow()).getByTestId('members.item.grant'));
+    rowAction(cyRow(), 'members.item.grant');
     fireEvent.change(screen.getByTestId('members.grant.wg'), { target: { value: one } });
     fireEvent.change(screen.getByTestId('members.grant.access'), { target: { value: 'write' } });
     fireEvent.click(screen.getByTestId('members.grant.history'));
@@ -100,7 +116,7 @@ describe('member screen', () => {
     await waitFor(() => expect(screen.queryByTestId('members.grant')).toBeNull());
     expect(w.world.state.wgAccess(cy.id, one)).toBe('write');
     // ungrant bob's explicit access to workgroup one: as an admin now, bob keeps reading it as admin
-    fireEvent.click(within(row()).getByTestId('members.item.ungrant'));
+    rowAction(row(), 'members.item.ungrant');
     expect(screen.getByTestId('members.ungrant')).toHaveTextContent('Workgroup');
     expect(screen.getByTestId('members.ungrant')).toHaveTextContent('stays an admin and keeps reading');
     fireEvent.click(screen.getByTestId('members.ungrant.confirm'));
@@ -109,7 +125,7 @@ describe('member screen', () => {
     expect(w.world.state.inherited(bob.id, one)).toBe(true);
     // demoting an admin: one honest sentence, "Saving …", and the rotation is built automatically
     const epoch = w.world.state.epoch('wg', one);
-    fireEvent.click(within(row()).getByTestId('members.item.role-change'));
+    rowAction(row(), 'members.item.role-change');
     expect(screen.getByTestId('members.role.demote')).toHaveTextContent('Content the person has already read');
     fireEvent.click(screen.getByTestId('members.role.confirm'));
     expect(screen.getByTestId('members.role.progress.save')).toHaveTextContent('Saving …');
@@ -117,7 +133,7 @@ describe('member screen', () => {
     expect(w.world.state.isAdmin(bob.id)).toBe(false);
     expect(w.world.state.epoch('wg', one)).toBe(epoch + 1);
     // remove
-    fireEvent.click(within(row()).getByTestId('members.item.remove'));
+    rowAction(row(), 'members.item.remove');
     fireEvent.click(screen.getByTestId('members.remove.confirm'));
     await waitFor(() => expect(screen.queryByTestId('members.remove')).toBeNull());
     expect(w.world.state.member(bob.id)).toBeNull();
@@ -150,7 +166,7 @@ describe('member screen', () => {
     await w.sync();
     mount(w, at('/x'), `/o/${w.org}/members`);
     const row = screen.getAllByTestId('members.item').find((item) => item.dataset.member === bob.id)!;
-    fireEvent.click(within(row).getByTestId('members.item.grant'));
+    rowAction(row, 'members.item.grant');
     expect(screen.getByTestId('members.grant.none')).toBeInTheDocument();
     expect(screen.getByTestId('members.grant.confirm')).toBeDisabled();
   });
@@ -224,6 +240,7 @@ describe('invitations', () => {
     expect(await screen.findByTestId('members.invite.error')).toHaveAttribute('data-code', 'forbidden');
     fireEvent.click(screen.getByTestId('members.invite.cancel'));
     expect(screen.queryByTestId('members.invite.form')).toBeNull();
+    expect(screen.queryByTestId('members.add')).toBeNull();
     // create and revoke
     w.client.on(route, original);
     w.client.routes.delete(`GET /v1/orgs/${w.org}/invites`);
@@ -237,6 +254,7 @@ describe('invitations', () => {
     w.client.on(`POST /v1/orgs/${w.org}/invites/${id}/revoke`, () => {
       throw new HubError('rate_limited', 429);
     });
+    fireEvent.click(screen.getByTestId('members.invites.menu.more'));
     fireEvent.click(screen.getByTestId('members.invites.revoke'));
     expect(await screen.findByTestId('members.invites.error')).toHaveAttribute('data-code', 'rate_limited');
     w.client.on(`POST /v1/orgs/${w.org}/invites/${id}/revoke`, async (body) => {
@@ -250,6 +268,7 @@ describe('invitations', () => {
       Object.assign(w.hub.invites.get(id)!, { state: 'revoked', status: 'revoked' });
       return { seq: result.head.seq };
     });
+    fireEvent.click(screen.getByTestId('members.invites.menu.more'));
     fireEvent.click(screen.getByTestId('members.invites.revoke'));
     expect(await screen.findByTestId('members.invites.empty')).toBeInTheDocument();
   });

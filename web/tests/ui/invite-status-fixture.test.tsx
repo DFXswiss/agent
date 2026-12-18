@@ -11,7 +11,7 @@ import type { Invite, OrgState, Principal } from '../../src/core/log/state';
 import type { InviteRow } from '../../src/core/org/invites';
 import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
 import { I18nProvider } from '../../src/ui/i18n';
-import { InviteSection } from '../../src/ui/screens/members/InviteSection';
+import { InviteStatuses } from '../../src/ui/screens/members/InviteSection';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { FakeClient } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
@@ -83,8 +83,9 @@ describe('the shared invitation-status fixture in the browser', () => {
     render(
       <AppEnvProvider value={{ app: appStandIn(app), credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={createI18n('en')}>
-          <InviteSection
+          <InviteStatuses
             org={ORG_ID}
+            version={0}
             state={logOf(ANSWER.invites as never)}
             directory={{
               ...EMPTY_DIRECTORY,
@@ -102,7 +103,9 @@ describe('the shared invitation-status fixture in the browser', () => {
         </I18nProvider>
       </AppEnvProvider>,
     );
-    const items = () => [...screen.getByTestId('members.invites.rows').querySelectorAll<HTMLElement>(':scope > li')];
+    const items = () => [
+      ...(screen.queryByTestId('members.invites.rows')?.querySelectorAll<HTMLElement>('tbody > tr[data-status]') ?? []),
+    ];
     await waitFor(() => expect(items()).toHaveLength(SHOWN.length));
     const rows = items();
     expect(rows.map((row) => row.dataset.status)).toEqual(SHOWN.map(([, status]) => status));

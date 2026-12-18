@@ -945,15 +945,21 @@ describe('the reads of the screens', () => {
 describe('the member list', () => {
   it('links every other member to the conversation while the feature is on', async () => {
     const w = await setup();
-    open(w, `/o/${w.org}/members`);
+    const { router } = open(w, `/o/${w.org}/members`);
     const items = await screen.findAllByTestId('members.item');
-    const links = items.map((item) => within(item).queryByTestId('members.item.write')?.getAttribute('href') ?? null);
-    const byMember = Object.fromEntries(items.map((item, n) => [item.dataset.member, links[n]]));
-    expect(byMember[w.ada.id]).toBeNull();
-    expect(byMember[w.bob.id]).toBe(`/o/${w.org}/messages/${w.bob.id}`);
-    expect(byMember[w.carol.id]).toBe(`/o/${w.org}/messages/${w.carol.id}`);
-    act(() => setConfig(w.store, config(false)));
-    await waitFor(() => expect(screen.queryAllByTestId('members.item.write')).toHaveLength(0));
+    const row = (id: string) => items.find((item) => item.dataset.member === id)!;
+    // "Write a message" is an item of the row menu of every other member
+    const offered = (id: string) => {
+      fireEvent.click(within(row(id)).getByTestId('members.item.menu.more'));
+      const item = within(row(id)).queryByTestId('members.item.write');
+      fireEvent.keyDown(within(row(id)).getByTestId('members.item.menu.menu'), { key: 'Escape' });
+      return item !== null;
+    };
+    expect(offered(w.ada.id)).toBe(false);
+    expect(offered(w.carol.id)).toBe(true);
+    fireEvent.click(within(row(w.bob.id)).getByTestId('members.item.menu.more'));
+    fireEvent.click(within(row(w.bob.id)).getByTestId('members.item.write'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${w.org}/messages/${w.bob.id}`));
   });
 });
 

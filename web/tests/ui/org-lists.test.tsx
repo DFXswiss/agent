@@ -78,25 +78,60 @@ describe('organization lists at volume', () => {
     Element.prototype.scrollIntoView = vi.fn();
   });
 
-  it('renders at most the window of 600 members, with bounded chips', () => {
+  it('renders at most the window of 600 members in the card table', () => {
     const onOpen = vi.fn();
     show(<MemberList rows={ids('u').map(member)} admin directory={directory} onOpen={onOpen} />);
-    expect(shown('members.list')).toEqual({ rows: 2 * PAGE, total: String(COUNT), shown: String(2 * PAGE) });
-    expect(screen.getByTestId('members.list.older')).toHaveTextContent(`${COUNT - 2 * PAGE} more members – show`);
-    showAll('members.list');
-    expect(shown('members.list').rows).toBe(MAX_ROWS);
-    expect(screen.getByTestId('members.list.newer')).toHaveTextContent('members above – show');
-    fireEvent.click(screen.getByTestId('members.list.newest'));
-    const first = screen.getAllByTestId('members.item')[0]!;
+    const items = () => screen.getAllByTestId('members.item');
+    expect(items()).toHaveLength(MAX_ROWS);
+    expect(screen.getByTestId('members.list.below')).toHaveTextContent(`${COUNT - MAX_ROWS} more members – show`);
+    expect(screen.queryByTestId('members.list.above')).toBeNull();
+    for (let i = 0; i < 20 && screen.queryByTestId('members.list.below') !== null; i += 1)
+      fireEvent.click(screen.getByTestId('members.list.below'));
+    expect(items()).toHaveLength(MAX_ROWS);
+    expect(items().at(-1)).toHaveAttribute('data-member', `u${String(COUNT - 1).padStart(4, '0')}`);
+    expect(screen.getByTestId('members.list.above')).toHaveTextContent(`${COUNT - MAX_ROWS} members above – show`);
+    for (let i = 0; i < 20 && screen.queryByTestId('members.list.above') !== null; i += 1)
+      fireEvent.click(screen.getByTestId('members.list.above'));
+    const first = items()[0]!;
     expect(first).toHaveAttribute('data-member', 'u0000');
-    // 20 workgroups: the first CHIP_LIMIT, the rest behind "12 more – show"
-    const chips = within(first).getByTestId('members.item.access');
-    expect(chips.querySelectorAll('[data-wg]')).toHaveLength(CHIP_LIMIT);
-    fireEvent.click(within(first).getByTestId('members.item.access.more'));
-    expect(chips.querySelectorAll('[data-wg]')).toHaveLength(wgs.length);
-    expect(within(first).queryByTestId('members.item.access.more')).toBeNull();
-    fireEvent.click(within(first).getAllByTestId('members.item.ungrant').at(-1)!);
+    // the sort arrow of the name orders the rows; a second click turns the order round
+    const sort = screen.getAllByTestId('members.list.sort').find((button) => button.dataset.column === 'name')!;
+    fireEvent.click(sort);
+    fireEvent.click(sort);
+    expect(items()[0]).toHaveAttribute('data-member', `u${String(COUNT - 1).padStart(4, '0')}`);
+    fireEvent.click(sort);
+    // 20 workgroups: one quiet line; every explicit access but the default one can be removed from the row menu
+    expect(within(first).getByTestId('members.item.access')).toHaveTextContent('Group 19 Read');
+    fireEvent.click(within(items()[0]!).getByTestId('members.item.menu.more'));
+    expect(within(items()[0]!).getAllByTestId('members.item.ungrant')).toHaveLength(wgs.length - 1);
+    fireEvent.click(within(items()[0]!).getAllByTestId('members.item.ungrant').at(-1)!);
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ kind: 'ungrant', wg: wgs.at(-1) }));
+  });
+
+  it("shows the hub's open tasks and running agents per member, sortable, a member without tasks with 0", () => {
+    const rows = ids('u', 3).map(member);
+    const people = {
+      order: ['u0001', 'u0002'],
+      counts: new Map([
+        ['u0001', { open: 4, active: 1 }],
+        ['u0002', { open: 7, active: 3 }],
+      ]),
+      complete: true,
+    };
+    show(<MemberList rows={rows} admin={false} directory={directory} onOpen={vi.fn()} people={people} />);
+    const open = () => screen.getAllByTestId('members.item.open').map((cell) => cell.textContent);
+    expect(open()).toEqual(['0 open', '4 open', '7 open']);
+    expect(screen.getAllByTestId('members.item.running').map((cell) => cell.textContent)).toEqual([
+      '0 running',
+      '1 running',
+      '3 running',
+    ]);
+    // a column of numbers orders the largest first
+    fireEvent.click(screen.getAllByTestId('members.list.sort').find((button) => button.dataset.column === 'open')!);
+    expect(open()).toEqual(['7 open', '4 open', '0 open']);
+    // without admin rights the menu holds only "Copy ID"
+    fireEvent.click(within(screen.getAllByTestId('members.item')[0]!).getByTestId('members.item.menu.more'));
+    expect(within(screen.getByTestId('members.item.menu.menu')).getAllByRole('menuitem')).toHaveLength(1);
   });
 
   it('renders at most the window of 600 workgroups', () => {

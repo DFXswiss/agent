@@ -291,6 +291,7 @@ const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; rea
   OverviewList: { modules: [], reason: 'the at most ten rows of a list on a landing page (ADR-796)' },
   ResponsiveTable: { modules: [], reason: 'the bounded table of a landing page that never scrolls sideways (ADR-796)' },
   ActionGroup: { modules: [], reason: 'the actions of a row, the destructive ones apart (ADR-796)' },
+  Card: { modules: [], reason: 'the frame of a block of a page with its title and tools (it shows no data itself)' },
   ToggleGroup: { modules: [], reason: 'the switch building block between the views of a page (it shows no data)' },
   WindowedList: { modules: [], reason: 'the list building block of every list (ADR-086 section 1)' },
 };
