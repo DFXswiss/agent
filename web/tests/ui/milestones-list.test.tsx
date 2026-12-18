@@ -53,6 +53,8 @@ describe('the overview', () => {
     expect(within(screen.getByTestId('milestones.tiles')).getByTestId('milestones.overview.figures')).toBeVisible();
     expect(screen.getByTestId('milestones.overview.figure.at_risk').querySelector('[data-ring]')).not.toBeNull();
     expect(within(screen.getByTestId('milestones.open')).getAllByTestId('milestones.row')).toHaveLength(2);
+    // no number of the rows beside the list's title: the tiles and "Show all" carry the hub's counts (rule E-58)
+    expect(screen.queryByTestId('milestones.open.count')).toBeNull();
     // the filter card: the search narrows the rows shown, the order by title is the page's, "Reset" only while set
     expect(screen.queryByTestId('milestones.filter.reset')).toBeNull();
     fireEvent.change(screen.getByTestId('milestones.filter.search'), { target: { value: 'nothing like it' } });
