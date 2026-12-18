@@ -62,6 +62,7 @@ from agent_hub.http.writelog import UNAUDITED
 from agent_hub.models import access
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
 from tests.platform.contracts.harness import CONTRACTS, Contracts
+from tests.platform.hub import io_figures
 
 with warnings.catch_warnings():
     # Starlette asks for `httpx2`; the platform extras pin httpx (00-overview.md section 4).
@@ -175,6 +176,30 @@ def waits_at_the_release(monkeypatch: pytest.MonkeyPatch) -> None:
     the sessions of one account past the release (`agent_hub.models.access.spread`, 2026-12-14) is 0 here. Its own
     tests set the real bound again (`tests/platform/hub/models/test_access_none.py`)."""
     monkeypatch.setattr(access, "SPREAD", timedelta(0))
+
+
+_IO_STARTED = pytest.StashKey["io_figures.Snapshot | None"]()
+
+
+@pytest.fixture(autouse=True)
+def io_figures_of_a_timing_test(request: pytest.FixtureRequest) -> None:
+    """A test marked `timing` keeps the server's WAL, I/O and checkpoint counters at its start; its report carries
+    the figures of its measurement (`pytest_runtest_makereport` below, `tests/platform/hub/io_figures.py`). Every other
+    test reads nothing."""
+    if request.node.get_closest_marker("timing") is not None:
+        request.node.stash[_IO_STARTED] = io_figures.begin()
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]) -> Generator[None, Any, None]:
+    """The report of a timing test's call carries the section `io figures` (pytest prints it with a failure), so a
+    slow call can be matched with a slow flush of the machine's disk."""
+    outcome = yield
+    if call.when != "call" or _IO_STARTED not in item.stash:
+        return
+    found = io_figures.report(item.stash[_IO_STARTED])
+    if found is not None:
+        outcome.get_result().sections.append(("io figures", found))
 
 
 @pytest.fixture(autouse=True)
