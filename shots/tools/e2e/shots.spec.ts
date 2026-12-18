@@ -15,6 +15,7 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { type Page, test } from '@playwright/test';
 import { newHeader, sealCredential } from '../../src/core/crypto/credential';
+import { newHeader as newVaultHeader, sealItem } from '../../src/core/crypto/vault';
 import { unwrapKey } from '../../src/core/crypto/wrap';
 import { uuid7 } from '../../src/core/encoding/ids';
 import { bodyJson } from '../../src/core/encoding/json';
@@ -348,6 +349,30 @@ async function ownSubscriptions(user: PageUser, org: string): Promise<void> {
     await user.request('PUT', `/v1/subscriptions/${id}`, { record, expected_version: 0, use: body.use });
   }
   await director('POST', '/volume/subscriptions', { user_id: user.userId });
+  // and three items of the personal vault (invented values that are none), sealed as the web client seals them
+  const items = [
+    { kind: 'api_key', body: { name: 'Maps key', purpose: 'Geocoding in the app', tags: [], fields: { key: 'not-a-real-key', url: 'https://api.example.com' } } },
+    { kind: 'login', body: { name: 'Staging admin', purpose: 'Release checks', tags: [], fields: { username: 'robin', password: 'not-a-real-password' } } },
+    { kind: 'secure_note', body: { name: 'Release checklist', purpose: 'Steps before a release', tags: [], fields: { text: 'Tag, notes, deploy.' } } },
+  ];
+  const vaultFirst = Date.now() - items.length;
+  for (const [index, item] of items.entries()) {
+    const id = uuid7(vaultFirst + index);
+    const header = newVaultHeader({
+      id,
+      scope: 'cred',
+      scope_id: user.userId,
+      kind: item.kind,
+      version: 1,
+      epoch: own.epoch,
+      author: user.userId,
+      ts: formatTime(Date.now()),
+    });
+    const record = await sealItem(key, header, bodyJson(item.body), user.identity.sig.privateKey);
+    await user.request('PUT', `/v1/vault/items/${id}`, { record, expected_version: 0 }).catch((error: unknown) => {
+      console.log(`vault item ${index}: ${String(error)}`);
+    });
+  }
 }
 
 async function signInApp(page: Page): Promise<Seed> {

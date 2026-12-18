@@ -1,9 +1,18 @@
 # DFX Work: proof screenshots
 
-- app: `design/dfx-work` at `cc978a24896f4c1911772dd7cc006fdc29d82332` on a seeded test hub (invented names only, no production data)
-- before: `develop` at `d31ca703ca05f6fb4d89eb6e9b1f02c3faafe1f4`, the same seed, 1470 px light
+- app: `design/dfx-work` at `47fa62ec3c5cd449f9c1ba6cff76c0393af0a98c` on a seeded test hub (invented names only, no production data)
+- before: `develop` at `5d00498b13cdec04a1cc2238d4bf04eb7842808a`, the same seed, 1470 px light
 - prototype: `bundle/projects/dfx-work/prototype` at `3b4f9292c6c1e1312fa2ec73b3ad1da929115886`, opened from disk
 - `app/`, `proto/` and `before/` hold `<page>-<width>-<theme>.png`; long pages are shot whole.
+
+## account-menu
+
+| variant | app | prototype |
+| --- | --- | --- |
+| 1470 light | [app](app/account-menu-1470-light.png) | [prototype](proto/account-menu-1470-light.png) |
+| 1470 dark | [app](app/account-menu-1470-dark.png) | [prototype](proto/account-menu-1470-dark.png) |
+| 390 light | [app](app/account-menu-390-light.png) | [prototype](proto/account-menu-390-light.png) |
+| 390 dark | [app](app/account-menu-390-dark.png) | [prototype](proto/account-menu-390-dark.png) |
 
 ## audit
 
@@ -75,6 +84,20 @@
 | 390 light | [app](app/devices-390-light.png) | [prototype](proto/devices-390-light.png) |
 | 390 dark | [app](app/devices-390-dark.png) | [prototype](proto/devices-390-dark.png) |
 
+## github-accounts
+
+| variant | app | prototype |
+| --- | --- | --- |
+| before 1470 light | [before](before/github-accounts-1470-light.png) | |
+| 1470 light | [app](app/github-accounts-1470-light.png) | [prototype](proto/github-accounts-1470-light.png) |
+| 1470 dark | [app](app/github-accounts-1470-dark.png) | [prototype](proto/github-accounts-1470-dark.png) |
+| 1100 light | [app](app/github-accounts-1100-light.png) | [prototype](proto/github-accounts-1100-light.png) |
+| 1100 dark | [app](app/github-accounts-1100-dark.png) | [prototype](proto/github-accounts-1100-dark.png) |
+| 820 light | [app](app/github-accounts-820-light.png) | [prototype](proto/github-accounts-820-light.png) |
+| 820 dark | [app](app/github-accounts-820-dark.png) | [prototype](proto/github-accounts-820-dark.png) |
+| 390 light | [app](app/github-accounts-390-light.png) | [prototype](proto/github-accounts-390-light.png) |
+| 390 dark | [app](app/github-accounts-390-dark.png) | [prototype](proto/github-accounts-390-dark.png) |
+
 ## home
 
 | variant | app | prototype |
@@ -137,6 +160,34 @@
 | 390 light | [app](app/members-invite-dialog-390-light.png) | [prototype](proto/members-invite-dialog-390-light.png) |
 | 390 dark | [app](app/members-invite-dialog-390-dark.png) | [prototype](proto/members-invite-dialog-390-dark.png) |
 
+## messages
+
+| variant | app | prototype |
+| --- | --- | --- |
+| before 1470 light | [before](before/messages-1470-light.png) | |
+| 1470 light | [app](app/messages-1470-light.png) | [prototype](proto/messages-1470-light.png) |
+| 1470 dark | [app](app/messages-1470-dark.png) | [prototype](proto/messages-1470-dark.png) |
+| 1100 light | [app](app/messages-1100-light.png) | [prototype](proto/messages-1100-light.png) |
+| 1100 dark | [app](app/messages-1100-dark.png) | [prototype](proto/messages-1100-dark.png) |
+| 820 light | [app](app/messages-820-light.png) | [prototype](proto/messages-820-light.png) |
+| 820 dark | [app](app/messages-820-dark.png) | [prototype](proto/messages-820-dark.png) |
+| 390 light | [app](app/messages-390-light.png) | [prototype](proto/messages-390-light.png) |
+| 390 dark | [app](app/messages-390-dark.png) | [prototype](proto/messages-390-dark.png) |
+
+## milestones
+
+| variant | app | prototype |
+| --- | --- | --- |
+| before 1470 light | [before](before/milestones-1470-light.png) | |
+| 1470 light | [app](app/milestones-1470-light.png) | [prototype](proto/milestones-1470-light.png) |
+| 1470 dark | [app](app/milestones-1470-dark.png) | [prototype](proto/milestones-1470-dark.png) |
+| 1100 light | [app](app/milestones-1100-light.png) | [prototype](proto/milestones-1100-light.png) |
+| 1100 dark | [app](app/milestones-1100-dark.png) | [prototype](proto/milestones-1100-dark.png) |
+| 820 light | [app](app/milestones-820-light.png) | [prototype](proto/milestones-820-light.png) |
+| 820 dark | [app](app/milestones-820-dark.png) | [prototype](proto/milestones-820-dark.png) |
+| 390 light | [app](app/milestones-390-light.png) | [prototype](proto/milestones-390-light.png) |
+| 390 dark | [app](app/milestones-390-dark.png) | [prototype](proto/milestones-390-dark.png) |
+
 ## monitoring
 
 | variant | app | prototype |
@@ -150,6 +201,20 @@
 | 820 dark | [app](app/monitoring-820-dark.png) | [prototype](proto/monitoring-820-dark.png) |
 | 390 light | [app](app/monitoring-390-light.png) | [prototype](proto/monitoring-390-light.png) |
 | 390 dark | [app](app/monitoring-390-dark.png) | [prototype](proto/monitoring-390-dark.png) |
+
+## monitors
+
+| variant | app | prototype |
+| --- | --- | --- |
+| before 1470 light | [before](before/monitors-1470-light.png) | |
+| 1470 light | [app](app/monitors-1470-light.png) | [prototype](proto/monitors-1470-light.png) |
+| 1470 dark | [app](app/monitors-1470-dark.png) | [prototype](proto/monitors-1470-dark.png) |
+| 1100 light | [app](app/monitors-1100-light.png) | [prototype](proto/monitors-1100-light.png) |
+| 1100 dark | [app](app/monitors-1100-dark.png) | [prototype](proto/monitors-1100-dark.png) |
+| 820 light | [app](app/monitors-820-light.png) | [prototype](proto/monitors-820-light.png) |
+| 820 dark | [app](app/monitors-820-dark.png) | [prototype](proto/monitors-820-dark.png) |
+| 390 light | [app](app/monitors-390-light.png) | [prototype](proto/monitors-390-light.png) |
+| 390 dark | [app](app/monitors-390-dark.png) | [prototype](proto/monitors-390-dark.png) |
 
 ## notifications
 
@@ -214,8 +279,20 @@
 | before 1470 light | [before](before/platform-fleet-sorted-1470-light.png) | |
 | 1470 light | [app](app/platform-fleet-sorted-1470-light.png) | [prototype](proto/platform-fleet-sorted-1470-light.png) |
 | 1470 dark | [app](app/platform-fleet-sorted-1470-dark.png) | [prototype](proto/platform-fleet-sorted-1470-dark.png) |
-| 390 light | [app](app/platform-fleet-sorted-390-light.png) | [prototype](proto/platform-fleet-sorted-390-light.png) |
-| 390 dark | [app](app/platform-fleet-sorted-390-dark.png) | [prototype](proto/platform-fleet-sorted-390-dark.png) |
+
+## platform-invites
+
+| variant | app | prototype |
+| --- | --- | --- |
+| before 1470 light | [before](before/platform-invites-1470-light.png) | |
+| 1470 light | [app](app/platform-invites-1470-light.png) | [prototype](proto/platform-invites-1470-light.png) |
+| 1470 dark | [app](app/platform-invites-1470-dark.png) | [prototype](proto/platform-invites-1470-dark.png) |
+| 1100 light | [app](app/platform-invites-1100-light.png) | [prototype](proto/platform-invites-1100-light.png) |
+| 1100 dark | [app](app/platform-invites-1100-dark.png) | [prototype](proto/platform-invites-1100-dark.png) |
+| 820 light | [app](app/platform-invites-820-light.png) | [prototype](proto/platform-invites-820-light.png) |
+| 820 dark | [app](app/platform-invites-820-dark.png) | [prototype](proto/platform-invites-820-dark.png) |
+| 390 light | [app](app/platform-invites-390-light.png) | [prototype](proto/platform-invites-390-light.png) |
+| 390 dark | [app](app/platform-invites-390-dark.png) | [prototype](proto/platform-invites-390-dark.png) |
 
 ## pulls
 
@@ -230,6 +307,34 @@
 | 820 dark | [app](app/pulls-820-dark.png) | [prototype](proto/pulls-820-dark.png) |
 | 390 light | [app](app/pulls-390-light.png) | [prototype](proto/pulls-390-light.png) |
 | 390 dark | [app](app/pulls-390-dark.png) | [prototype](proto/pulls-390-dark.png) |
+
+## repos
+
+| variant | app | prototype |
+| --- | --- | --- |
+| before 1470 light | [before](before/repos-1470-light.png) | |
+| 1470 light | [app](app/repos-1470-light.png) | [prototype](proto/repos-1470-light.png) |
+| 1470 dark | [app](app/repos-1470-dark.png) | [prototype](proto/repos-1470-dark.png) |
+| 1100 light | [app](app/repos-1100-light.png) | [prototype](proto/repos-1100-light.png) |
+| 1100 dark | [app](app/repos-1100-dark.png) | [prototype](proto/repos-1100-dark.png) |
+| 820 light | [app](app/repos-820-light.png) | [prototype](proto/repos-820-light.png) |
+| 820 dark | [app](app/repos-820-dark.png) | [prototype](proto/repos-820-dark.png) |
+| 390 light | [app](app/repos-390-light.png) | [prototype](proto/repos-390-light.png) |
+| 390 dark | [app](app/repos-390-dark.png) | [prototype](proto/repos-390-dark.png) |
+
+## security
+
+| variant | app | prototype |
+| --- | --- | --- |
+| before 1470 light | [before](before/security-1470-light.png) | |
+| 1470 light | [app](app/security-1470-light.png) | [prototype](proto/security-1470-light.png) |
+| 1470 dark | [app](app/security-1470-dark.png) | [prototype](proto/security-1470-dark.png) |
+| 1100 light | [app](app/security-1100-light.png) | [prototype](proto/security-1100-light.png) |
+| 1100 dark | [app](app/security-1100-dark.png) | [prototype](proto/security-1100-dark.png) |
+| 820 light | [app](app/security-820-light.png) | [prototype](proto/security-820-light.png) |
+| 820 dark | [app](app/security-820-dark.png) | [prototype](proto/security-820-dark.png) |
+| 390 light | [app](app/security-390-light.png) | [prototype](proto/security-390-light.png) |
+| 390 dark | [app](app/security-390-dark.png) | [prototype](proto/security-390-dark.png) |
 
 ## session
 
@@ -259,6 +364,20 @@
 | 390 light | [app](app/settings-account-390-light.png) | [prototype](proto/settings-account-390-light.png) |
 | 390 dark | [app](app/settings-account-390-dark.png) | [prototype](proto/settings-account-390-dark.png) |
 
+## settings-connections
+
+| variant | app | prototype |
+| --- | --- | --- |
+| before 1470 light | [before](before/settings-connections-1470-light.png) | |
+| 1470 light | [app](app/settings-connections-1470-light.png) | [prototype](proto/settings-connections-1470-light.png) |
+| 1470 dark | [app](app/settings-connections-1470-dark.png) | [prototype](proto/settings-connections-1470-dark.png) |
+| 1100 light | [app](app/settings-connections-1100-light.png) | [prototype](proto/settings-connections-1100-light.png) |
+| 1100 dark | [app](app/settings-connections-1100-dark.png) | [prototype](proto/settings-connections-1100-dark.png) |
+| 820 light | [app](app/settings-connections-820-light.png) | [prototype](proto/settings-connections-820-light.png) |
+| 820 dark | [app](app/settings-connections-820-dark.png) | [prototype](proto/settings-connections-820-dark.png) |
+| 390 light | [app](app/settings-connections-390-light.png) | [prototype](proto/settings-connections-390-light.png) |
+| 390 dark | [app](app/settings-connections-390-dark.png) | [prototype](proto/settings-connections-390-dark.png) |
+
 ## settings-preferences
 
 | variant | app | prototype |
@@ -272,6 +391,20 @@
 | 820 dark | [app](app/settings-preferences-820-dark.png) | [prototype](proto/settings-preferences-820-dark.png) |
 | 390 light | [app](app/settings-preferences-390-light.png) | [prototype](proto/settings-preferences-390-light.png) |
 | 390 dark | [app](app/settings-preferences-390-dark.png) | [prototype](proto/settings-preferences-390-dark.png) |
+
+## settings-vault
+
+| variant | app | prototype |
+| --- | --- | --- |
+| before 1470 light | [before](before/settings-vault-1470-light.png) | |
+| 1470 light | [app](app/settings-vault-1470-light.png) | [prototype](proto/settings-vault-1470-light.png) |
+| 1470 dark | [app](app/settings-vault-1470-dark.png) | [prototype](proto/settings-vault-1470-dark.png) |
+| 1100 light | [app](app/settings-vault-1100-light.png) | [prototype](proto/settings-vault-1100-light.png) |
+| 1100 dark | [app](app/settings-vault-1100-dark.png) | [prototype](proto/settings-vault-1100-dark.png) |
+| 820 light | [app](app/settings-vault-820-light.png) | [prototype](proto/settings-vault-820-light.png) |
+| 820 dark | [app](app/settings-vault-820-dark.png) | [prototype](proto/settings-vault-820-dark.png) |
+| 390 light | [app](app/settings-vault-390-light.png) | [prototype](proto/settings-vault-390-light.png) |
+| 390 dark | [app](app/settings-vault-390-dark.png) | [prototype](proto/settings-vault-390-dark.png) |
 
 ## starts
 
@@ -301,6 +434,30 @@
 | 390 light | [app](app/subscriptions-390-light.png) | [prototype](proto/subscriptions-390-light.png) |
 | 390 dark | [app](app/subscriptions-390-dark.png) | [prototype](proto/subscriptions-390-dark.png) |
 
+## support
+
+| variant | app | prototype |
+| --- | --- | --- |
+| before 1470 light | [before](before/support-1470-light.png) | |
+| 1470 light | [app](app/support-1470-light.png) | [prototype](proto/support-1470-light.png) |
+| 1470 dark | [app](app/support-1470-dark.png) | [prototype](proto/support-1470-dark.png) |
+| 1100 light | [app](app/support-1100-light.png) | [prototype](proto/support-1100-light.png) |
+| 1100 dark | [app](app/support-1100-dark.png) | [prototype](proto/support-1100-dark.png) |
+| 820 light | [app](app/support-820-light.png) | [prototype](proto/support-820-light.png) |
+| 820 dark | [app](app/support-820-dark.png) | [prototype](proto/support-820-dark.png) |
+| 390 light | [app](app/support-390-light.png) | [prototype](proto/support-390-light.png) |
+| 390 dark | [app](app/support-390-dark.png) | [prototype](proto/support-390-dark.png) |
+
+## task-audit
+
+| variant | app | prototype |
+| --- | --- | --- |
+| before 1470 light | [before](before/task-audit-1470-light.png) | |
+| 1470 light | [app](app/task-audit-1470-light.png) | [prototype](proto/task-audit-1470-light.png) |
+| 1470 dark | [app](app/task-audit-1470-dark.png) | [prototype](proto/task-audit-1470-dark.png) |
+| 390 light | [app](app/task-audit-390-light.png) | [prototype](proto/task-audit-390-light.png) |
+| 390 dark | [app](app/task-audit-390-dark.png) | [prototype](proto/task-audit-390-dark.png) |
+
 ## task-chat
 
 | variant | app | prototype |
@@ -320,6 +477,16 @@
 | 1470 dark | [app](app/task-ci-1470-dark.png) | [prototype](proto/task-ci-1470-dark.png) |
 | 390 light | [app](app/task-ci-390-light.png) | [prototype](proto/task-ci-390-light.png) |
 | 390 dark | [app](app/task-ci-390-dark.png) | [prototype](proto/task-ci-390-dark.png) |
+
+## task-claude-code
+
+| variant | app | prototype |
+| --- | --- | --- |
+| before 1470 light | [before](before/task-claude-code-1470-light.png) | |
+| 1470 light | [app](app/task-claude-code-1470-light.png) | [prototype](proto/task-claude-code-1470-light.png) |
+| 1470 dark | [app](app/task-claude-code-1470-dark.png) | [prototype](proto/task-claude-code-1470-dark.png) |
+| 390 light | [app](app/task-claude-code-390-light.png) | [prototype](proto/task-claude-code-390-light.png) |
+| 390 dark | [app](app/task-claude-code-390-dark.png) | [prototype](proto/task-claude-code-390-dark.png) |
 
 ## task-consumption
 
@@ -385,6 +552,15 @@
 | 390 light | [app](app/task-operations-390-light.png) | [prototype](proto/task-operations-390-light.png) |
 | 390 dark | [app](app/task-operations-390-dark.png) | [prototype](proto/task-operations-390-dark.png) |
 
+## task-people
+
+| variant | app | prototype |
+| --- | --- | --- |
+| 1470 light | [app](app/task-people-1470-light.png) | [prototype](proto/task-people-1470-light.png) |
+| 1470 dark | [app](app/task-people-1470-dark.png) | [prototype](proto/task-people-1470-dark.png) |
+| 390 light | [app](app/task-people-390-light.png) | [prototype](proto/task-people-390-light.png) |
+| 390 dark | [app](app/task-people-390-dark.png) | [prototype](proto/task-people-390-dark.png) |
+
 ## task-pull-requests
 
 | variant | app | prototype |
@@ -404,6 +580,16 @@
 | 1470 dark | [app](app/task-sessions-1470-dark.png) | [prototype](proto/task-sessions-1470-dark.png) |
 | 390 light | [app](app/task-sessions-390-light.png) | [prototype](proto/task-sessions-390-light.png) |
 | 390 dark | [app](app/task-sessions-390-dark.png) | [prototype](proto/task-sessions-390-dark.png) |
+
+## task-whiteboard
+
+| variant | app | prototype |
+| --- | --- | --- |
+| before 1470 light | [before](before/task-whiteboard-1470-light.png) | |
+| 1470 light | [app](app/task-whiteboard-1470-light.png) | [prototype](proto/task-whiteboard-1470-light.png) |
+| 1470 dark | [app](app/task-whiteboard-1470-dark.png) | [prototype](proto/task-whiteboard-1470-dark.png) |
+| 390 light | [app](app/task-whiteboard-390-light.png) | [prototype](proto/task-whiteboard-390-light.png) |
+| 390 dark | [app](app/task-whiteboard-390-dark.png) | [prototype](proto/task-whiteboard-390-dark.png) |
 
 ## tasks
 
@@ -432,6 +618,41 @@
 | 820 dark | [app](app/tasks-all-820-dark.png) | [prototype](proto/tasks-all-820-dark.png) |
 | 390 light | [app](app/tasks-all-390-light.png) | [prototype](proto/tasks-all-390-light.png) |
 | 390 dark | [app](app/tasks-all-390-dark.png) | [prototype](proto/tasks-all-390-dark.png) |
+
+## tasks-sorted
+
+| variant | app | prototype |
+| --- | --- | --- |
+| 1470 light | [app](app/tasks-sorted-1470-light.png) | [prototype](proto/tasks-sorted-1470-light.png) |
+| 1470 dark | [app](app/tasks-sorted-1470-dark.png) | [prototype](proto/tasks-sorted-1470-dark.png) |
+
+## wg-settings
+
+| variant | app | prototype |
+| --- | --- | --- |
+| before 1470 light | [before](before/wg-settings-1470-light.png) | |
+| 1470 light | [app](app/wg-settings-1470-light.png) | [prototype](proto/wg-settings-1470-light.png) |
+| 1470 dark | [app](app/wg-settings-1470-dark.png) | [prototype](proto/wg-settings-1470-dark.png) |
+| 1100 light | [app](app/wg-settings-1100-light.png) | [prototype](proto/wg-settings-1100-light.png) |
+| 1100 dark | [app](app/wg-settings-1100-dark.png) | [prototype](proto/wg-settings-1100-dark.png) |
+| 820 light | [app](app/wg-settings-820-light.png) | [prototype](proto/wg-settings-820-light.png) |
+| 820 dark | [app](app/wg-settings-820-dark.png) | [prototype](proto/wg-settings-820-dark.png) |
+| 390 light | [app](app/wg-settings-390-light.png) | [prototype](proto/wg-settings-390-light.png) |
+| 390 dark | [app](app/wg-settings-390-dark.png) | [prototype](proto/wg-settings-390-dark.png) |
+
+## whiteboard
+
+| variant | app | prototype |
+| --- | --- | --- |
+| before 1470 light | [before](before/whiteboard-1470-light.png) | |
+| 1470 light | [app](app/whiteboard-1470-light.png) | [prototype](proto/whiteboard-1470-light.png) |
+| 1470 dark | [app](app/whiteboard-1470-dark.png) | [prototype](proto/whiteboard-1470-dark.png) |
+| 1100 light | [app](app/whiteboard-1100-light.png) | [prototype](proto/whiteboard-1100-light.png) |
+| 1100 dark | [app](app/whiteboard-1100-dark.png) | [prototype](proto/whiteboard-1100-dark.png) |
+| 820 light | [app](app/whiteboard-820-light.png) | [prototype](proto/whiteboard-820-light.png) |
+| 820 dark | [app](app/whiteboard-820-dark.png) | [prototype](proto/whiteboard-820-dark.png) |
+| 390 light | [app](app/whiteboard-390-light.png) | [prototype](proto/whiteboard-390-light.png) |
+| 390 dark | [app](app/whiteboard-390-dark.png) | [prototype](proto/whiteboard-390-dark.png) |
 
 ## workgroups
 

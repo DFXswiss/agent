@@ -65,5 +65,7 @@ off), `tasks`, `tasks-all`, `tasks-sorted`, `task-details` and the task tabs, `t
 `members`, `members-invite-dialog`, `members-confirm-dialog`, `workgroups`, `devices`, `platform-fleet`,
 `platform-fleet-sorted`, `pulls`, `open-pulls` (the prototype's Repositories), `audit`, `credit-usage` (Billing),
 `costs`, `subscriptions`, `monitoring`, `community`, `orchestrator`, `starts`, `notifications`, `settings-account`,
-`settings-preferences`.
-The sub-states (tabs, dialogs, sorted tables) are shot at 1470 and 390 px only.
+`settings-preferences`, `settings-connections`, `settings-vault`, `security`, `repos`, `platform-invites`,
+`github-accounts`, `wg-settings`, `milestones`, `monitors`, `messages`, `whiteboard`, `support`, `account-menu`.
+The sub-states (task tabs, dialogs, sorted tables, the account menu) are shot at 1470 and 390 px only.
+The app run also writes the shooting user's own subscriptions and three vault items (invented, no real secret).
