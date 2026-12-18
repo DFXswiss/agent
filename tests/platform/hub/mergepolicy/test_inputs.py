@@ -179,6 +179,26 @@ def test_release_gate_is_unread_when_an_answer_does_not_read(answers: dict[str, 
     assert _run(inputs.release_gate(FakeRead(answers), REPO, "main", HEAD)) is None
 
 
+def test_release_gate_reads_every_page_of_the_rules() -> None:
+    """Review 1 of #1688 at 73605cd: a required rule after the first page of 100 rules still holds the release, and a
+    list GitHub would cut is no answer (`invalid_answer` of `items`), so the gate is not read."""
+    rules = [{"type": "pull_request", "parameters": {}}] * 100 + GATE_RULES[1:]
+    pages: list[int] = []
+
+    class Paged(FakeRead):
+        async def items(
+            self, path: str, *, key: str | None = None, params: Any = None, max_pages: int = 10
+        ) -> list[Any]:
+            if path.endswith("/rules/branches/main"):
+                pages.append(max_pages)
+            return await super().items(path, key=key, params=params, max_pages=max_pages)
+
+    assert _run(inputs.release_gate(Paged(_answers(rules=rules)), REPO, "main", HEAD)) == "missing"
+    assert pages == [inputs.RULE_PAGES]
+    cut = FakeRead(_answers(rules=GitHubAppError("invalid_answer")))
+    assert _run(inputs.release_gate(cut, REPO, "main", HEAD)) is None
+
+
 def test_release_gate_raises_a_holding_failure() -> None:
     read = FakeRead(_answers(rules=GitHubAppError("rate_limited", 403)))
     with pytest.raises(GitHubAppError) as raised:

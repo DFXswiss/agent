@@ -9,7 +9,7 @@ The hub's reader builds auto-merge's facts of a head (`agent_hub.automerge.hubfa
   `config_invalid`), so a kept `config` is always the trusted one of the build.
 - `release_gate`: the state of every check the rulesets of the base require on the head (`required_contexts`,
   `gate_state`; `assess.RELEASE_GATE_STATES`), for example `release gate` of `main`, which closes ADR-1658 D-6; null
-  when the rules of the base or the checks of the head did not read.
+  when the rules of the base (every page of them) or the checks of the head did not read completely.
 
 Paths, names of people and texts are not kept, only branch names, workflow paths of the trusted file and words (E-67).
 A failure of the budget (`rules.read.HOLDING`) is raised like every other read of the build.
@@ -31,7 +31,8 @@ if TYPE_CHECKING:
 
 KEY = "merge_policy"
 """The key of the inputs in the kept facts of a head (`hub.core_pull_facts.facts`)."""
-PAGE = 100
+RULE_PAGES = 10
+"""At most this many pages of the rules of a base (100 each, `rules.read.GitHubRead.items`); more is no answer."""
 REQUIRED_RULE = "required_status_checks"
 
 
@@ -119,7 +120,9 @@ async def release_gate(read: Any, repo: str, base_ref: str, head: str) -> str | 
     from agent_hub.automerge.hubfacts import check_lists  # noqa: PLC0415 - hubfacts imports this module
 
     try:
-        contexts = required_contexts(await read.get(f"/repos/{repo}/rules/branches/{base_ref}", {"per_page": PAGE}))
+        # every page of the rules: a list GitHub would cut beyond `RULE_PAGES` is `invalid_answer`, so not read
+        rules = await read.items(f"/repos/{repo}/rules/branches/{base_ref}", max_pages=RULE_PAGES)
+        contexts = required_contexts(rules)
     except GitHubAppError as error:
         _swallow(error)
         return None

@@ -56,11 +56,11 @@ from agent_hub.mergepolicy.contract import ADR, Assessment, Rule
 from agent_hub.mergepolicy.profile import Profile, profile_of, stage_of
 
 RULES = ("release_head", "release_reviews", "release_gate", "checks_without_ci", "stage", "facts")
+"""The codes of the assessment's own rules (the others are reasons of `agent_hub.automerge.conditions.REASONS`)."""
 RELEASE_GATE_STATES = ("success", "none", "pending", "missing", "failure")
 """The state of the checks the rulesets of a base require on the head (`Inputs.release_gate`): `success` every one
 passed, `none` the rulesets require none, `pending` one still runs, `missing` one has no run or status on the head,
 `failure` one did not pass; None (not read) is `unknown`."""
-"""The codes of the assessment's own rules (the others are reasons of `agent_hub.automerge.conditions.REASONS`)."""
 PERMANENT = frozenset({"closed", "fork", "release_base", "base_not_allowed", "protected_path", "release_head", "stage"})
 """The rules a head can never meet once they fail: a new head, a person or a change of the trusted state is needed."""
 OBSERVATIONS = (
