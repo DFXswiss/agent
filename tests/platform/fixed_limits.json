@@ -2290,6 +2290,7 @@
   },
   "src/agent_hub/automerge/rules/guard_config.py": {
    "MAX_BRANCH_LIST": "size",
+   "MAX_LIGHT_WORKFLOWS": "size",
    "MAX_ONE_REVIEW_AUTHORS": "size",
    "MAX_PROTECTED_PATHS": "size"
   },

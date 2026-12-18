@@ -1062,6 +1062,7 @@
   "runner/ci/test_github.py": 0.9,
   "runner/ci/test_install.py": 2.9,
   "runner/ci/test_install_builds.py": 0.1,
+  "runner/ci/test_light_dispatch.py": 1.2,
   "runner/ci/test_link.py": 0.9,
   "runner/ci/test_links.py": 7.5,
   "runner/ci/test_migration_repair.py": 0.1,
