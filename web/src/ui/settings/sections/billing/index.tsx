@@ -601,18 +601,18 @@ function MarketPriceList({ org, round }: { readonly org: string; readonly round:
     <div id={MARKET_ANCHOR} className="min-w-0" data-testid="billing.market">
       <Card title={t('billing.market.title')} count={prices.length} testId="billing.market.card">
         <p className={PAD}>{t('billing.market.intro')}</p>
-      {prices.length === 0 ? (
-        <p className={PAD} data-testid="billing.market.empty">
-          {t('billing.market.empty')}
-        </p>
-      ) : (
-        <BillingMarket prices={prices} inForce={inForce} />
-      )}
-      {missing.length > 0 && (
-        <p className={`${PAD} pt-4`} data-testid="billing.market.missing">
-          {t('billing.market.missing', { resources: missing.join(', ') })}
-        </p>
-      )}
+        {prices.length === 0 ? (
+          <p className={PAD} data-testid="billing.market.empty">
+            {t('billing.market.empty')}
+          </p>
+        ) : (
+          <BillingMarket prices={prices} inForce={inForce} />
+        )}
+        {missing.length > 0 && (
+          <p className={`${PAD} pt-4`} data-testid="billing.market.missing">
+            {t('billing.market.missing', { resources: missing.join(', ') })}
+          </p>
+        )}
       </Card>
     </div>
   );
