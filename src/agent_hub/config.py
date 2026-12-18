@@ -810,11 +810,7 @@ _CORE_REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}
 
 def parse_core_repos_org(value: str | None) -> str | None:
     """`AGENT_HUB_CORE_REPOS_ORG` (ADR-1137 section 1): an organization's ID, a UUID in lower case, or unset."""
-    if value is None:
-        return None
-    if _UUID_RE.fullmatch(value) is None:
-        raise ConfigError(f"{CORE_REPOS_ORG} must be an organization ID (a UUID in lower case)")
-    return value
+    return parse_org_id(value, CORE_REPOS_ORG)
 
 
 def parse_org_id(value: str | None, name: str) -> str | None:
