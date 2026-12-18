@@ -550,8 +550,6 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 
 ## Held
 
-## Held
-
 A call held is a call measured per request whose current code had no request over 100 ms in any cell of the measurements its entry rests on.
 As for [V9](#v9), a measurement at a volume like production's decides: a figure of the same call on another scene is named in its entry with the reason it does not count, and does not decide its state.
 The volume test's scene leaves some tables empty; an entry that rests on it names the tables its call reads on no rows and the kind of read, and holds only where those reads are probes by a key, not ranges or whole-table reads.
