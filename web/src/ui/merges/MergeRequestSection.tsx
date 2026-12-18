@@ -40,7 +40,7 @@ import { useI18n } from '../i18n';
 import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { ConfirmDanger } from './ConfirmDanger';
-import { PersonName } from './MergeGrantsSection';
+import { PersonName } from './parts';
 import '../../core/i18n/lazy/merge';
 
 const BUTTON =
@@ -445,14 +445,13 @@ export function MergeRequestSection({
     };
   }, [app, org, wg, repo, number, endedKey, targetAfter]);
 
-  const ask = async () => {
-    if (target.kind !== 'ready') return;
+  const ask = async (value: MergeTarget) => {
     setBusy(true);
     setRefusal(null);
     const chosen = key ?? uuid7(app.tasks.now());
     setKey(chosen);
     try {
-      const request = await requestMerge(app.tasks, target.value, chosen);
+      const request = await requestMerge(app.tasks, value, chosen);
       setFollowed(request.id);
       setKey(undefined);
       setExact(false);
@@ -473,12 +472,11 @@ export function MergeRequestSection({
     }
   };
 
-  const cancel = async () => {
-    if (current === null) return;
+  const cancel = async (id: string) => {
     setBusy(true);
     setRefusal(null);
     try {
-      setCurrent(await cancelRequest(app.tasks, wg, current.id));
+      setCurrent(await cancelRequest(app.tasks, wg, id));
     } catch (caught) {
       setRefusal({ reason: mergeErrorReason(caught), code: requestErrorCode(caught) });
     } finally {
@@ -488,9 +486,9 @@ export function MergeRequestSection({
 
   const liveRequest = current !== null && isLive(current);
   const ready = target.kind === 'ready' ? target.value : null;
-  const canAsk = writer && ready !== null && ready.state === 'open' && !liveRequest;
+  // the target a new request may be asked for: an open pull request without a live request, for a writer
+  const askable = writer && ready !== null && ready.state === 'open' && !liveRequest ? ready : null;
   const confirmed = exact && (ready === null || !ready.release || release);
-  const mayCancel = admin || (current !== null && current.actor_id !== null && current.actor_id === userId);
   const workgroup = directory.workgroups.get(wg) ?? t('pulls.wg.unnamed');
 
   return (
@@ -544,13 +542,13 @@ export function MergeRequestSection({
           {t('merge.no_write')}
         </p>
       )}
-      {canAsk && (
+      {askable !== null && (
         <form
           className="flex flex-col gap-2"
           data-testid="merge.form"
           onSubmit={(event) => {
             event.preventDefault();
-            if (confirmed && !busy) void ask();
+            if (confirmed && !busy) void ask(askable);
           }}
         >
           <label className="flex min-h-11 items-start gap-2 text-sm">
@@ -563,7 +561,7 @@ export function MergeRequestSection({
             />
             <span>{t('merge.confirm.exact')}</span>
           </label>
-          {ready.release && (
+          {askable.release && (
             <>
               <label className="flex min-h-11 items-start gap-2 text-sm">
                 <input
@@ -573,7 +571,7 @@ export function MergeRequestSection({
                   onChange={(event) => setRelease(event.target.checked)}
                   data-testid="merge.confirm.release"
                 />
-                <span>{t('merge.confirm.release', { base: ready.base })}</span>
+                <span>{t('merge.confirm.release', { base: askable.base })}</span>
               </label>
               <p className="text-xs text-gray-700">{t('merge.confirm.release.note')}</p>
             </>
@@ -614,8 +612,9 @@ export function MergeRequestSection({
           request={current}
           history={history}
           onRetryHistory={() => setHistoryAttempt((value) => value + 1)}
-          mayCancel={mayCancel}
-          onCancel={() => void cancel()}
+          // the requester or an admin; a request of the hub names no person
+          mayCancel={admin || (current.actor_id !== null && current.actor_id === userId)}
+          onCancel={() => void cancel(current.id)}
           busy={busy}
         />
       )}

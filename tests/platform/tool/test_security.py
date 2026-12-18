@@ -195,7 +195,8 @@ def test_platform_invitations(tool: Tool, hub: HubFake, account: User) -> None:
     assert tool.run("platform", "revoke", "--id", "AAAAAAAAAAAAAAAAAAAAAA")[1]["hub_error"] == "not_found"
     used = tool.run("platform", "invite")[1]["invite_id"]
     views(hub).platform_invites[used]["row"]["state"] = "used"
-    assert tool.run("platform", "revoke", "--id", used)[1]["hub_error"] == "invite_consumed"
+    # `--id=<id>`: a random base64url ID starts with "-" one time in 64, which argparse reads as an option
+    assert tool.run("platform", "revoke", f"--id={used}")[1]["hub_error"] == "invite_consumed"
     for argv in (("invite", "--expires-hours", "0"), ("invite", "--expires-hours", "721"), ("revoke", "--id", "a b")):
         assert tool.run("platform", *argv)[1]["error"] == "invalid_argument", argv
     # an answer without the expiry is not taken

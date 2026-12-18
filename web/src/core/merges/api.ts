@@ -9,7 +9,10 @@
 // - `listRequests`, `findRequest` (one request from the list: ADR-1660 has no route of one request), `cancelRequest`.
 // - `loadHistory`: the decision history of a request from the audit the hub writes for every transition
 //   (`GET /v1/orgs/{org}/audit?action=pr.merge_request&wg=`), or why the reader may not see it.
-// - `listGrants`, `setGrant`, `revokeGrant`, `loadFreeze`, `setFreeze`.
+// - `listGrants`, `setGrant`, `revokeGrant`, `loadFreeze`, `setFreeze`: set by a merge manager, a dedicated right (the
+//   owner's decision of 2026-12-18); the hub says with `can_manage` whether the reader is one.
+// - `listManagers`, `setManager`, `endManager`: the merge managers of the organization, appointed and ended by an
+//   admin.
 // - `mergeErrorReason`: the reason of a refusal (`409 conflict` or `403 forbidden` with `detail.reason`), else null.
 import { uuid7 } from '../encoding/ids';
 import { HubError } from '../net/signedFetch';
@@ -19,8 +22,10 @@ import {
   AUDIT_ACTION,
   eventOfAuditRow,
   isBranch,
+  isCanManage,
   isMergeFreeze,
   isMergeGrant,
+  isMergeManager,
   isMergeRequest,
   isReleaseBase,
   isSha,
@@ -28,6 +33,7 @@ import {
   type MergeEvent,
   type MergeFreeze,
   type MergeGrant,
+  type MergeManager,
   type MergeRequest,
 } from './model';
 
@@ -178,8 +184,9 @@ export type History =
   | { readonly kind: 'refused'; readonly code: string };
 
 /** The decision history of a request, oldest first: the audit rows `pr.merge_request` of the workgroup since the
- *  request was created that name it (`GET /v1/orgs/{org}/audit?action=&wg=&from=`, the audit the hub writes for every
- *  transition), page by page along `next_before`, at most `HISTORY_PAGES` pages. */
+ *  request was created that name it (`GET /v1/orgs/{org}/audit?action=&wg=&target=&from=`, the audit the hub writes
+ *  for every transition, filtered by the hub to the request), page by page along `next_before`, at most
+ *  `HISTORY_PAGES` pages; a row of another request is left out here as well. */
 export async function loadHistory(
   context: Client,
   org: string,
@@ -192,6 +199,7 @@ export async function loadHistory(
     const query = new URLSearchParams({
       action: AUDIT_ACTION,
       wg,
+      target: request.id,
       from: request.created_at,
       limit: String(HISTORY_ROWS),
       ...(before !== null && { before }),
@@ -228,13 +236,15 @@ export async function cancelRequest(context: Client, wg: string, id: string): Pr
 export interface GrantList {
   readonly grants: readonly MergeGrant[];
   readonly cut: boolean;
+  /** Whether the reader is a merge manager who sets and revokes grants: the hub's `can_manage`, false without it. */
+  readonly canManage: boolean;
 }
 
 export async function listGrants(context: Client, wg: string): Promise<GrantList> {
   const answer = await context.client.request('GET', grants(wg));
   if (!isRecord(answer) || !Array.isArray(answer.grants) || typeof answer.cut !== 'boolean') return invalid();
-  if (!answer.grants.every(isMergeGrant)) return invalid();
-  return { grants: answer.grants.map(grantOf), cut: answer.cut };
+  if (!answer.grants.every(isMergeGrant) || !isCanManage(answer.can_manage)) return invalid();
+  return { grants: answer.grants.map(grantOf), cut: answer.cut, canManage: answer.can_manage === true };
 }
 
 export interface GrantDraft {
@@ -273,6 +283,44 @@ export async function loadFreeze(context: Client, org: string): Promise<MergeFre
 export async function setFreeze(context: Client, org: string, frozen: boolean): Promise<MergeFreeze> {
   const answer = await context.client.request('PUT', `/v1/orgs/${enc(org)}/merge-freeze`, { body: { frozen } });
   return isMergeFreeze(answer) ? freezeOf(answer) : invalid();
+}
+
+export interface ManagerList {
+  readonly managers: readonly MergeManager[];
+  readonly cut: boolean;
+  /** Whether the reader is a live merge manager (the hub's `can_manage`). */
+  readonly canManage: boolean;
+}
+
+const managers = (org: string): string => `/v1/orgs/${enc(org)}/merge-managers`;
+
+/** A merge manager with its optional fields set to null when the hub leaves them out. */
+const managerOf = (value: MergeManager): MergeManager => ({
+  ...value,
+  ended_by: value.ended_by ?? null,
+  ended_at: value.ended_at ?? null,
+});
+
+/** The merge managers of an organization: every live one and the newest ended ones. */
+export async function listManagers(context: Client, org: string): Promise<ManagerList> {
+  const answer = await context.client.request('GET', managers(org));
+  if (!isRecord(answer) || !Array.isArray(answer.managers) || typeof answer.cut !== 'boolean') return invalid();
+  if (!answer.managers.every(isMergeManager) || !isCanManage(answer.can_manage)) return invalid();
+  return { managers: answer.managers.map(managerOf), cut: answer.cut, canManage: answer.can_manage === true };
+}
+
+/** Makes one person a merge manager (an admin of the organization, as the hub allows). */
+export async function setManager(context: Client, org: string, personId: string): Promise<MergeManager> {
+  const answer = await context.client.request('POST', managers(org), { body: { person_id: personId } });
+  const found = under(answer, 'manager');
+  return isMergeManager(found) && found.person_id === personId ? managerOf(found) : invalid();
+}
+
+/** Ends a merge manager's right; ended, never deleted. */
+export async function endManager(context: Client, org: string, id: string): Promise<MergeManager> {
+  const answer = await context.client.request('POST', `${managers(org)}/${enc(id)}/end`, { body: {} });
+  const found = under(answer, 'manager');
+  return isMergeManager(found) && found.id === id ? managerOf(found) : invalid();
 }
 
 /** The reason of a refusal the hub names (`detail.reason` of a `409 conflict` or `403 forbidden`), else null. */

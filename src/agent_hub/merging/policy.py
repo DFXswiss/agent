@@ -8,7 +8,9 @@
   credential (ADR-1316 D-1, the owner's open decision); no token reaches a device, a session or a work VM.
 
 Both ship fail-closed: `Unassessed` passes nothing (`assessment_unavailable`), `Unconfigured` is unavailable, so the
-executor claims nothing. `configure` is the one place that sets others, for the hub's start and for tests.
+executor claims nothing. `configure` is the one place that sets others, for the hub's start and for tests. The hub's
+start sets the decision engine, `agent_hub.mergepolicy.engine.HubAssessor` (ADR-1688), while it runs its jobs with the
+switch `merge_executor` on; the writer stays `Unconfigured` until the owner's decision D-1 of ADR-1316.
 """
 
 from __future__ import annotations
