@@ -394,7 +394,9 @@ describe('the status groups of the task list', () => {
       const expected =
         by === 'status'
           ? within(rowIn('todo', A) as HTMLElement).getByTestId('tasks.move.handle')
-          : row.querySelector<HTMLElement>('a[href]')!;
+          : // the row's control: on the Tasks page the button that shows the task in the preview (its dialog below
+            // 1100 px), where a list of rows has the link
+            row.querySelector<HTMLElement>('a[href], [data-testid="tasks.row.select"]')!;
       expect(document.activeElement).toBe(expected);
       cleanup();
     }

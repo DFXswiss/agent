@@ -314,10 +314,13 @@ const LIST_FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:
 
 /**
  * Where the focus of a move goes when no control of the moved task is mounted (`focusFallback` of `useDragDrop`):
- * the link of the task's row in `list` when the list shows it, else the list itself - never the page's body.
+ * the control of the task's row in `list` when the list shows it - its link, or on the Tasks page the button that shows
+ * the task in the preview (`tasks.row.select`, beside the preview and as its dialog below 1100 px) -, else the list
+ * itself - never the page's body.
  */
 function rowOrList(list: HTMLElement, task: string): HTMLElement {
-  return list.querySelector<HTMLElement>(`[data-task="${task}"] a[href]`) ?? list;
+  const row = `[data-task="${task}"]`;
+  return list.querySelector<HTMLElement>(`${row} a[href], ${row} [data-testid="tasks.row.select"]`) ?? list;
 }
 
 /**
