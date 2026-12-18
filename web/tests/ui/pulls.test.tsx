@@ -2021,7 +2021,7 @@ describe('calm pages (WP-6): the landing page and the full list', () => {
   it('renders at most PULLS_MAX_ROWS rows of the full list, below the window of a table (KOR-35)', async () => {
     const t = await taskWorld();
     base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
-    const items = [];
+    const items: Record<string, unknown>[] = [];
     for (let number = 1; number <= PULLS_MAX_ROWS + 50; number += 1)
       items.push({ ...(await sealedRow(t, { task: TASK, ref: ref(number) })), watch: kept('clean') });
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));

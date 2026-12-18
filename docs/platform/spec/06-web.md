@@ -3627,7 +3627,7 @@ Both pages are calm pages (ADR-796): a landing page with the newest ten and "Sho
 - Volume (ADR-086 §1): the members, the open invitations and every other list of §7.1–§7.4 are windowed lists
   (§12.4: 100 rows at first, "show" adds 50, at most 200 rendered) in the order stated here (members: admins first,
   then by name).
-  The device cards of §7.3 are heavy rows: their list renders one page of 50 at first and at most (`DEVICE_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"), since 100 cards measured 6 103 elements, over the page budget of 6 000 (KOR-35).
+  The device cards of §7.3 are heavy rows: their list renders at most one page of 50 (`DEVICE_MAX_ROWS`, ADR-086 §1 "Weight, not only rows"), since 100 cards measured 6 103 elements, over the page budget of 6 000 (KOR-35).
   The rows are built once per change of their inputs (log, names, the hub's list) and re-render only
   when their content changed.
   A row's workgroup chips show the first 8 and "N more – show".
