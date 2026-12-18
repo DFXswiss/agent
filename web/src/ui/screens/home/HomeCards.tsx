@@ -147,7 +147,9 @@ function TaskCard({
           </Link>
         </span>
       </div>
-      <div className="max-h-[480px] min-w-0 overflow-y-auto border-t border-gray-200" data-scroll-ok="">
+      {/* at most 480 px high from `md`, the rows scrolling inside (the prototype's `scroll: true`); on a phone the
+          page scrolls as a whole and every row stands, as the prototype's phone */}
+      <div className="min-w-0 border-t border-gray-200 md:max-h-[480px] md:overflow-y-auto" data-scroll-ok="">
         <TaskTable
           org={org}
           listId="tasks.overview"

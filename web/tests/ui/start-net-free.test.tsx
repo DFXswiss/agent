@@ -599,6 +599,10 @@ describe('the card "My tasks" of the start page', () => {
       'href',
       `/o/${t.org}/tasks?mine=1&overview=waiting`,
     );
+    // every row of the card on a phone as well: the rows scroll inside the card only from `md` (at most 480 px)
+    const frame = card.querySelector<HTMLElement>('[data-scroll-ok]')!;
+    expect(frame).toHaveClass('md:max-h-[480px]', 'md:overflow-y-auto');
+    expect(frame).not.toHaveClass('max-h-[480px]');
     // "Members" of the organization card: the outlined small button of a card's head
     expect(screen.getByTestId('home.org-card.members')).toHaveClass('border', 'border-gray-300', 'rounded', 'px-3');
   });

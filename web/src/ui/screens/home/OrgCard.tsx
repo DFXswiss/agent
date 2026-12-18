@@ -134,8 +134,9 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
             <span className="font-mono text-xs text-gray-500">{shownNumber(count(shown))}</span>
             <span className="ml-auto flex items-center gap-2">{clear}</span>
           </div>
-          {/* at most 480 px high, the rows scroll inside (the prototype's `scroll: true`) */}
-          <div className="max-h-[480px] min-w-0 overflow-y-auto" data-scroll-ok="">
+          {/* at most 480 px high from `md`, the rows scroll inside (the prototype's `scroll: true`); on a phone the page
+              scrolls as a whole */}
+          <div className="min-w-0 md:max-h-[480px] md:overflow-y-auto" data-scroll-ok="">
             <TaskTable
               key={shown}
               org={org}

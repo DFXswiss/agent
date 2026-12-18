@@ -110,6 +110,8 @@ export function TaskCardTable({
       id: 'workgroup',
       header: t('tasks.column.workgroup'),
       kind: 'extra',
+      // left out on a phone and, as the prototype's card tables, up to 1180 px: the title has the room there
+      wide: true,
       sortable: true,
       sortValue: (item) => item.workgroup,
       cell: (item) => (
@@ -123,6 +125,7 @@ export function TaskCardTable({
       // the prototype's word for the column of Home's lists ("Person")
       header: t('tasks.column.person'),
       kind: 'extra',
+      wide: true,
       sortable: true,
       sortValue: (item) => item.owner,
       cell: (item) => (

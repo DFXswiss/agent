@@ -58,6 +58,9 @@ export interface Column<T> {
   /** From `md` the column takes the width the others leave and no more (`w-full max-w-0`), so a one-line cell is cut
    *  with an ellipsis instead of widening the table (the task list's titles). */
   readonly fill?: boolean;
+  /** A column of kind `extra` shown only from 1181 px: the prototype's card tables leave it out from `md` to 1180 px
+   *  as well ("Kit tables keep that cell and drop kind extra", proto.css), so the title has the room there. */
+  readonly wide?: boolean;
 }
 
 export interface TableSort {
@@ -229,7 +232,8 @@ function Footer<T>(props: {
 function headClass<T>(column: Column<T>, kit: boolean, phoneHead: boolean, button: boolean, capped: boolean): string {
   const align = column.align === 'end' || column.kind === 'num' ? 'text-right' : 'text-left';
   const menu = column.kind === 'menu' ? ' md:w-[1%]' : '';
-  const extra = kit && column.kind === 'extra' ? ' max-md:hidden' : '';
+  const extra =
+    kit && column.kind === 'extra' ? (column.wide === true ? ' max-[1180px]:hidden' : ' max-md:hidden') : '';
   const phone = phoneHead ? (button ? ` ${KIND_HEAD_PHONE}` : ' max-md:hidden') : '';
   // the head of a capped table stays at the top of its frame, on the card's surface
   const sticky = capped ? ' md:sticky md:top-0 md:z-[2] md:bg-white' : '';
@@ -247,7 +251,12 @@ function cellClass<T>(column: Column<T>, kit: boolean, menu: boolean, rounded: b
   // a title beside the row's menu takes the rest of the first line instead of the whole line (never both bases: the
   // whole line would win and push the menu down to the second line)
   const beside = column.kind === 'title' && menu;
-  const kind = beside ? KIND_CELL.title.replace('basis-full', TITLE_BESIDE_MENU) : KIND_CELL[column.kind ?? 'plain'];
+  const kind = beside
+    ? KIND_CELL.title.replace('basis-full', TITLE_BESIDE_MENU)
+    : column.kind === 'extra' && column.wide === true
+      ? // the prototype's card tables: shown from 1181 px only (`Column.wide`)
+        KIND_CELL.extra.replace('md:table-cell', 'min-[1181px]:table-cell')
+      : KIND_CELL[column.kind ?? 'plain'];
   const wide = column.priority === 3 && column.kind !== 'menu' ? ' hidden lg:table-cell' : '';
   const corner = rounded ? ` ${INNER.lastCells}` : '';
   const fill = column.fill === true ? ' md:w-full md:max-w-0' : '';

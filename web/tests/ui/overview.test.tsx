@@ -482,6 +482,12 @@ describe('task overview', () => {
     expect(title.parentElement).toHaveClass('font-semibold');
     expect(title).toHaveAttribute('title', 'Working task');
     expect(title.closest('td')).toHaveClass('md:w-full', 'md:max-w-0');
+    // the workgroup as the prototype's card tables show it: from 1181 px only (left out on a phone and up to 1180 px)
+    const wgCell = title.closest('tr')!.querySelector('[data-testid="tasks.row.wg"]')!.closest('td')!;
+    expect(wgCell).toHaveClass('hidden', 'min-[1181px]:table-cell');
+    expect(wgCell).not.toHaveClass('md:table-cell');
+    const wgHead = screen.getByTestId('tasks.card-table').querySelector('th[data-column="workgroup"]')!;
+    expect(wgHead).toHaveClass('max-[1180px]:hidden');
     // the state in the five words of the design with its ring: the hub's, nothing where the hub names none
     const state = (task: string) =>
       screen
@@ -492,8 +498,9 @@ describe('task overview', () => {
     expect(state('wait').querySelector('svg')).toHaveAttribute('data-ring', 'wait');
     expect(state('closed')).toHaveTextContent(/^Finished$/);
     expect(state('missing')).toHaveTextContent(/^$/);
-    // on a phone the workgroup and the owner are left out, never the state or the time
-    expect(rows[0]!.querySelector('[data-column="workgroup"]')).toHaveClass('hidden', 'md:table-cell');
+    // on a phone, and up to 1180 px as the prototype's card tables, the workgroup is left out, never the state or the
+    // time
+    expect(rows[0]!.querySelector('[data-column="workgroup"]')).toHaveClass('hidden', 'min-[1181px]:table-cell');
     expect(rows[0]!.querySelector('[data-column="status"]')).not.toHaveClass('hidden');
   });
 
