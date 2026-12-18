@@ -354,6 +354,19 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # no bump column: a repeated `vm_state` moves `state_at` (outbox/handlers_vm.py), and its version keeps the time
         # the VM entered its state, which no other place holds once a later update replaces the row (task 01a2699c)
         "vm": (Kept((("wg", "wg_id"), ("device", "device_id")), ("id",)),),
+        # the work VM starts of a session (WORK-START, 20261218024906_work_start_history): the table is the only record
+        # of a ticket's grant and close (no audit row per poll, audit/generic_routes.py), so an overwritten grant is
+        # kept; the trigger fires only for a change of the grant or the close (`changed`), so a poll that only renews
+        # the lease or moves the retry time calls no trigger function (M44); the hub deletes no row
+        "work_start": (
+            Kept(
+                (("session", "session_id"),),
+                ("seq",),
+                watched=("target", "closed_at"),
+                events="UPDATE",
+                changed=True,
+            ),
+        ),
         # an update fires only for a change of what is watched (`changed`): most updates of a session - its state, its
         # transitions, a stop - change none of these columns; a delete keeps the whole row, as before
         "session": (
@@ -933,6 +946,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted or changed: the writer may only insert, a new version of a rule adds a row"
             " (20261216102453_central_build_records, central/build_rules.py)",
+        ),
+        "central_build": (
+            "kept",
+            "never deleted or changed: the writer may only insert, every state of a build adds a row"
+            " (20261216134418_central_builds, ADR-538 section 4c)",
+        ),
+        "central_build_read": (
+            "kept",
+            "never deleted or changed: the writer may only insert, a read whose result differs adds a row"
+            " (20261216134418_central_builds, ADR-538 section 4c)",
         ),
         "relay_key": (
             "kept",

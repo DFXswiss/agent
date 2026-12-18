@@ -24,8 +24,8 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 ## Coverage
 
-- Routes: 550 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 80 rows - 27 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 53 held (two of them, `GET /v1/device/pull` and `GET /{rest:path}`, also open calls; section [Held](#held)).
+- Routes: 551 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
+- Measured per request: 81 rows - 27 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 54 held (two of them, `GET /v1/device/pull` and `GET /{rest:path}`, also open calls; section [Held](#held)).
 - Partly measured: 23 rows (since #1568: the nine rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls).
 - Not measured: 331 rows besides the 116 open calls without a figure here, among them the 16 pages of [C4](#c4).
 - These counts are the rows of the section [Routes](#routes) by their state, recounted by #1495 after its merge of `develop` 6eb2d9b (#1507, #1524, #1527, #1535, #1393, #1516 and #1536 had counted them before, #1393 with 534 rows; earlier, several blocks of counts written by different pull requests stood here side by side).
@@ -47,7 +47,8 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - Since #1587: the page `/o/{org}/open-pulls/all`, the sub-page of the full table of the open pull request overview, is not measured (counted above); the answer of [M41](#m41) gained two figures from the same rows, with no further statement, and #1587 measured it again (p95 5.6 ms, slowest 9.2 ms).
 - Since #1495: its new route `POST /v1/me/telegram/test` holds as [M45](#m45) (counted above; #1507, #1527, #1516 and #1536 had taken the IDs M37, M40, M41 to M43 and M44 first), and [P4](#p4) carries its figures with the dead-man messages and the restart prompts.
 - Since #1575: the new route `GET /v1/health/subscriptions` holds as [M46](#m46) (counted above; #1495 had taken M45 first).
-- Since #1604: the page `/o/{org}/t/{task}/children`, the full list of a task's children (WM-08), is served on a direct load and holds as [M47](#m47) (counted above).
+- Since #1605: the page `/platform/fleet/work-starts`, the sub-page of the central work starts of the platform overview, holds as [M47](#m47) (counted above).
+- Since #1604: the page `/o/{org}/t/{task}/children`, the full list of a task's children (WM-08), is served on a direct load and holds as [M48](#m48) (counted above; #1605 had taken M47 first).
 - Since #1568: the routes ADR-1528 opened to the hosted orchestrator and the four writes of the laptop bridge are partly measured as [P8](#p8), at the volume scene before and after.
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
 - The newest entries: #1417 and #1419 [M10](#m10), M11 (now [V18](#v18)) and [M12](#m12), #1415 [M16](#m16) to [M21](#m21), #1437 [M32](#m32) (the violation V15 of #1415, repaired), #1397 [M22](#m22) to [M24](#m24) (their IDs since #1438), #1384 M30 (now V19) and [M31](#m31) (renumbered by #1446 and before by #1440), #1394 [M26](#m26), #1478 the light check of [M31](#m31).
@@ -624,6 +625,8 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Medians 14.7 to 15.9 → 16.5 to 17.3 ms, slowest 16.7 → 20.2 ms.
 - Measured: 2026-12-16 by #1455, through the hub's application in a test process on a work VM with 4 cores and PostgreSQL 16, the hub's own time from `Server-Timing`.
 - At the volume of [M38](#m38) (300 online devices, no VMs), 20 warm requests per run, two runs: the slowest (the first) 34.8 and 34.0 ms at the hub, measured 2026-12-17 by #1508; the test client took 151.1 and 150.5 ms.
+- WORK-DISK (#1602) adds `work_starts` to every device row (`starts.waiting`, one grouped statement over the listed devices).
+- At the volume of [M38](#m38), 20 warm requests per run, two runs each, the slowest at the hub: 42.6 and 42.3 ms on develop ad2afe5 → 49.9 and 45.3 ms on 99e1c6a with 1,000 live waiting tickets spread over the devices (`test_runner_version_timing.py`), measured 2026-12-18 on a work VM with 4 cores.
 
 ### M21
 
@@ -801,6 +804,11 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
   Median 18.1 and 16.7 ms, p99 25.5 and 26.9 ms, slowest 26.3 and 27.2 ms; 0 of 400 over 100 ms.
 - Measured 2026-12-17 by #1495 (second Review 1 round) on one 4-core work VM with PostgreSQL 16, same test and timer; the ordered and repeated requests of that run: median 5.7 and 4.4 ms, slowest 8.8 and 7.6 ms (ordered), median 3.6 and 2.8 ms, slowest 4.8 and 4.6 ms (open).
 - On a scene without the recorded routing starts the first placement records all 2,000 of them, and until `hub.prompt_route_start` is analyzed the next placements read every one of them (`agent_hub.sessions.prompts.STARTS_OF_TASKS_SQL`, about 120 to 200 ms); in production the job `prompts.route_starts` records them and the table carries statistics, so the scene records and analyzes them first.
+- Measured again 2026-12-18 for #1607 (the route locks the orchestrator's task before the audit row of the test message) on one 4-core work VM with PostgreSQL 16, same test and timer, interleaved base, head, base, head, 200 requests per call and run after 20 warm ones, base f3279eb (`develop`) and head 98fe729; median, p99 and slowest in ms per run.
+  - Ordered: base 3.1/4.7/4.8 and 3.1/4.2/4.3; head 3.1/4.3/4.4 and 3.2/4.2/4.7.
+  - Repeat while one is open: base 2.1/2.9/4.5 and 2.1/3.0/3.0; head 2.7/3.9/3.9 and 2.3/2.8/2.9.
+  - Placing the orchestrator: base 13.4/18.8/19.7 and 13.2/17.3/21.1; head 13.3/18.0/19.0 and 13.3/17.1/18.1.
+  - 0 of 1,200 head requests and 0 of 1,200 base requests over 100 ms.
 
 ### M38
 
@@ -845,8 +853,15 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Volume: 300 devices of the organization, all assigned to the workgroup, online and with a fresh load score; 100,000 tasks, 500,000 ended and 20,000 resting main sessions spread over them; 1,000,000 closed and 200 open waiting tickets in `hub.work_start`; 61 idle main sessions on the caller.
 - 20 requests per path, three runs in a row, the slowest at the hub: renewal 5.7, 4.6 and 4.9 ms, waiting poll 3.7, 3.4 and 3.4 ms, admission with grant 41.0, 42.7 and 41.1 ms, with move 53.5, 53.8 and 55.2 ms, with every target booked full 48.7, 48.7 and 48.0 ms; medians 3.1 to 41.6 ms; 0 of 300 over 100 ms.
 - Two earlier runs of the same code each had one request of the booked-full path over the bound (154.9 and 161.5 ms, medians 46.7 and 48.8 ms); both ran while the platform copied the 158 MB workspace into the work VM, and no run without that copy (four) had a request over 60 ms.
+- History trigger `work_start_history` (#1600, migration `20261218024906_work_start_history`): it fires only when `target` or `closed_at` changes, so the renewal and the waiting poll call no trigger function.
+- With that trigger, three runs in a row, the slowest at the hub: renewal 6.6, 9.1 and 7.9 ms, waiting poll 5.0, 8.4 and 7.4 ms, admission with grant 44.2, 61.4 and 47.6 ms.
+- With that trigger, the slowest admission with move 61.0, 67.2 and 91.6 ms, with every target booked full 50.6, 61.6 and 56.3 ms; medians 4.4 to 51.7 ms; 0 of 300 over 100 ms.
+- Measured with that trigger: 2026-12-18 by #1600 in the same test on a work VM with 4 cores.
 - Before the repairs of #1536 the admission read the bookings of every candidate of the workgroup (`room.booked_mib`, 301 calls, 76 ms of 133 in a profile): 129.1 ms with grant and 165.9 ms with move, and 187.1 ms with every target booked full, at the same volume.
 - Measured: 2026-12-17 by #1559 (the repairs of the Review 2 of #1536; first measured by #1536) at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `test_the_central_admission_answers_within_100_ms_at_production_volume` of `tests/platform/hub/capacity/test_work_start_timing.py` on a work VM with 4 cores.
+- WORK-DISK (#1602) adds the disk judgement to every admission and three paths with the disk figures on every device: never on the caller but later elsewhere (waits, `_ever_elsewhere`), never anywhere (`impossible`, the ticket closed), and a grant with the ready agent pool's disk (`grant_yield`); 121 idle main sessions on the caller.
+- 2026-12-18 on 70264ec (the ticket read and the judgement also carry `yield_pool`; a renewal answers by it), the slowest at the hub: renewal 5.1 ms, waiting poll 3.7 ms, admission with grant 45.9 ms, with move 55.1 ms, booked full 50.9 ms, disk later elsewhere 21.9 ms, disk impossible 19.7 ms, grant with the pool's disk 21.3 ms; 0 of 160 over 100 ms.
+- The device monitoring's count (`starts.waiting`, the fleet's `work_starts`) took 0.3 ms for the caller on the same estate.
 
 ### M46
 
@@ -859,10 +874,17 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 
 ### M47
 
+- Call: `GET /platform/fleet/work-starts`, the page of the web client with every device with central work starts of the platform overview (WORK-DISK, `06-web.md` §7.6), one route of `SPA_ROUTES`.
+- 200 warm requests after 20 not counted, two runs: slowest 3.0 and 0.5 ms, p99 0.8 and 0.5 ms, median 0.4 and 0.4 ms; 0 of 400 over 100 ms.
+- Each request reads `index.html` of the build; no statement.
+- Measured: 2026-12-18 by #1605 at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `test_the_page_of_the_central_work_starts_answers_within_100_ms` of `tests/platform/hub/core/test_static_headers.py` on a work VM with 4 cores and PostgreSQL 16.
+
+### M48
+
 - Call: the page of the full list of a task's children (WM-08), `GET /o/{org}/t/{task}/children`, a route of `SPA_ROUTES` since #1604.
 - 200 warm requests after 20 not counted, two runs: slowest 0.4 and 0.4 ms, p99 0.4 and 0.4 ms, median 0.3 and 0.3 ms; 0 of 400 over 100 ms.
 - Each request reads `index.html` of the build; no statement.
-- Measured: 2026-12-18 by #1604 at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `test_the_page_of_a_tasks_children_answers_within_100_ms` of `tests/platform/hub/core/test_static_headers.py` on a work VM with 4 cores (aarch64).
+- Measured: 2026-12-18 by #1604 at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `test_the_page_of_a_tasks_children_answers_within_100_ms` of `tests/platform/hub/core/test_static_headers.py` on a work VM with 4 cores (aarch64); the ID is M48 since #1605 took M47 first.
 
 ## Partly measured
 
@@ -1175,7 +1197,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/o/{org}/skills` | anon | plain | open, section 5 |
 | GET | `/o/{org}/starts` | anon | plain | open, section 5 |
 | GET | `/o/{org}/t/{task}` | anon | plain | open, section 5 |
-| GET | `/o/{org}/t/{task}/children` | anon | plain | holds [M47](#m47) |
+| GET | `/o/{org}/t/{task}/children` | anon | plain | holds [M48](#m48) |
 | GET | `/o/{org}/t/{task}/pulls` | anon | plain | not measured |
 | GET | `/o/{org}/tasks` | anon | plain | open, section 5 |
 | GET | `/o/{org}/tasks/all` | anon | plain | open, section 5 |
@@ -1193,6 +1215,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/orchestrator` | anon | plain | open, section 5 |
 | GET | `/platform/fleet` | anon | plain | open, section 5 |
 | GET | `/platform/fleet/all` | anon | plain | open, section 5 |
+| GET | `/platform/fleet/work-starts` | anon | plain | holds [M47](#m47) |
 | GET | `/platform/fleet/{device}` | anon | plain | open, section 5 |
 | GET | `/platform/invites` | anon | plain | open, section 5 |
 | GET | `/recover` | anon | plain | open, section 5 |

@@ -99,6 +99,18 @@ def reclaim_of(context: Any, providers: list[Any]) -> Any:
     return reclaim
 
 
+def figures_of(context: Any, providers: list[Any]) -> Any:
+    """The other areas' `FIGURES` (`registry.capacity_figures`) for this daemon context, merged in area order."""
+
+    async def figures() -> dict[str, int]:
+        found: dict[str, int] = {}
+        for provide in providers:
+            found.update(await provide(context))
+        return found
+
+    return figures
+
+
 def build_manager(context: Any) -> VmManager:
     config = context.config
     log = functools.partial(_line, context)
@@ -128,6 +140,7 @@ def build_manager(context: Any) -> VmManager:
         stopping=context.stopping.is_set,
         other_usage=usage_of(context, registry.capacity_usages()),
         reclaim=reclaim_of(context, registry.capacity_reclaimers()),
+        figures=figures_of(context, registry.capacity_figures()),
         admission=admission.of(context),
         cpus=os.cpu_count,
         disk_free_mib=functools.partial(disk_free_mib, home),

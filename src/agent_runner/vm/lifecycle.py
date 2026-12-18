@@ -456,6 +456,7 @@ class VmManager:
                 report[name] = value
         for provider in registry.capacity_reports():
             report.update(await provider(env.db))  # the areas' own counters (ADR-325: the dedicated Macs)
+        report.update(await env.figures())  # the work VMs' disk figures (WORK-DISK.md), measured only
         return report
 
     def _golden_awaited(self) -> bool:

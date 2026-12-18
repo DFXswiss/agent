@@ -15,6 +15,10 @@ export default defineConfig({
   oxc: { jsx: { development: false } },
   test: {
     restoreMocks: true,
+    // One worker per core (Vitest's default leaves one core to its main process): the main process only hands out files
+    // and gathers results while the files run (about 5 % of a core, measured 2026-12-18), so the default left a quarter
+    // of a 4-core CI runner idle; with every core the suite took 128 s instead of 135 s on a 4-core work VM.
+    maxWorkers: '100%',
     projects: [
       {
         extends: true,

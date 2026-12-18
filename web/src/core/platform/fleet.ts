@@ -34,6 +34,7 @@ import {
 import { withNameHint } from '../org/name-hint';
 import { type DeviceRetirement, isDeviceRetirement } from '../org/retirement';
 import { isRecord } from '../registry';
+import { parseWorkStarts, type WorkStartsState } from './work-starts';
 
 type Client = Pick<SignedClient, 'request'>;
 
@@ -70,6 +71,9 @@ export interface FleetDevice extends CapacityFigures {
   readonly active: ActiveWork | null;
   /** The device is closed for new sessions (the hub's `pause`), null while it is open or from an older hub. */
   readonly pause: DevicePause | null;
+  /** The central work starts that wait for the device (`work-starts.ts`, WORK-DISK): scheduling, not a value of the
+   *  host; null when the hub did not report them (an older hub), never zero. */
+  readonly work_starts: WorkStartsState;
 }
 
 /** The work a device carries now (the hub's `active`): occupying sessions of its active agent VMs, its active VMs. */
@@ -217,6 +221,7 @@ function device(item: unknown): FleetDevice | null {
     group_counts: counts,
     active: activeOf(item.active),
     pause: pauseOf(item.pause),
+    work_starts: parseWorkStarts(item.work_starts),
   };
 }
 

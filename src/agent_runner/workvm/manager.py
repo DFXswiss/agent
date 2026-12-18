@@ -43,6 +43,12 @@
 - **full suite before Review 1** (ADR-655, `full_suite`): a `workvm_exec` of `agent a38 run` or `agent a38 job` is the
   tool error `params_invalid` with `full_suite.HELD` (or `NO_HEAD`) before any VM is used or started, while no
   defect-free Review 1 comment of the head the task fetched with `github.bundle` was posted through the platform.
+- **tests in a test VM** (ADR-1594, `test_rule`): a `workvm_exec` of a command the hub's rule names a test
+  (`test_rule` of the device state, `Deps.test_rule`) is the tool error `params_invalid` with `test_rule.MESSAGE`
+  before any VM is used or started, so the development VM is neither started nor enlarged for it: the test runs in a
+  fresh test VM of `test.run`. A command of a public repository stays allowed (`public_ci`, ADR-552), and without the
+  hub's rule (null or absent) nothing is checked; a rule in another form is the tool error `unavailable`
+  (`decision_missing test_rule`).
 - **vault items** (ADR-904 decision 3, stage S1c, `agent_runner.vaultuse.vm`): a `workvm_exec` with `vault` is checked
   formally before any VM is used (`vm.check`); right before its job starts, the VM's helper must place items
   (`jobs.VAULT_HELPER`, else `unavailable` with `OLD_HELPER`), and each item is asked from the hub and opened
@@ -185,6 +191,7 @@ from agent_runner.workvm import (
     sshagent,
     sync,
 )
+from agent_runner.workvm import test_rule as tests_rule
 from agent_runner.workvm.jobs import JobView, Shell, WorkVmError
 from agent_runner.workvm.records import Pooled, WorkVm
 from agent_runner.workvm.resources import Choice, Need
@@ -207,6 +214,8 @@ POOL_HEALTH_TIMEOUT = 5.0
 POOL_PROBE_ID = "wvm-00000000"
 NO_ID = "00000000-0000-0000-0000-000000000000"
 QUEUE_POLL = 2.0
+GRANT_YIELD = "grant_yield"
+"""The hub's grant that orders the ready agent pool VMs to give their disk to the start (WORK-DISK.md)."""
 NO_ANSWER = ""
 """The answer of `Deps.start_request` when the hub did not answer this poll (transport, 429, 5xx): poll again."""
 ASK_AGAIN_S = 61.0
@@ -499,6 +508,9 @@ class Waiter:
     reason: str | None = None
     """What held it back at its last look (`_held_back`, or `turn`); None while nothing did."""
     grant: dict[str, Any] | None = None
+    yield_pool: bool = False
+    """The hub's grant ordered the ready agent pool VMs to give their disk to this start (`GRANT_YIELD`, WORK-DISK.md);
+    only then does its attempt claim them (`Deps.claim_agent_pool`)."""
     withdrawn: bool = False
     """Taken out for the cut of its task's turn (`withdraw`, ADR-631 section 6 step 3.3): it ends `device_short`."""
     left: asyncio.Event = field(default_factory=asyncio.Event)
@@ -675,6 +687,16 @@ class Deps:
     """The disk a new VM of any kind may still be promised on this device (`vm.capacity.disk_room_gib`: the VM volume
     less its host reserve less the disks of every VM that is not deleted, each pool entry with the GiB given, the disk a
     pool clone holds: `WorkVms.pool_gib`); None: unknown, no bound."""
+    disk_max_gib: Callable[[], Awaitable[int | None]] = field(default_factory=lambda: _no_disk_max)
+    """The most disk one VM can ever be promised on this device (`service.disk_max_of`: the VM volume less its host
+    reserve); None: unknown or not held to the sum. Only reported (`WorkVms.disk_figures`)."""
+    agent_pool_gib: Callable[[], Awaitable[int]] = field(default_factory=lambda: _no_agent_pool_gib)
+    """The disk of the device's ready agent pool VMs (`vm.pool.Pool.ready_disk_gib`); only reported."""
+    claim_agent_pool: Callable[[], Awaitable[Callable[[], Awaitable[None]] | None]] = field(
+        default_factory=lambda: _no_agent_pool_claim
+    )
+    """Claim one ready agent pool VM for deletion on the hub's order (`vm.pool.Pool.claim_ready`, under the slot
+    lock); its result finishes the deletion after the lock. None: no ready agent pool VM."""
     spawn: Callable[[WorkVm, Sequence[str]], Awaitable[Any]] = field(default_factory=lambda: _no_spawn)
     """Starts a long-lived process in a VM (the relay of a job's SSH agent socket, ADR-904 stage S1d); default: none."""
     audit: Callable[[Mapping[str, Any]], Awaitable[None]] | None = None
@@ -684,6 +706,9 @@ class Deps:
     default_cpus: Callable[[], int | None] = field(default_factory=lambda: _no_default_cpus)
     """The cores the hub names in the device state for a VM request that names no size (`vm_size.default_cpus` of the
     desired state, KONZEPT E-84 point 2); None: the hub names none."""
+    test_rule: Callable[[], tests_rule.Rule | None] = field(default_factory=lambda: _no_test_rule)
+    """The rule of the tests that run in a test VM of `test.run` (`test_rule.of` of the desired state, ADR-1594); None:
+    the hub names none and nothing is checked; `test_rule.RuleMissing` for a value in another form."""
     base_disk_gib: Callable[[str], Awaitable[int]] = field(default_factory=lambda: _no_base_disk)
     """The disk in GiB of a slot's clone base of the image (`service.Bases.disk_gib`: read off the event loop, once per
     image), which a clone of fewer cores keeps (`_clone_gib`); 0: unknown (self mode), the clone's disk is then read
@@ -691,6 +716,10 @@ class Deps:
 
 
 def _no_default_cpus() -> int | None:
+    return None
+
+
+def _no_test_rule() -> tests_rule.Rule | None:
     return None
 
 
@@ -926,6 +955,18 @@ async def _no_disk_room(_pool_gib: int) -> int | None:
     return None
 
 
+async def _no_disk_max() -> int | None:
+    return None
+
+
+async def _no_agent_pool_gib() -> int:
+    return 0
+
+
+async def _no_agent_pool_claim() -> Callable[[], Awaitable[None]] | None:
+    return None
+
+
 class WorkVms:
     outdated: str | None = None
     """The `ready` work image when it is outdated and its alarm was logged (HOT-60, `image_check`), else None."""
@@ -969,6 +1010,8 @@ class WorkVms:
     def __init__(self, deps: Deps) -> None:  # noqa: PLR0915 - one statement per piece of the manager's state
         self.deps = deps
         self.pool_gib = deps.settings.sizes[POOL_CPUS][2]
+        self.base_gib = 0
+        """The disk of the clone base of the current work image as last asked (`_clone_disks`); 0 before that."""
         """The disk a pool entry holds: a pool clone of the current image's base (`_clone_disks`, set before every
         pool fill and every disk check), until then that of the pool's cores; the disk sums count each entry with it
         (`_disk_fits`, `Deps.disk_room_gib`, `slot_state`, `capacity.usage`)."""
@@ -1551,7 +1594,7 @@ class WorkVms:
         except WorkVmError:
             raise CallFailed("unavailable", VOLUME_FAILED) from None
 
-    async def _obtain(
+    async def _obtain(  # noqa: PLR0915 - the steps of one start in one hold of the slot lock, each named
         self,
         session: LocalSession,
         image: str,
@@ -1626,23 +1669,31 @@ class WorkVms:
                 pooled = await from_pool()
                 if pooled is not None:
                     return pooled
-                async with self.slot_lock:
-                    slot = await self._free_slot()
-                    fits, free = await self._fits(memory_mib, waiter.admit, kind=kind)
-                    disk = await self._disk_fits(disk_gib, cpus, pool_gib=pool_gib)
-                    if fits and not disk and waiter.admit is not None:
-                        waiter.admit.reason = DISK  # the admission let it through; the device's disk holds it back
-                    if slot is not None and fits and disk:
-                        row = build(slot)
-                        waiter.workvm_id = row.id
-                        inserted = await self._insert(row)
-                        # it boots: the next one sees its cores taken and its memory settling
-                        await self.deps.admission.started(
-                            kind, memory_mib=vm_footprint_mib(memory_mib), key=inserted.id
-                        )
-                        # only a VM whose row exists; an implicit start names the earlier time of its call
-                        self.requested.setdefault(inserted.id, requested)
-                        return inserted
+                yielded: list[Callable[[], Awaitable[None]]] = []
+                inserted = None
+                try:
+                    async with self.slot_lock:
+                        slot = await self._free_slot()
+                        fits, free = await self._fits(memory_mib, waiter.admit, kind=kind)
+                        disk = await self._disk_fits(disk_gib, cpus, pool_gib=pool_gib)
+                        if waiter.yield_pool and slot is not None and fits and not disk:
+                            disk = await self._yield_agent_pool(yielded, disk_gib, cpus, pool_gib)
+                        if fits and not disk and waiter.admit is not None:
+                            waiter.admit.reason = DISK  # the admission let it through; the device's disk holds it back
+                        if slot is not None and fits and disk:
+                            row = build(slot)
+                            waiter.workvm_id = row.id
+                            inserted = await self._insert(row)
+                            # it boots: the next one sees its cores taken and its memory settling
+                            await self.deps.admission.started(
+                                kind, memory_mib=vm_footprint_mib(memory_mib), key=inserted.id
+                            )
+                            # only a VM whose row exists; an implicit start names the earlier time of its call
+                            self.requested.setdefault(inserted.id, requested)
+                finally:  # the claimed pool VMs go now, outside the hold, also when the hold failed (rows deleted)
+                    await self._finish_yielded(yielded)
+                if inserted is not None:
+                    return inserted
                 # while the volume is away no pool entry and no stopped VM goes: its deletion would count as done
                 if not await self.volume_away() and (
                     await self._drop_one_pooled(free_mib=free, need_mib=memory_mib, disk_short=not disk)
@@ -1749,7 +1800,7 @@ class WorkVms:
                     # the hub did not answer this poll: the same ticket asks again, keeping its action and place
                     await self.deps.sleep(QUEUE_POLL)
                     continue
-                if state not in ("waiting", "moving", "grant"):
+                if state not in ("waiting", "moving", "grant", GRANT_YIELD):
                     raise OperationFailed(
                         "workvm_unavailable",
                         retryable=True,
@@ -1757,7 +1808,10 @@ class WorkVms:
                         message="The central VM request ended.",
                     )
                 action = "poll"
-                if state == "grant" and not self._held(waiter):
+                # the order holds for the ticket's grant until the runner gives it back: a renewal of the same grant
+                # answers `grant` (an answer lost, a held waiter), a refusal or a wait ends it
+                waiter.yield_pool = state == GRANT_YIELD or (state == "grant" and waiter.yield_pool)
+                if state in ("grant", GRANT_YIELD) and not self._held(waiter):
                     waiter.admit = self.deps.admission.ticket(
                         waiter.kind, memory_mib, task_id=waiter.task_id, cpus=waiter.cpus
                     )
@@ -1768,6 +1822,7 @@ class WorkVms:
                         self.queue.append(waiter)  # only booting, removed by _leave after boot
                         return found
                     action = "refuse"
+                    waiter.yield_pool = False  # the grant goes back: a new grant brings its own order
                     continue
                 await self.deps.sleep(QUEUE_POLL)
             raise OperationFailed(
@@ -2263,6 +2318,7 @@ class WorkVms:
         """The disk of a new clone of `cpus` cores and the disk of a pool entry, both clones of the base of `image`
         (`_clone_gib`, kept as `pool_gib`); asked before `slot_lock`."""
         base_gib = await self.deps.base_disk_gib(image)
+        self.base_gib = base_gib  # reported (`disk_figures`): no clone of this base gets less disk
         self.pool_gib = self._clone_gib(POOL_CPUS, base_gib)
         return self._clone_gib(cpus, base_gib), self.pool_gib
 
@@ -2511,6 +2567,72 @@ class WorkVms:
         else:
             used, need = await records.former_disk_in_use(self.deps.db), count * vm_size.former_disk_gib(cpus)
         return used + need <= settings.disk_quota_gib
+
+    async def _yield_agent_pool(
+        self, yielded: list[Callable[[], Awaitable[None]]], disk_gib: int, cpus: int, pool_gib: int
+    ) -> bool:
+        """Carry out the hub's order of a `GRANT_YIELD` (WORK-DISK.md): claim ready agent pool VMs one by one
+        (`Deps.claim_agent_pool`, only unassigned ones) until the start's disk fits or none is left; the caller holds
+        `slot_lock` and books its row in the same hold, so no refill takes the disk meanwhile, and runs the deletions
+        collected in `yielded` after it left the lock. Whether the disk fits now. While the start's own reclaimable disk
+        is there - a ready work VM pool entry or a stopped work VM, which `attempt` drops next - no agent pool VM goes:
+        the reserve yields only when it alone blocks the start."""
+        if not await self.volume_away() and (
+            any(entry.state == "ready" for entry in await records.pool(self.deps.db))
+            or await records.live(self.deps.db, "stopped")
+        ):
+            return False
+        while (finish := await self.deps.claim_agent_pool()) is not None:
+            yielded.append(finish)
+            if await self._disk_fits(disk_gib, cpus, pool_gib=pool_gib):
+                return True
+        return False
+
+    async def _finish_yielded(self, yielded: list[Callable[[], Awaitable[None]]]) -> None:
+        """Delete the agent pool VMs claimed for a start (`_yield_agent_pool`), each on its own: their rows are deleted
+        already, so a failure is logged (the VM area's reconciliation removes an instance without a row) and never stops
+        the next one or the start."""
+        for finish in yielded:
+            try:
+                await finish()
+            except Exception as error:  # the instance outlives its row: the VM area's reconciliation deletes it
+                self.deps.log(f"runner.workvm pool_yield_delete_failed {self._unexpected(error)}")
+
+    async def disk_figures(self) -> dict[str, int]:
+        """The disk figures of the heartbeat's capacity (contracts/changes/WORK-DISK.md, `VmManager.report`),
+        measured as `_disk_fits` counts them and judged only by the hub (rule E-76): `workvm_disk_room_mib` the disk a
+        new work VM may still be promised now (`Deps.disk_room_gib`, at most what `WORKVM_DISK_QUOTA_GIB` leaves when it
+        is set), `workvm_disk_reclaim_mib` the disk of the ready pool entries and of the stopped work VMs, which a start
+        gives back when its disk is short (`_drop_one_pooled`, `_drop_one_stopped`), `workvm_disk_base_mib` the disk of
+        the current image's clone base (no clone gets less, `_clone_gib`; 0 before it was asked),
+        `workvm_disk_pool_mib` the room the ready agent pool VMs would add (their disk, at most what the quota leaves;
+        given only on the hub's order, `Waiter.yield_pool`), and `workvm_disk_max_mib` the most one work VM can ever
+        get (`Deps.disk_max_gib`, at most the quota). None of them on a device of a class that is not sold or with a
+        volume of unknown size: such a device is not held to the sum, and the hub leaves the disk to its own check."""
+        settings = self.deps.settings
+        if vm_size.overcommit(settings.vm_class):
+            return {}
+        room = await self.deps.disk_room_gib(self.pool_gib)
+        most = await self.deps.disk_max_gib()
+        if room is None or most is None:
+            return {}
+        ready = [entry for entry in await records.pool(self.deps.db) if entry.state == "ready"]
+        # a start that is short of disk drops a ready pool entry or the oldest stopped work VM (`attempt`, spec 13)
+        stopped = sum(vm.disk_gib or 0 for vm in await records.live(self.deps.db, "stopped"))
+        agent_pool = await self.deps.agent_pool_gib()
+        # the ready agent pool VMs free the volume, never the work VMs' quota: what they add is bounded by it
+        with_pool = room + agent_pool
+        if settings.disk_quota_gib:
+            left = settings.disk_quota_gib - await records.disk_in_use(self.deps.db, self.pool_gib)
+            room, with_pool = min(room, left), min(with_pool, left)
+            most = min(most, settings.disk_quota_gib)
+        return {
+            "workvm_disk_room_mib": max(room, 0) * 1024,
+            "workvm_disk_reclaim_mib": (len(ready) * self.pool_gib + stopped) * 1024,
+            "workvm_disk_pool_mib": (max(with_pool, 0) - max(room, 0)) * 1024,
+            "workvm_disk_max_mib": max(most, 0) * 1024,
+            "workvm_disk_base_mib": self.base_gib * 1024,
+        }
 
     async def _drop_one_pooled(self, *, free_mib: int, need_mib: int, disk_short: bool) -> bool:
         """Give the slot, RAM and disk of the oldest `ready` pool entry back (a `starting` one belongs to the running
@@ -4149,6 +4271,7 @@ class WorkVms:
         if tool == "workvm_exec":
             command, cwd = str(arguments["command"]), str(arguments.get("cwd", WORKSPACE))
             await self._public_a38(session, command, cwd)
+            await self._test_vm_only(session, command, cwd)
             _vault_checks(arguments)
             try:
                 need = await self._declared(env, session, command, cwd)
@@ -4182,6 +4305,27 @@ class WorkVms:
         if held is not None:
             self.deps.log(f"runner.workvm full_suite_held session_id={session.id} tool=workvm_exec")
             raise CallFailed("params_invalid", held)
+
+    async def _test_vm_only(self, session: LocalSession, command: str, cwd: str) -> None:
+        """A test the hub's rule names runs in a test VM of `test.run`, never in the development VM (`test_rule`,
+        ADR-1594): refused before any VM is used or started - except a command of a public repository, which `test.run`
+        refuses (`public_ci`, ADR-552, the existing decision WV-38) and whose targeted test stays in the development VM.
+        A rule the hub names in a form the runner cannot apply is the tool error `unavailable` with
+        `test_rule.MISSING` (`decision_missing test_rule`, ADR-820 §4 and §5): nothing runs, never without the check."""
+        try:
+            rule = self.deps.test_rule()
+        except tests_rule.RuleMissing as missing:
+            self.deps.log(f"runner.workvm decision_missing field=test_rule session_id={session.id} cause={missing}")
+            raise CallFailed("unavailable", tests_rule.MISSING) from None
+        refused = tests_rule.refusal(command, rule)
+        if refused is None:
+            return
+        async with self.deps.db.connection() as conn:
+            # WV-38 (runner-logic-inventory.md): the visibility the pre-check of `test.run` refuses by
+            if await public_ci.refusal(conn, session.task_id, command, cwd) is not None:
+                return
+        self.deps.log(f"runner.workvm test_vm_only session_id={session.id} tool=workvm_exec")
+        raise CallFailed("params_invalid", refused)
 
     def _claim(self, workvm_id: str) -> int | None:
         """The `enlarged` mark of the VM for the job of this call, unless another call's job claimed it (`claimed`)."""

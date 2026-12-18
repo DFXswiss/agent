@@ -262,6 +262,10 @@
         "pull_supervision": {
           "type": "boolean",
           "description": "ADR-1490 (contracts/changes/PULL-SUPERVISION.md): the hub wakes a main session that ended its turn with review work of a pull request its task changed unfinished, and shows the task as blocked/pulls_unfinished when that does not help; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "tests_in_run_vm": {
+          "type": "boolean",
+          "description": "ADR-1594 (contracts/changes/ADR-1594.md): agent tests run in a test VM of test.run, not in the development VM - the device state names test_rule and the runner refuses a workvm_exec of a command it names; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [
