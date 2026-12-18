@@ -244,7 +244,9 @@ test('a member never sees a task of a workgroup they cannot read, not even in a 
   await visit(page, `/o/${ada.org}`);
   const decisions = page.getByTestId('attention.group.situation:answer').getByTestId('attention.item');
   await expect(decisions).toHaveCount(1);
-  await expect(decisions.getByTestId('tasks.row.title')).toHaveText('Market report for Switzerland');
+  // the handle before the title (work management on in the suite's hub, 06-web.md section 12.3a): the organization's
+  // third task, after Ada's prompt (#1) and the hidden one (#2) - whose number tells Bob nothing more than its absence
+  await expect(decisions.getByTestId('tasks.row.title')).toHaveText('#3 Market report for Switzerland');
   // a reader has no next step: the detail is named "Details" and holds the task's columns without any action
   await expect(decisions.getByTestId('attention.item.detail.toggle')).toHaveText('Details');
   await openDetail(decisions);

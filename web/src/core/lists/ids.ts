@@ -24,9 +24,13 @@ export const LIST_IDS = [
   'workgroups',
   'platform-invites',
   'platform.fleet',
+  // every device with central work starts (WORK-DISK, the sub-page of the section "Scheduling")
+  'platform.fleet.work-starts',
   // every core repository and the pull requests of one repository (ADR-1035 section 7, ADR-1137 section 7)
   'repos.all',
   'repos.pulls',
+  // every repository of the open pull request overview of an organization (ADR-1516, at most 50; calm pages C4)
+  'open-pulls.all',
   // the VMs of one group of a device on its page (ADR-796)
   'platform.fleet.vms',
   'settings.agents.activity',

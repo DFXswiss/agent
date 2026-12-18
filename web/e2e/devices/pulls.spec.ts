@@ -67,7 +67,9 @@ test('a linked pull request takes its state from the hub, which names a reposito
   expect(listed).toContain(task);
   // the state comes from the hub alone: no device is asked, and the hub keeps no core repository of this organization
   await expect(row).toHaveAttribute('data-state', 'failed');
-  await expect(row.getByTestId('pulls.task')).toHaveText('Task: Write the release notes');
+  // the row names its task by the handle before the title (work management on in the suite's hub; 06-web.md section
+  // 12.3a: the pull-request rows)
+  await expect(row.getByTestId('pulls.task')).toHaveText('Task: #1 Write the release notes');
   const asked = JSON.stringify(await api.request('GET', `/v1/orgs/${user.org}/pulls/summary`));
   expect(asked).not.toContain('example-repo');
   expect(await layoutProblems(page)).toEqual([]);
@@ -85,10 +87,11 @@ test('a pull request the hub does not keep is named as such in the row', async (
   await expect(panel.getByTestId('pulls.link.created')).toBeVisible();
   const row = panel.getByTestId('pulls.item');
   await expect(row).toHaveAttribute('data-state', 'failed');
-  // linking the same pull request again shows the task it is linked to
+  // linking the same pull request again shows the task it is linked to, by its handle and title (06-web.md section
+  // 12.3a: the link form)
   await panel.getByTestId('pulls.link.input').fill(`https://github.com/${REF.repo}/pull/${REF.number}`);
   await panel.getByTestId('pulls.link.submit').click();
-  await expect(panel.getByTestId('pulls.link.exists.task')).toHaveText('Check the open pull request');
+  await expect(panel.getByTestId('pulls.link.exists.task')).toHaveText('#1 Check the open pull request');
   // "Check again" (in the row's menu) reads the hub once more; a person's link can be removed (apart in the same menu)
   await row.getByTestId('pulls.actions.more').click();
   await row.getByTestId('pulls.recheck').click();

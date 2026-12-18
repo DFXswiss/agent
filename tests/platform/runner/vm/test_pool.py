@@ -721,6 +721,51 @@ def test_take_interrupted_and_state_changed(harness: Harness, monkeypatch: pytes
     assert ("vm.assign_failed", {"vm_id": first.id, "code": "vm_state_changed"}) in harness.logs
 
 
+def test_a_ready_pool_vm_gives_its_disk_on_the_hubs_order(harness: Harness) -> None:
+    """WORK-DISK: the hub's grant orders the ready agent pool to give its disk to a work start. Only a VM in the state
+    `pool` is claimed (one a session took is `assigning` or later and stays); its row is `deleted` at once, so the disk
+    counts free inside the caller's hold, and the instance goes afterwards. No VM left: None."""
+    harness.add_golden()
+
+    async def body(manager: VmManager) -> Any:
+        taken = await manager.pool.fill_one(GOLDEN_REF)
+        await records.transition(manager.env.db, taken.id, ("pool",), state="assigning")  # a session took it
+        ready = await manager.pool.fill_one(GOLDEN_REF)
+        before = await manager.pool.ready_disk_gib()
+        finish = await manager.pool.claim_ready()
+        claimed = {row.id: row.state for row in await records.live(manager.env.db)}
+        assert finish is not None
+        await finish()
+        again = await manager.pool.claim_ready()
+        return before, claimed, ready.id, taken.id, again, await manager.pool.ready_disk_gib()
+
+    before, claimed, ready, taken, again, after = harness.run(body)
+    assert before > 0
+    assert after == 0
+    assert claimed == {taken: "assigning"}  # the ready VM's row is deleted before its instance goes
+    assert again is None
+    states = {row["id"]: row["state"] for row in harness.vms()}
+    assert (states[ready], states[taken]) == ("deleted", "assigning")
+    assert ("vm.pool_yielded", {"vm_id": ready, "disk_gib": before}) in harness.logs
+    assert any(name == "vm.deleted" and fields["vm_id"] == ready for name, fields in harness.logs)
+
+
+def test_a_pool_vm_taken_during_the_claim_is_left(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    harness.add_golden()
+
+    async def body(manager: VmManager) -> Any:
+        await manager.pool.fill_one(GOLDEN_REF)
+
+        async def transition(*_a: Any, **_k: Any) -> Any:
+            return None  # a session took it between the read and the claim
+
+        monkeypatch.setattr(records, "transition", transition)
+        return await manager.pool.claim_ready()
+
+    assert harness.run(body) is None
+    assert [row["state"] for row in harness.vms()] == ["pool"]
+
+
 def test_purge_skips_a_pool_vm_taken_meanwhile(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
     harness.add_golden()
 

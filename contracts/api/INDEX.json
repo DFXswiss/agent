@@ -39,6 +39,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/health/subscriptions",
+      "name": "health-subscriptions",
+      "section": "4.1",
+      "auth": "anon",
+      "rights": [
+        "anon"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/health-subscriptions.request.json",
+      "response": "api/health-subscriptions.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "HEALTH-SUBSCRIPTIONS"
+    },
+    {
+      "method": "GET",
       "path": "/v1/config",
       "name": "config",
       "section": "4.1",

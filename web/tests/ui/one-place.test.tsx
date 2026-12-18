@@ -81,9 +81,9 @@ const VIEWS: Readonly<Record<string, string>> = {
   ChildrenPage: 'src/ui/screens/task/work/ChildrenScreen.tsx',
   // ADR-1012: how a task is handled, its one line and change on the tab "Details"
   TaskHandling: 'src/ui/task-tabs/details/DetailsTab.tsx',
-  // ADR-1516: GitHub's open pull requests per repository of the organization's setting, on its own page only (the
-  // narrow exception to E-61 of ADR-1516 section 4: the repositories page keeps its own count "Open"), and the
-  // setting on its page of the category "Organization"
+  // ADR-1516: GitHub's open pull requests per repository of the organization's setting, on its own page only - a
+  // figure of its own, not the count "Open" of the repositories page, so no second rendering and no exception to E-61
+  // (owner decision of 2026-12-18) -, and the setting on its page of the category "Organization"
   OpenPullsScreen: 'src/ui/screens/open-pulls/routes.tsx',
   PullOverviewScreen: 'src/ui/screens/pull-overview/routes.tsx',
   // ADR-775: the release of a workgroup for production logs and the record of its log queries
@@ -115,6 +115,11 @@ const VIEWS: Readonly<Record<string, string>> = {
   RetireDialog: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
   RetireError: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
   RetiredNotice: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+  // WORK-DISK: the central work starts that wait for the devices (`WorkStarts.tsx`), scheduling apart from the host
+  // values, at two levels of one presentation (§12.3b): the section of the landing page with its sub-page
+  // `/platform/fleet/work-starts` (its rows), and the block of the page of one device (its detail)
+  WorkStartsSection: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+  DeviceWorkStarts: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
   TreeList: 'src/ui/screens/monitoring/UnassignedScreen.tsx',
   GithubRelease: 'src/ui/settings/sections/github/index.tsx',
   // the agent vault (ADR-904 S1e): an item with its metadata and actions, only in the section "Agent vault"
@@ -512,8 +517,12 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
   '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
   '/o/:org/devices': ['src/ui/screens/home/Actions.tsx', 'src/ui/screens/monitoring/MonitoringScreen.tsx'],
-  // the open pull request overview (ADR-1516): from the page of its setting, whose list it shows
-  '/o/:org/open-pulls': ['src/ui/screens/pull-overview/PullOverviewScreen.tsx'],
+  // the open pull request overview (ADR-1516): from the page of its setting, whose list it shows, and the way back of
+  // its full table
+  '/o/:org/open-pulls': [
+    'src/ui/screens/pull-overview/PullOverviewScreen.tsx',
+    'src/ui/screens/open-pulls/OpenPullsScreen.tsx',
+  ],
   // the monitoring page: from the device capacity on the start page (ADR-1291), and the way back of its sub-page of
   // the entries assigned to no device
   '/o/:org/monitoring': [
@@ -665,6 +674,11 @@ const SUB_PAGES: Readonly<
     landing: '/platform/fleet',
     module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
   },
+  // every device with central work starts (WORK-DISK): the section "Scheduling" of the landing page shows the first ten
+  '/platform/fleet/work-starts': {
+    landing: '/platform/fleet',
+    module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+  },
   '/platform/fleet/:device': {
     landing: '/platform/fleet',
     module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
@@ -751,6 +765,8 @@ const SUB_PAGES: Readonly<
   // ADR-1035 section 7 as ADR-1137 section 9 keeps it: every core repository and one repository's pull requests
   '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },
   '/o/:org/repos/:owner/:name': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/RepoScreen.tsx' },
+  // ADR-1516 as a calm page (owner decision of 2026-12-18): every repository of the open pull request overview
+  '/o/:org/open-pulls/all': { landing: '/o/:org/open-pulls', module: 'src/ui/screens/open-pulls/OpenPullsScreen.tsx' },
 };
 
 function sources(dir: string): string[] {

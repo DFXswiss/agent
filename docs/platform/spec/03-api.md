@@ -110,6 +110,8 @@ in the hub process), `SIGNING_KEY` (Ed25519 seed hex), `HUB_KEY_ID`, `PLATFORM_R
 `DATA_VOLUME_DIR` (absolute path of an existing directory on the database's file system; unset: its size and free space are not measured; ADR-111 addendum 2026-12-07),
 `CONTEXT_ORG_BYTES` (200 GiB of checkpoints per organisation; all three ADR-072 §6, 1 to 2^53−1 bytes).
 `BACKUP_STATUS_DIR` is the absolute path of an existing directory, mounted read-only, in which the backup script of the hub host writes `agent_hub_backup.prom`; unset, `GET /v1/health/backup` answers `404 not_found` (§4.1).
+`HEALTH_SUBSCRIPTION_ORG` is the ID (lower-case UUID) of the one organization whose subscriptions `GET /v1/health/subscriptions` counts, and `HEALTH_SUBSCRIPTION_TOKEN_SHA256` the SHA-256 (64 lower-case hex) of that route's dedicated read-only token (the token itself lives only in the reading monitor's deployment environment, never in a repository or the hub's environment);
+both or neither, unset that route answers `404 not_found` (§4.1); one without the other or a malformed value stops the start.
 `HUB_KEY_ID` MUST match `[a-z0-9-]{1,64}` (required by the reused `HubSigner`).
 Tests: `AGENT_HUB_TEST_POSTGRES`.
 `TRUSTED_PROXIES` (comma-separated addresses or networks; empty = none) and `FORWARDED_HEADER` (`x-forwarded-for`
@@ -214,6 +216,19 @@ The hub is operated as exactly one process
     The worst reason wins, and the answers name no path, byte figure or host name.
     A monitor alerts on a status other than `200` and warns on a `200` whose body does not hold `"status":"ok"`: that is `degraded`, the backup still works but the backup disk must grow or old backups must go before the space runs out.
     Unset `AGENT_HUB_BACKUP_STATUS_DIR`: `404 not_found`
+- Endpoint: `GET /v1/health/subscriptions`
+  - Right: anon at the pipeline (no session, no signature), and in the route the dedicated read-only token: `Authorization: Bearer <token>` whose SHA-256 is `AGENT_HUB_HEALTH_SUBSCRIPTION_TOKEN_SHA256` (§2), compared in constant time; any other request is `401 unauthorized` (`WWW-Authenticate: Bearer`) before anything of the state is read.
+  - Request → Response: → `{"status":"ok"|"waiting","checked_at":<time>,"waiting":<n>,"causes":[{"cause","blocker","count"}],"oldest_since":<time>|null}`, how many subscriptions of the one organization `AGENT_HUB_HEALTH_SUBSCRIPTION_ORG` (§2) wait for their owner's login or check, for the internal monitor that holds the token (contracts/changes/HEALTH-SUBSCRIPTIONS.md,
+    `agent_hub.health.subscriptions`).
+    The scope is only that organization's subscriptions by the one rule of ADR-788 §1 (the rows of its figure "net free", ADR-1148 §1): the further records released for it (named by their use while their owner is an active member, or the operator's pool while the platform log grants it) and its token files while the log grants it;
+    never a member's primary or otherwise private record, never a record released only to another organization.
+    A subscription waits by the rule of the list "Waiting for your login or check" of "My subscriptions", for its own owner: a verified record whose need names a blocker, or a token file that cannot be read.
+    The answer holds counts and the hub's fixed words of cause and blocker only - no name, label, record ID, owner, device or organization ID.
+    The count is organization-wide; the protected page "My subscriptions" (`/subscriptions?waiting=1`) shows, with the rights it always had, only the cases the signed-in person may see (their own subscriptions and, for the role `operator`, the granted token files), never another member's record.
+    The job `health.subscription_state` computes it every 60 seconds and keeps it in the process; the request only reads that state (ADR-1191 §4); every answer carries `Cache-Control: no-store`.
+    No state younger than 300 seconds: `503 unavailable`.
+    The route takes no query parameter.
+    Without `AGENT_HUB_HEALTH_SUBSCRIPTION_ORG` and `AGENT_HUB_HEALTH_SUBSCRIPTION_TOKEN_SHA256`: `404 not_found`; only one of them stops the start.
 - Endpoint: `GET /v1/config`
   - Right: anon
   - Request → Response: → `{"rp_id","origin","platform_root_key","hub_key":{"id","public_key"},"version","limits":{…},"models":{"platform":[ids],"api_key":[ids],"subscription":[ids]},"defaults":{"platform":"deepseek/deepseek-v4.1-flash-1017"},"features":{"work_management":bool,"device_retirement":bool,"cost_monitoring":bool,"multi_agent":bool}}` (model allow-lists per access kind,
@@ -3077,8 +3092,9 @@ answered request never links again.
 Wrong codes are counted per Telegram account: an account's
 fifth wrong code bars that account from the request and never ends it, so a stranger cannot end the user's link.
 The
-user's own agent sends the same request (`agent-platform telegram link`); the hosted orchestrator's agent cannot
-(`POST /v1/device-requests` is not one of its writes).
+user's own agent sends the same request (`agent-platform telegram link`), and since ADR-1528 so does the hosted
+orchestrator's agent for its user, signing the envelope as itself: the request is stored as the user's, in the user's
+slot.
 Such a request expires after 10 minutes.
 Its one follow-up is
 `{cancel: true}` (the web's "Close" while the request is open): the device drops the open link, so the code links
@@ -3243,6 +3259,7 @@ row a reader does not see.
     Idempotent: the same choice again writes nothing (`changed: false`); a change writes the audit row `device.vm_class {vm_class,previous}` (`previous` the class the device had, null for none) and re-runs the scheduler for the device's workgroups.
     The class reaches the runner in the device state (§6.1, `vm_class`).
     With it the device state names `default_cpus`, the cores the hub gives a `workvm.request`, a `test.run` or an implicit start that names no size (1 core, null without a class); rule E-84 point 2, owner decision of 2026-12-15 (ADR-1085 addendum).
+    It also names `test_rule`, the test programs whose `workvm_exec` the runner refuses so that they run in a test VM of `test.run` (null while the switch `tests_in_run_vm` is off; ADR-1594, 13-work-vm.md §12.1a).
     A device takes a workgroup only when its stored class offers the workgroup's session VM size (12 cores only M6, 16 only M5), and a device without a class takes none.
     While the hub switch `vm_classes` is on (`src/agent_hub/features.json`, ADR-1085 D12), an M5 device moreover takes work only of the workgroups of the organization that owns it; while it is off, as before the classes, of every workgroup assigned to it.
     Such a device is passed over by the scheduler, and an operator's choice of it is `403 placement_forbidden` (§4.6.2); a platform device of class M5 takes none.
@@ -4117,8 +4134,9 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
   - Answer: `{}` → `{id, pull_id, removed:true}` (the row stays, E-66); an unknown, ended or another person's row `404 not_found`; audit `pull_ignore.remove`
 - Method and path: `GET /v1/orgs/{org}/pulls/open-counts` **(ADR-1516)**
   - Auth, right: browser, `org:member`
-  - Answer: `{repos:[{repo, open}]}` per repository of the organization's overview setting, in its order, empty without a setting (read resource `org.pull_open_counts`; histogram label `open_counts`)
+  - Answer: `{repos:[{repo, open}], total, uncounted}` per repository of the organization's overview setting, in its order, empty without a setting (read resource `org.pull_open_counts`; histogram label `open_counts`)
   - `open` is the number of pull requests GitHub lists as open (drafts, every author and base, with or without a task, also ignored ones) of the organization's own listed repository of that name; null while none is listed, its read never ran or failed, or its newest read is older than 600 seconds.
+  - `total` is the sum of the counts that are not null, null while no repository has one; `uncounted` is the number of repositories whose count is null (the page's summary, owner decision of 2026-12-18, contract change `OPEN-PULLS-CALM`).
 - Method and path: `GET /v1/orgs/{org}/pull-overview` **(ADR-1516)**
   - Auth, right: browser, `org:member`
   - Answer: `{repos, set_at}` the organization's ordered list of `owner/name` as stored, `[]` and null without a setting (read resource `org.pull_overview`; histogram label `overview`)
@@ -4563,8 +4581,12 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     The hint `github_events` (§6.2) says that there is more
 - Endpoint: `POST /v1/device/work-start` **(WORK-START)**
   - Right: device, `device` (a session of the device; for `ci` also a session of a workgroup the device is assigned to with a pull-request link, else `403 forbidden`)
-  - Request → Response: body `{session_id, ticket, cpus, kind, action}` (`ticket` 16 hex digits chosen by the runner, `cpus` an offered size of the device's class else `400 request_invalid`, `kind` `work` or `ci`, `action` `poll`, `refuse` or `close`) → `{state}` (`waiting`, `moving`, `grant` or `closed`).
+  - Request → Response: body `{session_id, ticket, cpus, kind, action}` (`ticket` 16 hex digits chosen by the runner, `cpus` an offered size of the device's class else `400 request_invalid`, `kind` `work` or `ci`, `action` `poll`, `refuse` or `close`) → `{state}` (`waiting`, `moving`, `grant`, `grant_yield` or `closed`) or the final `impossible` (**WORK-DISK**).
+    `grant_yield` is a grant whose disk fits only with the device's ready agent pool VMs, which the runner then gives back.
     A signed device polls a session-owned ticket, refuses its grant or closes it.
+    The hub weighs the disk of the size with the device's disk figures (contracts/changes/WORK-DISK.md): no grant while it does not fit the caller's device now, no move to a target where it does not fit now.
+    The answer `impossible` is `{state, reason, need_mib, max_mib, message}`.
+    `impossible` with `reason` `disk`: no device the session may use can ever hold the disk; with `wait`: the ticket waited for the disk or the move of its task longer than 300 s; the ticket is closed with it.
     A work grant belongs to the session's device.
     A CI caller on another device needs a workgroup assignment and a pull-request link of the session.
     Each device can collect and close only its own tickets.
@@ -4710,8 +4732,6 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Each is one prompt with the hub's text, `id` and `covers` the order's ID, `prompt_id` derived from the order and the session.
     `kind` `supervision`: a wake of the hub's supervision of unfinished pull request work (ADR-1490 §3), listed for the task's newest main session on the device while it has ended its turn (`idle`, `suspended`).
     It is listed while the wake is the task's newest supervision row, was not delivered, is younger than a day and no input of a person came after it: one prompt per wake with the hub's text, `id` and `covers` the wake's ID, `prompt_id` derived from the wake and the session.
-    The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep, a new job of `coordinator.sweep`, a notice of `openpulls.sweep`); the device also fetches with the branch keeper's tick; read-logged `read.device.notices`.
-    A wake of `supervision.sweep` sends the hint `notice_now` to the device of the woken session as well (ADR-1490 §3).
     The hub sends the hint `notice_now` when it orders a notice for a session of the device (the end of a watched turn, the sweep, a new job of `coordinator.sweep`, a notice of `openpulls.sweep`, a wake of `supervision.sweep`, an open restart prompt, a new dead-man message); the device also fetches with the branch keeper's tick; read-logged `read.device.notices`.
     A notice is new work: a device whose runner is below the minimum runner version (KONZEPT E-89, ADR-1299) is listed none, and the failover sweep continues its resting orchestrator session elsewhere.
 - Endpoint: `POST /v1/device/notices/{id}` **(ADR-1316 P4)**

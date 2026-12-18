@@ -134,6 +134,7 @@
     "platform-fleet": [
       "/platform/fleet",
       "/platform/fleet/all",
+      "/platform/fleet/work-starts",
       "/platform/fleet/:device"
     ],
     "security": ["/security"],
@@ -152,6 +153,7 @@
       "/o/:org/repos",
       "/o/:org/repos/all",
       "/o/:org/open-pulls",
+      "/o/:org/open-pulls/all",
       "/o/:org/repos/:owner/:name",
       "/o/:org/repos/:former",
       "/o/:org/messages",

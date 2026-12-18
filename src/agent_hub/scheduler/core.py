@@ -47,7 +47,9 @@ that fails one point is no candidate, whatever its score:
    wait in its queue (`queue`: `vms_queued` above 0, or the queued RAM leaves too little, the reason `queued`), it has
    neither a free VM slot after the new VMs of its pending sessions (`Fit.slots_free`) nor a ready pool VM (`slots`),
    or its really free or promisable RAM is short (`memory`: the reasons `memory` and `promised`; `slots` also for an
-   older runner's reason `slots`) - is no candidate while at least one device that passed the points above is not
+   older runner's reason `slots`), or its disk holds not even the smallest work VM now (`disk`, `STRAIN_DISK`,
+   contracts/changes/WORK-DISK.md: so a new session goes to a device with work storage, such as one that reports no
+   disk figure, while there is one) - is no candidate while at least one device that passed the points above is not
    strained. Every work VM of a session starts on the session's device (ADR-059 decision 11), so a session placed there
    would wait in that queue with every test run it asks for. When every device that passed the points above is
    strained, all of them stay eligible, so nothing waits that waited not before, and the least strained one comes first
@@ -117,6 +119,7 @@ from typing import Any
 from agent_hub.device.runner_version import BELOW_MINIMUM_VERSION
 from agent_hub.scheduler import occupancy
 from agent_hub.scheduler.health import FAILING_THRESHOLD
+from agent_hub.vm_size import SIZES, SOLD, disk_gib
 
 ESTIMATE_RUNNING_MS = 2500
 ESTIMATE_STOPPED_MS = 6500
@@ -178,8 +181,14 @@ OPTIONAL_KEYS = (
     "memory_promise_max_mib",
     "memory_queued_mib",
     "vms_queued",
+    "workvm_disk_room_mib",
+    "workvm_disk_reclaim_mib",
+    "workvm_disk_pool_mib",
+    "workvm_disk_max_mib",
+    "workvm_disk_base_mib",
 )
-"""The optional counters the hub reads from a stored capacity. The load measurement of a heartbeat (`LOAD_KEYS`) is
+"""The optional counters the hub reads from a stored capacity (the five disk figures of a work start:
+`agent_hub.capacity.disk`). The load measurement of a heartbeat (`LOAD_KEYS`) is
 not among them: it is stored in `hub.device_load` and on the device's two load columns, never in `device.capacity`
 (`agent_hub.stream.presence.heartbeat`). Neither are `cpu_load_pct` and `cpu_load_max_pct` (the load average and the
 bound of ADR-626): a stored capacity that still holds them gives no figure (ADR-819 section 3)."""
@@ -202,8 +211,14 @@ STRAIN_SLOTS = "slots"
 """The device has neither a free VM slot nor a ready pool VM (or, before DEVICE-CPU, the reason `slots`)."""
 STRAIN_MEMORY = "memory"
 """The really free or the promisable RAM is short (the reasons `memory` and `promised`)."""
-STRAINS = (STRAIN_QUEUE, STRAIN_SLOTS, STRAIN_MEMORY)
+STRAIN_DISK = "disk"
+"""The device reports its work VM disk figures and not even the smallest work VM of the class sold fits its disk now
+(`workvm_disk_room_mib` plus `workvm_disk_reclaim_mib` below `WORK_DISK_MIN_MIB`, contracts/changes/WORK-DISK.md): a
+new session placed there could start no work VM. A device that reports no figure is never strained by its disk."""
+STRAINS = (STRAIN_QUEUE, STRAIN_SLOTS, STRAIN_MEMORY, STRAIN_DISK)
 """Every strain of a device, in the order `Capacity.strain` lists them (module docstring, point 7 of its list)."""
+WORK_DISK_MIN_MIB = disk_gib(SIZES[0], SOLD) * 1024
+"""The disk of the smallest work VM of the class sold (1 core, 15 GiB): the bound of `STRAIN_DISK`."""
 CAPACITY_FIELDS = ("capacity", "capacity_low", "capacity_reasons", "memory_use", "load", "session_limit")
 """The fields `Capacity.fields` gives every device row of the API."""
 MAX_COUNT = 9007199254740991
@@ -366,6 +381,12 @@ class Capacity:
             found.append(STRAIN_SLOTS)
         if REASON_MEMORY in reasons or REASON_PROMISED in reasons:
             found.append(STRAIN_MEMORY)
+        figures = self.optional
+        room = figures.get("workvm_disk_room_mib")
+        # the ready agent pool's disk is no headroom here: a new session goes where its work fits without evicting it
+        smallest = max(WORK_DISK_MIN_MIB, figures.get("workvm_disk_base_mib", 0))
+        if room is not None and room + figures.get("workvm_disk_reclaim_mib", 0) < smallest:
+            found.append(STRAIN_DISK)
         return tuple(found)
 
     def warning(self) -> dict[str, Any]:
@@ -681,7 +702,9 @@ def strain_key(capacity: Capacity, slots_free: int | None = None) -> tuple[int, 
     queued = int(capacity.optional.get("vms_queued", 0))
     if STRAIN_QUEUE in strains:
         queued = max(queued, 1)
-    return (int(STRAIN_SLOTS in strains), int(STRAIN_MEMORY in strains), queued)
+    # a device whose disk holds no work VM now ranks with one whose RAM is short: neither can start the session's work
+    short = STRAIN_MEMORY in strains or STRAIN_DISK in strains
+    return (int(STRAIN_SLOTS in strains), int(short), queued)
 
 
 def _not_eligible(judged: Judged) -> str:

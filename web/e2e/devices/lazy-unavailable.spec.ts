@@ -19,6 +19,8 @@ test('a lazy chunk that cannot be fetched leaves its plain fallback, not an erro
       body: { message_id: 'm1', role: 'assistant', turn: 1, text: 'The **plan** has 2 steps.' },
     },
   ]);
+  // the chunk is asked for once the message comes near the viewport (ADR-086 section 1): scrolled to, as a person does
+  await page.getByTestId('chat.output').scrollIntoViewIfNeeded();
   await markdownFailed; // the chunk was asked for and failed: what follows is the fallback, not the loading state
   const output = page.getByTestId('chat.output');
   await expect(output).toContainText('The **plan** has 2 steps.');

@@ -5,6 +5,7 @@
 // ID behind a copy control (calm pages C9); a person that cannot be resolved is said in words with the request to
 // report it, never shown as unknown and never as a code (C8).
 import { Link } from 'react-router-dom';
+import { formatNumber } from '../../core/i18n';
 import type { Responsible, ResponsibleTask } from '../../core/pulls/responsible';
 import { CopyButton } from '../calm/CopyButton';
 import { useI18n } from '../i18n';
@@ -96,7 +97,7 @@ export function ResponsibleAnswer({
   readonly wg: string | null;
   readonly found: Responsible;
 }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const others = wg === null ? found.others : found.others.filter((task) => task.wgId !== wg);
   const shown = others.slice(0, OTHERS_SHOWN);
   return (
@@ -128,14 +129,17 @@ export function ResponsibleAnswer({
           </ul>
           {others.length > shown.length && (
             <p className="text-gray-800" data-testid="pulls.responsible.others.more">
-              {t('pulls.responsible.others.more', { count: String(others.length - shown.length) })}
+              {/* without a view's workgroup there is no "other" workgroup: the line names the further tasks alone */}
+              {t(wg === null ? 'pulls.responsible.others.all.more' : 'pulls.responsible.others.more', {
+                count: formatNumber(others.length - shown.length, locale),
+              })}
             </p>
           )}
         </>
       )}
       {found.unverified > 0 && (
         <p className="text-amber-900" data-testid="pulls.responsible.unverified">
-          {t('pulls.involved.unverified', { count: String(found.unverified) })}
+          {t('pulls.involved.unverified', { count: formatNumber(found.unverified, locale) })}
         </p>
       )}
     </section>

@@ -207,7 +207,9 @@ def test_platform_fleet(tool: Tool, hub: HubFake, account: User) -> None:
     """`platform fleet` reads every device and VM as the hub sends them to a platform admin; the hub refuses others."""
     hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request: (403, {"error": "forbidden"})
     assert tool.run("platform", "fleet")[1]["hub_error"] == "forbidden"
-    device = {"device_id": uuid7(), "kind": "platform"}
+    # the central work starts that wait for the device, as the hub counted them (WORK-DISK.md): printed as they came
+    waits = {"waiting": 2, "oldest_since": "2026-12-18T03:40:00.000Z", "oldest_seconds": 240, "reasons": {"disk": 2}}
+    device = {"device_id": uuid7(), "kind": "platform", "work_starts": waits}
     summary = {"devices": 1, "online": 1, "vms": 1, "memory_alarms": 0}
     lists = {"devices": [device, "x"], "vms": [{"vm_id": "vm-0a1b2c3d"}], "orgs": []}
     answer = {**lists, "summary": summary, "vms_truncated": True}

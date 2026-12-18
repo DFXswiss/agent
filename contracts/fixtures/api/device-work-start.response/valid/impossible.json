@@ -1,0 +1,7 @@
+{
+  "state": "impossible",
+  "reason": "disk",
+  "need_mib": 122880,
+  "max_mib": 61440,
+  "message": "A work VM of 8 cores needs 120 GiB of disk, which no device this session may use can ever hold; its device gives one VM at most 60 GiB. Ask for fewer cores."
+}

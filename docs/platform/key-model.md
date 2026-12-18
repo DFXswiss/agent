@@ -1367,6 +1367,11 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-90](KONZEPT.md#e-90)
+  - Bearing on the key model: An agent's tests run in test VMs of `test.run` instead of the development VM ([ADR-1594](adr/1594-agent-tests-run-in-test-vms.md)); the test run already exports the session workspace and opens vault items as before, and the device-state field `test_rule` is a public list of program names.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

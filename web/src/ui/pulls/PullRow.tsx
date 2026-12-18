@@ -186,7 +186,14 @@ function StateWord({ display, hideOpen }: { readonly display: PullDisplay; reado
       // "Open" is what every row of the workgroup's list is (it lists the open links only): there it is said to a
       // screen reader, not shown on each row, and the conflict state beside it carries what differs; the task's tab
       // lists every link of the task, so it shows the word (Review 2, defect 3)
-      className={hideOpen && state === 'open' ? 'sr-only' : 'inline-flex shrink-0'}
+      // a failed read says its reason in a sentence: that one wraps within the row on a phone (06-web.md section 12.1)
+      className={
+        hideOpen && state === 'open'
+          ? 'sr-only'
+          : display.kind === 'failed'
+            ? 'inline-flex min-w-0'
+            : 'inline-flex shrink-0'
+      }
       data-testid="pulls.state"
       data-state={state}
       data-at={display.kind === 'ended' ? display.at : undefined}
@@ -198,6 +205,7 @@ function StateWord({ display, hideOpen }: { readonly display: PullDisplay; reado
         tone={STATE_TONE[state] ?? 'neutral'}
         code={state}
         testId="pulls.state.label"
+        wrap={display.kind === 'failed'}
       />
     </span>
   );
