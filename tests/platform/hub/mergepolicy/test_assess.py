@@ -350,6 +350,36 @@ def test_a_release_of_a_repository_the_policy_does_not_serve_is_blocked() -> Non
     assert found.provenance["policy"] == "unserved"
 
 
+@pytest.mark.parametrize(
+    ("changes", "word", "text"),
+    [
+        ({"policy": None}, "unloaded", "The approval policy does not load."),
+        ({"repo": "other/repo"}, "unserved", "The approval policy does not serve this repository."),
+    ],
+)
+def test_the_policy_word_and_the_reviews_text_name_why_there_is_no_rule(
+    changes: dict[str, Any], word: str, text: str
+) -> None:
+    """Review 2 of head 78e2ddd: the provenance and the text of `release_reviews` name the true reason."""
+    found = assess(_release(**changes))
+    reviews = found.rule("release_reviews")
+    assert reviews is not None
+    assert (reviews.outcome, reviews.explanation) == ("unknown", text)
+    assert found.provenance["policy"] == word
+
+
+def test_a_served_repository_without_a_rule_of_the_base_is_no_base_rule() -> None:
+    found = assess(_inputs(base_ref="feature/y", facts=feature_facts(APP, base_listed=False, base_default=False)))
+    assert found.provenance["policy"] == "no_base_rule"
+    assert found.provenance["policy_merge"] is None
+    data = {**SHIPPED, "bases": {"develop": SHIPPED["bases"]["develop"], "staging": SHIPPED["bases"]["staging"]}}
+    release = assess(_release(policy=load(data)))
+    reviews = release.rule("release_reviews")
+    assert reviews is not None
+    assert reviews.explanation == "The approval policy names no rule of this base."
+    assert release.provenance["policy"] == "no_base_rule"
+
+
 def test_a_two_stage_release_conflicts_with_the_policy_path() -> None:
     packages = REPOS[4]
     found = assess(

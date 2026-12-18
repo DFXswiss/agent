@@ -12,8 +12,9 @@ The rules of a stage, in their order:
   `unattended`, everything else `person_order`.
 - `release_staging` and `release_main`: `closed`, `draft`, `fork`, `release_head` (the approval policy's heads of the
   base, `approval-policy.json` `bases.<base>.heads`), `release_reviews` (the policy's `reviews` of the base: `none`
-  does not apply, `a38` asks Review 1 and Review 2 clean at the head), `checks` (every check of the head, the push runs
-  of the head's commit and the base's required statuses such as `release gate` included), `migrations`,
+  does not apply, `a38` asks Review 1 and Review 2 clean at the head), `checks` (every check that ran on the head and on
+  GitHub's merge commit, and every check the trusted lifecycle requires; the hub's facts do not carry the status
+  contexts the base's ruleset requires, such as `release gate`, ADR-1658 D-6), `migrations`,
   `not_mergeable`, `changes_requested`, `merge_method`. The authorization is always `person_order`: the release rules
   of today let only a person merge a release pull request (CONTRIBUTING.md, "Release flow"; the policy's
   `merge: human` of `main`), and the mandate keeps that stricter rule - the person orders it through the Agent, the hub
@@ -202,6 +203,24 @@ def _policy_base(policy: Policy | None, repo: str, base_ref: str) -> Any:
     return policy.rule.base(base_ref)
 
 
+def _policy_word(policy: Policy | None, repo: str, base_ref: str) -> str:
+    """The provenance word of the approval policy for the head: `unloaded`, `unserved` (the policy does not serve the
+    repository), `no_base_rule` (it serves it but names no rule of the base) or `loaded`."""
+    if policy is None:
+        return "unloaded"
+    if not policy.serves(repo):
+        return "unserved"
+    return "loaded" if policy.rule.base(base_ref) is not None else "no_base_rule"
+
+
+POLICY_TEXTS: Mapping[str, str] = {
+    "unloaded": "The approval policy does not load.",
+    "unserved": "The approval policy does not serve this repository.",
+    "no_base_rule": "The approval policy names no rule of this base.",
+}
+"""Why the policy gives no rule of the base (`_release_reviews`)."""
+
+
 def _release_head(inputs: Inputs) -> Rule:
     if inputs.policy is None:
         return _rule("release_head", "unknown", explanation="The approval policy does not load.")
@@ -214,7 +233,8 @@ def _release_head(inputs: Inputs) -> Rule:
 def _release_reviews(inputs: Inputs, facts: Facts) -> Rule:
     base = _policy_base(inputs.policy, inputs.repo, inputs.base_ref)
     if base is None:
-        return _rule("release_reviews", "unknown", explanation="The approval policy names no rule of this base.")
+        word = _policy_word(inputs.policy, inputs.repo, inputs.base_ref)
+        return _rule("release_reviews", "unknown", explanation=POLICY_TEXTS[word])
     if base.reviews == "none":
         return _rule("release_reviews", "not_applicable")
     clean = facts.review1 == "clean" and facts.review2 == "clean"
@@ -292,7 +312,7 @@ def _provenance(inputs: Inputs, profile: Profile, facts: Facts | None) -> dict[s
         "config": "absent" if inputs.config == {} else ("unreadable" if inputs.config is None else "trusted"),
         "guard_source": profile.guard_source,
         "guard_pin": inputs.guard_pin,
-        "policy": "unloaded" if inputs.policy is None else ("unserved" if base is None else "loaded"),
+        "policy": _policy_word(inputs.policy, inputs.repo, inputs.base_ref),
         "policy_merge": None if base is None else base.merge,
         "facts_key": None if facts is None else facts.facts_key,
         "facts_guard_source": None if facts is None else facts.guard_source,

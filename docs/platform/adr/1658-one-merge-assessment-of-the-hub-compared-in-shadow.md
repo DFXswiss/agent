@@ -81,7 +81,7 @@ The differences that matter for one decision:
 
 ### 4. A release is assessed and stays a person's order
 
-- `release_staging` and `release_main` check the pull request's state, the policy's heads of the base (`release_head`), the policy's reviews of the base, every check of the head (the release gate's status included), migrations, mergeability, change requests and the merge method.
+- `release_staging` and `release_main` check the pull request's state, the policy's heads of the base (`release_head`), the policy's reviews of the base, every check that ran on the head and on GitHub's merge commit and every check the trusted lifecycle requires (`checks`), migrations, mergeability, change requests and the merge method.
 - The authorization of a release is always `person_order`: the release rules of today let only a person merge a release pull request, and the mandate keeps that stricter rule.
 - Under the mandate the person orders it through the Agent and the hub carries it out; the production release keeps its two approvals of ADR-758 on top.
 
@@ -124,6 +124,7 @@ The differences that matter for one decision:
 - D-3: the approval policy's `merge: agent` of `staging` against CONTRIBUTING.md's person for every release; the assessment keeps the person's order.
 - D-4: the guards pinned at older revisions are either moved to one revision or removed with the approval gate in their place (ADR-871 phase 3); until then `guard_divergence` shows each head on which they disagree with the hub's count.
 - D-5: the hub's facts carry no model of Review 2, so the policy's `review2_model` (ADR-1153) is checked by `github.merge` and the merge attempt only, not by the assessment.
+- D-6: the hub's facts do not carry the status contexts a base's ruleset requires, such as `release gate` of `main`; a release whose gate has not posted yet can be assessed `person`, so until the facts carry them the release gate is enforced by the ruleset of `main` and the person who orders the merge.
 
 ## Consequences
 
