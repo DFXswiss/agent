@@ -31,6 +31,8 @@
   "filter.ended": "Erreicht oder abgebrochen",
   "filter.ended.count": "Erreicht oder abgebrochen ({count})",
   "filter.wg": "Arbeitsgruppe",
+  "filter.sort": "Sortierung",
+  "filter.card": "Meilensteine filtern",
   "wg.unnamed": "Arbeitsgruppe",
   "sort.target": "Nach Ziel",
   "sort.title": "Nach Titel",

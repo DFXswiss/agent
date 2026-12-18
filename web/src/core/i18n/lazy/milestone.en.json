@@ -31,6 +31,8 @@
   "filter.ended": "Reached or cancelled",
   "filter.ended.count": "Reached or cancelled ({count})",
   "filter.wg": "Workgroup",
+  "filter.sort": "Sort",
+  "filter.card": "Filter milestones",
   "wg.unnamed": "Workgroup",
   "sort.target": "By target",
   "sort.title": "By title",
