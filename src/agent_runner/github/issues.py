@@ -16,9 +16,10 @@
 - `github.get_issue`: `GET /repos/{r}/issues/{n}` and one page of `GET /repos/{r}/issues/{n}/comments` (oldest
   first; default 100 per page); `pull_request` tells that the number is a pull request, `comments_total` is GitHub's
   comment count. The result stays within what a session reads in one answer (`pulls.RESULT_BUDGET`, 48 KiB of body
-  JSON): the body is cut first, to a part of at least `pulls.MIN_WINDOW` characters that `body_next_offset` continues
-  (not `truncated`), then the newest comments of the page are left out (`truncated` and `COMMENTS_NOTE`, ask with a
-  smaller `comments_per_page`), then the title (`pulls.fit`). `body_offset` starts the body at that character; above 0
+  JSON): the body is cut first, to a part of at least one character that `body_next_offset` continues (not
+  `truncated`), then the newest comments of the page are left out (`truncated` and `COMMENTS_NOTE`, ask with a smaller
+  `comments_per_page`) - the last one is cut instead, so a page of one comment always shows it -, then the title
+  (`pulls.fit`). `body_offset` starts the body at that character; above 0
   the answer continues the body only and reads no comments (one GitHub request, `comments` empty, `comments_next_page`
   null).
 - `github.create_issue`: `POST /repos/{r}/issues {title, body?, labels?}` -> `{number, url, id}` (duplicates are held

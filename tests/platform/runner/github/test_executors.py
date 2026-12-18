@@ -280,10 +280,9 @@ def test_get_pull_request_fits_a_large_pull_request_into_one_event(store_dsn: st
             result = await execute(env, "github.get_pull_request", {"repo": "o/r", "number": 9, "brief": False})
             assert len(body_json(result)) <= pulls.RESULT_BUDGET
             assert result["truncated"] is True  # newest comments left out
-            # the body gives way first, but only down to its window, which the next answer continues
-            assert result["body"] == "ü" * len(result["body"])
-            assert len(result["body"]) == pulls.MIN_WINDOW
-            assert (result["body_offset"], result["body_next_offset"]) == (0, pulls.MIN_WINDOW)
+            # the body gives way first, down to one character, which the next answer continues
+            assert result["body"] == "ü"
+            assert (result["body_offset"], result["body_next_offset"]) == (0, 1)
             kept = [c["id"] for c in result["comments"]]
             assert 0 < len(kept) < 300
             assert kept == list(range(1, len(kept) + 1))  # the oldest comments stay

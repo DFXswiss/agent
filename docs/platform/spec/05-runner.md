@@ -4970,7 +4970,9 @@ Pipeline for every `request_operation`:
 - Type: `github.get_pull_request`
   - Steps: brief by default (HOT-52): one GraphQL query (`query BriefPull`, on the `graphql` budget, ADR-1052 section 2) for the pull request and the state of its head's check runs and statuses, asked again after 1 s and 2 s while `mergeable` is unknown;
     REST is the fallback - for the whole read when the query cannot answer or the `graphql` budget is used up (no wait for it, ADR-1052 section 6), for the checks alone (as `github.get_checks`) when the query cannot name their state as REST does.
-    REST reads `GET /repos/{r}/pulls/{n}` (an open pull request whose `mergeable` is `null` – GitHub computes it asynchronously – is read again after 1 s and 2 s, then `null` is passed on with `mergeable_state`; KOR-48); only with `brief: false` (REST only) `/files` (paginated) and `/issues/{n}/comments`
+    REST reads `GET /repos/{r}/pulls/{n}` (an open pull request whose `mergeable` is `null` – GitHub computes it asynchronously – is read again after 1 s and 2 s, then `null` is passed on with `mergeable_state`; KOR-48); only with `brief: false` or `body_offset` (REST only) `/files` (paginated) and `/issues/{n}/comments`;
+    the full answer is cut to 48 KiB, what a session reads in one answer: the body first, down to one character, continued by `body_offset`/`body_next_offset` (not `truncated`), then the newest comments (the last one cut instead of left out), the last files, the title, then patches while they fit;
+    with `body_offset` above 0 only one `GET /repos/{r}/pulls/{n}` without the second reads for `mergeable` (no files, comments or patches); `brief: true` with `body_offset` is `params_invalid`
 - Type: `github.create_branch`
   - Steps: `GET /repos/{r}/git/ref/heads/{from}` (or commit sha) → `POST /repos/{r}/git/refs`; through the fork (HOT-33, below): `POST /repos/{r}/forks` when there is none yet → `POST /repos/{fork}/merge-upstream {branch: from}` (a `from` that names a branch) → `POST /repos/{fork}/git/refs`;
     with a company account's GitHub App the token asks for `workflows: write` only when the new ref brings a change below `.github/workflows/` against the default branch (`push.app_widens_new_ref`, ADR-681 §2)
@@ -5028,7 +5030,7 @@ Pipeline for every `request_operation`:
 - Type: `github.list_issues`
   - Steps: `GET /repos/{r}/issues?state&labels&sort&direction&per_page&page` (one page; entries with `pull_request` are left out; `next_page` from the `Link` header)
 - Type: `github.get_issue`
-  - Steps: `GET /repos/{r}/issues/{n}` → `GET /repos/{r}/issues/{n}/comments?per_page&page` (one page; `comments_total` from the issue's `comments`; not with `body_offset` above 0); cut to 48 KiB, what a session reads in one answer (the body first down to 4096 characters, continued by `body_next_offset`, then the newest comments of the page, `truncated` and `note`)
+  - Steps: `GET /repos/{r}/issues/{n}` → `GET /repos/{r}/issues/{n}/comments?per_page&page` (one page; `comments_total` from the issue's `comments`; not with `body_offset` above 0); cut to 48 KiB, what a session reads in one answer (the body first down to one character, continued by `body_next_offset`, then the newest comments of the page, `truncated` and `note`, the last one cut instead of left out)
 - Type: `github.create_issue`
   - Steps: `POST /repos/{r}/issues` `{title, body?, labels?}`
 - Type: `github.update_issue`

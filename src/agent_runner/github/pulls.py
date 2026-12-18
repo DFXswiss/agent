@@ -1,8 +1,9 @@
 """Executors `github.get_pull_request` and `github.create_pull_request` (05-runner.md section 12.1, 03-api.md
 section 9).
 
-`get_pull_request` answers brief unless `brief` is false (`_brief`); a brief answer is read with one GraphQL query
-(`pullquery.brief`, on the `graphql` budget), with the REST reads below as the fallback, and is the same either way.
+`get_pull_request` answers brief unless `brief` is false or `body_offset` is given (`_brief`); a brief answer is read
+with one GraphQL query (`pullquery.brief`, on the `graphql` budget), with the REST reads below as the fallback, and is
+the same either way.
 The full answer: `GET /repos/{r}/pulls/{n}`,
 `GET /repos/{r}/pulls/{n}/files` and `GET /repos/{r}/issues/{n}/comments` (both paginated). Patches are included
 while their total stays within 1 MiB **and** the whole result within `RESULT_BUDGET` bytes of body JSON (the bound of
@@ -10,11 +11,11 @@ the session's answer; the `operation.result` event carries only the stored form 
 `operations.contentfree.result`, owner decision of 2026-12-12); every patch left out sets `truncated`.
 Titles, bodies and comments are cut to the contract's lengths (also `truncated`); file and comment entries that do not
 fit the contract are left out (`truncated`). Before patches are added the rest is fitted into the budget as well
-(`fit`: the body down to `MIN_WINDOW` characters, then the newest comments, then the last files, then the title). The
-budget is what a session reads in one
-answer (`RESULT_BUDGET`), so a long body is not lost but continued: the answer starts the body at `body_offset` and
-names `body_next_offset` for the next one (`window`, `follow`); an answer with `body_offset` above 0 continues the body
-only and reads the pull request once, without files, comments, patches or a second read for `mergeable`.
+(`fit`: the body down to one character, then the newest comments - the last one cut instead of left out -, then the
+last files, then the title). The budget is what a session reads in one answer (`RESULT_BUDGET`), so a long body is
+not lost but continued: the answer starts the body at `body_offset` and names `body_next_offset` for the next one
+(`window`, `follow`); an answer with `body_offset` above 0 continues the body only and reads the pull request once,
+without files, comments, patches or a second read for `mergeable`.
 
 `mergeable` and `mergeable_state` (KOR-48, ADR-084 section 2) are passed on as GitHub answers them (`mergeability`;
 `mergeable` true, false or null, `mergeable_state` GitHub's word, e.g. `clean`, `dirty`, `draft`, `unknown`). GitHub
@@ -67,9 +68,6 @@ one into a file outside the session's workspace, which the session may not read;
 pull request's text therefore read it unauthenticated from its work VM and waited half an hour for GitHub's limit of
 an address (task 01a27edc). 48 KiB stays below that bound also for text of about two characters per token; a long body
 continues with `body_offset` (`window`, `follow`), so nothing a session needs is out of its reach."""
-MIN_WINDOW = 4096
-"""Characters of the body a full answer keeps at least when it fits the budget (`fit`), so each continuation reads on;
-files and the title give way below it."""
 MAX_TITLE = 1024
 MAX_TEXT = 262144
 MAX_FILES = 3000
@@ -182,7 +180,7 @@ def mergeability(pull: dict[str, Any]) -> dict[str, Any]:
 
 async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
     repo, number = str(ctx.params["repo"]), int(ctx.params["number"])
-    if ctx.params.get("brief") is not False:
+    if ctx.params.get("brief") is True or ("brief" not in ctx.params and "body_offset" not in ctx.params):
         queried = await pullquery.brief(client, repo, number, REREAD_DELAYS)  # one GraphQL query, REST the fallback
         pull, state = queried if queried is not None else (await read_pull(client, repo, number), None)
         result, cut_title, _cut_body = _header(pull)
@@ -242,15 +240,21 @@ def fit(
 ) -> int:
     """Shrink a result without patches to `RESULT_BUDGET` bytes of body JSON - by default the body first, then the
     newest comments, then the last files, then the title (`github.get_issue` passes its own `keys`); each step sets
-    `truncated` - and return its size. The text `continued` (the body of a full answer) is cut to no fewer than
-    `MIN_WINDOW` characters and without `truncated`: `follow` names where the next answer continues it, so it gives way
-    before anything a later answer could not reach."""
+    `truncated` - and return its size. The text `continued` (the body of a full answer) keeps at least one character
+    and is cut without `truncated`: `follow` names where the next answer continues it, so it gives way before anything
+    a later answer could not reach, and every answer reads on. Of `comments` the last one is never left out: a comment
+    longer than an answer is cut instead (`truncated`), so a page of one comment always shows it."""
     used = len(body_json(result))
     for key in keys:
-        floor = MIN_WINDOW if key == continued else 0
+        floor = 1 if key == continued else 0
         while used > RESULT_BUDGET and _shrinkable(result[key], floor):
             value = result[key]
-            if isinstance(value, list):
+            if key == "comments" and len(value) == 1:
+                text = value[0]["body"]
+                if not text:
+                    break
+                value[0] = {**value[0], "body": text[: max(len(text) - (used - RESULT_BUDGET), len(text) // 2)]}
+            elif isinstance(value, list):
                 value.pop()
             else:
                 result[key] = value[: max(len(value) - (used - RESULT_BUDGET), len(value) // 2, floor)]

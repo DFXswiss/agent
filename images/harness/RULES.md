@@ -283,7 +283,7 @@ Operation types and parameter examples:
   checks; `"brief": false` adds body, files and comments (long for a large pull request: only when you need them):
   `{"type": "github.get_pull_request", "params": {"repo": "example-org/example-repo", "number": 42}}`
   Every answer fits what you can read: a long body continues with `body_offset`, the `body_next_offset` of the answer,
-  until that is null.
+  until that is null (`body_offset` asks for the full answer by itself; with `"brief": true` it is refused).
   Never read GitHub without the platform from a work VM or a browser instead: its limit per address soon makes you
   wait.
 - `github.create_branch` – create a branch from a branch, tag or commit:

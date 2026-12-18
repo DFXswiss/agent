@@ -1,14 +1,13 @@
 """Readable GitHub answers (incident of 2026-12-18, task 01a27edc): a full answer of `github.get_issue` and
 `github.get_pull_request` fits what a session reads in one tool answer (`pulls.RESULT_BUDGET`), and a long body is
-continued with `body_offset` instead of being cut away. Before, a pull request's text of about 60,000 characters came
-back in a 200 KiB answer that the session's agent put into a file the session may not read; the session then read the
-text unauthenticated from its work VM, ran into GitHub's limit of 60 requests an hour per address and waited half an
-hour.
+continued with `body_offset` instead of being cut away. Before, the full answer of a large pull request came back with
+up to 200 KiB, which the session's agent put into a file the session may not read; the session then read the text
+unauthenticated from its work VM, ran into GitHub's limit of 60 requests an hour per address and waited half an hour.
 
-The tests run offline against a mocked GitHub that counts the requests per credential and holds GitHub's limits: an
-authenticated token's hourly quota and the 60 requests an hour of an address without a token. They prove that
-sessions reading the same long text at once each get all of it in readable parts, on the authenticated path alone,
-and that a continuation costs exactly one GitHub request."""
+The tests run offline against a mocked GitHub that counts the requests with and without a token and holds an
+authenticated token's hourly quota. They prove that sessions reading the same long text at once each get all of it
+in readable parts, with the task's token on every request, and that a continuation costs exactly one GitHub
+request."""
 
 from __future__ import annotations
 
@@ -34,18 +33,20 @@ from .test_executors import SCHEMAS, execute
 SESSIONS = 12
 """Sessions that read the same pull request's text at once (the review lanes and fixers of one task and others)."""
 UNAUTHENTICATED_LIMIT = 60
-"""GitHub's requests an hour of an address without a token: the limit the incident's work VM ran into."""
+"""GitHub's requests an hour of an address without a token: the limit the incident's work VM ran into (the double
+refuses beyond it; the platform path makes no such request)."""
 TOKEN_QUOTA = 5000
 """GitHub's requests an hour of an authenticated token."""
 
-# A pull request text like the one of the incident: long, mixed prose, markdown, code and characters of two and four
-# bytes, so a part boundary may fall anywhere.
+# A long pull request text (150,000 characters, more than three answers): mixed prose, markdown, code, escapes and
+# characters of two and four bytes, so a part boundary may fall anywhere.
 SECTION = (
     "## Production impact\n- Running processes: the gate waits for the approval (äöü \U0001f511).\n"
     "```ts\nconst keyWaits = (fingerprint: string) => own.some((k) => k.fingerprint === fingerprint);\n```\n"
     '| case | wallet | result |\n|---|---|---|\n| 9423 | 9424 | HardwareKeyProofRequired "quoted" \\ back |\n'
 )
-LONG_TEXT = (SECTION * 400)[:150_000]
+LONG_TEXT = (SECTION * 600)[:150_000]
+assert len(LONG_TEXT) == 150_000
 
 
 @dataclass
@@ -169,8 +170,7 @@ async def read_all(env: Env, op_type: str, params: dict[str, Any]) -> tuple[str,
         following = answer["body_next_offset"]
         if following is None:
             return "".join(parts), answers
-        assert following > offset  # every answer reads on: no session loops on the same part
-        assert len(answer["body"]) >= pulls.MIN_WINDOW
+        assert following == offset + len(answer["body"]) > offset  # every answer reads on: no session loops
         offset = following
 
 
@@ -215,8 +215,7 @@ def test_the_incident_text_comes_whole_in_readable_parts(store_dsn: str) -> None
 
 def test_concurrent_sessions_each_read_the_whole_text_on_the_authenticated_path(store_dsn: str) -> None:
     """`SESSIONS` sessions read the same long text at once. Each gets all of it, every request carries the task's
-    token, and together they need fewer requests than one address without a token may make in an hour - work that
-    the incident's fallback could not finish at all."""
+    token, and the requests are exactly one per part and one for the comments per session."""
     budget = Budget()
     comments = review_comments(4, 12_000)
 
@@ -234,24 +233,37 @@ def test_concurrent_sessions_each_read_the_whole_text_on_the_authenticated_path(
     asyncio.run(main())
 
 
-def test_the_unauthenticated_fallback_of_the_incident_cannot_finish(store_dsn: str) -> None:
-    """The counter-check of the double: the same reads without a token (as the work VM made them) exhaust the 60
-    requests of the address long before every session has the text. The platform path above needs no such read."""
+def test_a_comment_longer_than_an_answer_is_cut_never_left_out(store_dsn: str) -> None:
+    """GitHub allows 65,536 characters per comment, more than one answer holds: the last comment of a page is cut
+    (`truncated`) instead of left out, so a page of one comment shows it and no note sends the session in a circle."""
     budget = Budget()
-    handle = github_double(budget, LONG_TEXT, review_comments(4, 12_000))
-    answered = 0
-    with httpx.Client(transport=httpx.MockTransport(handle), base_url="https://api.mock") as client:
-        for _ in range(SESSIONS):
-            for path in ("/repos/o/app/pulls/2171", "/repos/o/app/issues/2171/comments") * 4:  # re-reads while fixing
-                if client.get(path).status_code == 200:
-                    answered += 1
-    assert budget.unauthenticated == SESSIONS * 8 > UNAUTHENTICATED_LIMIT
-    assert answered == UNAUTHENTICATED_LIMIT
+    comments = review_comments(2, 65_000)
+
+    async def main() -> None:
+        async with mocked(store_dsn, github_double(budget, "Short text.", comments)) as env:
+            for page in (1, 2):
+                one = await execute(env, "github.get_issue", {**ISSUE, "comments_per_page": 1, "comments_page": page})
+                assert len(body_json(one)) <= pulls.RESULT_BUDGET
+                assert [c["id"] for c in one["comments"]] == [page]
+                assert one["comments"][0]["body"].startswith(f"Review {page}: rrr")
+                assert (one["truncated"], "note" in one) == (True, False)
+                # the body gave way first and goes on where the answer ends
+                assert one["body"]
+                assert "Short text.".startswith(one["body"])
+                assert one["body_next_offset"] in (None, len(one["body"]))
+            both = await execute(env, "github.get_issue", ISSUE)
+            assert ([c["id"] for c in both["comments"]], "note" in both) == ([1], True)
+            pull = await execute(env, "github.get_pull_request", FULL_PULL)
+            assert [c["id"] for c in pull["comments"]] == [1]
+            assert len(body_json(pull)) <= pulls.RESULT_BUDGET
+
+    asyncio.run(main())
 
 
 def test_a_long_comment_page_gives_way_after_the_body_and_says_how_to_read_on(store_dsn: str) -> None:
     """The body gives way first (it is continued), then the newest comments of the page - with a note to ask for a
-    smaller page - so every comment stays within reach of some answer."""
+    smaller page - so every comment stays within reach of some answer (here comments that fit an answer; a longer one
+    is cut, `test_a_comment_longer_than_an_answer_is_cut_never_left_out`)."""
     budget = Budget()
     comments = review_comments(8, 12_000)
 
@@ -259,7 +271,7 @@ def test_a_long_comment_page_gives_way_after_the_body_and_says_how_to_read_on(st
         async with mocked(store_dsn, github_double(budget, LONG_TEXT, comments)) as env:
             first = await execute(env, "github.get_issue", ISSUE)
             assert len(body_json(first)) <= pulls.RESULT_BUDGET
-            assert len(first["body"]) == pulls.MIN_WINDOW
+            assert (first["body"], first["body_next_offset"]) == (LONG_TEXT[0], 1)
             kept = [c["id"] for c in first["comments"]]
             assert 0 < len(kept) < 8
             assert kept == list(range(1, len(kept) + 1))
@@ -291,22 +303,44 @@ def test_a_short_text_is_answered_as_before(store_dsn: str) -> None:
             assert (pull["body"], pull["body_next_offset"], pull["truncated"]) == ("Short text.", None, False)
             beyond = await execute(env, "github.get_issue", {**ISSUE, "body_offset": 100})
             assert (beyond["body"], beyond["body_next_offset"], beyond["comments"]) == ("", None, [])
+            # body_offset alone asks for the full answer (no brief answer without a body)
+            offset_only = await execute(
+                env, "github.get_pull_request", {"repo": "o/app", "number": 2171, "body_offset": 6}
+            )
+            assert (offset_only["body"], offset_only["body_offset"], "brief" in offset_only) == ("text.", 6, False)
 
     asyncio.run(main())
 
 
-def test_an_older_guest_gets_a_valid_answer_without_the_new_fields(store_dsn: str) -> None:
-    """A guest before `READABLE` refuses fields its contracts do not know: `answer_for` gives it the answer without
-    them, and a body that goes on is `truncated` for it, since it cannot ask for the rest. The older form carries only
-    fields of the former contract (no `body_offset`, `body_next_offset` or `note`)."""
+def test_brief_with_body_offset_is_refused() -> None:
+    between = checks.BETWEEN["github.get_pull_request"]
+    with pytest.raises(checks.CheckFailed) as refused:
+        between({"repo": "o/app", "number": 1, "brief": True, "body_offset": 4})
+    assert refused.value.code == "params_invalid"
+    for params in ({"brief": False, "body_offset": 4}, {"body_offset": 4}, {"brief": True}, {}):
+        between({"repo": "o/app", "number": 1, **params})
+
+
+def test_an_older_guest_gets_a_valid_answer_without_the_new_fields(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A guest before `READABLE` refuses fields its contracts do not know: `answer_for` - the path of every operation
+    answer and of `get_operation` - gives such a guest the answer without them, and a body that goes on is `truncated`
+    for it, since it cannot ask for the rest; a guest with the change gets the answer as it is."""
     budget = Budget()
+
+    async def current_guest(_db: Any, vm_id: str | None, feature: Any = None) -> bool:
+        return not (vm_id == "vm-old" and feature is guest_features.READABLE)
+
+    monkeypatch.setattr(guest_features, "current_guest", current_guest)
 
     async def main() -> None:
         async with mocked(store_dsn, github_double(budget, LONG_TEXT, review_comments(8, 12_000))) as env:
             for op_type, params in (("github.get_issue", ISSUE), ("github.get_pull_request", FULL_PULL)):
                 result = await execute(env, op_type, params)
                 answer = {"operation_id": "o", "status": "succeeded", "result": result}
-                older = guest_features.without_body_window(answer)["result"]
+                assert await guest_features.answer_for(None, "vm-new", answer, op_type) == answer
+                older = (await guest_features.answer_for(None, "vm-old", answer, op_type))["result"]
                 assert not {"body_offset", "body_next_offset", "note"} & set(older)
                 assert older["truncated"] is True
                 assert older["body"] == result["body"]

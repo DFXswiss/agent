@@ -9,9 +9,10 @@ result stays bounded and the session pages on with `next_page`:
   link, never its URL; a missing link, a link without a decimal `page` or a page outside 2-1000 (the contract's range)
   is `None`;
 - `fit(result, key)`: drops the last entries of `result[key]` while the result is larger than `RESULT_BUDGET` bytes
-  of body JSON (the bound of the session's answer, as for `github.get_pull_request`; these types carry no file
-  contents, so their `operation.result` event holds the whole result, `operations.contentfree.result`), each drop
-  sets `truncated`.
+  of body JSON (these types carry no file contents, so their `operation.result` event holds the whole result,
+  `operations.contentfree.result`), each drop sets `truncated`. This budget is not yet the bound of what a session
+  reads in one answer (`pulls.RESULT_BUDGET`, 48 KiB, for `github.get_pull_request` and `github.get_issue`); a session
+  that cannot read a page asks for a smaller `per_page`. Bounding the listings the same way is deferred (PR 1681).
 """
 
 from __future__ import annotations

@@ -999,7 +999,18 @@ def _host_file_check(params: Mapping[str, Any]) -> None:
         )
 
 
+def _pull_read_check(params: Mapping[str, Any]) -> None:
+    """`github.get_pull_request` with `body_offset` reads the full answer: `brief` true asks for no body at all."""
+    if "body_offset" in params and params.get("brief") is True:
+        raise CheckFailed(
+            "params_invalid",
+            pointers=[_pointer("body_offset")],
+            message="body_offset continues the body of the full answer: leave brief out or set it to false.",
+        )
+
+
 BETWEEN: Mapping[str, Callable[[Mapping[str, Any]], None]] = {
+    "github.get_pull_request": _pull_read_check,
     "github.update_issue": _update_check,
     "github.update_pull_request": _pull_update_check,
     "github.get_job_logs": _job_logs_check,
