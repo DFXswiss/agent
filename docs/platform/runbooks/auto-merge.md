@@ -5,7 +5,8 @@ The platform merges a pull request with auto-merge into an allowed base once eve
 exactly its current head; the hub decides, the device that watches the pull request reads the facts and carries the
 merge out with the organization's separate merge account (§10, decision D4).
 While the hub runs its merge executor with its merge App and `merge_criteria_hub` is on ([ADR-1660](../adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) section 3), the hub's executor carries the merge out instead of the device, with the hub's one merge writer.
-Before an operator switches `merge_executor` off or takes the merge App away, the executor's live requests of auto-merge are drained (none `running` and none in a base's merge queue, `GET /v1/workgroups/{wg}/merge-requests`): a request that is written already is let go only by the executor, so its link stays `merging` until the executor runs again.
+Before an operator switches `merge_executor` off or takes the merge App away, the executor's live requests of auto-merge are drained: no request of origin `auto_merge` or `merge_order` is `queued` or `running` any more (`GET /v1/workgroups/{wg}/merge-requests`).
+A request written already (running, in a base's merge queue, or queued again after an unclear write) is let go only by the executor, and its link stays `merging` until the executor runs again.
 Since the owner decision of 2026-12-14 (ADR-695, "Owner decision of 2026-12-14: merge by default") it is on by default: the hub merges every finished pull request into `develop` without a setting or a mode, since ADR-1276 only one whose head is in a class (section "Only changes that alter nothing in production").
 The classes are tests only, a bug fix, and a feature behind a switch that stays off on staging and production.
 Only the merge account (steps 1 to 3) is needed; until it is named, nothing merges and every pull request shows `no_merge_account`.
