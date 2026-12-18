@@ -96,7 +96,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `settings set --locale`
   - State: done
 - Action: settings-appearance
-  - Screen: settings/appearance (WM-04, ADR-906 §10: the theme of the web client – like the device, light or dark –, only on a hub with work management switched on)
+  - Screen: settings/appearance (WM-04, ADR-906 §10: the theme of the web client – like the device, light or dark –, on every hub whatever its switch `work_management` says)
   - Command: `settings set --theme`
   - State: done
 - Action: push-devices
