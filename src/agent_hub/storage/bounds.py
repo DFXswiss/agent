@@ -460,11 +460,6 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "session": ("entity", "one per session of a task"),
         "vm": ("entity", "one per VM, removed when deleted"),
-        "work_start": (
-            "record",
-            "one per work VM start a runner asked the hub to admit for a session (ticket, caller and kind), closed and"
-            " never deleted; its overwritten grants are kept in row_history (WORK-START, E-66)",
-        ),
         "mac_booking": (
             "entity",
             "one per booking of a dedicated Mac by a workgroup, at most one live per workgroup; ended and void ones"
@@ -711,6 +706,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "host_request": (
             "record",
             "one per attempt of a host operation the hub admitted for a session (ADR-904 stage S4a), never deleted",
+        ),
+        "work_start": (
+            "record",
+            "one per work VM start a runner asked the hub to admit for a session (ticket, caller and kind), closed and"
+            " never deleted; its overwritten grants and closes are kept in row_history (WORK-START, E-66)",
         ),
         "ci_handover": (
             "record",
