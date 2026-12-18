@@ -1,0 +1,7 @@
+{
+  "repo": "dfxswiss/agent",
+  "number": 1660,
+  "base": "develop",
+  "head_sha": "bbbbbbb",
+  "idempotency_key": "first-key-1660"
+}

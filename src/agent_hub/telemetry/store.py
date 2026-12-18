@@ -4,8 +4,12 @@
 view)`; a view type the hub does not know is counted as `FALLBACK` (a newer web client may know more types), and a
 version other than the ones the hub serves (`SERVED`: the hub's own version, which its web client reports as
 `config.version`) is counted as `OTHER_VERSION` - a tab of an older build or an invented version - so anonymous
-reports cannot grow the table beyond (days x 2 versions x views). The reports of one day are added under a
-transaction-scoped advisory lock of that day (`LOCK_ID`, `day`), so concurrent reports never race. The days are kept
+reports cannot grow the table beyond (days x 2 versions x views). A report adds all its views with one
+`INSERT ... ON CONFLICT DO UPDATE` (`UPSERT`): PostgreSQL makes the add of each row atomic, so concurrent reports never
+lose a count, and the statement takes its rows in the order of the views (sorted), so two reports that name the same
+views never deadlock. A report waits only for the row locks of another report's single statement until that one's
+commit - no lock of the whole day (the advisory lock of a day held every report of that day behind the slowest one: a
+held lock of the day made `POST /v1/telemetry/ui` wait 502.8 ms in #1656, ADR-1191). The days are kept
 (rule E-66: the hub does not delete; the trigger `ui_health_daily_kept` of migration `20261210092540_row_history` turns
 a delete into nothing). `rows` reads the rows of the last `days` days (today included), newest day first, at most
 `ROWS_MAX` (`truncated` when cut). Nothing about the sender is stored.
@@ -28,8 +32,17 @@ ROWS_MAX = 10000
 KNOWN = frozenset(VIEWS)
 SERVED = frozenset({__version__})
 """The versions the hub serves a web client of (module docstring)."""
-LOCK_ID = 0x75695F68
-"""First key of the per-day advisory lock (`ui_h`)."""
+UPSERT = (
+    "INSERT INTO hub.ui_health_daily AS d (day, version, view, reports, blocks, blocked_ms, max_bucket)"
+    " SELECT %s, %s, v.view, 1, v.blocks, v.blocked_ms, v.max_bucket"
+    " FROM unnest(%s::text[], %s::bigint[], %s::bigint[], %s::smallint[]) WITH ORDINALITY"
+    " AS v(view, blocks, blocked_ms, max_bucket, ord) ORDER BY v.ord"
+    " ON CONFLICT (day, version, view) DO UPDATE SET"
+    " reports = d.reports + 1, blocks = d.blocks + EXCLUDED.blocks,"
+    " blocked_ms = d.blocked_ms + EXCLUDED.blocked_ms,"
+    " max_bucket = GREATEST(d.max_bucket, EXCLUDED.max_bucket)"
+)
+"""The add of every view of one report in one statement, in the order of the views (module docstring)."""
 
 
 @dataclass(frozen=True)
@@ -73,17 +86,20 @@ def stored_version(version: str) -> str:
 
 def record(connection: Connection, day: date, version: str, views: Mapping[str, Counts]) -> None:
     """Add one report to the counters of `day` (module docstring)."""
-    stored = stored_version(version)
-    connection.execute("SELECT pg_advisory_xact_lock(%s, %s)", (LOCK_ID, day.toordinal()))
-    for name, counts in sorted(merged(views).items()):
-        connection.execute(
-            "INSERT INTO hub.ui_health_daily AS d (day, version, view, reports, blocks, blocked_ms, max_bucket)"
-            " VALUES (%s, %s, %s, 1, %s, %s, %s) ON CONFLICT (day, version, view) DO UPDATE SET"
-            " reports = d.reports + 1, blocks = d.blocks + EXCLUDED.blocks,"
-            " blocked_ms = d.blocked_ms + EXCLUDED.blocked_ms,"
-            " max_bucket = GREATEST(d.max_bucket, EXCLUDED.max_bucket)",
-            (day, stored, name, counts.count, counts.blocked_ms, counts.max_bucket),
-        )
+    found = sorted(merged(views).items())
+    if not found:
+        return
+    connection.execute(
+        UPSERT,
+        (
+            day,
+            stored_version(version),
+            [name for name, _counts in found],
+            [counts.count for _name, counts in found],
+            [counts.blocked_ms for _name, counts in found],
+            [counts.max_bucket for _name, counts in found],
+        ),
+    )
 
 
 def rows(connection: Connection, today: date, days: int) -> dict[str, Any]:

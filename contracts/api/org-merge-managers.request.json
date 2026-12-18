@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-merge-managers.request.json",
+  "title": "GET /v1/orgs/{org}/merge-managers request",
+  "description": "GET /v1/orgs/{org}/merge-managers carries no body (ADR-1660, owner decision of 2026-12-18).",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}
