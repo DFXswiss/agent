@@ -167,7 +167,12 @@ function useHistoryColumns(): readonly Column<HistoryItem>[] {
       header: t('merge.history.col.state'),
       kind: 'title',
       cell: ({ event }) => (
-        <StateLabel label={t(`merge.state.${event.state}`)} ring={ringOf(event.state)} wrap testId="merge.history.state" />
+        <StateLabel
+          label={t(`merge.state.${event.state}`)}
+          ring={ringOf(event.state)}
+          wrap
+          testId="merge.history.state"
+        />
       ),
     },
     {
@@ -183,7 +188,8 @@ function useHistoryColumns(): readonly Column<HistoryItem>[] {
     {
       id: 'reason',
       header: t('merge.reason'),
-      cell: ({ event }) => (event.reason !== null ? <Reason code={event.reason} testId="merge.history.reason" /> : null),
+      cell: ({ event }) =>
+        event.reason !== null ? <Reason code={event.reason} testId="merge.history.reason" /> : null,
     },
     {
       id: 'attempt',

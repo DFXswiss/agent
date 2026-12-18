@@ -281,7 +281,12 @@ function GrantForm({
           data={{ 'data-release': base }}
         />
       )}
-      <button type="submit" className={`${PRIMARY} self-start`} disabled={!valid || busy} data-testid="merge.grants.save">
+      <button
+        type="submit"
+        className={`${PRIMARY} self-start`}
+        disabled={!valid || busy}
+        data-testid="merge.grants.save"
+      >
         {t('merge.grants.save')}
       </button>
     </form>
