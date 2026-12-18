@@ -6,8 +6,8 @@
 // the key), ungrant an explicit access, remove – each change through the confirmation dialog ("Saving …",
 // `submitBatch`). An access an admin has only by its role shows "reads as admin" and has nothing to ungrant (ADR-058).
 // Every member can leave (hidden for the last admin). Controls the user's verified rights do not allow are not
-// rendered (section 1.2). The rows are a `WindowedList` (ADR-086 section 1: at most `MAX_ROWS` rendered), built once
-// per log change; a member's workgroup chips show the first `CHIP_LIMIT` and "N more – show".
+// rendered (section 1.2). The rows are a `WindowedList` (ADR-086 section 1: at most `MEMBER_MAX_ROWS` rendered), built
+// once per log change; a member's workgroup chips show the first `CHIP_LIMIT` and "N more – show".
 import '../../../core/i18n/lazy/members';
 import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -41,7 +41,7 @@ import { InviteSection } from './InviteSection';
 import { NameDialog } from './NameDialog';
 import { givenBy } from '../../names/names';
 import { conversationPath } from '../messages/paths';
-import { MAX_ROWS, PAGE, sameValue } from './lists';
+import { PAGE, sameValue } from './lists';
 import '../../../core/i18n/lazy/names';
 
 /** The dialog that is open, with what it acts on. */
@@ -260,6 +260,13 @@ function MemberRowView({ item }: { readonly item: MemberEntry }) {
   );
 }
 
+/** The most member rows rendered. A member row is a heavy row (name, role, the ID's disclosure, up to `CHIP_LIMIT`
+ *  workgroup chips of three elements each and an admin's four controls: about 45 elements), so the list sets its
+ *  window from that weight, below the 200 of a table (ADR-086 section 1, "Weight, not only rows"): 200 rows of an org
+ *  with 20 workgroups measured 9 000 elements, over the page budget of 6 000 (KOR-35); the first window of two pages
+ *  is also the largest (about 4 500). */
+export const MEMBER_MAX_ROWS = 2 * PAGE;
+
 const accessWg = (access: MemberAccess) => access.wg;
 const memberKey = (entry: MemberEntry) => entry.row.id;
 const memberAttributes = (entry: MemberEntry) => ({ 'data-testid': 'members.item', 'data-member': entry.row.id });
@@ -286,7 +293,7 @@ export function MemberList(props: {
       same={sameValue}
       newest="start"
       page={PAGE}
-      maxRows={MAX_ROWS}
+      maxRows={MEMBER_MAX_ROWS}
       testId="members.list"
       labels={{ older: 'members.list.more', newer: 'members.list.above', newest: 'members.list.top' }}
       rowClassName="flex flex-col gap-2 border-b border-gray-200 py-3"
