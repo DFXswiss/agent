@@ -530,7 +530,12 @@ describe('merge grants', () => {
     expect(body.until).toBe(new Date('2027-02-01T00:00').toISOString());
     // the end and the revocation are said in words
     expect(screen.getByTestId('merge.grants.until.line')).toHaveTextContent('until');
-    fireEvent.click(screen.getAllByTestId('merge.grants.revoke')[0]!);
+    expect(screen.getAllByTestId('merge.grants.state')[1]).toHaveAttribute('data-state', 'release');
+    // Revoke is in the row's menu, named with the person, the repository and the base
+    const more = screen.getAllByTestId('merge.grants.menu.more')[0]!;
+    expect(more).toHaveAccessibleName(/dfxswiss\/agent, develop/);
+    fireEvent.click(more);
+    fireEvent.click(screen.getByTestId('merge.grants.revoke'));
     await waitFor(() => expect(screen.getAllByTestId('merge.grants.row')[0]).toHaveAttribute('data-revoked', 'true'));
     expect(screen.getByTestId('merge.grants.revoked.line')).toHaveTextContent('Revoked');
   });
@@ -582,7 +587,8 @@ describe('merge grants', () => {
       'A person whose name is not known yet',
     );
     expect(screen.getByTestId('merge.grants').textContent).not.toContain(stranger);
-    fireEvent.click(screen.getAllByTestId('merge.grants.revoke')[0]!);
+    fireEvent.click(screen.getAllByTestId('merge.grants.menu.more')[0]!);
+    fireEvent.click(screen.getByTestId('merge.grants.revoke'));
     expect(await screen.findByTestId('merge.grants.action_failed')).toHaveAttribute('data-code', 'forbidden');
     fireEvent.change(screen.getByLabelText('Repository (owner/name)'), { target: { value: 'DFXswiss/agent' } });
     fireEvent.click(screen.getByTestId('merge.grants.save'));
