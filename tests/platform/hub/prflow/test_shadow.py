@@ -27,6 +27,7 @@ from agent_hub.prflow import jobs, live, store
 from agent_hub.prflow.assessors import Unassessed
 from agent_hub.prflow.plan import Assessment, Intent
 from agent_hub.prflow.routes import Chain
+from agent_hub.pulls.core_repos import CoreRepo
 from tests.platform.hub.conftest import FixedClock
 
 REPO = "invented-org/invented-core"
@@ -38,8 +39,8 @@ OFF = features.Switches("dev", frozenset())
 CHAINS = {REPO: Chain.of(["develop", "staging", "main"]), OTHER: Chain.of(["develop", "main"])}
 
 Pool = ConnectionPool[psycopg.Connection[Any]]
-CHAINS_OF = jobs.chains
-"""The shipped `jobs.chains`, which every other test replaces with the invented chains (`_fresh`)."""
+REAL_CHAINS = jobs.chains
+"""`jobs.chains` itself, kept before the autouse fixture replaces it with the invented chains."""
 
 
 @pytest.fixture(autouse=True)
@@ -434,13 +435,112 @@ def test_an_intent_recorded_twice_is_new_only_once(owner: psycopg.Connection[Any
     assert store.record_new(owner, pull, [intent, other], clock()) == [other]
 
 
-def test_the_chains_skip_a_repository_that_lists_no_branches() -> None:
-    entries = [
-        SimpleNamespace(repo=None, alias="listed", branches=("develop", "main")),
-        SimpleNamespace(repo="Invented-Org/Bare", alias="bare", branches=()),
+def test_the_chains_come_from_the_core_repositories_by_name_and_by_alias() -> None:
+    entries = (
+        CoreRepo(repo="Invented-Org/Named", alias=None, branches=("develop", "main"), heavy_suites=()),
+        CoreRepo(repo=None, alias="internal", branches=("main",), heavy_suites=()),
+        CoreRepo(repo="invented-org/branchless", alias=None, branches=(), heavy_suites=()),
+    )
+    found = REAL_CHAINS(entries)
+    assert found == {"invented-org/named": Chain.of(["develop", "main"]), "alias:internal": Chain.of(["main"])}
+    shipped = REAL_CHAINS()
+    assert shipped["dfxswiss/agent"] == Chain.of(["develop", "staging", "main"])
+
+
+def test_a_repository_listed_by_its_alias_takes_the_alias_chain(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A row of an alias entry carries the mapped name and the alias; the chain is found by the alias alone."""
+    repo = _repo(owner, "invented-org/mapped-internal")
+    owner.execute("UPDATE hub.core_repo SET alias = 'internal' WHERE id = %s", (repo,))
+    _pull(owner, repo, 7)
+    owner.execute("UPDATE hub.core_pull SET base = 'main' WHERE repo_id = %s", (repo,))
+    monkeypatch.setattr(jobs, "chains", lambda entries=None: {"alias:internal": Chain.of(["main"])})
+    jobs.ASSESSOR[0] = Fixed(review2="missing")
+    assert jobs.sweep(_context(hub_pool, clock)) == {"planned": 1, "recorded": 2}
+    assert [kind for kind, _, _ in _intents(owner)] == ["review_2", "status"]
+
+
+def test_a_full_pass_goes_on_where_it_stopped_and_a_short_one_starts_a_new_cycle(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With one pull request a pass: pass 1 plans #1 and the pull request closed within the hour, pass 2 goes on with
+    #2 alone (no closed read in the middle of a cycle), pass 3 finds no open one after #2 and so is short, and pass 4
+    starts a new cycle with #1 and the closed one again."""
+    monkeypatch.setattr(jobs, "SWEEP_LIMIT", 1)
+    repo = _repo(owner)
+    _pull(owner, repo, 1)
+    _pull(owner, repo, 2)
+    _pull(owner, repo, 3, state="closed", closed_at=FIXED - timedelta(minutes=5))
+    planned: list[list[int]] = []
+    recorded = store.record_new
+
+    def spy(connection: Any, pull: store.Pull, intents: Any, now: datetime, mode: str) -> list[Any]:
+        planned[-1].append(pull.view.number)
+        return recorded(connection, pull, intents, now, mode)
+
+    monkeypatch.setattr(store, "record_new", spy)
+    for _ in range(4):
+        planned.append([])
+        jobs.sweep(_context(hub_pool, clock))
+    assert planned == [[1, 3], [2], [], [1, 3]]
+
+
+def test_what_was_recorded_reads_back_as_done(owner: psycopg.Connection[Any], clock: FixedClock) -> None:
+    """Every field of `plan.Done` from the recorded rows of the head, and the head it left: a recorded intent counts as
+    carried out when it was recorded (the shadow carries nothing out)."""
+    repo = _repo(owner)
+    _pull(owner, repo, 7, head=NEXT)
+    # a check run of the head is a seen light check (`store.read_pull`: a commit status is none)
+    owner.execute(
+        "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, github_id, read_at)"
+        " VALUES (%s, %s, %s, %s, 'check_run', 'lint', 'in_progress', 1, now())",
+        (uuid7(), ORG, repo, NEXT),
+    )
+    rows = [
+        (HEAD, "status", {"description": "older head"}, 0),
+        (NEXT, "ci_dispatch", {}, 1),
+        (NEXT, "ci_recover", {}, 2),
+        (NEXT, "ci_rerun", {}, 3),
+        (NEXT, "ready", {}, 4),
+        (NEXT, "draft_hold", {"reason": "hard_fail"}, 5),
+        (NEXT, "status", {"description": "light_missing"}, 6),
+        (NEXT, "status", {"description": "held:hard_fail"}, 7),
     ]
-    found = CHAINS_OF(entries)
-    assert set(found) == {"alias:listed"}
+    for index, (head, kind, detail, minutes) in enumerate(rows):
+        owner.execute(
+            "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
+            " recorded_at) VALUES (%s, %s, %s, 7, %s, %s, %s, 'shadow', %s, %s)",
+            (uuid7(), ORG, repo, head, kind, f"{index:064x}", json.dumps(detail), FIXED + timedelta(minutes=minutes)),
+        )
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    assert pull.view.previous_head == HEAD
+    done = store.read_done(owner, pull)
+    assert done.keys == frozenset(f"{index:064x}" for index in range(len(rows)))
+    assert (done.dispatched_at, done.recovered, done.rerun_at) == (
+        FIXED + timedelta(minutes=2),
+        True,
+        FIXED + timedelta(minutes=3),
+    )
+    assert (done.transitions, done.last_transition) == (2, "draft_hold")
+    assert (done.status, done.status_writes, done.light_seen) == ("held:hard_fail", 2, True)
+
+
+def test_a_head_without_records_reads_back_as_nothing_done(owner: psycopg.Connection[Any]) -> None:
+    repo = _repo(owner)
+    _pull(owner, repo, 7)
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    done = store.read_done(owner, pull)
+    assert (done.keys, done.dispatched_at, done.recovered, done.rerun_at) == (frozenset(), None, False, None)
+    assert (done.transitions, done.last_transition, done.status, done.status_writes, done.light_seen) == (
+        0,
+        None,
+        None,
+        0,
+        False,
+    )
 
 
 def test_the_writer_may_only_read_and_insert(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]) -> None:

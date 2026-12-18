@@ -164,7 +164,27 @@ def test_release_gate_reads_the_rules_and_the_checks_of_the_head() -> None:
     runs = [{"name": "release gate", "status": "completed", "conclusion": "success", "id": 7}]
     assert _run(inputs.release_gate(FakeRead(_answers(runs=runs)), REPO, "main", HEAD)) == "success"
     assert _run(inputs.release_gate(FakeRead(_answers()), REPO, "main", HEAD)) == "missing"
+    statuses = [{"context": "release gate", "state": "success"}]
+    assert _run(inputs.release_gate(FakeRead(_answers(rules=[], statuses=statuses)), REPO, "main", HEAD)) == "success"
+
+
+def test_a_declared_gate_holds_also_when_the_ruleset_does_not_name_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 2 of #1688 at d71606b: `main` of agent declares `release gate`; a ruleset that does not require it (as on
+    2026-12-18) never makes the gate `none` - without its status on the head the release waits."""
+    assert inputs.declared("DFXswiss/agent", "main") == ("release gate",)
+    assert inputs.declared("DFXswiss/agent", "staging") == ()
+    assert inputs.declared("DFXswiss/packages", "main") == ()
+    assert _run(inputs.release_gate(FakeRead(_answers(rules=[])), REPO, "main", HEAD)) == "missing"
+    pending = [{"context": "release gate", "state": "pending"}]
+    assert _run(inputs.release_gate(FakeRead(_answers(rules=[], statuses=pending)), REPO, "main", HEAD)) == "pending"
+    monkeypatch.setattr(inputs, "DECLARED_GATES", {})
     assert _run(inputs.release_gate(FakeRead(_answers(rules=[])), REPO, "main", HEAD)) == "none"
+
+
+def test_a_run_and_a_status_of_one_context_count_the_worse() -> None:
+    runs = [{"name": "release gate", "status": "completed", "conclusion": "success", "id": 1}]
+    assert inputs.gate_state(("release gate",), runs, [{"context": "release gate", "state": "pending"}]) == "pending"
+    assert inputs.gate_state(("release gate",), runs, [{"context": "release gate", "state": "success"}]) == "success"
 
 
 @pytest.mark.parametrize(
@@ -224,7 +244,7 @@ def test_with_inputs_keeps_the_profile_and_the_gate_beside_the_facts() -> None:
 
 def test_with_inputs_without_a_file_keeps_an_empty_config() -> None:
     built = _run(inputs.with_inputs(FakeRead(_answers(rules=[])), REPO, _built()))
-    assert built.facts[inputs.KEY] == {"config": {}, "release_gate": "none"}
+    assert built.facts[inputs.KEY] == {"config": {}, "release_gate": "missing"}  # the declared gate has no status
 
 
 @pytest.mark.parametrize(
@@ -239,7 +259,7 @@ def test_with_inputs_without_a_file_keeps_an_empty_config() -> None:
 )
 def test_with_inputs_keeps_no_config_when_it_does_not_read(repo: Any, files: dict[tuple[str, str], Any]) -> None:
     built = _run(inputs.with_inputs(FakeRead(_answers(rules=[], repo=repo), files), REPO, _built()))
-    assert built.facts[inputs.KEY] == {"config": None, "release_gate": "none"}
+    assert built.facts[inputs.KEY] == {"config": None, "release_gate": "missing"}
 
 
 @pytest.mark.parametrize("where", ["repo", "file"])

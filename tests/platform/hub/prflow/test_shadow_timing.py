@@ -5,7 +5,8 @@ The job runs outside every request, but each of its statements runs in a transac
 request may need, so each one is bounded like a request's (ADR-1191 section 3). Seeded: `ENDED_OLD` closed pull
 requests outside the window (E-66 keeps them; the candidates' read must not walk them) and `ENDED_NEW` closed within
 it, both numbered below the `OPEN` open ones, and `PER_PULL` recorded intents of `HEADS` heads for each open pull
-request. The plan of the open read must use the partial index `core_pull_open_number`. Measured: both
+request. The plans of the two candidate reads must use the partial indexes `core_pull_open_number` and
+`core_pull_ended`. Measured: both
 candidate statements, the view, what was recorded and the insert of a pass's intents - every call, never an average.
 """
 
@@ -109,6 +110,8 @@ def test_every_statement_of_the_shadow_job_stays_within_100_ms(
     assert opened[0] == (repo, CLOSED + 1)
     plan = writer.execute("EXPLAIN " + store._OPEN, (store.FIRST[0], store.FIRST[1], 200)).fetchall()
     assert "core_pull_open_number" in " ".join(str(row[0]) for row in plan)
+    ended_plan = writer.execute("EXPLAIN " + store._ENDED, (now - store.ENDED_WINDOW, 200)).fetchall()
+    assert "core_pull_ended" in " ".join(str(row[0]) for row in ended_plan)
     _each_call("candidates", lambda: store.candidates(writer, 200, now))
     _each_call("candidates after", lambda: store.candidates(writer, 200, now, opened[-1]))
     middle = CLOSED + OPEN // 2

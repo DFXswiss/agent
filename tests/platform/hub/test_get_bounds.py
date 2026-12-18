@@ -343,6 +343,9 @@ BOUNDS: dict[str, str] = {
     "/v1/workgroups/{wg}/merge-grants": "capped:300",
     "/v1/workgroups/{wg}/merge-requests": "capped:600",
     "/v1/orgs/{org}/merge-freeze": ONE,
+    # ADR-1660, owner decision of 2026-12-18: every live merge manager (at most `merging.managers.MAX_LIVE`, 100) and
+    # the newest `ENDED_SHOWN` (100) ended ones, `cut` when older ended managers exist
+    "/v1/orgs/{org}/merge-managers": "capped:200",
     "/v1/workgroups/{wg}/pr-links": "paged",
     "/v1/workgroups/{wg}/pr-links/{epoch}/{tag}": ONE,
     # ADR-650: at most 1000 rows, 100 tasks and 200 sessions per task, each cut said with its `*truncated` flag
