@@ -102,8 +102,8 @@ export function useOpenCounts(org: string): OpenCountsRead {
     alive: false,
   });
   const request = useCallback(function read(): void {
+    // every caller runs while the page is open (`.finally` checks `alive` itself)
     const c = control.current;
-    if (!c.alive) return;
     // a read of this org runs: one follow-up, however many asks come before it ends
     if (c.running !== null && c.runningOrg === c.org) {
       c.queued = true;

@@ -245,14 +245,17 @@ describe('the page "Open pull requests"', () => {
     expect(oldCalls).toBe(1);
   });
 
-  it('reads nothing more and sets nothing once the page closed during a read', async () => {
+  it.each([
+    ['answer', true],
+    ['failure', false],
+  ] as const)('reads nothing more once the page closed during a read, after its %s', async (_kind, succeeds) => {
     const t = await taskWorld();
     let release: (() => void) | null = null;
     let calls = 0;
     t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
       calls += 1;
-      return new Promise((resolve) => {
-        release = () => resolve(COUNTS);
+      return new Promise((resolve, reject) => {
+        release = () => (succeeds ? resolve(COUNTS) : reject(new HubError('unavailable', 503)));
       });
     });
     mount(t, PAGES, `/o/${t.org}/open-pulls`);
