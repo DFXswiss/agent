@@ -992,13 +992,18 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Review 2 of #1687 measured 197 to 206 ms for the target filter combined with another filter (`?target=<org>&action=org.merge_freeze`, 1,000,000 rows of one target among 9,000,000): the read walked every row of the target through `audit_org_target`.
 - Since #1709 a list with `target` reads at most `agent_hub.audit.query.TARGET_SCAN` (2,000) of the target's newest rows per request and filters only them; a page the window does not fill names where the next one goes on.
 - Review 2 of #1709 found that window ordered by `seq DESC` walking `audit_pkey` backwards over another organization's newest 1,200,000 rows (97 to 257 ms, until a generic plan took the index after about ten executions).
-- The window now orders by `(- seq)`, which only `audit_org_target_newest` and, for a leaf action, `audit_org_target_action_newest` return (migration `20261218203702_audit_target_action`); the test asserts both indexes and no `audit_pkey` in the forced custom and the forced generic plan of the real statement of every combination.
+- The window now orders by `(- seq)`, which only `audit_org_target_newest` and, for a leaf action, `audit_org_target_action_newest` return (migration `20261218203702_audit_target_action`).
+- The test asserts that index and no `audit_pkey` in the forced custom and the forced generic plan (`EXPLAIN EXECUTE` with the real parameters) of 18 real statements, and times each.
+- The 18 statements: the 12 combinations as an admin's first page; behind a cursor deep in the organization's dense target the target alone, with the group `org` and with the leaf `org.merge_freeze`; a member's statement with the member clause for the organization's target, the merge request's target with `wg`, and the group behind the deep cursor.
 - Volume: `AGENT_HUB_AUDIT_TIMING_VOLUME=production`, 11,800,000 audit rows: the newest 1,180,000 of another organization, a quarter of the rest of a third one, the measured organization's own target on every odd row of the rest (its dense target, one in 20,000 `org.merge_freeze`), a merge request's target scattered over the range (400 rows), the rest over 50,000 targets.
 - Statements, the slowest of the first 5 executions on a new connection (custom plans) and of the 15 after them (prepared), in ms, before (`AGENT_HUB_AUDIT_TIMING_BASE=1`: the base's plain statement over `audit_org_target`) and after (the window).
-- Before: the organization's target alone 204.5 / 193.9, with the leaf `org.merge_freeze` 594.6 / 556.3, with the group `org` 544.3 / 562.7; every other combination at most 3.0 / 0.9.
-- After: every combination at most 7.0 / 2.0 (the leaf first 7.0, warm 1.2; the organization's target 4.0 / 2.0; the merge request's target 3.6 / 1.0); 0 of 240 executions over 100 ms.
-- Calls, 200 each after 20 warm ones, slowest / p99 / median in ms: every list with `target` (14 combinations, admin and member) at most 6.4 / 6.3 / 4.8; the merge-manager routes at most 5.0 per call but one new manager at 55.1, a single outlier (p99 5.0); 0 of 3,800 over 100 ms.
-- The committed default (`CI_AUDIT_ROWS`, 2,000,000 rows) on 4 cores: before up to 238.6 ms, after at most 4.4 ms per statement and 6.0 ms per call.
+- Before, first pages: the organization's target alone 206.4 / 193.6, with the leaf 551.7 / 575.4, with the group 561.7 / 580.3; every other combination at most 3.4 / 0.8.
+- Before, deep cursor: with the group 2,435.3 / 523.6, with the leaf 507.6 / 564.5, the target alone 1.6 / 0.9.
+- Before, member: the organization's target 2,078.7 / 2,057.9, the group behind the deep cursor 351.3 / 621.1, the merge request's target with `wg` 3.5 / 0.7.
+- After: every one of the 18 at most 4.7 / 2.3 (first pages at most 4.7 / 2.3, deep cursor at most 4.0 / 2.1, member at most 2.7 / 1.3); 0 of 360 executions over 100 ms.
+- Calls, 200 each after 20 warm ones, slowest / p99 / median in ms: 12 first pages as an admin at most 6.9 / 6.5 / 4.9, 2 as a member at most 4.7 / 4.7 / 3.6, next pages (`before` the deep cursor) as an admin at most 6.1 / 5.9 / 4.9 and as a member 5.6 / 5.3 / 3.4.
+- The merge-manager routes in the same run at most 7.8 / 6.7 / 3.6; 0 of 4,600 calls over 100 ms.
+- The committed default (`CI_AUDIT_ROWS`, 2,000,000 rows, 8 cores): before up to 356.1 ms (the member's organization target), after at most 4.4 ms per statement and 7.2 ms per call.
 - Measured: 2026-12-18 by #1709 at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `tests/platform/hub/merging/test_merge_managers_timing.py` on a work VM with 8 cores and PostgreSQL 16.
 
 ## Partly measured
