@@ -27,6 +27,7 @@
 // frame's scrollable area there.
 import '../../core/i18n/lazy/calm';
 import type { ReactNode } from 'react';
+import type { ListId } from '../../core/lists/ids';
 import { useI18n } from '../i18n';
 import type { RowAttributes } from '../lists/WindowedList';
 import { OVERVIEW_LIMIT } from './Overview';
@@ -95,6 +96,9 @@ export interface ResponsiveTableProps<T> {
   readonly empty?: ReactNode;
   /** The test id of the table; its rows are `<testId>.row`, cells `<testId>.cell`, sort buttons `<testId>.sort`. */
   readonly testId?: string;
+  /** The id of a shared list (`core/lists/ids.ts`) whose window this table shows: the table carries `data-list` and its
+   *  body the rows shown and given (`data-shown`, `data-total`), as `WindowedList` marks its rows for the volume checks. */
+  readonly listId?: ListId;
 }
 
 /** The classes of a link in a `title` cell that makes the whole row its target (the row is its positioned box). */
@@ -254,6 +258,7 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
       }`}
       data-testid={testId}
       data-layout={kit ? 'card' : 'stacked'}
+      {...(props.listId !== undefined && { 'data-list': props.listId })}
     >
       <thead
         role="rowgroup"
@@ -304,6 +309,7 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
         role="rowgroup"
         className={kit ? 'flex min-w-0 flex-col md:table-row-group' : 'flex min-w-0 flex-col gap-2 md:table-row-group'}
         data-calm-list=""
+        {...(props.listId !== undefined && { 'data-shown': shown.length, 'data-total': rows.length })}
       >
         {shown.length === 0 && props.empty !== undefined && (
           <tr role="row" className="flex px-4 py-2 md:table-row md:p-0" data-testid={`${testId}.empty`}>

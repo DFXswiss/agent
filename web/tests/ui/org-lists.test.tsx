@@ -15,7 +15,7 @@ import type { MemberRow } from '../../src/core/org/members';
 import type { WorkgroupRow } from '../../src/core/org/workgroups';
 import type { PlatformInviteRow } from '../../src/core/platform/invites';
 import { DEVICE_MAX_ROWS, DeviceList, deviceListRows } from '../../src/ui/screens/devices/DevicesScreen';
-import { MAX_ROWS, PAGE, sameValue } from '../../src/ui/screens/members/lists';
+import { MAX_ROWS, sameValue } from '../../src/ui/screens/members/lists';
 import { MemberList } from '../../src/ui/screens/members/MembersScreen';
 import { InviteList } from '../../src/ui/screens/members/OpenInvites';
 import { PlatformInviteRows } from '../../src/ui/screens/platform-invites/PlatformInvitesScreen';
@@ -231,9 +231,16 @@ describe('organization lists at volume', () => {
     }));
     const loadMore = vi.fn();
     const view = show(<PlatformInviteRows rows={rows} busy={false} onRevoke={() => undefined} />);
-    expect(shown('platform-invites.rows').rows).toBe(2 * PAGE);
-    showAll('platform-invites.rows');
-    expect(shown('platform-invites.rows').rows).toBe(MAX_ROWS);
+    const invites = () => screen.getAllByTestId('platform-invites.item');
+    expect(invites()).toHaveLength(MAX_ROWS);
+    // the card table marks its window as the shared list `platform-invites` (the volume checks read it)
+    const table = screen.getByTestId('platform-invites.table');
+    expect(table).toHaveAttribute('data-list', 'platform-invites');
+    expect(table.querySelector('[data-shown]')).toHaveAttribute('data-shown', String(MAX_ROWS));
+    for (let i = 0; i < 20 && screen.queryByTestId('platform-invites.rows.below') !== null; i += 1)
+      fireEvent.click(screen.getByTestId('platform-invites.rows.below'));
+    expect(invites()).toHaveLength(MAX_ROWS);
+    expect(invites().at(-1)).toHaveAttribute('data-invite', rows.at(-1)!.invite_id);
     view.unmount();
     show(
       <PlatformInviteRows

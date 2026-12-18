@@ -725,6 +725,7 @@ export function WorkgroupList(props: {
           onSort={sorted.onSort}
           rowAttributes={workgroupAttributes}
           empty={t('workgroups.empty')}
+          listId="workgroups"
           testId="workgroups.list"
         />
       </Card>

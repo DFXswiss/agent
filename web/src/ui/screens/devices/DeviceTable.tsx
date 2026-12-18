@@ -162,6 +162,7 @@ export function DeviceTable(props: {
           sort={sorted.sort}
           onSort={sorted.onSort}
           rowAttributes={rowAttributes}
+          listId="devices"
           testId="devices.table"
         />
       </Card>

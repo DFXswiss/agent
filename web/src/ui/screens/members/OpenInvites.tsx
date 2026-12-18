@@ -104,6 +104,7 @@ export function InviteList(props: {
           sort={sorted.sort}
           onSort={sorted.onSort}
           rowAttributes={() => ({ 'data-testid': `${prefix}.item` })}
+          listId={prefix}
           testId={`${prefix}.rows`}
         />
       )}

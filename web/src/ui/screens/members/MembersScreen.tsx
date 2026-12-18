@@ -364,6 +364,7 @@ export function MemberList(props: MemberTableProps) {
           onSort={sorted.onSort}
           rowAttributes={memberAttributes}
           empty={t('members.empty')}
+          listId="members"
           testId="members.list"
         />
       </Card>

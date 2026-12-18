@@ -5,7 +5,6 @@
   "expiry": "Expires after",
   "create.open": "Create platform invitation",
   "create.submit": "Create invitation",
-  "cancel": "Cancel",
   "result.title": "New platform invitation",
   "result.warning": "Pass this link or code on confidentially. It is shown only once.",
   "copy-link": "Copy link",
@@ -24,5 +23,13 @@
   "state.revoked": "Revoked",
   "state.expired": "Expired",
   "revoke": "Revoke",
-  "list.truncated": "The hub sent only the newest invitations of a longer list."
+  "list.truncated": "The hub sent only the newest invitations of a longer list.",
+  "column.invite": "Invitation",
+  "column.state": "State",
+  "column.created": "Created",
+  "column.expires": "Expires",
+  "column.note": "Outcome",
+  "column.actions": "Actions",
+  "list.above": "{count} invitations above – show",
+  "list.more": "{count} more invitations – show"
 }

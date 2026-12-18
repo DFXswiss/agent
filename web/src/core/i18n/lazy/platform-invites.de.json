@@ -5,7 +5,6 @@
   "expiry": "Gültig für",
   "create.open": "Plattform-Einladung erstellen",
   "create.submit": "Einladung erstellen",
-  "cancel": "Abbrechen",
   "result.title": "Neue Plattform-Einladung",
   "result.warning": "Geben Sie diesen Link oder Code vertraulich weiter. Er wird nur einmal angezeigt.",
   "copy-link": "Link kopieren",
@@ -24,5 +23,13 @@
   "state.revoked": "Widerrufen",
   "state.expired": "Abgelaufen",
   "revoke": "Widerrufen",
-  "list.truncated": "Der Hub hat nur die neuesten Einladungen einer längeren Liste gesendet."
+  "list.truncated": "Der Hub hat nur die neuesten Einladungen einer längeren Liste gesendet.",
+  "column.invite": "Einladung",
+  "column.state": "Zustand",
+  "column.created": "Erstellt",
+  "column.expires": "Läuft ab",
+  "column.note": "Ergebnis",
+  "column.actions": "Aktionen",
+  "list.above": "{count} Einladungen darüber – anzeigen",
+  "list.more": "{count} weitere Einladungen – anzeigen"
 }

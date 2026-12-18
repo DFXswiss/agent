@@ -2,9 +2,10 @@
 // comes from the verified platform log; anyone else gets a neutral "not available" page (06-web.md section 12.6,
 // without revealing more). An inviter creates an invitation – the code is drawn in the browser and only its ID and the
 // validity in hours are sent; the hub sets the expiry – and sees the link `<origin>/invite#<code>` and the code once (copy buttons, confidentiality
-// warning); the list shows open, used, revoked and expired invitations, open ones can be revoked. The rows are a
-// `WindowedList` (ADR-086 section 1: at most `MAX_ROWS` rendered) over the hub's list read page by page ("Load more");
-// a capped answer of an old hub says so.
+// warning); the list shows open, used, revoked and expired invitations, open ones can be revoked. In the DFX Work design
+// (the prototype's `invitesPage`): the card of the new invitation, the form card and the card table of the invitations,
+// windowed (`useRowWindow`: at most `MAX_ROWS` rendered, ADR-086 section 1) over the hub's list read page by page
+// ("Load more"); a capped answer of an old hub says so.
 import '../../../core/i18n/lazy/platform-invites';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { formatEventTime, localTimeZone } from '../../../core/i18n';
@@ -19,24 +20,28 @@ import {
   revokePlatformInvite,
   USER_EXPIRY_HOURS,
 } from '../../../core/platform/invites';
+import { Card } from '../../calm/Card';
 import { CopyButton } from '../../calm/CopyButton';
+import { Page, PageHead } from '../../calm/Page';
+import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
+import { RowMenu } from '../../calm/RowMenu';
+import { SHORT_ID, ShortId } from '../../calm/ShortId';
+import { StateLabel } from '../../calm/StateLabel';
+import type { Tone } from '../../calm/tone';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { NotAvailable } from '../errors/pages';
 import { useNow } from '../../countdown/useNow';
-import { WindowedList } from '../../lists/WindowedList';
-import { BUTTON, PRIMARY } from '../members/ActionDialog';
-import { MAX_ROWS, PAGE, sameValue } from '../members/lists';
+import { PRIMARY } from '../members/ActionDialog';
+import { useRowWindow } from '../members/lists';
 import { usePagedList } from '../members/usePagedList';
+import { WindowMoves } from '../members/WindowMoves';
 import { ExpirySelect } from '../devices/parts';
 import { useInviter } from './useInviter';
-import { PAGE as PAGE_FRAME } from '../../calm/Page';
 
-function CreateForm(props: {
-  readonly onCreated: (created: PreparedPlatformInvite) => void;
-  readonly onCancel: () => void;
-}) {
+/** The card "Create platform invitation" (the prototype's form card): the validity and "Create invitation". */
+function CreateForm(props: { readonly onCreated: (created: PreparedPlatformInvite) => void }) {
   const { app, origin } = useAppEnv();
   const { t, error } = useI18n();
   const [hours, setHours] = useState<number>(USER_EXPIRY_HOURS);
@@ -60,124 +65,102 @@ function CreateForm(props: {
     }
   };
   return (
-    <form
-      className="flex flex-col gap-4 rounded-lg border border-gray-200 p-4"
-      onSubmit={(event) => {
-        event.preventDefault();
-        void submit();
-      }}
-      data-testid="platform-invites.form"
-    >
-      <ExpirySelect
-        label={t('platform-invites.expiry')}
-        disabled={attempted}
-        value={hours}
-        onChange={setHours}
-        testId="platform-invites.expiry"
-      />
-      {code !== null && (
-        <p role="alert" className="text-red-800" data-testid="platform-invites.error" data-code={code}>
-          {error(code).title}
-        </p>
-      )}
-      <div className="flex flex-wrap gap-4">
+    <Card title={t('platform-invites.create.open')} testId="platform-invites.create">
+      <form
+        className="flex min-w-0 flex-wrap items-end gap-4 px-4 pb-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void submit();
+        }}
+        data-testid="platform-invites.form"
+      >
+        <ExpirySelect
+          label={t('platform-invites.expiry')}
+          disabled={attempted}
+          value={hours}
+          onChange={setHours}
+          testId="platform-invites.expiry"
+        />
         <button type="submit" className={PRIMARY} disabled={busy} data-testid="platform-invites.submit">
           {t('platform-invites.create.submit')}
         </button>
-        <button type="button" className={BUTTON} onClick={props.onCancel} data-testid="platform-invites.cancel">
-          {t('platform-invites.cancel')}
-        </button>
-      </div>
-    </form>
+        {code !== null && (
+          <p
+            role="alert"
+            className="basis-full text-sm text-red-800"
+            data-testid="platform-invites.error"
+            data-code={code}
+          >
+            {error(code).title}
+          </p>
+        )}
+      </form>
+    </Card>
   );
 }
 
+/** The card "New platform invitation": the link and the code once, each with its copy button, and "Done". */
 function Result(props: { readonly created: PreparedPlatformInvite; readonly onDone: () => void }) {
   const { created } = props;
   const { t } = useI18n();
   return (
-    <section
-      className="flex flex-col gap-4 rounded-lg border border-amber-400 bg-amber-50 p-4"
-      data-testid="platform-invites.result"
-    >
-      <h2 className="font-semibold">{t('platform-invites.result.title')}</h2>
-      <p role="note" data-testid="platform-invites.warning">
-        {t('platform-invites.result.warning')}
-      </p>
-      <p className="break-all font-mono text-sm" data-testid="platform-invites.link">
-        {created.link}
-      </p>
-      <CopyButton
-        text={created.link}
-        label={t('platform-invites.copy-link')}
-        copiedLabel={t('platform-invites.copied')}
-        testId="platform-invites.copy-link"
-      />
-      <p className="font-mono text-lg" data-testid="platform-invites.code">
-        {created.code}
-      </p>
-      <CopyButton
-        text={created.code}
-        label={t('platform-invites.copy-code')}
-        copiedLabel={t('platform-invites.copied')}
-        testId="platform-invites.copy-code"
-      />
-      <button type="button" className={PRIMARY} onClick={props.onDone} data-testid="platform-invites.done">
-        {t('platform-invites.done')}
-      </button>
-    </section>
-  );
-}
-
-/** What an invitation row shows. */
-interface InviteEntry {
-  readonly row: PlatformInviteRow;
-  readonly busy: boolean;
-  readonly onRevoke: (id: string) => void;
-}
-
-function InviteRowView({ item }: { readonly item: InviteEntry }) {
-  const { row } = item;
-  const { t, locale } = useI18n();
-  const now = useNow(false);
-  const time = (text: string) => formatEventTime(Date.parse(text), { locale, timeZone: localTimeZone(), now });
-  return (
-    <>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="rounded bg-gray-100 px-2 text-sm" data-testid="platform-invites.item.state">
-          {t(`platform-invites.state.${row.state}`)}
-        </span>
-        <span className="text-sm">{t('platform-invites.list.created', { time: time(row.created_at) })}</span>
-        <span className="text-sm">{t('platform-invites.list.expires', { time: time(row.expires_at) })}</span>
-      </div>
-      <div className="flex flex-wrap items-center gap-2 text-sm text-gray-700">
-        {row.used_at !== null && <span>{t('platform-invites.list.used', { time: time(row.used_at) })}</span>}
-        {row.revoked_at !== null && <span>{t('platform-invites.list.revoked', { time: time(row.revoked_at) })}</span>}
-        {row.registered && row.used_at === null && <span>{t('platform-invites.list.registered')}</span>}
-      </div>
-      {row.state === 'open' && (
-        <button
-          type="button"
-          className={`${BUTTON} self-start`}
-          disabled={item.busy}
-          onClick={() => item.onRevoke(row.invite_id)}
-          data-testid="platform-invites.item.revoke"
+    <Card title={t('platform-invites.result.title')} testId="platform-invites.result">
+      <div className="flex min-w-0 flex-col gap-4 px-4 pb-4">
+        <p role="note" className="text-sm" data-testid="platform-invites.warning">
+          {t('platform-invites.result.warning')}
+        </p>
+        <p
+          className="break-all rounded-[10px] border border-gray-200 bg-gray-50 px-3 py-2 font-mono text-sm"
+          data-testid="platform-invites.link"
         >
-          {t('platform-invites.revoke')}
-        </button>
-      )}
-    </>
+          {created.link}
+        </p>
+        <p
+          className="break-all rounded-[10px] border border-gray-200 bg-gray-50 px-3 py-2 font-mono text-sm"
+          data-testid="platform-invites.code"
+        >
+          {created.code}
+        </p>
+        <div className="flex flex-wrap items-center gap-2">
+          <CopyButton
+            text={created.link}
+            label={t('platform-invites.copy-link')}
+            copiedLabel={t('platform-invites.copied')}
+            testId="platform-invites.copy-link"
+          />
+          <CopyButton
+            text={created.code}
+            label={t('platform-invites.copy-code')}
+            copiedLabel={t('platform-invites.copied')}
+            testId="platform-invites.copy-code"
+          />
+          <button type="button" className={PRIMARY} onClick={props.onDone} data-testid="platform-invites.done">
+            {t('platform-invites.done')}
+          </button>
+        </div>
+      </div>
+    </Card>
   );
 }
 
-const inviteKey = (entry: InviteEntry) => entry.row.invite_id;
-const inviteAttributes = (entry: InviteEntry) => ({
+/** The ring of an invitation's state (the prototype's `inviteRing`). */
+const STATE_TONE: Readonly<Record<PlatformInviteRow['state'], Tone>> = {
+  open: 'busy',
+  used: 'good',
+  revoked: 'neutral',
+  expired: 'bad',
+};
+
+const inviteKey = (row: PlatformInviteRow) => row.invite_id;
+const inviteAttributes = (row: PlatformInviteRow) => ({
   'data-testid': 'platform-invites.item',
-  'data-invite': entry.row.invite_id,
-  'data-state': entry.row.state,
+  'data-invite': row.invite_id,
+  'data-state': row.state,
 });
 
-/** The invitation rows in the hub's order (newest first), windowed, with "Load more" of the hub's next page. */
+/** The invitation rows in the hub's order (newest first) as the design's card table – the invitation, its state, when
+ *  it was made, when it expires, what became of it and "Revoke" of an open one in the row's menu –, windowed
+ *  (`useRowWindow`), with "Load more" of the hub's next page. */
 export function PlatformInviteRows(props: {
   readonly rows: readonly PlatformInviteRow[];
   readonly busy: boolean;
@@ -185,22 +168,110 @@ export function PlatformInviteRows(props: {
   readonly paging?: ListPaging;
 }) {
   const { rows, busy, onRevoke, paging } = props;
-  const entries = useMemo(() => rows.map((row): InviteEntry => ({ row, busy, onRevoke })), [rows, busy, onRevoke]);
+  const { t, locale } = useI18n();
+  const now = useNow(false);
+  const columns = useMemo((): readonly Column<PlatformInviteRow>[] => {
+    const time = (text: string) => (
+      <time dateTime={text}>{formatEventTime(Date.parse(text), { locale, timeZone: localTimeZone(), now })}</time>
+    );
+    return [
+      {
+        id: 'invite',
+        header: t('platform-invites.column.invite'),
+        kind: 'title',
+        cell: (row) => <ShortId id={row.invite_id} testId="platform-invites.item.id" />,
+      },
+      {
+        id: 'state',
+        header: t('platform-invites.column.state'),
+        kind: 'status',
+        cell: (row) => (
+          <StateLabel
+            label={t(`platform-invites.state.${row.state}`)}
+            tone={STATE_TONE[row.state]}
+            code={row.state}
+            testId="platform-invites.item.state"
+          />
+        ),
+      },
+      {
+        id: 'created',
+        header: t('platform-invites.column.created'),
+        kind: 'time',
+        cell: (row) => time(row.created_at),
+      },
+      {
+        id: 'expires',
+        header: t('platform-invites.column.expires'),
+        kind: 'extra',
+        cell: (row) => time(row.expires_at),
+      },
+      {
+        id: 'note',
+        header: t('platform-invites.column.note'),
+        kind: 'extra',
+        cell: (row) =>
+          row.used_at !== null
+            ? t('platform-invites.list.used', {
+                time: formatEventTime(Date.parse(row.used_at), { locale, timeZone: localTimeZone(), now }),
+              })
+            : row.revoked_at !== null
+              ? t('platform-invites.list.revoked', {
+                  time: formatEventTime(Date.parse(row.revoked_at), { locale, timeZone: localTimeZone(), now }),
+                })
+              : row.registered
+                ? t('platform-invites.list.registered')
+                : null,
+      },
+      {
+        id: 'menu',
+        header: t('platform-invites.column.actions'),
+        kind: 'menu',
+        cell: (row) =>
+          row.state === 'open' ? (
+            <RowMenu
+              name={row.invite_id.slice(0, SHORT_ID)}
+              items={[
+                {
+                  id: 'revoke',
+                  label: t('platform-invites.revoke'),
+                  onSelect: () => onRevoke(row.invite_id),
+                  disabled: busy,
+                  danger: true,
+                  testId: 'platform-invites.item.revoke',
+                },
+              ]}
+              testId="platform-invites.item.menu"
+            />
+          ) : null,
+      },
+    ];
+  }, [t, locale, now, busy, onRevoke]);
+  const window = useRowWindow(rows);
   return (
-    <WindowedList
-      listId="platform-invites"
-      items={entries}
-      getKey={inviteKey}
-      Row={InviteRowView}
-      same={sameValue}
-      newest="start"
-      page={PAGE}
-      maxRows={MAX_ROWS}
-      testId="platform-invites.rows"
-      rowClassName="flex flex-col gap-1 border-b border-gray-200 py-4"
-      rowAttributes={inviteAttributes}
-      {...(paging !== undefined && { hasMore: paging.hasMore, loading: paging.loading, onLoadMore: paging.loadMore })}
-    />
+    <>
+      {rows.length > 0 && (
+        <ResponsiveTable
+          label={t('platform-invites.list.title')}
+          columns={columns}
+          rows={window.rows}
+          limit={window.rows.length}
+          getKey={inviteKey}
+          rowAttributes={inviteAttributes}
+          listId="platform-invites"
+          testId="platform-invites.table"
+        />
+      )}
+      <div className="px-4 empty:hidden [&:not(:empty)]:py-4">
+        <WindowMoves
+          window={window}
+          above="platform-invites.list.above"
+          below="platform-invites.list.more"
+          {...(paging !== undefined && { paging })}
+          testId="platform-invites.rows"
+        />
+      </div>
+    </>
   );
 }
 
@@ -232,25 +303,29 @@ function InviteList({ version }: { readonly version: number }) {
   const code = failed ?? list.code;
   const rows = list.rows ?? NO_ROWS;
   return (
-    <section className="flex flex-col gap-2" data-testid="platform-invites.list">
-      <h2 className="font-semibold">{t('platform-invites.list.title')}</h2>
+    <Card title={t('platform-invites.list.title')} count={rows.length} testId="platform-invites.list">
       {code !== null && (
-        <p role="alert" className="text-red-800" data-testid="platform-invites.list.error" data-code={code}>
+        <p
+          role="alert"
+          className="px-4 pb-2 text-sm text-red-800"
+          data-testid="platform-invites.list.error"
+          data-code={code}
+        >
           {error(code).title}
         </p>
       )}
       {list.rows !== null && rows.length === 0 && (
-        <p className="text-gray-600" data-testid="platform-invites.list.empty">
+        <p className="px-4 pb-4 text-sm text-gray-600" data-testid="platform-invites.list.empty">
           {t('platform-invites.list.empty')}
         </p>
       )}
       {list.truncated && (
-        <p className="rounded bg-gray-100 p-4 text-gray-800" role="note" data-testid="platform-invites.list.truncated">
+        <p className="px-4 pb-2 text-sm text-gray-700" role="note" data-testid="platform-invites.list.truncated">
           {t('platform-invites.list.truncated')}
         </p>
       )}
       <PlatformInviteRows rows={rows} busy={busy} onRevoke={revoke} paging={list.paging} />
-    </section>
+    </Card>
   );
 }
 
@@ -263,7 +338,6 @@ export function PlatformInvitesScreen() {
   useEffect(() => {
     if (inviter === null && activeOrg !== null) app.tasks.refreshLog(activeOrg).catch(() => false);
   }, [app, inviter, activeOrg]);
-  const [mode, setMode] = useState<'closed' | 'form'>('closed');
   const [created, setCreated] = useState<PreparedPlatformInvite | null>(null);
   const [version, setVersion] = useState(0);
   if (inviter === null)
@@ -274,31 +348,22 @@ export function PlatformInvitesScreen() {
     );
   // anyone without the right sees the neutral "not available" page (06-web.md section 12.6)
   if (!inviter) return <NotAvailable testId="platform-invites.forbidden" />;
+  // the prototype's page: the new invitation once, the form card, the card table of the invitations
   return (
-    <main className={PAGE_FRAME} data-testid="platform-invites.screen">
-      <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('platform-invites.title')}</h1>
+    <Page
+      head={<PageHead title={t('platform-invites.title')} testId="platform-invites" />}
+      testId="platform-invites.screen"
+    >
       {created !== null && <Result created={created} onDone={() => setCreated(null)} />}
-      {created === null && mode === 'closed' && (
-        <button
-          type="button"
-          className={`${PRIMARY} self-start`}
-          onClick={() => setMode('form')}
-          data-testid="platform-invites.open"
-        >
-          {t('platform-invites.create.open')}
-        </button>
-      )}
-      {created === null && mode === 'form' && (
-        <CreateForm
-          onCreated={(invite) => {
-            setCreated(invite);
-            setMode('closed');
-            setVersion((n) => n + 1);
-          }}
-          onCancel={() => setMode('closed')}
-        />
-      )}
+      {/* a new form per invitation: the next one draws its own code */}
+      <CreateForm
+        key={version}
+        onCreated={(invite) => {
+          setCreated(invite);
+          setVersion((n) => n + 1);
+        }}
+      />
       <InviteList version={version} />
-    </main>
+    </Page>
   );
 }

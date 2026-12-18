@@ -433,6 +433,7 @@ export function InviteStatuses({
           sort={sorted.sort}
           onSort={sorted.onSort}
           rowAttributes={statusAttributes}
+          listId="members.invites"
           testId="members.invites.rows"
         />
       )}
