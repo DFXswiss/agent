@@ -670,7 +670,11 @@ describe('task list and home', () => {
     // the rows are the card table of the design (title, state, last activity), as on the Tasks page: no owner column
     expect(screen.getByTestId('tasks.list')).toHaveAttribute('data-layout', 'card');
     expect(screen.queryByTestId('tasks.row.owner')).toBeNull();
-    expect(screen.getAllByTestId('tasks.row.open')[0]!.getAttribute('href')).toContain('?tab=details');
+    // a row opens its task in the preview, as on the Tasks page (here its dialog: below 1100 px); "Open task" there
+    fireEvent.click(screen.getAllByTestId('tasks.row.select')[0]!);
+    const dialog = screen.getByTestId('tasks.preview-dialog');
+    expect(within(dialog).getByTestId('tasks.preview.open').getAttribute('href')).toContain('?tab=details');
+    fireEvent.click(within(dialog).getByTestId('tasks.preview-dialog.cancel'));
     expect(screen.getAllByTestId('tasks.row.title')[1]).toHaveAttribute('data-status', 'missing');
     // the last activity is a relative time without milliseconds; its button shows the exact time (C7) and stands
     // beside the row's link, never inside it

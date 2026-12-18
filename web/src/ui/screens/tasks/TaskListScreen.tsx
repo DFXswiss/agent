@@ -174,6 +174,9 @@ export function TaskListScreen() {
           state={null}
           // the card table of the DFX Work design, as the Tasks page (title, state, last activity: one workgroup)
           layout="list"
+          // a row shows its task in the preview, as on the Tasks page: its facts (the ticket fields, "No PR") stand
+          // there, not in the row
+          preview
           limit={OVERVIEW_LIMIT}
           empty={<p className="text-gray-600">{t('tasks.empty')}</p>}
         />
@@ -258,6 +261,7 @@ function AllTasks({ org, wg, name }: { readonly org: string; readonly wg: string
             githubOrg={tickets.githubOrg}
             githubRepo={tickets.githubRepo}
             layout="list"
+            preview
             empty={
               filtered ? (
                 <p className="text-gray-700">{t('tasks.overview.no-match')}</p>

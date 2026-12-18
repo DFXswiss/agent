@@ -656,13 +656,19 @@ function PreviewFacts({ item, className }: { readonly item: TaskItemData; readon
         <span data-testid="tasks.preview.repo">{repository ?? none}</span>
       </Fact>
       <Fact label={t('tasks.preview.pull')}>
-        {/* the hub's numbers of the linked pull requests; "No PR" in words (what it means on hover) */}
-        <span data-testid="tasks.preview.pulls" data-links={links} {...(noPr !== null && { title: noPr })}>
-          {links > 0
-            ? t('tasks.preview.pulls', { count: links, open: row.pr_open ?? 0 })
-            : noPr !== null
-              ? t('tasks.no-pr')
-              : none}
+        {/* the hub's numbers of the linked pull requests; for a task whose time has come (`no_pr_at`) "No PR" as a
+            quiet control that shows what it means and since when on a press (C7: by keyboard and by touch, no
+            tooltip) */}
+        <span data-testid="tasks.preview.pulls" data-links={links}>
+          {links > 0 ? (
+            t('tasks.preview.pulls', { count: links, open: row.pr_open ?? 0 })
+          ) : noPr !== null ? (
+            <Disclosure inline summary={t('tasks.no-pr')} testId="tasks.row.no_pr">
+              {noPr}
+            </Disclosure>
+          ) : (
+            none
+          )}
         </span>
       </Fact>
       {figures !== null && (

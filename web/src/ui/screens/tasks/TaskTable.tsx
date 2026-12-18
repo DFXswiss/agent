@@ -592,15 +592,26 @@ export function TaskTable({
         // tasks"; the rows with every fact elsewhere: the landing page of a workgroup)
         items.length > 0 &&
         (layout === 'list' ? (
-          <TaskCardTable
-            items={items.slice(0, limit)}
-            showWorkgroup={showWorkgroup}
-            owner={owner}
-            card={card}
-            since={since}
-            taskKeys={taskKeys}
-            testId="tasks.list"
-          />
+          // with the preview (the landing page of a workgroup): beside the table from 1100 px, as its dialog below
+          <div
+            className={
+              withPreview ? 'grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(320px,400px)] items-start gap-6' : ''
+            }
+            data-testid="tasks.list-layout"
+          >
+            <TaskCardTable
+              items={items.slice(0, limit)}
+              showWorkgroup={showWorkgroup}
+              owner={owner}
+              card={card}
+              since={since}
+              taskKeys={taskKeys}
+              testId="tasks.list"
+              {...(withPreview && { selected: current?.row.task_id ?? null, onSelect: setChosen })}
+              {...(inDialog && { onSelect: setDialogTask })}
+            />
+            {withPreview && current !== undefined && <TaskPreview item={current} />}
+          </div>
         ) : (
           <OverviewList
             items={items}
