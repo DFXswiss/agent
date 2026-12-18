@@ -10,11 +10,13 @@ form is a visible failure (`RuleMissing`, `decision_missing test_rule`), never a
 (`resources._tokens`: quotes, operators, sub-shells, redirections, comments, here-documents, command and process
 substitutions), drops the prefixes the declarations drop (`resources._strip`: `VAR=value`, `sudo`, `env`, `timeout`,
 `npx`, `uv run`, ..., and `xargs` with its options) and follows `bash -c TEXT` (any shell, also `-lc` and
-`-o pipefail -c`) and every substitution outside double quotes (inside them the tokenizer keeps it as text, a limit
-of ADR-1594) up to `resources.MAX_DEPTH`. It answers the first simple command the rule names, or None. No text is
-searched: a quoted argument of another command is no command (`grep -rn "pytest" docs`), a command that cannot be
-split (an open quote) is none. `refusal` is the message of the tool error `params_invalid` that `WorkVms` answers
-before any VM is used or started, so the development VM is neither started nor enlarged for it.
+`-o pipefail -c`) and every substitution up to `resources.MAX_DEPTH`: `$(...)`, `<(...)` and `>(...)` through the
+tokenizer, and a backtick substitution or a `$(...)` inside double quotes, which the tokenizer keeps as text, through
+`hidden` (with the tokenizer's helpers for parentheses and here-documents). It answers the first simple command the
+rule names, or None. No text is searched: a quoted argument of another command is no command (`grep -rn "pytest"
+docs`), a command that cannot be split (an open quote) is none. `refusal` is the message of the tool error
+`params_invalid` that `WorkVms` answers before any VM is used or started, so the development VM is neither started
+nor enlarged for it.
 
 A test the rule names is refused only where `test.run` would take it: a command of a public repository stays in the
 development VM (`public_ci.decide` answers a refusal for it), because `test.run` refuses that repository
@@ -184,6 +186,83 @@ def program(command: str, rule: Rule, depth: int = 0) -> str | None:
             skip = True
         else:
             words.append(token)
+    return _substituted(command, rule, depth)
+
+
+def _substituted(command: str, rule: Rule, depth: int) -> str | None:
+    """The first test program of a substitution the tokenizer keeps as text (`hidden`)."""
+    for part in hidden(command):
+        named = program(part, rule, depth + 1)
+        if named is not None:
+            return named
+    return None
+
+
+def hidden(command: str) -> list[str]:  # noqa: PLR0912 - one branch per kind of character, as `resources._tokens`
+    """The commands of the substitutions the shell runs but `resources._tokens` keeps as text: a backtick substitution
+    (`` `pytest` ``, also inside double quotes) and a `$(...)` inside double quotes (`"$(pytest)"`, to its matching
+    parenthesis, `resources._matching`). What the shell does not run is skipped: single-quoted text, a character after
+    a backslash (`` \\`pytest\\` `` is a word), a comment (`#` at the start of a word outside quotes, to the line end)
+    and the text lines of a here-document (`resources._HEREDOC`, `resources._past_bodies`; also of an unquoted
+    delimiter, whose substitutions the shell would run: a limit of ADR-1594). An open quote or backtick ends the scan
+    (the shell refuses such a line)."""
+    found: list[str] = []
+    heredocs: list[tuple[str, bool]] = []
+    double = False
+    word_start = True
+    index, length = 0, len(command)
+    while index < length:
+        char = command[index]
+        if char == "\\":
+            index += 2
+            word_start = False
+        elif char == "'" and not double:
+            end = command.find("'", index + 1)
+            if end < 0:
+                break
+            index, word_start = end + 1, False
+        elif char == '"':
+            double, word_start = not double, False
+            index += 1
+        elif char == "`":
+            closing = _backtick_end(command, index + 1)
+            if closing is None:
+                break
+            found.append(command[index + 1 : closing])
+            index, word_start = closing + 1, False
+        elif double and command.startswith("$(", index) and not command.startswith("$((", index):
+            matching = resources._matching(command, index + 1)
+            if matching is None:
+                break
+            found.append(command[index + 2 : matching])
+            index = matching + 1
+        elif double:
+            index += 1
+        elif char == "#" and word_start:
+            newline = command.find("\n", index)
+            index = length if newline < 0 else newline
+        elif char == "\n":
+            index, word_start = resources._past_bodies(command, index + 1, heredocs), True
+            heredocs = []
+        elif command.startswith("<<", index) and (match := resources._HEREDOC.match(command, index)) is not None:
+            heredocs.append((next(text for text in match.groups()[1:] if text is not None), match[1] == "-"))
+            index, word_start = match.end(), False
+        else:
+            word_start = char in " \t;&|()<>"
+            index += 1
+    return found
+
+
+def _backtick_end(command: str, start: int) -> int | None:
+    """The index of the backtick that closes the one before `start` (an escaped backtick inside it is text)."""
+    index = start
+    while index < len(command):
+        if command[index] == "\\":
+            index += 2
+            continue
+        if command[index] == "`":
+            return index
+        index += 1
     return None
 
 
