@@ -51,7 +51,7 @@ export function RangeSwitch(props: {
           role="radio"
           aria-checked={index === chosen}
           tabIndex={index === stop ? 0 : -1}
-          className={`inline-flex min-h-10 min-w-11 items-center justify-center whitespace-nowrap rounded-[6px] px-3 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-9 ${
+          className={`inline-flex min-h-11 min-w-11 items-center justify-center whitespace-nowrap rounded-[6px] px-3 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-9 ${
             index === chosen ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-600 hover:text-gray-900'
           }`}
           onClick={() => onChange(item.id)}

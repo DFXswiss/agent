@@ -12,7 +12,7 @@
 // exact figures behind a closed line, the workgroups and the people as card tables; then the cards of the credit
 // history, the prices and the market prices, each a card table with sortable heads. Every figure is the hub's, shown
 // as it is (rule E-58): the rows are ordered, never summed.
-import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   formatRuntime,
   formatUsd,
@@ -45,31 +45,8 @@ import { Segmented } from '../../../calm/Segmented';
 import { StateLabel } from '../../../calm/StateLabel';
 import { useQueryParam } from '../../../calm/useQuery';
 import { useTableSort } from '../../../calm/useTableSort';
-import { BUTTON, CARD, CARD_HEAD, CARD_TITLE, COUNT, TOOLS } from '../../../screens/task/look';
-
-/** A card of the page: its head (title, a quiet count, tools on the right), then its body. */
-function Card(props: {
-  readonly title: string;
-  readonly count?: string | undefined;
-  readonly tools?: ReactNode;
-  readonly children: ReactNode;
-  readonly id?: string | undefined;
-  readonly testId: string;
-}) {
-  const heading = useId();
-  return (
-    <section className={CARD} id={props.id} aria-labelledby={heading} data-testid={props.testId}>
-      <div className={CARD_HEAD}>
-        <h2 id={heading} className={CARD_TITLE}>
-          {props.title}
-        </h2>
-        {props.count !== undefined && <span className={COUNT}>{props.count}</span>}
-        {props.tools !== undefined && <div className={TOOLS}>{props.tools}</div>}
-      </div>
-      {props.children}
-    </section>
-  );
-}
+import { Card } from '../../../calm/Card';
+import { BUTTON } from '../../../screens/task/look';
 
 /** A line of the card's own text (a note, a failure), with the card's inset. */
 const PAD = 'px-4 pb-4 text-sm text-gray-600';
@@ -276,7 +253,7 @@ function Usage({ billing, org }: { readonly billing: OrgBilling; readonly org: s
   return (
     <Card
       title={t(`billing.usage.by.${by}`)}
-      count={by === 'person' ? undefined : t('billing.usage.period')}
+      count={by === 'person' ? null : t('billing.usage.period')}
       tools={
         <Segmented
           value={by}
@@ -621,8 +598,9 @@ function MarketPriceList({ org, round }: { readonly org: string; readonly round:
     .map(([resource]) => t(`billing.market.resource.${resource}`));
   return (
     // the anchor the info sheets of the cost monitoring link to: the one place of the market price list
-    <Card title={t('billing.market.title')} count={String(prices.length)} id={MARKET_ANCHOR} testId="billing.market">
-      <p className={PAD}>{t('billing.market.intro')}</p>
+    <div id={MARKET_ANCHOR} className="min-w-0" data-testid="billing.market">
+      <Card title={t('billing.market.title')} count={prices.length} testId="billing.market.card">
+        <p className={PAD}>{t('billing.market.intro')}</p>
       {prices.length === 0 ? (
         <p className={PAD} data-testid="billing.market.empty">
           {t('billing.market.empty')}
@@ -635,7 +613,8 @@ function MarketPriceList({ org, round }: { readonly org: string; readonly round:
           {t('billing.market.missing', { resources: missing.join(', ') })}
         </p>
       )}
-    </Card>
+      </Card>
+    </div>
   );
 }
 

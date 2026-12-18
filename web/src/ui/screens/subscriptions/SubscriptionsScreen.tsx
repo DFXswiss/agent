@@ -87,10 +87,10 @@ import { OwnerNames, useTexts } from '../../subscriptions/texts';
 import { UrgencyHoldsLine } from '../../subscriptions/UrgencyHolds';
 import { type TokenUse, TokenUseChart, useTokenUse } from '../../subscriptions/WorkspaceHoursChart';
 import '../../../core/i18n/lazy/subscription-login';
-import { PAGE } from '../../calm/Page';
+import { PAGE, PageHead } from '../../calm/Page';
 
 const MAIN = PAGE;
-const LINK = 'inline-flex min-h-11 items-center self-start text-blue-800 underline';
+const LINK = 'inline-flex min-h-11 items-center text-sm font-medium text-blue-800 hover:underline';
 /** The most subscriptions that need an action standing in the open below the charts, to keep the page short (ADR-796
  *  section 8 point 5); further ones are behind the closed line of the waiting list, in the hub's order. */
 const ACTING_LIMIT = 3;
@@ -500,20 +500,21 @@ export function SubscriptionsScreen() {
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
   return (
     <main className={MAIN} data-testid="subscriptions.page">
-      <header className="flex flex-col gap-1">
-        <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('subscriptions.title')}</h1>
-        <p className="text-sm text-gray-700">{t('subscriptions.intro')}</p>
-        {/* "Who used how much" and, once there is something to switch, "Fable" on one row (owner, 2026-12-11) */}
-        <div className="flex min-w-0 flex-wrap items-center gap-x-6">
-          <Link className={LINK} to="/subscriptions/usage" data-testid="subscriptions.usage.link">
-            {t('subscriptions.usage.link')}
-          </Link>
-          {state.listed && <FableSwitch state={state} />}
-        </div>
-      </header>
+      {/* the design's head: the heading alone, "Who used how much" (its one link on the page) and, once there is
+          something to switch, "Fable" as its tools (owner, 2026-12-11) - no sentence below the heading */}
+      <PageHead
+        title={t('subscriptions.title')}
+        tools={
+          <>
+            <Link className={LINK} to="/subscriptions/usage" data-testid="subscriptions.usage.link">
+              {t('subscriptions.usage.link')}
+            </Link>
+            {state.listed && <FableSwitch state={state} />}
+          </>
+        }
+        testId="subscriptions.head"
+      />
       <SubscriptionsLoadState {...state.load} />
-      {/* how many tasks the pause by urgency holds now, per organization (ADR-1148 section 7.3) */}
-      <UrgencyHoldsLine holds={state.read.summary?.urgencyHolds ?? null} />
       {page !== null && page.entries.size === 0 && (
         <>
           <p className="text-gray-700" data-testid="subscriptions.empty">
@@ -558,6 +559,9 @@ export function SubscriptionsScreen() {
       )}
       {/* with subscriptions listed, "Add subscription" stands on the row of the closed list (`Rows`) */}
       {rows !== null && (page === null || page.entries.size === 0) && <AddLink />}
+      {/* how many tasks the pause by urgency holds now, per organization (ADR-1148 section 7.3): a quiet line at the
+          foot of the page, not a paragraph under its heading */}
+      <UrgencyHoldsLine holds={state.read.summary?.urgencyHolds ?? null} />
     </main>
   );
 }

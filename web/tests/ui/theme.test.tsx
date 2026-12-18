@@ -192,10 +192,27 @@ describe('the colours of a chart', () => {
       now: '#f1f5fb',
       axis: '#c9d3e1',
       grid: 'rgba(255,255,255,0.12)',
+      line: LIGHT.line,
+      label: LIGHT.label,
+      hairline: LIGHT.hairline,
     });
     expect(seriesColor(dark, 0)).toBe('#7aa7ff');
     expect(seriesColor(dark, 5)).toBe(LIGHT.series[1]);
     expect(LIGHT.axis).toBe('#000');
+    // the line style reads the theme's primary, tertiary text and line tokens (as `calm/LineChart` draws with them)
+    const styled = chartColors(
+      style({
+        '--theme-accent-border-strong': '106 164 255',
+        '--theme-text-subtle': '#97a4b8',
+        '--theme-border': '#26354d',
+      }),
+    );
+    expect([styled.line, styled.label, styled.hairline]).toEqual([
+      ['rgb(106 164 255)', '#97a4b8'],
+      '#97a4b8',
+      '#26354d',
+    ]);
+    expect(LIGHT.line).toEqual(['#1e6ef7', '#5f6b7a']);
   });
 
   it('are read again when the look of the page changes', async () => {
