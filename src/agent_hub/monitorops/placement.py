@@ -169,8 +169,15 @@ def place(connection: Connection, task_id: UUID, now: datetime, *, online_second
     if waits or placed >= RESTART_CAP or failover.held(connection, session)[0]:
         return False  # the backoff, the cap, or a person stopped it
     at = max(now, created + TICK)
+    # `task`: only a device that holds the workgroup key epochs of the sealed check and state (`load.with_monitor_keys`)
     decision = load.decide(
-        connection, task.wg_id, at, online_seconds, pin=load.task_pin(connection, task_id), owner=task.owner_id
+        connection,
+        task.wg_id,
+        at,
+        online_seconds,
+        pin=load.task_pin(connection, task_id),
+        owner=task.owner_id,
+        task=task_id,
     )
     created_id = UUID(uuid7(int(at.timestamp() * 1000)))  # as `agent_hub.tasks.service.new_session_id`
     create_main_session(connection, task, created_id, decision, at, actor=HUB, effects=effects, reason=REASON)

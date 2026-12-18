@@ -84,6 +84,12 @@ with `Candidate.runs_model` False (`with_model`): an older runner reads past `mo
 default. So the hub places, moves (`elsewhere`) and resumes such a task only on a device that runs its model, and the
 task waits `device_outdated` while none does; one outdated device no longer holds back the choice of a model in the
 whole organization.
+
+A monitor's keys (ADR-940 section 2): for a task whose monitor has a check, a device without a wrap of every workgroup
+key epoch the sealed check and the newest sealed state name counts with `keys` False (`with_monitor_keys`,
+`agent_hub.monitor.keys`): a device assigned later holds only the epochs from its assignment on and would end every run
+with `key_missing` (monitor #1635 on 2026-12-18). Every path that passes `task` applies it; the monitor's own placement
+(`agent_hub.monitorops.placement`) passes it too.
 """
 
 from __future__ import annotations
@@ -103,6 +109,7 @@ from agent_hub.device import runner_version
 from agent_hub.device.features import TASK_MODEL, outdated_devices
 from agent_hub.features import MAC_BOOKING, MULTI_AGENT, VM_CLASSES, Switches
 from agent_hub.macbooking import store as mac_store
+from agent_hub.monitor import keys as monitor_keys
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler import health, occupancy, settings
 from agent_hub.scheduler.core import (
@@ -359,6 +366,22 @@ def with_owner(connection: Connection, found: list[Candidate], owner: UUID | str
     ]
 
 
+def with_monitor_keys(
+    connection: Connection, found: list[Candidate], wg_id: UUID | str, task: UUID | str | None
+) -> list[Candidate]:
+    """The candidates for a session of `task`: when the task is a monitor with a check, a device without a wrap of
+    every workgroup key epoch its sealed check and newest state name counts with `keys` False
+    (`agent_hub.monitor.keys`): it would end every run with `key_missing`. Unchanged for any other task."""
+    if task is None:
+        return found
+    epochs = monitor_keys.needed(connection, task)
+    devices = [item.device_id for item in found if item.keys]
+    missing = monitor_keys.lacking(connection, wg_id, devices, epochs)
+    if not missing:
+        return found
+    return [replace(item, keys=False) if item.device_id in missing else item for item in found]
+
+
 PROGRAM = "SELECT agent_program FROM hub.task_combination WHERE task_id = %s"
 
 
@@ -448,6 +471,7 @@ def inputs(
     written nothing since (the work start admission, `agent_hub.capacity.starts`), so they are not read a second time;
     absent: read here."""
     found = with_owner(connection, candidates(connection, wg_id, now, online_seconds) if read is None else read, owner)
+    found = with_monitor_keys(connection, found, wg_id, task)
     needed = runtime if runtime is not None else runtime_of(connection, task)
     kept = with_runtime(connection, found, needed)
     if found and not kept:
