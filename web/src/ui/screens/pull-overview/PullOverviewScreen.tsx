@@ -3,7 +3,9 @@
 // (`/o/:org/open-pulls`), one `owner/name` per line, as the hub answers it (`GET /v1/orgs/{org}/pull-overview`, read with
 // every visit and after every save, never kept). An admin of the organization edits the list and saves it whole (`PUT`);
 // a member reads it. There is no default: an organization without a setting shows an empty list. A refused save names
-// the lines the hub points at. A calm page (06-web.md section 12.3c): one field, no list.
+// the lines the hub points at. A calm page (06-web.md section 12.3c): one field, no list. In the DFX Work design: the
+// page head with the way to "Open pull requests", one card "Repositories" (the number of the stored ones) with the
+// design's form (the field at most 560 px, the button left below it), no sentence under the heading.
 import { useCallback, useEffect, useId, useState, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import '../../../core/i18n/lazy/repos';
@@ -15,14 +17,14 @@ import {
   refusedLines,
   saveOverviewSetting,
 } from '../../../core/repos/openCounts';
+import { Card, CARD_BODY, CARD_FORM, FORM_AREA, FORM_LABEL } from '../../calm/Card';
+import { Page, PageHead } from '../../calm/Page';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
 import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
+import { BUTTON, PRIMARY } from '../members/ActionDialog';
 import { useOrgView } from '../tasks/hooks';
-import { PAGE } from '../../calm/Page';
-
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm disabled:opacity-50';
 
 type Read =
   | { readonly status: 'loading' }
@@ -69,23 +71,31 @@ export function PullOverviewScreen() {
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [failed, setFailed] = useState<{ readonly code: string; readonly lines: readonly number[] } | null>(null);
-  const page = (children: ReactNode) => (
-    <main className={PAGE} data-testid="pull-overview">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="pull-overview.title">
-          {t('repos.setting.title')}
-        </h1>
-        <p className="text-sm text-gray-700">{t('repos.setting.intro')}</p>
-        <Link
-          className="text-sm text-blue-800 underline"
-          to={`/o/${encodeURIComponent(org)}/open-pulls`}
-          data-testid="pull-overview.page"
-        >
-          {t('repos.setting.page')}
-        </Link>
-      </div>
-      {children}
-    </main>
+  // the design's page: the head with the way to the page this list sets, one card with the form
+  const page = (children: ReactNode, count?: number) => (
+    <Page
+      head={
+        <PageHead
+          title={t('repos.setting.title')}
+          testId="pull-overview"
+          tools={
+            <Link className={BUTTON} to={`/o/${encodeURIComponent(org)}/open-pulls`} data-testid="pull-overview.page">
+              {t('repos.setting.page')}
+            </Link>
+          }
+        />
+      }
+      testId="pull-overview.screen"
+    >
+      <Card
+        title={t('repos.open.repos')}
+        {...(count !== undefined && { count })}
+        headBelow={16}
+        testId="pull-overview.card"
+      >
+        <div className={CARD_BODY}>{children}</div>
+      </Card>
+    </Page>
   );
   if (read.status === 'loading')
     return page(
@@ -124,7 +134,7 @@ export function PullOverviewScreen() {
   };
   return page(
     <form
-      className="flex min-w-0 flex-col gap-4"
+      className={CARD_FORM}
       onSubmit={(event) => {
         event.preventDefault();
         void save();
@@ -141,13 +151,11 @@ export function PullOverviewScreen() {
           </>
         )}
       </p>
-      <div className="flex min-w-0 flex-col gap-1">
-        <label htmlFor={`${id}-repos`} className="text-sm font-medium">
-          {t('repos.setting.field')}
-        </label>
+      <div className={FORM_LABEL}>
+        <label htmlFor={`${id}-repos`}>{t('repos.setting.field')}</label>
         <textarea
           id={`${id}-repos`}
-          className="min-h-48 w-full min-w-0 rounded border border-gray-400 p-2 font-mono text-sm"
+          className={`${FORM_AREA} min-h-48`}
           value={value}
           disabled={!admin || busy}
           aria-invalid={failed !== null && failed.lines.length > 0 ? true : undefined}
@@ -165,12 +173,7 @@ export function PullOverviewScreen() {
       </div>
       {admin ? (
         <div className="flex flex-wrap gap-2">
-          <button
-            type="submit"
-            className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
-            disabled={busy}
-            data-testid="pull-overview.save"
-          >
+          <button type="submit" className={PRIMARY} disabled={busy} data-testid="pull-overview.save">
             {t('repos.setting.save')}
           </button>
         </div>
@@ -190,5 +193,6 @@ export function PullOverviewScreen() {
         </p>
       )}
     </form>,
+    repos.length,
   );
 }

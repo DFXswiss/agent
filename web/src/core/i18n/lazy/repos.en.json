@@ -84,7 +84,6 @@
   "open.all.title": "All repositories with their open pull requests",
   "open.all.search": "Search a repository",
   "setting.title": "Open pull request overview",
-  "setting.intro": "The repositories of the page \"Open pull requests\", in its order. The hub reads them from GitHub and keeps their counts current.",
   "setting.field": "Repositories (one owner/name per line)",
   "setting.loading": "Reading the setting…",
   "setting.load-failed": "The setting could not be read: {error}",

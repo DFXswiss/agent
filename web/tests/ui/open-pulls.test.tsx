@@ -265,6 +265,11 @@ describe('the page "Open pull request overview"', () => {
       'example-org/app\nexample-org/backend\nexample-org/agent',
     );
     expect(screen.getByTestId('pull-overview.stored')).toHaveTextContent('Changed');
+    // the design's page: the way to the page in the head's tools, the form in the card "Repositories" with their number
+    expect(screen.getByTestId('pull-overview.tools')).toContainElement(screen.getByTestId('pull-overview.page'));
+    expect(screen.getByTestId('pull-overview.card')).toContainElement(screen.getByTestId('pull-overview.form'));
+    expect(screen.getByTestId('pull-overview.card.count')).toHaveTextContent('3');
+    expect(screen.getByTestId('pull-overview.screen')).not.toHaveTextContent('keeps their counts current');
   });
 
   it('names the lines the hub refuses', async () => {

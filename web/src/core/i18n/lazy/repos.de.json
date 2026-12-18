@@ -84,7 +84,6 @@
   "open.all.title": "Alle Repositories mit ihren offenen Pull Requests",
   "open.all.search": "Repository suchen",
   "setting.title": "Übersicht offener Pull Requests",
-  "setting.intro": "Die Repositories der Seite «Offene Pull Requests», in ihrer Reihenfolge. Der Hub liest sie bei GitHub und hält ihre Zahlen aktuell.",
   "setting.field": "Repositories (ein owner/name pro Zeile)",
   "setting.loading": "Die Einstellung wird gelesen…",
   "setting.load-failed": "Die Einstellung konnte nicht gelesen werden: {error}",
