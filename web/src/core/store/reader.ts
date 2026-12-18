@@ -12,6 +12,8 @@
 // Writes are batched (HOT-05): settled entries are written to the store at most once per frame (`FRAME_MS`), so a burst
 // of thousands of events costs a few store updates (and timeline builds) instead of one per event. `ingest` and
 // `retry` write their last batch before they return; the live channel passes `defer` and leaves it to the frame timer.
+// The reader hands the main thread back once a frame while it reads many events in a row (KOR-35), and a direct read
+// (`ingest` without `defer`, `retry`) still writes once, when it ends.
 // The live channel also passes `skipUnshown` (ADR-086 section 1): an event of a bulk kind whose (unchecked) header
 // names a task and session no mounted view shows (`focus.ts`) is neither decrypted nor stored – the channel's cursor
 // moves on – and the registry notes it, so that the view that opens the task later reads its newest page.
@@ -133,7 +135,8 @@ export class EventReader {
   #bufferGeneration = 0;
   #timer: unknown = null;
   #lastFlush = Number.NEGATIVE_INFINITY;
-
+  /** Direct reads under way (`#held`). */
+  #holding = 0;
   constructor(store: Store, runner: Pick<JobRunner, 'trigger'>, clock: ReaderClock = SYSTEM_CLOCK) {
     this.#store = store;
     this.#runner = runner;
@@ -186,13 +189,46 @@ export class EventReader {
       header: null,
       body: null,
     }));
-    if (options.defer === true) this.#queue(entries, true);
-    else {
-      this.flush();
-      putEvents(this.#store, scopeId, entries);
+    if (options.defer === true) {
+      this.#queue(entries, true);
+      await this.#settleAll(entries);
+      return;
     }
-    for (const entry of entries) await this.#settle(entry);
-    if (options.defer !== true) this.flush();
+    this.flush();
+    putEvents(this.#store, scopeId, entries);
+    await this.#held(() => this.#settleAll(entries));
+  }
+
+  /**
+   * Runs a direct read (an `ingest` without `defer`, a `retry`) and writes its entries when it ends: the frame timer
+   * writes nothing meanwhile, so the slices of `#settleAll` do not turn the one write of a pulled page into one per
+   * frame (each write runs every view's selectors again). Live entries that arrive meanwhile are written with it.
+   */
+  async #held(read: () => Promise<void>): Promise<void> {
+    this.#holding += 1;
+    try {
+      await read();
+    } finally {
+      this.#holding -= 1;
+    }
+    this.flush();
+  }
+
+  /**
+   * Reads `entries` in order, handing the main thread back once a frame (`FRAME_MS`) has passed: the checks of an
+   * event settle on microtasks, so a pulled page of a thousand events was read in one task of half a second and more
+   * on a phone, during which no input, frame or timer ran (KOR-35: the tab "Consumption" pulls ten such pages after it
+   * is shown). Between two slices the timers, input and rendering of the page run; the work and its order stay.
+   */
+  async #settleAll(entries: readonly EventEntry[]): Promise<void> {
+    let slice = this.#clock.now();
+    for (const entry of entries) {
+      if (this.#clock.now() - slice >= FRAME_MS) {
+        await new Promise<void>((resolve) => this.#clock.setTimeout(resolve, 0));
+        slice = this.#clock.now();
+      }
+      await this.#settle(entry);
+    }
   }
 
   /** Reads the pending and locked entries of an org again. */
@@ -203,8 +239,7 @@ export class EventReader {
       this.#store.getState().events,
       (entry) => (entry.status === 'pending' || entry.status === 'locked') && entry.org === org,
     ).sort((a, b) => a.scopeSeq - b.scopeSeq);
-    for (const entry of open) await this.#settle(entry);
-    this.flush();
+    await this.#held(() => this.#settleAll(open));
   }
 
   /** Writes the buffered entries now (one store update per scope). */
@@ -235,7 +270,8 @@ export class EventReader {
       this.#buffer.set(entry.scopeId, writes);
       writes.set(entry.scopeSeq, { entry, fresh: fresh || writes.get(entry.scopeSeq)?.fresh === true });
     }
-    if (this.#timer !== null) return;
+    // a direct read under way writes them when it ends (`#held`)
+    if (this.#timer !== null || this.#holding > 0) return;
     const wait = Math.max(0, this.#lastFlush + FRAME_MS - this.#clock.now());
     this.#timer = this.#clock.setTimeout(() => this.flush(), wait);
   }

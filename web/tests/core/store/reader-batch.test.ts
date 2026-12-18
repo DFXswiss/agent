@@ -163,6 +163,72 @@ describe('batched writes', () => {
   });
 });
 
+describe('slices of a long read (KOR-35)', () => {
+  /** A read that takes `ms` of the clock, as checking an event takes time of the main thread. */
+  const taking = (ms: number) =>
+    vi.mocked(reader.read).mockImplementation(async (entry: EventEntry) => {
+      clock.time += ms;
+      return { ...entry, status: 'verified', header: { id: `id-${entry.scopeSeq}` }, body: {} };
+    });
+  /** Lets the reader run until it waits for the clock (a pending pause), or ends. */
+  const settle = async () => {
+    for (let round = 0; round < 20; round += 1) await Promise.resolve();
+  };
+
+  it('hands the main thread back once a frame has passed and writes a pulled page once, when it ends', async () => {
+    taking(10);
+    let done = false;
+    const read = reader.ingest(ORG, SCOPE, [1, 2, 3, 4, 5].map(stored)).then(() => (done = true));
+    await settle();
+    // two events took 20 ms: the reader waits for a timer before the third
+    expect(vi.mocked(reader.read)).toHaveBeenCalledTimes(2);
+    expect(clock.timers.map((timer) => timer.at - clock.time)).toEqual([0]);
+    expect(done).toBe(false);
+    clock.advance(0);
+    await settle();
+    expect(vi.mocked(reader.read)).toHaveBeenCalledTimes(4);
+    clock.advance(0);
+    await read;
+    expect(statuses()).toEqual([1, 2, 3, 4, 5].map((seq) => [seq, 'verified']));
+    // the pending entries and the settled ones: two writes, as without the slices
+    expect(updates).toBe(2);
+    expect(clock.timers).toEqual([]);
+  });
+
+  it('writes live entries that arrive during a direct read with it, and the frame timer runs again after it', async () => {
+    taking(10);
+    const read = reader.ingest(ORG, SCOPE, [1, 2, 3].map(stored));
+    await settle();
+    // a live delivery while the pull waits between two slices: no frame timer of its own
+    vi.mocked(reader.read).mockImplementationOnce(async (entry: EventEntry) => ({
+      ...entry,
+      status: 'verified',
+      header: { id: `id-${entry.scopeSeq}` },
+      body: {},
+    }));
+    await reader.ingest(ORG, SCOPE, [stored(9)], { defer: true });
+    expect(clock.timers).toHaveLength(1);
+    clock.advance(0);
+    await read;
+    expect(statuses().sort(([a], [b]) => Number(a) - Number(b))).toEqual(
+      [1, 2, 3, 9].map((seq) => [seq, 'verified']),
+    );
+    expect(clock.timers).toEqual([]);
+    // the retry of a long read slices and holds the same way
+    vi.mocked(reader.read).mockImplementation(async (entry: EventEntry) => entry);
+    await reader.ingest(ORG, SCOPE, [10, 11, 12].map(stored));
+    taking(10).mockClear();
+    const again = reader.retry(ORG);
+    await settle();
+    expect(vi.mocked(reader.read)).toHaveBeenCalledTimes(2);
+    clock.advance(0);
+    await again;
+    expect(statuses().slice(-3)).toEqual([10, 11, 12].map((seq) => [seq, 'verified']));
+    await reader.ingest(ORG, SCOPE, [stored(13)], { defer: true });
+    expect(clock.timers).toHaveLength(1);
+  });
+});
+
 describe('live bulk events no view shows (ADR-086)', () => {
   const live = (seq: number, kind: string, task: string | null, session: string | null): StoredEvent => ({
     scope_seq: seq,
