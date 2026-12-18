@@ -4,9 +4,9 @@
 // The list comes from the verified log (names: the member's own `member.profile`, else a provisional name an admin
 // gave – who gave it is the name's tooltip –, else "Name not known yet"; the ID only on request, ADR-073: "Copy ID" of
 // the row menu). The role is a plain word; the workgroups and their access a quiet line ("reads as admin" for an access
-// an admin has only by its role, ADR-058). The open tasks and running agents of a member are the hub's counts by
-// responsible person (`usePeopleCounts`, only while the hub has `work_management` on; the hub counts no waiting tasks
-// per person). Every change - enter or change a provisional name, change the role (not for the last admin), grant
+// an admin has only by its role, ADR-058). The open, waiting and running tasks of a member are the hub's counts by
+// responsible person (`usePeopleCounts`, only while the hub has `work_management` on; "Waiting" – the design's states
+// waiting and merge – only from a hub that counts the task states per person, DFX-WORK-STATES). Every change - enter or change a provisional name, change the role (not for the last admin), grant
 // workgroup access (optionally with history), remove an explicit access, remove the member - is an item of the row
 // menu and runs through the confirmation dialog ("Saving …", `submitBatch`). Every member can leave (not the last
 // admin). Controls the user's verified rights do not allow are not rendered (section 1.2). The rows are windowed
@@ -178,6 +178,13 @@ export function MemberList(props: MemberTableProps) {
         )
         .join(', ');
     const count = (row: MemberRow, field: 'open' | 'active') => people?.counts.get(row.id)?.[field] ?? 0;
+    // the hub's open tasks per task state (DFX-WORK-STATES): waiting for a person or for the merge
+    const waitingCounted =
+      people !== null && [...people.counts.values()].some((entry) => entry.byWorkState !== undefined);
+    const waiting = (row: MemberRow): number => {
+      const states = people?.counts.get(row.id)?.byWorkState;
+      return states === undefined ? 0 : states.waiting + states.merge;
+    };
     const list: Column<MemberRow>[] = [
       {
         id: 'name',
@@ -248,6 +255,24 @@ export function MemberList(props: MemberTableProps) {
             </span>
           ),
         },
+        // the waiting tasks (the design's "waiting" and "merge") only from a hub that counts the task states per person
+        ...(waitingCounted
+          ? [
+              {
+                id: 'waiting',
+                header: t('members.column.waiting'),
+                kind: 'num' as const,
+                sortable: true,
+                sortValue: waiting,
+                cell: (row: MemberRow) => (
+                  <span data-testid="members.item.waiting">
+                    {waiting(row)}
+                    <span className="md:hidden"> {t('members.count.waiting')}</span>
+                  </span>
+                ),
+              },
+            ]
+          : []),
         {
           id: 'running',
           header: t('members.column.running'),

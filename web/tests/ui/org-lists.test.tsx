@@ -107,6 +107,23 @@ describe('organization lists at volume', () => {
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ kind: 'ungrant', wg: wgs.at(-1) }));
   });
 
+  it("shows the hub's waiting tasks per member: the design's states waiting and merge", () => {
+    const rows = ids('u', 2).map(member);
+    const states = (waiting: number, merge: number) => ({ merge, waiting, working: 0, noagent: 0, done: 0 });
+    const people = {
+      order: ['u0001'],
+      counts: new Map([['u0001', { open: 5, active: 1, byWorkState: states(2, 1) }]]),
+      complete: true,
+    };
+    show(<MemberList rows={rows} admin={false} directory={directory} onOpen={vi.fn()} people={people} />);
+    expect(screen.getAllByTestId('members.item.waiting').map((cell) => cell.textContent)).toEqual([
+      '0 waiting',
+      '3 waiting',
+    ]);
+    const heads = screen.getAllByTestId('members.list.sort').map((button) => button.dataset.column);
+    expect(heads.indexOf('waiting')).toBe(heads.indexOf('open') + 1);
+  });
+
   it("shows the hub's open tasks and running agents per member, sortable, a member without tasks with 0", () => {
     const rows = ids('u', 3).map(member);
     const people = {
@@ -125,6 +142,8 @@ describe('organization lists at volume', () => {
       '1 running',
       '3 running',
     ]);
+    // a hub without the task states per person counts no waiting tasks: no column "Waiting"
+    expect(screen.queryByTestId('members.item.waiting')).toBeNull();
     // a column of numbers orders the largest first
     fireEvent.click(screen.getAllByTestId('members.list.sort').find((button) => button.dataset.column === 'open')!);
     expect(open()).toEqual(['7 open', '4 open', '0 open']);
