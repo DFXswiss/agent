@@ -1159,6 +1159,10 @@ A captured task nobody started has the record `done/unstarted` (HOT-53; before: 
 Both also take `situation=answer|person|merge|decision|stuck|result|todo|working` (HOT-53, as for
 `…/attention`); the counts answer `by_situation {answer,person,merge,decision,stuck,result,todo,working}` (ignoring the
 `overview` and `situation` filters) - the same numbers as the start page's tiles and `task overview`.
+The counts also answer `by_work_state {merge,waiting,working,noagent,done}`, the five task states of the design DFX Work (contracts/changes/DFX-WORK-STATES.md), under the same filters as `by_situation`.
+Every task with an attention record lies in exactly one of them (`agent_hub.attention.derive.work_state_of`): `merge` is the situation `merge`, `waiting` and `working` the rest of their overview, `noagent` the overview `no_agent` and `done` a closed task.
+`done_today` is the part of `done` closed at or after the start of the reader's day in the request's `tz` (UTC without one, `agent_hub.tasks.days`).
+Each `attention_row` names its state as `work_state`.
 
 **My tasks (contracts/changes/MY-TASKS.md).**
 `GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and

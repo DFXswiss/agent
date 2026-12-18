@@ -908,8 +908,8 @@ def test_the_database_gives_back_no_more_groups_than_the_bound(desk: Desk, monke
     seen: list[int] = []
     counted = read._counted
 
-    def spy(*args: Any) -> Any:
-        found = counted(*args)
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        found = counted(*args, **kwargs)
         seen.append(len(found[1]))
         return found
 
@@ -1166,7 +1166,15 @@ def test_switched_off_the_parameters_are_refused_like_unknown_ones(desk: Desk) -
     listed = _get(writer, routes[0][0], status="todo", order="urgency").json()
     assert ([row["task_id"] for row in listed["tasks"]], set(listed)) == ([task], {"tasks", "next_before"})
     counted = _get(writer, routes[1][0], status="todo").json()
-    assert set(counted) == {"by_status", "by_urgency", "by_overview", "by_situation", "total"}
+    assert set(counted) == {
+        "by_status",
+        "by_urgency",
+        "by_overview",
+        "by_situation",
+        "by_work_state",
+        "done_today",
+        "total",
+    }
     assert (counted["total"], _get(writer, routes[2][0]).json()["total"]) == (1, 1)
 
 

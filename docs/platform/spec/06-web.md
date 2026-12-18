@@ -1942,6 +1942,8 @@ counter sets that filter, a second click clears it (the tiles are also a filter 
 They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status, urgency or
 person, and after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps
+The hub counts the five task states of the design DFX Work in the same answers: `by_work_state` (Waiting for merge `merge`, Waiting `waiting`, Running `working`, No agent `noagent`, Finished `done`) and `done_today`, the tasks closed since the start of the reader's day ("Finished today"; contracts/changes/DFX-WORK-STATES.md).
+Every row's attention record names its state as `work_state`; the client shows these values and derives and adds up none of them (E-58).
 the last numbers and says so.
 "More filters" of the filter bar contains those counters and the remaining
 filters.

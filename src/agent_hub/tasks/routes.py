@@ -507,10 +507,14 @@ def _ticket_filter(
 
 
 def _asked_counts(context: HubContext, user: UUID, asked: Asked | None, readable: list[UUID]) -> dict[str, Any]:
-    """The options of `read.count_tasks` for what a counter request asks with the query language (none without)."""
+    """The options of `read.count_tasks` for what a counter request asks with the query language (none without), and
+    `today`, the start of the reader's day in the request's `tz` (UTC without one, `agent_hub.tasks.days`), from which
+    `done_today` counts the closed tasks."""
+    now = context.clock()
+    today = days.start_of(days.DAY, now, UTC if asked is None else asked.zone)
     if asked is None:
-        return {}
-    return {"where": asked.where(user, context.clock(), lambda: readable), "group": asked.group}
+        return {"today": today}
+    return {"where": asked.where(user, now, lambda: readable), "group": asked.group, "today": today}
 
 
 def _counts(

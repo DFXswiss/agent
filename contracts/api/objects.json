@@ -1318,6 +1318,24 @@
           ],
           "description": "contracts/changes/ATTENTION-STATE.md: the situation of the open task the record counts in (HOT-53, agent_hub.attention.derive.situation_of); null for a closed task"
         },
+        "work_state": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "merge",
+                "waiting",
+                "working",
+                "noagent",
+                "done"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "contracts/changes/DFX-WORK-STATES.md: the task state of the design DFX Work the record lies in (agent_hub.attention.derive.work_state_of): merge (the situation merge), waiting and working (the rest of their overview), noagent (the overview no_agent), done (a closed task); null for a category the hub does not know; absent from an older hub"
+        },
         "next_action": {
           "anyOf": [
             {
@@ -6846,6 +6864,39 @@
             "working"
           ],
           "additionalProperties": false
+        },
+        "by_work_state": {
+          "type": "object",
+          "description": "contracts/changes/DFX-WORK-STATES.md: the tasks per task state of the design DFX Work (agent_hub.attention.derive.work_state_of; every task with an attention record in exactly one), matching every filter but the overview and the situation: merge (the situation merge), waiting and working (the rest of their overview), noagent (the overview no_agent) and done (the closed tasks); absent from an older hub",
+          "properties": {
+            "merge": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "waiting": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "working": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "noagent": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "done": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "merge",
+            "waiting",
+            "working",
+            "noagent",
+            "done"
+          ],
+          "additionalProperties": false
+        },
+        "done_today": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "contracts/changes/DFX-WORK-STATES.md: the part of by_work_state.done closed at or after the start of the reader's day in the request's tz (UTC without one), \"Finished today\"; absent from an older hub"
         },
         "total": {
           "$ref": "../common.json#/$defs/count"

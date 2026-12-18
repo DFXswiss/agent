@@ -774,8 +774,10 @@ def test_attention_categories(contracts: Contracts) -> None:
     assert [row["category"] for row in rows] == list(SPEC_ATTENTION)
     assert common_enum(contracts, "attention_category") == list(SPEC_ATTENTION)
     row_schema = contracts.schemas["api/objects.json"]["$defs"]["attention_row"]
-    # every field is required except `wait_until` (ADR-081 section 5: only quota records carry it, KOR-50)
-    assert row_schema["required"] == [name for name in row_schema["properties"] if name != "wait_until"]
+    # every field is required except `wait_until` (ADR-081 section 5: only quota records carry it, KOR-50) and
+    # `work_state` (DFX-WORK-STATES: additive, absent from an older hub)
+    optional = {"wait_until", "work_state"}
+    assert row_schema["required"] == [name for name in row_schema["properties"] if name not in optional]
     for row in rows:
         for reason in row["reasons"]:
             assert check_reason(contracts, reason), reason

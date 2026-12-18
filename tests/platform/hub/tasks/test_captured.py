@@ -407,9 +407,22 @@ def test_the_dashboard_counters(desk: Desk) -> None:
             "todo": 1,
             "working": 1,
         },
+        # the task states of DFX Work (DFX-WORK-STATES): the same open tasks, and the completed one closed today
+        "by_work_state": {"merge": 0, "waiting": 1, "working": 1, "noagent": 1, "done": 1},
+        "done_today": 1,
         "total": 4,
     }
     assert counted("situation=person")["total"] == 1
+    # the task states ignore the overview and the situation, as the situations do, and follow the other filters
+    assert counted("situation=person")["by_work_state"] == everything["by_work_state"]
+    assert counted("urgency=urgent")["by_work_state"] == {
+        "merge": 0,
+        "waiting": 0,
+        "working": 0,
+        "noagent": 1,
+        "done": 0,
+    }
+    assert counted("state=closed")["by_work_state"] == {"merge": 0, "waiting": 0, "working": 0, "noagent": 0, "done": 1}
     assert counted("situation=todo")["by_status"] == {"todo": 1, "inProgress": 0, "completed": 0}
     no_agent = counted("overview=no_agent")
     assert (no_agent["by_overview"], no_agent["by_status"], no_agent["total"]) == (
@@ -452,6 +465,27 @@ def test_the_dashboard_counters(desk: Desk) -> None:
         response = desk.scene.reader.browser.get(f"{base}?{query}", extensions={"contract": False})
         assert response.status_code == 400, query
         assert response.json()["detail"]["pointers"] == [pointer]
+
+
+def test_finished_today_counts_the_closes_of_the_readers_day(desk: Desk) -> None:
+    """DFX-WORK-STATES: `done_today` is the part of `done` closed at or after the start of the reader's day (UTC
+    without `tz`); a task closed the day before is still `done`, not of today."""
+    found = _dashboard(desk)
+    base = f"/v1/orgs/{desk.org}/tasks/counts"
+
+    def counted(path: str = base) -> dict[str, Any]:
+        response = desk.scene.reader.browser.get(path)
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    for path in (base, "/v1/me/tasks/counts"):
+        today = counted(path)
+        assert (today["by_work_state"]["done"], today["done_today"]) == (1, 1), path
+    # the close of a closed task is its record's `since`: a day earlier it is no close of today
+    desk.execute("UPDATE hub.task_attention SET since = since - interval '1 day' WHERE task_id = %s", found["done"])
+    for path in (base, "/v1/me/tasks/counts"):
+        earlier = counted(path)
+        assert (earlier["by_work_state"]["done"], earlier["done_today"]) == (1, 0), path
 
 
 def test_the_list_by_urgency(desk: Desk) -> None:
