@@ -220,11 +220,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       '(the hub lists at most 256, ADR-641)',
   },
   'src/ui/screens/github-accounts/CompanyAccountsScreen.tsx': {
-    count: 2,
+    count: 1,
     reason:
-      'company GitHub accounts of one org, each connected by an admin: the GitHub App of the org registered with the' +
-      " agent tool (ADR-681) or the operator's account (administrative set)," +
-      ' and the checkboxes of the workgroups one of them is enabled for (ADR-113; the active workgroups of the org)',
+      'the checkboxes of the workgroups a company GitHub account is enabled for (ADR-113; the active workgroups of the' +
+      ' org); the accounts themselves are the card table',
   },
   'src/ui/screens/wg-settings/GithubDefault.tsx': {
     count: 1,

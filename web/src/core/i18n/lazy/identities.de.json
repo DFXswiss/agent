@@ -65,5 +65,13 @@
   "task.company": "Das Firmenkonto committet und eröffnet die Pull Requests (die Commits einer GitHub-App signiert GitHub); die Person, die die Anweisung gab, steht als Co-Autor im Commit, wenn sie ein eigenes GitHub-Konto hat – bei Text, der ins Fenster der Aufgabe getippt wurde, die Person, der die Aufgabe gehört.",
   "task.current": "GitHub-Konto:",
   "task.change": "Ändern",
-  "task.save": "Speichern"
+  "task.save": "Speichern",
+  "company.column.account": "Konto",
+  "company.column.status": "Status",
+  "company.column.actions": "Aktionen",
+  "company.status.default": "Standard",
+  "company.status.connected": "Verbunden",
+  "company.status.unverifiable": "Nicht prüfbar",
+  "company.app.key.open": "Neuer Schlüssel",
+  "company.close": "Schliessen"
 }
