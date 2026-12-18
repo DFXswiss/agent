@@ -333,8 +333,8 @@ def test_a_marked_request_is_marked_once(checkpoints: Checkpoints) -> None:
 
 
 def test_a_report_naming_a_handed_link_twice_gives_the_device_no_attempt(checkpoints: Checkpoints) -> None:
-    """A report reads `Link.handed` once for all its links (`Prefetched.handed`); a hand-over in the same report is
-    seen by a later item of the same link, so the device never gets the handed attempt."""
+    """The hand-over keeps the attempt with the link's state (`State.handed`, `_hand_over`), so a later item of the
+    same link in the same report sees `Link.handed` and the device never gets the handed attempt."""
     ready(checkpoints)
     core_repo(checkpoints)
     found = decided(checkpoints, merge_item(facts()), merge_item(facts()), merge_item(facts()))

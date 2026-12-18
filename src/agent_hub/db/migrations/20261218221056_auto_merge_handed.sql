@@ -1,4 +1,5 @@
 -- 20261218221056_auto_merge_handed: auto-merge keeps the attempt it handed to the hub's merge executor with the link's state (ADR-1660 section 3)
+-- requires: 20261216185925_auto_merge_declared_classes
 --
 -- While the hub hands auto-merge's attempts to its merge executor (ADR-1660 section 3, `merging.policy.hands_over`),
 -- a link's open attempt is carried out by the executor, never by the device. `handed` keeps the ID of the attempt the
