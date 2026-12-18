@@ -153,6 +153,8 @@ def test_wrong_proof_is_refused_once_and_allows_no_replacement(browser: FakeBrow
     response = hub.anon.post("/v1/recovery/finish", json=wrong)
     assert (response.status_code, response.json()) == (401, {"error": "signature_invalid"})
     assert recovery_audit(hub)[-1] == ("denied", "anonymous", "user", account.user_id, {"step": "finish"})
+    opened = "SELECT count(*) FROM hub.ceremony WHERE user_id = %s AND kind = 'recovery' AND hub_value IS NULL"
+    assert rows(hub, opened, account.user_id) == [(0,)]  # no registration ceremony for a wrong proof
     # the challenge had its one attempt
     right = hub.anon.post("/v1/recovery/finish", json=proof_body(account, started))
     assert (right.status_code, right.json()) == (400, {"error": "ceremony_invalid"})
@@ -168,7 +170,17 @@ def test_a_challenge_is_used_once(browser: FakeBrowser, account: Account) -> Non
     hub = browser.hub
     started = begin(hub, account.recovery_code).json()
     body = proof_body(account, started)
-    assert hub.anon.post("/v1/recovery/finish", json=body).status_code == 200
+    finished = hub.anon.post("/v1/recovery/finish", json=body)
+    assert finished.status_code == 200, finished.text
+    # ADR-1191 section 4: the passkey's registration ceremony is stored in the commit that replaced the challenge
+    found = rows(
+        hub,
+        "SELECT hub_value IS NULL, xmin::text FROM hub.ceremony WHERE user_id = %s AND kind = 'recovery'"
+        " ORDER BY hub_value IS NULL",
+        account.user_id,
+    )
+    assert [kind for kind, _ in found] == [False, True]
+    assert found[0][1] == found[1][1], found
     again = hub.anon.post("/v1/recovery/finish", json=body)
     assert (again.status_code, again.json()) == (400, {"error": "ceremony_invalid"})
 

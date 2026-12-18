@@ -46,8 +46,8 @@ from agent_hub.auth.ceremonies import (
     RP_NAME,
     TIMEOUT_MS,
     Ceremony,
-    create_ceremony,
     credential_reference,
+    insert_ceremony,
     lock_credential_id,
     relying_party,
     take_ceremony,
@@ -138,7 +138,11 @@ def listing(context: HubContext, principal: Principal) -> dict[str, Any]:
 
 
 def begin(context: HubContext, principal: Principal, body: ApprovalBegin) -> dict[str, Any]:
-    """`POST /v1/me/approval-passkeys/register/begin`: the ceremony opens only after the fresh assertion verified."""
+    """`POST /v1/me/approval-passkeys/register/begin`: the ceremony opens only after the fresh assertion verified.
+
+    Two commits: the consumed proof ceremony stays a commit of its own (`recovery_code.take`), so a failed assertion
+    consumes it as well (one attempt per challenge); the passkey's counter, the audit row and the new ceremony share
+    one, so the request waits for two flushes of the write-ahead log, not three (ADR-1191 section 4)."""
     user_id = _user(principal)
     now = context.clock()
     proof = recovery_code.take(context, user_id, body.assertion, now)
@@ -161,7 +165,7 @@ def begin(context: HubContext, principal: Principal, body: ApprovalBegin) -> dic
                 detail={"step": "passkey_add"},
             ),
         )
-    ceremony = create_ceremony(context.pool, kind=KIND, now=now, user_id=user_id)
+        ceremony = insert_ceremony(connection, kind=KIND, now=now, user_id=user_id)
     return {"ceremony_id": str(ceremony.id), "options": creation_options(context, ceremony.challenge, exclude)}
 
 

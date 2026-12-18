@@ -9,8 +9,12 @@ pull request of the repository itself into `develop` whose head branch is no lon
 carries the label `ci`, it reads each listed workflow at the head commit and dispatches it on the head branch only when
 its `workflow_dispatch` declares the input `head`, with exactly the inputs it declares among `pr`, `head` and `base`.
 Once per pull request and head (`Controller.gated`, kept in the ledger); a workflow that already has a run on the head
-is not dispatched again. A moved head is refused by the workflow's own first step. A repository without the key keeps
-the gate (`Controller._gate_outcome`).
+created since the head's oldest counted Review 1 comment (`AppGitHub.first_review_at`, `light_started` with
+`created=>=`) is not dispatched again; a run created before it, an earlier head's dispatch that landed on this commit
+and failed its head check, does not count. Right before each dispatch the controller reads the pull request's head
+again (`AppGitHub.head_of`); when it moved, nothing more is started and nothing is marked (`ci.light_moved`). A head
+moved after the dispatch is refused by the workflow's own first step. A repository without the key keeps the gate
+(`Controller._gate_outcome`).
 
 This module holds the pure parts: which pull request may get them (`refusal`), the inputs a workflow file declares
 (`dispatch_inputs`, the same reading as the gate's inline parser of `.github/workflows/ci-after-review-1.yml`), the

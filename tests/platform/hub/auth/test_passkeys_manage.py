@@ -136,6 +136,34 @@ def test_add_ceremony_belongs_to_its_user(browser: FakeBrowser, account: Account
     assert (response.status_code, response.json()) == (403, {"error": "forbidden"})
 
 
+def transactions(hub: HubHarness, proof: str, ceremony: str, credential_id: bytes) -> dict[str, str]:
+    """The transactions (`xmin`) that last wrote the consumed proof ceremony, the passkey that gave the proof (its
+    counter), the newest audit row of that proof and the new ceremony."""
+    query = (
+        "SELECT (SELECT xmin::text FROM hub.ceremony WHERE id = %s), (SELECT xmin::text FROM hub.passkey"
+        " WHERE credential_id = %s), (SELECT xmin::text FROM hub.audit WHERE action = 'auth.recovery'"
+        " AND detail->>'step' = 'passkey_add' ORDER BY seq DESC LIMIT 1),"
+        " (SELECT xmin::text FROM hub.ceremony WHERE id = %s)"
+    )
+    [found] = rows(hub, query, uuid.UUID(proof), credential_id, uuid.UUID(ceremony))
+    return dict(zip(("proof", "counter", "audit", "ceremony"), found, strict=True))
+
+
+def test_the_add_ceremony_is_stored_in_the_commit_of_the_proof(
+    browser: FakeBrowser, account: Account, client: SignedClient
+) -> None:
+    """ADR-1191 section 4: the passkey's counter, the audit row of the proof and the new `add_passkey` ceremony are one
+    transaction, so the begin waits for two flushes of the write-ahead log, not three; the consumed proof ceremony
+    stays a commit of its own before it (a failed assertion consumes it as well, see the refusals below)."""
+    started = proof_begin(client)
+    signed = assertion(browser, account.credential_id, started)
+    begun = client.post("/v1/passkeys/register/begin", json={"add": True, "assertion": signed})
+    assert begun.status_code == 200, begun.text
+    found = transactions(browser.hub, started["ceremony_id"], begun.json()["ceremony_id"], account.credential_id)
+    assert found["counter"] == found["audit"] == found["ceremony"], found
+    assert found["proof"] != found["ceremony"], found
+
+
 def add_ceremonies(hub: HubHarness) -> int:
     return int(rows(hub, "SELECT count(*) FROM hub.ceremony WHERE kind = 'add_passkey'")[0][0])
 
