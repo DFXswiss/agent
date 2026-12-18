@@ -1,0 +1,202 @@
+"""U-HUB-prflow events: the fold of duplicate, out-of-order, lost and hostile events into one view per pull request
+(ADR-1661 section 3; `agent_hub.prflow.events`), without a database."""
+
+from __future__ import annotations
+
+import itertools
+import random
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.prflow import events
+from agent_hub.prflow.events import Event, OutOfForm, View, fold, parse, reconcile
+
+NOW = datetime(2026, 12, 18, 12, 0, tzinfo=UTC)
+REPO = "invented-org/invented-core"
+HEAD = "a" * 40
+NEXT = "b" * 40
+THIRD = "c" * 40
+
+
+def view(**changes: Any) -> View:
+    base = View(
+        repo=REPO,
+        number=7,
+        head_sha=HEAD,
+        base="develop",
+        head_ref="feature",
+        state="open",
+        draft=True,
+        fork=False,
+        labels=(),
+        at=NOW,
+    )
+    return replace(base, **changes)
+
+
+_ids = itertools.count(1)
+
+
+def event(kind: str = "pull_request", *, at: datetime = NOW, **changes: Any) -> Event:
+    fields: dict[str, Any] = {"delivery": f"d-{next(_ids)}", "kind": kind, "repo": REPO, "number": 7, "at": at}
+    fields.update(changes)
+    if kind == "pull_request":
+        fields.setdefault("head_sha", HEAD)
+    return parse(fields, now=NOW)
+
+
+def test_a_duplicate_delivery_changes_nothing() -> None:
+    first = event(at=NOW + timedelta(seconds=1), head_sha=NEXT)
+    folded = fold(view(), first)
+    assert folded.outcome == "head_moved"
+    again = fold(folded.view, first)
+    assert again.outcome == "duplicate"
+    assert again.view == folded.view
+
+
+def test_an_older_pull_request_event_is_stale() -> None:
+    newer = fold(view(), event(at=NOW + timedelta(seconds=10), head_sha=NEXT)).view
+    folded = fold(newer, event(at=NOW + timedelta(seconds=5), head_sha=THIRD, draft=False))
+    assert folded.outcome == "stale"
+    assert folded.view.head_sha == NEXT
+    assert folded.view.draft is True
+
+
+def test_a_moved_head_keeps_the_head_it_left() -> None:
+    folded = fold(view(touched=NOW), event(at=NOW + timedelta(seconds=1), head_sha=NEXT))
+    assert folded.view.previous_head == HEAD
+    assert folded.view.touched is None
+    assert folded.view.version == 1
+
+
+def test_a_check_of_an_old_head_changes_nothing() -> None:
+    folded = fold(view(), event("check_run", head_sha=NEXT))
+    assert folded.outcome == "old_head"
+    assert folded.view.touched is None
+
+
+def test_a_check_of_the_head_touches_the_view() -> None:
+    folded = fold(view(), event("check_run", head_sha=HEAD, at=NOW + timedelta(seconds=3)))
+    assert folded.outcome == "applied"
+    assert folded.view.touched == NOW + timedelta(seconds=3)
+    later = fold(folded.view, event("issue_comment", at=NOW + timedelta(seconds=1)))
+    assert later.view.touched == NOW + timedelta(seconds=3)
+
+
+def test_an_event_of_another_pull_request_is_foreign() -> None:
+    other = parse({"delivery": "x", "kind": "status", "repo": REPO, "number": 8, "at": NOW}, now=NOW)
+    assert fold(view(), other).outcome == "foreign"
+
+
+def test_seen_is_bounded() -> None:
+    current = view()
+    for index in range(events.SEEN_LIMIT + 10):
+        current = fold(current, event("status", at=NOW + timedelta(milliseconds=index))).view
+    assert len(current.seen) == events.SEEN_LIMIT
+
+
+def test_order_does_not_change_the_final_view() -> None:
+    """Any order of the same deliveries, with duplicates, ends in the newest state."""
+    deliveries = [
+        event(at=NOW + timedelta(seconds=1), head_sha=NEXT),
+        event(at=NOW + timedelta(seconds=2), head_sha=NEXT, draft=False),
+        event(at=NOW + timedelta(seconds=3), head_sha=THIRD, labels=["ci"]),
+        event("check_run", head_sha=THIRD, at=NOW + timedelta(seconds=4)),
+    ]
+    rng = random.Random(1661)
+    finals = set()
+    for _ in range(30):
+        order = deliveries + rng.sample(deliveries, 2)
+        rng.shuffle(order)
+        current = view()
+        for item in order:
+            current = fold(current, item).view
+        finals.add((current.head_sha, current.labels, current.at))
+    assert finals == {(THIRD, ("ci",), NOW + timedelta(seconds=3))}
+
+
+def test_a_newer_snapshot_recovers_lost_events() -> None:
+    snapshot = view(head_sha=NEXT, draft=False, at=NOW + timedelta(minutes=1))
+    folded = reconcile(view(seen=("d-1",)), snapshot)
+    assert folded.outcome == "recovered"
+    assert folded.view.head_sha == NEXT
+    assert folded.view.previous_head == HEAD
+    assert folded.view.seen == ("d-1",)
+
+
+def test_an_older_snapshot_does_not_undo_an_event() -> None:
+    current = fold(view(), event(at=NOW + timedelta(seconds=30), head_sha=NEXT)).view
+    folded = reconcile(current, view(at=NOW + timedelta(seconds=10)))
+    assert folded.outcome == "ahead"
+    assert folded.view == current
+
+
+def test_an_equal_snapshot_is_in_sync() -> None:
+    folded = reconcile(view(), view(at=NOW + timedelta(seconds=5)))
+    assert folded.outcome == "in_sync"
+    assert folded.view.at == NOW + timedelta(seconds=5)
+
+
+def test_a_first_snapshot_starts_the_view() -> None:
+    assert reconcile(None, view()).outcome == "recovered"
+
+
+def test_a_foreign_snapshot_is_refused() -> None:
+    assert reconcile(view(), view(number=9, at=NOW + timedelta(hours=1))).outcome == "foreign"
+
+
+GOOD: dict[str, Any] = {
+    "delivery": "abc-1",
+    "kind": "pull_request",
+    "repo": REPO,
+    "number": 7,
+    "at": NOW,
+    "head_sha": HEAD,
+}
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"delivery": "x" * 81}, "delivery"),
+        ({"delivery": "a b"}, "delivery"),
+        ({"delivery": None}, "delivery"),
+        ({"kind": "member"}, "kind"),
+        ({"repo": "Invented-Org/x"}, "repo"),
+        ({"repo": "a/b/c"}, "repo"),
+        ({"repo": "../etc"}, "repo"),
+        ({"number": 0}, "number"),
+        ({"number": 2**31}, "number"),
+        ({"number": True}, "number"),
+        ({"number": "7"}, "number"),
+        ({"at": datetime(2026, 12, 18, 12, 0)}, "at"),
+        ({"at": NOW + timedelta(minutes=6)}, "at"),
+        ({"at": "2026-12-18T12:00:00Z"}, "at"),
+        ({"head_sha": "A" * 40}, "head_sha"),
+        ({"head_sha": None}, "head_sha"),
+        ({"head_sha": "a" * 39}, "head_sha"),
+        ({"state": "deleted"}, "state"),
+        ({"draft": "yes"}, "draft"),
+        ({"fork": 1}, "fork"),
+        ({"labels": "ci"}, "labels"),
+        ({"labels": ["x" * 51]}, "labels"),
+        ({"labels": [""]}, "labels"),
+        ({"labels": ["l"] * 101}, "labels"),
+        ({"labels": [1]}, "labels"),
+        ({"base": "dev elop"}, "base"),
+        ({"head_ref": "x" * 256}, "head_ref"),
+    ],
+)
+def test_hostile_fields_refuse_the_event(change: dict[str, Any], code: str) -> None:
+    with pytest.raises(OutOfForm) as refused:
+        parse({**GOOD, **change}, now=NOW)
+    assert refused.value.field == code
+
+
+def test_a_check_needs_no_head() -> None:
+    parsed = parse({"delivery": "c", "kind": "check_run", "repo": REPO, "number": 7, "at": NOW}, now=NOW)
+    assert parsed.head_sha is None
+    assert parse(GOOD, now=NOW).head_sha == HEAD

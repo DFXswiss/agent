@@ -1,0 +1,221 @@
+"""The fold of GitHub's events and the hub's reconciliation into one view per pull request (ADR-1661 §3).
+
+GitHub delivers a webhook at least once, in no fixed order, and sometimes not at all. The hub therefore never acts on
+an event alone: `fold` takes one event into a `View` and says what it did, and `reconcile` takes the reader's snapshot
+(`agent_hub.pulls.reader`, ADR-1137 section 3), which wins over every event it is newer than. The rules:
+
+- **duplicate**: a delivery ID the view saw (`View.seen`, the last `SEEN_LIMIT`) changes nothing. The webhook route
+  already refuses a stored delivery ID (`agent_hub.webhooks.routes`, `409 id_conflict`); the fold repeats the rule for
+  a redelivery that reached the hub on another path.
+- **stale**: a pull request event older than the view's time (`View.at`) changes no field: GitHub's `updated_at` of a
+  later event already holds the newer state.
+- **old_head**: a check, status, workflow run or comment of another head than the view's changes nothing; it only
+  belonged to a head the pull request left.
+- **head_moved**: a newer pull request event with another head; the view keeps the head it left (`previous_head`),
+  so the planner cancels that head's runs.
+- **recovered**: a snapshot newer than the view that differs from it - events were lost, and the snapshot repairs the
+  view. A snapshot older than the view is `ahead` (the event was newer than the last read) and changes nothing.
+
+`parse` checks every field of an event before it enters a view (hostile input); a field out of form refuses the whole
+event with `OutOfForm`, which names the field, so nothing of it is folded. Times must carry a time zone and may lie at
+most `MAX_SKEW` in the future.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from typing import Any, Literal
+
+KINDS = frozenset({"pull_request", "issue_comment", "check_run", "check_suite", "workflow_run", "status", "push"})
+"""The events that reach a view; `push` only moves a view through its pull request event, so it counts as a touch."""
+STATES = frozenset({"open", "closed", "merged"})
+SEEN_LIMIT = 256
+"""How many delivery IDs a view keeps for the duplicate rule; GitHub's redeliveries come within hours."""
+MAX_SKEW = timedelta(minutes=5)
+MAX_LABELS = 100
+MAX_LABEL_CHARS = 50
+
+REPO_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,38}/[a-z0-9._-]{1,100}")
+"""`owner/name` in lower case, the form of `hub.core_repo.full_name`."""
+SHA_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+DELIVERY_RE = re.compile(r"[A-Za-z0-9:._-]{1,80}")
+REF_RE = re.compile(r"[A-Za-z0-9._/-]{1,255}")
+
+Outcome = Literal["applied", "duplicate", "stale", "old_head", "head_moved", "foreign", "recovered", "ahead", "in_sync"]
+
+
+class OutOfForm(ValueError):
+    """An event out of form; `field` names the field that refused it."""
+
+    def __init__(self, field: str) -> None:
+        super().__init__(field)
+        self.field = field
+
+
+@dataclass(frozen=True)
+class Event:
+    """One delivery, reduced to the fields that route it (`agent_hub.webhooks.deliveries.extract`)."""
+
+    delivery: str
+    kind: str
+    repo: str
+    number: int
+    at: datetime
+    head_sha: str | None = None
+    state: str | None = None
+    draft: bool | None = None
+    base: str | None = None
+    head_ref: str | None = None
+    fork: bool | None = None
+    labels: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
+class View:
+    """What the hub holds of one pull request for the orchestration."""
+
+    repo: str
+    number: int
+    head_sha: str
+    base: str
+    head_ref: str
+    state: str
+    draft: bool
+    fork: bool
+    labels: tuple[str, ...]
+    at: datetime
+    """GitHub's time of the newest state the view holds."""
+    previous_head: str | None = None
+    seen: tuple[str, ...] = ()
+    touched: datetime | None = None
+    """The newest check, status or comment of the head: the planner reads its facts again."""
+    version: int = 0
+
+
+@dataclass(frozen=True)
+class Folded:
+    view: View
+    outcome: Outcome
+
+
+def _text(fields: Mapping[str, Any], key: str, pattern: re.Pattern[str], *, required: bool) -> str | None:
+    value = fields.get(key)
+    if value is None and not required:
+        return None
+    if not isinstance(value, str) or pattern.fullmatch(value) is None:
+        raise OutOfForm(key)
+    return value
+
+
+def parse(fields: Mapping[str, Any], *, now: datetime) -> Event:
+    """One event from its routed fields, every field checked (module docstring)."""
+    delivery = _text(fields, "delivery", DELIVERY_RE, required=True)
+    kind = fields.get("kind")
+    if kind not in KINDS:
+        raise OutOfForm("kind")
+    repo = _text(fields, "repo", REPO_RE, required=True)
+    number = fields.get("number")
+    if type(number) is not int or not 0 < number < 2**31:
+        raise OutOfForm("number")
+    at = fields.get("at")
+    if not isinstance(at, datetime) or at.tzinfo is None or at > now + MAX_SKEW:
+        raise OutOfForm("at")
+    state = fields.get("state")
+    if state is not None and state not in STATES:
+        raise OutOfForm("state")
+    draft = fields.get("draft")
+    if draft is not None and type(draft) is not bool:
+        raise OutOfForm("draft")
+    fork = fields.get("fork")
+    if fork is not None and type(fork) is not bool:
+        raise OutOfForm("fork")
+    labels = fields.get("labels")
+    if labels is not None:
+        if not isinstance(labels, list | tuple) or len(labels) > MAX_LABELS:
+            raise OutOfForm("labels")
+        if not all(isinstance(label, str) and 0 < len(label) <= MAX_LABEL_CHARS for label in labels):
+            raise OutOfForm("labels")
+        labels = tuple(labels)
+    assert delivery is not None  # required above
+    assert repo is not None
+    return Event(
+        delivery=delivery,
+        kind=str(kind),
+        repo=repo,
+        number=number,
+        at=at,
+        head_sha=_text(fields, "head_sha", SHA_RE, required=kind == "pull_request"),
+        state=state,
+        draft=draft,
+        base=_text(fields, "base", REF_RE, required=False),
+        head_ref=_text(fields, "head_ref", REF_RE, required=False),
+        fork=fork,
+        labels=labels,
+    )
+
+
+def _seen(view: View, delivery: str) -> tuple[str, ...]:
+    return (*view.seen, delivery)[-SEEN_LIMIT:]
+
+
+def fold(view: View, event: Event) -> Folded:
+    """`event` into `view` (module docstring)."""
+    if (event.repo, event.number) != (view.repo, view.number):
+        return Folded(view, "foreign")
+    if event.delivery in view.seen:
+        return Folded(view, "duplicate")
+    seen = _seen(view, event.delivery)
+    if event.kind != "pull_request":
+        if event.head_sha is not None and event.head_sha != view.head_sha:
+            return Folded(replace(view, seen=seen), "old_head")
+        touched = event.at if view.touched is None else max(view.touched, event.at)
+        return Folded(replace(view, seen=seen, touched=touched), "applied")
+    if event.at < view.at:
+        return Folded(replace(view, seen=seen), "stale")
+    assert event.head_sha is not None  # `parse` requires it of a pull request event
+    moved = event.head_sha != view.head_sha
+    updated = replace(
+        view,
+        head_sha=event.head_sha,
+        previous_head=view.head_sha if moved else view.previous_head,
+        state=event.state or view.state,
+        draft=view.draft if event.draft is None else event.draft,
+        base=event.base or view.base,
+        head_ref=event.head_ref or view.head_ref,
+        fork=view.fork if event.fork is None else event.fork,
+        labels=view.labels if event.labels is None else event.labels,
+        at=event.at,
+        seen=seen,
+        touched=None if moved else view.touched,
+        version=view.version + 1,
+    )
+    return Folded(updated, "head_moved" if moved else "applied")
+
+
+def _same(left: View, right: View) -> bool:
+    keys = ("head_sha", "base", "head_ref", "state", "draft", "fork", "labels")
+    return all(getattr(left, key) == getattr(right, key) for key in keys)
+
+
+def reconcile(view: View | None, snapshot: View) -> Folded:
+    """The reader's `snapshot` against the view: a newer snapshot that differs repairs the view (`recovered`)."""
+    if view is None:
+        return Folded(snapshot, "recovered")
+    if (snapshot.repo, snapshot.number) != (view.repo, view.number):
+        return Folded(view, "foreign")
+    if snapshot.at < view.at:
+        return Folded(view, "ahead")
+    if _same(view, snapshot):
+        return Folded(replace(view, at=snapshot.at), "in_sync")
+    moved = snapshot.head_sha != view.head_sha
+    repaired = replace(
+        snapshot,
+        previous_head=view.head_sha if moved else view.previous_head,
+        seen=view.seen,
+        touched=None if moved else view.touched,
+        version=view.version + 1,
+    )
+    return Folded(repaired, "recovered")

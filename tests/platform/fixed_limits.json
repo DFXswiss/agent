@@ -2362,6 +2362,20 @@
   },
   "src/agent_hub/pulls/overview.py": {
    "MAX_REPOS": "setting"
+  },
+  "src/agent_hub/prflow/events.py": {
+   "MAX_LABELS": "external",
+   "MAX_LABEL_CHARS": "external",
+   "MAX_SKEW": "time",
+   "SEEN_LIMIT": "answer"
+  },
+  "src/agent_hub/prflow/triggers.py": {
+   "MAX_SCAN_CHARS": "external"
+  },
+  "src/agent_hub/prflow/writepath.py": {
+   "MAX_AGE": "time",
+   "MAX_REF_CHARS": "size",
+   "MAX_SKEW": "time"
   }
  },
  "slices": {
