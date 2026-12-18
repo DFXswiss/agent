@@ -336,6 +336,48 @@ agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <la
 - Check: the command prints `build-rule <label> version <n>: stored`; a refusal prints `refused (<code>)` and ends with exit status 1.
 - Way back: the same command with `--label <label> --remove` and no other option: a new version with `removed`, which ends the rule; the channel tag stays on the last image pushed.
 
+**6. The image signing key of the external image rules** ([ADR-538 section 4c](../adr/538-a-runner-is-only-hardware.md), amendment of #1632).
+Only an external image rule (step 7) needs it; a branch rule never signs.
+Create an ECDSA key on the curve P-256 in unencrypted PKCS#8 PEM form on the host where the root key lies, never on a runner device, and keep its public key for the consumers:
+
+```sh
+openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out image-signing.pem
+openssl pkey -in image-signing.pem -pubout -out image-signing.pub
+agent-hub platform secret --key-file <root key file> --hub <hub> --kind image-signing \
+  --name <signing name> --file image-signing.pem
+shred -u image-signing.pem
+```
+
+- The command refuses a key that is no unencrypted P-256 key in PKCS#8 form (`secret_invalid`), before anything is sealed.
+- Check: `secret image_signing <signing name> version <n>: <executor id>:stored` for every central executor.
+- The public key `image-signing.pub` is published to the consumers, which verify with `cosign verify --key image-signing.pub <image>@<digest>`; it is no secret.
+- Without the record the executor publishes no image of a rule that names it (`signing_key_missing`): it refuses already in the step `judge`, so nothing is built that could not be signed.
+- Way back: `agent-hub platform secret --key-file <root key file> --hub <hub> --kind image-signing --name <signing name> --remove`; the rules that name it then build nothing, and images already signed keep their signatures.
+- A new key (rotation) is the same command with the new file: images signed before keep the signature of the older key, so a consumer keeps the older public key until it pins a digest signed with the new one.
+
+**7. An external image rule** (amendment of #1632).
+It builds a third party's source from a recipe directory of the rule's repository: a `Dockerfile` and a `build.conf` with the lines `REPO=<git URL>`, `TAG=<tag>`, `COMMIT=<40 hex>`, `REVISION=<n>` and `IMAGE=<namespace>/<image>` (read as text, never sourced).
+
+```sh
+agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <label> --kind external \
+  --task <fixed task id> --repo <owner>/<name> --branch <branch> --path <recipe directory> \
+  --source <git URL> [--source <git URL> ...] --app <app slug> --registry registry-1.docker.io \
+  --image <namespace>/<image> --signing <signing name> --cpus <cores> [--fail-on critical] \
+  [--timeout-seconds <s>] [--max-bytes <bytes>]
+```
+
+- `--tag` is refused: the image's tags are the immutable revision tags `<TAG>-<sha8 of COMMIT>-r<REVISION>`, written once and never again with another digest, never `latest`.
+- A new image of the recipe needs a new `REVISION` (or a new `TAG` and `COMMIT`) in `build.conf`: a head whose revision tag exists already is `unchanged` and builds nothing.
+- The command and the hub refuse as in step 5, and `build_rule_invalid` also for a `--path` with `..`, a `--source` that is no `https` URL without credential, port or query, more than 16 sources, a `--fail-on` other than `low`, `medium`, `high` or `critical` (default `critical`), and `--tag`.
+- `build_rule_conflict` also when another rule names the image (an external image is built by one rule only), or another external rule names the same recipe directory of the same branch.
+- The executor refuses a build in the step `judge` or `fetch` with: `recipe_missing`, `build_conf_invalid` (a key missing or twice, a short SHA, a value out of form), `source_not_allowed` (`REPO` is no `--source`), `build_conf_image` (`IMAGE` is not `--image`), `from_unpinned` (a `FROM` without `@sha256:` digest), `cargo_unlocked` (a cargo build without `--locked`).
+  `source_tag_missing`, `source_tag_moved` (the tag no longer names `COMMIT` on the source remote), `source_commit_mismatch`, `signing_key_missing`.
+- It refuses the built image in the step `publish` with: the archive checks of `publish.check_archive` (one manifest, `linux/arm64`), `image_user_root` (no user or `root`/`0`), `image_label_mismatch` (the labels `org.opencontainers.image.revision`, `.version`, `.source` are not `COMMIT`, `TAG`, `REPO`), `sbom_missing`, `scan_missing`, `scan_finding` (a finding of `--fail-on` or above).
+  `revision_tag_bound`, `signature_invalid`, `digest_mismatch`.
+- Check: the command prints `build-rule <label> version <n>: stored`; after a build, `agent-hub platform central-builds --key-file <root key file> --hub <hub>` prints `<label> <image>@sha256:<digest> tag <revision tag> head <recipe head> at <time>` - the reference a consumer pins (also in the audit row `central_build.state` of the row `published`).
+- Way back: `--label <label> --remove` as in step 5; the revision tags and their signatures stay at the registry, and every consumer stays on the digest it pins.
+- Promotion to another environment is the consumer's change of the pinned digest to exactly that digest; nothing is built again per environment.
+
 **Check of the whole.**
 `agent-hub platform central` lists the valid central executors; every one of them must appear in the line of each `secret` command.
 After a new central executor is named (section 4), run each `secret` command again: it seals the newest value for it as well; the build rules need nothing, the hub keeps them.
@@ -352,12 +394,29 @@ The spools are apart: the central executor keeps the fetched heads and received 
 The executor reports the address of its archive channel, its setting `ARCHIVE_URL`, in the outbox item `central_channel`.
 The seams read the records of section 9: the hub's loop reads only the rules stored in `hub.build_rule`, each signed by the root, and each executor's newest reported channel address (`agent_hub.centralbuilds.seams`); the executor verifies every rule against the platform root and the content check, and opens its `registry_token` and `github_app` records (`agent_runner.central.buildseams`).
 So the hub reads the branch heads of the rules the root signed (check 2), and orders a step only of an executor that announces `central.builds` and reported its channel.
-Not built yet: only the archive channel's transport (the executor's TLS front of D-538-6, ADR-538 section 4b point 3), task #1589 on agent.dfx.swiss.
-Until it is, `agent_runner.central.buildseams.channel_ready` is false and the device's `fetch_head` and `upload_image` carry nothing, so no executor announces `central.builds`, no device announces `ci.central_build`, and the hub orders no step and places no build, whatever the rules say.
+Built as well (pull request #1632): the archive channel's transport for the image builds (D-538-6, `agent_runner.central.archive`): the executor serves it on `ARCHIVE_LISTEN` with its own TLS front, the certificate and key of `ARCHIVE_TLS`.
+It gives the head archive only to the device of the build's current placement and takes the image archive only from it, by its own desired state; every request is signed by the device's key, every answer by the executor's, and the archives are sealed in parts of at most 1 MiB in order.
+A runner device with a CI area announces `ci.central_build`.
+It fails closed until provisioned: without `ARCHIVE_URL`, `ARCHIVE_LISTEN` and `ARCHIVE_TLS` whose material loads, `agent_runner.central.buildseams.channel_ready` is false, so the executor announces no `central.builds` and the hub orders no step and places no build, whatever the rules say.
+Not built: the archives of handed-over sessions (section 4b of ADR-538), which take the same transport later.
 
-The executor's setting (once the archive channel's transport, task #1589 on agent.dfx.swiss, is built, on the central executor only): `CENTRAL_BUILDS=on` in its runner configuration, then a restart of the runner.
+**The archive channel** (on the central executor only, before its `CENTRAL_BUILDS`):
+
+1. A DNS name for the executor's channel (for example `archive.<executor host>`) and a TLS certificate for it from the operator's usual CA (for example Let's Encrypt with DNS validation), as `cert.pem` (the full chain) and `key.pem` in a directory readable only by the runner's account (`chmod 0700`, the files `0600`).
+2. The runner configuration of the executor: `ARCHIVE_URL=https://<that name>:<port>`, `ARCHIVE_LISTEN=0.0.0.0:<port>`, `ARCHIVE_TLS=<that directory>`, then a restart of the runner.
+3. The port reachable from the runner devices of the platform (the firewall of the executor's host), and from nothing else where the network allows it.
+4. A renewed certificate is put into the same directory; the runner reads it at its next start.
+
+- Check: the runner log shows `runner.central archive_listening port=<port>` once `CENTRAL_BUILDS` is set too, and `curl -s https://<that name>:<port>/archive/v1/builds/x/ci_head` from a runner device answers `{"error": "request_invalid"}` over a certificate that verifies.
+- Check: the hub holds the executor's channel (`SELECT url FROM hub.central_channel WHERE executor_id = '<executor id>' ORDER BY id DESC LIMIT 1`).
+- Way back: the three settings removed and the runner restarted; the executor serves nothing and announces no `central.builds`.
+
+The executor's setting (on the central executor only, after the archive channel): `CENTRAL_BUILDS=on` in its runner configuration, then a restart of the runner.
 Check: the executor's announced features name `central.builds` (`SELECT features FROM hub.device WHERE id = '<executor id>'`).
 Way back: the setting removed and the runner restarted; the executor stops announcing `central.builds` and the hub orders no step and places no build any more.
+
+Release order of pull request #1632: the hub first (hub migration `20261218133619_central_build_external`: the kind `image_signing` and the columns `digest` and `tag`), then the runner devices (they announce `ci.central_build` and run the external build command), then the central executor.
+Its way back: a release without it; the hub's columns stay NULL and unread, and nothing is built while no executor announces `central.builds`.
 
 Checks after the hub release, each read-only:
 

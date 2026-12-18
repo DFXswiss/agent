@@ -3885,7 +3885,7 @@ judges only the newest of each device, the one with the highest `seq`.
     The executor verifies `boot_sig` against the key of exactly the device the entry names, from its own verified platform log, seals its own copy of the result anew to that key and answers it as `result` (04-crypto.md §4.15f, re-delivery), or answers `result_gone`; the operation does not run again.
     With the result it seals its kept git metadata answer anew to the device key of that device and answers it as `gitstate`, signed as every answer.
     The executor keeps its own sealed copy of a result and its git metadata answer at least 30 minutes after the operation ended, so a re-delivery asked within that time finds them.
-- The archive channel **(Target of ADR-538 §4b point 3, step P4, not built; D-538-6 decided as option (a))**: not a route of the hub.
+- The archive channel **(Target of ADR-538 §4b point 3, step P4; D-538-6 decided as option (a); built for the image builds of ADR-538 §4c point 4 by pull request #1632, not yet for the operations of handed-over sessions)**: not a route of the hub.
   - Where: the central executor's TLS front, beside the relay (`RELAY_URL` of ADR-538 §3a); the hub hands no byte of it and sees only metadata (operation, kind, size).
   - Address: the executor reports the URL of its channel - its setting `ARCHIVE_URL`, beside `RELAY_URL` - in the outbox item `central_channel {url, at}` (§6.1, accepted only from a valid central executor).
     Each report is appended as routing metadata and never changed or deleted (E-66), and the newest row per executor counts; the hub names it as routing metadata in the answer of `central-checks/route` (`channel`) and in the entries of `central.transfers`.
@@ -3897,6 +3897,12 @@ judges only the newest of each device, the one with the highest `seq`.
   - Downwards it gives the parts of a result (an archive or a large result) or of a large git metadata answer (kind `gitstate`) only to the device that registered the operation, as the `operations` entry it executed named it, or to a device a `central.redeliveries` entry names for that operation.
     After a move of the session that is the new device, which asked with `redeliver`; and it gives them only while the executor still keeps its copy of that result.
   - Bounds: an archive at most 512 MiB, a large result or git metadata at most 64 MiB, parts of at most 1 MiB in order, one transfer per operation and direction at a time; a broken transfer is sent again from its first part.
+  - The image builds (built, `agent_runner.central.archive`): the executor listens on `ARCHIVE_LISTEN` with its own TLS front (`ARCHIVE_TLS`), at the URL of `ARCHIVE_URL`, under `/archive/v1/builds/<build_id>/`.
+    - `POST .../ci_head` opens the head archive's transfer and answers `{descriptor: {bytes, parts, sha256}, key}`, the key item of `K` sealed to the device's key (04-crypto.md §4.15f), signed with `central-answer-sig` of kind `key` over the answer's bytes in the header `X-Agent-Signature`; `GET .../ci_head/<i>` answers part `i`, signed with `archive-channel`.
+    - `POST .../ci_image` takes `{transfer}`, the envelope of the image archive (its descriptor and `K` sealed to the executor), and answers `{parts}` signed as above; `PUT .../ci_image/<i>` takes part `i` and answers its acknowledgement, signed with `archive-channel` over the part it took.
+    - Every request names the device (`X-Agent-Device`) and the placement (`X-Agent-Placement`) and is signed by the device's key over `P‖"archive-request\0"‖canonical({build_id, device, executor, kind, method, part, placement, sha256, v: 1})` (`part` -1 for an opening, `sha256` of the body) in `X-Agent-Signature`.
+    - The executor serves `ci_head` only to the device of the build's current placement while it builds and takes `ci_image` only from it while it uploads, by the orders of its own desired state; the image archive at most the rule's `max_bytes`, with the size and SHA-256 the device reported to the hub, renamed to its final name only after its last part.
+    - Refusals (JSON `{error}`): `403` `signature_invalid`, `not_placed`; `409` `part_order`; `413` `oversized`; `404` `head_missing`; `400` `request_invalid`, `part_invalid`, `image_mismatch`, `image_incomplete`.
 
 A valid central executor takes a function once its runner announces the feature of it (`Agent-Features`):
 `requests` (`central.requests`: `GET /v1/me/devices?purpose=` prefers it for every purpose but `request`, §4.1),
@@ -3950,6 +3956,8 @@ A rule it does not take is `refused` with `reason`: the content check (`build_br
 The checks across the rules refuse with `build_rule_conflict` (the image and tag, the image from another repository, or the branch of the same repository of another rule in force), `label_taken` (a version of another ID ever carried the label: a label belongs to one ID for good), `label_changed` (the version renames its rule) or `task_unknown` (the rule's fixed task does not exist).
 An item the root did not sign is `params_invalid`.
 `GET /v1/platform/build-rules` (root, read `platform.build_rules`) lists the newest version of every rule as its signed item, removed rules (`removed` true, `rule` null) included, by label.
+It lists in `published` the newest image every external image rule published, `{rule_id, label, image, head, digest, tag, at}`: the digest the executor signed and read back and its immutable revision tag, the reference a consumer pins (ADR-538 §4c, amendment of #1632).
+A rule is a branch rule, or with `kind` `external` an external image rule (04-crypto.md §4.15i); the route stores exactly the fields the root signed.
 The hub names `secrets` only
 while such an executor is online (the presence rule of the routing, §8.3) and holds the newest version of both the
 platform key and the management key (metadata of `hub.central_secret`); before the operator imported both, every
@@ -4316,7 +4324,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     `builds?` for a central executor that announced `central.builds` (ADR-538 §4c point 2, `agent_hub.centralbuilds.store.executor_orders`): its running image builds `[{build_id,rule,head,state,step,attempt,device,placement,size,sha256}]`.
     In it `rule` is the rule's item of the build's version as the root signed it, `step` the step the build orders (`judge`, `fetch`, `publish`, null while the device builds) and `attempt` the retries so far.
     `build_rules?` next to `builds`: the newest signed item of every build rule, removed ones included (`executor_section`, at most 1000), which the executor verifies and judges a rule's conflict with the other rules against.
-  - `central_builds?` (ADR-538 §4c point 3, `agent_hub.centralbuilds.store.device_orders`): for a platform device that announced `ci.central_build`, the builds placed on it that it builds or uploads, `[{build_id,executor,channel,task_id,org_id,wg_id,session_id,cpus,timeout_seconds,max_bytes,head,placement,state}]` - no repository, branch, image or tag; absent for every other device.
+  - `central_builds?` (ADR-538 §4c point 3, `agent_hub.centralbuilds.store.device_orders`): for a platform device that announced `ci.central_build`, the builds placed on it that it builds or uploads, `[{build_id,executor,channel,task_id,org_id,wg_id,session_id,kind,cpus,timeout_seconds,max_bytes,head,placement,state}]` - `kind` `branch` or `external` names the fixed command.
+    No repository, branch, path, image or tag; absent for every other device.
     `org_id`, `wg_id` and `session_id` are the fixed task's organization, workgroup and newest main session (`store.with_owners`): the device checks and ends the build by that organization's credit and bills the CI VM to that session; a build whose task the hub no longer holds or that has no main session is not placed (a placed one stops) and ends `error` with `no_owner`.
     ADR-538 §4b (step P4, `agent_hub.central.device_state`): `api` 3, with `limits.api` 6, adds the fields below, each list at most `PAGE` (500) entries, oldest first, and a runner before it ignores them, so it keeps the behaviour of `api` 2.
     Every entry of `operations` names `handover` (the registration's mark), `boot_key` and `boot_sig` (null without `handover`; 04-crypto.md §4.15f);
@@ -4629,7 +4638,8 @@ This target is a percentile above 100 ms and is open as a place under rule [E-87
     Stored (`hub.relay_grant`, appended) only from a valid central executor that announced `central.relay` (else `not_central`), for a session the hub lists to it in `central.relay` (else `not_listed`) and for the session's current boot key (else `stale_key`); the device of each session that got a grant receives the hint `reconcile {}` and finds it in `sessions[].relay` (`agent_hub.central.relay`)
 - Endpoint: `POST /v1/device/central-builds/steps` **(ADR-538 §4c)**
   - Right: device:session
-  - Request → Response: `{build_id,step,outcome,reason?}` → `{state}`: the central executor's report of a step of an image build it was ordered in `central.builds`.
+  - Request → Response: `{build_id,step,outcome,reason?,digest?,tag?}` → `{state}`: the central executor's report of a step of an image build it was ordered in `central.builds`.
+    `published` of an external image rule names `digest` (`sha256:<64 hex>`, the signed manifest) and `tag` (its revision tag), both or neither; the hub keeps them on the row and in the audit row `central_build.state`.
     `judge` ends `build`, `unchanged` or `retagged`, `fetch` ends `fetched`, `publish` reports `received` and ends `published` or `failed`; every step may end `head_moved`, `unreachable` (ordered again, at most five times per head) or `error` with its reason.
     Only from the build's executor (else `404 not_found`); a report that does not fit the build's state changes nothing and answers its state; the build's executor and device receive the hint `reconcile {}` (`agent_hub.centralbuilds.store.step_report`).
 - Endpoint: `POST /v1/device/central-builds/reports` **(ADR-538 §4c)**

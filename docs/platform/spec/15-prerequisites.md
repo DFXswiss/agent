@@ -88,6 +88,24 @@ packages that add them.
   - Why it is needed: the hub decides which model access a session runs on and a runner device never chooses one itself (E-73, ADR-818 §7); the device got no access order for the session - the hub is older than the runner (`subscriptions.api` below 6) or sent the session without `access`
   - Handling: the step the platform starts (E-05): the session ends with this visible reason instead of running on an access nobody decided (no silent fallback); the operator releases the hub before the runner, and a prompt then starts the task again; sessions that already run keep what they hold
   - Started by: operator, user
+- Code: `build_conf_image`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
+  - Class: `technical`
+  - Why it is needed: `IMAGE` of the recipe's `build.conf` is not the external rule's signed image (ADR-538 §4c point 11)
+  - Handling: the step the platform starts (E-05): the recipe's owner corrects `build.conf` in the rule's repository; the next head is built
+  - Started by: operator
+- Code: `build_conf_invalid`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
+  - Class: `technical`
+  - Why it is needed: the recipe's `build.conf` is not exactly `REPO`, `TAG`, `COMMIT` (40 hex), `REVISION`, `IMAGE` in their form (ADR-538 §4c point 11)
+  - Handling: the step the platform starts (E-05): the recipe's owner corrects `build.conf`; the next head is built
+  - Started by: operator
+- Code: `cargo_unlocked`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
+  - Class: `technical`
+  - Why it is needed: a cargo build of the recipe's Dockerfile does not pass `--locked`, so the build would not be reproducible (ADR-538 §4c point 11)
+  - Handling: the step the platform starts (E-05): the recipe's owner adds `--locked`; the next head is built
+  - Started by: operator
 - Code: `context_overflow`
   - Where: session failure
   - Class: `technical`
@@ -332,6 +350,12 @@ packages that add them.
     a cut turn is repeated) (a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old device;
     the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is lost, or, without one, by the reported emergency path), unless a person asked to stop the session (then none follows, 03-api.md §4.6.3); nothing to do
   - Started by: hub
+- Code: `digest_mismatch`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
+  - Class: `technical`
+  - Why it is needed: the registry does not name back the digest the executor pushed and signed (ADR-538 §4c point 11)
+  - Handling: the step the platform starts (E-05): the hub shows the build as `error`; the operator checks the registry, then signs the rule again to judge the head again (runbook central-executor.md section 9)
+  - Started by: operator
 - Code: `epoch_stale`
   - Where: request
   - Class: `input`
@@ -344,6 +368,12 @@ packages that add them.
   - Why it is needed: another event with this ID exists
   - Handling: the step the platform starts (E-05): the client sends its own event again or draws a new ID
   - Started by: client
+- Code: `executor_unknown`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
+  - Class: `technical`
+  - Why it is needed: the runner device's verified platform log or the central certificates do not confirm the executor the hub named for a build, or its channel is no `https` URL (D-538-6)
+  - Handling: the step the platform starts (E-05): the device reports the build `failed` with `error`; the hub places it again; the operator checks the executor's certificate and channel (central-executor.md section 10)
+  - Started by: operator
 - Code: `forbidden`
   - Where: request
   - Class: `rights`
@@ -351,6 +381,12 @@ packages that add them.
     only the central executor uses credentials (rules E-62, E-76)
   - Handling: the step the platform starts (E-05): the answer is final for this caller; a person with the right acts, or an admin grants it; a refused use is `rights_denied` for the operation (the platform's central executor serves the workgroup, ADR-538); a device that may not store a rotated refresh token logs it and reads on, the next use asks the provider again
   - Started by: person with the right, operator
+- Code: `from_unpinned`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
+  - Class: `technical`
+  - Why it is needed: a `FROM` of the recipe's Dockerfile is not pinned by `@sha256:` digest (ADR-538 §4c point 11)
+  - Handling: the step the platform starts (E-05): the recipe's owner pins every base image by digest; the next head is built
+  - Started by: operator
 - Code: `github_connection`
   - Where: held operation (session.status waiting)
   - Class: `technical`
@@ -424,12 +460,24 @@ packages that add them.
   - Why it is needed: the archive channel ended before an image archive held the size its device declared, so the central executor takes no partial archive for a complete one (ADR-538 section 4c point 4)
   - Handling: the step the platform starts (E-05): the part file is removed and the device sends the archive again at its next pass
   - Started by: runner
+- Code: `image_label_mismatch`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
+  - Class: `technical`
+  - Why it is needed: the built image's labels source, version and revision are not `REPO`, `TAG` and `COMMIT` (ADR-538 §4c point 11)
+  - Handling: the step the platform starts (E-05): the hub shows the build as `failed`; the recipe's owner checks the Dockerfile's labels; the next head is built
+  - Started by: operator
 - Code: `image_missing`
   - Where: operation
   - Class: `technical`
   - Why it is needed: the central executor cannot publish an image build whose image archive never reached its spool (ADR-538 section 4c)
   - Handling: the step the platform starts (E-05): the executor reports the step `error`, the hub ends the build and shows its reason, and the next head of the branch builds again
   - Started by: runner
+- Code: `image_user_root`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
+  - Class: `technical`
+  - Why it is needed: the built image runs as no user, `root` or `0` (ADR-538 §4c point 11)
+  - Handling: the step the platform starts (E-05): the hub shows the build as `failed`; the recipe's owner adds a `USER` that is not root; the next head is built
+  - Started by: operator
 - Code: `invalid_response`
   - Where: operation
   - Class: `technical`
@@ -856,6 +904,12 @@ packages that add them.
   - Why it is needed: protects the platform and its other users from floods
   - Handling: the step the platform starts (E-05): the client waits for the given time and retries
   - Started by: client
+- Code: `recipe_missing`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
+  - Class: `technical`
+  - Why it is needed: the external rule's recipe directory holds no `Dockerfile` or `build.conf`, or holds a link (ADR-538 §4c point 11)
+  - Handling: the step the platform starts (E-05): the recipe's owner adds them at the rule's `path`; the next head is built
+  - Started by: operator
 - Code: `record_missing`
   - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`) after a read of the executor's central secrets begun after the build first missed the record; before it (an executor restart, a record stored just before the order) the step is `unreachable`, ordered again at most five times
   - Class: `technical`
@@ -898,6 +952,12 @@ packages that add them.
   - Why it is needed: the request does not fit the API
   - Handling: the step the platform starts (E-05): the client corrects the request (it is built by the platform's own clients; a person never sees it as a precondition)
   - Started by: client
+- Code: `revision_tag_bound`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
+  - Class: `technical`
+  - Why it is needed: the revision tag of the recipe already names another digest at the registry; an immutable tag is never written again (ADR-538 §4c point 11)
+  - Handling: the step the platform starts (E-05): the recipe's owner raises `REVISION` in `build.conf`; the next head is built
+  - Started by: operator
 - Code: `rights_denied`
   - Where: operation
   - Class: `rights`
@@ -940,6 +1000,24 @@ packages that add them.
   - Why it is needed: the session's sandbox could not be set up; running without it would expose the VM
   - Handling: the step the platform starts (E-05): "Try again" starts a new session
   - Started by: user
+- Code: `sbom_missing`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
+  - Class: `technical`
+  - Why it is needed: the built image's archive holds no SPDX or CycloneDX SBOM named by its index (ADR-538 §4c point 11)
+  - Handling: the step the platform starts (E-05): the hub shows the build as `failed`; the platform's build command is checked; the next head is built
+  - Started by: operator
+- Code: `scan_finding`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
+  - Class: `technical`
+  - Why it is needed: the vulnerability scan of the built image has a finding of the rule's `fail_on` or above (ADR-538 §4c point 11)
+  - Handling: the step the platform starts (E-05): the hub shows the build as `failed`; the recipe's owner updates the pinned base images or the source, or the operator signs the rule with another `fail_on`
+  - Started by: operator
+- Code: `scan_missing`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
+  - Class: `technical`
+  - Why it is needed: the built image's archive holds no readable scan named by its index (ADR-538 §4c point 11)
+  - Handling: the step the platform starts (E-05): the hub shows the build as `failed`; the platform's build command is checked; the next head is built
+  - Started by: operator
 - Code: `secret_detected`
   - Where: operation
   - Class: `third_party`
@@ -970,12 +1048,42 @@ packages that add them.
   - Why it is needed: the request is not signed; only the account's own keys may act for it
   - Handling: the step the platform starts (E-05): the client signs in again or re-signs the request; an agent uses its own key (E-27)
   - Started by: client
+- Code: `signing_key_missing`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
+  - Class: `technical`
+  - Why it is needed: the central executor holds no `image_signing` record of the external rule's `signing`, so it would publish unsigned (ADR-538 §4c point 11)
+  - Handling: the step the platform starts (E-05): the hub shows the build as `error`; the operator stores the key with `agent-hub platform secret --kind image-signing` (runbook central-executor.md section 9 step 6), and the next head is built
+  - Started by: operator
 - Code: `size_exceeded`
   - Where: operation, request
   - Class: `technical`
   - Why it is needed: the payload exceeds a size the system can carry
   - Handling: the step the platform starts (E-05): the agent or client splits the payload
   - Started by: agent, client
+- Code: `source_commit_mismatch`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
+  - Class: `technical`
+  - Why it is needed: the source fetched at `COMMIT` checked out another commit (ADR-538 §4c point 11)
+  - Handling: the step the platform starts (E-05): the hub shows the build as `error`; the recipe's owner checks `COMMIT`
+  - Started by: operator
+- Code: `source_not_allowed`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
+  - Class: `technical`
+  - Why it is needed: `REPO` of the recipe's `build.conf` is no source the rule's root signature allows (ADR-538 §4c point 11)
+  - Handling: the step the platform starts (E-05): the recipe's owner corrects `REPO`, or the operator signs the rule with the source (`--source`)
+  - Started by: operator
+- Code: `source_tag_missing`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
+  - Class: `technical`
+  - Why it is needed: the tag `TAG` does not exist on the source remote (ADR-538 §4c point 11)
+  - Handling: the step the platform starts (E-05): the recipe's owner corrects `TAG`; the next head is built
+  - Started by: operator
+- Code: `source_tag_moved`
+  - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
+  - Class: `technical`
+  - Why it is needed: the tag `TAG` on the source remote no longer names `COMMIT` (a moved tag; ADR-538 §4c point 11)
+  - Handling: the step the platform starts (E-05): the recipe's owner checks the source and pins a new `TAG`, `COMMIT` and `REVISION`
+  - Started by: operator
 - Code: `stalled`
   - Where: session failure (hub)
   - Class: `technical`
