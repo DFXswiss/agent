@@ -1,5 +1,6 @@
 {
   "title": "Who used how much",
+  "intro": "How much of the quota each person consumed – you, your colleagues and the agents – on your subscriptions and those of your workspace. Numbers only, no content.",
   "period": "Period",
   "period.five_hour": "5-hour window",
   "period.week": "Week",

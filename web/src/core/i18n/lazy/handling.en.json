@@ -13,6 +13,7 @@
   "filter.label": "Handling",
   "task.heading": "Handling",
   "task.unknown": "Not named",
+  "task.next": "A change applies to the task's next session; a running session keeps its handling.",
   "task.refused.running": "Only while no session runs: the task's session is still running.",
   "task.refused.closed": "A closed task keeps its handling.",
   "task.refused.orchestrator": "The task of your orchestrator is always handled by one session.",

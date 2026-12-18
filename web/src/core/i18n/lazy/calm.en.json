@@ -32,5 +32,7 @@
   "lock.free": "Lock to keep this section open or closed as it is now",
   "lock.pinned-open": "Locked open: stays open, also without a warning. Unlock to close it.",
   "lock.pinned-closed": "Locked closed: stays closed, also on a warning. Unlock to open it.",
-  "lock.unlocked": "Unlocked: the section opens and closes by itself again."
+  "lock.unlocked": "Unlocked: the section opens and closes by itself again.",
+  "info.label": "About “{topic}”",
+  "info.close": "Close"
 }

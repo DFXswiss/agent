@@ -26,6 +26,7 @@ import { sendErrorCode } from '../../../core/tasks/send';
 import { Card } from '../../calm/Card';
 import { FullListPage } from '../../calm/FullListPage';
 import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
+import { Info } from '../../calm/Info';
 import { Page, PageHead } from '../../calm/Page';
 import { type HubReadView, ReadState } from '../../calm/ReadState';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
@@ -182,6 +183,11 @@ function Landing({ org }: { readonly org: string }) {
     <Page
       head={
         <PageHead
+          info={
+            <Info topic={t('repos.open.title')} testId="open-pulls.info">
+              {t('repos.open.intro')}
+            </Info>
+          }
           title={t('repos.open.title')}
           testId="open-pulls"
           tools={

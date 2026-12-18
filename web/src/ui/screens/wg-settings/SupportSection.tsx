@@ -21,6 +21,7 @@ import { useAppEnv } from '../../shell/context';
 import { BUTTON } from '../members/ActionDialog';
 import { type SupportChange, SupportDialog } from './SupportDialog';
 import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
+import { Info, InfoRow } from '../../calm/Info';
 import { TimeSentence } from '../../calm/TimeSentence';
 
 type Status =
@@ -110,9 +111,17 @@ export function SupportSection({
   const other: Access = release === 'read' ? 'write' : 'read';
   return (
     <section className={CARD_SECTION} data-testid="support.section" aria-labelledby={titleId}>
-      <h2 id={titleId} className={CARD_TITLE}>
-        {t('support.section.title')}
-      </h2>
+      <InfoRow
+        info={
+          <Info topic={t('support.section.title')} testId="support.section.info">
+            {t('support.section.intro')}
+          </Info>
+        }
+      >
+        <h2 id={titleId} className={CARD_TITLE}>
+          {t('support.section.title')}
+        </h2>
+      </InfoRow>
       <p data-testid="support.section.state" data-release={release ?? 'none'}>
         {release === null
           ? t('support.section.none')

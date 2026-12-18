@@ -38,6 +38,7 @@
   "forbidden": "You do not have the right to pause or resume this monitor.",
   "all": "All monitors",
   "title": "Monitors",
+  "intro": "The monitors of the tasks you can read, the newest change first.",
   "empty": "No task you can read has a monitor.",
   "list.label": "Monitors",
   "all.title": "All monitors",

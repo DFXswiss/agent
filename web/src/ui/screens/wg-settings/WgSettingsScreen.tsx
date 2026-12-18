@@ -50,6 +50,7 @@ import { ProfilesSection } from './ProfilesSection';
 import { SupportSection } from './SupportSection';
 import '../../../core/i18n/lazy/wg-settings';
 import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_AREA, FORM_LABEL } from '../../calm/Card';
+import { Info, InfoRow } from '../../calm/Info';
 import { Page, PageHead } from '../../calm/Page';
 import { BUTTON, PRIMARY } from '../members/ActionDialog';
 import { WorkgroupTabs } from '../workgroups/WorkgroupTabs';
@@ -152,7 +153,15 @@ function Form({ org, wg }: { readonly org: string; readonly wg: string }) {
   return (
     <form className={CARD_FORM} onSubmit={submit} data-testid="wg-settings.form" noValidate>
       <div className={FORM_LABEL}>
-        <label htmlFor={ids.repos}>{t('wg-settings.repositories.label')}</label>
+        <InfoRow
+          info={
+            <Info topic={t('wg-settings.repositories.label')} testId="wg-settings.repositories.info">
+              {t('wg-settings.repositories.hint')}
+            </Info>
+          }
+        >
+          <label htmlFor={ids.repos}>{t('wg-settings.repositories.label')}</label>
+        </InfoRow>
         <textarea
           id={ids.repos}
           className={FORM_AREA}
@@ -163,7 +172,15 @@ function Form({ org, wg }: { readonly org: string; readonly wg: string }) {
         />
       </div>
       <div className={FORM_LABEL}>
-        <label htmlFor={ids.patterns}>{t('wg-settings.protected.label')}</label>
+        <InfoRow
+          info={
+            <Info topic={t('wg-settings.protected.label')} testId="wg-settings.protected.info">
+              {t('wg-settings.protected.hint')}
+            </Info>
+          }
+        >
+          <label htmlFor={ids.patterns}>{t('wg-settings.protected.label')}</label>
+        </InfoRow>
         <textarea
           id={ids.patterns}
           className={FORM_AREA}

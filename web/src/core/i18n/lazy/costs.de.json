@@ -1,5 +1,6 @@
 {
   "title": "Kosten",
+  "intro": "Wer in dieser Organisation welche Kosten verursacht, und welcher Art.",
   "period.label": "Zeitraum",
   "period.today": "Tag",
   "period.7d": "Woche",

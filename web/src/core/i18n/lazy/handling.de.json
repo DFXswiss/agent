@@ -13,6 +13,7 @@
   "filter.label": "Bearbeitung",
   "task.heading": "Bearbeitung",
   "task.unknown": "Nicht angegeben",
+  "task.next": "Eine Änderung gilt für die nächste Session des Tasks; eine laufende Session behält ihre Bearbeitung.",
   "task.refused.running": "Nur solange keine Session läuft: Die Session des Tasks läuft noch.",
   "task.refused.closed": "Ein geschlossener Task behält seine Bearbeitung.",
   "task.refused.orchestrator": "Der Task deines Orchestrators wird immer von einer Session bearbeitet.",

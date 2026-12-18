@@ -20,6 +20,7 @@ import {
 import { CLAUDE_CODE, taskCombination } from '../../../core/tasks/combination';
 import { requestErrorCode } from '../../../core/requests/client';
 import type { TaskRow } from '../../../core/store/slices/tasks';
+import { Info, InfoField } from '../../calm/Info';
 import { HandlingChoice } from '../../composer/HandlingChoice';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -65,17 +66,26 @@ export function TaskHandling({ row, writer }: { readonly row: TaskRow; readonly 
     >
       {writer ? (
         // the design's select "Task handling" (the prototype's `task-handling`)
-        <HandlingChoice
-          select
-          label={t('handling.task.heading')}
-          value={current}
-          onChange={(value) => void save(value)}
-          disabled={busy}
-          {...(otherProgram && {
-            unavailable: { option: 'orchestrator', why: t('handling.task.refused.profile') },
-          })}
-          testId="task.handling.choice"
-        />
+        // and beside it the (i) that says when a change applies
+        <InfoField
+          info={
+            <Info topic={t('handling.task.heading')} testId="task.handling.info">
+              {t('handling.task.next')}
+            </Info>
+          }
+        >
+          <HandlingChoice
+            select
+            label={t('handling.task.heading')}
+            value={current}
+            onChange={(value) => void save(value)}
+            disabled={busy}
+            {...(otherProgram && {
+              unavailable: { option: 'orchestrator', why: t('handling.task.refused.profile') },
+            })}
+            testId="task.handling.choice"
+          />
+        </InfoField>
       ) : (
         // a reader: the label and the hub's handling
         <dl className="grid min-w-0 grid-cols-1">

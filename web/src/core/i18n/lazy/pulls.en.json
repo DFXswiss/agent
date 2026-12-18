@@ -350,5 +350,6 @@
   "hub.no_row_not_configured": "The hub holds no pull request of this number: it has no GitHub App to read with.",
   "reader.throttled": "GitHub's budget of the hub's reader is used up: this is the hub's last read.",
   "reader.throttled_until": "GitHub's budget of the hub's reader is used up until {time}: this is the hub's last read.",
-  "reader.not_configured": "The hub has no GitHub App to read with: this is the hub's last read."
+  "reader.not_configured": "The hub has no GitHub App to read with: this is the hub's last read.",
+  "intro": "The open pull requests linked to tasks of this workgroup – what needs you comes first."
 }

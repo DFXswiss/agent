@@ -131,6 +131,7 @@
   "sessions.runtime": "Laufzeit {duration}",
   "sessions.device_failed": "Abgebrochen, weil das Gerät ausgefallen ist oder mit einem Runner unter der Mindestversion läuft",
   "sessions.tmux": "tmux starten",
+  "sessions.tmux.title": "Öffnet das Terminal auf deinem Mac und hängt es an Claude Code dieser Session an",
   "sessions.details": "Details",
   "sessions.sheet.close": "Schließen",
   "sessions.started-count": "Hat {count} Subagents gestartet",

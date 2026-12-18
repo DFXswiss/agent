@@ -9,8 +9,8 @@
 // `PUT /v1/tasks/{task}/model` (the default entry clears it): the list describes the caller's own accesses and default,
 // and the task runs on its owner's accesses (the hub answers anyone else `403 forbidden`). For the same reason only the
 // owner sees why the chosen model is not offered now; everyone else sees the model read-only, as its label and value.
-// A change applies to the task's next session (a session keeps its model, ADR-791); the card says no sentence about
-// it. A list that cannot be read is said with "Reload"; a refused change in the words of the error
+// A change applies to the task's next session (a session keeps its model, ADR-791); the card says it behind the (i)
+// beside the select, not as a sentence under it. A list that cannot be read is said with "Reload"; a refused change in the words of the error
 // catalog. While the hub has `multi_agent` on, the picker offers only the models of the task's pinned provider family
 // (ADR-1027: the model changes only inside the family; the hub refuses anything else), and for a task without a pinned
 // combination - it runs the first program - only the models of the first program's families.
@@ -26,6 +26,7 @@ import {
 } from '../../../core/tasks/combination';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { requestErrorCode } from '../../../core/requests/client';
+import { Info, InfoField } from '../../calm/Info';
 import { DEFAULT_MODEL, ModelChoice, useDefaultModel, useModelText, useOrgModels } from '../../composer/ModelChoice';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -86,15 +87,24 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
   return (
     <section className="flex min-w-0 flex-col gap-2" aria-label={t('model.task.heading')} data-testid="task.model">
       {choosing && offered !== null ? (
-        // the design's select "Model" (the prototype's `task-model`), its label the select's own
-        <ModelChoice
-          list={offered}
-          value={chosen ?? DEFAULT_MODEL}
-          onChange={(value) => void save(value)}
-          disabled={busy}
-          defaultOrder={order}
-          testId="task.model.select"
-        />
+        // the design's select "Model" (the prototype's `task-model`), its label the select's own; beside it the (i)
+        // that says when a change applies
+        <InfoField
+          info={
+            <Info topic={t('model.task.heading')} testId="task.model.info">
+              {t('model.task.next-turn')}
+            </Info>
+          }
+        >
+          <ModelChoice
+            list={offered}
+            value={chosen ?? DEFAULT_MODEL}
+            onChange={(value) => void save(value)}
+            disabled={busy}
+            defaultOrder={order}
+            testId="task.model.select"
+          />
+        </InfoField>
       ) : (
         <dl className="grid min-w-0 grid-cols-1">
           <div className="flex min-w-0 flex-col gap-2">

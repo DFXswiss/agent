@@ -4,6 +4,7 @@
   "failed": "The monitoring overview could not be loaded ({code}).",
   "unassigned.link": "Not assigned ({count})",
   "unassigned.title": "Sessions and VMs without a running VM or without a listed device",
+  "unassigned.hint": "Mostly paused sessions without a VM and sessions that are being continued.",
   "unassigned.empty": "No unassigned sessions or VMs right now.",
   "unassigned.back": "Back to monitoring",
   "capacity-warning": "Capacity low on {count} device(s): on the page Devices the badge of each device names what is short.",

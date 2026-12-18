@@ -37,6 +37,7 @@ import { nextReadIn, requestOf } from '../../core/merges/live';
 import { isLive, type MergeEvent, type MergeRequest, type RequestState, reasonKey } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
 import { CARD_FORM, CARD_SECTION, CARD_TITLE } from '../calm/Card';
+import { Info, InfoRow } from '../calm/Info';
 import { Disclosure } from '../calm/Disclosure';
 import { OVERVIEW_LIMIT } from '../calm/Overview';
 import { type Column, ResponsiveTable } from '../calm/ResponsiveTable';
@@ -320,9 +321,19 @@ function Current({
       data-testid="merge.request"
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-        <h3 id={headingId} className="m-0 text-sm font-semibold text-gray-900">
-          {t('merge.request.title')}
-        </h3>
+        <InfoRow
+          info={
+            live && (
+              <Info topic={t('merge.request.title')} testId="merge.request.info">
+                {t('merge.progress.live')}
+              </Info>
+            )
+          }
+        >
+          <h3 id={headingId} className="m-0 text-sm font-semibold text-gray-900">
+            {t('merge.request.title')}
+          </h3>
+        </InfoRow>
         <p
           role="status"
           aria-live="polite"
@@ -569,15 +580,23 @@ export function MergeRequestSection({
   return (
     <section className={CARD_SECTION} aria-labelledby={headingId} data-testid="merge.section" data-wg={wg}>
       {/* the card's title with its workgroup beside it in the quiet 12 px */}
-      <h2 id={headingId} className={`${CARD_TITLE} flex min-w-0 flex-wrap items-baseline gap-x-2`}>
-        {t('merge.title')}
-        <span
-          className="min-w-0 text-xs font-normal tracking-normal text-gray-500 [overflow-wrap:anywhere]"
-          data-testid="merge.workgroup"
-        >
-          {t('merge.workgroup', { name: workgroup })}
-        </span>
-      </h2>
+      <InfoRow
+        info={
+          <Info topic={t('merge.title')} testId="merge.info">
+            {t('merge.intro')}
+          </Info>
+        }
+      >
+        <h2 id={headingId} className={`${CARD_TITLE} flex min-w-0 flex-wrap items-baseline gap-x-2`}>
+          {t('merge.title')}
+          <span
+            className="min-w-0 text-xs font-normal tracking-normal text-gray-500 [overflow-wrap:anywhere]"
+            data-testid="merge.workgroup"
+          >
+            {t('merge.workgroup', { name: workgroup })}
+          </span>
+        </h2>
+      </InfoRow>
       {target.kind === 'loading' && (
         <p role="status" className="text-sm text-gray-600" data-testid="merge.target.loading">
           {t('merge.target.loading')}
@@ -640,16 +659,24 @@ export function MergeRequestSection({
               <span>{t('merge.confirm.exact')}</span>
             </label>
             {askable.release && (
-              <label className={CHECK}>
-                <input
-                  type="checkbox"
-                  className="mt-0.5 h-5 w-5 shrink-0"
-                  checked={release}
-                  onChange={(event) => setRelease(event.target.checked)}
-                  data-testid="merge.confirm.release"
-                />
-                <span>{t('merge.confirm.release', { base: askable.base })}</span>
-              </label>
+              <InfoRow
+                info={
+                  <Info topic={t('merge.confirm.release', { base: askable.base })} testId="merge.confirm.release.info">
+                    {t('merge.confirm.release.note')}
+                  </Info>
+                }
+              >
+                <label className={CHECK}>
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 h-5 w-5 shrink-0"
+                    checked={release}
+                    onChange={(event) => setRelease(event.target.checked)}
+                    data-testid="merge.confirm.release"
+                  />
+                  <span>{t('merge.confirm.release', { base: askable.base })}</span>
+                </label>
+              </InfoRow>
             )}
           </div>
           <button type="submit" className={PRIMARY} disabled={!confirmed || busy} data-testid="merge.ask">

@@ -46,6 +46,7 @@ import {
   useMilestoneList,
   useMilestoneName,
 } from './parts';
+import { Info } from '../../calm/Info';
 import { PAGE, PageHead } from '../../calm/Page';
 
 /** The open milestones the overview shows: one read of ten (C3). */
@@ -320,6 +321,11 @@ export function MilestonesScreen() {
     <main className={MAIN} data-testid="milestones.screen">
       {/* the design's head: the heading, its primary action and "Every milestone" as a quiet tool */}
       <PageHead
+        info={
+          <Info topic={t('milestone.title')} testId="milestones.info">
+            {t('milestone.intro')}
+          </Info>
+        }
         title={t('milestone.title')}
         tools={
           <>

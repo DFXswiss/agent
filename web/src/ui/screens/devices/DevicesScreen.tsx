@@ -55,6 +55,7 @@ import {
 import { keyRing } from '../../../core/org/batch';
 import { pullOnce } from '../../../core/tasks/pull';
 import { Card } from '../../calm/Card';
+import { Info } from '../../calm/Info';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { RowMenu } from '../../calm/RowMenu';
 import { TimeLabel } from '../../calm/TimeLabel';
@@ -299,7 +300,16 @@ export function RetiredNotices(props: {
   const shown = props.items.slice(0, RETIRED_SHOWN);
   const rest = props.items.length - shown.length;
   return (
-    <Card title={t('devices.retired.title')} count={props.items.length} testId="devices.retired">
+    <Card
+      title={t('devices.retired.title')}
+      count={props.items.length}
+      info={
+        <Info topic={t('devices.retired.title')} testId="devices.retired.info">
+          {t('devices.retired.body')}
+        </Info>
+      }
+      testId="devices.retired"
+    >
       <ResponsiveTable
         label={t('devices.retired.title')}
         columns={columns}

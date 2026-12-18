@@ -1,10 +1,13 @@
 {
   "title": "Devices and VMs of the platform",
+  "intro": "Every device of the platform with its VMs. Names appear only where you decrypt them yourself; the hub knows no names.",
   "loading": "Loading…",
   "failed": "The overview could not be loaded.",
   "failed.detail": "Technical detail",
   "empty": "No devices yet.",
+  "live": "Live: updated every {seconds} s",
   "figure.devices": "Devices",
+  "figure.vms.hint": "with reserve, stopped and set aside",
   "devices": "Devices of the platform",
   "col.device": "Device",
   "col.type": "Type",

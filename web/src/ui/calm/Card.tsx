@@ -41,6 +41,8 @@ export interface CardProps {
   readonly count?: number | string | null;
   /** The tools at the right of the head, 8 px apart. */
   readonly tools?: ReactNode;
+  /** The (i) of the card's title (`calm/Info.tsx`), beside it: what a sentence under the title would explain. */
+  readonly info?: ReactNode;
   /** The space under the head in px: 8 (default) or 16 (`HEAD_BELOW`). */
   readonly headBelow?: 8 | 16;
   /** The ID of the title: the card is then a region named by it. */
@@ -49,7 +51,7 @@ export interface CardProps {
   readonly testId?: string;
 }
 
-export function Card({ title, count, tools, headBelow = 8, titleId, children, testId }: CardProps) {
+export function Card({ title, count, tools, info, headBelow = 8, titleId, children, testId }: CardProps) {
   return (
     <section
       className={CARD}
@@ -63,6 +65,7 @@ export function Card({ title, count, tools, headBelow = 8, titleId, children, te
               {title}
             </h2>
           )}
+          {title !== undefined && info}
           {count !== undefined && count !== null && count !== '' && (
             <span className="font-mono text-xs font-normal text-gray-500" data-testid={testId && `${testId}.count`}>
               {count}

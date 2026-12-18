@@ -15,6 +15,7 @@ import { formatNumber } from '../../core/i18n';
 import type { OrgHolds, UrgencyHolds } from '../../core/urgency/hold';
 import { urgencyQuotaPauseOn } from '../../core/work/features';
 import { Disclosure } from '../calm/Disclosure';
+import { Info, InfoRow } from '../calm/Info';
 import { OVERVIEW_LIMIT } from '../calm/Overview';
 import { useStore } from '../hooks/useStore';
 import { useDirectories } from '../screens/tasks/hooks';
@@ -64,7 +65,17 @@ export function UrgencyHoldsLine({ holds }: { readonly holds: UrgencyHolds | nul
       className="grid min-w-0 grid-cols-1 gap-x-6 gap-y-2 text-sm md:grid-cols-[160px_minmax(0,1fr)]"
       data-testid="subscriptions.urgency"
     >
-      <dt className="text-gray-600">{t('subscriptions.urgency.label')}</dt>
+      <dt className="text-gray-600">
+        <InfoRow
+          info={
+            <Info topic={t('subscriptions.urgency.label')} testId="subscriptions.urgency.info">
+              {t('subscriptions.urgency.held')}
+            </Info>
+          }
+        >
+          <span>{t('subscriptions.urgency.label')}</span>
+        </InfoRow>
+      </dt>
       <dd className="min-w-0 text-gray-900" data-testid="subscriptions.urgency.orgs">
         {orgs.length === 0 ? t('subscriptions.urgency.none') : <Orgs orgs={orgs.slice(0, OVERVIEW_LIMIT)} />}
         {rest.length > 0 && (

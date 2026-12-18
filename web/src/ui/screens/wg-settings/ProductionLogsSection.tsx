@@ -16,6 +16,7 @@ import { usePagedList } from '../members/usePagedList';
 import '../../../core/i18n/lazy/wg-settings';
 import { BUTTON as KIT_BUTTON } from '../members/ActionDialog';
 import { CARD_SECTION, CARD_TITLE } from '../../calm/Card';
+import { Info, InfoRow } from '../../calm/Info';
 import { TimeSentence } from '../../calm/TimeSentence';
 
 const BUTTON = `${KIT_BUTTON} self-start`;
@@ -104,9 +105,17 @@ export function ProductionLogsSection({ wg, admin }: { readonly wg: string; read
   const code = failed ?? list.code;
   return (
     <section className={CARD_SECTION} data-testid="wg-settings.logs" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`} className={CARD_TITLE}>
-        {t('wg-settings.logs.title')}
-      </h2>
+      <InfoRow
+        info={
+          <Info topic={t('wg-settings.logs.title')} testId="wg-settings.logs.info">
+            {t('wg-settings.logs.intro')}
+          </Info>
+        }
+      >
+        <h2 id={`${id}-title`} className={CARD_TITLE}>
+          {t('wg-settings.logs.title')}
+        </h2>
+      </InfoRow>
       {code !== null && (
         <p role="alert" className="text-sm text-red-800" data-testid="wg-settings.logs.failed">
           {error(code).title}

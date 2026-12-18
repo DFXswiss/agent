@@ -16,6 +16,7 @@ import { closeSettledInvites, giveName } from '../../../core/org/names';
 import { displayName } from '../../../core/account/genesis';
 import type { OrgState } from '../../../core/log/state';
 import type { Directory } from '../../../core/tasks/directory';
+import { Info, InfoField } from '../../calm/Info';
 import { useI18n } from '../../i18n';
 import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
@@ -145,6 +146,11 @@ export function AdmitForm({ org, state, directory, onDone, onCancel }: AdmitForm
         <button type="submit" className={BUTTON} disabled={busy || text.trim() === ''} data-testid="members.admit.find">
           {t('members.admit.find')}
         </button>
+        <span className="flex h-11 shrink-0 items-center">
+          <Info topic={t('members.add.mode.admit')} testId="members.admit.info">
+            {t('members.admit.hint')}
+          </Info>
+        </span>
       </form>
       {invitees.length > 0 && (
         <fieldset className="flex min-w-0 flex-col gap-1" data-testid="members.admit.invitees">
@@ -164,31 +170,50 @@ export function AdmitForm({ org, state, directory, onDone, onCancel }: AdmitForm
           {t('members.admit.found', { code: formatAccountCode(found.accountCode) })}
         </p>
       )}
-      <label htmlFor={ids.name} className={LABEL}>
-        {t('names.give.label')}
-        <input
-          id={ids.name}
-          className={FIELD}
-          value={name}
-          maxLength={200}
-          autoComplete="off"
-          onChange={(event) => setName(event.target.value)}
-          data-testid="members.admit.name"
-        />
-      </label>
-      <label htmlFor={ids.role} className={LABEL}>
-        {t('members.invite.role')}
-        <select
-          id={ids.role}
-          className={FIELD}
-          value={role}
-          onChange={(event) => setRole(event.target.value as Role)}
-          data-testid="members.admit.role"
-        >
-          <option value="member">{t('members.role.member')}</option>
-          <option value="admin">{t('members.role.admin')}</option>
-        </select>
-      </label>
+      <InfoField
+        info={
+          <Info topic={t('names.give.label')} testId="members.admit.name.info">
+            {t('members.admit.name-hint')}
+          </Info>
+        }
+      >
+        <label htmlFor={ids.name} className={LABEL}>
+          {t('names.give.label')}
+          <input
+            id={ids.name}
+            className={FIELD}
+            value={name}
+            maxLength={200}
+            autoComplete="off"
+            onChange={(event) => setName(event.target.value)}
+            data-testid="members.admit.name"
+          />
+        </label>
+      </InfoField>
+      {/* the default workgroup has no choice of access (always write): its (i) beside the role says so */}
+      <InfoField
+        info={
+          <Info topic={t('members.invite.role')} testId="members.admit.default.info">
+            {t('members.invite.default', {
+              name: directory.workgroups.get(state.defaultWg) ?? t('members.wg.unnamed'),
+            })}
+          </Info>
+        }
+      >
+        <label htmlFor={ids.role} className={LABEL}>
+          {t('members.invite.role')}
+          <select
+            id={ids.role}
+            className={FIELD}
+            value={role}
+            onChange={(event) => setRole(event.target.value as Role)}
+            data-testid="members.admit.role"
+          >
+            <option value="member">{t('members.role.member')}</option>
+            <option value="admin">{t('members.role.admin')}</option>
+          </select>
+        </label>
+      </InfoField>
       {choices.map((wg) => (
         <label key={wg} className={LABEL}>
           {directory.workgroups.get(wg) ?? t('members.wg.unnamed')}

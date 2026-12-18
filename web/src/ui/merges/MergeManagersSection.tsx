@@ -15,6 +15,7 @@ import type { MergeManager } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
 import { CARD_FORM } from '../calm/Card';
 import { Disclosure } from '../calm/Disclosure';
+import { Info } from '../calm/Info';
 import { OVERVIEW_LIMIT } from '../calm/Overview';
 import { type Column, ResponsiveTable } from '../calm/ResponsiveTable';
 import { StateLabel } from '../calm/StateLabel';
@@ -245,6 +246,9 @@ export function MergeManagersSection({
         <h3 id={headingId} className="m-0 text-sm font-semibold text-gray-900">
           {t('merge.managers.title')}
         </h3>
+        <Info topic={t('merge.managers.title')} testId="merge.managers.info">
+          {t('merge.managers.intro')}
+        </Info>
         {count !== null && (
           <span className="font-mono text-xs text-gray-500" data-testid="merge.managers.count">
             {count}

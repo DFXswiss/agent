@@ -19,16 +19,28 @@ export interface PageHeadProps {
   readonly title: ReactNode;
   /** The tools or the primary action at the right of the heading. */
   readonly tools?: ReactNode;
+  /** The (i) of the heading (`calm/Info.tsx`), beside it: what the page's introduction would explain. */
+  readonly info?: ReactNode;
   readonly testId?: string;
 }
 
-export function PageHead({ title, tools, testId = 'calm.page.head' }: PageHeadProps) {
+export function PageHead({ title, tools, info, testId = 'calm.page.head' }: PageHeadProps) {
+  const heading = (
+    <h1 className={info === undefined ? `${PAGE_TITLE} mr-auto` : PAGE_TITLE} data-testid={`${testId}.title`}>
+      {title}
+    </h1>
+  );
   return (
     // the head is 16 px above the first block, as the design's head; the page's gap is 24 px from `md`
     <header className="flex min-w-0 flex-wrap items-center gap-4 md:-mb-2" data-testid={testId}>
-      <h1 className={`${PAGE_TITLE} mr-auto`} data-testid={`${testId}.title`}>
-        {title}
-      </h1>
+      {info === undefined ? (
+        heading
+      ) : (
+        <div className="mr-auto flex min-w-0 items-center gap-x-1">
+          {heading}
+          {info}
+        </div>
+      )}
       {tools !== undefined && (
         // a link styled as a button (`Back to the tasks`, `All pull requests`) is a flex box here, so its label stands
         // in the middle of its touch height like a button's, not at its top

@@ -34,6 +34,7 @@ import { ChangeFailed } from './Outdated';
 import '../../../core/i18n/lazy/identities';
 import { Card, CARD_BODY } from '../../calm/Card';
 import { CopyButton } from '../../calm/CopyButton';
+import { Info } from '../../calm/Info';
 import { Page, PageHead } from '../../calm/Page';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
@@ -253,7 +254,19 @@ export function CompanyAccountsScreen() {
     },
   ];
   return (
-    <Page head={<PageHead title={t('identities.company.title')} />} testId="company-github.screen">
+    <Page
+      head={
+        <PageHead
+          title={t('identities.company.title')}
+          info={
+            <Info topic={t('identities.company.title')} testId="company-github.info">
+              {t('identities.company.intro')}
+            </Info>
+          }
+        />
+      }
+      testId="company-github.screen"
+    >
       {error !== null && (
         <div className="flex flex-col gap-2">
           <p role="alert" data-testid="company-github.load-failed">
@@ -283,7 +296,15 @@ export function CompanyAccountsScreen() {
         <ChangeFailed org={org} error={failed} testId="company-github.failed" />
       )}
       {admin && (
-        <Card title={t('identities.company.register.title')} testId="company-github.register">
+        <Card
+          title={t('identities.company.register.title')}
+          info={
+            <Info topic={t('identities.company.register.title')} testId="company-github.register.info">
+              {t('identities.company.register.intro')}
+            </Info>
+          }
+          testId="company-github.register"
+        >
           <div className={CARD_BODY}>
             {/* the command as plain monospace text, "Copy command" below it (the prototype's pair code) */}
             <code className="break-all font-mono text-sm text-gray-900" data-testid="company-github.register.command">

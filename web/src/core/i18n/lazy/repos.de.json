@@ -1,5 +1,6 @@
 {
   "title": "Repositories",
+  "intro": "Der Zustand der Kern-Repositories, vom Hub aus GitHub aktuell gehalten: offene Pull Requests sind die aus einem Feature-Branch nach develop (ohne develop: in den Standard-Branch). Release-Pull-Requests werden nicht gezählt.",
   "all.open": "Alle Repositorys",
   "loading": "Übersicht wird gelesen…",
   "failed": "Die Übersicht konnte nicht gelesen werden: {error}",
@@ -71,6 +72,7 @@
   "open.column.repo": "Repository",
   "open.column.open": "Offen",
   "open.title": "Offene Pull Requests",
+  "open.intro": "Jeder Pull Request, den GitHub in den Repositories der Einstellung dieser Organisation als offen führt: Entwürfe, Release-Pull-Requests, jeder Autor und jede Basis. Ein Strich steht, wo der Hub keine aktuelle Zahl hat.",
   "open.all.open": "Alle Repositorys",
   "open.manage": "Liste verwalten",
   "open.repos": "Repositorys",
@@ -84,6 +86,7 @@
   "open.all.title": "Alle Repositories mit ihren offenen Pull Requests",
   "open.all.search": "Repository suchen",
   "setting.title": "Übersicht offener Pull Requests",
+  "setting.intro": "Die Repositories der Seite «Offene Pull Requests», in ihrer Reihenfolge. Der Hub liest sie bei GitHub und hält ihre Zahlen aktuell.",
   "setting.field": "Repositories (ein owner/name pro Zeile)",
   "setting.loading": "Die Einstellung wird gelesen…",
   "setting.load-failed": "Die Einstellung konnte nicht gelesen werden: {error}",

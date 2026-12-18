@@ -19,6 +19,7 @@ import type { SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { formatTokens } from '../../core/subscriptions/usage';
 import { usageCounts } from '../../core/subscriptions/usage-view';
 import { Disclosure } from '../calm/Disclosure';
+import { Info, InfoRow } from '../calm/Info';
 import { PAGE_TITLE } from '../calm/Page';
 import { type Figure, Overview, OverviewList } from '../calm/Overview';
 import { useStore } from '../hooks/useStore';
@@ -67,9 +68,17 @@ export function UsageHeader() {
   return (
     // the design's head: the heading alone, no sentence below it
     <header className="flex min-w-0 flex-wrap items-center gap-4 md:-mb-2">
-      <h1 id={USAGE_TITLE_ID} className={PAGE_TITLE}>
-        {t('subusage.title')}
-      </h1>
+      <InfoRow
+        info={
+          <Info topic={t('subusage.title')} testId="subusage.info">
+            {t('subusage.intro')}
+          </Info>
+        }
+      >
+        <h1 id={USAGE_TITLE_ID} className={PAGE_TITLE}>
+          {t('subusage.title')}
+        </h1>
+      </InfoRow>
     </header>
   );
 }

@@ -879,6 +879,14 @@ describe('the handling on the tab "Details"', () => {
     const t = await details({ task: { handling: 'todo' } });
     expect(choice()).toHaveValue('todo');
     expect(screen.queryByTestId('task.handling.next')).toBeNull();
+    // when a change applies stays reachable: behind the (i) beside the select
+    expect(screen.queryByTestId('task.handling.info.sheet')).toBeNull();
+    fireEvent.click(screen.getByTestId('task.handling.info'));
+    expect(screen.getByTestId('task.handling.info.text')).toHaveTextContent(
+      "A change applies to the task's next session; a running session keeps its handling.",
+    );
+    fireEvent.click(screen.getByTestId('task.handling.info.close'));
+    expect(screen.queryByTestId('task.handling.info.sheet')).toBeNull();
     expect(screen.queryByTestId('task.handling.change')).toBeNull();
     choose('orchestrator');
     await waitFor(() => expect(choice()).toHaveValue('orchestrator'));

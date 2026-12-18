@@ -37,6 +37,7 @@ import { byNeed, STATE_FILTERS } from '../../../core/pulls/order';
 import type { PullCounts } from '../../../core/pulls/state';
 import { Card } from '../../calm/Card';
 import { type Figure, Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
+import { Info } from '../../calm/Info';
 import { Page, PageHead } from '../../calm/Page';
 import type { Tone } from '../../calm/tone';
 import { useI18n } from '../../i18n';
@@ -212,6 +213,11 @@ function Landing({ scope }: { readonly scope: PullsScope }) {
     <Page
       head={
         <PageHead
+          info={
+            <Info topic={t('pulls.heading')} testId="pulls.info">
+              {t('pulls.intro')}
+            </Info>
+          }
           title={t('pulls.heading')}
           testId="pulls"
           tools={

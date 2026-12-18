@@ -97,6 +97,7 @@ import { OwnerNames, useTexts } from '../../subscriptions/texts';
 import { UrgencyHoldsLine } from '../../subscriptions/UrgencyHolds';
 import { type TokenUse, TokenUseChart, useTokenUse } from '../../subscriptions/WorkspaceHoursChart';
 import '../../../core/i18n/lazy/subscription-login';
+import { Info } from '../../calm/Info';
 import { PAGE, PageHead } from '../../calm/Page';
 
 const MAIN = PAGE;
@@ -547,6 +548,11 @@ export function SubscriptionsScreen() {
           something to switch, "Fable" as its tools (owner, 2026-12-11) - no sentence below the heading */}
       {/* "Who used how much" is the tool of the card "Model availability"; while the page shows no card, of the head */}
       <PageHead
+        info={
+          <Info topic={t('subscriptions.title')} testId="subscriptions.info">
+            {t('subscriptions.intro')}
+          </Info>
+        }
         title={t('subscriptions.title')}
         tools={
           <>

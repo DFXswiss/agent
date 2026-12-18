@@ -16,6 +16,7 @@ import type { RepoRow, RepoSummary } from '../../../core/repos/overview';
 import { Card } from '../../calm/Card';
 import { FullListPage } from '../../calm/FullListPage';
 import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
+import { Info } from '../../calm/Info';
 import { Page, PageHead } from '../../calm/Page';
 import { ResponsiveTable } from '../../calm/ResponsiveTable';
 import { useTableSort } from '../../calm/useTableSort';
@@ -179,6 +180,11 @@ function Landing({ org }: { readonly org: string }) {
     <Page
       head={
         <PageHead
+          info={
+            <Info topic={t('repos.title')} testId="repos.info">
+              {t('repos.intro')}
+            </Info>
+          }
           title={t('repos.title')}
           testId="repos"
           tools={

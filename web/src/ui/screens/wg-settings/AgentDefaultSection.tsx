@@ -25,6 +25,7 @@ import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/combination';
 import { PRIMARY } from '../members/ActionDialog';
 import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_FIELD } from '../../calm/Card';
+import { Info, InfoRow } from '../../calm/Info';
 
 const BUTTON = `${PRIMARY} self-start`;
 const NO_MODEL = '';
@@ -177,9 +178,17 @@ function Section({ org, wg, admin }: SectionProps) {
         : read.setup;
   return (
     <section className={CARD_SECTION} data-testid="wg-settings.agent-default" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`} className={CARD_TITLE}>
-        {t('combination.wg.title')}
-      </h2>
+      <InfoRow
+        info={
+          <Info topic={t('combination.wg.title')} testId="wg-settings.agent-default.info">
+            {t('combination.wg.intro')}
+          </Info>
+        }
+      >
+        <h2 id={`${id}-title`} className={CARD_TITLE}>
+          {t('combination.wg.title')}
+        </h2>
+      </InfoRow>
       {read.status === 'loading' && (
         <p data-testid="wg-settings.agent-default.loading">{t('combination.wg.loading')}</p>
       )}

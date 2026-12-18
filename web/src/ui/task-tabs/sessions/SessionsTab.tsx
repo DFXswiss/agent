@@ -363,6 +363,7 @@ function NodeMenu({ item, rows }: { readonly item: Item; readonly rows: Rows }) 
     items.push({
       id: 'tmux',
       label: t('task.sessions.tmux'),
+      title: t('task.sessions.tmux.title'),
       onSelect: () => rows.tmux(row.task_id, row.session_id),
       testId: 'sessions.tmux',
     });

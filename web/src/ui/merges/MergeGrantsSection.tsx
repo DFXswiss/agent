@@ -18,6 +18,7 @@ import { type GrantList, listGrants, loadFreeze, revokeGrant, setFreeze, setGran
 import { isBranch, isReleaseBase, type MergeFreeze, type MergeGrant } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
 import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_FIELD, FORM_LABEL } from '../calm/Card';
+import { Info } from '../calm/Info';
 import { Disclosure } from '../calm/Disclosure';
 import { OVERVIEW_LIMIT } from '../calm/Overview';
 import { type Column, ResponsiveTable } from '../calm/ResponsiveTable';
@@ -408,6 +409,9 @@ export function MergeGrantsSection({
         <h2 id={headingId} className={CARD_TITLE}>
           {t('merge.grants.title')}
         </h2>
+        <Info topic={t('merge.grants.title')} testId="merge.grants.info">
+          {t('merge.grants.intro')}
+        </Info>
         {count !== null && (
           <span className="font-mono text-xs text-gray-500" data-testid="merge.grants.count">
             {count}

@@ -7,6 +7,7 @@ import '../../../core/i18n/lazy/monitoring';
 import { Link } from 'react-router-dom';
 import { useI18n } from '../../i18n';
 import { OverviewNotes, TreeList, useMonitoringView } from './view';
+import { Info } from '../../calm/Info';
 import { PAGE, PageHead } from '../../calm/Page';
 
 export function UnassignedScreen() {
@@ -16,6 +17,11 @@ export function UnassignedScreen() {
     <section className={PAGE} data-testid="monitoring.unassigned.screen">
       {/* the design's head: the heading and the way back to the monitoring as its tool, no sentence below it */}
       <PageHead
+        info={
+          <Info topic={t('monitoring.unassigned.title')} testId="monitoring.unassigned.info">
+            {t('monitoring.unassigned.hint')}
+          </Info>
+        }
         title={<span data-testid="monitoring.unassigned.title">{t('monitoring.unassigned.title')}</span>}
         tools={
           <Link

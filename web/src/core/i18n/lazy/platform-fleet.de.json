@@ -1,10 +1,13 @@
 {
   "title": "Geräte und VMs der Plattform",
+  "intro": "Alle Geräte der Plattform mit ihren VMs. Namen erscheinen nur, wo du sie selbst entschlüsseln kannst; der Hub kennt keine Namen.",
   "loading": "Wird geladen…",
   "failed": "Die Übersicht konnte nicht geladen werden.",
   "failed.detail": "Technisches Detail",
   "empty": "Noch keine Geräte.",
+  "live": "Live: alle {seconds} s aktualisiert",
   "figure.devices": "Geräte",
+  "figure.vms.hint": "mit Reserve, gestoppten und beiseitegestellten",
   "devices": "Geräte der Plattform",
   "col.device": "Gerät",
   "col.type": "Typ",

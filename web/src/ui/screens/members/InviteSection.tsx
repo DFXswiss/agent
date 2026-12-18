@@ -33,6 +33,7 @@ import type { Directory } from '../../../core/tasks/directory';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { Card } from '../../calm/Card';
+import { Info, InfoField } from '../../calm/Info';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
 import { useTableSort } from '../../calm/useTableSort';
@@ -122,19 +123,30 @@ export function InviteForm({ org, state, directory, onCreated, onCancel }: Invit
           data-testid="members.invite.name"
         />
       </label>
-      <label htmlFor={ids.role} className={LABEL}>
-        {t('members.invite.role')}
-        <select
-          id={ids.role}
-          className={FIELD}
-          value={role}
-          onChange={(event) => setRole(event.target.value as Role)}
-          data-testid="members.invite.role"
-        >
-          <option value="member">{t('members.role.member')}</option>
-          <option value="admin">{t('members.role.admin')}</option>
-        </select>
-      </label>
+      {/* the default workgroup has no choice of access (always write): its (i) beside the role says so */}
+      <InfoField
+        info={
+          <Info topic={t('members.invite.role')} testId="members.invite.default.info">
+            {t('members.invite.default', {
+              name: directory.workgroups.get(state.defaultWg) ?? t('members.wg.unnamed'),
+            })}
+          </Info>
+        }
+      >
+        <label htmlFor={ids.role} className={LABEL}>
+          {t('members.invite.role')}
+          <select
+            id={ids.role}
+            className={FIELD}
+            value={role}
+            onChange={(event) => setRole(event.target.value as Role)}
+            data-testid="members.invite.role"
+          >
+            <option value="member">{t('members.role.member')}</option>
+            <option value="admin">{t('members.role.admin')}</option>
+          </select>
+        </label>
+      </InfoField>
       <label htmlFor={ids.expiry} className={LABEL}>
         {t('members.invite.expiry')}
         <select
@@ -169,18 +181,26 @@ export function InviteForm({ org, state, directory, onCreated, onCancel }: Invit
           </select>
         </label>
       ))}
-      <label htmlFor={ids.message} className={LABEL}>
-        {t('members.invite.message')}
-        <textarea
-          id={ids.message}
-          rows={3}
-          maxLength={500}
-          className={`${FIELD} py-2`}
-          value={message}
-          onChange={(event) => setMessage(event.target.value)}
-          data-testid="members.invite.message"
-        />
-      </label>
+      <InfoField
+        info={
+          <Info topic={t('members.invite.message')} testId="members.invite.message.info">
+            {t('members.invite.message.hint')}
+          </Info>
+        }
+      >
+        <label htmlFor={ids.message} className={LABEL}>
+          {t('members.invite.message')}
+          <textarea
+            id={ids.message}
+            rows={3}
+            maxLength={500}
+            className={`${FIELD} py-2`}
+            value={message}
+            onChange={(event) => setMessage(event.target.value)}
+            data-testid="members.invite.message"
+          />
+        </label>
+      </InfoField>
       {code !== null && (
         <p role="alert" className="text-sm text-red-800" data-testid="members.invite.error" data-code={code}>
           {error(code).title}

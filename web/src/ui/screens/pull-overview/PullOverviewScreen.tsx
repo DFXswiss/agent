@@ -18,6 +18,7 @@ import {
   saveOverviewSetting,
 } from '../../../core/repos/openCounts';
 import { Card, CARD_BODY, CARD_FORM, FORM_AREA, FORM_LABEL } from '../../calm/Card';
+import { Info } from '../../calm/Info';
 import { Page, PageHead } from '../../calm/Page';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
@@ -76,6 +77,11 @@ export function PullOverviewScreen() {
     <Page
       head={
         <PageHead
+          info={
+            <Info topic={t('repos.setting.title')} testId="pull-overview.info">
+              {t('repos.setting.intro')}
+            </Info>
+          }
           title={t('repos.setting.title')}
           testId="pull-overview"
           tools={

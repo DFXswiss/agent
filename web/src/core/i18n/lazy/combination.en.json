@@ -27,6 +27,7 @@
   "task.model": "Model: {model}",
   "task.model.default": "Model: default of the provider",
   "wg.title": "Default agent",
+  "wg.intro": "New tasks of this workgroup start with this agent unless their creator chooses another one. A task keeps its agent for its whole life; a change here changes no existing task.",
   "wg.agent": "Agent",
   "wg.model": "Model",
   "wg.model.hint": "Empty: the default model of the provider.",

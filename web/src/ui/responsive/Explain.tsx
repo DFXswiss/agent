@@ -53,17 +53,21 @@ export function Explain({
       </button>
       {open &&
         createPortal(
-          <Sheet
-            title={title}
-            testId={`${testId}.sheet`}
-            onClose={() => setOpen(false)}
-            dismiss={closeLabel}
-            dismissTestId={`${testId}.close`}
-          >
-            <div className="flex flex-col gap-2 text-sm" data-testid={`${testId}.text`}>
-              {children}
-            </div>
-          </Sheet>,
+          // a key of the sheet stays with it: React passes the events of a portal on to the button's ancestors, and a
+          // dialog the (i) stands in would close on the same Escape
+          <div className="contents" onKeyDown={(event) => event.stopPropagation()}>
+            <Sheet
+              title={title}
+              testId={`${testId}.sheet`}
+              onClose={() => setOpen(false)}
+              dismiss={closeLabel}
+              dismissTestId={`${testId}.close`}
+            >
+              <div className="flex flex-col gap-2 text-sm" data-testid={`${testId}.text`}>
+                {children}
+              </div>
+            </Sheet>
+          </div>,
           document.body,
         )}
     </>

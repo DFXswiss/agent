@@ -30,6 +30,7 @@ import { useAppEnv } from '../../shell/context';
 import { ActionDialog, BUTTON as KIT_BUTTON } from '../members/ActionDialog';
 import '../../../core/i18n/lazy/wg-settings';
 import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_FIELD } from '../../calm/Card';
+import { Info, InfoRow } from '../../calm/Info';
 
 const BUTTON = `${KIT_BUTTON} self-start`;
 const REFUSALS: readonly string[] = ['exists', 'no_mac', 'other_device', 'booking_pending', 'minimum_not_passed'];
@@ -139,9 +140,17 @@ function Section({ wg, writer }: SectionProps) {
 
   return (
     <section className={CARD_SECTION} data-testid="wg-settings.mac" aria-labelledby={`${id}-title`}>
-      <h2 id={`${id}-title`} className={CARD_TITLE}>
-        {t('wg-settings.mac.title')}
-      </h2>
+      <InfoRow
+        info={
+          <Info topic={t('wg-settings.mac.title')} testId="wg-settings.mac.info">
+            {t('wg-settings.mac.intro')}
+          </Info>
+        }
+      >
+        <h2 id={`${id}-title`} className={CARD_TITLE}>
+          {t('wg-settings.mac.title')}
+        </h2>
+      </InfoRow>
       {failed !== null && (
         <p role="alert" className="text-sm text-red-800" data-testid="wg-settings.mac.failed">
           {message(failed)}

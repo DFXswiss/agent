@@ -12,6 +12,7 @@
 import '../../../../core/i18n/lazy/value';
 import { Link, useParams } from 'react-router-dom';
 import { Disclosure } from '../../../calm/Disclosure';
+import { Info, InfoRow } from '../../../calm/Info';
 import { Overview, OverviewList } from '../../../calm/Overview';
 import { useI18n } from '../../../i18n';
 import { costsPath, LINK, MODELS_SHOWN, PeriodBar, ReadState, usePersonName } from '../parts';
@@ -60,9 +61,17 @@ export function ValueScreen() {
     <main className={PHONE_MAIN} data-testid="value.page">
       <div className="flex min-w-0 flex-col gap-3 md:gap-4 lg:flex-row lg:items-end lg:justify-between">
         <header className="flex min-w-0 flex-col gap-1">
-          <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="value.title">
-            {t('value.title')}
-          </h1>
+          <InfoRow
+            info={
+              <Info topic={t('value.title')} testId="value.info">
+                {t('value.intro')}
+              </Info>
+            }
+          >
+            <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="value.title">
+              {t('value.title')}
+            </h1>
+          </InfoRow>
           <NotCharged />
         </header>
         {/* the course of this page is closed until asked for: Hour or Day stands beside the period */}

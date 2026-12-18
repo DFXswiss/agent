@@ -14,6 +14,7 @@ import { Link, useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { Card } from '../../calm/Card';
 import { Disclosure } from '../../calm/Disclosure';
+import { Info } from '../../calm/Info';
 import { PageHead } from '../../calm/Page';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import type { RowAttributes } from '../../lists/WindowedList';
@@ -115,6 +116,11 @@ export function CostsScreen() {
   return (
     <main className={MAIN} data-testid="costs.page">
       <PageHead
+        info={
+          <Info topic={t('costs.title')} testId="costs.info">
+            {t('costs.intro')}
+          </Info>
+        }
         title={<span data-testid="costs.title">{t('costs.title')}</span>}
         tools={
           <Link

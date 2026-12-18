@@ -350,5 +350,6 @@
   "hub.no_row_not_configured": "Der Hub hat keinen Pull Request mit dieser Nummer: Ihm fehlt eine GitHub-App zum Lesen.",
   "reader.throttled": "Das GitHub-Kontingent des Lesers im Hub ist aufgebraucht: Das ist der letzte Stand, den der Hub gelesen hat.",
   "reader.throttled_until": "Das GitHub-Kontingent des Lesers im Hub ist bis {time} aufgebraucht: Das ist der letzte Stand, den der Hub gelesen hat.",
-  "reader.not_configured": "Dem Hub fehlt eine GitHub-App zum Lesen: Das ist der letzte Stand, den der Hub gelesen hat."
+  "reader.not_configured": "Dem Hub fehlt eine GitHub-App zum Lesen: Das ist der letzte Stand, den der Hub gelesen hat.",
+  "intro": "Die offenen Pull Requests der Tasks dieser Workgroup – was dich braucht, steht oben."
 }

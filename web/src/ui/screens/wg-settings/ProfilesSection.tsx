@@ -19,6 +19,7 @@ import '../../../core/i18n/lazy/profiles';
 import '../../../core/i18n/lazy/wg-settings';
 import { PRIMARY } from '../members/ActionDialog';
 import { CARD_FORM, CARD_SECTION, CARD_TITLE, FORM_FIELD, FORM_LABEL } from '../../calm/Card';
+import { Info, InfoRow } from '../../calm/Info';
 import { ResponsiveTable } from '../../calm/ResponsiveTable';
 import { RowMenu } from '../../calm/RowMenu';
 
@@ -56,7 +57,15 @@ export function ProfilesSection({
   const valid = NAME_RE.test(name) && (scope === 'wg' ? writer : admin);
   return (
     <section className={CARD_SECTION} data-testid="wg-settings.profiles">
-      <h2 className={CARD_TITLE}>{t('profiles.title')}</h2>
+      <InfoRow
+        info={
+          <Info topic={t('profiles.title')} testId="wg-settings.profiles.info">
+            {t('profiles.hint')}
+          </Info>
+        }
+      >
+        <h2 className={CARD_TITLE}>{t('profiles.title')}</h2>
+      </InfoRow>
       {failed !== null && (
         <p role="alert" className="text-sm text-red-800" data-testid="wg-settings.profiles.error">
           {error(failed).title}

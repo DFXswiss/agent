@@ -4,6 +4,7 @@
 import { useId } from 'react';
 import { mergeValues, type SettingsInput } from '../../../core/wg-settings/settings';
 import { FORM_FIELD, FORM_LABEL } from '../../calm/Card';
+import { Info } from '../../calm/Info';
 import { useI18n } from '../../i18n';
 import '../../../core/i18n/lazy/wg-settings';
 
@@ -22,7 +23,13 @@ export function MergeFields({
   const count = (value: string): number => (value.trim() === '' ? 0 : Number(value));
   return (
     <fieldset className="flex min-w-0 flex-col gap-4" data-testid="wg-settings.merge">
-      <legend className="mb-2 text-sm font-medium text-gray-900">{t('wg-settings.merge.legend')}</legend>
+      {/* the explanation of the merge rules beside their legend, on demand (calm pages: no sentence under it) */}
+      <legend className="mb-2 flex items-center gap-x-1 text-sm font-medium text-gray-900">
+        <span>{t('wg-settings.merge.legend')}</span>
+        <Info topic={t('wg-settings.merge.legend')} testId="wg-settings.merge.info">
+          {t('wg-settings.merge.hint')}
+        </Info>
+      </legend>
       {/* the merge rules stacked, each field at the form's full width with its label above (the design) */}
       <div className={FORM_LABEL}>
         <label htmlFor={`${id}-verdicts`}>{t('wg-settings.merge.verdicts')}</label>

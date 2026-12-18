@@ -38,6 +38,7 @@
   "forbidden": "Du hast nicht das Recht, diesen Monitor zu pausieren oder fortzusetzen.",
   "all": "Alle Monitore",
   "title": "Monitore",
+  "intro": "Die Monitore der Tasks, die du lesen darfst, die neueste Änderung zuerst.",
   "empty": "Kein Task, den du lesen darfst, hat einen Monitor.",
   "list.label": "Monitore",
   "all.title": "Alle Monitore",

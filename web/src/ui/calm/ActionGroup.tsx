@@ -14,6 +14,8 @@ export interface Action {
   readonly label: string;
   readonly onSelect: () => void;
   readonly disabled?: boolean;
+  /** What the action does, as the entry's `title` (its description for a screen reader too). */
+  readonly title?: string;
   /** The test id of the action's button (default `<testId>.primary` or `<testId>.item`): a page that moved its
    *  buttons into the group keeps the hooks they had. */
   readonly testId?: string;
@@ -91,6 +93,7 @@ export function ActionGroup(props: ActionGroupProps) {
       tabIndex={-1}
       disabled={action.disabled === true}
       className={danger ? `${ITEM} text-red-800` : `${ITEM} text-gray-900`}
+      {...(action.title !== undefined && { title: action.title })}
       onClick={() => {
         close();
         action.onSelect();

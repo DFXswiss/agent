@@ -371,6 +371,12 @@ describe('the model on the tab Details', () => {
     const select = await screen.findByTestId('task.model.select');
     expect(select).toHaveValue('claude-fable-5-2');
     expect(screen.queryByTestId('task.model.next-turn')).toBeNull();
+    // when a change applies stays reachable: behind the (i) beside the select
+    fireEvent.click(screen.getByTestId('task.model.info'));
+    expect(screen.getByTestId('task.model.info.text')).toHaveTextContent(
+      "A change applies to the task's next session; a session keeps the model it was started on until it ends.",
+    );
+    fireEvent.click(screen.getByTestId('task.model.info.close'));
     expect(screen.queryByTestId('task.model.change')).toBeNull();
     fireEvent.change(select, { target: { value: 'claude-opus-5-5' } });
     await waitFor(() => expect(t.store.getState().tasks.tasks[TASK]!.model_id).toBe('claude-opus-5-5'));

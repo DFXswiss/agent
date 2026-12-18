@@ -134,6 +134,7 @@ import {
   WorkStartsSection,
   WorkStartsSource,
 } from './WorkStarts';
+import { Info } from '../../calm/Info';
 import { PAGE, Page, PageHead } from '../../calm/Page';
 
 /** The overview is read again this often while the page is visible (the runners sample every 15 s). */
@@ -1204,7 +1205,21 @@ export function PlatformFleetScreen() {
   const [notice, closeNotice] = useRetiredNotice();
   if (page.admin !== true) return <Gate admin={page.admin} />;
   return (
-    <Page head={<PageHead title={t('platform-fleet.title')} />} testId="platform-fleet.screen">
+    <Page
+      head={
+        <PageHead
+          title={t('platform-fleet.title')}
+          info={
+            <Info topic={t('platform-fleet.title')} testId="platform-fleet.info">
+              <p>{t('platform-fleet.intro')}</p>
+              <p>{t('platform-fleet.live', { seconds: String(POLL_MS / 1000) })}</p>
+              <p>{t('platform-fleet.figure.vms.hint')}</p>
+            </Info>
+          }
+        />
+      }
+      testId="platform-fleet.screen"
+    >
       {notice !== null && <RetiredNotice notice={notice} onClose={closeNotice} />}
       <Status page={page} />
       {page.fleet !== null && <Landing fleet={page.fleet} names={page.names} />}

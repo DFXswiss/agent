@@ -27,6 +27,7 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { MONITOR_TONE, MonitorStateLabel, MonitorTime } from '../../monitors/parts';
 import { useAppEnv } from '../../shell/context';
+import { Info } from '../../calm/Info';
 import { PAGE, PageHead } from '../../calm/Page';
 
 export const MONITORS = '/monitors';
@@ -235,7 +236,15 @@ export function MonitorsScreen() {
   const items = useItems(read.status === 'ready' ? read.list.monitors : NONE);
   return (
     <main className={MAIN} data-testid="monitors.screen">
-      <PageHead title={t('monitors.title')} testId="monitors.head" />
+      <PageHead
+        title={t('monitors.title')}
+        info={
+          <Info topic={t('monitors.title')} testId="monitors.info">
+            {t('monitors.intro')}
+          </Info>
+        }
+        testId="monitors.head"
+      />
       <Status read={read} again={again} />
       {read.status === 'ready' && items.length > 0 && <Landing list={read.list} items={items} />}
     </main>
