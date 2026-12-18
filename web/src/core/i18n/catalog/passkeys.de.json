@@ -1,5 +1,5 @@
 {
-  "title": "Passkeys und Wiederherstellung",
+  "title": "Passkeys",
   "item.name": "Passkey {n}",
   "item.current": "(für diese Anmeldung verwendet)",
   "item.created": "Erstellt {time}",
@@ -59,7 +59,7 @@
   "prf-missing.remember": "Diesen Browser merken",
   "prf-missing.remember.hint": "Dieser Browser öffnet Ihre Daten dann bei der nächsten Anmeldung ohne Wiederherstellungscode. Nicht auf gemeinsam genutzten Geräten verwenden.",
   "prf-missing.other.title": "Passkey von einem anderen Gerät verwenden",
-  "prf-missing.other": "Öffnen Sie auf einem Gerät, auf dem Sie angemeldet sind, Einstellungen → Passkeys und Wiederherstellung → Passkey hinzufügen, und fügen Sie einen Passkey hinzu, der Ihre Daten öffnen kann (etwa den im Gerät eingebauten).",
+  "prf-missing.other": "Öffnen Sie auf einem Gerät, auf dem Sie angemeldet sind, Einstellungen → Konto → Passkeys → Passkey hinzufügen, und fügen Sie einen Passkey hinzu, der Ihre Daten öffnen kann (etwa den im Gerät eingebauten).",
   "prf-missing.cancel": "Abmelden",
   "prf-required.title": "Dieser Passkey kann Ihre Daten nicht öffnen",
   "prf-required.body": "Sie brauchen einen Passkey, der Ihre Daten öffnen kann.",
@@ -71,12 +71,13 @@
   "prf-required.delete": "Löschen Sie den eben angelegten Passkey in Ihrem Passwortmanager – er ist hier nicht nutzbar.",
   "prf-required.later": "Ihre Registrierung konnte noch nicht entfernt werden; Ihre Einladung ist spätestens in 24 Stunden wieder nutzbar.",
   "prf-required.retry": "Mit anderem Passkey erneut versuchen",
-  "prf-required.not-removed": "Der Passkey konnte nicht aus Ihrem Konto entfernt werden; entfernen Sie ihn unter Einstellungen → Passkeys und Wiederherstellung.",
+  "prf-required.not-removed": "Der Passkey konnte nicht aus Ihrem Konto entfernt werden; entfernen Sie ihn unter Einstellungen → Konto → Passkeys.",
   "account-code.title": "Ihre Kontokennung",
   "account-code.explain": "Mit dieser Kennung kann Sie ein Administrator direkt in seine Organisation aufnehmen – ohne dass Sie etwas bestätigen müssen. Geben Sie sie nur Personen, von denen Sie aufgenommen werden möchten.",
   "account-code.copy": "Kennung kopieren",
   "account-code.copied": "Kopiert",
   "recover": "Konto wiederherstellen",
   "add.open": "Passkey hinzufügen",
-  "add.close": "Schliessen"
+  "add.close": "Schliessen",
+  "recovery-card.title": "Anmeldung und Wiederherstellung"
 }

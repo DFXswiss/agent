@@ -101,7 +101,8 @@ export function SettingsScreen({
                   {t(first.card)}
                 </h2>
               </div>
-              <div className={`${CARD_BODY} gap-6`}>
+              {/* the sections side by side from `md` (the design's Interface: Theme beside Language) */}
+              <div className={`${CARD_BODY} gap-6 md:grid md:grid-cols-2`}>
                 {group.map(({ id, Component }) => (
                   <div key={id} id={sectionAnchor(id)} className="flex min-w-0 flex-col" data-testid={`settings.${id}`}>
                     <Component />
@@ -112,6 +113,13 @@ export function SettingsScreen({
           );
         }
         const { id, titleKey, Component, Count, Tools } = first;
+        if (first.ownHead === true) {
+          return (
+            <section key={id} className={CARD} aria-labelledby={sectionAnchor(id)} data-testid={`settings.${id}`}>
+              <Component />
+            </section>
+          );
+        }
         return (
           <section key={id} className={CARD} aria-labelledby={sectionAnchor(id)} data-testid={`settings.${id}`}>
             <div className={CARD_HEAD}>

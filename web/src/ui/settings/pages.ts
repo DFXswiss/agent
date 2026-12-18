@@ -29,7 +29,7 @@ export const PAGE_TITLES: Readonly<Record<SettingsPage, string>> = {
   account: 'shell.page.account-title',
   preferences: 'shell.page.preferences',
   connections: 'shell.page.connections',
-  vault: 'shell.page.vault',
+  vault: 'shell.page.vault-title',
   manage: 'shell.page.manage',
   access: 'shell.page.access',
   skills: 'settings.skills.title',

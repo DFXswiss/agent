@@ -115,9 +115,10 @@ describe('VaultSection', () => {
     expect(screen.getByTestId('vault.items-loading')).toBeVisible();
     expect(await screen.findByTestId('vault.empty')).toBeVisible();
     expect(screen.getByTestId('vault.collection.about')).toHaveTextContent('sealed under your own key');
-    fireEvent.click(screen.getByTestId('vault.add'));
+    // the form stands inline in the card "Add an item"; "Cancel" empties it
+    fireEvent.change(screen.getByTestId('vault.form.name'), { target: { value: 'draft' } });
     fireEvent.click(screen.getByTestId('vault.form.cancel'));
-    fireEvent.click(screen.getByTestId('vault.add'));
+    expect(screen.getByTestId('vault.form.name')).toHaveValue('');
     const save = screen.getByTestId('vault.form.save');
     expect(save).toBeDisabled();
     expect(screen.getByLabelText('Password (required)')).toHaveAttribute('type', 'password');
@@ -143,14 +144,14 @@ describe('VaultSection', () => {
     expect(within(card).getByTestId('vault.item.tags')).toHaveTextContent('Tags: tracker');
     expect(within(card).getByTestId('vault.item.expires')).toHaveTextContent('Expires');
     expect(hub.puts[0]!.body).toMatchObject({ expected_version: 0, expires_at: '2026-12-31T23:59:59.000Z' });
-    expect(screen.queryByTestId('vault.form')).toBeNull();
+    // the saved item is in the list; the inline form starts empty again
+    expect(screen.getByTestId('vault.form.name')).toHaveValue('');
     noSecret();
   });
 
   it('reports a refused save and a form that the hub does not take', async () => {
     const { hub } = await page();
     await screen.findByTestId('vault.empty');
-    fireEvent.click(screen.getByTestId('vault.add'));
     fireEvent.change(screen.getByTestId('vault.form.kind'), { target: { value: 'totp' } });
     fireEvent.change(screen.getByTestId('vault.form.name'), { target: { value: 'otp' } });
     fireEvent.change(screen.getByTestId('vault.form.field.seed'), { target: { value: 'seed' } });
@@ -264,7 +265,6 @@ describe('VaultSection', () => {
     const card = await screen.findByTestId(`vault.item.${ITEM}`);
     expect(within(card).getByTestId('vault.item.facts')).toHaveTextContent('Telegram account');
     expect(within(card).queryByTestId('vault.item.edit')).toBeNull();
-    fireEvent.click(screen.getByTestId('vault.add'));
     const kinds = [...screen.getByTestId('vault.form.kind').querySelectorAll('option')].map((option) => option.value);
     expect(kinds).not.toContain('telegram_account');
     expect(kinds).toContain('secure_note');
@@ -446,7 +446,6 @@ describe('VaultSection', () => {
   it('adds an SSH key with its key in a text area and keeps every tool and task by default', async () => {
     const { hub } = await page();
     await screen.findByTestId('vault.empty');
-    fireEvent.click(screen.getByTestId('vault.add'));
     fireEvent.change(screen.getByTestId('vault.form.kind'), { target: { value: 'ssh_key' } });
     expect(screen.getByTestId('vault.form.field.private_key').tagName).toBe('TEXTAREA');
     fireEvent.change(screen.getByTestId('vault.form.name'), { target: { value: SSH.name } });
@@ -608,7 +607,7 @@ describe('VaultSection', () => {
     fireEvent.change(select, { target: { value: `org:${t.org}` } });
     const card = await screen.findByTestId(`vault.item.${ITEM}`);
     expect(screen.getByTestId('vault.collection.about')).toHaveTextContent('only its writers');
-    expect(screen.queryByTestId('vault.add')).toBeNull();
+    expect(screen.queryByTestId('vault.form')).toBeNull();
     expect(within(card).queryByTestId(`vault.actions.${ITEM}.more`)).toBeNull();
     expect(within(card).queryByTestId('vault.item.edit')).toBeNull();
   });

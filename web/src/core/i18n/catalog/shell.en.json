@@ -72,6 +72,7 @@
   "page.devices": "Devices",
   "page.monitoring": "Monitoring",
   "page.vault": "Vault",
+  "page.vault-title": "Agent vault",
   "page.members": "Members",
   "page.skills": "Skills",
   "tab.subscriptions": "Overview",

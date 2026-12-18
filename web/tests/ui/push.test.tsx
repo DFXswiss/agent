@@ -84,7 +84,7 @@ describe('settings section "Push notifications"', () => {
     await waitFor(() => expect(toggle).toBeEnabled());
     expect(toggle).toHaveAttribute('role', 'switch');
     expect(toggle).toHaveAttribute('aria-checked', 'false');
-    expect(toggle).toHaveAccessibleName('Push notifications on this device');
+    expect(toggle).toHaveAccessibleName('On this device');
     expect(await screen.findByTestId('push.devices.empty')).toHaveTextContent('No device receives push notifications.');
     expect(t.notification.requestPermission).not.toHaveBeenCalled();
 

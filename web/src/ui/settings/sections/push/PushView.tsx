@@ -19,6 +19,8 @@ import {
   pushSupport,
 } from '../../../../core/push/device';
 import { useNow } from '../../../countdown/useNow';
+import { CARD_BODY } from '../../../screens/task/look';
+import { SectionHead } from '../../SectionHead';
 import { ResponsiveTable } from '../../../calm/ResponsiveTable';
 import { RowMenu } from '../../../calm/RowMenu';
 import { useI18n } from '../../../i18n';
@@ -122,126 +124,150 @@ export function PushView({ env: given }: { readonly env?: PushEnv | undefined })
     SERVICES.includes(name) ? t(`pushview.service.${name}`) : t('pushview.service.other', { service: name });
   const offerOn = support === 'ready' || on === true;
 
+  // the design's card: "On this device" as the tool of its head, the devices of the account as its table
+  const deviceSwitch =
+    support === 'unsupported' ? undefined : (
+      <span className="flex items-center gap-2">
+        <span id="push-device-label" className="text-sm text-gray-900">
+          {t('pushview.device.label')}
+        </span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={on === true}
+          aria-labelledby="push-device-label"
+          className={`${BUTTON} md:min-h-9`}
+          onClick={() => void toggle()}
+          disabled={busy || on === null || !offerOn}
+          data-testid="push.device"
+        >
+          {on === true ? t('pushview.device.on') : t('pushview.device.off')}
+        </button>
+      </span>
+    );
   return (
-    <div className="flex flex-col gap-4" data-testid="push.section">
-      {support === 'unsupported' && <p data-testid="push.unsupported">{t('pushview.unsupported')}</p>}
-      {support === 'denied' && <p data-testid="push.denied">{t('pushview.denied')}</p>}
-      {iosHint && <p data-testid="push.ios-hint">{t('pushview.ios-hint')}</p>}
-      {support !== 'unsupported' && (
-        <div className="flex flex-wrap items-center gap-4">
-          <span id="push-device-label">{t('pushview.device.label')}</span>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={on === true}
-            aria-labelledby="push-device-label"
-            className={BUTTON}
-            onClick={() => void toggle()}
-            disabled={busy || on === null || !offerOn}
-            data-testid="push.device"
-          >
-            {on === true ? t('pushview.device.on') : t('pushview.device.off')}
-          </button>
-          {busy && (
-            <span role="status" data-testid="push.saving">
-              {t('pushview.device.saving')}
-            </span>
-          )}
-        </div>
-      )}
-      {notice !== null && (
-        <p role={notice.alert ? 'alert' : 'status'} data-testid="push.notice">
-          {notice.text}
-        </p>
-      )}
-      {devices.kind === 'loading' && (
-        <p aria-live="polite" data-testid="push.devices.loading">
-          {t('pushview.devices.loading')}
-        </p>
-      )}
-      {devices.kind === 'error' && (
-        <>
-          <p role="alert" data-testid="push.devices.failed" data-code={devices.code}>
-            {t('pushview.devices.failed', { reason: error(devices.code).title })}
+    <div className="flex min-w-0 flex-col" data-testid="push.section">
+      <SectionHead id="push" title={t('push.title')}>
+        {deviceSwitch}
+      </SectionHead>
+      <div className={CARD_BODY}>
+        {support === 'unsupported' && (
+          <p className="text-sm text-gray-700" data-testid="push.unsupported">
+            {t('pushview.unsupported')}
           </p>
-          <button type="button" className={BUTTON} onClick={reload} data-testid="push.devices.retry">
-            {t('pushview.devices.retry')}
-          </button>
-        </>
-      )}
-      {devices.kind === 'ready' && devices.items.length === 0 && (
-        <p data-testid="push.devices.empty">{t('pushview.devices.empty')}</p>
-      )}
-      {devices.kind === 'ready' && devices.items.length > 0 && (
-        // the devices as the design's card table (Device, Added, Last notification, the row's menu), across the card
-        <div className="-mx-4 min-w-0" data-testid="push.devices">
-          <ResponsiveTable
-            label={t('pushview.devices.title')}
-            rows={devices.items}
-            limit={devices.items.length}
-            getKey={(device) => device.id}
-            rowAttributes={(device) => ({ 'data-testid': 'push.devices.item', 'data-id': device.id })}
-            testId="push.table"
-            columns={[
-              {
-                id: 'device',
-                header: t('pushview.col.device'),
-                kind: 'title',
-                cell: (device) => (
-                  <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
-                    <span>{service(device.service)}</span>
-                    {device.endpointSha256 === devices.own && (
-                      <span className="text-xs font-normal text-gray-500" data-testid="push.devices.own">
-                        {t('pushview.this-device')}
-                      </span>
-                    )}
-                  </span>
-                ),
-              },
-              {
-                id: 'added',
-                header: t('pushview.col.added'),
-                kind: 'extra',
-                cell: (device) => (
-                  <span
-                    className="font-mono text-xs text-gray-500"
-                    title={t('pushview.created', { time: when(device.createdAt) })}
-                  >
-                    {when(device.createdAt)}
-                  </span>
-                ),
-              },
-              {
-                id: 'last',
-                header: t('pushview.col.last'),
-                kind: 'time',
-                cell: (device) => (device.lastUsedAt === null ? t('pushview.never-used') : when(device.lastUsedAt)),
-              },
-              {
-                id: 'menu',
-                header: t('pushview.col.actions'),
-                kind: 'menu',
-                cell: (device) => (
-                  <RowMenu
-                    name={t('pushview.remove.name', { device: service(device.service), time: when(device.createdAt) })}
-                    testId="push.devices.menu"
-                    items={[
-                      {
-                        id: 'remove',
-                        label: t('pushview.remove'),
-                        danger: true,
-                        disabled: busy,
-                        testId: 'push.devices.remove',
-                        onSelect: () => void remove(device, device.endpointSha256 === devices.own),
-                      },
-                    ]}
-                  />
-                ),
-              },
-            ]}
-          />
-        </div>
-      )}
+        )}
+        {support === 'denied' && (
+          <p className="text-sm text-gray-700" data-testid="push.denied">
+            {t('pushview.denied')}
+          </p>
+        )}
+        {iosHint && (
+          <p className="text-sm text-gray-700" data-testid="push.ios-hint">
+            {t('pushview.ios-hint')}
+          </p>
+        )}
+        {busy && (
+          <span role="status" className="text-sm text-gray-700" data-testid="push.saving">
+            {t('pushview.device.saving')}
+          </span>
+        )}
+        {notice !== null && (
+          <p role={notice.alert ? 'alert' : 'status'} data-testid="push.notice">
+            {notice.text}
+          </p>
+        )}
+        {devices.kind === 'loading' && (
+          <p aria-live="polite" data-testid="push.devices.loading">
+            {t('pushview.devices.loading')}
+          </p>
+        )}
+        {devices.kind === 'error' && (
+          <>
+            <p role="alert" data-testid="push.devices.failed" data-code={devices.code}>
+              {t('pushview.devices.failed', { reason: error(devices.code).title })}
+            </p>
+            <button type="button" className={BUTTON} onClick={reload} data-testid="push.devices.retry">
+              {t('pushview.devices.retry')}
+            </button>
+          </>
+        )}
+        {devices.kind === 'ready' && devices.items.length === 0 && (
+          <p data-testid="push.devices.empty">{t('pushview.devices.empty')}</p>
+        )}
+        {devices.kind === 'ready' && devices.items.length > 0 && (
+          // the devices as the design's card table (Device, Added, Last notification, the row's menu), across the card
+          <div className="-mx-4 min-w-0" data-testid="push.devices">
+            <ResponsiveTable
+              label={t('pushview.devices.title')}
+              rows={devices.items}
+              limit={devices.items.length}
+              getKey={(device) => device.id}
+              rowAttributes={(device) => ({ 'data-testid': 'push.devices.item', 'data-id': device.id })}
+              testId="push.table"
+              columns={[
+                {
+                  id: 'device',
+                  header: t('pushview.col.device'),
+                  kind: 'title',
+                  cell: (device) => (
+                    <span className="flex min-w-0 flex-wrap items-baseline gap-x-2">
+                      <span>{service(device.service)}</span>
+                      {device.endpointSha256 === devices.own && (
+                        <span className="text-xs font-normal text-gray-500" data-testid="push.devices.own">
+                          {t('pushview.this-device')}
+                        </span>
+                      )}
+                    </span>
+                  ),
+                },
+                {
+                  id: 'added',
+                  header: t('pushview.col.added'),
+                  kind: 'extra',
+                  cell: (device) => (
+                    <span
+                      className="font-mono text-xs text-gray-500"
+                      title={t('pushview.created', { time: when(device.createdAt) })}
+                    >
+                      {when(device.createdAt)}
+                    </span>
+                  ),
+                },
+                {
+                  id: 'last',
+                  header: t('pushview.col.last'),
+                  kind: 'time',
+                  cell: (device) => (device.lastUsedAt === null ? t('pushview.never-used') : when(device.lastUsedAt)),
+                },
+                {
+                  id: 'menu',
+                  header: t('pushview.col.actions'),
+                  kind: 'menu',
+                  cell: (device) => (
+                    <RowMenu
+                      name={t('pushview.remove.name', {
+                        device: service(device.service),
+                        time: when(device.createdAt),
+                      })}
+                      testId="push.devices.menu"
+                      items={[
+                        {
+                          id: 'remove',
+                          label: t('pushview.remove'),
+                          danger: true,
+                          disabled: busy,
+                          testId: 'push.devices.remove',
+                          onSelect: () => void remove(device, device.endpointSha256 === devices.own),
+                        },
+                      ]}
+                    />
+                  ),
+                },
+              ]}
+            />
+          </div>
+        )}
+      </div>
     </div>
   );
 }

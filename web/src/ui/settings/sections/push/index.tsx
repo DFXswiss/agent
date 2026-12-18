@@ -5,14 +5,34 @@ import { lazy, Suspense } from 'react';
 import type { SettingsSection } from '../../../registries/settings-sections';
 import { useI18n } from '../../../i18n';
 import { ChunkBoundary } from '../../../lazy/ChunkBoundary';
+import { CARD_BODY } from '../../../screens/task/look';
+import { SectionHead } from '../../SectionHead';
 
 const PushView = lazy(() => import('./PushView'));
 
 export function LazyPushSection() {
   const { t } = useI18n();
   return (
-    <ChunkBoundary fallback={<p data-testid="push.unavailable">{t('app.screen-unavailable.title')}</p>}>
-      <Suspense fallback={<p data-testid="push.loading">{t('app.loading')}</p>}>
+    <ChunkBoundary
+      fallback={
+        <>
+          <SectionHead id="push" title={t('push.title')} />
+          <p className={`${CARD_BODY} text-sm text-gray-700`} data-testid="push.unavailable">
+            {t('app.screen-unavailable.title')}
+          </p>
+        </>
+      }
+    >
+      <Suspense
+        fallback={
+          <>
+            <SectionHead id="push" title={t('push.title')} />
+            <p className={`${CARD_BODY} text-sm text-gray-700`} data-testid="push.loading">
+              {t('app.loading')}
+            </p>
+          </>
+        }
+      >
         <PushView />
       </Suspense>
     </ChunkBoundary>
@@ -24,5 +44,6 @@ export const section: SettingsSection = {
   page: 'preferences',
   order: 26,
   titleKey: 'push.title',
+  ownHead: true,
   Component: LazyPushSection,
 };

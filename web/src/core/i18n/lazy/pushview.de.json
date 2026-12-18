@@ -1,6 +1,6 @@
 {
   "intro": "Meldungen zu deinen Aufgaben, auch wenn die Seite geschlossen ist. Du schaltest sie pro Gerät ein; die Liste unten zeigt alle Geräte deines Kontos, die sie erhalten.",
-  "device.label": "Push-Benachrichtigungen auf diesem Gerät",
+  "device.label": "Auf diesem Gerät",
   "device.on": "Ein",
   "device.off": "Aus",
   "device.saving": "Wird gespeichert…",

@@ -32,7 +32,8 @@ import { useI18n } from '../../../i18n';
 import type { RowProps } from '../../../lists/WindowedList';
 import { useDirectory } from '../../../screens/tasks/hooks';
 import { useAppEnv } from '../../../shell/context';
-import { BUTTON, PRIMARY } from '../credentials/DevicePicker';
+import { BUTTON } from '../credentials/DevicePicker';
+import { CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, COUNT, TOOLS } from '../../../screens/task/look';
 import { useReason } from '../github/reason';
 import { VaultForm } from './VaultForm';
 import { VaultItem } from './VaultItem';
@@ -183,7 +184,8 @@ export function VaultSection() {
   const [chosen, setChosen] = useState<string | null>(null);
   const current = found.find((item) => collectionKey(item) === chosen) ?? found[0];
   const { state, reload, rows, counts } = useVault(current);
-  const [adding, setAdding] = useState(false);
+  // a new round of the inline form after a save or "Cancel": its fields start empty again
+  const [formRound, setFormRound] = useState(0);
   if (current === undefined) return <p data-testid="vault.signed-out">{t('vault-view.signed-out')}</p>;
   const key = collectionKey(current);
   const byOrg = [...new Set(found.flatMap((item) => (item.org === null ? [] : [item.org])))];
@@ -196,74 +198,94 @@ export function VaultSection() {
           { id: 'revoked', label: t('vault-view.figure.revoked'), value: formatNumber(counts.revoked, locale) },
         ];
   return (
+    // the design's vault page: the card "Add an item" with the form inline (writers of the collection), then the card
+    // "Agent vault" with the collection to show in its head and its items
     <div
-      className="flex flex-col gap-4"
+      className="flex min-w-0 flex-col gap-6"
       data-testid="vault.section"
       data-collection={current.scope}
       data-state={state.kind}
     >
-      <label className="flex flex-col gap-1">
-        <span>{t('vault-view.collection')}</span>
-        <select
-          className="min-h-11 rounded-[10px] border border-gray-300 bg-white px-4 text-sm"
-          value={key}
-          onChange={(event) => {
-            setChosen(event.target.value);
-            setAdding(false);
-          }}
-          data-testid="vault.collection"
-        >
-          <option value={collectionKey(found[0]!)}>{t('vault-view.collection.personal')}</option>
-          {byOrg.map((org) => (
-            <OrgOptions key={org} org={org} items={found.filter((item) => item.org === org)} />
-          ))}
-        </select>
-      </label>
-      <p className="text-sm text-gray-600" data-testid="vault.collection.about">
-        {t(
-          current.scope === 'cred'
-            ? 'vault-view.about.personal'
-            : current.writable
-              ? 'vault-view.about.shared'
-              : 'vault-view.about.read-only',
-        )}
-      </p>
-      {current.writable &&
-        (adding ? (
-          <VaultForm
-            collection={current}
-            item={null}
-            onSaved={() => {
-              setAdding(false);
-              reload();
-            }}
-            onClose={() => setAdding(false)}
-          />
-        ) : (
-          <button type="button" className={PRIMARY} onClick={() => setAdding(true)} data-testid="vault.add">
-            {t('vault-view.add')}
-          </button>
-        ))}
-      <LoadState state={state} reload={reload} />
-      {state.kind === 'ready' && rows.length === 0 && <p data-testid="vault.empty">{t('vault-view.empty')}</p>}
-      {counts !== null && rows.length > 0 && (
-        <Overview
-          figures={figures}
-          total={counts.items}
-          limit={LANDING}
-          allTo={`${ALL_PATH}?${COLLECTION_KEY}=${encodeURIComponent(key)}`}
-          testId="vault.overview"
-        >
-          <OverviewList
-            items={rows}
-            getKey={rowKey}
-            Row={ItemRow}
-            label={t('vault-view.list')}
-            limit={LANDING}
-            testId="vault.items"
-          />
-        </Overview>
+      {current.writable && (
+        <section className={CARD} aria-labelledby="vault-add" data-testid="vault.add.card">
+          <div className={CARD_HEAD}>
+            <h2 id="vault-add" className={CARD_TITLE} data-testid="vault.add">
+              {t('vault-view.add')}
+            </h2>
+          </div>
+          <div className={CARD_BODY}>
+            <VaultForm
+              key={`${key} ${formRound}`}
+              collection={current}
+              item={null}
+              onSaved={() => {
+                setFormRound((round) => round + 1);
+                reload();
+              }}
+              onClose={() => setFormRound((round) => round + 1)}
+            />
+          </div>
+        </section>
       )}
+      <section className={CARD} aria-labelledby="vault-items" data-testid="vault.items.card">
+        <div className={CARD_HEAD}>
+          <h2 id="vault-items" className={CARD_TITLE}>
+            {t('vault.title')}
+          </h2>
+          {counts !== null && <span className={COUNT}>{formatNumber(counts.items, locale)}</span>}
+          <div className={TOOLS}>
+            <label className="flex items-center gap-2">
+              <span className="text-xs text-gray-500">{t('vault-view.collection')}</span>
+              <select
+                className="min-h-11 min-w-0 rounded-[10px] border border-gray-300 bg-white px-4 text-sm md:min-h-9"
+                value={key}
+                onChange={(event) => setChosen(event.target.value)}
+                data-testid="vault.collection"
+              >
+                <option value={collectionKey(found[0]!)}>{t('vault-view.collection.personal')}</option>
+                {byOrg.map((org) => (
+                  <OrgOptions key={org} org={org} items={found.filter((item) => item.org === org)} />
+                ))}
+              </select>
+            </label>
+          </div>
+        </div>
+        <div className={CARD_BODY}>
+          <p className="text-xs text-gray-500" data-testid="vault.collection.about">
+            {t(
+              current.scope === 'cred'
+                ? 'vault-view.about.personal'
+                : current.writable
+                  ? 'vault-view.about.shared'
+                  : 'vault-view.about.read-only',
+            )}
+          </p>
+          <LoadState state={state} reload={reload} />
+          {state.kind === 'ready' && rows.length === 0 && (
+            <p className="text-sm text-gray-600" data-testid="vault.empty">
+              {t('vault-view.empty')}
+            </p>
+          )}
+          {counts !== null && rows.length > 0 && (
+            <Overview
+              figures={figures}
+              total={counts.items}
+              limit={LANDING}
+              allTo={`${ALL_PATH}?${COLLECTION_KEY}=${encodeURIComponent(key)}`}
+              testId="vault.overview"
+            >
+              <OverviewList
+                items={rows}
+                getKey={rowKey}
+                Row={ItemRow}
+                label={t('vault-view.list')}
+                limit={LANDING}
+                testId="vault.items"
+              />
+            </Overview>
+          )}
+        </div>
+      </section>
     </div>
   );
 }

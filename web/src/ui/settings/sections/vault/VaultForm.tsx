@@ -117,7 +117,7 @@ export function VaultForm({
   };
   return (
     <form
-      className="flex flex-col gap-2 rounded-lg border border-gray-200 p-4"
+      className={`flex flex-col gap-2 ${item === null ? '' : 'rounded-lg border border-gray-200 p-4'}`}
       onSubmit={(event) => void save(event)}
       aria-label={t(item === null ? 'vault-view.form.add' : 'vault-view.form.change')}
       data-testid="vault.form"

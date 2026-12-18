@@ -1,6 +1,6 @@
 {
   "intro": "Notifications about your tasks, also while the page is closed. You switch them on for each device; the list below shows every device of your account that receives them.",
-  "device.label": "Push notifications on this device",
+  "device.label": "On this device",
   "device.on": "On",
   "device.off": "Off",
   "device.saving": "Saving…",

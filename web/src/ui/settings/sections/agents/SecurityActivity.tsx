@@ -110,10 +110,8 @@ export function SecurityActivity() {
     [loaded, agents],
   );
   return (
-    <section className="flex flex-col gap-2" aria-labelledby="agents-activity" data-testid="agents.activity">
-      <h3 id="agents-activity" className="text-sm font-semibold text-gray-900">
-        {t('agents.activity.title')}
-      </h3>
+    // the card's heading names the section (the settings page draws it)
+    <section className="flex flex-col gap-2" aria-label={t('agents.activity.title')} data-testid="agents.activity">
       {code !== null && (
         <p role="alert" data-testid="agents.activity.load-failed" data-code={code}>
           {t('agents.activity.load-failed', { reason: reason(code) })}

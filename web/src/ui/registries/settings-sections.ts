@@ -20,6 +20,9 @@ export interface SettingsSection extends Ordered {
   /** Sections of one page with the same card share one card with this heading (the catalog key): the design's card
    *  "Interface" holds the theme and the language; each section then brings its own field label. */
   readonly card?: string;
+  /** The section draws the head of its card itself (`SectionHead`): its tools act on the section's own state (the
+   *  personal rules' "Save rules", push's "On this device"). */
+  readonly ownHead?: boolean;
 }
 
 const sectionModules: ModuleMap = import.meta.glob('../settings/sections/*/index.tsx', { eager: true });

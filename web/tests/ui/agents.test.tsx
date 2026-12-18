@@ -13,6 +13,7 @@ import { createI18n } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
 import { I18nProvider } from '../../src/ui/i18n';
 import { PRESENCE_REFRESH_MS } from '../../src/ui/screens/devices/presence';
+import { SecurityActivity } from '../../src/ui/settings/sections/agents/SecurityActivity';
 import { AgentsSection, section } from '../../src/ui/settings/sections/agents';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { ensureOrg } from '../../src/core/store/slices/orgs';
@@ -32,6 +33,16 @@ function disconnectIn(item: HTMLElement): HTMLElement {
 }
 
 type World = Awaited<ReturnType<typeof agentWorld>>;
+
+/** The cards "Connected agents" and "Security activity" of the page "Account" (two sections of the registry). */
+function AccountCards() {
+  return (
+    <>
+      <AgentsSection />
+      <SecurityActivity />
+    </>
+  );
+}
 
 function mount(w: World, element: ReactNode, path = '/settings') {
   const router = createMemoryRouter([{ path: '/settings', element }], { initialEntries: [path] });
@@ -89,7 +100,7 @@ describe('AgentsSection', () => {
         },
         'GET /v1/me/audit': () => ({ rows: [], next_before: null }),
       });
-      mount(w, <AgentsSection />);
+      mount(w, <AccountCards />);
       await waitFor(() => expect(reads).toBe(1));
       act(() => vi.advanceTimersByTime(PRESENCE_REFRESH_MS));
       await waitFor(() => expect(reads).toBe(2));
@@ -142,7 +153,7 @@ describe('AgentsSection', () => {
         replaces: OTHER,
       },
     ];
-    mount(w, <AgentsSection />, '/settings?agent=failed');
+    mount(w, <AccountCards />, '/settings?agent=failed');
     expect(screen.getByTestId('agents.hint.failed')).toBeInTheDocument();
     expect(screen.getByTestId('agents.loading')).toBeInTheDocument();
     const items = await screen.findAllByTestId('agents.item');
@@ -225,7 +236,7 @@ describe('AgentsSection', () => {
     ensureOrg(w.store, 'org-a');
     let release: (() => void) | null = null;
     const refreshLog = () => new Promise<boolean>((resolve) => (release = () => resolve(true)));
-    const router = createMemoryRouter([{ path: '/settings', element: <AgentsSection /> }], {
+    const router = createMemoryRouter([{ path: '/settings', element: <AccountCards /> }], {
       initialEntries: ['/settings'],
     });
     const app = { store: w.store, tasks: { ...w.context, refreshLog, now: () => Date.parse(T) }, client: w.client };
@@ -284,7 +295,7 @@ describe('AgentsSection', () => {
       },
       'GET /v1/me/audit': () => ({ rows: [], next_before: null }),
     });
-    mount(w, <AgentsSection />, '/settings?agent=connected');
+    mount(w, <AccountCards />, '/settings?agent=connected');
     expect(screen.getByTestId('agents.hint.connected')).toBeInTheDocument();
     expect(await screen.findByTestId('agents.load-failed')).toHaveTextContent('The agents could not be loaded');
     fail = false;
@@ -328,7 +339,7 @@ describe('AgentsSection', () => {
       gen: 1,
     };
     agents = [platform, local];
-    mount(w, <AgentsSection />);
+    mount(w, <AccountCards />);
     await waitFor(() =>
       expect(within(screen.getByTestId('agents.main')).getAllByTestId('agents.item')).toHaveLength(2),
     );
@@ -385,7 +396,7 @@ describe('AgentsSection', () => {
         replaces: null,
       },
     ];
-    mount(w, <AgentsSection />);
+    mount(w, <AccountCards />);
     expect(await screen.findByTestId('agents.main.none')).toHaveTextContent('No orchestrator is connected.');
     const items = within(screen.getByTestId('agents.history')).getAllByTestId('agents.item');
     expect(items).toHaveLength(2);
@@ -402,7 +413,7 @@ describe('AgentsSection', () => {
       'GET /v1/me/agents': () => ({ agents: [] }),
       'GET /v1/me/audit': (_method, target) => answer(target),
     });
-    mount(w, <AgentsSection />);
+    mount(w, <AccountCards />);
     const rows = () => screen.getAllByTestId('agents.activity.row');
     await waitFor(() => expect(rows()).toHaveLength(100));
     const list = screen.getByTestId('agents.activity.rows');
@@ -423,7 +434,7 @@ describe('AgentsSection', () => {
 
   it('reports an account audit that does not load', async () => {
     const w = await world({ 'GET /v1/me/agents': () => ({ agents: [] }) });
-    mount(w, <AgentsSection />, '/settings?agent=other');
+    mount(w, <AccountCards />, '/settings?agent=other');
     expect(await screen.findByTestId('agents.activity.load-failed')).toHaveAttribute('data-code', 'not_found');
     expect(screen.queryByTestId('agents.hint.other')).toBeNull();
   });

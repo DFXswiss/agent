@@ -1,5 +1,5 @@
 {
-  "title": "Passkeys and recovery",
+  "title": "Passkeys",
   "item.name": "Passkey {n}",
   "item.current": "(used for this sign-in)",
   "item.created": "Created {time}",
@@ -59,7 +59,7 @@
   "prf-missing.remember": "Remember this browser",
   "prf-missing.remember.hint": "This browser then opens your data at the next sign-in without a recovery code. Do not use this on shared devices.",
   "prf-missing.other.title": "Use a passkey from another device",
-  "prf-missing.other": "On a device where you are signed in, open Settings → Passkeys and recovery → Add passkey, and add a passkey that can open your data (for example the one built into the device).",
+  "prf-missing.other": "On a device where you are signed in, open Settings → Account → Passkeys → Add a passkey, and add a passkey that can open your data (for example the one built into the device).",
   "prf-missing.cancel": "Sign out",
   "prf-required.title": "This passkey cannot open your data",
   "prf-required.body": "You need a passkey that can open your data.",
@@ -71,12 +71,13 @@
   "prf-required.delete": "Delete the passkey you just created in your password manager – it cannot be used here.",
   "prf-required.later": "Your registration could not be removed yet; your invitation can be used again in 24 hours at the latest.",
   "prf-required.retry": "Try again with another passkey",
-  "prf-required.not-removed": "The passkey could not be removed from your account; remove it under Settings → Passkeys and recovery.",
+  "prf-required.not-removed": "The passkey could not be removed from your account; remove it under Settings → Account → Passkeys.",
   "account-code.title": "Your account code",
   "account-code.explain": "With this code an admin can add you to their organization directly – you do not have to confirm anything. Only give it to people who should add you.",
   "account-code.copy": "Copy code",
   "account-code.copied": "Copied",
   "recover": "Recover account",
   "add.open": "Add a passkey",
-  "add.close": "Close"
+  "add.close": "Close",
+  "recovery-card.title": "Sign-in and recovery"
 }

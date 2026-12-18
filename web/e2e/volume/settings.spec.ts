@@ -12,6 +12,8 @@ import { measureHere, openView } from './views.ts';
 const SECTIONS: Readonly<Record<string, (page: Page) => Locator>> = {
   account: (page) => page.getByTestId('settings.account.copy'),
   passkeys: (page) => page.getByTestId('passkeys.add.open'),
+  recovery: (page) => page.getByTestId('recovery.section'),
+  activity: (page) => page.getByTestId('agents.activity'),
   billing: (page) => page.getByTestId('settings.billing'),
   agents: (page) => page.locator('[data-testid="settings.agents"]:not(:has([data-testid="agents.loading"]))'),
   credentials: (page) => page.getByTestId('credentials.section'),
@@ -45,7 +47,7 @@ const PAGES: readonly {
     route: '/settings',
     path: () => '/settings',
     primary: (page) => page.getByTestId('settings.sign-out'),
-    sections: ['account', 'passkeys', 'agents'],
+    sections: ['account', 'passkeys', 'recovery', 'agents', 'activity'],
   },
   {
     route: '/settings/preferences',
@@ -113,6 +115,8 @@ export const COVERS = [
   'route:/o/:org/billing',
   'route:/o/:org/settings/task-handling',
   'settings:account',
+  'settings:activity',
+  'settings:recovery',
   'settings:agents',
   'settings:appearance',
   'settings:billing',
@@ -151,7 +155,7 @@ for (const view of PAGES) {
         id: `settings:${id}`,
         ready: () => section,
         primary: () => SECTIONS[id]!(page),
-        ...(id === 'agents' && { also: ['list:settings.agents.activity'] }),
+        ...(id === 'activity' && { also: ['list:settings.agents.activity'] }),
       });
     }
   });

@@ -34,7 +34,6 @@ import type { Tone } from '../../../calm/tone';
 import { PART, PART_HEAD, PART_TITLE } from '../../../screens/task/look';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
-import { SecurityActivity } from './SecurityActivity';
 import { Unconfirmed } from './Unconfirmed';
 import '../../../../core/i18n/lazy/agents';
 
@@ -308,9 +307,6 @@ export function AgentsSection() {
           />
         </section>
       )}
-      <div className={PART}>
-        <SecurityActivity />
-      </div>
       {target !== null && (
         <Dialog
           title={target === 'all' ? t('agents.dialog.all-title') : t('agents.dialog.title', { name })}
