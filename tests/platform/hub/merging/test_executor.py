@@ -832,3 +832,30 @@ def test_the_job_wires_the_merge_app_once_and_stays_fail_closed_without_it(
     policy.configure()
     jobs.execute(context)  # wired once per process
     assert isinstance(policy.writer(), policy.Unconfigured)
+
+
+def test_a_read_of_github_that_keeps_failing_never_holds_a_request_without_end(checkpoints: Checkpoints) -> None:
+    """After an unclear write, the read whether GitHub merged it fails (the App cannot see the repository): the request
+    waits a minute instead of holding its base, a cancel ends it, and after `MAX_ATTEMPTS` it ends `failed`."""
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    engine, writer = Engine(), Writer(answer="unclear")
+    ident = queued(checkpoints, 95, engine)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:3] == ("queued", "unclear", 1)
+
+    def unread(request: Any) -> Any:
+        raise WriterError("http_404")
+
+    writer.merged_at = unread  # type: ignore[method-assign]
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:3] == ("queued", executor.READ_FAILED, 1)
+    assert run(checkpoints, engine, writer) == 0  # not again at once
+    desk.execute("UPDATE hub.merge_request SET attempts = %s WHERE id = %s", executor.MAX_ATTEMPTS, ident)
+    hub.clock.advance(executor.RECHECK_SECONDS + 1)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("failed", executor.READ_FAILED)
+    other = queued(checkpoints, 96, engine)
+    desk.execute("UPDATE hub.merge_request SET attempts = 1, cancel_requested = true WHERE id = %s", other)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, other)[:2] == ("cancelled", "cancelled")
+    assert len(writer.calls) == 1

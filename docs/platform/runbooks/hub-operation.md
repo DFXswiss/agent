@@ -150,7 +150,7 @@ Only production gets it; a partial or malformed set refuses the hub's start, the
 
 1. **The App** (an owner of the GitHub organization DFXswiss): Settings → Developer settings → GitHub Apps → New GitHub App, installable only on this account, no webhook.
    - Repository permissions: Contents "Read and write", Pull requests "Read and write", Metadata "Read-only"; nothing else, no organization permission.
-2. **Key and installation**: generate a private key, install the App on DFXswiss for the eight repositories of the mandate (agent, app, backend, front-api, wallet-api, packages, docs, intern), note the App ID and the installation ID.
+2. **Key and installation**: generate a private key, install the App on DFXswiss for the eight repositories of the mandate (`merging.MERGE_REPOS`, ADR-1660 section 2), note the App ID and the installation ID.
 3. **The branch rules**: add the App to the bypass list or to the allowed mergers of every ruleset or branch protection that restricts who merges into `develop` (and, only when releases are to go through the hub, `staging` and `main`); with a merge queue, the App only enqueues and GitHub merges.
 4. **The hub's service environment** (as in section 1, never a file of the repository; the key only from the owner's age/YubiKey-protected store, no plaintext copy kept):
    - `AGENT_HUB_MERGE_APP_ID`, `AGENT_HUB_MERGE_APP_INSTALLATION_ID`;

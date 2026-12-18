@@ -36,6 +36,7 @@ export const REASONS = [
   'lease_expired',
   'enqueued',
   'writer_unavailable',
+  'read_failed',
   'unclear',
   'github_refused',
   'attempts_exhausted',

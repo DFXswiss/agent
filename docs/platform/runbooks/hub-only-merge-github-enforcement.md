@@ -8,7 +8,8 @@ The owner's mandate: the hub alone coordinates and carries out every normal merg
 People hold Triage on GitHub, except a few named outage administrators.
 This public text names the private repositories only by their role; the tool takes their names with `--repo` on the command line.
 This runbook is the procedure of the GitHub side of that mandate; the inventory's results and the decisions they need belong in the internal repository, not here.
-It builds on [ADR-871](../adr/871-agent-dfx-swiss-the-only-approval-authority.md) (the required check `agent/approval`), [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) (P6 and the open decision D-1), [ADR-1433](../adr/1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (merging is the hub's work) and [ADR-1471](../adr/1471-a-merge-queue-on-develop.md) (the queue of `develop`).
+It builds on [ADR-871](../adr/871-agent-dfx-swiss-the-only-approval-authority.md) (the required check `agent/approval`), [ADR-1316](../adr/1316-hub-work-runs-only-on-the-hub.md) (P6 and its decision D-1, which the owner took on 2026-12-18 for the merge),
+[ADR-1433](../adr/1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (merging is the hub's work) and [ADR-1471](../adr/1471-a-merge-queue-on-develop.md) (the queue of `develop`).
 It changes none of them.
 
 ## The tool
@@ -53,7 +54,7 @@ The update ruleset counts only while it is active and holds the rule `update` al
 
 The isolated hub App is a new App, separate from "DFX Agent" (6080269), which opens and reviews pull requests.
 It holds Contents write and Pull requests write on the eight repositories only, has no user authorization (no device flow, no user-to-server tokens), no webhook, and its key lives only on the hub.
-Creating it is the open decision D-1 of ADR-1316; nothing of this runbook goes live before it.
+The owner decided D-1 of ADR-1316 for the merge on 2026-12-18 and creates the App and its key ([hub-operation.md](hub-operation.md) section 2.2); nothing of this runbook goes live before the App is in place.
 
 ## Preconditions per repository
 
@@ -71,7 +72,7 @@ Each stage has a gate, a canary order and a rollback.
 The canary order is `docs`, `packages`, `wallet-api`, `front-api`, `app`, `agent`, then the API repository and the internal repository.
 
 1. Inventory: the owner runs `inventory` with the read-only token and exports the rulesets; gate: no `*_unreadable`.
-2. Decisions: the owner decides D-1 (the hub App), names the outage team, and decides the release approvals.
+2. Decisions: the owner creates the hub App of D-1 (decided on 2026-12-18), names the outage team, and decides the release approvals.
 3. Settings: native auto-merge off, Actions approval off, default token read; rollback: the old values from the snapshot.
 4. Update rulesets: `plan` output created with enforcement `disabled`, then enabled per repository in canary order after the probes of that repository passed; rollback: `enforcement=disabled`, which keeps the ruleset and its history.
 5. Bypass clean-up: every bypass actor the findings name is removed, only after stage 4 works on that repository.
@@ -107,7 +108,7 @@ Recovery drill: with the hub App's installation suspended, an outage administrat
 ## The least admin actions
 
 1. Create the read-only token, release it to one task for the inventory, and export the rulesets.
-2. Decide D-1 and create the isolated hub App as described above.
+2. Create the isolated hub App of D-1 (decided by the owner on 2026-12-18) as described above.
 3. Name the outage team and its at most two members.
 4. Decide the release approvals.
 5. Then, per repository and after its preconditions and probes: stages 3 to 6.

@@ -62,7 +62,7 @@ What existed before this decision:
 - `idempotency_key` (8 to 64 characters of `[A-Za-z0-9_-]`) makes a repetition safe: the same person with the same key and the same pinned fields answers the first request unchanged; the same key with other fields is `conflict` reason `idempotency_mismatch`.
 - At most one live request (`queued` or `running`) of an organization exists per pull request: a second one is `conflict` reason `duplicate`, whoever of the organization asks.
 - Every key of the queue names the organization (the unique indexes, the locks, the claim), so one tenant never blocks another tenant's requests and never learns of them.
-- `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`): the requesting person or an admin cancels a queued request at once; a running one is marked `cancel_requested`, and the executor honours that before its write.
+- `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`): the requesting person or an admin cancels a queued request at once; a running one, and one that waits in its base's merge queue (section 4), is marked `cancel_requested`, and the executor honours that before its write or by taking it out of the merge queue first.
 - `GET /v1/workgroups/{wg}/merge-requests` (`wg:read`): the newest 500 live requests of the workgroup and its newest 100 ended ones, newest first, with `cut`.
 
 ### 3. Automatic paths enter the same queue
@@ -97,12 +97,15 @@ What existed before this decision:
 - A base that requires GitHub's merge queue (ADR-1471) refuses the direct merge; the writer then enqueues the pull request with the pinned head as its expected head, and the request waits `queued` with the reason `enqueued`, the time `enqueued_at` and no attempt.
   - It is looked at again at most once a minute (at once after a cancel), never ahead of a request of its base that does not wait there; a look reads first whether GitHub merged it (`merged`), then runs every check but the assessment.
   - While they hold and GitHub still holds it in the queue, it goes back unchanged and unaudited; when GitHub dropped it unmerged (its queue check failed), it is assessed and written again.
-  - When a check fails - a cancel, a freeze, lost authority, a moved head, a new policy version - the writer first takes it out of the merge queue (`dequeuePullRequest`), and the request is settled only once GitHub no longer holds it there and has not merged it; while that is not known it stays enqueued. A freeze therefore still claims the enqueued requests of its organization, only to take them out.
+  - When a check fails - a cancel, a freeze, lost authority, a moved head, a new policy version - the writer first takes it out of the merge queue (`dequeuePullRequest`), and the request is settled only once GitHub no longer holds it there and has not merged it; while that is not known it stays enqueued.
+    A freeze therefore still claims the enqueued requests of its organization, only to take them out.
   - A cancel of an enqueued request marks it `cancel_requested` instead of ending it at once.
 - A refusal of GitHub first reads whether an earlier unclear write of the request merged it, then ends the request `merged` or `refused` with `github_refused`.
 - A cancellation, a revoke or a freeze that arrives between the second check and the write is not honoured for that write; GitHub's expected head still refuses a moved head.
 - An unclear answer (a timeout, a lost response) and a lost lease are never written again blindly: the request returns to `queued`, and every later attempt first reads whether the pull request is merged at the pinned head and then ends `merged` without a second write.
 - After three attempts, and only after that read found no merge, the request ends `failed` (`attempts_exhausted`).
+- When that read itself fails (GitHub does not answer, or the App cannot see the repository), the request is never written again: it returns to `queued` with the reason `read_failed` and is taken again after one minute, a cancel ends it, and after three attempts it ends `failed` with `read_failed`.
+- A refusal of a first write is recorded at once; the read before `refused` is needed only after an earlier write of the same request.
 - A writer that cannot begin (its token does not come) writes nothing: the request returns to `queued` with the reason `writer_unavailable`, without an attempt, and is taken again after `RECHECK_SECONDS` (one minute), so a revoked or broken key never loops every pass.
 - Every transition is audited (`pr.merge_request`) with the request, the origin, the state, the reason and the attempt; a person's own steps name the person as actor, the executor's steps name the hub, and the request's record keeps the person who asked.
 - A writer whose read keeps failing leaves its request cycling through its lease, visible as `lease_expired`; the log line `merging.execute request failed` is the alarm for it.
@@ -113,8 +116,11 @@ What existed before this decision:
 - The assessor is `agent_hub.mergepolicy.engine.HubAssessor` of [ADR-1688](1688-the-merge-executor-decides-with-the-merge-assessment.md), the hub's one merge assessment of ADR-1658 over the hub's own fresh facts and kept inputs of the head; the hub's start puts it in place.
 - The policy version a request is pinned to is its `VERSION`, computed without a read and pinned also while the executor is off or its assessor not yet in place (`requests._insert`); a deployment with other rules refuses older requests with `policy_changed`.
 - The trusted configuration is the one the hub's reader keeps with the facts (`mergepolicy.inputs`, ADR-1688); the writer reads nothing for the assessment.
-- The condition `criteria` (ADR-1316 D-7: the workgroup's merge criteria, protected branches and separate duties) lives in the device-held workgroup settings, which the hub cannot read. Until the owner switches `merge_criteria_hub` on - deciding that the hub's own conditions (A38 reviews, checks, explicit grants, a merger App that is no author) stand for it - the assessment fails on `merge_criteria` and the hub merges nothing.
-- A person's request (under a grant) passes on the verdict `merge` or `person`: the person asked through the Agent, which is what `person` asks for. A request of the hub's own paths passes only on `merge`. Every other verdict fails with its first failing rule.
+- The condition `criteria` (ADR-1316 D-7: the workgroup's merge criteria, protected branches and separate duties) lives in the device-held workgroup settings, which the hub cannot read.
+  Until the owner switches `merge_criteria_hub` on - deciding that the hub's own conditions (A38 reviews, checks, explicit grants, a merger App that is no author) stand for it - the assessment fails on `merge_criteria` and the hub merges nothing.
+- A person's request (under a grant) passes on the verdict `merge` or `person`: the person asked through the Agent, which is what `person` asks for.
+  A request of the hub's own paths passes only on `merge`.
+  Every other verdict fails with its first failing rule.
 - `HubAssessor` is put in place at the hub's start whenever `merge_executor` is on (`engine.install`); without it the assessor is `Unassessed`, which knows no policy version, so the executor refuses every request with `assessment_unavailable`, fail-closed.
 - The executor never runs code of the pull request and never weakens a condition: an assessment that is missing, unreadable or of another head fails.
 
@@ -122,13 +128,14 @@ What existed before this decision:
 
 - `PUT /v1/orgs/{org}/merge-freeze` (`org:admin`, never a session) with `{frozen}` freezes or thaws every merge of the organization at once; `GET /v1/orgs/{org}/merge-freeze` (`org:member`) shows it with who set it and when.
 - The freeze holds no free text: the hub keeps no text a person typed in the clear, so why it was frozen is said where people talk.
-- While frozen, the executor claims nothing of the organization, new requests are refused `conflict` reason `frozen`, and queued requests wait; a running request checks the freeze right before its write.
+- While frozen, the executor claims nothing of the organization but its requests that wait in a merge queue, which it takes out of the queue (section 4), new requests are refused `conflict` reason `frozen`, and queued requests wait; a running request checks the freeze right before its write.
 - Freezing and thawing are audited (`org.merge_freeze`); the workgroup switch of ADR-695 stays the emergency stop of auto-merge as well, and the executor checks it for every request of the hub's own paths (section 4).
 
 ### 7. Staged behind safe defaults
 
 - The executor runs only while the switch `merge_executor` of `features.json` is on for the hub's environment, and the routes exist only while the switch `merge_requests` is on.
-- Its writer is `agent_hub.merging.github_writer.AppWriter`, the hub's own GitHub App that merges (D-1 of ADR-1316), configured by `AGENT_HUB_MERGE_APP_ID`, `AGENT_HUB_MERGE_APP_INSTALLATION_ID` and `AGENT_HUB_MERGE_APP_KEY` (the base64 PEM of its private key). The job wires the writer once at its first pass; without the three variables it stays fail-closed (`Unconfigured`): the executor claims and changes nothing, and every queued request waits as it is.
+- Its writer is `agent_hub.merging.github_writer.AppWriter`, the hub's own GitHub App that merges (D-1 of ADR-1316), configured by `AGENT_HUB_MERGE_APP_ID`, `AGENT_HUB_MERGE_APP_INSTALLATION_ID` and `AGENT_HUB_MERGE_APP_KEY` (the base64 PEM of its private key).
+  The job wires the writer once at its first pass; without the three variables it stays fail-closed (`Unconfigured`): the executor claims and changes nothing, and every queued request waits as it is.
 - Only the hub's isolated installation holds the App's key; an installation token lives in the hub's memory for at most an hour and is never handed to a device, a session, a work VM, a log line or an answer.
 - While the executor is off, requests and grants are recorded and shown, so the web client, the agent tool and the orchestration can be built and tested against them (sibling tasks 3, 4 and 6), and nothing merges through them.
 
