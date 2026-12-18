@@ -281,9 +281,6 @@ def test_a_plain_route_is_timed_by_its_template_with_its_statements(
     assert line["budget"] in ("ok", "over")
     assert float(line["ms"]) >= float(line["db_ms"])  # the statements' time lies inside the request's
     assert int(line["statements"]) >= 2
-    # the waits outside the statements, as `hub.slow` names them, are on every request line
-    assert float(line["pool_wait_ms"]) >= 0
-    assert float(line["thread_wait_ms"]) >= 0
     found = route_of(figures, TEMPLATE)
     assert (found.method, found.kind, found.count, found.buckets[-1]) == ("GET", "plain", 2, 2)
     owners = {item.owner for item in figures.snapshot().statements}

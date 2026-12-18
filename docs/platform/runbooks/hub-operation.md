@@ -253,8 +253,7 @@ Owner rule of 2026-12-14: every API call of the hub answers within 100 ms, serve
 The hub writes its lines on the logger `agent_hub.timing`, on its standard error.
 
 - One line per request (INFO):
-  `hub.request method=GET route=/v1/tasks/{task} kind=plain status=200 ms=12.3 budget=ok statements=4 db_ms=3.1 pool_wait_ms=0.2 thread_wait_ms=0.1`.
-  `pool_wait_ms` is the wait for a connection of the pool and `thread_wait_ms` the wait for a worker thread (as in `hub.slow`); a wait for a lock is part of `db_ms`, and its statement over 100 ms writes a `hub.statement` line.
+  `hub.request method=GET route=/v1/tasks/{task} kind=plain status=200 ms=12.3 budget=ok statements=4 db_ms=3.1`.
 - One line per statement over 100 ms (WARNING):
   `hub.statement owner="GET /v1/tasks/{task}" ms=131.0 statement=5f0c2a9e1b7d sql="SELECT ... WHERE id = %s"`.
 - `budget` is `over` when `ms` is above 100 and `ok` otherwise.

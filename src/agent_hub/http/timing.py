@@ -6,12 +6,9 @@ hub answers within 100 ms; 08-monitoring.md section 3.1). `tests/platform/hub/co
 the response start, a `websocket` to its accept or close; a request that sends none of these is timed to its end
 (`KINDS`). The route is the template the router matched (`route_found`); a request no route serves is `UNMATCHED`,
 and a method outside `METHODS` is `OTHER`. Every request writes one line `hub.request` on the logger `LOGGER` (INFO)
-and adds to the figures of its route. The line names its statements (`statements`, `db_ms`) and its waits for a
-connection of the pool (`pool_wait_ms`) and for a worker thread (`thread_wait_ms`), the same figures as `hub.slow`
-below, so a request over the budget but under `SLOW_SECONDS` says where its time went outside its statements too.
-Its status is that of its response start; a WebSocket has 101 when it is accepted, 403 when it is closed before, and
-500 when its app failed before either; a request or WebSocket that ends, also by a cancellation, without any of these
-has `CLIENT_GONE` (499).
+and adds to the figures of its route. Its status is that of its response start; a WebSocket has 101 when it is
+accepted, 403 when it is closed before, and 500 when its app failed before either; a request or WebSocket that ends,
+also by a cancellation, without any of these has `CLIENT_GONE` (499).
 
 **Statements.** Timed on the connections of a pool of `agent_hub.db.pool.open_pool`, and only there: `execute` and
 `executemany` of a client-side cursor (`TimedCursor`) and every command psycopg sends on the connection itself
@@ -435,8 +432,7 @@ class RequestClock:
         TIMINGS.request(owner.method, owner.route, owner.kind, seconds)
         if LOG.isEnabledFor(logging.INFO):  # its arguments are not even computed for a logger that writes no INFO
             LOG.info(
-                "hub.request method=%s route=%s kind=%s status=%d ms=%.1f budget=%s statements=%d db_ms=%.1f"
-                " pool_wait_ms=%.1f thread_wait_ms=%.1f",
+                "hub.request method=%s route=%s kind=%s status=%d ms=%.1f budget=%s statements=%d db_ms=%.1f",
                 owner.method,
                 owner.route,
                 owner.kind,
@@ -445,8 +441,6 @@ class RequestClock:
                 "over" if seconds > BUDGET_SECONDS else "ok",
                 owner.statements,
                 owner.statement_seconds * 1000,
-                owner.pool_wait_seconds * 1000,
-                owner.thread_wait_seconds * 1000,
             )
         if seconds > SLOW_SECONDS and owner.kind != "long_poll":
             try:  # a failure of the slow line never changes how the request's later work is named

@@ -1,15 +1,16 @@
 """U-HUB-audit (timing, rule E-87, ADR-1191 sections 2 and 6): `GET /v1/orgs/{org}/audit/verify` and every statement
 behind it answer within 100 ms each over a long audit chain (`ROWS`), while the stored verification is behind the head
-and once it caught up; and one step of the job `audit.verify` holds its connection and lock for less than 100 ms. The
-answer reads the head (by the primary key backwards, which the plan check asserts), the stored row and the checkpoint
-by their keys and recomputes no hash, so its time does not grow with the chain: the same test with `ROWS` at 12
-million (production held about 11.8 million rows on 2026-12-14) measured, as the slowest single call of two runs,
-16.3 ms for the route and 35.8 ms for a step of `STEP_ROWS` (500) rows (pull request #1312), but its insert alone takes
-nearly as long as a test may run (180 s, `pytest.ini`).
+and once it caught up, also beside a long table of reads that waited for their place in the chain (`WAIT_CHAINED`,
+`WAIT_OPEN`, the answer's `reads_waiting`); and one step of the job `audit.verify` holds its connection and lock for
+less than 100 ms. The answer reads the head (by the primary key backwards, which the plan check asserts), the stored row
+and the checkpoint by their keys and recomputes no hash, so its time does not grow with the chain: the same test with
+`ROWS` at 12 million (production held about 11.8 million rows on 2026-12-14) measured, as the slowest single call of two
+runs, 16.3 ms for the route and 35.8 ms for a step of `STEP_ROWS` (500) rows (pull request #1312), but its insert alone
+takes nearly as long as a test may run (180 s, `pytest.ini`).
 
-The rows of the long chain are written by SQL with stand-in hashes (each links to the one before, but the hashes are
-no audit hashes): the route reads no row but the head and the checkpoint's, and the job's steps are measured on valid
-rows appended after them, from a stored tail at the end of the stand-ins."""
+The rows of the long chain are written by SQL with stand-in hashes (each links to the one before, but the hashes are no
+audit hashes): the route reads no row but the head and the checkpoint's, and the job's steps are measured on valid rows
+appended after them, from a stored tail at the end of the stand-ins."""
 
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ from typing import Any
 
 import pytest
 
-from agent_hub.audit import verification
+from agent_hub.audit import readwait, verification
 from agent_hub.audit.chain import AuditRow, append_audits
 from agent_hub.audit.checkpoint import write_checkpoint
 from agent_hub.audit.verification import read_verification, stored_verification, verify_step
@@ -34,7 +35,13 @@ ROWS = 2_000_000
 """The stand-in rows of the chain (module docstring)."""
 APPENDED = 2_500
 """Valid rows after them, which the job's steps verify (five steps of `STEP_ROWS`)."""
-SEEDED = ("hub.audit", "hub.audit_verify")
+WAIT_CHAINED = 2_000_000
+"""Rows of `hub.audit_read_wait` already chained: reads whose first row once waited for the audit lock (ADR-063
+section 3 amendment of 2026-12-18); the table keeps them (E-66), so it only grows."""
+WAIT_OPEN = 5_000
+"""Rows of `hub.audit_read_wait` that still wait: a backlog, of an action this release does not know, so the hub's own
+sweeper leaves it waiting while the test measures."""
+SEEDED = ("hub.audit", "hub.audit_verify", "hub.audit_read_wait")
 """The tables `_chain` and the appended rows fill, quieted before the first timed call (`tests/platform/hub/quiet.py`,
 CONTRIBUTING)."""
 
@@ -45,6 +52,22 @@ SELECT %(head)s + i, %(at)s + i * interval '1 millisecond', 'user', 'read.org.au
   encode(sha256(convert_to((%(head)s + i)::text, 'UTF8')), 'hex')
 FROM generate_series(1, %(count)s) i
 """
+
+
+_WAITING = """
+INSERT INTO hub.audit_read_wait (at, actor_kind, action, result, org_id, detail, chained_seq)
+SELECT %(at)s + i * interval '1 millisecond', 'user',
+  CASE WHEN i <= %(chained)s THEN 'read.org.audit' ELSE 'read.of_a_newer_release' END, 'ok', %(org)s, '{}'::jsonb,
+  CASE WHEN i <= %(chained)s THEN i END
+FROM generate_series(1, %(count)s) i
+"""
+
+
+def _waiting(watch: Watch) -> None:
+    """`WAIT_CHAINED` chained and `WAIT_OPEN` waiting rows of `hub.audit_read_wait` (`readwait.status` reads them)."""
+    with watch.hub.pool.connection() as connection, connection.transaction():
+        values = {"at": watch.now(), "org": watch.mine.id, "chained": WAIT_CHAINED, "count": WAIT_CHAINED + WAIT_OPEN}
+        connection.execute(_WAITING, values)
 
 
 def _chain(watch: Watch) -> int:
@@ -87,6 +110,7 @@ def _ok(response: Any) -> dict[str, Any]:
 @pytest.mark.timing
 def test_the_verification_answers_within_100_ms_at_production_length(watch: Watch, migrated_db: HubDatabase) -> None:
     stand_ins = _chain(watch)
+    _waiting(watch)
     append_rows = [AuditRow(at=watch.now(), actor_kind="hub", action="read.me", result="ok")] * APPENDED
     with watch.hub.pool.connection() as connection:
         append_audits(connection, append_rows)
@@ -103,6 +127,7 @@ def test_the_verification_answers_within_100_ms_at_production_length(watch: Watc
     body = _ok(watch.admin.browser.get(path))
     assert body["verified"]["seq"] == stand_ins
     assert body["unverified"] >= APPENDED
+    assert body["reads_waiting"]["waiting"] == WAIT_OPEN
     figures: dict[str, float] = {}
     with watch.hub.pool.connection() as connection:
         connection.autocommit = True  # each statement on its own, as `stored_verification` needs no open transaction
@@ -110,6 +135,7 @@ def test_the_verification_answers_within_100_ms_at_production_length(watch: Watc
             lambda: connection.execute("SELECT seq, hash FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
         )
         figures["stored row"] = _slowest(lambda: read_verification(connection))
+        figures["reads waiting"] = _slowest(lambda: readwait.status(connection))
         figures["stored_verification"] = _slowest(
             lambda: stored_verification(connection, signer.key_id, signer.public_key)
         )
