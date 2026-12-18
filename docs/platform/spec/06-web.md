@@ -2095,7 +2095,7 @@ figure: the dashboard says "The figures per person could not be read."
 (`tasks.group.person.failed`) and forms no
 group of it; more than 200 people say that the figures name the 200 with the most open tasks.
 List and table group so;
-the board keeps its four status columns and does not group by person, like every other grouping, and reads no figures
+the board keeps its five task-state columns and does not group by person, like every other grouping, and reads no figures
 per person.
 A saved view keeps
 neither (no `view_group_by` value names it).
@@ -2164,9 +2164,11 @@ field above is hidden meanwhile.
 A view's grouping is saved again as it is stored, also while it does not
 apply (a field grouping before the topic's field definitions are read).
 
-The board uses the same loaded, filtered rows as the list except for the situation filter: its four columns are the
-hub's `attention.overview` values waiting, working and no agent, plus closed for null; a missing attention record is
-not classified by the browser.
+The board uses the same loaded, filtered rows as the list except for the situation filter.
+Its five columns are the five task states of the DFX Work design in their order (`BOARD_COLUMNS` = `WORK_STATES`: "Waiting for merge", "Waiting", "Running", "No agent", "Finished"), each the hub's `work_state` of a row's attention record.
+A row without a `work_state`, or without an attention record, stands in no column: the browser derives no state.
+A column names the hub's number of its tasks (`by_work_state` of the counters the page already reads for the same list key) only while those counters count exactly the board's list: the same organizations, no filter of the browser, and no "Finished today".
+Otherwise the columns name no number, never the number of the loaded rows (rule E-58).
 The stored situation choice and grouping remain unchanged while board mode suppresses
 them, and apply again after another mode is chosen.
 The board and list cards share the bounded `WindowedList`.
