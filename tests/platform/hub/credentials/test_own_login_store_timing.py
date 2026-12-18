@@ -138,7 +138,7 @@ def test_the_rotation_of_the_owners_records_answers_within_100_ms_at_production_
 
     figures = {"POST /v1/me/credentials/rotate (every record of the owner)": slowest_sent(next_rotation, rotation)}
     if not BEFORE:  # the statement is new (module docstring)
-        statement = getattr(records, "_NAMED_SINCE")
+        statement = records._NAMED_SINCE
         with desk.hub.pool.connection() as connection:
 
             def named_since() -> None:

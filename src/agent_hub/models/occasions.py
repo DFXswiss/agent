@@ -72,6 +72,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.config import HubConfig
+from agent_hub.credentials import records
 from agent_hub.models import access, limits, moves
 from agent_hub.notifications import rules
 from agent_hub.notifications.rules import Notification, publish_rows
@@ -169,10 +170,11 @@ def task(
     return access.decide_again(connection, found, now, trigger=trigger, effects=effects, notices=notices)
 
 
-_STORED_VERSION = "SELECT version FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary FOR UPDATE"
-"""The stored version, locked until the write commits: the judgement of a late `429` reads the record's write time
-under a share lock of this row (`limits._RENEWED`), so it either commits before the marks end (and its mark ends with
-them) or waits and reads the new write time."""
+_STORED_VERSION = "SELECT version FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary"
+"""The stored version, read after the owner's principal is locked (`new_version`): the judgement of a late `429` reads
+the record's write time under a share lock of that row (`limits._RENEWED`), so it either commits before the marks end
+(and its mark ends with them) or waits and reads the new write time - also on a first store or one after a removal,
+when no record row exists to lock."""
 
 
 def new_version(
@@ -189,6 +191,7 @@ def new_version(
     (`agent_hub.credentials.routes._in_transaction`)."""
     if same_account or (kind != SUBSCRIPTION and kind not in PROGRAM_SUBSCRIPTIONS):
         return
+    records.lock_owner(connection, owner)  # the write takes it next as well (`records.put_record`)
     row = connection.execute(_STORED_VERSION, (owner, kind)).fetchone()
     if (0 if row is None else int(row[0])) != expected_version:
         return

@@ -556,11 +556,13 @@ def _own_replaced(connection: Connection, seen: Observed, key: str) -> bool | No
     return None if row is None else int(row[0]) != seen.record_version
 
 
-_RENEWED = "SELECT updated_at > %s FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary FOR SHARE"
-"""Locked against the write of a new version (`agent_hub.models.occasions.new_version` takes the row `FOR UPDATE`):
-a judgement during that write waits for it and reads the new `updated_at`, so a late `429` of the former login never
-leaves a mark the new version did not end. The time is compared in the answer, not in the filter: a filter that the
-row's old version fails would skip the row without waiting for its lock."""
+_OWNER_SHARED = "SELECT 1 FROM hub.principal WHERE id = %s FOR SHARE"
+"""Taken before `_RENEWED` against the write of a new version: `agent_hub.models.occasions.new_version` takes the
+owner's principal `FOR UPDATE` (`agent_hub.credentials.records.lock_owner`), a row that exists also before the first
+record and after a removal. A judgement during that write waits for it; `_RENEWED`, a statement of its own with a new
+snapshot, then reads the new `updated_at`, so a late `429` of the former login never leaves a mark the new version did
+not end."""
+_RENEWED = "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary AND updated_at > %s"
 FIRST_SUBSCRIPTION = "claude_subscription"
 """The credential kind of the first program's own subscription; a further program's is `<family>_subscription`."""
 _WRITTEN = "SELECT 1 FROM hub.credential WHERE id = %s AND updated_at > %s"
@@ -574,8 +576,8 @@ def _renewed_since(connection: Connection, key: str, since: datetime) -> bool:
     if key.startswith(OWN):
         family, owner = owned(key)
         kind = FIRST_SUBSCRIPTION if family is None else f"{family}_subscription"
-        row = connection.execute(_RENEWED, (since, owner, kind)).fetchone()
-        return row is not None and bool(row[0])
+        connection.execute(_OWNER_SHARED, (owner,))
+        return connection.execute(_RENEWED, (owner, kind, since)).fetchone() is not None
     if RECORD_RE.fullmatch(key):
         return connection.execute(_WRITTEN, (key, since)).fetchone() is not None
     return False
@@ -601,9 +603,12 @@ _OPEN = (
 """Only the observations after the last success of the access count."""
 _STREAK = (
     "SELECT count(*) FROM hub.access_observation o WHERE o.access_key = %(key)s AND o.status = '429'"
-    " AND o.effect IN ('deferred', 'counted') AND o.at > %(since)s" + _OPEN + " AND o.at > COALESCE((SELECT max(l.at)"
-    " FROM hub.access_limit l WHERE l.access_key = %(key)s AND l.kind = 'exhausted'), '-infinity')"
+    " AND o.effect IN ('deferred', 'counted') AND o.at > %(since)s" + _OPEN + " AND o.at > COALESCE((SELECT"
+    " max(GREATEST(l.at, CASE WHEN l.ended_by = 'version' THEN l.ended_at END)) FROM hub.access_limit l"
+    " WHERE l.access_key = %(key)s AND l.kind = 'exhausted'), '-infinity')"
 )
+"""The counted `429` after the newest mark of the access, or after the new version that ended a mark (`ended_by`
+`version`, the time of its write): the former login's `429` make no streak of the new one."""
 
 
 def _limit(

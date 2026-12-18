@@ -219,6 +219,24 @@ def test_a_late_429_judged_while_the_new_version_is_written_waits_for_the_write(
         assert limits.of(connection, OWN(writer), _now(keys)) is None
 
 
+def test_the_counted_429_of_the_former_login_make_no_streak_of_the_new_one(keys: Keys) -> None:
+    """The `429` the former login got while it was marked used up stay counted; once a new version ends the mark,
+    they count no more for a streak: the first `429` of the new login after the grace marks nothing."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, SUBSCRIPTION)
+    session = _placed(keys)
+    _wait(keys, 120)
+    _limit(keys, OWN(writer), "exhausted", session, at=_now(keys), until=_now(keys) + timedelta(days=2))
+    assert [_observe(keys, session, "429"), _observe(keys, session, "429")] == ["counted", "counted"]
+    _new_version(keys, writer)
+    _stored(keys, writer)
+    settings.bind(keys.hub.config)
+    _wait(keys, 61)
+    assert _observe(keys, session, "429") == "counted"
+    with keys.hub.pool.connection() as connection:
+        assert limits.of(connection, OWN(writer), _now(keys)) is None
+
+
 def test_a_new_version_ends_a_streak_mark_and_keeps_what_is_not_its_own(keys: Keys) -> None:
     """Both kinds of mark end; the sessions `renewed` returns are still only those whose refusal made a block; a mark
     whose time passed already, another program's key and an organization's record are left alone."""
