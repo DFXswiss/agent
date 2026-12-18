@@ -18,8 +18,9 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   adds the fact `triage`, the coordinator's view of the red checks (`agent_hub.coordinator.checks`); auto-merge's
   decision does not read it (`facts_of` takes only the fields of `Facts`).
 - **Merge assessment** (ADR-1688): while the switch `merge_executor` is on, every build adds the inputs of the merge
-  assessment (`agent_hub.mergepolicy.inputs`, the key `merge_policy`: the trusted profile and the state of the checks
-  the rulesets of the base require); auto-merge's decision does not read them either.
+  assessment (`agent_hub.mergepolicy.inputs`, the key `merge_policy`: the trusted profile and the state of the
+  release gate the hub declares for the base and of every check its rulesets require); auto-merge's decision does not
+  read them either.
 - **Kept** (`hub.core_pull_facts`, one row per pull request, `keep`): the head, the base, the facts, whether the
   check runs and statuses of the head and of GitHub's merge commit read (`checks_read`), the merge commit's SHA, the
   time of the build and the reader's newest time of the pull request it was built after (`source_read_at`), or the

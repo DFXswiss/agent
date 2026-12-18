@@ -346,7 +346,9 @@ def test_the_release_gate_of_the_base_holds_a_release(gate: str | None, outcome:
     assert rule is not None
     assert (rule.outcome, found.verdict) == (outcome, verdict)
     if outcome == "unknown":
-        assert rule.explanation == "The hub did not read the checks the base requires."
+        assert (
+            rule.explanation == "The hub did not read the release gate of the base or the checks its rulesets require."
+        )
     if verdict == "wait":
         assert found.first_failing == "release_gate"
 
