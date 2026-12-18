@@ -26,6 +26,7 @@ from agent_runner.crypto.encoding import body_json
 from agent_runner.github import pulls
 from agent_runner.github.client import GitHubOptions
 from agent_runner.operations import checks
+from agent_runner.subagents import guest_features
 
 from ..credentials.kit import ALICE, Env, github_body, kit_env, make_record
 from .test_executors import SCHEMAS, execute
@@ -290,6 +291,31 @@ def test_a_short_text_is_answered_as_before(store_dsn: str) -> None:
             assert (pull["body"], pull["body_next_offset"], pull["truncated"]) == ("Short text.", None, False)
             beyond = await execute(env, "github.get_issue", {**ISSUE, "body_offset": 100})
             assert (beyond["body"], beyond["body_next_offset"], beyond["comments"]) == ("", None, [])
+
+    asyncio.run(main())
+
+
+def test_an_older_guest_gets_a_valid_answer_without_the_new_fields(store_dsn: str) -> None:
+    """A guest before `READABLE` refuses fields its contracts do not know: `answer_for` gives it the answer without
+    them, and a body that goes on is `truncated` for it, since it cannot ask for the rest. The older form carries only
+    fields of the former contract (no `body_offset`, `body_next_offset` or `note`)."""
+    budget = Budget()
+
+    async def main() -> None:
+        async with mocked(store_dsn, github_double(budget, LONG_TEXT, review_comments(8, 12_000))) as env:
+            for op_type, params in (("github.get_issue", ISSUE), ("github.get_pull_request", FULL_PULL)):
+                result = await execute(env, op_type, params)
+                answer = {"operation_id": "o", "status": "succeeded", "result": result}
+                older = guest_features.without_body_window(answer)["result"]
+                assert not {"body_offset", "body_next_offset", "note"} & set(older)
+                assert older["truncated"] is True
+                assert older["body"] == result["body"]
+                assert SCHEMAS.errors(f"ops/{op_type}.result.json", older) == []
+            short = {"operation_id": "o", "status": "succeeded", "result": {"body_offset": 0, "body_next_offset": None}}
+            assert guest_features.without_body_window(short)["result"] == {"truncated": False}
+            listing = {"status": "succeeded", "result": {"issues": [], "note": "kept", "truncated": True}}
+            assert guest_features.without_body_window(listing) == listing
+            assert (guest_features.READABLE, guest_features.without_body_window) in guest_features.older_forms()
 
     asyncio.run(main())
 

@@ -73,6 +73,9 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   App in `github.list_identities` (ADR-681): `without_app_logins(answer)` leaves such an identity out of the list.
   A guest before `MAC_BOOKING` knows no scope `workgroup` of a dedicated Mac (ADR-1106): `task_scope(answer)` names
   the scope `task` in the result of `mac.request`.
+  A guest before `READABLE` knows neither `body_offset` nor `body_next_offset` in the full results of `github.get_issue`
+  and `github.get_pull_request`, nor `note` in `github.get_issue` (2026-12-18): `without_body_window(answer)` leaves
+  them out and marks a body that goes on `truncated`, as such a guest cannot ask for the rest.
   `answer_for(db, vm_id, answer)` applies every older form the guest of the VM needs.
 """
 
@@ -188,7 +191,8 @@ async def answer_for(
     `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_review_codes`
     without `REVIEWS`, `without_size_codes` without `VM_CPUS`, `without_release_codes` without `RELEASES`,
     `without_outdated_codes` without `OUTDATED`, `without_lost_codes` without `LOST`, `without_app_logins` before
-    `APP_LOGINS`, `task_scope` before `MAC_BOOKING`), in the order of `older_forms`; `without_outdated_codes` names
+    `APP_LOGINS`, `task_scope` before `MAC_BOOKING`, `without_body_window` before `READABLE`), in the order of
+    `older_forms`; `without_outdated_codes` names
     `runner_outdated` by `op_type`."""
     out = dict(answer)
     for feature, form in older_forms(op_type):
@@ -223,6 +227,7 @@ def older_forms(
         (SHA256, without_sha256),
         (APP_LOGINS, without_app_logins),
         (MAC_BOOKING, task_scope),
+        (READABLE, without_body_window),
     )
 
 
@@ -500,6 +505,25 @@ the workspace git does not hold (`unsaved`, ADR-072 addendum 2026-12-12, `contex
 the former request and still exports its workspace, which the runner leaves out before it seals anything
 (`contexts.gitpart.strip`)."""
 BOT_SUFFIX = "[bot]"
+
+READABLE = Change("READABLE-GITHUB-ANSWERS")
+"""The guest change that knows `body_offset` and `body_next_offset` in the full results of `github.get_issue` and
+`github.get_pull_request`, and `note` in the result of `github.get_issue` (incident of 2026-12-18, task 01a27edc)."""
+BODY_FIELDS = frozenset({"body_offset", "body_next_offset"})
+
+
+def without_body_window(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest before `READABLE` accepts: a result that names `body_offset` (a full
+    answer of `github.get_issue` or `github.get_pull_request`) without it, `body_next_offset` and `note`; it is
+    `truncated` when its body goes on, since such a guest cannot ask for the rest. Every other answer stays as it is
+    (the `note` of `github.list_issues` as well)."""
+    out = dict(answer)
+    result = out.get("result")
+    if isinstance(result, dict) and "body_offset" in result:
+        kept = {key: value for key, value in result.items() if key not in BODY_FIELDS and key != "note"}
+        kept["truncated"] = bool(result.get("truncated")) or result.get("body_next_offset") is not None
+        out["result"] = kept
+    return out
 
 
 def without_app_logins(answer: Mapping[str, Any]) -> dict[str, Any]:
