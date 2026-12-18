@@ -32,7 +32,18 @@ import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/model';
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm';
+import {
+  BUTTON,
+  CARD,
+  CARD_BODY,
+  CARD_HEAD,
+  CARD_TITLE,
+  FACT_LABEL,
+  FACT_VALUE,
+  PRIMARY,
+  QUIET,
+  TOOLS,
+} from '../../screens/task/look';
 
 export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly writer: boolean }) {
   const { app } = useAppEnv();
@@ -83,101 +94,103 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
     }
   };
   return (
-    <section
-      className="flex min-w-0 flex-col gap-4 rounded-lg border border-gray-200 p-4"
-      aria-labelledby={heading}
-      data-testid="task.model"
-    >
-      <h2 id={heading} className="font-semibold">
-        {t('model.task.heading')}
-      </h2>
-      <dl className="grid grid-cols-1 gap-2 text-sm">
-        <div className="flex min-w-0 flex-col">
-          <dt className="text-xs text-gray-600">{t('model.task.chosen')}</dt>
-          <dd className="break-words" data-testid="task.model.chosen" data-model={chosen ?? ''}>
-            {chosen === null ? fallback.label : name(chosen)}
-            {why !== null && (
-              <span className="text-gray-600" data-testid="task.model.chosen.reason">
-                {` – ${why}`}
-              </span>
-            )}
-          </dd>
-          {chosen === null && order !== null && (
-            <dd className="text-xs text-gray-600" data-testid="task.model.chosen.order">
-              {order}
-            </dd>
-          )}
-        </div>
-      </dl>
-      {writer && owner && !editing && (
-        <button
-          type="button"
-          className={`${BUTTON} self-start`}
-          onClick={() => {
-            setValue(chosen ?? DEFAULT_MODEL);
-            setFailed(null);
-            setEditing(true);
-          }}
-          data-testid="task.model.change"
-        >
-          {t('model.task.change')}
-        </button>
-      )}
-      {editing && models.status === 'loading' && (
-        <p className="text-sm text-gray-600" data-testid="task.model.loading">
-          {t('model.task.loading')}
-        </p>
-      )}
-      {editing && models.status === 'error' && (
-        <div className="flex flex-col items-start gap-1">
-          <p className="text-sm" role="alert" data-testid="task.model.load-failed" data-code={models.code}>
-            {t('model.task.load-failed', { reason: reason(models.code) })}
-          </p>
-          <button type="button" className={BUTTON} onClick={models.reload} data-testid="task.model.reload">
-            {t('model.task.reload')}
-          </button>
-        </div>
-      )}
-      {editing && offered !== null && (
-        <div className="flex flex-col gap-2">
-          <ModelChoice
-            list={offered}
-            value={value}
-            onChange={setValue}
-            disabled={busy}
-            defaultOrder={order}
-            testId="task.model.select"
-          />
-          <p className="text-xs text-gray-600" data-testid="task.model.next-turn">
-            {t('model.task.next-turn')}
-          </p>
-          <div className="flex flex-wrap gap-2">
+    <section className={CARD} aria-labelledby={heading} data-testid="task.model">
+      <div className={CARD_HEAD}>
+        <h2 id={heading} className={CARD_TITLE}>
+          {t('model.task.heading')}
+        </h2>
+        {writer && owner && !editing && (
+          <div className={TOOLS}>
             <button
               type="button"
-              className="min-h-11 rounded bg-blue-700 px-4 text-white"
-              disabled={busy}
-              onClick={() => void save()}
-              data-testid="task.model.save"
+              className={QUIET}
+              onClick={() => {
+                setValue(chosen ?? DEFAULT_MODEL);
+                setFailed(null);
+                setEditing(true);
+              }}
+              data-testid="task.model.change"
             >
-              {t('model.task.save')}
-            </button>
-            <button
-              type="button"
-              className={BUTTON}
-              disabled={busy}
-              onClick={() => setEditing(false)}
-              data-testid="task.model.cancel"
-            >
-              {t('model.task.cancel')}
+              {t('model.task.change')}
             </button>
           </div>
-        </div>
-      )}
-      {failed !== null && (
-        <p className="text-sm text-red-800" role="alert" data-testid="task.model.failed" data-code={failed}>
-          {t('model.task.failed', { reason: reason(failed) })}
-        </p>
-      )}
+        )}
+      </div>
+      <div className={CARD_BODY}>
+        <dl className="grid min-w-0 grid-cols-1 gap-y-4">
+          <div className="flex min-w-0 flex-col gap-2">
+            <dt className={FACT_LABEL}>{t('model.task.chosen')}</dt>
+            <dd className={FACT_VALUE} data-testid="task.model.chosen" data-model={chosen ?? ''}>
+              {chosen === null ? fallback.label : name(chosen)}
+              {why !== null && (
+                <span className="text-gray-600" data-testid="task.model.chosen.reason">
+                  {` – ${why}`}
+                </span>
+              )}
+            </dd>
+            {chosen === null && order !== null && (
+              <dd className="text-xs text-gray-500" data-testid="task.model.chosen.order">
+                {order}
+              </dd>
+            )}
+          </div>
+        </dl>
+        {editing && models.status === 'loading' && (
+          <p className="text-sm text-gray-600" data-testid="task.model.loading">
+            {t('model.task.loading')}
+          </p>
+        )}
+        {editing && models.status === 'error' && (
+          <div className="flex flex-col items-start gap-1">
+            <p className="text-sm" role="alert" data-testid="task.model.load-failed" data-code={models.code}>
+              {t('model.task.load-failed', { reason: reason(models.code) })}
+            </p>
+            <button type="button" className={BUTTON} onClick={models.reload} data-testid="task.model.reload">
+              {t('model.task.reload')}
+            </button>
+          </div>
+        )}
+        {editing && offered !== null && (
+          <div className="flex flex-col gap-2">
+            <ModelChoice
+              list={offered}
+              value={value}
+              onChange={setValue}
+              disabled={busy}
+              defaultOrder={order}
+              testId="task.model.select"
+            />
+            <p className="text-xs text-gray-600" data-testid="task.model.next-turn">
+              {t('model.task.next-turn')}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className={PRIMARY}
+                disabled={busy}
+                onClick={() => void save()}
+                data-testid="task.model.save"
+              >
+                {t('model.task.save')}
+              </button>
+              <button
+                type="button"
+                className={BUTTON}
+                disabled={busy}
+                onClick={() => setEditing(false)}
+                data-testid="task.model.cancel"
+              >
+                {t('model.task.cancel')}
+              </button>
+            </div>
+          </div>
+        )}
+        {failed !== null && (
+          <p className="text-sm text-red-800" role="alert" data-testid="task.model.failed" data-code={failed}>
+            {t('model.task.failed', { reason: reason(failed) })}
+          </p>
+        )}
+      </div>
     </section>
   );
 }

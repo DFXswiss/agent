@@ -22,6 +22,7 @@ import { topicLabel, useTopics } from '../../tasks/tickets';
 import { EpicField, KeyField, TypeField } from './fields';
 import { ParentField } from './ParentField';
 import { DetailItem } from './parts';
+import { CARD, CARD_HEAD, CARD_TITLE } from '../look';
 import '../../../../core/i18n/lazy/tickets';
 import '../../../../core/i18n/lazy/work';
 
@@ -132,13 +133,11 @@ export const DETAIL_SECTIONS: readonly DetailSection[] = [
 export function DetailColumn({ row, writer, directory }: DetailSectionProps & { readonly row: TaskRow }) {
   const { t } = useI18n();
   return (
-    <section
-      className="flex min-w-0 flex-col gap-4 rounded border border-gray-200 p-4"
-      aria-label={t('work.page.details')}
-      data-testid="task.detail"
-    >
-      <h2 className="font-semibold">{t('work.page.details')}</h2>
-      <dl className="flex min-w-0 flex-col gap-4">
+    <section className={CARD} aria-label={t('work.page.details')} data-testid="task.detail">
+      <div className={CARD_HEAD}>
+        <h2 className={CARD_TITLE}>{t('work.page.details')}</h2>
+      </div>
+      <dl className="flex min-w-0 flex-col gap-4 px-4 pb-4">
         {DETAIL_SECTIONS.map(({ id, Component }) => (
           <Component key={id} row={row as WorkRow} writer={writer} directory={directory} />
         ))}

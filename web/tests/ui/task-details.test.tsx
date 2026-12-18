@@ -615,7 +615,9 @@ describe('the tab Details', () => {
     const list = screen.getByTestId('task.details.summary').querySelector('dl')!;
     expect(list.className).toContain('grid-cols-1');
     expect(list.className).toContain('sm:grid-cols-2');
-    for (const id of ['number', 'title', 'workgroup', 'created-by']) expect(field(id)).toHaveClass('break-words');
+    for (const id of ['number', 'title', 'workgroup', 'created-by']) {
+      expect(field(id)).toHaveClass('[overflow-wrap:anywhere]');
+    }
     for (const id of ['task.details', 'task.details.summary']) expect(screen.getByTestId(id)).toHaveClass('min-w-0');
   });
 });

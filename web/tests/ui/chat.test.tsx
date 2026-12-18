@@ -86,7 +86,7 @@ describe('task page', () => {
     fireEvent.click(screen.getByTestId('task.tabs.chat'));
     await screen.findByTestId('chat');
     expect(router.state.location.search).toBe('?tab=chat');
-    expect(screen.getByTestId('task.screen')).toHaveClass('max-w-3xl');
+    expect(screen.getByTestId('task.screen')).toHaveClass('max-w-6xl');
     expect(screen.getByTestId('task.screen')).not.toHaveAttribute('data-layout');
     expect(screen.getByTestId('task.tabs.chat')).toHaveClass('border-blue-700');
     fireEvent.click(screen.getByTestId('task.tabs.sessions'));

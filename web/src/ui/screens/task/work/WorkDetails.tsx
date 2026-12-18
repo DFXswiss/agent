@@ -42,13 +42,13 @@ export function WorkDetails({
   return (
     <div
       // the second row takes what the content is higher than the status: the details stand right below the status
-      className="grid min-w-0 grid-cols-1 items-start gap-4 lg:grid-cols-3 lg:grid-rows-[auto_1fr]"
+      className="grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)] xl:grid-rows-[auto_1fr]"
       data-testid="task.details"
       data-writer={writer}
       data-layout="columns"
     >
       <section
-        className="flex min-w-0 flex-col gap-2 rounded border border-gray-200 p-4 lg:col-start-3 lg:row-start-1"
+        className="flex min-w-0 flex-col gap-2 rounded-xl border border-gray-200 bg-white p-4 xl:col-start-2 xl:row-start-1"
         aria-label={t('work.page.status.label')}
         data-testid="task.details.status"
       >
@@ -64,7 +64,7 @@ export function WorkDetails({
         />
       </section>
       <div
-        className="flex min-w-0 flex-col gap-4 lg:col-span-2 lg:col-start-1 lg:row-span-2 lg:row-start-1"
+        className="flex min-w-0 flex-col gap-6 xl:col-start-1 xl:row-span-2 xl:row-start-1"
         aria-label={t('work.page.content')}
         role="group"
         data-testid="task.details.content"
@@ -72,7 +72,7 @@ export function WorkDetails({
         {fields(<TaskChildren row={work} writer={writer} directory={directory} />)}
         {rest}
       </div>
-      <div className="flex min-w-0 flex-col gap-4 lg:col-start-3 lg:row-start-2" data-testid="task.details.side">
+      <div className="flex min-w-0 flex-col gap-6 xl:col-start-2 xl:row-start-2" data-testid="task.details.side">
         <DetailColumn row={row} writer={writer} directory={directory} />
         {summary}
       </div>

@@ -27,7 +27,18 @@ import { useReason } from '../../settings/sections/github/reason';
 import { useAppEnv } from '../../shell/context';
 import '../../../core/i18n/lazy/handling';
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm';
+import {
+  BUTTON,
+  CARD,
+  CARD_BODY,
+  CARD_HEAD,
+  CARD_TITLE,
+  FACT_LABEL,
+  FACT_VALUE,
+  PRIMARY,
+  QUIET,
+  TOOLS,
+} from '../../screens/task/look';
 
 type Failure = { readonly refusal: string } | { readonly code: string };
 
@@ -61,82 +72,86 @@ export function TaskHandling({ row, writer }: { readonly row: TaskRow; readonly 
     }
   };
   return (
-    <section
-      className="flex min-w-0 flex-col gap-4 rounded-lg border border-gray-200 p-4"
-      aria-labelledby={heading}
-      data-testid="task.handling"
-    >
-      <h2 id={heading} className="font-semibold">
-        {t('handling.task.heading')}
-      </h2>
-      <dl className="grid grid-cols-1 gap-2 text-sm">
-        <div className="flex min-w-0 flex-col">
-          <dt className="text-xs text-gray-600">{t('handling.task.current')}</dt>
-          <dd className="break-words" data-testid="task.handling.current" data-handling={current ?? ''}>
-            {current === null ? t('handling.task.unknown') : t(`handling.value.${current}`)}
-          </dd>
-        </div>
-      </dl>
-      {writer && !editing && (
-        <button
-          type="button"
-          className={`${BUTTON} self-start`}
-          onClick={() => {
-            setValue(current ?? FIRST_CHOICE);
-            setFailed(null);
-            setEditing(true);
-          }}
-          data-testid="task.handling.change"
-        >
-          {t('handling.task.change')}
-        </button>
-      )}
-      {editing && (
-        <div className="flex flex-col gap-2">
-          <HandlingChoice
-            value={value}
-            onChange={setValue}
-            disabled={busy}
-            {...(otherProgram && { unavailable: { option: 'orchestrator', why: t('handling.task.refused.profile') } })}
-            testId="task.handling.choice"
-          />
-          <p className="text-xs text-gray-600" data-testid="task.handling.next">
-            {t('handling.task.next')}
-          </p>
-          <div className="flex flex-wrap gap-2">
+    <section className={CARD} aria-labelledby={heading} data-testid="task.handling">
+      <div className={CARD_HEAD}>
+        <h2 id={heading} className={CARD_TITLE}>
+          {t('handling.task.heading')}
+        </h2>
+        {writer && !editing && (
+          <div className={TOOLS}>
             <button
               type="button"
-              className="min-h-11 rounded bg-blue-700 px-4 text-white"
-              disabled={busy}
-              onClick={() => void save()}
-              data-testid="task.handling.save"
+              className={QUIET}
+              onClick={() => {
+                setValue(current ?? FIRST_CHOICE);
+                setFailed(null);
+                setEditing(true);
+              }}
+              data-testid="task.handling.change"
             >
-              {t('handling.task.save')}
-            </button>
-            <button
-              type="button"
-              className={BUTTON}
-              disabled={busy}
-              onClick={() => setEditing(false)}
-              data-testid="task.handling.cancel"
-            >
-              {t('handling.task.cancel')}
+              {t('handling.task.change')}
             </button>
           </div>
-        </div>
-      )}
-      {failed !== null && (
-        <p
-          className="text-sm text-red-800"
-          role="alert"
-          data-testid="task.handling.failed"
-          data-code={'code' in failed ? failed.code : failed.refusal}
-        >
-          {'code' in failed
-            ? t('handling.task.failed', { reason: reason(failed.code) })
-            : t(`handling.task.refused.${failed.refusal}`)}
-        </p>
-      )}
+        )}
+      </div>
+      <div className={CARD_BODY}>
+        <dl className="grid min-w-0 grid-cols-1 gap-y-4">
+          <div className="flex min-w-0 flex-col gap-2">
+            <dt className={FACT_LABEL}>{t('handling.task.current')}</dt>
+            <dd className={FACT_VALUE} data-testid="task.handling.current" data-handling={current ?? ''}>
+              {current === null ? t('handling.task.unknown') : t(`handling.value.${current}`)}
+            </dd>
+          </div>
+        </dl>
+        {editing && (
+          <div className="flex flex-col gap-2">
+            <HandlingChoice
+              value={value}
+              onChange={setValue}
+              disabled={busy}
+              {...(otherProgram && {
+                unavailable: { option: 'orchestrator', why: t('handling.task.refused.profile') },
+              })}
+              testId="task.handling.choice"
+            />
+            <p className="text-xs text-gray-600" data-testid="task.handling.next">
+              {t('handling.task.next')}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                className={PRIMARY}
+                disabled={busy}
+                onClick={() => void save()}
+                data-testid="task.handling.save"
+              >
+                {t('handling.task.save')}
+              </button>
+              <button
+                type="button"
+                className={BUTTON}
+                disabled={busy}
+                onClick={() => setEditing(false)}
+                data-testid="task.handling.cancel"
+              >
+                {t('handling.task.cancel')}
+              </button>
+            </div>
+          </div>
+        )}
+        {failed !== null && (
+          <p
+            className="text-sm text-red-800"
+            role="alert"
+            data-testid="task.handling.failed"
+            data-code={'code' in failed ? failed.code : failed.refusal}
+          >
+            {'code' in failed
+              ? t('handling.task.failed', { reason: reason(failed.code) })
+              : t(`handling.task.refused.${failed.refusal}`)}
+          </p>
+        )}
+      </div>
     </section>
   );
 }

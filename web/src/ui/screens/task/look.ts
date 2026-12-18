@@ -1,0 +1,49 @@
+// The look of the task page and the session page in the DFX Work design (06-web.md section 12.3a; the prototype's
+// `pages/task.js`): class strings only, so the parts of both pages draw a card, its head, a fact and a button alike.
+// Cards have a radius of 12 px and a 1 px line without shadow; buttons and rows a radius of 8 px; spacing is 8, 16, 24
+// and 32 px; counts are mono and quiet. Every colour is a class the theme tokens take over (`theme/tokens.ts`).
+
+/** A card: the surface with its line, radius 12 px, no shadow. */
+export const CARD = 'flex min-w-0 flex-col rounded-xl border border-gray-200 bg-white';
+
+/** The head of a card: its title, a count and its tools on the right (16 px inset). */
+export const CARD_HEAD = 'flex min-h-10 min-w-0 flex-wrap items-center gap-2 px-4 pt-4 pb-4';
+
+/** The title of a card. */
+export const CARD_TITLE = 'min-w-0 text-lg font-bold tracking-tight text-gray-900 [overflow-wrap:anywhere]';
+
+/** The count beside a card's title: mono and quiet. */
+export const COUNT = 'font-mono text-xs font-normal text-gray-500';
+
+/** The tools of a card's head, on the right. */
+export const TOOLS = 'ml-auto flex flex-wrap items-center gap-2';
+
+/** The body of a card below its head (16 px inset, no top padding: the head has it). */
+export const CARD_BODY = 'flex min-w-0 flex-col gap-4 px-4 pb-4';
+
+/** A list of facts: label above value, two columns from a small screen. */
+export const FACTS = 'grid min-w-0 grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-2';
+
+/** The label of a fact. */
+export const FACT_LABEL = 'text-xs text-gray-500';
+
+/** The value of a fact. */
+export const FACT_VALUE = 'min-w-0 text-sm text-gray-900 [overflow-wrap:anywhere]';
+
+/** A secondary button: the surface with a line, radius 8 px. */
+export const BUTTON =
+  'inline-flex min-h-11 items-center justify-center rounded-lg border border-gray-300 bg-white px-4 text-sm font-medium text-gray-900 hover:bg-gray-50 disabled:opacity-50';
+
+/** The primary button: the one solid blue of the theme under white text. */
+export const PRIMARY =
+  'inline-flex min-h-11 items-center justify-center rounded-lg bg-blue-700 px-4 text-sm font-medium text-white disabled:opacity-50';
+
+/** A quiet action in a card's head ("Edit", "Add label"): no line, the secondary text, 44 px on a phone. */
+export const QUIET =
+  'inline-flex min-h-11 min-w-11 items-center justify-center rounded-lg px-2 text-xs font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 disabled:opacity-50 md:min-h-8';
+
+/** A link in the text colour of the theme's accent, underlined only on hover. */
+export const LINK = 'inline-flex min-h-11 items-center font-medium text-blue-800 hover:underline';
+
+/** A failure in words. */
+export const ALERT = 'text-sm text-red-800';

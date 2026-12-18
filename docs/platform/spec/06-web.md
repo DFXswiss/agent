@@ -2662,6 +2662,7 @@ The task list links here
   it: the metadata stays visible; the title shows as loading and the panel's sealed fields (description, GitHub
   organisation, repository) as "–", as the panel shows them on the other tabs (one status line, not two).
 - Phone: one column, long values wrap; the tab never scrolls sideways at 375 px.
+- From `xl` the tab has the two columns of the DFX Work design (§12.3a): the fields panel and the facts of the task on the left, the model, the monitor, the handling, the way to the pull requests and the milestones on the right.
 - While the hub has work management on, the tab is in two columns (§5.2e); this section describes it while the switch
   is off, as before.
 
@@ -2671,20 +2672,22 @@ Only while the hub publishes the feature `work_management` (`useWorkOn`, ADR-906
 Off, and for a hub from before
 the switch, the task page is exactly §5.2 and §5.2b - compared as markup by `web/tests/ui/task-page/off-markup.test.tsx`
 against its reference files - and the page requests nothing of this section.
-The reference files were written on the base of WM-08 and re-recorded once by the DFX Work design of §12.3a, a change of class attributes only (the text, the structure and React's generated IDs stayed byte for byte).
+The reference files were written on the base of WM-08 and re-recorded by the DFX Work design of §12.3a, first for its class attributes only.
+The design's task page (pull request #1608) re-recorded them again with the test's own world, by a temporary copy of the test that wrote them and was removed: its cards with their heads, the two columns of the tab and their order changed the structure, while the text and the requests stayed as they were.
+The test itself only reads them.
 The parts are in
 `web/src/ui/screens/task/work/`, their reads in `web/src/core/work/` (`transitions.ts`, `resolutions.ts`,
 `children.ts`, `parents.ts`, `offer.ts`); they are built from the shared parts of WM-06 (§12.3a) and the calm building
 blocks (§12.3c).
 
 - **Layout.**
-  The page is `max-w-6xl` on the tab "Details" (`max-w-3xl` on every other tab, as before).
+  The page is `max-w-6xl` on every tab, the frame of the DFX Work design (§12.3a).
   On a wide
-  screen (from `lg`) the content stands on the left (`task.details.content`, two thirds): the fields panel without the
+  screen (from `xl`) the content stands on the left (`task.details.content`, two thirds): the fields panel without the
   status, person, topic and GitHub (`TaskFields` with `content`) - the description, then the children
   (`task.children`), the custom fields and labels, the links, "Start agent" -, then the model, the monitor, the
   handling, the way to the pull requests and the milestones.
-  On the right (`lg:col-start-3`): the status with the
+  On the right (`xl:col-start-2`, at least 280 px): the status with the
   agent's state beside it (`task.details.status`, the agent's state with "Agent:" for a screen reader), below it the
   detail column (`task.detail`) and the facts of the task (`task.details.summary` without the agent's state and the
   creator, which the column and the status say).

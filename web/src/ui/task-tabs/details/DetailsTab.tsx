@@ -54,6 +54,7 @@ import { WorkDetails } from '../../screens/task/work/WorkDetails';
 import { useWorkOn } from '../../work/hooks';
 import { useTaskLabel } from '../../work/TaskName';
 import '../../../core/i18n/lazy/tickets';
+import { BUTTON, CARD, CARD_HEAD, CARD_TITLE, FACT_LABEL, FACT_VALUE, FACTS, LINK } from '../../screens/task/look';
 
 /** One field of the summary: its label and value. */
 function Item({
@@ -68,9 +69,9 @@ function Item({
   readonly children: ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 flex-col">
-      <dt className="text-xs text-gray-600">{label}</dt>
-      <dd className="break-words" data-testid={testId} data-state={state}>
+    <div className="flex min-w-0 flex-col gap-2">
+      <dt className={FACT_LABEL}>{label}</dt>
+      <dd className={FACT_VALUE} data-testid={testId} data-state={state}>
         {children}
       </dd>
     </div>
@@ -96,19 +97,14 @@ function ChargesTotal({ row }: { readonly row: TaskRow }) {
           <span role="alert" data-code={charges.code}>
             {t('billing.load-failed', { reason: reason(charges.code) })}
           </span>
-          <button
-            type="button"
-            className="min-h-11 rounded border border-gray-400 px-4"
-            onClick={again}
-            data-testid="task.details.charges.reload"
-          >
+          <button type="button" className={BUTTON} onClick={again} data-testid="task.details.charges.reload">
             {t('billing.reload')}
           </button>
         </span>
       )}
       {charges.status === 'ready' && (
         <Link
-          className="inline-flex min-h-11 min-w-11 items-center text-blue-800 underline"
+          className="inline-flex min-h-11 min-w-11 items-center text-blue-800 hover:underline"
           to={chargesLink(orgId, taskId)}
           data-testid="task.details.charges.link"
         >
@@ -140,19 +136,14 @@ function ConsumptionGlance({ row }: { readonly row: TaskRow }) {
           <span role="alert" data-code={read.code}>
             {t('consumption.load-failed', { reason: reason(read.code) })}
           </span>
-          <button
-            type="button"
-            className="min-h-11 rounded border border-gray-400 px-4"
-            onClick={again}
-            data-testid="task.details.consumption.reload"
-          >
+          <button type="button" className={BUTTON} onClick={again} data-testid="task.details.consumption.reload">
             {t('consumption.reload')}
           </button>
         </span>
       )}
       {read.status === 'ready' && (
         <Link
-          className="inline-flex min-h-11 items-center text-blue-800 underline"
+          className="inline-flex min-h-11 items-center text-blue-800 hover:underline"
           to={`/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}?tab=consumption`}
           data-testid="task.details.consumption.link"
         >
@@ -204,16 +195,14 @@ function Summary({
   const label = useTaskLabel(row);
   const handled = work && label !== null && label.kind === 'handle';
   return (
-    <section
-      className="flex min-w-0 flex-col gap-4 rounded border border-gray-200 p-4"
-      aria-labelledby={id}
-      data-testid="task.details.summary"
-    >
-      <h2 id={id} className="font-semibold">
-        {t('task.details.heading')}
-      </h2>
+    <section className={CARD} aria-labelledby={id} data-testid="task.details.summary">
+      <div className={CARD_HEAD}>
+        <h2 id={id} className={CARD_TITLE}>
+          {t('task.details.heading')}
+        </h2>
+      </div>
       {/* in the narrow detail column of two columns, one value below the other */}
-      <dl className={work ? 'grid grid-cols-1 gap-2 text-sm' : 'grid grid-cols-1 gap-2 text-sm sm:grid-cols-2'}>
+      <dl className={`${work ? 'grid min-w-0 grid-cols-1 gap-y-4' : FACTS} px-4 pb-4`}>
         {!glance && (
           <>
             {!handled && (
@@ -284,7 +273,7 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
       {/* the linked pull requests are the tab "Pull requests", their one place on the task page (rule E-61, ADR-642):
           here the way to it */}
       <Link
-        className="inline-flex min-h-11 items-center self-start text-blue-800 underline"
+        className={`${LINK} self-start text-sm`}
         to={`/o/${encodeURIComponent(orgId)}/t/${encodeURIComponent(taskId)}?tab=pulls`}
         data-testid="task.details.pulls"
       >
@@ -296,11 +285,19 @@ export function DetailsTab({ orgId, taskId }: TaskTabProps) {
   );
   // work management on: the tab in two columns (ADR-906 section 10; WM-08), with the same parts
   if (work) return <WorkTab row={row} writer={writer} directory={directory} rest={rest} />;
+  // the design's two columns on a wide screen (the prototype's `pages/task.js`): the task itself and its facts on the
+  // left, its agent and the ways to its other places on the right; one column below
   return (
-    <div className="flex min-w-0 flex-col gap-4" data-testid="task.details" data-writer={writer}>
-      <Summary row={row} directory={directory} />
-      <TaskFields row={row} writer={writer} directory={directory} />
-      {rest}
+    <div
+      className="grid min-w-0 grid-cols-1 items-start gap-6 xl:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]"
+      data-testid="task.details"
+      data-writer={writer}
+    >
+      <div className="grid min-w-0 content-start gap-6">
+        <TaskFields row={row} writer={writer} directory={directory} />
+        <Summary row={row} directory={directory} />
+      </div>
+      <div className="grid min-w-0 content-start gap-6">{rest}</div>
     </div>
   );
 }

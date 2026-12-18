@@ -58,6 +58,7 @@ import '../../../core/i18n/lazy/starts';
 import type { RingKind } from '../../calm/ring';
 import { StateLabel } from '../../calm/StateLabel';
 import { TmuxButton } from './TmuxButton';
+import { BUTTON, CARD, CARD_HEAD, CARD_TITLE, COUNT, TOOLS } from '../../screens/task/look';
 
 /** Rows rendered at first, rows added by a move, the cap. */
 export const WINDOW = 100;
@@ -123,7 +124,7 @@ function Facts({ entry, device, reachable, usage }: Shown & { readonly entry: Se
         {device === null ? t('task.sessions.device.none') : t('task.sessions.device', { device })}
         {reachable !== undefined && (
           <span
-            className={reachable ? 'text-green-800' : 'text-red-800'}
+            className={reachable ? 'text-gray-600' : 'text-red-800'}
             data-testid="session.device.reachable"
             data-reachable={reachable}
           >
@@ -271,11 +272,11 @@ function Node({ item }: { readonly item: Item }) {
   return (
     <>
       <Link
-        className="flex min-h-11 flex-wrap items-center gap-2 rounded px-2 py-1 hover:bg-gray-50"
+        className="flex min-h-11 flex-wrap items-center gap-x-4 gap-y-2 rounded-lg px-2 py-2 hover:bg-gray-50"
         to={`/o/${encodeURIComponent(org)}/s/${encodeURIComponent(id)}`}
         data-testid="sessions.link"
       >
-        <span className="font-medium">{sessionName(t, node, handle)}</span>
+        <span className="font-semibold text-gray-900">{sessionName(t, node, handle)}</span>
         <SessionState state={node.entry.row.state} />
         <StartedAt node={node} />
         <RoleBadge session={id} />
@@ -310,10 +311,10 @@ const key = (item: Item): string => item.node.entry.row.session_id;
 /** Indentation of a subagent row by its depth (static classes, `indentLevel`: deeper rows keep the last one). */
 const INDENT: readonly string[] = [
   '',
-  'ml-4 border-l-2 border-gray-200 pl-4',
-  'ml-8 border-l-2 border-gray-200 pl-4',
-  'ml-12 border-l-2 border-gray-200 pl-4',
-  'ml-16 border-l-2 border-gray-200 pl-4',
+  'ml-4 border-l border-gray-200 pl-4',
+  'ml-8 border-l border-gray-200 pl-4',
+  'ml-12 border-l border-gray-200 pl-4',
+  'ml-16 border-l border-gray-200 pl-4',
 ];
 
 const attributes = (item: Item): RowAttributes => ({
@@ -326,7 +327,7 @@ const attributes = (item: Item): RowAttributes => ({
 
 export function SessionsTab({ orgId, taskId }: TaskTabProps) {
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const own = useStore(
     useMemo(() => selectTaskSessions(taskId), [taskId]),
     app.store,
@@ -364,14 +365,24 @@ export function SessionsTab({ orgId, taskId }: TaskTabProps) {
     [nodes, orgId, number, taskIdentity, name, presence, own.usage],
   );
   return (
-    <section aria-label={t('task.sessions.label')} className="flex flex-col gap-2" data-testid="sessions">
-      <Link
-        className="flex min-h-11 items-center self-start text-sm text-blue-800 underline"
-        to={`/o/${encodeURIComponent(orgId)}/starts`}
-        data-testid="sessions.starts"
-      >
-        {t('starts.tab.link')}
-      </Link>
+    // the design's card "Sessions" (the prototype's `pages/task.js`): its title with the count, the way to who started
+    // whom in its head, the tree below
+    <section aria-label={t('task.sessions.label')} className={CARD} data-testid="sessions">
+      <div className={CARD_HEAD}>
+        <h2 className={CARD_TITLE}>{t('task.sessions.label')}</h2>
+        <span className={COUNT} data-testid="sessions.count">
+          {formatNumber(items.length, locale)}
+        </span>
+        <div className={TOOLS}>
+          <Link
+            className={`${BUTTON} min-h-11 md:min-h-8`}
+            to={`/o/${encodeURIComponent(orgId)}/starts`}
+            data-testid="sessions.starts"
+          >
+            {t('starts.tab.link')}
+          </Link>
+        </div>
+      </div>
       <WindowedList
         listId="task.sessions"
         items={items}
@@ -383,12 +394,12 @@ export function SessionsTab({ orgId, taskId }: TaskTabProps) {
         page={PAGE}
         maxRows={MAX_ROWS}
         as="ul"
-        className="flex flex-col gap-2"
+        className="flex flex-col gap-2 px-4 pb-4"
         rowHeight="sm"
         rowAttributes={attributes}
         testId="sessions.tree"
         empty={
-          <p className="text-sm text-gray-600" data-testid="sessions.empty">
+          <p className="px-4 pb-4 text-sm text-gray-500" data-testid="sessions.empty">
             {t('task.sessions.empty')}
           </p>
         }

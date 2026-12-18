@@ -131,9 +131,10 @@ describe('the tab Details in two columns', () => {
 });
 
 describe('the fields panel above another tab', () => {
-  it('has the status button instead of the status choice, in the page width of before', async () => {
+  it('has the status button instead of the status choice, in the width of the page', async () => {
     await page('sessions');
-    expect(screen.getByTestId('task.screen').className).toContain('max-w-3xl');
+    // the design's page frame is the same on every tab (06-web.md section 12.3a)
+    expect(screen.getByTestId('task.screen').className).toContain('max-w-6xl');
     const fields = screen.getByTestId('task.fields');
     expect(within(fields).queryByTestId('task.fields.status')).toBeNull();
     expect(within(fields).getByTestId('task.status.button')).toBeInTheDocument();

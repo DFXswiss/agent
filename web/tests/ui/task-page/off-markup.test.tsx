@@ -3,9 +3,11 @@
 // The files `off-*.txt` and `older-*.txt` are the references: written once on the base of the package (develop before
 // WM-08, 1ae552d4) by this test with the same world, in an earlier form that let vitest write a file it did not find
 // (`toMatchFileSnapshot` into an empty directory), and committed as they came. The DFX Work design (06-web.md section
-// 12.3a) re-recorded them once with this same world; that recording changed class attributes only, the text, the
-// structure and React's generated IDs stayed byte for byte. The test now only reads them: no run,
-// also none with `vitest -u`, can write them again, so a change of the markup fails and never updates its reference.
+// 12.3a) re-recorded them with this same world: first for its class attributes only, then for the design's task page
+// (pull request #1608; cards with their heads, the tab Details in two columns), by a temporary copy of this test that
+// wrote them and was removed again; the text and the requests stayed as they were. The test now only reads them: no
+// run, also none with `vitest -u`, can write them again, so a change of the markup fails and never updates its
+// reference.
 // The package must leave the markup byte for byte as it is - React's generated IDs included, so a part that only calls
 // a hook while the switch is off shows up as well. The task carries the work fields a hub with the switch on would
 // send, so a part that looks at them while the switch is off shows up here as well, and nothing of work management is

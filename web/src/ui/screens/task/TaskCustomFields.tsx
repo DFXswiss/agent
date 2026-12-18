@@ -54,8 +54,7 @@ import { topicLabel, useTopics } from '../tasks/tickets';
 import '../../../core/i18n/lazy/ticketing';
 import '../../../core/i18n/lazy/tickets';
 
-const BUTTON = 'min-h-11 rounded border border-gray-300 px-4 text-sm disabled:opacity-50';
-const PRIMARY = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50';
+import { BUTTON, COUNT, FACT_LABEL, FACT_VALUE, FACTS, PRIMARY, QUIET } from './look';
 
 /** The workgroups of the task's organization the user reads (the scope of the uniqueness check). */
 function useReadable(org: string): readonly string[] {
@@ -156,29 +155,24 @@ function FieldLine({
     }
   };
   return (
-    <div className="flex flex-col gap-1" data-testid="task.custom.field" data-field={def.id}>
-      <dt className="text-xs text-gray-600">
+    <div className="flex min-w-0 flex-col gap-2" data-testid="task.custom.field" data-field={def.id}>
+      <dt className={FACT_LABEL}>
         {def.archived === true ? t('ticketing.field.archived', { name: def.name }) : def.name}
       </dt>
       {raw === null ? (
-        <dd className="flex flex-wrap items-center gap-2">
-          <span className="break-words" data-testid="task.custom.value">
+        <dd className="flex min-w-0 flex-wrap items-center gap-2">
+          <span className={FACT_VALUE} data-testid="task.custom.value">
             {value === undefined ? t('ticketing.value.none') : valueText(t, def, value)}
           </span>
           {hints.map((hint) => (
-            <span
-              key={hint}
-              className="rounded bg-amber-100 px-2 text-xs text-amber-900"
-              data-testid="task.custom.hint"
-              data-hint={hint}
-            >
+            <span key={hint} className="text-xs text-amber-800" data-testid="task.custom.hint" data-hint={hint}>
               {t(`ticketing.hint.${hint}`)}
             </span>
           ))}
           {writer && def.archived !== true && (
             <button
               type="button"
-              className={BUTTON}
+              className={QUIET}
               onClick={() => {
                 setRaw(rawOf(def, value));
                 setCode(null);
@@ -193,7 +187,7 @@ function FieldLine({
           {unique.checkable && (
             <button
               type="button"
-              className={BUTTON}
+              className={QUIET}
               disabled={unique.checking}
               onClick={() => void unique.check()}
               // the name holds the visible text (WCAG 2.5.3); while checking, the visible text alone
@@ -217,7 +211,7 @@ function FieldLine({
           {writer && def.archived === true && value !== undefined && (
             <button
               type="button"
-              className={BUTTON}
+              className={QUIET}
               disabled={busy}
               onClick={() => void save('')}
               aria-label={t('ticketing.value.clear-named', { name: def.name })}
@@ -325,13 +319,13 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
     }
   };
   return (
-    <div className="flex flex-col gap-4 border-t border-gray-200 pt-4" data-testid="task.custom">
+    <div className="flex min-w-0 flex-col gap-4 border-t border-gray-200 pt-4" data-testid="task.custom">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 id={`${id}-fields`} className="text-sm font-semibold">
+        <h3 id={`${id}-fields`} className="text-base font-semibold text-gray-900">
           {t('ticketing.custom.heading')}
         </h3>
         {topic !== null && dialog === null && (
-          <button type="button" className={BUTTON} onClick={() => setDialog('fields')} data-testid="task.custom.define">
+          <button type="button" className={QUIET} onClick={() => setDialog('fields')} data-testid="task.custom.define">
             {t('ticketing.custom.define')}
           </button>
         )}
@@ -366,7 +360,7 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
         </p>
       )}
       {known && shown.length > 0 && (
-        <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2" aria-labelledby={`${id}-fields`}>
+        <dl className={FACTS} aria-labelledby={`${id}-fields`}>
           {shown.map((def) => (
             <FieldLine
               key={def.id}
@@ -384,22 +378,28 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
       )}
       {elsewhere.length > 0 && (
         <div className="flex flex-col gap-1" data-testid="task.custom.elsewhere">
-          <h4 className="text-xs font-semibold text-gray-700">{t('ticketing.custom.elsewhere')}</h4>
-          <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2">
+          <h4 className="text-sm font-semibold text-gray-900">{t('ticketing.custom.elsewhere')}</h4>
+          <dl className={FACTS}>
             {elsewhere.map(({ field, value, def }) => (
-              <div key={field} className="flex flex-col" data-testid="task.custom.other" data-field={field}>
-                <dt className="text-xs text-gray-600">{def?.name ?? t('ticketing.field.unknown')}</dt>
-                <dd className="break-words">{valueText(t, def, value)}</dd>
+              <div
+                key={field}
+                className="flex min-w-0 flex-col gap-2"
+                data-testid="task.custom.other"
+                data-field={field}
+              >
+                <dt className={FACT_LABEL}>{def?.name ?? t('ticketing.field.unknown')}</dt>
+                <dd className={FACT_VALUE}>{valueText(t, def, value)}</dd>
               </div>
             ))}
           </dl>
         </div>
       )}
-      <div className="flex flex-col gap-2" data-testid="task.labels">
+      <div className="flex min-w-0 flex-col gap-2 border-t border-gray-200 pt-4" data-testid="task.labels">
         <div className="flex flex-wrap items-center gap-2">
-          <h3 className="text-sm font-semibold">{t('ticketing.labels.heading')}</h3>
+          <h3 className="text-base font-semibold text-gray-900">{t('ticketing.labels.heading')}</h3>
+          {known && <span className={COUNT}>{set.labels.length}</span>}
           {known && set.labels.length === 0 && picking === null && (
-            <span className="text-sm text-gray-700" data-testid="task.labels.empty">
+            <span className="text-sm text-gray-500" data-testid="task.labels.empty">
               {t('ticketing.labels.task-none')}
             </span>
           )}
@@ -408,7 +408,7 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
           {writer && known && picking === null && (
             <button
               type="button"
-              className={BUTTON}
+              className={QUIET}
               onClick={() => {
                 setPicking(set.labels);
                 setFrom(set.labels);
@@ -422,7 +422,7 @@ export function TaskCustomFields({ row, writer }: { readonly row: TaskRow; reado
           {dialog === null && (
             <button
               type="button"
-              className={BUTTON}
+              className={QUIET}
               onClick={() => setDialog('labels')}
               data-testid="task.labels.manage"
             >

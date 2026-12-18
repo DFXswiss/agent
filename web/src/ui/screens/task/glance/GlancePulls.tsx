@@ -17,6 +17,7 @@ import { LINK_REL } from '../../../../core/chat/links';
 import { parseTime } from '../../../../core/encoding/time';
 import type { GlancePull, GlanceReview, GlanceStage } from '../../../../core/tasks/glance';
 import { Overview, OverviewList } from '../../../calm/Overview';
+import { type RingKind, RingMark } from '../../../calm/ring';
 import { TimeLabel } from '../../../calm/TimeLabel';
 import type { RowProps } from '../../../lists/WindowedList';
 import type { Tone } from '../../../calm/tone';
@@ -93,11 +94,11 @@ function Review({
   );
 }
 
-const STAGE_MARK: Readonly<Record<GlanceStage['state'], readonly [string, IconName]>> = {
-  // the same in both themes: a mark in a status colour under white (`SAME` of web/theme/tokens.ts)
-  reached: ['border-transparent bg-green-600 text-white', 'check'],
-  outstanding: ['border-gray-400 bg-white text-gray-600', 'clock'],
-  unknown: ['border-dashed border-gray-400 bg-gray-100 text-gray-700', 'question'],
+/** The ring of a stage: reached, not yet, not known (the word below it names which). */
+const STAGE_RING: Readonly<Record<GlanceStage['state'], RingKind>> = {
+  reached: 'done',
+  outstanding: 'idle',
+  unknown: 'idle',
 };
 
 function ReleaseLink({ stage, testId }: { readonly stage: GlanceStage; readonly testId: string }) {
@@ -106,7 +107,7 @@ function ReleaseLink({ stage, testId }: { readonly stage: GlanceStage; readonly 
   if (release === null) return null;
   return (
     <a
-      className="inline-flex min-h-11 items-center gap-1 text-blue-800 underline"
+      className="inline-flex min-h-11 items-center gap-1 font-medium text-blue-800 hover:underline"
       href={release.url}
       target="_blank"
       rel={LINK_REL}
@@ -122,7 +123,6 @@ function ReleaseLink({ stage, testId }: { readonly stage: GlanceStage; readonly 
 /** One branch of the release flow (module comment). */
 function Stage({ stage, last }: { readonly stage: GlanceStage; readonly last: boolean }) {
   const { t } = useI18n();
-  const [mark, icon] = STAGE_MARK[stage.state];
   const testId = 'glance.stage';
   return (
     <li
@@ -131,26 +131,21 @@ function Stage({ stage, last }: { readonly stage: GlanceStage; readonly last: bo
       data-branch={stage.branch}
       data-state={stage.state}
     >
-      {/* the line to the next stage: down on a phone, to the right from `sm`; solid once this stage is reached */}
+      {/* the hairline to the next stage: down on a phone, to the right from `sm` */}
       {!last && (
         <span
-          className={`absolute left-[13px] top-7 h-[calc(100%-1.75rem)] w-0.5 sm:left-7 sm:top-[13px] sm:h-0.5 sm:w-[calc(100%-1.75rem)] ${
-            stage.state === 'reached' ? 'bg-green-600' : 'bg-gray-200'
-          }`}
+          className="absolute left-2 top-6 h-[calc(100%-1.5rem)] w-px bg-gray-200 sm:left-6 sm:top-2 sm:h-px sm:w-[calc(100%-1.5rem)]"
           aria-hidden="true"
         />
       )}
-      <span
-        className={`relative z-10 flex h-7 w-7 shrink-0 items-center justify-center rounded-full border-2 ${mark}`}
-        aria-hidden="true"
-      >
-        <Icon name={icon} className="h-4 w-4" />
+      <span className="relative z-10 flex h-4 w-4 shrink-0 items-center justify-center bg-white" aria-hidden="true">
+        <RingMark kind={STAGE_RING[stage.state]} />
       </span>
-      <div className="flex min-w-0 flex-col gap-0.5 text-sm sm:pr-2">
-        <span className="break-all font-mono font-semibold text-gray-900" data-testid={`${testId}.branch`}>
+      <div className="flex min-w-0 flex-col gap-1 text-sm sm:pr-2">
+        <span className="break-all font-mono text-xs text-gray-900" data-testid={`${testId}.branch`}>
           {stage.branch}
         </span>
-        <span className="font-medium text-gray-800" data-testid={`${testId}.word`}>
+        <span className="font-medium text-gray-900" data-testid={`${testId}.word`}>
           {t(`glance.stage.${stage.state}`)}
         </span>
         {stage.state === 'reached' && (
@@ -187,7 +182,7 @@ function Stages({ pull }: { readonly pull: GlancePull }) {
   if (pull.stages.length === 0) return null;
   return (
     <div className="flex flex-col gap-2" data-testid="glance.stages">
-      <h4 className="text-xs font-medium uppercase tracking-wide text-gray-600">{t('glance.stages')}</h4>
+      <h4 className="text-sm font-semibold text-gray-900">{t('glance.stages')}</h4>
       <ol className="flex flex-col sm:flex-row sm:items-start" aria-label={t('glance.stages')}>
         {pull.stages.map((stage, index) => (
           <Stage key={stage.branch} stage={stage} last={index === pull.stages.length - 1} />
@@ -207,7 +202,7 @@ export function PullCard({ pull }: { readonly pull: GlancePull }) {
   const headingId = useId();
   return (
     <article
-      className="flex min-w-0 flex-col gap-4 rounded-xl border border-gray-200 bg-white p-4 sm:p-4"
+      className="flex min-w-0 flex-col gap-4 rounded-xl border border-gray-200 bg-white p-4"
       aria-labelledby={headingId}
       data-testid="glance.pull"
       data-repo={pull.repo}
@@ -235,7 +230,11 @@ export function PullCard({ pull }: { readonly pull: GlancePull }) {
           {t(`glance.pull.state.${pull.state}`)}
         </Pill>
       </div>
-      <ul className="flex flex-wrap gap-2" aria-label={t('glance.pull.checks')} data-testid="glance.pull.checks">
+      <ul
+        className="flex flex-wrap gap-x-6 gap-y-2"
+        aria-label={t('glance.pull.checks')}
+        data-testid="glance.pull.checks"
+      >
         <Review review={pull.review1} run={1} testId="glance.pull.review1" />
         <Review review={pull.review2} run={2} testId="glance.pull.review2" />
         <li>
@@ -252,7 +251,7 @@ export function PullCard({ pull }: { readonly pull: GlancePull }) {
         )}
         {open && pull.merge_ready && (
           <li>
-            <Pill tone="good" icon="merge" testId="glance.pull.ready">
+            <Pill tone="good" icon="check" testId="glance.pull.ready">
               {t('glance.merge.ready')}
             </Pill>
           </li>
@@ -260,13 +259,13 @@ export function PullCard({ pull }: { readonly pull: GlancePull }) {
       </ul>
       {pull.reverted_by !== null && (
         <p
-          className="flex flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-amber-300 bg-amber-50 px-4 py-2 text-sm text-amber-900"
+          className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-gray-900"
           data-testid="glance.pull.reverted"
         >
-          <Icon name="undo" />
+          <RingMark kind="cancel" />
           <span className="font-medium">{t('glance.reverted.label')}</span>
           <a
-            className="inline-flex min-h-11 items-center gap-1 underline"
+            className="inline-flex min-h-11 items-center gap-1 font-medium text-blue-800 hover:underline"
             href={pull.reverted_by.url}
             target="_blank"
             rel={LINK_REL}
@@ -318,17 +317,17 @@ export function GlancePulls({
       data-testid="glance.pulls"
       data-total={total}
     >
-      <h2 id={headingId} className="flex flex-wrap items-baseline gap-x-2 text-lg font-semibold">
+      <h2
+        id={headingId}
+        className="flex flex-wrap items-baseline gap-x-2 text-lg font-bold tracking-tight text-gray-900"
+      >
         {t('glance.pulls.heading')}
-        <span className="text-sm font-normal text-gray-600" data-testid="glance.pulls.count">
+        <span className="text-xs font-normal text-gray-500" data-testid="glance.pulls.count">
           {count}
         </span>
       </h2>
       {pulls.length === 0 ? (
-        <p
-          className="rounded-xl border border-dashed border-gray-300 px-4 py-4 text-sm text-gray-600"
-          data-testid="glance.pulls.none"
-        >
+        <p className="text-sm text-gray-500" data-testid="glance.pulls.none">
           {t('glance.pulls.none')}
         </p>
       ) : (
@@ -344,7 +343,7 @@ export function GlancePulls({
               testId="glance.pulls.list"
             />
           </Overview>
-          {merged && <p className="text-xs text-gray-600">{t('glance.stage.note')}</p>}
+          {merged && <p className="text-xs text-gray-500">{t('glance.stage.note')}</p>}
         </>
       )}
     </section>

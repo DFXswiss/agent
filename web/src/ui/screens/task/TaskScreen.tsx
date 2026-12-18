@@ -49,7 +49,6 @@ import { OwnLook } from '../../theme/ownLook';
 import { LoadError } from '../errors/pages';
 import { useDirectory, useOrgView, useTitle } from '../tasks/hooks';
 import { TaskKey } from '../../work/TaskName';
-import { useWorkOn } from '../../work/hooks';
 import { AgentStateLine } from '../home/AgentStateLine';
 import { ContextNotice } from './ContextNotice';
 import { DeviceFailureNotice } from './DeviceFailureNotice';
@@ -76,6 +75,7 @@ import { otherProgram } from '../../../core/tasks/combination';
 import { TaskOrg } from '../../task-org';
 import '../../../core/i18n/lazy/operations';
 import '../../../core/i18n/lazy/tasks';
+import { BUTTON } from './look';
 
 /** Where the task's main session runs (nothing before it has a device). */
 function TaskPlacement({ row }: { readonly row: TaskRow }) {
@@ -118,34 +118,24 @@ function TaskMenu({ task }: { readonly task: TaskRow }) {
     }
   };
   return (
-    <div className="flex flex-col items-end gap-2" data-testid="task.menu">
+    <div className="flex min-w-0 flex-col items-start gap-2 md:items-end" data-testid="task.menu">
       {confirm ? (
-        <div className="flex flex-wrap items-center justify-end gap-2" role="group" aria-label={t('task.menu')}>
-          <span className="text-sm">{t('task.close.confirm')}</span>
+        <div className="flex flex-wrap items-center gap-2 md:justify-end" role="group" aria-label={t('task.menu')}>
+          <span className="text-sm text-gray-900">{t('task.close.confirm')}</span>
           <button
             type="button"
-            className="min-h-11 rounded bg-red-700 px-4 text-white"
+            className="inline-flex min-h-11 items-center rounded-lg bg-red-700 px-4 text-sm font-medium text-white"
             onClick={() => void close()}
             data-testid="task.close.confirm"
           >
             {t('task.close.yes')}
           </button>
-          <button
-            type="button"
-            className="min-h-11 rounded border border-gray-300 px-4"
-            onClick={() => setConfirm(false)}
-            data-testid="task.close.cancel"
-          >
+          <button type="button" className={BUTTON} onClick={() => setConfirm(false)} data-testid="task.close.cancel">
             {t('task.close.no')}
           </button>
         </div>
       ) : (
-        <button
-          type="button"
-          className="min-h-11 rounded border border-gray-300 px-4 text-sm"
-          onClick={() => setConfirm(true)}
-          data-testid="task.close"
-        >
+        <button type="button" className={BUTTON} onClick={() => setConfirm(true)} data-testid="task.close">
           {t('task.close')}
         </button>
       )}
@@ -274,7 +264,6 @@ function TaskView({ row, back }: { readonly row: TaskRow; readonly back: string 
     [glancePulls],
   );
   const now = useNow(false);
-  const work = useWorkOn();
   // a task of another agent program than Claude Code has no Claude Code terminal: its sessions are followed in the
   // shared chat (ADR-1027), also when an address asks for the terminal
   const other = otherProgram(row);
@@ -349,12 +338,16 @@ function TaskView({ row, back }: { readonly row: TaskRow; readonly back: string 
           </>
         }
         menu={menu}
-        rest={<div className="flex flex-col gap-1">{rest}</div>}
+        rest={<div className="flex min-w-0 flex-col gap-2">{rest}</div>}
       />
     ) : (
-      <header className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex flex-col gap-1">
-          <h1 className="text-xl font-semibold" data-testid="task.title">
+      // the design's page head: the title with the task menu on its right, the lines of the task below it
+      <header className="grid min-w-0 grid-cols-1 items-start gap-4 md:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="flex min-w-0 flex-col gap-2">
+          <h1
+            className="text-[26px] font-bold leading-8 tracking-tight text-gray-900 [overflow-wrap:anywhere]"
+            data-testid="task.title"
+          >
             {heading}
           </h1>
           {renamedLine}
@@ -374,8 +367,9 @@ function TaskView({ row, back }: { readonly row: TaskRow; readonly back: string 
     );
   return (
     <main
-      // work management on: the tab "Details" in two columns needs the width of a wide screen (WM-08)
-      className={`mx-auto flex w-full ${work && active.id === 'details' ? 'max-w-6xl' : 'max-w-3xl'} flex-col gap-4 p-4`}
+      // the design's page frame on every tab: 16 px on a phone, 24 px from a tablet, 32 px on a wide screen, and the
+      // width of a wide screen for the tab "Details" in two columns (WM-08) and the cards of the other tabs
+      className="mx-auto flex w-full min-w-0 max-w-6xl flex-col gap-6 p-4 md:p-6 lg:px-8"
       data-testid="task.screen"
       data-glance={glance.read.status}
     >

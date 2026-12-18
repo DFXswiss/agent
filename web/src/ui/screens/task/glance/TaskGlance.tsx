@@ -45,7 +45,9 @@ import { AgentStateLine } from '../../home/AgentStateLine';
 import { useOwner } from '../../tasks/hooks';
 import { durationLabel } from '../../tasks/TaskItem';
 import { GlancePulls } from './GlancePulls';
-import { Icon, type IconName, Pill } from './marks';
+import { type IconName, Pill } from './marks';
+import { RingMark } from '../../../calm/ring';
+import { BUTTON } from '../look';
 
 const STATE_MARK: Readonly<Record<GlanceState, readonly [Tone, IconName]>> = {
   working: ['busy', 'run'],
@@ -64,7 +66,7 @@ function Since({ at }: { readonly at: string }) {
   const id = useId();
   const since = parseTime(at);
   return (
-    <details className="group text-sm text-gray-700" data-testid="glance.since">
+    <details className="group text-sm text-gray-600" data-testid="glance.since">
       <summary
         className="inline-flex min-h-11 cursor-pointer list-none items-center rounded underline decoration-gray-400 decoration-dotted underline-offset-4 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
         aria-describedby={id}
@@ -89,9 +91,9 @@ function Figure({
   readonly children: ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 flex-col gap-0.5">
-      <dt className="text-xs text-gray-600">{label}</dt>
-      <dd className="break-words font-medium text-gray-900" data-testid={testId}>
+    <div className="flex min-w-0 flex-col gap-2">
+      <dt className="text-xs text-gray-500">{label}</dt>
+      <dd className="min-w-0 text-sm text-gray-900 [overflow-wrap:anywhere]" data-testid={testId}>
         {children}
       </dd>
     </div>
@@ -106,7 +108,7 @@ function Cost({ row }: { readonly row: TaskRow }) {
     <span data-testid="glance.cost.value" data-state={charges.status}>
       {charges.status === 'ready' ? (
         <Link
-          className="inline-flex min-h-11 min-w-11 items-center text-blue-800 underline"
+          className="inline-flex min-h-11 min-w-11 items-center font-medium text-blue-800 hover:underline"
           to={chargesLink(row.org_id, row.task_id)}
           data-testid="glance.cost.link"
         >
@@ -132,7 +134,7 @@ function ModelLink({ row, glance }: { readonly row: TaskRow; readonly glance: Gl
   const base = `/o/${encodeURIComponent(row.org_id)}/t/${encodeURIComponent(row.task_id)}`;
   return (
     <Link
-      className="inline-flex min-h-11 min-w-11 items-center text-blue-800 underline"
+      className="inline-flex min-h-11 min-w-11 items-center font-medium text-blue-800 hover:underline"
       to={session ? `${base}?tab=chat` : `${base}?tab=details`}
       data-testid="glance.model.link"
       data-place={session ? 'chat' : 'details'}
@@ -149,7 +151,7 @@ function Figures({ row, glance }: { readonly row: TaskRow; readonly glance: Glan
   const { active, total } = glance.subagents;
   return (
     <dl
-      className="grid grid-cols-2 gap-x-4 gap-y-4 sm:grid-cols-4"
+      className="grid grid-cols-2 gap-x-6 gap-y-4 border-t border-gray-200 pt-4 sm:grid-cols-4"
       aria-label={t('glance.facts')}
       data-testid="glance.facts"
     >
@@ -184,7 +186,7 @@ function LastStep({ row, glance }: { readonly row: TaskRow; readonly glance: Gla
       ) : (
         <>
           <Link
-            className="inline-flex min-h-11 items-center font-medium text-blue-800 underline"
+            className="inline-flex min-h-11 items-center font-medium text-blue-800 hover:underline"
             to={operationLink(row.org_id, row.task_id, step.operation_id)}
             data-testid="glance.step.link"
             data-type={step.type}
@@ -229,25 +231,28 @@ function Waiting({ row, glance, attention, userId, writer, assign, directory }: 
   const controls = writer && attention !== null && attention.next_action !== null;
   return (
     <section
-      className="flex min-w-0 flex-col gap-2 rounded-xl border-2 border-amber-400 bg-amber-50 p-4 shadow-sm sm:p-4"
+      className="flex min-w-0 flex-col gap-4 rounded-xl border border-gray-200 bg-white p-4"
       aria-labelledby={id}
       data-testid="glance.waiting"
       data-action={action ?? ''}
       data-reason={waiting.reason}
     >
-      <div className="flex min-w-0 items-start gap-4">
-        <span
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-amber-500 text-white"
-          aria-hidden="true"
-        >
-          <Icon name={action === 'answer' ? 'question' : 'alert'} className="h-5 w-5" />
+      <div className="flex min-w-0 items-start gap-2">
+        {/* the design's one status marker: the waiting ring before the question (no disc, no colour surface) */}
+        <span className="flex h-7 shrink-0 items-center" aria-hidden="true">
+          <RingMark kind="wait" />
         </span>
-        <div className="flex min-w-0 flex-col">
-          <p className="text-xs font-medium uppercase tracking-wide text-amber-900">{t('glance.waiting.label')}</p>
-          <h2 id={id} className="break-words text-lg font-semibold text-amber-950" data-testid="glance.waiting.title">
+        <div className="flex min-w-0 flex-col gap-1">
+          {/* the kind of the part, for a screen reader before its title (no line above a heading) */}
+          <p className="sr-only">{t('glance.waiting.label')}</p>
+          <h2
+            id={id}
+            className="text-lg font-bold tracking-tight text-gray-900 [overflow-wrap:anywhere]"
+            data-testid="glance.waiting.title"
+          >
             {t(`glance.waiting.title.${action ?? 'other'}`)}
           </h2>
-          <p className="flex flex-wrap items-center gap-x-1 text-sm text-amber-900">
+          <p className="flex flex-wrap items-center gap-x-1 text-sm text-gray-600">
             {person !== null && (
               <span data-testid="glance.waiting.person">
                 {person}
@@ -298,7 +303,7 @@ function State({
   const [tone, icon] = STATE_MARK[glance.state];
   return (
     <section
-      className="flex min-w-0 flex-col gap-4 rounded-xl border border-gray-200 bg-white p-4 sm:p-4"
+      className="flex min-w-0 flex-col gap-4 rounded-xl border border-gray-200 bg-white p-4"
       aria-labelledby={id}
       data-testid="glance.state"
       data-state={glance.state}
@@ -328,12 +333,7 @@ function State({
           data-code={failed}
         >
           <span className="text-red-800">{t('glance.refresh.failed', { reason: error(failed).title })}</span>
-          <button
-            type="button"
-            className="min-h-11 rounded border border-gray-300 px-4"
-            onClick={again}
-            data-testid="glance.retry"
-          >
+          <button type="button" className={BUTTON} onClick={again} data-testid="glance.retry">
             {t('glance.refresh.retry')}
           </button>
         </div>
@@ -363,16 +363,16 @@ export function TaskGlance(props: TaskGlanceProps) {
   const owner = knownPersonName(t, directory, useOwner(row)) ?? t('tasks.owner.unknown');
   const workgroup = directory.workgroups.get(row.wg_id) ?? t('names.workgroup.unknown');
   return (
-    <div className="flex min-w-0 flex-col gap-4" data-testid="glance" data-state={glance.state}>
-      <header className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
+    <div className="flex min-w-0 flex-col gap-6" data-testid="glance" data-state={glance.state}>
+      <header className="grid min-w-0 grid-cols-1 items-start gap-4 md:grid-cols-[minmax(0,1fr)_auto]">
+        <div className="flex min-w-0 flex-col gap-2">
           <nav aria-label={t('glance.where')}>
             <ol className="flex flex-wrap items-center gap-x-2 text-sm text-gray-600" data-testid="glance.where">
               <li data-testid="glance.org">{directory.orgName ?? t('glance.org.unknown')}</li>
               <li aria-hidden="true">/</li>
               <li>
                 <Link
-                  className="inline-flex min-h-11 items-center text-blue-800 underline"
+                  className="inline-flex min-h-11 items-center font-medium text-blue-800 hover:underline"
                   to={`/o/${encodeURIComponent(row.org_id)}/w/${encodeURIComponent(row.wg_id)}`}
                   data-testid="glance.workgroup"
                 >
@@ -382,7 +382,7 @@ export function TaskGlance(props: TaskGlanceProps) {
               {row.number !== undefined && (
                 <>
                   <li aria-hidden="true">/</li>
-                  <li className="font-mono" data-testid="glance.key">
+                  <li className="font-mono text-xs" data-testid="glance.key">
                     {t('glance.key', { number: row.number })}
                   </li>
                 </>
@@ -390,7 +390,7 @@ export function TaskGlance(props: TaskGlanceProps) {
             </ol>
           </nav>
           <h1
-            className="break-words text-[26px] leading-8 font-bold leading-tight text-gray-900 tracking-tight"
+            className="text-[26px] font-bold leading-8 tracking-tight text-gray-900 [overflow-wrap:anywhere]"
             data-testid="task.title"
           >
             {heading}

@@ -23,6 +23,18 @@ import { useLiveReload } from '../../hooks/useLiveReload';
 import { useI18n } from '../../i18n';
 import { MonitorStateLabel, MonitorTime } from '../../monitors/parts';
 import { useAppEnv } from '../../shell/context';
+import {
+  BUTTON,
+  CARD,
+  CARD_BODY,
+  CARD_HEAD,
+  CARD_TITLE,
+  FACT_LABEL,
+  FACT_VALUE,
+  FACTS,
+  LINK,
+  TOOLS,
+} from '../../screens/task/look';
 
 type Read =
   | { readonly status: 'loading' }
@@ -44,9 +56,9 @@ function Item({
   readonly children: ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 flex-col">
-      <dt className="text-xs text-gray-600">{label}</dt>
-      <dd className="break-words" data-testid={testId}>
+    <div className="flex min-w-0 flex-col gap-2">
+      <dt className={FACT_LABEL}>{label}</dt>
+      <dd className={FACT_VALUE} data-testid={testId}>
         {children}
       </dd>
     </div>
@@ -58,7 +70,7 @@ function Values({ monitor }: { readonly monitor: Monitor }) {
   const { t, locale } = useI18n();
   const run = monitor.last_run;
   return (
-    <dl className="grid grid-cols-1 gap-2 text-sm sm:grid-cols-2" data-testid={`${ID}.values`}>
+    <dl className={FACTS} data-testid={`${ID}.values`}>
       <Item label={t('monitors.interval')} testId={`${ID}.interval`}>
         {t('monitors.every', { duration: formatDuration(monitor.interval_s) })}
       </Item>
@@ -152,74 +164,64 @@ export function TaskMonitor({ row, writer }: { readonly row: TaskRow; readonly w
   const actionable = writer && monitor !== null && monitor.state !== 'off';
   const paused = monitor?.state === 'paused';
   return (
-    <section
-      className="flex min-w-0 flex-col gap-4 rounded-lg border border-gray-200 p-4"
-      aria-labelledby={id}
-      data-testid={ID}
-      data-status={shown.status}
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id={id} className="font-semibold">
+    <section className={CARD} aria-labelledby={id} data-testid={ID} data-status={shown.status}>
+      <div className={CARD_HEAD}>
+        <h2 id={id} className={CARD_TITLE}>
           {t('monitors.block.title')}
         </h2>
         {actionable && (
-          <ActionGroup
-            primary={{
-              id: paused ? 'resume' : 'pause',
-              label: t(paused ? 'monitors.resume' : 'monitors.pause'),
-              disabled: busy,
-              onSelect: () => void change(!paused),
-            }}
-            testId={`${ID}.actions`}
-          />
+          <div className={TOOLS}>
+            <ActionGroup
+              primary={{
+                id: paused ? 'resume' : 'pause',
+                label: t(paused ? 'monitors.resume' : 'monitors.pause'),
+                disabled: busy,
+                onSelect: () => void change(!paused),
+              }}
+              testId={`${ID}.actions`}
+            />
+          </div>
         )}
       </div>
-      {shown.status === 'loading' && (
-        <p className="text-sm text-gray-600" data-testid={`${ID}.loading`}>
-          {t('monitors.loading')}
-        </p>
-      )}
-      {shown.status === 'error' && (
-        <div className="flex flex-col items-start gap-1 text-sm">
-          <span role="alert" data-testid={`${ID}.error`} data-code={shown.code}>
-            {t('monitors.load-failed', { reason: error(shown.code).title })}
-          </span>
-          <button
-            type="button"
-            className="min-h-11 rounded border border-gray-400 px-4"
-            onClick={again}
-            data-testid={`${ID}.reload`}
-          >
-            {t('monitors.reload')}
-          </button>
-        </div>
-      )}
-      {monitor !== null && (
-        <>
-          <p className="flex flex-wrap items-center gap-x-2 text-sm">
-            <MonitorStateLabel monitor={monitor} testId={`${ID}.state`} />
-            <span className="inline-flex items-center gap-x-1 text-gray-600">
-              {t('monitors.state.since')}
-              <MonitorTime at={monitor.state_at} testId={`${ID}.state-at`} />
-            </span>
+      <div className={CARD_BODY}>
+        {shown.status === 'loading' && (
+          <p className="text-sm text-gray-600" data-testid={`${ID}.loading`}>
+            {t('monitors.loading')}
           </p>
-          <Values monitor={monitor} />
-        </>
-      )}
-      {failed !== null && (
-        <p role="alert" className="text-sm text-red-800" data-testid={`${ID}.change-error`} data-code={failed.code}>
-          {failed.forbidden
-            ? t('monitors.forbidden')
-            : t('monitors.change-failed', { reason: error(failed.code).title })}
-        </p>
-      )}
-      <Link
-        className="inline-flex min-h-11 items-center self-start text-sm text-blue-800 underline"
-        to="/monitors"
-        data-testid={`${ID}.all`}
-      >
-        {t('monitors.all')}
-      </Link>
+        )}
+        {shown.status === 'error' && (
+          <div className="flex flex-col items-start gap-1 text-sm">
+            <span role="alert" data-testid={`${ID}.error`} data-code={shown.code}>
+              {t('monitors.load-failed', { reason: error(shown.code).title })}
+            </span>
+            <button type="button" className={BUTTON} onClick={again} data-testid={`${ID}.reload`}>
+              {t('monitors.reload')}
+            </button>
+          </div>
+        )}
+        {monitor !== null && (
+          <>
+            <p className="flex flex-wrap items-center gap-x-2 text-sm">
+              <MonitorStateLabel monitor={monitor} testId={`${ID}.state`} />
+              <span className="inline-flex items-center gap-x-1 text-gray-600">
+                {t('monitors.state.since')}
+                <MonitorTime at={monitor.state_at} testId={`${ID}.state-at`} />
+              </span>
+            </p>
+            <Values monitor={monitor} />
+          </>
+        )}
+        {failed !== null && (
+          <p role="alert" className="text-sm text-red-800" data-testid={`${ID}.change-error`} data-code={failed.code}>
+            {failed.forbidden
+              ? t('monitors.forbidden')
+              : t('monitors.change-failed', { reason: error(failed.code).title })}
+          </p>
+        )}
+        <Link className={`${LINK} self-start text-sm`} to="/monitors" data-testid={`${ID}.all`}>
+          {t('monitors.all')}
+        </Link>
+      </div>
     </section>
   );
 }

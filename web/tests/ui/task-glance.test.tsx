@@ -298,11 +298,11 @@ describe('what the task is and what it does', () => {
     // a long name without a space breaks inside its line, so a phone's page never scrolls sideways (06-web.md 12.1)
     expect(screen.getByTestId('glance.owner').className).toContain('min-w-0 [overflow-wrap:anywhere]');
     expect(screen.getByTestId('glance.created.toggle')).toBeInTheDocument();
-    // 2. the state: an icon and a word, how long, the last step as a link to the operation
+    // 2. the state: the design's status ring and a word, how long, the last step as a link to the operation
     const word = screen.getByTestId('glance.state.word');
     expect(word).toHaveTextContent('Working');
     expect(word).toHaveAttribute('data-tone', 'busy');
-    expect(word.querySelector('svg[data-icon="run"]')).not.toBeNull();
+    expect(word.querySelector('svg[data-ring="work"]')).not.toBeNull();
     expect(screen.getByTestId('glance.since')).toHaveTextContent(/^for /);
     expect(screen.getByTestId('glance.since.exact')).toHaveTextContent('In this state since');
     const step = screen.getByTestId('glance.step.link');
@@ -327,17 +327,17 @@ describe('what the task is and what it does', () => {
   });
 
   it.each([
-    ['done', 'Done', 'good', 'check'],
-    ['failed', 'Failed', 'bad', 'cross'],
-    ['waiting', 'Waiting', 'warn', 'pause'],
-  ])('tells the state %s by a word and an icon', async (state, text, tone, icon) => {
+    ['done', 'Done', 'good', 'ok'],
+    ['failed', 'Failed', 'bad', 'bad'],
+    ['waiting', 'Waiting', 'warn', 'wait'],
+  ])('tells the state %s by a word and a ring', async (state, text, tone, ring) => {
     await glancePage({
       glance: (w, row) => base(w, row, { state, last_step: null, model_id: null, subagents: { active: 0, total: 0 } }),
     });
     const word = (await shown()) && screen.getByTestId('glance.state.word');
     expect(word).toHaveTextContent(text);
     expect(word).toHaveAttribute('data-tone', tone);
-    expect(word.querySelector(`svg[data-icon="${icon}"]`)).not.toBeNull();
+    expect(word.querySelector(`svg[data-ring="${ring}"]`)).not.toBeNull();
     expect(screen.getByTestId('glance.step.none')).toHaveTextContent('No step yet');
     expect(screen.getByTestId('glance.subagents')).toHaveTextContent('None');
   });
