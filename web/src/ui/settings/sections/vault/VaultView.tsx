@@ -197,16 +197,17 @@ export function VaultSection() {
         ];
   return (
     <div
-      className="flex flex-col gap-3"
+      className="flex flex-col gap-2"
       data-testid="vault.section"
       data-collection={current.scope}
       data-state={state.kind}
     >
       <p className="text-sm text-gray-600">{t('vault-view.intro')}</p>
-      <label className="flex flex-col gap-1">
+      {/* the name of the choice beside it, which wraps above it where the width ends */}
+      <label className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span>{t('vault-view.collection')}</span>
         <select
-          className="min-h-11 rounded border border-gray-400 px-2"
+          className="min-h-11 min-w-0 flex-1 rounded border border-gray-400 px-2"
           value={key}
           onChange={(event) => {
             setChosen(event.target.value);
