@@ -18,7 +18,7 @@ import { knownPersonName } from '../names/names';
 import { useDirectory } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { ConfirmDanger } from './ConfirmDanger';
-import { type ChangeFailure, ChangeFailed, changeFailure, PersonName, PersonSelect } from './parts';
+import { type ChangeFailure, ChangeFailed, changeFailure, PersonName, PersonPicker } from './parts';
 import '../../core/i18n/lazy/merge';
 
 const BUTTON =
@@ -132,12 +132,13 @@ function ManagerForm({
       }}
     >
       <h4 className="text-sm font-semibold">{t('merge.managers.add')}</h4>
-      <PersonSelect
+      <PersonPicker
         org={org}
         candidates={candidates}
         value={person}
         onChange={setPerson}
-        label={t('merge.managers.person')}
+        legend={t('merge.managers.person')}
+        search={t('merge.managers.person.search')}
         testId="merge.managers.person"
       />
       <button type="submit" className={BUTTON} disabled={busy} data-testid="merge.managers.save">

@@ -78,6 +78,7 @@
   "grants.cut": "Ältere widerrufene Berechtigungen sind nicht gezeigt.",
   "grants.add": "Merges erlauben",
   "grants.person": "Person",
+  "grants.person.search": "Personen suchen",
   "grants.repo": "Repository (owner/name)",
   "grants.base": "Basis",
   "grants.until.label": "Bis (optional)",
@@ -117,5 +118,6 @@
   "managers.person": "Person",
   "managers.save": "Zum Merge-Verwalter machen",
   "managers.read_only": "Nur ein Admin der Organisation gibt und beendet dieses Recht.",
-  "managers.you": "Du bist Merge-Verwalter dieser Organisation."
+  "managers.you": "Du bist Merge-Verwalter dieser Organisation.",
+  "managers.person.search": "Personen suchen"
 }

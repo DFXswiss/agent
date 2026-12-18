@@ -17,7 +17,7 @@ import { Disclosure } from '../calm/Disclosure';
 import { TimeLabel } from '../calm/TimeLabel';
 import { ConfirmDanger } from './ConfirmDanger';
 import { MergeManagersSection } from './MergeManagersSection';
-import { type ChangeFailure, ChangeFailed, changeFailure, PersonName, PersonSelect } from './parts';
+import { type ChangeFailure, ChangeFailed, changeFailure, PersonName, PersonPicker } from './parts';
 import type { RowProps } from '../lists/WindowedList';
 import { useI18n } from '../i18n';
 import { knownPersonName } from '../names/names';
@@ -150,12 +150,13 @@ function GrantForm({
       }}
     >
       <h4 className="text-sm font-semibold">{t('merge.grants.add')}</h4>
-      <PersonSelect
+      <PersonPicker
         org={org}
         candidates={candidates}
         value={person}
         onChange={setPerson}
-        label={t('merge.grants.person')}
+        legend={t('merge.grants.person')}
+        search={t('merge.grants.person.search')}
         testId="merge.grants.person"
       />
       <label className="flex flex-col gap-1 text-sm" htmlFor={`${id}-repo`}>
