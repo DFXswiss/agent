@@ -224,6 +224,14 @@
         "prd": false,
         "local": true
       }
+    },
+    "hub_pr_orchestration": {
+      "environments": {
+        "dev": false,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
     }
   }
 }

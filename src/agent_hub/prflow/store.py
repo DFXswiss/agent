@@ -1,0 +1,177 @@
+"""The reads and the one write of the shadow job (ADR-1661 step 2): `hub.core_pull` in, `hub.pr_flow_intent` out.
+
+- `candidates`: the pull requests a pass plans - the open pull requests of listed, coordinated core repositories in the
+  order of their repository and number after a position, and at the start of a cycle those closed or merged within
+  `ENDED_WINDOW` (their runs are cancelled once).
+- `read_pull`: the view of one pull request (`events.View`) as the hub's reader keeps it (ADR-1137): the reader folds
+  GitHub's deliveries and its reconciliation into `hub.core_pull`, so the row is the reconciled state, and the view is
+  never `tied`. `conflict` is GitHub's `conflict` for exactly the current head and base (`mergeable_current`). `fork`
+  comes from the hub's own facts of the head (`hub.core_pull_facts`, ADR-1316 P5); without facts of exactly this head
+  it is unknown and counts as a fork, so nothing is dispatched or cancelled on a guess. `previous_head` is the head of
+  the newest intent recorded for another head of the pull request.
+- `read_done`: what the hub recorded for the view's head (`plan.Done`). In the shadow a recorded intent counts as
+  carried out when it was recorded, since nothing carries it out: `dispatched_at` and `rerun_at` are the times of the
+  newest `ci_dispatch`/`ci_recover` and `ci_rerun`. `light_seen` is the reader's CI state of the head (any run).
+- `record`: the planned intents, once per key and organization (`INSERT ... ON CONFLICT DO NOTHING`); the number of new
+  rows.
+
+Every statement reads or writes one pull request through an index, or at most `limit` candidates; none takes a lock
+a request waits for (ADR-1191 section 3). The rows hold metadata only (the migration `20261218175158_pr_flow_intent`).
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any, cast
+from uuid import UUID
+
+from psycopg import Connection
+
+from agent_hub.crypto.ids import uuid7
+
+from .events import View
+from .plan import Done, Intent
+
+FIRST = (UUID(int=0), 0)
+"""The position before every pull request."""
+ENDED_WINDOW = timedelta(hours=1)
+"""How long after its close a pull request is still planned, so its runs are cancelled once."""
+KEYS_LIMIT = 500
+"""The most keys `read_done` reads for one pull request: a head gets a few dozen intents at most."""
+MODE = "shadow"
+
+_OPEN = (
+    "SELECT p.repo_id, p.number FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " WHERE p.state = 'open' AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
+    " AND (p.repo_id, p.number) > (%s, %s)"
+    " ORDER BY p.repo_id, p.number LIMIT %s"
+)
+_ENDED = (
+    "SELECT p.repo_id, p.number FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " WHERE p.state <> 'open' AND p.closed_at > %s"
+    " AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
+    " ORDER BY p.closed_at, p.repo_id, p.number LIMIT %s"
+)
+_PULL = (
+    "SELECT p.org_id, r.full_name, r.alias, p.head_sha, p.base, p.head, p.state, p.draft, p.labels, p.updated_at,"
+    " p.mergeable = 'conflict' AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha,"
+    " p.ci <> 'none',"
+    " (SELECT (f.facts->>'fork')::boolean FROM hub.core_pull_facts f"
+    "   WHERE f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha),"
+    " (SELECT i.head_sha FROM hub.pr_flow_intent i WHERE i.repo_id = p.repo_id AND i.number = p.number"
+    "   AND i.head_sha <> p.head_sha ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1)"
+    " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " WHERE p.repo_id = %s AND p.number = %s AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
+)
+_DONE = (
+    "SELECT key, kind, head_sha, detail, recorded_at FROM hub.pr_flow_intent"
+    " WHERE repo_id = %s AND number = %s AND head_sha = ANY(%s) AND org_id = %s"
+    " ORDER BY recorded_at, id LIMIT %s"
+)
+_RECORD = (
+    "INSERT INTO hub.pr_flow_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (org_id, key) DO NOTHING"
+)
+
+
+@dataclass(frozen=True)
+class Pull:
+    """One pull request as the job plans it: its organization, the names its repository is listed by, its view and
+    whether the reader saw any check run of its head."""
+
+    org_id: UUID
+    repo_id: UUID
+    full_name: str
+    alias: str | None
+    view: View
+    light_seen: bool
+
+
+def candidates(
+    connection: Connection[Any], limit: int, now: datetime, after: tuple[UUID, int] = FIRST
+) -> tuple[list[tuple[UUID, int]], list[tuple[UUID, int]]]:
+    """At most `limit` open pull requests after `after` (the pass's position follows them), and - when the pass starts
+    a cycle (`after` is `FIRST`) - at most `limit` closed or merged within `ENDED_WINDOW` (module docstring). Two
+    statements, each on an index of its own (`core_pull`'s unique key and `core_pull_ended`)."""
+    rows = connection.execute(_OPEN, (after[0], after[1], limit)).fetchall()
+    found = [(cast(UUID, row[0]), int(row[1])) for row in rows]
+    ended: list[tuple[UUID, int]] = []
+    if after == FIRST:
+        rows = connection.execute(_ENDED, (now - ENDED_WINDOW, limit)).fetchall()
+        ended = [(cast(UUID, row[0]), int(row[1])) for row in rows]
+    return found, ended
+
+
+def read_pull(connection: Connection[Any], repo_id: UUID, number: int) -> Pull | None:
+    """The pull request (module docstring), None when its repository is no longer listed or coordinated."""
+    row = connection.execute(_PULL, (repo_id, number)).fetchone()
+    if row is None:
+        return None
+    fork = True if row[12] is None else bool(row[12])
+    view = View(
+        repo=str(row[1]),
+        number=number,
+        head_sha=str(row[3]),
+        base=str(row[4]),
+        head_ref=str(row[5]),
+        state=str(row[6]),
+        draft=bool(row[7]),
+        fork=fork,
+        labels=tuple(row[8] or ()),
+        at=row[9],
+        previous_head=None if row[13] is None else str(row[13]),
+        conflict=bool(row[10]),
+    )
+    return Pull(cast(UUID, row[0]), repo_id, str(row[1]), row[2], view, bool(row[11]))
+
+
+def read_done(connection: Connection[Any], pull: Pull) -> Done:
+    """What the hub recorded for the head and the head it left (module docstring)."""
+    view = pull.view
+    heads = [view.head_sha] if view.previous_head is None else [view.head_sha, view.previous_head]
+    rows = connection.execute(_DONE, (pull.repo_id, view.number, heads, pull.org_id, KEYS_LIMIT)).fetchall()
+    keys = frozenset(str(row[0]) for row in rows)
+    own = [row for row in rows if row[2] == view.head_sha]
+    dispatched = [row[4] for row in own if row[1] in ("ci_dispatch", "ci_recover")]
+    reruns = [row[4] for row in own if row[1] == "ci_rerun"]
+    transitions = [row[1] for row in own if row[1] in ("ready", "draft_hold")]
+    statuses = [row[3] for row in own if row[1] == "status"]
+    status = statuses[-1].get("description") if statuses else None
+    last = transitions[-1] if transitions else None
+    return Done(
+        keys=keys,
+        dispatched_at=dispatched[-1] if dispatched else None,
+        recovered=any(row[1] == "ci_recover" for row in own),
+        light_seen=pull.light_seen,
+        rerun_at=reruns[-1] if reruns else None,
+        transitions=len(transitions),
+        last_transition="ready" if last == "ready" else "draft_hold" if last == "draft_hold" else None,
+        status=None if status is None else str(status),
+        status_writes=len(statuses),
+    )
+
+
+def record(connection: Connection[Any], pull: Pull, intents: Sequence[Intent], now: datetime) -> int:
+    """The intents, each once per key (module docstring); the number of new rows."""
+    added = 0
+    for intent in intents:
+        cursor = connection.execute(
+            _RECORD,
+            (
+                uuid7(),
+                pull.org_id,
+                pull.repo_id,
+                pull.view.number,
+                intent.head_sha,
+                intent.kind,
+                intent.key,
+                MODE,
+                json.dumps(dict(intent.detail), sort_keys=True),
+                now,
+            ),
+        )
+        added += cursor.rowcount
+    return added

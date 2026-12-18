@@ -1,0 +1,132 @@
+"""The shadow job of the hub's pull request orchestration (ADR-1661 step 2): `prflow.shadow`.
+
+Every `SWEEP_INTERVAL_SECONDS` while the switch `hub_pr_orchestration` is on, one pass plans at most `SWEEP_LIMIT` pull
+requests (`store.candidates`, going on after the last one of the pass before) and records their intents in the shadow
+(`store.record`). Each pull request is decided in a transaction of its own, so a pass holds no row a request needs
+longer than one decision (ADR-1191 section 3). A pass:
+
+1. reads the pull request as the reader keeps it (`store.read_pull`) and revalidates it there: a repository that is no
+   longer listed or coordinated is skipped (`gone`);
+2. takes the repository's release chain from `core_repos.json` (`agent_hub.pulls.core_repos`, by name or alias);
+   a repository the file does not name is skipped (`unchained`), never planned on a guessed chain;
+3. asks the assessor for exactly the view's head (`assessors.Assessor`); an assessment of another head is dropped, and
+   an assessor that fails counts as no assessment (`assessor_failed`), so the planner plans only what needs none -
+   the cancellation of a head the pull request left, and the explaining status `assessment_pending`;
+4. reads what the hub recorded (`store.read_done`), plans (`plan.plan`) with the pass's write budget `WRITE_BUDGET`, and
+   records the planned intents; deferred intents are planned again by a later pass.
+
+The job writes nothing on GitHub, tells no device and starts no session: a recorded intent is a record, never an act.
+A pull request whose decision fails is logged with its repository row and number, its transaction rolled back, and the
+pass goes on with the next one. Off, the job reads and writes nothing.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Mapping
+from typing import Any
+from uuid import UUID
+
+from agent_hub.db.pool import transaction
+from agent_hub.features import HUB_PR_ORCHESTRATION
+from agent_hub.jobs import Job
+from agent_hub.pulls import core_repos
+
+from . import plan, routes, store
+from .assessors import Assessor, Unassessed
+
+LOG = logging.getLogger("agent_hub.prflow")
+SWEEP_INTERVAL_SECONDS = 60.0
+SWEEP_LIMIT = 200
+WRITE_BUDGET = 1000
+"""The GitHub writes one pass may plan; in the shadow nothing is written, but the planner orders and defers the same
+way it will live, so the comparison sees the deferrals a live pass would make."""
+_after: list[tuple[UUID, int]] = [store.FIRST]
+"""The last pull request of the pass before; a position of this process only, never a fact."""
+ASSESSOR: list[Assessor] = [Unassessed()]
+"""The assessor of the passes: `Unassessed` until the decision engine of ADR-1658 is wired in (ADR-1661 step 3)."""
+
+
+def chains(entries: Any = None) -> Mapping[str, routes.Chain]:
+    """The release chain of every repository of `core_repos.json`, by its lower-case `owner/name` and by its alias."""
+    found: dict[str, routes.Chain] = {}
+    for entry in core_repos.load() if entries is None else entries:
+        if not entry.branches:
+            continue
+        chain = routes.Chain.of(entry.branches)
+        if entry.repo is not None:
+            found[entry.repo.lower()] = chain
+        if entry.alias is not None:
+            found[f"alias:{entry.alias}"] = chain
+    return found
+
+
+def _chain(known: Mapping[str, routes.Chain], pull: store.Pull) -> routes.Chain | None:
+    by_name = known.get(pull.full_name.lower())
+    if by_name is not None:
+        return by_name
+    return None if pull.alias is None else known.get(f"alias:{pull.alias}")
+
+
+def decide(
+    connection: Any,
+    repo_id: UUID,
+    number: int,
+    *,
+    now: Any,
+    known: Mapping[str, routes.Chain],
+    budget: int,
+    assessor: Assessor,
+) -> tuple[str, int, int]:
+    """One pull request (module docstring, steps 1 to 4): its outcome, the intents recorded and the writes planned."""
+    pull = store.read_pull(connection, repo_id, number)
+    if pull is None:
+        return "gone", 0, 0
+    chain = _chain(known, pull)
+    if chain is None:
+        return "unchained", 0, 0
+    outcome = "planned"
+    try:
+        assessment = assessor.assess(connection, pull)
+    except Exception:  # an assessor's failure is no assessment: plan only what needs none
+        LOG.exception("prflow.shadow assessor repo=%s number=%d failed", repo_id, number)
+        assessment, outcome = None, "assessor_failed"
+    if assessment is not None and assessment.head_sha != pull.view.head_sha:
+        assessment, outcome = None, "stale_assessment"
+    done = store.read_done(connection, pull)
+    planned = plan.plan(pull.view, assessment, chain, done, now=now, budget=budget)
+    added = store.record(connection, pull, planned.intents, now)
+    writes = sum(1 for intent in planned.intents if intent.kind in plan.WRITES)
+    return outcome, added, writes
+
+
+def sweep(context: Any) -> dict[str, int]:
+    """One pass (module docstring); the count of each outcome and of the recorded intents (empty while off)."""
+    if not context.config.features.enabled(HUB_PR_ORCHESTRATION):
+        return {}
+    now = context.clock()
+    known = chains()
+    with transaction(context.pool) as connection:
+        opened, ended = store.candidates(connection, SWEEP_LIMIT, now, _after[0])
+    # a full pass goes on after its last open pull request; a shorter one reached the end, so the next starts a cycle
+    _after[0] = opened[-1] if len(opened) == SWEEP_LIMIT else store.FIRST
+    counted: dict[str, int] = {}
+    budget = WRITE_BUDGET
+    for repo_id, number in [*opened, *ended]:
+        try:
+            with transaction(context.pool) as connection:
+                outcome, added, writes = decide(
+                    connection, repo_id, number, now=now, known=known, budget=budget, assessor=ASSESSOR[0]
+                )
+        except Exception:  # one pull request's failure is logged and never stops the others' decisions
+            LOG.exception("prflow.shadow repo=%s number=%d failed", repo_id, number)
+            outcome, added, writes = "failed", 0, 0
+        budget = max(0, budget - writes)
+        counted[outcome] = counted.get(outcome, 0) + 1
+        counted["recorded"] = counted.get("recorded", 0) + added
+    if counted.get("recorded") or counted.get("failed"):
+        LOG.info("prflow.shadow %s", " ".join(f"{kind}={count}" for kind, count in sorted(counted.items())))
+    return counted
+
+
+JOBS = (Job("prflow.shadow", SWEEP_INTERVAL_SECONDS, sweep),)

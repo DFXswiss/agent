@@ -169,6 +169,11 @@ TESTS_IN_RUN_VM = "tests_in_run_vm"
 the device state names the rule `test_rule`, and the runner refuses a `workvm_exec` of a command the rule names with
 `params_invalid` and a pointer to `test.run`. Off, the device state names `test_rule` null and the runner checks
 nothing. No route is behind it."""
+HUB_PR_ORCHESTRATION = "hub_pr_orchestration"
+"""The shadow of the hub's pull request orchestration (ADR-1661 step 2, `agent_hub.prflow.jobs`): the job
+`prflow.shadow` plans the intents of every pull request of the coordinated core repositories and records them in
+`hub.pr_flow_intent`. It writes nothing on GitHub, tells no device and starts no session. Off, the job reads and writes
+nothing. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -198,6 +203,7 @@ FEATURES = (
     OPEN_PULL_GUARD,
     PULL_SUPERVISION,
     TESTS_IN_RUN_VM,
+    HUB_PR_ORCHESTRATION,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

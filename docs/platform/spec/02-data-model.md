@@ -666,6 +666,11 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
   - Keys: UNIQUE (`repo_id`, `number`, `head_sha`, `kind`, `session_id`) with a null session as the zero UUID (`core_pull_order_once`), index (`session_id`, `ordered_at`) WHERE `delivered_at` IS NULL
   - Notes: the orders of the guard of open pull requests (ADR-1517, hub migration `20261217203000_core_pull_orders`, `agent_hub.openpulls.store`): a notice to the responsible task's newest main session, a new main session of the task, or once per head the record that a session the hub started ended again.
     The device of the session reports a notice delivered (`agent_hub.notices.pull`); never deleted (E-66), every overwrite is kept by `hub.keep_row()`.
+- Table: `pr_flow_intent` **(new, ADR-1661)**
+  - Columns: `id` uuid PK, `org_id`, `repo_id` → `core_repo`, `number`, `head_sha` (40 or 64 lower-case hex), `kind` (an intent of `agent_hub.prflow.plan`), `key` (64 lower-case hex), `mode` (`shadow`), `detail` jsonb object of at most 1024 bytes, `recorded_at`
+  - Keys: UNIQUE (`org_id`, `key`) (`pr_flow_intent_key`), index (`repo_id`, `number`, `head_sha`, `recorded_at`); and on `core_pull` the index (`closed_at`, `repo_id`, `number`) WHERE `state` <> 'open' (`core_pull_ended`, hub migration `20261218175406_core_pull_ended`)
+  - Notes: the intents the shadow of the hub's pull request orchestration recorded (ADR-1661 step 2, hub migration `20261218175158_pr_flow_intent`, `agent_hub.prflow.store`): once per key, metadata only, never carried out.
+    The writer only reads and inserts; never changed or deleted (E-66), a change of the owner is kept by `hub.keep_row()`.
 
 #### 2.4.3 Shared sessions (KOR-46, ADR-083)
 

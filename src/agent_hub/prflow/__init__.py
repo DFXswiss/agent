@@ -16,6 +16,9 @@ executor): it consumes the one and hands intents to the other.
 - `writepath`: the policy of the employee write path: a Triage employee creates a signed draft and updates a feature
   branch through the Agent, never with a write token of their own and never on a protected ref.
 
-Everything here is pure: no database, no GitHub call, no clock of its own. Nothing calls it yet; the hub reaches it
-only through the switch `hub_pr_orchestration` once the shadow comparison of ADR-1661 section 6 shows parity.
+These five are pure: no database, no GitHub call, no clock of its own.
+
+- `store`, `assessors`, `jobs`: the shadow of ADR-1661 step 2. The job `prflow.shadow` runs only while the switch
+  `hub_pr_orchestration` is on; it reads the hub's own tables, plans with the modules above and records the intents in
+  `hub.pr_flow_intent`. It never writes on GitHub, tells no device and starts no session.
 """
