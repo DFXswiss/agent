@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from agent_hub.features import MERGE_EXECUTOR
+from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR
 from agent_hub.jobs import Job
 from agent_hub.merging import executor, policy
 from agent_hub.merging.assessor import PolicyAssessor
@@ -36,7 +36,9 @@ def wire(context: Any) -> bool:
     if app is None:
         return False
     writer = AppWriter(app)
-    policy.configure(assessor=PolicyAssessor(context.pool, context.clock, writer), writer_=writer)
+    criteria = context.config.features.enabled(MERGE_CRITERIA_HUB)
+    assessor = PolicyAssessor(context.pool, context.clock, writer, criteria_on_hub=criteria)
+    policy.configure(assessor=assessor, writer_=writer)
     LOG.info("merging.execute wired app_id=%d", app.app_id)
     return True
 

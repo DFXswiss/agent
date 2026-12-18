@@ -21,7 +21,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.features import MERGE_EXECUTOR, Switches
 from agent_hub.merging import executor, jobs, policy, requests
-from agent_hub.merging.assessor import PolicyAssessor
+from agent_hub.merging.assessor import PolicyAssessor, rules_version
 from agent_hub.merging.github_writer import AppWriter
 from agent_hub.pulls.github_app import AppCredentials
 from tests.platform.hub.contexts.support import Checkpoints, error
@@ -637,12 +637,101 @@ def test_an_enqueued_request_waits_without_an_attempt_and_ends_merged_on_the_rea
     run(checkpoints, engine, writer)  # the second, not the waiting first
     assert state(checkpoints, second) == ("queued", "enqueued", 0, None)
     assert [call[0] for call in writer.calls] == [first, second]
+    assert run(checkpoints, engine, writer) == 0  # both were looked at just now (`RECHECK_SECONDS`)
+    hub.clock.advance(executor.RECHECK_SECONDS + 1)
+    before = len(audit_rows(checkpoints.outbox.desk, requests.AUDIT))
+    run(checkpoints, engine, writer)  # still in the merge queue: back unchanged, no audit row, no second write
+    assert state(checkpoints, first) == ("queued", "enqueued", 0, None)
+    assert len(audit_rows(checkpoints.outbox.desk, requests.AUDIT)) == before
+    hub.clock.advance(executor.RECHECK_SECONDS + 1)
     writer.done = "c" * 40
     run(checkpoints, engine, writer)
-    assert state(checkpoints, first) == ("merged", None, 0, "c" * 40)
+    assert state(checkpoints, second) == ("merged", None, 0, "c" * 40)  # the one looked at longest ago
     assert len(writer.calls) == 2
+    assert writer.dequeued == []
     events = [row[3]["event"] for row in audit_rows(checkpoints.outbox.desk, requests.AUDIT)]
     assert events.count("requeued") == 2
+
+
+def enqueued(checkpoints: Checkpoints, number: int, engine: Engine, writer: Writer) -> str:
+    """A request the writer put into its base's merge queue, due for its next look."""
+    ident = queued(checkpoints, number, engine)
+    writer.answer = "enqueued"
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("queued", "enqueued")
+    checkpoints.outbox.hub.clock.advance(executor.RECHECK_SECONDS + 1)
+    return ident
+
+
+def test_a_request_recorded_before_the_executor_is_wired_is_pinned_to_the_hubs_rules(checkpoints: Checkpoints) -> None:
+    """The version needs no read and no App (`policy.pin`): a request recorded while the executor is off, or before its
+    first pass, is decided under exactly the rules the wired assessor names - never refused `policy_changed`."""
+    policy.configure()
+    person = checkpoints.scene.writer
+    pull(checkpoints, 79)
+    assert grant(checkpoints, person.id)[0] == 200
+    status, body = ask(checkpoints, person, 79)
+    assert status == 200, body
+    [(version,)] = checkpoints.outbox.desk.rows("SELECT policy_version FROM hub.merge_request WHERE id = %s", body["id"])
+    assert version == rules_version()
+    engine, writer = Engine(version_now=rules_version()), Writer()
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, str(body["id"]))[0] == "merged"
+
+
+def test_a_cancel_of_an_enqueued_request_takes_it_out_of_the_merge_queue_first(checkpoints: Checkpoints) -> None:
+    engine, writer = Engine(), Writer()
+    ident = enqueued(checkpoints, 85, engine, writer)
+    path = f"{requests_path(checkpoints)}/{ident}/cancel"
+    status, body = error(checkpoints.scene.writer.browser.post(path, json={}))
+    assert (status, body["state"], body["cancel_requested"]) == (200, "queued", True)
+    writer.leaves = False  # GitHub does not say it left the queue: never settled
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("queued", "enqueued")
+    writer.leaves = True
+    hub = checkpoints.outbox.hub
+    hub.clock.advance(1)  # a cancel is due at once
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("cancelled", "cancelled")
+    assert writer.dequeued == [ident, ident]
+    assert len(writer.calls) == 1
+
+
+def test_a_freeze_takes_an_enqueued_request_out_of_the_merge_queue(checkpoints: Checkpoints) -> None:
+    engine, writer = Engine(), Writer()
+    ident = enqueued(checkpoints, 86, engine, writer)
+    desk = checkpoints.outbox.desk
+    desk.execute(
+        "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, now())",
+        desk.org,
+        checkpoints.scene.admin.id,
+    )
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:3] == ("queued", "frozen", 0)
+    assert writer.dequeued == [ident]
+    [(at,)] = desk.rows("SELECT enqueued_at FROM hub.merge_request WHERE id = %s", ident)
+    assert at is None
+    assert run(checkpoints, engine, writer) == 0  # frozen: nothing more is taken
+
+
+def test_a_merge_found_while_leaving_the_queue_ends_merged(checkpoints: Checkpoints) -> None:
+    engine, writer = Engine(), Writer()
+    ident = enqueued(checkpoints, 87, engine, writer)
+    set_pull(checkpoints, 87, head_sha="d" * 40)  # a moved head stops it: out of the queue first
+    reads: list[str | None] = [None, "c" * 40]
+    writer.merged_at = lambda request: reads.pop(0)  # type: ignore[method-assign]
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("merged", None, 0, "c" * 40)
+
+
+def test_a_request_github_dropped_from_the_queue_is_assessed_and_written_again(checkpoints: Checkpoints) -> None:
+    engine, writer = Engine(), Writer()
+    ident = enqueued(checkpoints, 88, engine, writer)
+    writer.in_queue, writer.answer = False, "merged"
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident) == ("merged", None, 0, "c" * 40)
+    assert len(writer.calls) == 2
+    assert engine.assessed.count(ident) == 2
 
 
 def test_the_assessor_learns_who_asked_and_through_which_path(checkpoints: Checkpoints) -> None:

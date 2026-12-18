@@ -9,6 +9,7 @@ from __future__ import annotations
 import pytest
 
 from agent_hub.merging import freeze, grants, requests
+from agent_hub.merging.policy import rules_version
 from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.merging.support import (
@@ -55,7 +56,9 @@ def test_a_granted_person_requests_one_pinned_merge(checkpoints: Checkpoints) ->
         "api",
         made["id"],
     )
-    assert (body["state"], body["attempts"], body["merge_sha"], body["policy_version"]) == ("queued", 0, None, None)
+    # pinned to the rules the hub decides with, also before the executor is wired (`policy.pin`)
+    assert (body["state"], body["attempts"], body["merge_sha"]) == ("queued", 0, None)
+    assert body["policy_version"] == rules_version()
     listed = error(checkpoints.scene.reader.browser.get(requests_path(checkpoints)))
     assert listed[0] == 200
     assert [item["id"] for item in listed[1]["requests"]] == [body["id"]]

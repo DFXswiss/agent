@@ -3,7 +3,7 @@
 Status: Proposed (2026-12-18), on the owner's mandate "DFX Hub alone coordinates and executes all normal PR merges, including releases"; staged behind the switches `merge_requests` and `merge_executor` of `features.json`.
 Extends [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (merge orders, sessions never merge) and [ADR-695](695-auto-merge-per-task-and-pull-request.md) (auto-merge).
 It weakens no condition of [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), [ADR-1298](1298-no-ready-before-review-1-and-review-2.md) or [ADR-1065](1065-a38-test-and-review-protocol.md).
-Follows [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88: coordination runs on the hub only) and keeps its open decision D-1 open: this decision builds no GitHub write credential.
+Follows [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88: coordination runs on the hub only) and carries out its decision D-1 as the owner decided it on 2026-12-18 (section 7): the hub's own GitHub App merges; the owner creates it and its key, which this decision only reads from the hub's environment.
 Every route answers within 100 ms at the hub ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)); the executor's external work runs outside every request.
 
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
@@ -28,8 +28,8 @@ What existed before this decision:
 
 - ADR-695 and ADR-1276: the hub decides auto-merge of a link and the watching device carries out the merge call with the organization's merge account.
 - ADR-1433: an admin's merge order lifts `not_eligible` for a person's pull requests into `develop`; no session merges; `staging` and `main` are never a base of an order.
-- ADR-1316 D-1: the hub holds no GitHub write credential; P6 (the hub merges itself) waits for the owner.
-- ADR-1471: a base with a merge queue needs the hub's own enqueue, which waits for P6 as well.
+- ADR-1316 D-1: the hub held no GitHub write credential; P6 (the hub merges itself) waited for the owner, who decided it on 2026-12-18: "ich will das vollständig umgesetzt haben, nichts anderes, jetzt umsetzen! so wie ich es verlangt habe, nichts anderes!!!" - the owner merges and creates the hub's write App and its key himself.
+- ADR-1471: a base with a merge queue needs the hub's own enqueue, which waited for P6 as well (section 4 now does it).
 - Nothing let a person ask the hub for one merge, and nothing gave a person a scoped right to do so: a person with write on GitHub merged by hand.
 
 ## Decision
@@ -94,7 +94,11 @@ What existed before this decision:
   - `policy_changed` when the trusted policy version is no longer the pinned one;
   - `assessment_failed` when the decision engine does not pass exactly this head under the pinned version; its own reasons stay the decision engine's record.
 - Only then it calls the writer once with the pinned head as GitHub's expected head SHA (`sha`), so GitHub itself refuses a moved head, and records the merge commit.
-- A base that requires GitHub's merge queue (ADR-1471) refuses the direct merge; the writer then enqueues the pull request with the pinned head as its expected head, and the request waits `queued` with the reason `enqueued` and no attempt. Its next claim first reads whether GitHub merged it at the pinned head; until then it is checked and enqueued again (GitHub answers that it already waits). A request in the merge queue never holds back the other requests of its base: they are claimed before it.
+- A base that requires GitHub's merge queue (ADR-1471) refuses the direct merge; the writer then enqueues the pull request with the pinned head as its expected head, and the request waits `queued` with the reason `enqueued`, the time `enqueued_at` and no attempt.
+  - It is looked at again at most once a minute (at once after a cancel), never ahead of a request of its base that does not wait there; a look reads first whether GitHub merged it (`merged`), then runs every check but the assessment.
+  - While they hold and GitHub still holds it in the queue, it goes back unchanged and unaudited; when GitHub dropped it unmerged (its queue check failed), it is assessed and written again.
+  - When a check fails - a cancel, a freeze, lost authority, a moved head, a new policy version - the writer first takes it out of the merge queue (`dequeuePullRequest`), and the request is settled only once GitHub no longer holds it there and has not merged it; while that is not known it stays enqueued. A freeze therefore still claims the enqueued requests of its organization, only to take them out.
+  - A cancel of an enqueued request marks it `cancel_requested` instead of ending it at once.
 - A refusal of GitHub first reads whether an earlier unclear write of the request merged it, then ends the request `merged` or `refused` with `github_refused`.
 - A cancellation, a revoke or a freeze that arrives between the second check and the write is not honoured for that write; GitHub's expected head still refuses a moved head.
 - An unclear answer (a timeout, a lost response) and a lost lease are never written again blindly: the request returns to `queued`, and every later attempt first reads whether the pull request is merged at the pinned head and then ends `merged` without a second write.
@@ -106,7 +110,9 @@ What existed before this decision:
 
 - The executor asks one assessor (`agent_hub.merging.policy.Assessor`) whether exactly this pull request at exactly this head may merge now, and with which policy version and method.
 - The assessor is `agent_hub.merging.assessor.PolicyAssessor`, the hub's one merge assessment of ADR-1658 (`mergepolicy.assess`) over the hub's own fresh facts of the head (`hub.core_pull_facts`, ADR-1316 P5), the reader's refs and default branch (ADR-1137), the trusted `.github/pr-guard.json` of the default branch read through the hub's merge App at execution, the shipped approval policy and the hub's clock.
-- The policy version a request is pinned to names those rules (the assessment's contract, the shipped approval policy and the assessor's mapping), computed without a read; a deployment with other rules refuses older requests with `policy_changed`.
+- The policy version a request is pinned to names those rules (the assessment's contract, the shipped approval policy and the assessor's mapping, `policy.rules_version`), computed without a read and pinned also while the executor is off or not yet wired (`policy.pin`); a deployment with other rules refuses older requests with `policy_changed`.
+- A trusted configuration GitHub does not answer leaves the request to its lease; one that does not load fails the assessment.
+- The condition `criteria` (ADR-1316 D-7: the workgroup's merge criteria, protected branches and separate duties) lives in the device-held workgroup settings, which the hub cannot read. Until the owner switches `merge_criteria_hub` on - deciding that the hub's own conditions (A38 reviews, checks, explicit grants, a merger App that is no author) stand for it - the assessment fails on `merge_criteria` and the hub merges nothing.
 - A person's request (under a grant) passes on the verdict `merge` or `person`: the person asked through the Agent, which is what `person` asks for. A request of the hub's own paths passes only on `merge`. Every other verdict fails with its first failing rule.
 - Without the merge App the assessor stays `Unassessed`, which knows no policy version, so the executor refuses every request with `assessment_unavailable`, fail-closed.
 - The executor never runs code of the pull request and never weakens a condition: an assessment that is missing, unreadable or of another head fails.

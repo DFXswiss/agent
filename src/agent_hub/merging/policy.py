@@ -16,8 +16,13 @@ executor claims nothing. `configure` is the one place that sets others: the exec
 
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import dataclass
 from typing import Any, Protocol
+
+from agent_hub.automerge.rules import policy as approval
+from agent_hub.mergepolicy.contract import SCHEMA
 
 ANSWER_SECONDS = 30
 """The longest an assessment or a write may take: an implementation bounds its own calls by it, so each fits well
@@ -76,6 +81,10 @@ class Writer(Protocol):
 
     def merge(self, request: Pinned, method: str) -> Written: ...
 
+    def queued(self, request: Pinned) -> bool: ...
+
+    def dequeue(self, request: Pinned) -> bool: ...
+
 
 class Unassessed:
     """No decision engine: no version, so the executor refuses every request (`assessment_unavailable`) before it
@@ -100,6 +109,12 @@ class Unconfigured:
     def merge(self, request: Pinned, method: str) -> Written:
         return Written("refused", code="executor_unavailable")
 
+    def queued(self, request: Pinned) -> bool:
+        return False
+
+    def dequeue(self, request: Pinned) -> bool:
+        return True
+
 
 class _InUse:
     """The assessor and the writer the hub process uses (fail-closed until `configure`)."""
@@ -111,6 +126,26 @@ class _InUse:
 def current() -> Assessor:
     """The assessor in use."""
     return _InUse.assessor
+
+
+def pin(connection: Any, org: str, repo: str, base: str) -> str | None:
+    """The policy version a new request is pinned to: the assessor's in use, else - before the executor is wired, or
+    while it is off - the version of the rules the hub's assessor decides with (`assessor.rules_version`, without a
+    read), so a request recorded early is decided under exactly those rules once the executor runs."""
+    found = current().version(connection, org, repo, base)
+    return rules_version() if found is None else found
+
+
+MAPPING = "merging-assessor/v1"
+"""The hub assessor's own mapping of verdicts (`assessor`, module docstring); part of the version."""
+
+
+def rules_version() -> str:
+    """The version of the rules the hub's assessor decides with (`agent_hub.merging.assessor`): the assessment's
+    contract, the shipped approval policy and `MAPPING`, computed without a read (ADR-1191)."""
+    shipped = json.dumps(approval.SHIPPED, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(f"{SCHEMA}\n{MAPPING}\n{shipped}".encode()).hexdigest()
+    return f"{SCHEMA}+{digest[:16]}"
 
 
 def writer() -> Writer:

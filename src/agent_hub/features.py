@@ -175,7 +175,12 @@ MERGE_REQUESTS = "merge_requests"
 `merge_executor` is off."""
 MERGE_EXECUTOR = "merge_executor"
 """The hub's single merge executor (ADR-1660 sections 4 and 7): the job `merging.execute`. Where it is on, it still
-claims nothing until the hub holds its own write credential (ADR-1316 D-1)."""
+claims nothing until the hub holds its merge App (`AGENT_HUB_MERGE_APP_*`, `HubConfig.merge_app`)."""
+MERGE_CRITERIA_HUB = "merge_criteria_hub"
+"""The owner's decision D-7 of ADR-1316 for the hub's own merges (ADR-1660 section 5): the workgroup's merge criteria,
+protected branches and separate duties live in the device-held workgroup settings, which the hub cannot read. Off, the
+executor's assessor fails every request on `merge_criteria`, so the hub merges nothing; on, the hub's own conditions
+(A38 reviews, checks, grants, the merger an App that is no author) stand for them. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -207,6 +212,7 @@ FEATURES = (
     TESTS_IN_RUN_VM,
     MERGE_REQUESTS,
     MERGE_EXECUTOR,
+    MERGE_CRITERIA_HUB,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

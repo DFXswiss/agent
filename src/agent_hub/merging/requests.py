@@ -47,7 +47,7 @@ LIVE_SHOWN = 500
 COLUMNS = (
     "id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id, order_id,"
     " policy_version, idempotency_key, state, reason, cancel_requested, attempts, lease_until, merge_sha, created_at,"
-    " updated_at, ended_at, claim_id"
+    " updated_at, ended_at, claim_id, enqueued_at"
 )
 _LIST = (
     f"(SELECT {COLUMNS} FROM hub.merge_request WHERE wg_id = %(wg)s AND state IN ('queued', 'running')"
@@ -111,6 +111,7 @@ def view(row: tuple[Any, ...]) -> dict[str, Any]:
         updated,
         ended,
         _claim,
+        _enqueued,
     ) = row
     return {
         "id": str(ident),
@@ -233,7 +234,7 @@ def _insert(
             origin,
             grant,
             order,
-            policy.current().version(connection, str(org), repo, base),
+            policy.pin(connection, str(org), repo, base),
             key,
             now,
             now,
@@ -370,8 +371,9 @@ def cancel(
     connection: Connection, user: UUID, wg: UUID, request: UUID, *, now: datetime, session: bool = False
 ) -> dict[str, Any]:
     """`POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`): the requesting person or an admin of the
-    organization. A queued request ends `cancelled` at once; a running one is marked `cancel_requested`, which the
-    executor honours before its write; an ended one stays as it is."""
+    organization. A queued request ends `cancelled` at once; a running one, and a queued one that waits in its base's
+    merge queue (`enqueued_at`), is marked `cancel_requested`, which the executor honours before its write or by taking
+    it out of the merge queue first; an ended one stays as it is."""
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     if session:
         raise HubError("mode_needs_instruction")
@@ -382,11 +384,11 @@ def cancel(
         raise HubError("not_found")
     if row[8] != user and not rights.can(connection, user, rights.ORG_ADMIN, org_id=row[1]):
         raise HubError("forbidden")
-    state = row[14]
-    if state not in ("queued", "running") or (state == "running" and row[16]):
+    state, marked, enqueued = row[14], row[16], row[24] is not None
+    if state not in ("queued", "running") or marked:
         unchanged()
         return view(row)
-    if state == "queued":
+    if state == "queued" and not enqueued:
         changed = connection.execute(
             "UPDATE hub.merge_request SET state = 'cancelled', reason = 'cancelled', updated_at = %s, ended_at = %s"
             f" WHERE id = %s RETURNING {COLUMNS}",

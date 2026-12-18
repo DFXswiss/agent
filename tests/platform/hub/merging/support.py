@@ -199,9 +199,21 @@ class Writer:
     calls: list[tuple[str, str, str]] = field(default_factory=list)
     on: bool = True
     during: Callable[[], None] | None = None
+    in_queue: bool = True
+    """What `queued` answers for an enqueued request (GitHub still holds it in the merge queue)."""
+    leaves: bool = True
+    """What `dequeue` answers (the request is known to be out of the merge queue)."""
+    dequeued: list[str] = field(default_factory=list)
 
     def available(self) -> bool:
         return self.on
+
+    def queued(self, request: Pinned) -> bool:
+        return self.in_queue
+
+    def dequeue(self, request: Pinned) -> bool:
+        self.dequeued.append(request.id)
+        return self.leaves
 
     def merged_at(self, request: Pinned) -> str | None:
         return self.done

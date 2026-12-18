@@ -3,7 +3,8 @@ pull request at exactly one head may merge now.
 
 - **The version** a request is pinned to (`version`) names the rules the hub decides with: the shipped approval policy
   of `automerge.rules.policy`, the assessment's contract `mergepolicy.contract.SCHEMA` and this assessor's own mapping
-  (`MAPPING`). It is computed once, without a read, so a request route stays within ADR-1191; a new deployment with
+  (`policy.MAPPING`; `policy.rules_version`, which `policy.pin` also pins before the executor is wired). It is computed
+  once, without a read, so a request route stays within ADR-1191; a new deployment with
   other rules changes it, and the executor then refuses an older request (`policy_changed`) instead of merging it under
   rules it was not asked under.
 - **The assessment** (`assess`, in the executor's job, outside every request): the hub's own fresh facts of the head
@@ -16,16 +17,20 @@ pull request at exactly one head may merge now.
   (`unattended`: a class of ADR-1276 or a merge order of ADR-1433, `Conditions.merge_order` for `origin`
   `merge_order`). Every other verdict (`wait`, `blocked`, `unknown`) fails with its first failing rule as the reason.
   The head must be exactly the pinned one, and the method is the one the facts allow (`conditions.method_of`).
+- **`criteria`** (ADR-1316 D-7): the workgroup's merge criteria, protected branches and separate duties live in the
+  device-held workgroup settings, which the hub cannot read; the facts' `criteria` (true when no device checks it,
+  `hubfacts.facts_of`) therefore stands only while the owner switched `merge_criteria_hub` on (`criteria_on_hub`),
+  and fails the assessment on `merge_criteria` else.
 
-Fail closed: no fresh facts, no default branch, a trusted configuration that does not read or load, or an unknown
-stage never pass.
+Fail closed: no fresh facts, no default branch, a trusted configuration that does not load, `criteria` off or an
+unknown stage never pass. A configuration GitHub does not answer raises the writer's `WriterError`, so the request
+returns to the queue through its lease instead of being refused for good.
 """
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime
 from typing import Any, Protocol, cast
 from uuid import UUID
@@ -37,13 +42,13 @@ from agent_hub.automerge import hubfacts
 from agent_hub.automerge.conditions import Conditions, method_of
 from agent_hub.automerge.rules import policy as approval
 from agent_hub.mergepolicy import assess as engine
-from agent_hub.mergepolicy.contract import SCHEMA
-from agent_hub.merging.policy import Assessment, Pinned
+from agent_hub.merging.github_writer import WriterError
+from agent_hub.merging.policy import Assessment, Pinned, rules_version
+
+__all__ = ["PolicyAssessor", "rules_version"]
 
 Connection = psycopg.Connection[Any]
 Pool = ConnectionPool[Connection]
-MAPPING = "merging-assessor/v1"
-"""This assessor's own mapping of verdicts (module docstring); part of the version."""
 PERSON_VERDICTS = frozenset({"merge", "person"})
 HUB_VERDICTS = frozenset({"merge"})
 _FACTS = (
@@ -64,20 +69,16 @@ class ConfigReader(Protocol):
     def trusted_config(self, repo: str, default_branch: str) -> dict[str, Any]: ...
 
 
-def rules_version() -> str:
-    """The version of the rules the hub decides with (module docstring)."""
-    shipped = json.dumps(approval.SHIPPED, sort_keys=True, separators=(",", ":"))
-    digest = hashlib.sha256(f"{SCHEMA}\n{MAPPING}\n{shipped}".encode()).hexdigest()
-    return f"{SCHEMA}+{digest[:16]}"
-
-
 class PolicyAssessor:
     """The assessor of the executor (module docstring)."""
 
-    def __init__(self, pool: Pool, clock: Callable[[], datetime], config: ConfigReader) -> None:
+    def __init__(
+        self, pool: Pool, clock: Callable[[], datetime], config: ConfigReader, *, criteria_on_hub: bool = False
+    ) -> None:
         self._pool = pool
         self._clock = clock
         self._config = config
+        self._criteria = criteria_on_hub
         self._version = rules_version()
 
     def version(self, connection: Any, org: str, repo: str, base: str) -> str | None:
@@ -104,9 +105,13 @@ class PolicyAssessor:
             kept = hubfacts.Kept(cast(UUID, repo_id), int(number), str(pull_head), dict(row[7]), bool(row[15]), checks)
         conditions = Conditions(merge_order=request.origin == "merge_order")
         facts = None if kept is None else hubfacts.facts_of(kept, conditions)
+        if facts is not None and not self._criteria:
+            facts = replace(facts, criteria=False)  # D-7 not decided for the hub (module docstring)
         try:
             config: dict[str, Any] | None = self._config.trusted_config(request.repo, str(default_branch))
-        except Exception:  # a read or a load that failed: the stage stays unknown (fail closed)
+        except WriterError:
+            raise  # GitHub did not answer: the lease returns the request (module docstring)
+        except Exception:  # a configuration that does not load: the stage stays unknown (fail closed)
             config = None
         verdict = engine.assess(
             engine.Inputs(

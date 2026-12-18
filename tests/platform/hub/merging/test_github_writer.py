@@ -173,13 +173,21 @@ def test_a_refusal_without_a_json_body_is_refused() -> None:
 QUEUE = {"message": "Pull request must be merged through the merge queue."}
 
 
+def pull(entry: str | None = None, ident: str | None = "PR_1") -> dict[str, Any]:
+    """GitHub's GraphQL answer of the pull request: its node ID and its merge queue entry."""
+    if ident is None:
+        return {"data": {"repository": {"pullRequest": None}}}
+    found = None if entry is None else {"id": entry}
+    return {"data": {"repository": {"pullRequest": {"id": ident, "mergeQueueEntry": found}}}}
+
+
 def test_a_base_with_a_merge_queue_enqueues_the_pinned_head() -> None:
     github = GitHub()
     github.on("PUT", MERGE, httpx.Response(405, json=QUEUE))
     github.on(
         "POST",
         "/graphql",
-        httpx.Response(200, json={"data": {"repository": {"pullRequest": {"id": "PR_1"}}}}),
+        httpx.Response(200, json=pull()),
         httpx.Response(200, json={"data": {"enqueuePullRequest": {"mergeQueueEntry": {"id": "MQE_1"}}}}),
     )
     assert writer(github).merge(REQUEST, "squash").outcome == "enqueued"
@@ -188,26 +196,18 @@ def test_a_base_with_a_merge_queue_enqueues_the_pinned_head() -> None:
     assert "enqueuePullRequest" in mutation["query"]
 
 
+ERROR = {"errors": [{"type": "UNPROCESSABLE", "message": "Head sha did not match"}]}
+LIMIT = {"errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]}
+
+
 @pytest.mark.parametrize(
     ("answers", "outcome", "code"),
     [
-        (
-            [
-                {"data": {"repository": {"pullRequest": {"id": "PR_1"}}}},
-                {"errors": [{"message": "Pull request is already in the merge queue"}]},
-            ],
-            "enqueued",
-            None,
-        ),
-        (
-            [
-                {"data": {"repository": {"pullRequest": {"id": "PR_1"}}}},
-                {"errors": [{"message": "Head sha did not match"}]},
-            ],
-            "refused",
-            "queue_refused",
-        ),
-        ([{"data": {"repository": {"pullRequest": None}}}], "refused", "queue_pull_unknown"),
+        ([pull("MQE_1")], "enqueued", None),  # it waits there already: no second mutation
+        ([pull(), ERROR, pull("MQE_1")], "enqueued", None),  # the mutation erred, GitHub's read shows it queued
+        ([pull(), ERROR, pull()], "refused", "queue_refused"),
+        ([pull(ident=None)], "refused", "queue_pull_unknown"),
+        ([pull(), LIMIT], "unclear", "rate_limited"),
     ],
 )
 def test_the_queue_answers(answers: list[dict[str, Any]], outcome: str, code: str | None) -> None:
@@ -218,12 +218,73 @@ def test_the_queue_answers(answers: list[dict[str, Any]], outcome: str, code: st
     assert (found.outcome, found.code) == (outcome, code)
 
 
-@pytest.mark.parametrize("failure", [httpx.Response(502), httpx.ReadTimeout("slow")])
-def test_a_failed_enqueue_is_unclear(failure: httpx.Response | Exception) -> None:
+@pytest.mark.parametrize(
+    ("failure", "code"),
+    [(httpx.Response(502), "http_502"), (httpx.ReadTimeout("slow"), "timeout"), (httpx.ConnectError("x"), "unreachable")],
+)
+def test_a_failed_enqueue_is_unclear(failure: httpx.Response | Exception, code: str) -> None:
     github = GitHub()
     github.on("PUT", MERGE, httpx.Response(405, json=QUEUE))
     github.on("POST", "/graphql", failure)
-    assert writer(github).merge(REQUEST, "squash").outcome == "unclear"
+    found = writer(github).merge(REQUEST, "squash")
+    assert (found.outcome, found.code) == ("unclear", code)
+
+
+def test_a_403_of_the_rate_limit_is_no_refusal() -> None:
+    for headers in ({"x-ratelimit-remaining": "0"}, {"retry-after": "60"}):
+        github = GitHub()
+        github.on("PUT", MERGE, httpx.Response(403, headers=headers, json={"message": "limit"}))
+        found = writer(github).merge(REQUEST, "squash")
+        assert (found.outcome, found.code) == ("unclear", "rate_limited")
+
+
+def test_a_token_exchange_that_does_not_answer_raises_before_the_write() -> None:
+    def down(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("down")
+
+    with pytest.raises(WriterError, match="unreachable"):
+        AppWriter(APP, transport=httpx.MockTransport(down)).merge(REQUEST, "squash")
+
+    def slow(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("slow")
+
+    with pytest.raises(WriterError, match="timeout"):
+        AppWriter(APP, transport=httpx.MockTransport(slow)).merge(REQUEST, "squash")
+
+
+@pytest.mark.parametrize(
+    ("answers", "queued", "leaves"),
+    [
+        ([pull()], False, True),  # not in the queue: nothing to take out
+        ([pull("MQE_1"), {"data": {"dequeuePullRequest": {"mergeQueueEntry": {"id": "MQE_1"}}}}], True, True),
+        ([pull("MQE_1"), ERROR, pull()], True, True),  # the mutation erred, but it is out
+        ([pull("MQE_1"), ERROR, pull("MQE_1")], True, False),  # still there: not known to be out
+        ([pull(ident=None)], False, True),
+    ],
+)
+def test_queued_and_dequeue(answers: list[dict[str, Any]], queued: bool, leaves: bool) -> None:
+    github = GitHub()
+    github.on("POST", "/graphql", httpx.Response(200, json=answers[0]))
+    assert writer(github).queued(REQUEST) is queued
+    github.on("POST", "/graphql", *(httpx.Response(200, json=answer) for answer in answers))
+    assert writer(github).dequeue(REQUEST) is leaves
+
+
+def test_a_dequeue_github_does_not_answer_is_not_known_to_be_out() -> None:
+    github = GitHub()
+    github.on("POST", "/graphql", httpx.Response(502))
+    assert writer(github).dequeue(REQUEST) is False
+    with pytest.raises(WriterError, match="http_502"):
+        writer(github).queued(REQUEST)
+
+
+def test_a_401_retry_keeps_the_callers_headers() -> None:
+    github = GitHub()
+    text = json.dumps({"schema": "pr-guard/v1", "a38": {"enforce": ["develop"], "exclude": [], "default": "exclude"}})
+    github.on("GET", CONFIG, httpx.Response(401), httpx.Response(200, text=text))
+    writer(github).trusted_config("dfxswiss/agent", "develop")
+    reads = [request for request in github.seen if request.url.path == CONFIG]
+    assert [request.headers["Accept"] for request in reads] == ["application/vnd.github.raw"] * 2
 
 
 PULL = "/repos/dfxswiss/agent/pulls/7"

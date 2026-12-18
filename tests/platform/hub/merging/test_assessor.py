@@ -77,9 +77,18 @@ def seeded(checkpoints: Checkpoints, number: int, *, default_branch: str | None 
     )
 
 
-def assessor_of(checkpoints: Checkpoints, reader: Reader) -> PolicyAssessor:
+def assessor_of(checkpoints: Checkpoints, reader: Reader, *, criteria: bool = True) -> PolicyAssessor:
     hub = checkpoints.outbox.hub
-    return PolicyAssessor(hub.pool, hub.clock, reader)
+    return PolicyAssessor(hub.pool, hub.clock, reader, criteria_on_hub=criteria)
+
+
+def test_without_the_owners_decision_d7_nothing_passes(checkpoints: Checkpoints) -> None:
+    """ADR-1316 D-7: the workgroup's merge criteria live with the device; until the owner switched
+    `merge_criteria_hub` on, the hub merges nothing and says why."""
+    seeded(checkpoints, 90)
+    found = assessor_of(checkpoints, Reader(CONFIG), criteria=False).assess(request(checkpoints, 90))
+    assert not found.passes
+    assert found.reasons == ("merge_criteria",)
 
 
 def test_the_version_names_the_rules_without_a_read(checkpoints: Checkpoints) -> None:
@@ -121,11 +130,16 @@ def test_a_failing_condition_names_its_first_failing_rule(checkpoints: Checkpoin
     assert found.reasons[0]
 
 
-@pytest.mark.parametrize("failure", [WriterError("http_500"), ValueError("not the guard's schema")])
-def test_a_trusted_configuration_that_does_not_read_fails_closed(checkpoints: Checkpoints, failure: Exception) -> None:
+def test_a_trusted_configuration_that_does_not_load_fails_closed(checkpoints: Checkpoints) -> None:
     seeded(checkpoints, 94)
-    found = assessor_of(checkpoints, Reader(failure)).assess(request(checkpoints, 94))
+    found = assessor_of(checkpoints, Reader(ValueError("not the guard's schema"))).assess(request(checkpoints, 94))
     assert not found.passes
+
+
+def test_a_configuration_github_does_not_answer_leaves_the_request_to_its_lease(checkpoints: Checkpoints) -> None:
+    seeded(checkpoints, 89)
+    with pytest.raises(WriterError, match="http_500"):
+        assessor_of(checkpoints, Reader(WriterError("http_500"))).assess(request(checkpoints, 89))
 
 
 def test_no_pull_request_no_default_branch_or_stale_facts_fail_closed(checkpoints: Checkpoints) -> None:
