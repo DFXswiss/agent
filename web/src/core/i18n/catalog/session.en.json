@@ -10,6 +10,7 @@
   "children.empty": "This session has no subagents.",
   "tab.browser": "Browser",
   "orchestrator.make": "Make this session an orchestrator",
+  "menu": "Session menu",
   "orchestrator.current": "This session is one of your orchestrators.",
   "orchestrator.title": "Make this session an orchestrator",
   "orchestrator.session": "Session",

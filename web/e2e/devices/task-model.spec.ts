@@ -81,31 +81,26 @@ test('the tab "Details" changes the model of a task and clears it', async ({ pag
   // "Default": no model_id
   expect((await created).postDataJSON()).not.toHaveProperty('model_id');
   await page.getByTestId('task.tabs.details').click();
-  const chosen = page.getByTestId('task.model.chosen');
+  // the owner's select "Model" (the DFX Work design): saved at once, no sentence about the next session
+  const select = page.getByTestId('task.model.select');
   // the default entry of section 4.1 (06-web.md section 5.2b), "Default" while `task_handling` is on; the task's
-  // agent has started (the prompt started its main session), so the line names the settings' model (ADR-1012
+  // agent has started (the prompt started its main session), so the line below it names the settings' model (ADR-1012
   // section 4, `on_first_start`)
-  await expect(chosen).toHaveText(DEFAULT);
-  // what the default runs on is named in the picker, not as a sentence under the card's value (the DFX Work design)
-  await expect(page.getByTestId('task.model.chosen.order')).toHaveCount(0);
-  await page.getByTestId('task.model.change').click();
+  await expect(select).toHaveValue('');
+  await expect(select.locator('option[value=""]')).toHaveText(DEFAULT);
   await expect(page.getByTestId('task.model.select.default-order')).toHaveText(STARTED_ORDER);
-  await expect(page.getByTestId('task.model.next-turn')).toContainText("applies to the task's next session");
-  await page.getByTestId('task.model.select').selectOption('claude-sonnet-5-5');
+  await expect(page.getByTestId('task.model.next-turn')).toHaveCount(0);
   const chosenChange = page.waitForRequest(isModelChange);
-  await page.getByTestId('task.model.save').click();
+  await select.selectOption('claude-sonnet-5-5');
   expect((await chosenChange).postDataJSON()).toEqual({ model_id: 'claude-sonnet-5-5' });
-  await expect(chosen).toHaveText('Claude Sonnet 5.5');
   // after a reload the hub's task row names it
   await page.reload();
   await page.getByTestId('login.submit').click();
-  await expect(chosen).toHaveText('Claude Sonnet 5.5');
-  await page.getByTestId('task.model.change').click();
-  await page.getByTestId('task.model.select').selectOption('');
+  await expect(select).toHaveValue('claude-sonnet-5-5');
   const cleared = page.waitForRequest(isModelChange);
-  await page.getByTestId('task.model.save').click();
+  await select.selectOption('');
   expect((await cleared).postDataJSON()).toEqual({ model_id: null });
-  await expect(chosen).toHaveText(DEFAULT);
+  await expect(select).toHaveValue('');
   // a touch target of at least 44 px (06-web.md section 12.1)
-  expect((await page.getByTestId('task.model.change').boundingBox())!.height).toBeGreaterThanOrEqual(44);
+  expect((await select.boundingBox())!.height).toBeGreaterThanOrEqual(44);
 });

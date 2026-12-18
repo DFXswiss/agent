@@ -46,7 +46,8 @@ test('the form "New task" offers the three choices and sends the chosen handling
   expect((await created).postDataJSON()).toMatchObject({ handling: 'orchestrator' });
   await expect(page).toHaveURL(TASK_PATH);
   await page.getByTestId('task.tabs.details').click();
-  await expect(page.getByTestId('task.handling.current')).toHaveText('Orchestrator session');
+  // the writer's select "Task handling" names the hub's handling
+  await expect(page.getByTestId('task.handling.choice')).toHaveValue('orchestrator');
 });
 
 test('"To-do only" captures the task with its handling and starts nothing', async ({ page, baseURL }) => {
@@ -61,7 +62,7 @@ test('"To-do only" captures the task with its handling and starts nothing', asyn
   expect(body.handling).toBe('todo');
   expect(body.events).toHaveLength(1);
   await expect(page).toHaveURL(TASK_PATH);
-  await expect(page.getByTestId('task.handling.current')).toHaveText('To-do only');
+  await expect(page.getByTestId('task.handling.choice')).toHaveValue('todo');
 });
 
 test('the page "Task handling" shows the defaults, saves a preselection and goes back to the defaults', async ({

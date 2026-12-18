@@ -2523,10 +2523,17 @@ The task list links here
   the number of its sessions; the USD equivalent and the comparison value are the tab's
   (§5.2c; `GET /v1/tasks/{task}/consumption`, read as the tab reads it; left out when the hub refuses it with
   `forbidden` or `not_found`, any other failure an alert with "Reload").
-- **Fields**: the ticket fields panel of E-41 (status, urgency, person, topic, GitHub organisation, repository,
-  description) with "Edit" and the status choice for writers – the same form and requests (`TaskFields`); readers see
-  it read-only.
+- **Fields**: the ticket fields panel of E-41 as the card "About this task" of the design: the description ("No
+  description yet." while it has none), then the facts grid - Number, Workgroup, Person, GitHub organisation,
+  repository, Topic, Urgency and Ticket status - with "Edit" and the status as a select for writers – the same form and
+  requests (`TaskFields`); readers see the status as its word and no "Edit".
   On this tab the panel is not repeated below the page header.
+- **Task menu** (the head's three dots, writers only): "Edit fields" and "Add label" open the form of the card "About this
+  task" and the dialog "Labels" on this tab (`?open=fields`, `?open=labels`, which the tab forgets once it opened them),
+  "Link a pull request" opens the tab "Pull requests" with its form, and "Close task" while the hub offers it.
+- **People** (tab `people`, `ui/task-tabs/participants/`): the people of the task from what the page holds - who
+  created it, its person and who started its sessions - one row each with Name, Role and the sessions their
+  instructions started; the consumption per person is the tab "Costs".
 - **Model** (`task.model`, [ADR-641](../adr/641-choose-the-model-of-every-task.md) §§1, 3, 7): the model chosen for the
   task (`task_row.model_id`; when none is chosen the default entry of §4.1 - with `task_handling` on "Default"; the
   picker names below its default entry what it runs on, never a sentence under the card's value: for a to-do the organization's model of its handling, which its first agent takes, for a task whose agent has
@@ -2541,12 +2548,12 @@ The task list links here
   Labels come from `GET /v1/orgs/{org}/models`; a
   model the list does not name shows Claude Code's name of its ID ("Opus 4.8").
   Only the task's owner
-  (`task_row.owner_id`) "Changes" it, as a writer of the workgroup on an open task, with the select of §4.1, saved with
+  (`task_row.owner_id`) chooses it, as a writer of the workgroup on an open task, in the select "Model" of §4.1 that
+  stands in the card "Agent", saved at once with
   `PUT /v1/tasks/{task}/model` (the default entry sends `null`): the list describes the caller's own accesses and
   default, and the task runs on its owner's accesses (the hub answers anyone else `403 forbidden`).
-  The form says that
-  a change applies to the task's next session and that a session keeps the model it was started on until it ends
-  (ADR-791).
+  A change applies to the task's next session, a session keeps the model it was started on until it ends (ADR-791);
+  the card says no sentence about it.
   A list that cannot be read is
   an alert with "Reload"; a refused change is an alert in the words of the error catalog.
   Everyone but the owner sees
@@ -2680,6 +2687,7 @@ against its reference files - and the page requests nothing of this section.
 The reference files were written on the base of WM-08 and re-recorded by the DFX Work design of §12.3a, first for its class attributes only.
 The design's task page (pull request #1608) re-recorded them again with the test's own world, by a temporary copy of the test that wrote them and was removed:
 its cards with their heads, the two columns of the tab and their order, and the head reduced to the title, its sub-line and the state with the parts of the agent moved into the card "Agent", changed the structure, while no request of work management was added.
+Its second round re-recorded them once more the same way: "About this task" with the description and the facts grid (the ticket status a select for writers, its word for readers), the card "Agent" with the selects "Model" and "Task handling", the task menu with "Edit fields", "Add label" and "Link a pull request", the tab "People", and the tab "Sessions" as a table.
 The test itself only reads them.
 The parts are in
 `web/src/ui/screens/task/work/`, their reads in `web/src/core/work/` (`transitions.ts`, `resolutions.ts`,
@@ -2688,14 +2696,14 @@ blocks (§12.3c).
 
 - **Layout.**
   The page takes the whole content column on every tab, the frame of the DFX Work design (§12.3a), and is the size container of its content.
-  From 1100 px of content the content stands on the left (`task.details.content`, two thirds): the card "About this task", the fields panel without the
-  status, person, topic and GitHub (`TaskFields` with `content`) - the description, then the children
+  From 1100 px of content the content stands on the left (`task.details.content`, two thirds): the card "About this task", the fields panel
+  (`TaskFields` with `content` and `facts`) - the description, then the task's fields as the facts grid of the design
+  (`task.detail`, `DetailColumn`: no card "Details" of its own; the ticket status is the status button
+  `task.details.status` after the urgency; the agent's state is the card "Agent"), then the children
   (`task.children`), the custom fields, the links, "Start agent" -, then the card "Activity", the facts of the task (`task.details.summary` without the agent's state and the
-  creator, which the column and the status say).
-  On the right (at least 280 px): the
-  detail column (`task.detail`, the card "Details") with the status as its first item (`task.details.status`, no card
-  of its own; the agent's state is the card "Agent"), the card "Agent", the card "Labels" and the milestones (§5.2b).
-  On a phone one column: the content, then the details; nothing scrolls sideways at 390 px.
+  creator, which the facts grid says).
+  On the right (at least 280 px): the card "Agent", the card "Labels" and the milestones (§5.2b).
+  On a phone one column; nothing scrolls sideways at 390 px.
   The other tabs show their own content only (§5.2b); the status button stands on this tab.
 - **The status button** (`task.status`): the lozenge of the status (an own status by its sealed name, the category
   for a default status and for a reader without the organization key, ADR-906 §12 invariant 16).
@@ -2717,10 +2725,11 @@ blocks (§12.3c).
   the button stays focusable with `aria-disabled` and opens nothing), then the store holds the hub's row.
   A refusal (`409 conflict` with `transition`, `condition` and its codes, `hierarchy`, `moving`; `400`, `403`, `404`,
   `413`; a failure of the network) is said in words beside the button with "Dismiss" (the `Refusal` of WM-06).
-- **The detail column** (`DetailColumn`, sections in the order of `DETAIL_SECTIONS`; a later package appends its own -
-  watchers and time WM-17, sprint and points WM-21, the dates WM-22, the offer of a rule WM-15): the person with the
-  avatar, who created the task, the type, the urgency with its priority icon, the parent, the epic (an epic's colour),
-  the key, the topic, the GitHub organization and repository.
+- **The facts grid** (`DetailColumn`, sections in the order of `DETAIL_SECTIONS`; a later package appends its own -
+  watchers and time WM-17, sprint and points WM-21, the dates WM-22, the offer of a rule WM-15): the key, the workgroup,
+  the person with the avatar, the GitHub organization and repository, the topic, the urgency with its priority icon,
+  the ticket status (the status button), the type, the parent, the epic (an epic's colour) and who created the task -
+  the prototype's facts (Number, Workgroup, Person, Repository, Topic, Urgency, Ticket status) first.
   Changes of the person, the urgency and the topic stay in
   the one ticket form ("Edit").
 - **Type** (`task.type`): the type icon and name (an own type by its sealed name, by the built-in label of its level for
@@ -3046,24 +3055,28 @@ one the hub refuses (`not_found`, `forbidden`) reads "a task you cannot read".
 
 ### 5.3 Sessions tab
 
-Tree of sessions (main session, subagent children by `parent_session_id`, any depth, ADR-088) with state, device, model,
-usage; each node links to `/o/:org/s/:session`.
+Tree of sessions (main session, subagent children by `parent_session_id`, any depth, ADR-088) as the design's card
+table: Session (the name indented 16 px a level, the link to `/o/:org/s/:session`), Id (the short ID), Model, Started
+(the relative time, the exact time on demand) and Status (ring and word), and the row menu with "Start tmux" (below) and
+"Details": a sheet with the device and its reachability, the runtime, the usage, the role, who triggered the session,
+why the hub ended it, how many subagents it started, a subagent's identity and purpose.
+The table is capped at 480 px from `md` with its head in view and every row reachable by scrolling.
 The tree is flattened depth first (the depth indents a row) into a
 windowed list `task.sessions` (100 rows at first, 50 per move, at most 200 rendered); one selector delivers the task's
 sessions and their usage, rows are memoized.
 The reachability of the sessions' devices is read once for the list
 (`useDevicePresence`: pages of the device list until every shown device is found, the list ends or the hub's cap of
 10 000 is read), not per row.
-Every row, and every node of the situation view's agent tree (§4.0), shows the role of
+Every row's sheet, and every node of the situation view's agent tree (§4.0), shows the role of
 the session: the name of the rights profile it works with (its own, else its parent's, else its task's; a built-in role
 in the catalog's words; nothing without a profile, KOR-51, ADR-094 §7).
 The tab is the start tree of the task (rule
-E-61, ADR-715): every row also shows when the session started and how many subagents it started; above the tree a link
+E-61, ADR-715): every row also shows when the session started, its sheet how many subagents it started; above the tree a link
 "Who started whom in the organization" leads to the same view at the scope of the organization (§5.3a).
 
-Below every session that has not ended (`stopping`, `stopped`, `failed` have none), a subagent's as well as the main
-session, is the button "tmux starten" (KONZEPT E-56, change of 2026-12-04; ADR-544 section "Change of 2026-12-04";
-`TmuxButton`): a link `dfx-agent://open?task=<task>&session=<session>`, outside the row's link to the session detail.
+The row menu of every session that has not ended (`stopping`, `stopped`, `failed` have none), a subagent's as well as
+the main session, has "Start tmux" (KONZEPT E-56, change of 2026-12-04; ADR-544 section "Change of 2026-12-04";
+`useTmux`): it follows the link `dfx-agent://open?task=<task>&session=<session>`.
 The handler that `agent-platform window install` registered on the person's Mac opens Terminal attached to that
 session's Claude Code; the hub decides read or write there.
 When the browser keeps the focus for two seconds after the
@@ -3113,8 +3126,11 @@ View type of the UI health report: `starts`.
 
 ### 5.4 Operations tab
 
-`GET /v1/tasks/{task}/operations`, newest first; detail drawer shows transitions, decrypted params and result, with
+`GET /v1/tasks/{task}/operations`, newest first, as the design's card table: Operation (its type), State (ring and
+word), When (the relative time) and the row menu, whose "Details" opens the dialog with the operation's card (subject,
+facts, errors, who did it), its transitions (with the log time), decrypted params and result, with
 the same readable views of issue and pull request lists and of a read issue as the chat card (§5.2).
+The table is capped at 480 px from `md` with its head in view and every row reachable by scrolling.
 The rows are a windowed list `task.operations` (100 rows at first, 50 per move, at most 200 rendered); older pages
 (50 each) are loaded by "Load more" when the window reaches the loaded end.
 One selector builds the views of the task's
@@ -4593,8 +4609,8 @@ the client shows nothing of this section and sends no `handling`.
   stays; without a chosen model the hub applies the organization's role model, a preference the session prefers (not a
   required model: the owner's access fallback still applies, and any device may run the task, ADR-1012 §4).
 - **The task.**
-  The task page (tab "Details", §5.2b) shows the handling as one line; while the task has no running
-  main session a writer changes it there (`PUT /v1/tasks/{task}/handling`; the hub's `409 conflict` is shown as "only
+  The task page (tab "Details", §5.2b) shows the handling in the card "Agent": a writer chooses it in the select "Task
+  handling", saved at once (`PUT /v1/tasks/{task}/handling`; a reader sees its label and value; the hub's `409 conflict` is shown as "only
   while no session runs"; its `409 conflict` with reason `started`, "To-do only" for a task that already had a main
   session, as "a task whose agent has started cannot become a to-do again"; its `409 combination_unavailable` with reason `profile` -
   a task pinned to another agent program than Claude Code never becomes an orchestrator task, ADR-1012 §7 - as "Only a
