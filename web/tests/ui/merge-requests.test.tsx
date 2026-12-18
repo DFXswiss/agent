@@ -17,6 +17,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { I18nProvider } from '../../src/ui/i18n';
 import { MergeGrantsSection } from '../../src/ui/merges/MergeGrantsSection';
+import { MergeManagersSection } from '../../src/ui/merges/MergeManagersSection';
 import { MergeRequestSection } from '../../src/ui/merges/MergeRequestSection';
 import { MergeSections } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
 import { routes as settingsRoutes } from '../../src/ui/screens/wg-settings/routes';
@@ -104,6 +105,12 @@ function serveEmpty(t: TaskWorld) {
 }
 
 /** Selects a destructive action in its menu and confirms it (the first one on the page). */
+const MANAGERS = (t: TaskWorld) => `/v1/orgs/${t.org}/merge-managers`;
+
+function serveManagers(t: TaskWorld, managers: readonly unknown[] = [], canManage = false) {
+  t.client.on(`GET ${MANAGERS(t)}`, () => ({ managers, cut: false, can_manage: canManage }));
+}
+
 function confirmDanger(prefix: string) {
   fireEvent.click(screen.getAllByTestId(`${prefix}.actions.more`)[0]!);
   fireEvent.click(screen.getByTestId(prefix));
@@ -158,6 +165,8 @@ describe('merge through the hub', () => {
     await waitFor(() => expect(screen.getAllByTestId('merge.history.row')).toHaveLength(1));
     const [audit] = t.client.of(auditPath(t));
     expect(audit!.target).toContain('action=pr.merge_request');
+    // the hub filters the audit to the request itself
+    expect(audit!.target).toContain(`target=${REQUEST_ID}`);
     expect(onlyHub(t)).toBe(true);
   });
 
@@ -626,9 +635,10 @@ describe('review findings of the merged head 1349635', () => {
       set_by: t.me.id,
       set_at: TIME,
     };
-    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [grant], cut: false }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [grant], cut: false, can_manage: true }));
     t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => ({ frozen: false }));
-    inProviders(t, <MergeGrantsSection org={t.org} wg={t.wg} manage candidates={[t.me.id]} />);
+    serveManagers(t);
+    inProviders(t, <MergeGrantsSection org={t.org} wg={t.wg} admin={false} candidates={[t.me.id]} members={[]} />);
     // a grant without until and revoked_* is a live grant without an end
     const row = await screen.findByTestId('merge.grants.row');
     expect(row).toHaveAttribute('data-revoked', 'false');
@@ -648,9 +658,13 @@ describe('review findings of the merged head 1349635', () => {
     const t = await taskWorld();
     const first = '0193002d-0000-7000-8000-0000000000d1';
     const second = '0193002d-0000-7000-8000-0000000000d2';
-    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [], cut: false }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [], cut: false, can_manage: true }));
     t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => ({ frozen: false, set_by: null, set_at: null }));
-    inProviders(t, <MergeGrantsSection org={t.org} wg={t.wg} manage candidates={[first, second]} />);
+    serveManagers(t);
+    inProviders(
+      t,
+      <MergeGrantsSection org={t.org} wg={t.wg} admin={false} candidates={[first, second]} members={[]} />,
+    );
     const select = await screen.findByLabelText('Person');
     const options = within(select)
       .getAllByRole('option')
@@ -696,15 +710,21 @@ describe('merge grants', () => {
     ...changes,
   });
 
-  const renderGrants = (t: TaskWorld, manage: boolean) =>
-    inProviders(t, <MergeGrantsSection org={t.org} wg={t.wg} manage={manage} candidates={[t.me.id]} />);
+  // whether the reader manages grants and the freeze is the hub's answer (`can_manage`), never a prop of the page
+  const renderGrants = (t: TaskWorld) => {
+    serveManagers(t);
+    return inProviders(
+      t,
+      <MergeGrantsSection org={t.org} wg={t.wg} admin={false} candidates={[t.me.id]} members={[t.me.id]} />,
+    );
+  };
 
-  const thawed = { frozen: false, set_by: null, set_at: null };
+  const thawed = { frozen: false, set_by: null, set_at: null, can_manage: true };
 
   it('lists the grants, grants a release with its end only as a release, and revokes', async () => {
     const t = await taskWorld();
     let grants = [grant(t)];
-    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants, cut: true }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants, cut: true, can_manage: true }));
     t.client.on(`POST /v1/workgroups/${t.wg}/merge-grants`, () => {
       const added = grant(t, {
         id: '0193002d-0000-7000-8000-0000000000b2',
@@ -720,7 +740,7 @@ describe('merge grants', () => {
       return grants[0];
     });
     t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => thawed);
-    renderGrants(t, true);
+    renderGrants(t);
     expect(await screen.findAllByTestId('merge.grants.row')).toHaveLength(1);
     expect(screen.getByText('Older revoked grants are not shown.')).toBeVisible();
     fireEvent.change(screen.getByLabelText('Repository (owner/name)'), { target: { value: 'DFXswiss/agent' } });
@@ -741,26 +761,46 @@ describe('merge grants', () => {
 
   it('shows no control to whom the hub does not allow it, and the hub refusal to whom it does', async () => {
     const t = await taskWorld();
-    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [], cut: false }));
+    let manage = false;
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [], cut: false, can_manage: manage }));
     t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => ({
       frozen: true,
       set_by: t.me.id,
       set_at: TIME,
+      can_manage: manage,
     }));
-    const { unmount } = renderGrants(t, false);
+    const { unmount } = renderGrants(t);
     expect(await screen.findByTestId('merge.grants.none')).toBeVisible();
-    expect(screen.getByTestId('merge.grants.read_only')).toBeVisible();
+    expect(screen.getByTestId('merge.grants.read_only')).toHaveTextContent('Only a merge manager');
     expect(screen.queryByTestId('merge.grants.form')).toBeNull();
     // the freeze is said to every reader
     expect(await screen.findByTestId('merge.freeze')).toHaveAttribute('data-frozen', 'true');
     expect(screen.queryByTestId('merge.freeze.toggle')).toBeNull();
+    expect(screen.getByTestId('merge.freeze.read_only')).toHaveTextContent('Only a merge manager');
     unmount();
+    // the hub ended the right meanwhile: its refusal is said in words, the code on request
+    manage = true;
     t.client.on(`PUT /v1/orgs/${t.org}/merge-freeze`, () => {
-      throw new HubError('forbidden', 403);
+      throw new HubError('forbidden', 403, { reason: 'not_merge_manager' });
     });
-    renderGrants(t, true);
+    renderGrants(t);
     fireEvent.click(await screen.findByTestId('merge.freeze.toggle'));
-    expect(await screen.findByTestId('merge.freeze.failed')).toHaveAttribute('data-code', 'forbidden');
+    const failed = await screen.findByTestId('merge.freeze.failed');
+    expect(failed).toHaveAttribute('data-code', 'forbidden');
+    expect(failed).toHaveTextContent('Only a merge manager of the organization sets merge grants and the freeze');
+  });
+
+  it('takes the right from the hub, not from a role: an admin who is no merge manager gets no control', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [], cut: false }));
+    t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => ({ frozen: false }));
+    serveManagers(t);
+    inProviders(t, <MergeGrantsSection org={t.org} wg={t.wg} admin candidates={[t.me.id]} members={[t.me.id]} />);
+    // a hub that names no `can_manage` gives no control
+    expect(await screen.findByTestId('merge.grants.read_only')).toBeVisible();
+    expect(await screen.findByTestId('merge.freeze')).toBeVisible();
+    expect(screen.queryByTestId('merge.freeze.toggle')).toBeNull();
+    expect(screen.queryByTestId('merge.grants.form')).toBeNull();
   });
 
   it('says a refused grant and revoke, shows the first ten grants and names unknown persons in words', async () => {
@@ -769,7 +809,7 @@ describe('merge grants', () => {
     const many = Array.from({ length: 12 }, (_, index) =>
       grant(t, { id: `0193002d-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`, person_id: stranger }),
     );
-    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: many, cut: false }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: many, cut: false, can_manage: true }));
     t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => thawed);
     t.client.on(`POST /v1/workgroups/${t.wg}/merge-grants`, () => {
       throw new HubError('forbidden', 403);
@@ -777,7 +817,7 @@ describe('merge grants', () => {
     t.client.on(`POST /v1/workgroups/${t.wg}/merge-grants/${String(many[0]!.id)}/revoke`, () => {
       throw new HubError('forbidden', 403);
     });
-    renderGrants(t, true);
+    renderGrants(t);
     await waitFor(() =>
       expect(within(screen.getByTestId('merge.grants.list')).getAllByTestId('merge.grants.row')).toHaveLength(10),
     );
@@ -794,15 +834,15 @@ describe('merge grants', () => {
 
   it('freezes and thaws, and sends no text with the freeze', async () => {
     const t = await taskWorld();
-    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [], cut: false }));
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [], cut: false, can_manage: true }));
     t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => thawed);
+    // the answer of the change names no `can_manage`: the right read before stays
     t.client.on(`PUT /v1/orgs/${t.org}/merge-freeze`, (body) => ({
-      ...thawed,
-      ...(body as object),
+      frozen: (body as { frozen: boolean }).frozen,
       set_by: t.me.id,
       set_at: TIME,
     }));
-    renderGrants(t, true);
+    renderGrants(t);
     fireEvent.click(await screen.findByTestId('merge.freeze.toggle'));
     await waitFor(() => expect(screen.getByTestId('merge.freeze')).toHaveAttribute('data-frozen', 'true'));
     expect(t.client.of(`PUT /v1/orgs/${t.org}/merge-freeze`)[0]!.body).toEqual({ frozen: true });
@@ -821,7 +861,7 @@ describe('merge grants', () => {
       if (!up) throw new HubError('unavailable', 503);
       return thawed;
     });
-    renderGrants(t, true);
+    renderGrants(t);
     expect(await screen.findByTestId('merge.grants.failed')).toHaveAttribute('role', 'alert');
     expect(await screen.findByTestId('merge.freeze.read_failed')).toHaveAttribute('role', 'alert');
     up = true;
@@ -834,11 +874,131 @@ describe('merge grants', () => {
     t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_after: null }));
     t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [], cut: false }));
     t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => thawed);
+    serveManagers(t);
     mount(t, settingsRoutes as never, `/o/${t.org}/w/${t.wg}/settings`);
     await screen.findByTestId('wg-settings.screen');
     expect(screen.queryByTestId('merge.grants')).toBeNull();
     expect(t.client.of(`GET /v1/workgroups/${t.wg}/merge-grants`)).toHaveLength(0);
     act(() => setConfig(t.store, { features: { merge_requests: true } } as unknown as PlatformConfig));
     expect(await screen.findByTestId('merge.grants')).toBeVisible();
+  });
+});
+
+describe('merge managers', () => {
+  const MANAGER = '0193002d-0000-7000-8000-0000000000f1';
+  const OTHER = '0193002d-0000-7000-8000-0000000000f2';
+  const manager = (t: TaskWorld, changes: Record<string, unknown> = {}): Record<string, unknown> => ({
+    id: MANAGER,
+    person_id: t.me.id,
+    set_by: t.me.id,
+    set_at: TIME,
+    ended_by: null,
+    ended_at: null,
+    ...changes,
+  });
+  const renderManagers = (t: TaskWorld, admin: boolean, candidates: readonly string[] = [t.me.id, OTHER]) =>
+    inProviders(t, <MergeManagersSection org={t.org} admin={admin} candidates={candidates} />);
+
+  it('shows every reader who manages merges and whether the reader does, without a control', async () => {
+    const t = await taskWorld();
+    serveManagers(
+      t,
+      [manager(t), manager(t, { id: OTHER, person_id: OTHER, ended_by: t.me.id, ended_at: TIME })],
+      true,
+    );
+    renderManagers(t, false);
+    const rows = await screen.findAllByTestId('merge.managers.row');
+    expect(rows.map((row) => row.getAttribute('data-ended'))).toEqual(['false', 'true']);
+    expect(screen.getByTestId('merge.managers.ended.line')).toHaveTextContent('Ended');
+    expect(screen.getByTestId('merge.managers.you')).toBeVisible();
+    expect(screen.getByTestId('merge.managers.read_only')).toHaveTextContent('Only an admin');
+    expect(screen.queryByTestId('merge.managers.form')).toBeNull();
+    expect(screen.queryByTestId('merge.managers.end.actions.more')).toBeNull();
+    // the person is named in words, never by the bare ID
+    expect(screen.getByTestId('merge.managers').textContent).not.toContain(OTHER);
+  });
+
+  it('lets an admin appoint a person who is none yet, and end a right only after the confirmation', async () => {
+    const t = await taskWorld();
+    let managers = [manager(t)];
+    t.client.on(`GET /v1/orgs/${t.org}/merge-managers`, () => ({ managers, cut: false, can_manage: false }));
+    t.client.on(`POST /v1/orgs/${t.org}/merge-managers`, (body) => {
+      const added = manager(t, { id: OTHER, person_id: (body as { person_id: string }).person_id });
+      managers = [...managers, added];
+      return { manager: added };
+    });
+    t.client.on(`POST /v1/orgs/${t.org}/merge-managers/${MANAGER}/end`, () => {
+      managers = managers.map((item) => (item.id === MANAGER ? { ...item, ended_by: t.me.id, ended_at: TIME } : item));
+      return managers[0];
+    });
+    renderManagers(t, true);
+    expect(await screen.findAllByTestId('merge.managers.row')).toHaveLength(1);
+    // the form offers only persons who are no merge manager yet
+    const options = within(screen.getByTestId('merge.managers.person')).getAllByRole('option');
+    expect(options.map((option) => option.getAttribute('value'))).toEqual([OTHER]);
+    fireEvent.click(screen.getByTestId('merge.managers.save'));
+    await waitFor(() => expect(screen.getAllByTestId('merge.managers.row')).toHaveLength(2));
+    expect(t.client.of(`POST /v1/orgs/${t.org}/merge-managers`)[0]!.body).toEqual({ person_id: OTHER });
+    // ending is a destructive action named with the person, confirmed in the shared dialog
+    const menus = screen.getAllByTestId('merge.managers.end.actions.more');
+    expect(menus[0]).toHaveAccessibleName(/^End: /);
+    fireEvent.click(menus[0]!);
+    fireEvent.click(screen.getByTestId('merge.managers.end'));
+    expect(screen.getByTestId('merge.managers.end.question')).toHaveTextContent('Grants already set stay.');
+    fireEvent.click(screen.getByTestId('merge.managers.end.confirm.cancel'));
+    expect(t.client.of(`POST /v1/orgs/${t.org}/merge-managers/${MANAGER}/end`)).toHaveLength(0);
+    fireEvent.click(screen.getAllByTestId('merge.managers.end.actions.more')[0]!);
+    fireEvent.click(screen.getByTestId('merge.managers.end'));
+    fireEvent.click(screen.getByTestId('merge.managers.end.confirm.confirm'));
+    await waitFor(() => expect(screen.getAllByTestId('merge.managers.row')[0]).toHaveAttribute('data-ended', 'true'));
+    expect(t.client.of(`POST /v1/orgs/${t.org}/merge-managers/${MANAGER}/end`)[0]!.body).toEqual({});
+  });
+
+  it('says a refused appointment, a failed read, an empty list and when older ones are left out', async () => {
+    const t = await taskWorld();
+    let up = true;
+    t.client.on(`GET /v1/orgs/${t.org}/merge-managers`, () => {
+      if (!up) throw new HubError('unavailable', 503);
+      return { managers: [], cut: true };
+    });
+    t.client.on(`POST /v1/orgs/${t.org}/merge-managers`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    const { unmount } = renderManagers(t, true);
+    expect(await screen.findByTestId('merge.managers.none')).toBeVisible();
+    expect(screen.getByText('Older ended merge managers are not shown.')).toBeVisible();
+    // a hub without `can_manage` says nothing of the reader
+    expect(screen.queryByTestId('merge.managers.you')).toBeNull();
+    fireEvent.click(screen.getByTestId('merge.managers.save'));
+    expect(await screen.findByTestId('merge.managers.action_failed')).toHaveAttribute('data-code', 'forbidden');
+    unmount();
+    up = false;
+    renderManagers(t, true);
+    expect(await screen.findByTestId('merge.managers.failed')).toHaveAttribute('role', 'alert');
+  });
+
+  it('shows the first ten managers and the rest on request, and refuses an answer out of form', async () => {
+    const t = await taskWorld();
+    const many = Array.from({ length: 11 }, (_, index) =>
+      manager(t, { id: `0193002d-0000-7000-8000-0000000002${String(index).padStart(2, '0')}` }),
+    );
+    serveManagers(t, many);
+    const { unmount } = renderManagers(t, false);
+    await waitFor(() =>
+      expect(within(screen.getByTestId('merge.managers.list')).getAllByTestId('merge.managers.row')).toHaveLength(10),
+    );
+    expect(screen.getByTestId('merge.managers.all')).toHaveTextContent('Show all 11 merge managers');
+    unmount();
+    for (const bad of [
+      { managers: [manager(t, { ended_by: t.me.id })], cut: false },
+      { managers: [manager(t, { set_at: 'now' })], cut: false },
+      { managers: [], cut: false, can_manage: 'yes' },
+      { managers: [] },
+    ]) {
+      t.client.on(`GET /v1/orgs/${t.org}/merge-managers`, () => bad);
+      const view = renderManagers(t, false);
+      expect(await screen.findByTestId('merge.managers.failed')).toBeVisible();
+      view.unmount();
+    }
   });
 });

@@ -29,9 +29,10 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - `POST /v1/workgroups/{wg}/merge-grants` with `{person_id, repo, base, release, until?}`.
 - `POST /v1/workgroups/{wg}/merge-grants/{grant}/revoke` with an empty body.
 - `GET /v1/orgs/{org}/merge-freeze` and `PUT /v1/orgs/{org}/merge-freeze` with `{frozen}`: the freeze holds no text, since the hub keeps no text a person typed in the clear (ADR-1660 section 6).
-- An answer wrapped in an object of its name (`{request}`, `{grant}`) is read as well.
+- `GET /v1/orgs/{org}/merge-managers`: `{managers, cut, can_manage}`; `POST /v1/orgs/{org}/merge-managers` with `{person_id}`; `POST /v1/orgs/{org}/merge-managers/{manager}/end` with an empty body (the owner's decision of 2026-12-18, below).
+- An answer wrapped in an object of its name (`{request}`, `{grant}`, `{manager}`) is read as well.
 - One request is taken from the list, since ADR-1660 has no route of one request.
-- Its decision history is the audit the hub writes for every transition: `GET /v1/orgs/{org}/audit?action=pr.merge_request&wg={wg}&from={created_at}&limit=200`, followed along `next_before` for at most 5 pages, the rows whose `target_id` is the request, oldest first.
+- Its decision history is the audit the hub writes for every transition: `GET /v1/orgs/{org}/audit?action=pr.merge_request&wg={wg}&target={request}&from={created_at}&limit=200`, filtered by the hub to the request, followed along `next_before` for at most 5 pages, the rows whose `target_id` is the request, oldest first.
 - When the 5 pages do not reach the end, the clients say that older transitions are not shown (`history_cut`).
 - A reader the audit refuses (`forbidden`, `not_found`) still sees the request, and the clients say that the person may not read the history; a failed read is said as such, the web client with a retry.
 - Every route the clients call is one the hub registers with #1660 (`tests/platform/test_agent_parity.py`).
@@ -43,14 +44,20 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - Its `state`: `queued`, `running`, `merged`, `refused`, `failed` or `cancelled`; `merge_sha` names the merge commit of a merged one only.
 - A grant: `id`, `person_id`, `repo`, `base`, `release` (true exactly for a release base), `until`, `set_by`, `set_at`, `revoked_by`, `revoked_at`.
 - The freeze: `frozen`, `set_by`, `set_at`.
+- A merge manager: `id`, `person_id`, `set_by`, `set_at`, `ended_by`, `ended_at` (an end names its time).
+- `can_manage` of the grants, the freeze and the managers: whether the reader is a live merge manager; the clients show the controls of grants and the freeze exactly then, and a hub without it gives no control.
 - Fields the clients do not know are kept and not shown (`grant_id`, `order_id`, `policy_version`, `attempts`, `ended_at`), so a later field of the hub breaks no client.
+
+## Who manages grants and the freeze (the owner's decision of 2026-12-18)
+
+- Setting and revoking grants and freezing merges is a dedicated right, a merge manager of the organization, not `org:admin` itself; an admin of the organization appoints and ends merge managers, never a session.
+- The hub refuses a grant or freeze change of anyone else with `403 forbidden` and the reason `not_merge_manager`; the clients say it in words.
+- The agent tool: `merge managers --org`, `merge manager-set --org --person`, `merge manager-end <manager> --org`; the last two are refused in session mode.
+- The web client: the section "Merge managers" in the merge part of the workgroup settings, the list for every reader, appointing and ending for an admin, ending confirmed in the shared dialog of destructive changes.
 
 ## What is still open
 
-- A filter of the audit by its target (`target`), or a route of one request with its history, so a history of a busy workgroup is never cut after 5 pages.
 - The hub's refusal of the merge routes to a session's agent also through the generic `agent-platform api` call, which the tool's session refusal does not cover.
-- Whether the grant routes and the freeze need `org:admin` or a separate right: the task of part 4 asks for scoped policy management that is privileged separately from the other admin rights, and ADR-1660 names `org:admin`; the owner decides.
-- A field that says whether the caller may set grants and freeze (`can_manage`), so a client shows those controls exactly to whom the hub allows them, whichever right it is; until then they show to the admins of the organization.
 - The reason codes of ADR-1660 as a closed list in `contracts/enums/`; the clients have words for each, and an unknown code is shown as "another reason" with the code on request.
   - Before a request is taken: `no_grant`, `stale_head`, `base_mismatch`, `not_open`, `frozen`, `duplicate`, `idempotency_mismatch`.
   - Before the write: `rights_lost`, `grant_revoked`, `switch_off`, `order_ended`, `pull_unknown`, `policy_changed`, `assessment_unavailable`, `assessment_failed`, `cancelled`.

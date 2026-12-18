@@ -3,19 +3,21 @@
 // switch `merge_requests` on. Every reader sees who may ask the hub to merge which repository into which base, and
 // whether merges are frozen; nothing is granted by a role or by GitHub.
 //
-// Setting and revoking a grant and freezing merges is a separate right the hub decides (ADR-1660 names `org:admin`;
-// the owner may give it a right of its own): the controls are shown to `manage`, which the settings page passes as
-// the hub's answer of who may manage merges (today the admins of the organization), and the hub refuses everyone else.
+// Setting and revoking a grant and freezing merges is the right of a merge manager of the organization, a dedicated
+// right an admin gives and ends (the owner's decision of 2026-12-18, amending ADR-1660; `MergeManagersSection`): the
+// controls are shown when the hub says so (`can_manage` of the grants and of the freeze), never by a role the browser
+// reads itself, and the hub refuses everyone else with the reason `not_merge_manager`, shown in words.
 // A grant for a release base (`staging`, `main`) is a release grant, said so beside the form.
 import { useCallback, useEffect, useId, useState } from 'react';
 import { type GrantList, listGrants, loadFreeze, revokeGrant, setFreeze, setGrant } from '../../core/merges/api';
 import { isBranch, isReleaseBase, type MergeFreeze, type MergeGrant } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
-import { NameWithId } from '../calm/NameWithId';
 import { OVERVIEW_LIMIT, OverviewList } from '../calm/Overview';
 import { Disclosure } from '../calm/Disclosure';
 import { TimeLabel } from '../calm/TimeLabel';
 import { ConfirmDanger } from './ConfirmDanger';
+import { MergeManagersSection } from './MergeManagersSection';
+import { type ChangeFailure, ChangeFailed, changeFailure, PersonName } from './parts';
 import type { RowProps } from '../lists/WindowedList';
 import { useI18n } from '../i18n';
 import { knownPersonName } from '../names/names';
@@ -43,24 +45,6 @@ interface GrantItem {
 }
 
 const grantKey = (item: GrantItem): string => item.grant.id;
-
-/** The name of a person, or the words for one whose name the browser does not know (calm pages C9: never the bare
- *  ID); the ID only on demand, behind the shared copy control. */
-export function PersonName({
-  org,
-  id,
-  testId,
-}: {
-  readonly org: string;
-  readonly id: string;
-  readonly testId: string;
-}) {
-  const { t } = useI18n();
-  const directory = useDirectory(org, true);
-  const known = knownPersonName(t, directory, id);
-  if (known !== undefined) return <span data-testid={testId}>{known}</span>;
-  return <NameWithId name={t('names.person.unknown')} id={id} testId={testId} />;
-}
 
 function GrantRow({ item }: RowProps<GrantItem>) {
   const { org, grant, manage, busy, onRevoke } = item;
@@ -231,12 +215,13 @@ function GrantForm({
   );
 }
 
-function Freeze({ org, manage }: { readonly org: string; readonly manage: boolean }) {
+/** The freeze; its switch is shown to a merge manager (the hub's `can_manage` of the freeze). */
+function Freeze({ org }: { readonly org: string }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const [freeze, setFreezeState] = useState<Load<MergeFreeze>>({ kind: 'loading' });
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState<ChangeFailure | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     let live = true;
@@ -252,9 +237,15 @@ function Freeze({ org, manage }: { readonly org: string; readonly manage: boolea
     setBusy(true);
     setFailed(null);
     try {
-      setFreezeState({ kind: 'ready', value: await setFreeze(app.tasks, org, frozen) });
+      const value = await setFreeze(app.tasks, org, frozen);
+      // an answer without `can_manage` keeps the reader's right as it was read
+      setFreezeState((before) => {
+        const known = before.kind === 'ready' ? before.value.can_manage : undefined;
+        const kept = value.can_manage === undefined && known !== undefined ? { can_manage: known } : {};
+        return { kind: 'ready', value: { ...value, ...kept } };
+      });
     } catch (caught) {
-      setFailed(requestErrorCode(caught));
+      setFailed(changeFailure(caught));
     } finally {
       setBusy(false);
     }
@@ -276,13 +267,14 @@ function Freeze({ org, manage }: { readonly org: string; readonly manage: boolea
       </div>
     );
   const { frozen } = freeze.value;
+  const manage = freeze.value.can_manage === true;
   return (
     <div className="flex flex-col gap-2" data-testid="merge.freeze" data-frozen={frozen}>
       <h4 className="text-sm font-semibold">{t('merge.freeze.title')}</h4>
       <p role="status" className={`text-sm ${frozen ? 'text-red-800' : 'text-gray-800'}`}>
         {t(frozen ? 'merge.freeze.on' : 'merge.freeze.off')}
       </p>
-      {manage && (
+      {manage ? (
         <button
           type="button"
           className={BUTTON}
@@ -292,12 +284,12 @@ function Freeze({ org, manage }: { readonly org: string; readonly manage: boolea
         >
           {t(frozen ? 'merge.freeze.unset' : 'merge.freeze.set')}
         </button>
-      )}
-      {failed !== null && (
-        <p role="alert" className="text-sm text-red-800" data-testid="merge.freeze.failed" data-code={failed}>
-          {t('merge.failed')}
+      ) : (
+        <p className="text-sm text-gray-700" data-testid="merge.freeze.read_only">
+          {t('merge.freeze.read_only')}
         </p>
       )}
+      {failed !== null && <ChangeFailed failure={failed} testId="merge.freeze.failed" />}
     </div>
   );
 }
@@ -305,22 +297,27 @@ function Freeze({ org, manage }: { readonly org: string; readonly manage: boolea
 export function MergeGrantsSection({
   org,
   wg,
-  manage,
+  admin,
   candidates,
+  members,
 }: {
   readonly org: string;
   readonly wg: string;
-  /** Whether the person may set and revoke grants and freeze merges (module comment); the hub decides again. */
-  readonly manage: boolean;
+  /** Whether the reader is an admin of the organization, who gives and ends the right of a merge manager. */
+  readonly admin: boolean;
   /** The persons a grant may name: the members with write access to the workgroup (ADR-1660 section 2). */
   readonly candidates: readonly string[];
+  /** The persons who may become merge managers: the members of the organization. */
+  readonly members: readonly string[];
 }) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const headingId = useId();
   const [grants, setGrants] = useState<Load<GrantList>>({ kind: 'loading' });
   const [busy, setBusy] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState<ChangeFailure | null>(null);
+  // the hub's answer whether the reader is a merge manager; never a role of the browser's own
+  const manage = grants.kind === 'ready' && grants.value.canManage;
   const read = useCallback(() => {
     listGrants(app.tasks, wg).then(
       (value) => setGrants({ kind: 'ready', value }),
@@ -335,7 +332,7 @@ export function MergeGrantsSection({
       await work();
       read();
     } catch (caught) {
-      setFailed(requestErrorCode(caught));
+      setFailed(changeFailure(caught));
     } finally {
       setBusy(false);
     }
@@ -383,16 +380,15 @@ export function MergeGrantsSection({
           }
         />
       ) : (
-        <p className="text-sm text-gray-700" data-testid="merge.grants.read_only">
-          {t('merge.grants.read_only')}
-        </p>
+        grants.kind === 'ready' && (
+          <p className="text-sm text-gray-700" data-testid="merge.grants.read_only">
+            {t('merge.grants.read_only')}
+          </p>
+        )
       )}
-      {failed !== null && (
-        <p role="alert" className="text-sm text-red-800" data-testid="merge.grants.action_failed" data-code={failed}>
-          {t('merge.failed')}
-        </p>
-      )}
-      <Freeze org={org} manage={manage} />
+      {failed !== null && <ChangeFailed failure={failed} testId="merge.grants.action_failed" />}
+      <Freeze org={org} />
+      <MergeManagersSection org={org} admin={admin} candidates={members} />
     </section>
   );
 }

@@ -40,7 +40,7 @@ import { useI18n } from '../i18n';
 import { useDirectory, useOrgView } from '../screens/tasks/hooks';
 import { useAppEnv } from '../shell/context';
 import { ConfirmDanger } from './ConfirmDanger';
-import { PersonName } from './MergeGrantsSection';
+import { PersonName } from './parts';
 import '../../core/i18n/lazy/merge';
 
 const BUTTON =
