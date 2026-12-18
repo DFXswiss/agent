@@ -1297,7 +1297,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("detail", J),
         ("recorded_at", TS),
     ],
-    # the runs of the recorded GitHub writes (ADR-1661 step 5, migration 20261218193536_core_pull_intent_run)
+    # the runs of the recorded GitHub writes (ADR-1661 step 5, migration 20261218193540_core_pull_intent_run)
     "core_pull_intent_run": [
         ("id", U),
         ("org_id", U),
@@ -3610,7 +3610,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("core_pull_intent", "(repo_id, number, head_sha, recorded_at)"),
         ("core_pull", "(closed_at, repo_id, number) WHERE (state <> 'open'::text)"),
         ("core_pull", "(repo_id, number) WHERE (state = 'open'::text)"),
-        # ADR-1661 step 5, migrations 20261218193536_core_pull_intent_run and 20261218193537_core_pull_intent_recorded
+        # ADR-1661 step 5, migrations 20261218193540_core_pull_intent_run and 20261218193541_core_pull_intent_recorded
         ("core_pull_intent_run", "(org_id, key)"),
         ("core_pull_intent", "(recorded_at, org_id, key)"),
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement

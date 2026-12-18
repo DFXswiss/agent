@@ -222,7 +222,7 @@ def test_a_closed_pull_request_is_cancelled_once_within_the_window(
     _pull(owner, repo, 7, state="closed", closed_at=FIXED - timedelta(minutes=5))
     _pull(owner, repo, 8, state="merged", closed_at=FIXED - store.ENDED_WINDOW - timedelta(minutes=1))
     assert jobs.sweep(_context(hub_pool, clock)) == {"planned": 1, "recorded": 1}
-    assert _intents(owner) == [("ci_cancel", HEAD, {"reason": "pull_closed"})]
+    assert _intents(owner) == [("ci_cancel", HEAD, {"cycle": "0", "reason": "pull_closed"})]
     jobs.sweep(_context(hub_pool, clock))
     assert len(_intents(owner)) == 1
 

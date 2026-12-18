@@ -125,6 +125,7 @@ The differences that matter for one decision:
 - D-4: the guards pinned at older revisions are either moved to one revision or removed with the approval gate in their place (ADR-871 phase 3); until then `guard_divergence` shows each head on which they disagree with the hub's count.
 - D-5: the hub's facts carry no model of Review 2, so the policy's `review2_model` (ADR-1153) is checked by `github.merge` and the merge attempt only, not by the assessment.
 - D-6: the hub's facts do not carry the status contexts a base's ruleset requires, such as `release gate` of `main`; a release whose gate has not posted yet can be assessed `person`, so until the facts carry them the release gate is enforced by the ruleset of `main` and the person who orders the merge.
+  Closed by [ADR-1688](1688-the-merge-executor-decides-with-the-merge-assessment.md): the facts carry the state of every check the rulesets of the base require, and the release stages hold until it passed (rule `release_gate`).
 
 ## Consequences
 

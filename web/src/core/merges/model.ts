@@ -18,6 +18,7 @@ export const RELEASE_BASES: readonly string[] = ['staging', 'main'];
  *  Any other code is "another reason" with the code on request. */
 export const REASONS = [
   'no_grant',
+  'not_merge_manager',
   'stale_head',
   'base_mismatch',
   'not_open',
@@ -183,16 +184,49 @@ export function isMergeGrant(value: unknown): value is MergeGrant {
   );
 }
 
-/** The merge freeze of an organization (ADR-1660 section 6): on or off, who set it and when; it holds no text. */
+/** The merge freeze of an organization (ADR-1660 section 6): on or off, who set it and when; it holds no text.
+ *  `can_manage`: whether the reader is a merge manager who may set it (the hub's answer; absent on a hub before the
+ *  merge-manager right). */
 export interface MergeFreeze {
   readonly frozen: boolean;
   readonly set_by: string | null;
   readonly set_at: string | null;
+  readonly can_manage?: boolean;
 }
+
+/** The hub's `can_manage` is absent or a boolean, never another value. */
+export const isCanManage = (value: unknown): boolean => value === undefined || typeof value === 'boolean';
 
 export function isMergeFreeze(value: unknown): value is MergeFreeze {
   if (!isRecord(value) || typeof value.frozen !== 'boolean') return false;
-  return orNull(value.set_by ?? null, isId) && orNull(value.set_at ?? null, isTime);
+  return orNull(value.set_by ?? null, isId) && orNull(value.set_at ?? null, isTime) && isCanManage(value.can_manage);
+}
+
+/** A merge manager of an organization: a person who sets merge grants and the freeze, a dedicated right an admin
+ *  gives and ends (the owner's decision of 2026-12-18, amending ADR-1660); ended, never deleted. */
+export interface MergeManager {
+  readonly id: string;
+  readonly person_id: string;
+  readonly set_by: string;
+  readonly set_at: string;
+  readonly ended_by: string | null;
+  readonly ended_at: string | null;
+}
+
+export function isMergeManager(value: unknown): value is MergeManager {
+  if (!isRecord(value)) return false;
+  const endedBy = value.ended_by ?? null;
+  const endedAt = value.ended_at ?? null;
+  return (
+    isId(value.id) &&
+    isId(value.person_id) &&
+    isId(value.set_by) &&
+    isTime(value.set_at) &&
+    orNull(endedBy, isId) &&
+    orNull(endedAt, isTime) &&
+    // an end names its time
+    (endedBy === null || endedAt !== null)
+  );
 }
 
 /** Whether a request still waits or runs (the live progress reads it again). */

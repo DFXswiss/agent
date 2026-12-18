@@ -185,6 +185,7 @@ def _inputs(repo: Repo, head_ref: str, base_ref: str, facts: Facts | None, **ext
         conditions=extra.pop("conditions", Conditions()),
         unread=extra.pop("unread", None),
         guard_pin=repo.guard_pin,
+        release_gate=extra.pop("release_gate", None),
     )
 
 
@@ -238,12 +239,25 @@ def _feature_cases(repo: Repo) -> Iterator[Case]:
 def _release_cases(repo: Repo, pairs: tuple[tuple[str, str], ...]) -> Iterator[Case]:
     for head, base in pairs:
         stage = f"{head}_to_{base}"
-        yield Case(f"release_{stage}_green", _inputs(repo, head, base, release_facts(repo)))
-        yield Case(f"release_{stage}_bot_draft", _inputs(repo, head, base, release_facts(repo, draft=True)))
-        yield Case(f"release_{stage}_checks_pending", _inputs(repo, head, base, release_facts(repo, checks="pending")))
-        yield Case(f"release_{stage}_conflict", _inputs(repo, head, base, release_facts(repo, mergeable=False)))
-        yield Case(f"release_{stage}_fork", _inputs(repo, head, base, release_facts(repo, fork=True)))
-        yield Case(f"release_{stage}_stale", _inputs(repo, head, base, None, unread="read_failed"))
+        # `main` requires its release gate where the repository has one; `staging` requires no status (ADR-1688)
+        gate = "success" if base == "main" else "none"
+
+        def release(
+            facts: Facts | None, *, gate: str | None = gate, head: str = head, base: str = base, **extra: Any
+        ) -> Inputs:
+            return _inputs(repo, head, base, facts, release_gate=gate, **extra)
+
+        yield Case(f"release_{stage}_green", release(release_facts(repo)))
+        yield Case(f"release_{stage}_bot_draft", release(release_facts(repo, draft=True)))
+        yield Case(f"release_{stage}_checks_pending", release(release_facts(repo, checks="pending")))
+        yield Case(f"release_{stage}_conflict", release(release_facts(repo, mergeable=False)))
+        yield Case(f"release_{stage}_fork", release(release_facts(repo, fork=True)))
+        yield Case(f"release_{stage}_stale", release(None, unread="read_failed"))
+        yield Case(f"release_{stage}_gate_unread", release(release_facts(repo), gate=None))
+        if base == "main":
+            yield Case(f"release_{stage}_gate_pending", release(release_facts(repo), gate="pending"))
+            yield Case(f"release_{stage}_gate_missing", release(release_facts(repo), gate="missing"))
+            yield Case(f"release_{stage}_gate_failed", release(release_facts(repo), gate="failure"))
 
 
 def _off_path_cases(repo: Repo) -> Iterator[Case]:
@@ -274,7 +288,7 @@ def _special_cases(repo: Repo) -> Iterator[Case]:
     )
     yield Case(
         "policy_unloaded_release",
-        _inputs(repo, "staging", "main", release_facts(repo), policy=None),
+        _inputs(repo, "staging", "main", release_facts(repo), policy=None, release_gate="success"),
     )
 
 
