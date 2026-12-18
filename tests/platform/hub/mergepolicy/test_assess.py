@@ -284,10 +284,21 @@ def test_the_wishes_of_ready_and_dispatch_follow_auto_merge() -> None:
     assert (dispatch.ready, dispatch.dispatch) == (False, True)
 
 
+GUARDED = load(
+    {
+        **SHIPPED,
+        "repositories": [*SHIPPED["repositories"], "example/*"],
+        "a38": {**SHIPPED["a38"], "inline": ["DFXswiss/agent"], "guard_removed": ["DFXswiss/agent"]},
+    }
+)
+"""The shipped policy as before the hub-only merge of 2026-12-18: `APP` still judged by its guard's status, the case of
+every repository whose guard still runs."""
+
+
 def test_the_guard_divergence_is_observed_only_for_a_guard_status() -> None:
-    passes = assess(_inputs(facts=feature_facts(APP, review2="missing")))
-    fails = assess(_inputs(facts=feature_facts(APP, guard="failure")))
-    pending = assess(_inputs(facts=feature_facts(APP, guard="pending")))
+    passes = assess(_inputs(policy=GUARDED, facts=feature_facts(APP, review2="missing")))
+    fails = assess(_inputs(policy=GUARDED, facts=feature_facts(APP, guard="failure")))
+    pending = assess(_inputs(policy=GUARDED, facts=feature_facts(APP, guard="pending")))
     agent = assess(_inputs(repo=AGENT.name, config=AGENT.config(), facts=feature_facts(AGENT, review2="missing")))
     assert passes.observations == fails.observations == ("guard_divergence",)
     assert pending.observations == agent.observations == ()
@@ -311,7 +322,37 @@ def test_without_facts_the_verdict_is_unknown() -> None:
 
 
 def _release(**changes: Any) -> Inputs:
-    return _inputs(**{"head_ref": "staging", "base_ref": "main", "facts": release_facts(APP), **changes})
+    release = {"head_ref": "staging", "base_ref": "main", "facts": release_facts(APP), "release_gate": "success"}
+    return _inputs(**{**release, **changes})
+
+
+@pytest.mark.parametrize(
+    ("gate", "outcome", "verdict"),
+    [
+        ("success", "pass", "person"),
+        ("none", "not_applicable", "person"),
+        ("pending", "fail", "wait"),
+        ("missing", "fail", "wait"),
+        ("failure", "fail", "wait"),
+        (None, "unknown", "wait"),
+        ("other", "unknown", "wait"),
+    ],
+)
+def test_the_release_gate_of_the_base_holds_a_release(gate: str | None, outcome: str, verdict: str) -> None:
+    """ADR-1688 (closes ADR-1658 D-6): the checks the rulesets of the base require, such as `release gate` of `main`,
+    hold a release until they passed; a state the hub did not read never passes."""
+    found = assess(_release(release_gate=gate))
+    rule = found.rule("release_gate")
+    assert rule is not None
+    assert (rule.outcome, found.verdict) == (outcome, verdict)
+    if outcome == "unknown":
+        assert rule.explanation == "The hub did not read the checks the base requires."
+    if verdict == "wait":
+        assert found.first_failing == "release_gate"
+
+
+def test_the_feature_stage_asks_no_release_gate() -> None:
+    assert assess(_inputs(release_gate="failure")).rule("release_gate") is None
 
 
 def test_a_green_release_needs_a_person_and_never_merges_unattended() -> None:
@@ -325,7 +366,7 @@ def test_a_green_release_needs_a_person_and_never_merges_unattended() -> None:
 
 
 def test_a_release_to_staging_observes_the_policys_agent_merge() -> None:
-    found = assess(_inputs(head_ref="develop", base_ref="staging", facts=release_facts(APP)))
+    found = assess(_inputs(head_ref="develop", base_ref="staging", facts=release_facts(APP), release_gate="none"))
     assert (found.stage, found.verdict, found.observations) == ("release_staging", "person", ("policy_merge_agent",))
 
 
@@ -448,7 +489,8 @@ def test_main_direct_into_another_base_is_off_path() -> None:
 
 
 def test_provenance_names_every_trusted_input() -> None:
-    found = assess(_inputs(guard_pin="b" * 40))
+    found = assess(_inputs(policy=GUARDED, guard_pin="b" * 40, facts=feature_facts(APP, guard_source="status")))
+    assert assess(_inputs()).provenance["guard_source"] == "approval"  # the shipped policy: `APP`'s guard is retired
     assert found.provenance == {
         "profile_reason": "a38.exclude names staging and main: the path runs through staging",
         "default_branch": "develop",

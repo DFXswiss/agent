@@ -122,7 +122,9 @@
 # well, and the newest of both decides: there the suite's jobs `<suite> / ...` of the latest attempt decide once the
 # suite ended (its job `report <suite>` started, or the run ended) - while it runs the status shows `queued` or how many
 # of its jobs are done and how many did not pass - and a failed or cancelled job links its own log. A re-run of failed
-# jobs is a new attempt of the same run and is judged again.
+# jobs is a new attempt of the same run and is judged again. A run of the sharded suite platform-web-e2e passes only
+# with every job of REQUIRED_JOBS (its job of the unit coverage, each shard of its matrix and its job `merge`) present
+# and green; a skipped, cancelled or missing shard is `failure`.
 #
 # Records: a record is a comment on the pull request that holds exactly one `<!-- A38-RELEASE-RECORD:v1
 # {"kind":"release-review"|"cloudflare-security-review","head":"<40-char sha>","result":"pass"|"fail"} -->` with exactly
@@ -210,6 +212,17 @@ jobs:
               "platform-runner.yml": "platform-runner",
               "platform-web.yml": "platform-web",
               "platform-web-e2e.yml": "platform-web-e2e",
+          }
+          # The jobs a run of a suite must hold besides "every job succeeded" (by suite name; in a run of the release
+          # suites each as `<suite> / <job>`): the sharded end-to-end suite names its job of the unit coverage, every
+          # shard of its matrix (web/e2e/shards/plan.ts) and its job `merge`, so a run without one of them - a shard
+          # taken out of the matrix, a job GitHub did not create - never passes.
+          REQUIRED_JOBS = {
+              "platform-web-e2e": (
+                  "e2e unit coverage", "e2e volume-1", "e2e volume-2", "e2e volume-3", "e2e volume-mobile-1",
+                  "e2e volume-mobile-2", "e2e volume-mobile-3", "e2e devices-1", "e2e devices-2", "e2e mobile-devices",
+                  "e2e mobile-iphone-devices", "e2e main-1", "e2e main-2", "e2e performance", "e2e merge",
+              ),
           }
           KINDS = {"release-review": "release review", "cloudflare-security-review": "Cloudflare security review"}
           RESULTS = ("pass", "fail")
@@ -613,7 +626,15 @@ jobs:
                   if job.get("conclusion") != "success":
                       text = f"failed: {job.get('conclusion')}; {RERUN}"
                       return item(name, context, "failure", text, url, kind, not_passed(jobs))
+              absent = missing_jobs(name, [str(job.get("name") or "") for job in jobs])
+              if absent:
+                  return item(name, context, "failure", f"failed: no job {absent[0]}; {RERUN}", url, kind)
               return item(name, context, "success", f"passed (attempt {attempt})", url, kind)
+
+
+          def missing_jobs(name, names):
+              """The jobs of `REQUIRED_JOBS` a run of the suite `name` lacks (`names`: its job names)."""
+              return [job for job in REQUIRED_JOBS.get(name, ()) if job not in names]
 
 
           def called_item(repo, run, name, context, cache):
@@ -639,6 +660,9 @@ jobs:
                   if job.get("conclusion") != "success":
                       text = f"failed: {job.get('conclusion')}; {RERUN}"
                       return item(name, context, "failure", text, job.get("html_url") or url, failed=not_passed(mine))
+              absent = missing_jobs(name, [str(job.get("name") or "")[len(f"{name} / "):] for job in mine])
+              if absent:
+                  return item(name, context, "failure", f"failed: no job {absent[0]}; {RERUN}", url)
               return item(name, context, "success", f"passed (attempt {attempt})", url)
 
 
