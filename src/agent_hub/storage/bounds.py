@@ -529,6 +529,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per merge a person or the hub asked for, at most one live per pull request (ADR-1660)",
         ),
         "merge_freeze": ("latest", "one per organization: its merge freeze (ADR-1660)"),
+        "merge_manager": (
+            "entity",
+            "the merge managers an admin appointed for an organization, at most 100 live (ADR-1660, 2026-12-18)",
+        ),
         "pr_involvement": (
             "entity",
             "one per succeeded operation that touched a pull request, or per request of a person",

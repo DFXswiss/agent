@@ -1,5 +1,6 @@
 {
   "frozen": false,
   "set_by": null,
-  "set_at": null
+  "set_at": null,
+  "can_manage": false
 }

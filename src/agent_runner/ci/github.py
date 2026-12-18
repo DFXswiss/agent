@@ -81,8 +81,11 @@ written anywhere and never leave the controller.
   /repos/{repo}/contents/.github/pr-guard.json?ref=<default branch>`, read with the guard's loader
   (`agent_cli.pr_guard_config.load_pr_guard_config`) -> the file names of `lifecycle.light_workflows`, None without the
   file or the key; a file the guard's schema refuses is `config_invalid`;
-- `light_started`: `GET /repos/{repo}/actions/workflows/<workflow>/runs?head_sha=<sha>` -> whether that light workflow
-  has a run on the head (`404`: none);
+- `first_review_at`: the reads of `first_review` -> when the oldest comment it counts for the head was posted;
+- `light_started`: `GET /repos/{repo}/actions/workflows/<workflow>/runs?head_sha=<sha>&created=>=<Review 1 time>` ->
+  whether that light workflow has a run on the head created since its Review 1 comment (`404`: none);
+- `head_of`: `GET /repos/{repo}/pulls/{number}` -> the pull request's current head, read right before each light
+  dispatch;
 - `workflow_inputs`: `GET /repos/{repo}/contents/.github/workflows/<workflow>?ref=<sha>` -> the inputs its
   `workflow_dispatch` declares at the head (`light.dispatch_inputs`), None for a missing file or one without
   `workflow_dispatch`;
@@ -875,17 +878,30 @@ class AppGitHub:
         """Whether a comment of pull request `number` is the defect-free Review 1 of `sha` as the A38 guard counts it
         (module docstring, spec 16 section 18.6) and whose machine block names exactly `sha` (`_block_ok`): the guard's
         verdict alone would also count a Review 1 of an ancestor after markdown-only or empty commits."""
+        return await self._first_review_posted(repository, number, sha) is not None
 
-        async def read(client: GitHubClient) -> bool:
+    async def first_review_at(self, repository: Repository, number: int, sha: str) -> float | None:
+        """When the oldest comment `first_review` counts for `sha` was posted (Unix seconds), None when there is none
+        (or its time does not read): the light path counts only a workflow run created since then as started
+        (`light_started`), so a run of an earlier dispatch that landed on this head and failed its head check never
+        stands for this head's light checks."""
+        posted = await self._first_review_posted(repository, number, sha)
+        return None if posted is None else _time(posted)
+
+    async def _first_review_posted(self, repository: Repository, number: int, sha: str) -> str | None:
+        """`created_at` of the oldest comment of pull request `number` that counts as the defect-free Review 1 of `sha`
+        (`first_review`), None when none counts."""
+
+        async def read(client: GitHubClient) -> str | None:
             items = await client.items(f"/repos/{repository.repo}/issues/{number}/comments", max_pages=COMMENT_PAGES)
             loop = asyncio.get_running_loop()
             candidates = [
                 comment for comment in map(_comment, items) if comment is not None and _block_ok(comment[0], sha)
             ]
             if not candidates:
-                return False
+                return None
             author = await _author(client, repository.repo, number)
-            for body, poster, posted_at in candidates:
+            for body, poster, posted_at in candidates:  # oldest first, as GitHub lists the comments
                 if poster != author:
                     continue  # the numeric GitHub user ID of the pull request's author, never the login
                 try:
@@ -903,10 +919,10 @@ class AppGitHub:
                 except GuardError:
                     continue  # the guard could not read a fact: this comment does not count now
                 if not verdict.reasons and verdict.run == "first" and verdict.head == sha:
-                    return True
-            return False
+                    return posted_at
+            return None
 
-        found: bool = await self._call(repository, read)
+        found: str | None = await self._call(repository, read)
         return found
 
     async def series(self, repository: Repository, ref: str) -> tuple[migration_numbers.Series, ...]:
@@ -1061,17 +1077,20 @@ class AppGitHub:
         found: tuple[str, ...] | None = await self._call(repository, read)
         return found
 
-    async def light_started(self, repository: Repository, workflow: str, sha: str) -> bool:
-        """Whether the workflow has a run on the commit `sha` (`GET …/actions/workflows/<workflow>/runs?head_sha=`):
-        dispatched before, by this controller before a restart or a failed later step, or by a person; a missing
-        workflow (`404`) has none."""
+    async def light_started(self, repository: Repository, workflow: str, sha: str, since: float) -> bool:
+        """Whether the workflow has a run on the commit `sha` created at or after `since`, the time of the head's
+        Review 1 comment (`GET …/actions/workflows/<workflow>/runs?head_sha=<sha>&created=>=<since>`): dispatched for
+        this head before, by this controller before a restart or a failed later step, or by a person. A run created
+        before that comment - a dispatch for the previous head that landed on this commit after a push and failed its
+        head check - does not count. A missing workflow (`404`) has none."""
+        created = f">={_iso(datetime.fromtimestamp(since, UTC))}"
 
         async def read(client: GitHubClient) -> bool:
             try:
                 answer = await client.request(
                     "GET",
                     f"/repos/{repository.repo}/actions/workflows/{workflow}/runs",
-                    params={"head_sha": sha, "per_page": 1},
+                    params={"head_sha": sha, "created": created, "per_page": 1},
                 )
             except GitHubError as error:
                 if error.kind == "not_found":
@@ -1080,6 +1099,19 @@ class AppGitHub:
             return _count(answer) > 0
 
         found: bool = await self._call(repository, read)
+        return found
+
+    async def head_of(self, repository: Repository, number: int) -> str | None:
+        """The current head commit of pull request `number` (`GET /repos/{repo}/pulls/{number}`), read right before a
+        light dispatch; None when the answer names none."""
+
+        async def read(client: GitHubClient) -> str | None:
+            answer = await client.request("GET", f"/repos/{repository.repo}/pulls/{number}")
+            head = answer.data.get("head") if isinstance(answer.data, dict) else None
+            sha = head.get("sha") if isinstance(head, dict) else None
+            return sha if isinstance(sha, str) and SHA.fullmatch(sha) is not None else None
+
+        found: str | None = await self._call(repository, read)
         return found
 
     async def workflow_inputs(self, repository: Repository, workflow: str, sha: str) -> frozenset[str] | None:

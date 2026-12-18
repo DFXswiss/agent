@@ -170,9 +170,9 @@ the device state names the rule `test_rule`, and the runner refuses a `workvm_ex
 `params_invalid` and a pointer to `test.run`. Off, the device state names `test_rule` null and the runner checks
 nothing. No route is behind it."""
 MERGE_REQUESTS = "merge_requests"
-"""Merge grants, merge requests and the merge freeze of the hub (ADR-1660, `agent_hub.merging`): the eight routes of
-`agent_hub.merging.routes`. Off, none of them exists; the tables stay. Nothing merges through them while
-`merge_executor` is off."""
+"""Merge grants, merge requests, merge managers and the merge freeze of the hub (ADR-1660, `agent_hub.merging`): the
+eleven routes of `agent_hub.merging.routes` and the filter `target` of `GET /v1/orgs/{org}/audit` (owner decision of
+2026-12-18). Off, none of them exists; the tables stay. Nothing merges through them while `merge_executor` is off."""
 MERGE_EXECUTOR = "merge_executor"
 """The hub's single merge executor (ADR-1660 sections 4 and 7): the job `merging.execute`. Where it is on, it still
 claims nothing until the hub holds its own write credential (ADR-1316 D-1)."""
