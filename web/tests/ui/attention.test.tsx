@@ -1865,10 +1865,26 @@ describe('a calm landing page and the sub-page of a situation (ADR-796)', () => 
   });
 });
 
+/** The hub's counters with `waiting` tasks of the reader in the states "Waiting" and "Waiting for merge" (the list of
+ *  Home's card "Waiting for you", whose number the badge of Home shows). */
+const waitingCounts = (waiting: number) => ({
+  by_status: { todo: 0, inProgress: waiting, completed: 0 },
+  by_urgency: { low: 0, normal: waiting, high: 0, urgent: 0 },
+  by_overview: { working: 0, waiting, no_agent: 0 },
+  by_situation: { answer: 0, person: 0, merge: 0, decision: 0, stuck: 0, paused: 0, result: 0, todo: 0, working: 0 },
+  total: waiting,
+});
+
 describe('badge and notifications', () => {
-  it('shows the decisions waiting for the user next to Home (sidebar, row and bottom bar)', async () => {
+  it('shows next to Home the number of Home\'s card "Waiting for you", from the hub (sidebar and bottom bar)', async () => {
     const t = await taskWorld();
-    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => ({ ...SUMMARY, needs_decision_mine: 0 }));
+    let waiting = 0;
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) => {
+      // the list of the card: the reader's tasks in the overview `waiting`
+      expect(target).toContain('mine=');
+      expect(target).toContain('overview=waiting');
+      return waitingCounts(waiting);
+    });
     setActiveOrg(t.store, t.org);
     render(
       wrap(
@@ -1879,21 +1895,25 @@ describe('badge and notifications', () => {
         </MemoryRouter>,
       ),
     );
-    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/attention/summary`)).toHaveLength(1));
+    await waitFor(() => expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`).length).toBeGreaterThan(0));
     expect(screen.queryByTestId('shell.badge.attention')).toBeNull();
-    act(() => putSummary(t.store, t.org, { ...SUMMARY, needs_decision_mine: 3 }));
-    expect(screen.getAllByTestId('shell.badge.attention').map((node) => node.textContent)).toEqual([
-      '33 waiting for your decision',
-      '33 waiting for your decision',
-    ]);
-    act(() => putSummary(t.store, t.org, { ...SUMMARY, needs_decision_mine: 120 }));
-    expect(screen.getAllByTestId('shell.badge.attention')[0]).toHaveTextContent('99+');
+    waiting = 3;
+    act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('shell.badge.attention').map((node) => node.textContent)).toEqual([
+        '33 waiting for you',
+        '33 waiting for you',
+      ]),
+    );
+    waiting = 120;
+    act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+    await waitFor(() => expect(screen.getAllByTestId('shell.badge.attention')[0]).toHaveTextContent('99+'));
   });
 
   it('reads the counters of the badge again after a reconnect', async () => {
     const t = await taskWorld();
     let mine = 1;
-    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => ({ ...SUMMARY, needs_decision_mine: mine }));
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => waitingCounts(mine));
     render(wrap(t, <AttentionBadge org={t.org} />));
     await waitFor(() => expect(screen.getByTestId('shell.badge.attention')).toHaveAttribute('data-count', '1'));
     // the frames sent while the channel was down are not replayed: the counters are read again

@@ -24,6 +24,7 @@ import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { useTaskCounts } from '../tasks/TaskCounters';
+import { WAITING_KEY } from './waiting';
 import { TaskTable } from '../tasks/TaskTable';
 
 export interface HomeCardsProps {
@@ -53,9 +54,6 @@ const MINE_KEY = filterKey({ mine: MINE });
 /** "My tasks" open only (the prototype's `myOpen`): the hub's query of the open statuses, which it takes only while it
  *  has work management on (`withOpen`). */
 const MINE_OPEN_KEY = withOpen(MINE_KEY, true);
-/** "Waiting for you" (the prototype's `forMe`): the reader's tasks in the overview `waiting` (the states "Waiting" and
- *  "Waiting for merge"). */
-const WAITING_KEY = filterKey({ mine: MINE, overview: 'waiting' });
 
 export function HomeCards({ org, state, userId, now: _now }: HomeCardsProps) {
   const { t, locale } = useI18n();

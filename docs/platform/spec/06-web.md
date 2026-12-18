@@ -846,9 +846,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The numbers are loaded again after every batch of the shown organization's live frames (at most once a second),
   after a reconnect and every 30 s for the other organizations.
   The navigation entry Home (sidebar,
-  icon rail, phone bottom bar) carries the count of decisions on the user's own tasks
-  (`needs_decision_mine`) as a badge.
-  While the feature `start_net_free` is on, the same badge stands on the navigation entry "Tasks" instead, never on both (§5.1a, ADR-1189 §6).
+  icon rail, phone bottom bar) carries as its red count the hub's number of Home's card "Waiting for you" (the user's
+  tasks in the states "Waiting" and "Waiting for merge", `mine` with the overview `waiting`), so the two never differ.
+  While the feature `start_net_free` is on, the navigation entry "Tasks" carries the count of decisions on the user's own tasks (`needs_decision_mine`) instead, never both (§5.1a, ADR-1189 §6).
 - **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the composer the
   link "Go to your AI subscriptions" to the page `/subscriptions`, the one place of the subscriptions in the app
   ([E-61](../KONZEPT.md#e-61), [ADR-642](../adr/642-every-view-in-one-place.md); until then a card here repeated its
@@ -5108,7 +5108,7 @@ The long-task monitor
   "Account", reached from the one account entry of the header (an icon named "Account and settings", on every width);
   the header holds no other navigation ([ADR-765](../adr/765-header-without-navigation.md)); the tree with every page
   is ADR-642 §2.
-  The badge of the decisions on the user's own tasks (`needs_decision_mine`) stands on the entry Home, and on the entry Tasks instead while the feature `start_net_free` is on (§4.0, §5.1a, ADR-1189 §6).
+  The entry Home carries the number of Home's card "Waiting for you"; while the feature `start_net_free` is on, the entry Tasks carries the badge of the decisions on the user's own tasks (`needs_decision_mine`) instead (§4.0, §5.1a, ADR-1189 §6).
   The sub-pages `/o/:org/situation` and `/o/:org/people` belong to the entry Home, which is their current item in both states of that feature (the fixed list `also` of `screens/home/nav.ts`; `isCurrent` reads no switch of the hub).
   While it is on, the sub-page of a situation leads back to Home, and the one of every person leads back to "Tasks" (open decision D-1189-4 of ADR-1189).
   Pages outside the tree are reached from the page they belong to, each named with how it is reached in the list of

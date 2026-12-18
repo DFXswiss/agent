@@ -127,12 +127,26 @@ async function world(on: boolean, options: { member?: boolean; unnamed?: boolean
     putEvents(t.store, t.org, [event(1, { kind: 'wg.profile', wg: t.wg, author: t.me.id }, { name: 'Default' })]);
   t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [], next_before: null }));
   t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
-  t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => ({
-    by_status: { todo: 0, inProgress: 0, completed: 0 },
-    by_urgency: { low: 0, normal: 0, high: 0, urgent: 0 },
-    by_situation: {},
-    total: 0,
-  }));
+  // the reader's waiting tasks (Home's card "Waiting for you" and the badge of Home) are 4; every other list is empty
+  t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) => {
+    const waiting = target.includes('mine=') && target.includes('overview=waiting') ? 4 : 0;
+    return {
+      by_status: { todo: 0, inProgress: waiting, completed: 0 },
+      by_urgency: { low: 0, normal: waiting, high: 0, urgent: 0 },
+      by_situation: {
+        answer: 0,
+        person: 0,
+        merge: 0,
+        decision: 0,
+        stuck: 0,
+        paused: 0,
+        result: 0,
+        todo: 0,
+        working: 0,
+      },
+      total: waiting,
+    };
+  });
   t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, () => SUMMARY);
   // the counters over every org of the user, as the start page's tiles read them: this org and one other, whose tasks
   // finished today (5) count in "Finished today"; two subscriptions need their owner
@@ -175,8 +189,9 @@ describe('the badge of the decisions waiting for the user', () => {
     );
     act(() => putSummary(t.store, t.org, SUMMARY));
     const badgeIn = (id: string) => within(screen.getByTestId(id)).queryByTestId('shell.badge.attention');
-    await waitFor(() => expect(badgeIn('shell.nav.home.badges')).toHaveAttribute('data-count', '3'));
-    expect(badgeIn('shell.bottom.home')).toHaveTextContent('33 waiting for your decision');
+    // on Home: the number of its card "Waiting for you", read from the hub's counters
+    await waitFor(() => expect(badgeIn('shell.nav.home.badges')).toHaveAttribute('data-count', '4'));
+    expect(badgeIn('shell.bottom.home')).toHaveTextContent('44 waiting for you');
     expect(badgeIn('shell.nav.work.badges')).toBeNull();
     expect(badgeIn('shell.bottom.tasks')).toBeNull();
     act(() => switchTo(t, true));
