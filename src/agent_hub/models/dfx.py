@@ -268,7 +268,8 @@ def _allocate(connection: Connection, org: UUID, device: UUID, delta: int) -> li
         (UUID(str(session)), int(cost))
         for session, cost in connection.execute(
             "SELECT c.session_id, c.cost_micro_usd FROM hub.dfx_key_cost c JOIN hub.session s ON s.id = c.session_id"
-            " WHERE c.org_id = %s AND c.device_id = %s AND c.cost_micro_usd > 0 ORDER BY c.session_id FOR UPDATE",
+            " WHERE c.org_id = %s AND c.device_id = %s AND c.cost_micro_usd > 0 ORDER BY c.session_id"
+            " FOR NO KEY UPDATE",
             (org, device),
         ).fetchall()
     ]

@@ -7,7 +7,7 @@ interruption of sessions whose device came back. `failover.watchdog` runs `agent
 start it again (HOT-51). `sessions.overflow` runs `agent_hub.sessions.overflow.run` every
 `overflow.INTERVAL_SECONDS`: it ends a session whose conversation stays too long for the model and lets the platform
 start it again with a new conversation (ADR-064 section 1a). Concurrent runs of several processes skip the tasks and
-sessions another one holds (`FOR UPDATE SKIP LOCKED`).
+sessions another one holds (`FOR NO KEY UPDATE SKIP LOCKED`, `taskstate.ROW_LOCK`).
 """
 
 from __future__ import annotations

@@ -12,8 +12,8 @@
   hub escalated that wake (E-66: the report is kept, and the decision, the attention record and the list never take
   a `delivered` row for the task's newest row); `held` and `refused` change nothing - the wake stays listed until the
   hub escalates it (`undelivered`). A wake that is not one of the session's on the device is `404 not_found`. The
-  task row is waited for at most `LOCK_WAIT_MS` (ADR-1191); a held row answers `503` with `Retry-After` and the
-  device reports again.
+  task row and the global audit lock of the write are each waited for at most `LOCK_WAIT_MS` (ADR-1191); a held lock
+  answers `503` with `Retry-After`, nothing is written, and the device reports again.
 """
 
 from __future__ import annotations
@@ -117,10 +117,11 @@ def outcome(
         unchanged()
         return {"state": "open"}
     connection.execute(f"SET LOCAL lock_timeout = '{LOCK_WAIT_MS}ms'")
-    try:
+    try:  # the whole write: the audit row of `store.delivered` waits for the global audit lock as well
         task = cast(TaskRow, lock_task(connection, row[8]))
+        changed = store.delivered(connection, task, Row(*row[:8]), session, now, device=device)
     except psycopg.errors.LockNotAvailable as held:
         raise busy() from held
-    if not store.delivered(connection, task, Row(*row[:8]), session, now, device=device):
+    if not changed:
         unchanged()  # a repeated report
     return {"state": "delivered"}

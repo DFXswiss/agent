@@ -24,26 +24,28 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 
 ## Coverage
 
-- Routes: 536 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
-- Measured per request: 66 rows - 26 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 40 held (two of them, `GET /v1/device/pull` and `GET /{rest:path}`, also open calls; section [Held](#held)).
-- Partly measured: 20 rows (since #1505: the six rows of [P5](#p5); since #1568: the eight rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls).
-- Not measured: 334 rows besides the 116 open calls without a figure here, among them the 16 pages of [C4](#c4).
-- These counts are taken from the route table (#1507 recounted them after the merge of #1508, #1527 with its rows, and #1535 after the merge of #1524 had left older count blocks in this section; #1516 counted its five rows in).
+- Routes: 548 rows (route and method), of them 122 open calls of ADR-1191 section 5 (124 at the snapshot, 2 of its routes gone since).
+- Measured per request: 79 rows - 27 with a violation (two of them, `POST /v1/device/outbox` and `POST /v1/device/pr-watch`, also open calls) and 52 held (two of them, `GET /v1/device/pull` and `GET /{rest:path}`, also open calls; section [Held](#held)).
+- Partly measured: 23 rows (since #1568: the eight rows of [P8](#p8), two of them, `POST /v1/me/host/poll` and `POST /v1/orgs/{org}/log`, also open calls).
+- Not measured: 330 rows besides the 116 open calls without a figure here, among them the 16 pages of [C4](#c4).
+- These counts are the rows of the section [Routes](#routes) by their state, recounted by #1495 after its merge of `develop` 6eb2d9b (#1507, #1524, #1527, #1535, #1393, #1516 and #1536 had counted them before, #1393 with 534 rows; earlier, several blocks of counts written by different pull requests stood here side by side).
+- #1568 recounted them from the route table after its merge of `develop` 942695a, with its eight rows.
 - How these counts came about: since #1382 P3 became M8 and M6 became the violation V12 on run 9 of its volume test, since #1437 the violation V15 of #1415 became M32, since #1433 three merge-order routes hold, since #1447 M7 became the violation [V16](#v16), since #1499 six routes are the violation [V17](#v17), since #1508 two routes hold.
-- Since #1507 six central routes are the violations V18 to V20 and one holds as M37 (details in the line of #1507 below).
-- Since #1527: the two pages of the deep link of a pull request and the catch-all `GET /{rest:path}` hold as [M40](#m40).
 - Since #1395: `GET /v1/me/github-identities` holds as [M25](#m25).
 - Since #1433: the three merge-order routes `/v1/workgroups/{wg}/merge-orders` hold as [M34](#m34) to [M36](#m36).
-- Since #1508: `GET /v1/me/devices` holds as [M38](#m38) and `GET /v1/orgs/{org}/devices` as [M39](#m39), measured at the hub by the runner version timing test.
 - Since #1447: `GET /v1/workgroups/{wg}/tasks` is the violation [V16](#v16), until then the held entry M7, because its read of a task's children had requests over 100 ms.
-- Since #1505: six routes of the approval passkeys and the passkey registration are partly measured as [P5](#p5).
 - Since #1499: six routes of auto-fix and pr-watch are the violation [V17](#v17), measured on GitHub's runners (one of them, `POST /v1/device/pr-watch`, also an open call).
+- Since #1505: six routes of the approval passkeys and the passkey registration are partly measured as [P5](#p5).
+- Since #1508: `GET /v1/me/devices` holds as [M38](#m38) and `GET /v1/orgs/{org}/devices` as [M39](#m39), measured at the hub by the runner version timing test.
 - Since #1507: M11 became the violation [V18](#v18) and M30 the violation [V19](#v19) (requests over 100 ms on GitHub's runners), four routes of [C2](#c2) the violation [V20](#v20), and `POST /v1/device/central-transfers/take` holds as [M37](#m37).
+- Since #1524: the counts above are counted from the route table, and the stale copies of earlier merges are gone.
+- Since #1527: the two pages of the deep link of a pull request and the catch-all `GET /{rest:path}` hold as [M40](#m40).
 - #1393 (WM-07) adds 10 routes and measured them and the routes it changes on the served hub at a topic of 100,000 tasks, the reads also at 500,000: the held entries [M27](#m27) and [M28](#m28), the partly measured [P6](#p6) and [P7](#p7).
 - #1393 found the violation [V21](#v21): the view of a Kanban board at 500,000 tasks in one topic, over the bound on develop alike (the read of #1423).
-- Counted from the section [Routes](#routes) with #1393: 534 rows, 43 held, 27 with a violation, 14 partly measured, 336 not measured, 117 open calls (three of them also measured).
 - Since #1516: the three new routes of the open pull request overview hold as [M41](#m41), [M42](#m42) and [M43](#m43), and its two new pages are not measured.
 - Since #1536: `POST /v1/device/work-start` holds as [M44](#m44).
+- Since #1495: its new route `POST /v1/me/telegram/test` holds as [M45](#m45) (counted above; #1507, #1527, #1516 and #1536 had taken the IDs M37, M40, M41 to M43 and M44 first), and [P4](#p4) carries its figures with the dead-man messages and the restart prompts.
+- Since #1575: the new route `GET /v1/health/subscriptions` holds as [M46](#m46) (counted above; #1495 had taken M45 first).
 - Since #1568: the routes ADR-1528 opened to the hosted orchestrator and the four writes of the laptop bridge are partly measured as [P8](#p8), at the volume scene before and after.
 - Statements: 10 known reads without a fitting index ([Statements](#statements)): 9 of hub.audit, suspected, not measured; 1 of hub.notification ([A10](#a10)), measured on a small scene.
 - The newest entries: #1417 and #1419 [M10](#m10), M11 (now [V18](#v18)) and [M12](#m12), #1415 [M16](#m16) to [M21](#m21), #1437 [M32](#m32) (the violation V15 of #1415, repaired), #1397 [M22](#m22) to [M24](#m24) (their IDs since #1438), #1384 M30 (now V19) and [M31](#m31) (renumbered by #1446 and before by #1440), #1394 [M26](#m26), #1478 the light check of [M31](#m31).
@@ -785,6 +787,19 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Call: `POST /v1/workgroups/{wg}/merge-orders/{order}/end` (with its audit row): 200 requests, median 5.4 ms, p99 9.1 ms, slowest 9.2 ms; 0 of 200 over 100 ms.
 - Volume and measurement: as M34.
 
+### M45
+
+- Call: `POST /v1/me/telegram/test` (ADR-1495 section 4) of an owner whose hosted orchestrator's session is live.
+- A new test message each request (the order with its audit row): 2 runs of 200 requests, median 3.8 and 4.3 ms, p99 4.9 and 5.6 ms, slowest 7.2 and 6.2 ms.
+- A repeat while one is open (nothing written): median 2.4 and 2.9 ms, p99 3.4 and 5.0 ms, slowest 3.4 and 5.4 ms; 0 of 800 over 100 ms.
+- Volume: the scene of [P4](#p4) with the dead-man messages of ADR-1495 (200,000 delivered of other owners, 20,000 delivered and 20 open of the owner).
+- Measured: 2026-12-17 by #1495 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/monitorops/test_notices_timing.py` on a work VM with 1 core and PostgreSQL 16.
+- The request that also places the owner's ended orchestrator session again (ADR-1495 sections 3 and 4: the scheduler's decision, the new main session with its transition and the start of its prompt routing, the audit rows), on the same scene with the orchestrator's 2,001 ended main sessions and their recorded routing starts.
+  2 runs of 200 requests after 20 warm ones, each request placing one: the cap of three an hour is passed by a reset outside the timer (the open test message delivered, the placed session `stopped` with another first transition reason, so the cap does not count it).
+  Median 18.1 and 16.7 ms, p99 25.5 and 26.9 ms, slowest 26.3 and 27.2 ms; 0 of 400 over 100 ms.
+- Measured 2026-12-17 by #1495 (second Review 1 round) on one 4-core work VM with PostgreSQL 16, same test and timer; the ordered and repeated requests of that run: median 5.7 and 4.4 ms, slowest 8.8 and 7.6 ms (ordered), median 3.6 and 2.8 ms, slowest 4.8 and 4.6 ms (open).
+- On a scene without the recorded routing starts the first placement records all 2,000 of them, and until `hub.prompt_route_start` is analyzed the next placements read every one of them (`agent_hub.sessions.prompts.STARTS_OF_TASKS_SQL`, about 120 to 200 ms); in production the job `prompts.route_starts` records them and the table carries statistics, so the scene records and analyzes them first.
+
 ### M38
 
 - Call: `GET /v1/me/devices` of the writer of an organization with 300 devices assigned to its workgroup and online, beside 100,000 tasks, 500,000 ended and 20,000 resting main sessions (`tests/platform/hub/scheduler/test_runner_version_timing.py`).
@@ -831,6 +846,15 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Before the repairs of #1536 the admission read the bookings of every candidate of the workgroup (`room.booked_mib`, 301 calls, 76 ms of 133 in a profile): 129.1 ms with grant and 165.9 ms with move, and 187.1 ms with every target booked full, at the same volume.
 - Measured: 2026-12-17 by #1559 (the repairs of the Review 2 of #1536; first measured by #1536) at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `test_the_central_admission_answers_within_100_ms_at_production_volume` of `tests/platform/hub/capacity/test_work_start_timing.py` on a work VM with 4 cores.
 
+### M46
+
+- Call: `GET /v1/health/subscriptions` (HEALTH-SUBSCRIPTIONS), the count of one organization's subscriptions that wait for their owner, for the internal monitor with its bearer token.
+- The request runs no database statement: it reads the state the job `health.subscription_state` stored in the process (ADR-1191 section 4).
+- 24 requests at the hub, 12 answered `200` with the token and 12 refused `401` without it: largest 1.55 ms, mean 0.55 ms, 0 over 100 ms, 0 statements owned by the request.
+- Context, not a request: the job at 1000 subscriptions released to one organization (named and pooled, 322 waiting) and granted token files runs 11 statements per run, the longest 2.3 ms (`released_in`); the whole computation took a median of 20.6 ms and at most 89.0 ms over 30 runs, in a background job.
+- Measured: 2026-12-18 by #1575 at the hub (`agent_hub.http.timing`, from the request handed to the application to the last byte, ADR-1191 section 2) on a work VM with 4 cores.
+- The test `test_route_answers_within_100_ms_without_a_statement` of `tests/platform/hub/core/test_health_subscriptions_route.py` asserts the bound and no statement on every run; the job figures come from a run of the job at that volume that this pull request does not keep.
+
 ## Partly measured
 
 A call measured per request only on an older version of its code, only before its repair, only on a small scene, or only as a percentile: neither a violation of the current code nor held at a volume like production's.
@@ -874,6 +898,16 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - The head is not slower than the base: its p50 and p95 are equal or lower on every route, its p99 within 1.5 ms; one request of 2,000 at the head (100.9 ms) and one of the coordinator's 1,600 (105.8 ms) went over 100 ms, single requests the base shows just below it (98.4 ms).
 - By the decision of 2026-12-16 in task 01a27f02 ("If the head is not slower than the base within noise, the outliers are the VM"), these single requests are the contention of the shared work VM and no violation.
 - Partly measured because a request over 100 ms was seen on a shared VM: a run on a dedicated machine would make it held.
+- Measured again 2026-12-17 for #1495 (the owner's dead-man messages listed with the notices, ADR-1495) on one 1-core work VM with PostgreSQL 16, interleaved base, head, base, head, 200 warm requests per route and run, `tests/platform/hub/monitorops/test_notices_timing.py`, base c3ce65b (`develop`) and head d6fbda1; median, p99 and slowest in ms per run.
+- Notices only: GET base 2.4, 3.3, 3.4 / 2.7, 3.5, 3.6; head 2.5, 3.7, 4.0 / 2.1, 2.9, 3.2.
+- POST delivered: base 12.3, 27.4, 29.1 / 12.6, 18.8, 23.2; head 12.1, 18.5, 24.0 / 12.4, 22.4, 25.0; held, refused and a repeated delivered stay below 10 ms on both sides.
+- Head with 20 open dead-man messages among the 100 listed items, beside 220,000 delivered messages: GET 2.9, 3.9, 5.9 / 3.4, 5.2, 5.2; POST delivered 12.8, 15.6, 16.6 / 13.3, 15.2, 16.1; held, refused and a repeated delivered at most 4.7 ms.
+- 0 of the 6,000 head requests over 100 ms; the head is not slower than the base within noise.
+- With the restart prompts of ADR-1495 section 1 (channel `session`), measured 2026-12-17 for #1495 on one 4-core work VM with PostgreSQL 16, 2 runs of 200 requests per path after 20 warm ones (`tests/platform/hub/monitorops/test_notices_timing.py`).
+  The scene: 20 open restart prompts of monitor sessions live on the device, listed after the orchestrator's prompt of 100 items, beside 20,000 open restart prompts of ended sessions and 200,000 delivered ones; median, p99 and slowest in ms per run.
+- GET with the restart prompts: 4.0, 6.0, 6.2 / 3.7, 5.0, 5.2.
+- POST with a restart prompt's key: held 2.8, 4.4, 4.6 / 3.1, 4.9, 5.0; delivered (from open each time) 3.5, 5.2, 5.3 / 3.3, 4.6, 4.8; a repeated delivered 3.0, 5.0, 5.5 / 2.7, 4.2, 4.4.
+- The same runs, the paths measured before: GET with notices only 3.2, 4.4, 5.2 / 3.3, 4.7, 4.9, with the dead-man messages 3.9, 6.6, 8.0 / 4.2, 5.6, 5.8; POST delivered 12.8, 15.1, 16.2 / 13.1, 16.6, 16.7 and with the messages 15.5, 17.4, 17.9 / 12.6, 15.6, 16.2; held, refused and a repeated delivered at most 19.6 ms; 0 of the 5,600 requests of these paths in both runs over 100 ms.
 - On staging run 50105205581 (heavy suite, GitHub's runners) two of 200 requests of `delivered` took 139.4 and 236.8 ms.
 - #1503 lets the audit guard of a write request (`agent_hub.http.writelog`) probe only the newest row the request appended instead of reading back all of them (100 for a delivered report).
 - Before and after #1503, 200 requests each (`tests/platform/hub/monitorops/test_notices_timing.py`), on one 4-core work VM with PostgreSQL 16, base 250e7d1: `delivered` slowest, p99 and median 16.9, 16.7, 14.3 → 14.1, 13.9, 12.3 ms; the other paths unchanged within 1 ms.
@@ -1305,6 +1339,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | POST | `/v1/github/webhooks` | anon | plain | not measured |
 | GET | `/v1/health` | anon | plain | not measured |
 | GET | `/v1/health/backup` | anon | plain | not measured |
+| GET | `/v1/health/subscriptions` | anon | plain | holds [M46](#m46) |
 | POST | `/v1/invites/lookup` | anon | plain | not measured |
 | DELETE | `/v1/mailboxes/{id}` | browser | plain | not measured |
 | GET | `/v1/mailboxes/{id}` | browser | plain | not measured |
@@ -1355,6 +1390,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/me/subscriptions/usage/hours` | browser | plain | not measured |
 | GET | `/v1/me/tasks/counts` | browser | plain | not measured |
 | GET | `/v1/me/telegram` | browser | plain | not measured |
+| POST | `/v1/me/telegram/test` | browser | plain | holds [M45](#m45) |
 | GET | `/v1/me/vault-confirmations` | browser | plain | not measured |
 | GET | `/v1/modes` | browser | plain | not measured |
 | GET | `/v1/monitoring/capacity` | browser | plain | holds [M19](#m19) |

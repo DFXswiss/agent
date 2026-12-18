@@ -368,7 +368,7 @@ def test_a_guest_that_does_not_answer_holds_up_neither_the_round_nor_the_other_v
     probes (`VmShell.__call__` <- `read_memory`) until the watchdog restarted the runner, and the device's telemetry
     stopped. With real `limactl shell` processes whose descendant keeps stdout open: every round ends within the
     guest probe's limit, the healthy VM is read every round with fresh values, the blocked one is unavailable (never an
-    older value), and its probes are not started again while the first ones linger (no orphan per round)."""
+    older value), and once `LINGER_LIMIT` of its probes linger no further one is started (no orphan per round)."""
     monkeypatch.setattr(metrics_vm, "GUEST_TIMEOUT_S", 0.3)
 
     async def host_values(_tools: Any, _instances: Any) -> dict[str, HostVm]:
@@ -427,7 +427,8 @@ def test_a_guest_that_does_not_answer_holds_up_neither_the_round_nor_the_other_v
         assert (silent.probed, silent.cpu_reading) == (True, None)
         assert silent.memory is None or silent.memory.memory is None
     starts = [line.split() for line in lines("starts")]
-    assert sorted(probe for name, probe in starts if name == blocked_name) == ["cat", "tail"]  # the first round only
+    # two rounds of two probes reach `LINGER_LIMIT` (4): the third round starts none
+    assert sorted(probe for name, probe in starts if name == blocked_name) == ["cat", "cat", "tail", "tail"]
     assert len([name for name, _probe in starts if name != blocked_name]) == 6  # two probes per round
     assert cleared
 

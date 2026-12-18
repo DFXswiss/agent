@@ -1462,6 +1462,9 @@
             },
             {
               "type": "null"
+            },
+            {
+              "$ref": "../common.json#/$defs/session_wake_reason"
             }
           ]
         },

@@ -44,6 +44,9 @@
    "MAX_FIGURE": "integer",
    "MAX_STATUS_BYTES": "size"
   },
+  "src/agent_hub/health/subscriptions.py": {
+   "MAX_TOKEN_CHARS": "size"
+  },
   "src/agent_hub/centralbuilds/store.py": {
    "limit": "external"
   },
@@ -3207,6 +3210,9 @@
   "contracts/api/health-backup.response.json": {
    "/properties/reasons/maxItems": "answer"
   },
+  "contracts/api/health-subscriptions.response.json": {
+   "/properties/causes/maxItems": "answer"
+  },
   "contracts/api/platform-invites-list.response.json": {
    "/properties/invites/maxItems": "answer"
   },
@@ -4648,6 +4654,12 @@
   },
   "contracts/audit/task.due.json": {
    "/properties/notified/maximum": "integer"
+  },
+  "contracts/audit/monitor.restart.json": {
+   "/properties/attempt/maximum": "retry"
+  },
+  "contracts/audit/monitor.orchestrator.json": {
+   "/properties/attempt/maximum": "retry"
   },
   "contracts/api/workgroup-merge-orders.response.json": {
    "/properties/orders/maxItems": "page"

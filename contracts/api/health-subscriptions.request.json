@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/health-subscriptions.request.json",
+  "title": "GET /v1/health/subscriptions request",
+  "description": "query parameters: none; the organization is the hub's setting, never the caller's choice",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

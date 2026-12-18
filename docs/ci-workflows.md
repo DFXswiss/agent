@@ -14,3 +14,7 @@
 | [platform-web-e2e](../.github/workflows/platform-web-e2e.yml) | — | push + CI dispatch | — | — |
 | agent-core: [DEV](../.github/workflows/agent-core-dev.yaml), [PRD](../.github/workflows/agent-core-prd.yaml) | — | — | — | — |
 | Cancel: [ci cancel](../.github/workflows/ci-cancel.yml), [nothing](../.github/workflows/ci-cancel-nothing.yml) | — | — | — | — |
+| [agent/static](../.agent/ci.json) | — | — | — | — |
+| [agent/platform](../.agent/ci.json) | — | — | — | — |
+| [agent/legacy](../.agent/ci.json) | — | — | — | — |
+| [agent/web](../.agent/ci.json) | — | — | — | — |

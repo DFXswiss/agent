@@ -23,7 +23,9 @@ task link with the new row (`agent_hub.pulls.tasks.link_operation`): only for a 
 changes nothing; a replay writes no link either. A `pull` of a session outside the core organization is refused (`400`
 at `/pull`, `tasks.check_pull`), before anything is stored. A new row takes the global audit lock before the link and
 its audit (the lock order of migration `20261214231556_core_pull_claimed`: the audit lock, the task, the repository,
-the pull request rows), so it never holds the locks of a link while it waits for the audit lock.
+the pull request rows), so it never holds the locks of a link while it waits for the audit lock. Its insert holds only
+the key share of its task's row by then (the foreign key), which no writer of the task waits for
+(`agent_hub.sessions.taskstate.ROW_LOCK`).
 
 **A person's row** (`ask`, `POST /v1/workgroups/{wg}/pr-involvement {id, epoch, tag, sealed, task_id, role}`, `wg:write`
 checked by the route): a person asked a task to work on the pull request (`role` `asked`, e.g. `pr fix-conflicts`).
@@ -195,6 +197,12 @@ def register(
         raise _invalid("/role")
     if pull is not None:
         tasks.check_pull(core_org, session.org_id)  # another organization's row stays opaque (ADR-650)
+    # the insert holds the task's row `FOR KEY SHARE` (its foreign key) while it waits for the audit lock below: the
+    # writers of the task lock the row `FOR NO KEY UPDATE` (`sessions.taskstate.ROW_LOCK`), which never conflicts with
+    # that share, so a writer that holds the audit lock and then locks the task never waits for this insert (the
+    # deadlocks of 2026-12-17). The insert stays before the audit lock: a board move holds its tasks' rows `FOR UPDATE`
+    # (it changes `rank`, a key) and takes the audit lock after them, so an insert under the audit lock would wait for
+    # such a move while the move waited for the audit lock.
     stored = connection.execute(
         "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (id) DO NOTHING RETURNING id",

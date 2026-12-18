@@ -1562,6 +1562,21 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["wake_id"],
     },
+    "monitor.message": {
+        "properties": {
+            "notice_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "channel": [{"type": "string", "enum": ["orchestrator", "session"]}],
+            "event": [{"type": "string", "enum": ["down", "restart_failed", "up", "test", "restart"]}],
+            "outcome": [{"type": "string", "enum": ["ordered", "delivered"]}],
+            "delivery_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["notice_id", "channel", "event", "outcome", "delivery_id"],
+    },
     "monitor.mute": {
         "properties": {
             "digest": [{"type": "string", "pattern": "^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$"}],
@@ -1584,6 +1599,36 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             ],
         },
         "required": ["notice_id", "event", "delivery_id", "superseded"],
+    },
+    "monitor.orchestrator": {
+        "properties": {
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "ended_session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "ended_state": [{"type": "string", "enum": ["stopped", "failed"]}],
+            "ended_reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+            "attempt": [{"type": "integer", "minimum": 1, "maximum": 3}],
+        },
+        "required": ["session_id", "ended_session_id", "ended_state", "ended_reason", "attempt"],
+    },
+    "monitor.restart": {
+        "properties": {
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "failed_session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "failed_reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
+            "attempt": [{"type": "integer", "minimum": 1, "maximum": 3}],
+            "notice_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+        },
+        "required": ["session_id", "failed_session_id", "failed_reason", "attempt", "notice_id"],
     },
     "monitor.run": {
         "properties": {

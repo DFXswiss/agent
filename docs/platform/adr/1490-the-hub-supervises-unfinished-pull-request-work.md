@@ -44,6 +44,8 @@ The hub reads only its own tables (`agent_hub.supervision.facts`):
 - The pull requests of the hub's state of the core repositories (ADR-1137) that the task changed after the newest input of a person: a link of the task (`hub.core_pull_task`) with a role that moves the head (`created`, `pushed`, `resolved_conflicts`, `rebased`) at a later time.
   A link the task only read, commented or reviewed, a link by the title and a pull request changed only before that input are not taken: an open draft alone is never work.
   A merged or closed pull request, a release pull request and a head in a conflict GitHub reports for it are left out; the conflict has its own rules (ADR-608, ADR-1088).
+  A conflict stored at the current head that is not current (`hub.core_pull.mergeable_current` false) is no answer either way: every push to the base sets that flag false for all its open pull requests until GitHub answers again (`agent_hub.pulls.handoff`).
+  Such a head is never taken for a case; it holds the decision (section 2, `Pull.conflicted`).
 - The newest Review 1 and Review 2 record of each such head (`hub.core_review`); a head lacks its reviews unless both are `no_defect`.
 - Only pull requests of coordinated repositories count (`hub.core_repo.coordinated`, ADR-1516): a repository the hub reads only for the overview takes part in no coordination of A38, the guard of ADR-1517 neither, and the task links it kept from its time as a core repository (E-66) wake no session.
 - Whether the hub read each such pull request since the turn end: its row was written since then (`hub.core_pull.read_at`), or a reconciliation of its repository that started since then completed (`hub.core_repo.reconciled_at`, without `read_error` and `read_failure`).
@@ -62,12 +64,18 @@ The job `supervision.sweep` decides every candidate task once a minute, each in 
 - Not now (`wait`): the session did not end its turn normally after the newest input of a person (it works, starts, failed, a person's prompt waits), the turn ended less than two minutes ago, an operation of the task runs, or the attention record is anything but `merge`, `done/idle` or `blocked/pulls_unfinished`.
   It also waits while the hub has not read a pull request since the turn ended (section 1) and the turn ended less than 17 minutes ago.
   The 17 minutes are the grace and three of the reader's longest reconciliation intervals (300 seconds); after them the stored state decides, so a reader that is not configured or keeps failing never holds a task silently for good.
+  It waits in the same way while an unfinished head holds a stored conflict that is not current (section 1) and the turn ended less than 17 minutes ago.
+  The same bound ends this wait, because the answer comes from the same reader: after a push to the base it reads every open pull request of that base again (`base_moved`), so a reader that works answers within the bound, and one that does not would hold the task for good.
+  After the bound the stored conflict at that head decides as a current one does: the pull request is left to the rules of conflicts and never woken for, and a clean answer of GitHub makes it a case again.
   So a question, an approval, a refused operation, a credit or quota wait, an urgency hold, a GitHub or model wait and an untold conflict keep their own record and their own way on.
 - A case: the hub wakes the session once for the set of unfinished pull requests and their heads (`woken`).
 - It escalates the case once, as `blocked/pulls_unfinished`, when the session ended a turn normally after the wake and the set did not change (`no_progress`), when the wake was not reported delivered within 15 minutes and the session ended no turn after it (`undelivered`), or when two wakes were given under the same input of a person already (`limit`).
 - `no_progress` is judged against the time of the wake, not the time of the delivery report: a report that failed (a transport error, a `503`) is repeated only after the session took the prompt and ended that turn, so the report's time says nothing about the turn.
 - A new head is progress: it is a new case under the same input and gets the second wake.
 - An escalation is cleared (`cleared`) once nothing is to supervise; a new input of a person lifts it at once, because the attention record counts it only under the input it was made under.
+- A cleared escalation still counts for its set of heads and its input, wherever it stands in the task's rows (`rules._escalated`, as an ended wake counts in `rules._ends`).
+  When the same heads come back unfinished under the same input, they are neither woken nor escalated again, so the attention record does not flip between `blocked/pulls_unfinished` and the record before it.
+  A new head or a new input of a person is a new case.
 - A wake is ended (`resolved`) once nothing is to supervise while it is the task's newest row: it is no longer listed to the device, and the task leaves the candidates of the sweep.
   The attention record never counted the wake, so it is not refreshed.
   An ended wake still counts for its set of heads and its input, but it decides nothing more: the same heads under the same input are neither woken again nor escalated; a new head or a new input of a person is decided anew.
@@ -105,13 +113,16 @@ The owner decided on 2026-12-17 (option A), in the owner's words:
 - The guard skips a head the supervision woke or escalated (ADR-1517 §5): while `pull_supervision` is on, a `woken` or `escalated` row of any task that names the pull request's row at exactly its current head leaves the pull request alone at that head, whatever row is that task's newest (`agent_hub.openpulls.store`, rule 5).
   The supervision names a pull request only for a task with a link that moved its head, and the hub deletes no link (E-66), so rule 5 reads the rows of the tasks of those links (index `core_pull_task_pull`, then `task_supervision_task`); no index over `heads` and no migration are needed.
 - The converse holds as well, because the supervision may wake after the guard: it waits for the reader, for an operation or for a quiet attention record, while the guard waits ten minutes after the turn end.
-  While `open_pull_guard` is on, a head for which the guard ordered a `notice` or a `start` for any task (`hub.core_pull_order`, index `core_pull_order_once`) is the guard's, and the supervision takes no case for it (`Pull.guarded` in `agent_hub.supervision.facts` and `rules.case`).
+  While `open_pull_guard` is on, a head for which the guard ordered a `notice` or a `start` for any task (`hub.core_pull_order`) is the guard's, and the supervision takes no case for it (`Pull.guarded` in `agent_hub.supervision.facts` and `rules.case`).
+  The supervision reads those orders by the index `core_pull_order_once` of `hub.core_pull_order`.
 - Both skips are per head: a new head is decided again by either, unless the other one already woke, escalated or ordered for that head.
-- With one switch off the other mechanism reads none of its rows, takes no lock of a pull request and acts as it did alone, whatever rows exist; with both off nothing acts.
+- With one switch off the other mechanism reads none of its rows and acts as it did alone, whatever rows exist; with both off nothing acts.
+- With one switch off neither mechanism takes the lock of a pull request (`PULL_LOCK`, below).
 - Nothing new is written for a skip: the guard's step is `left` with the reason `supervision`, and the supervision's case leaves the head out.
 
 **Locks.**
-- Both decide a task only under the task's row and take it without waiting: the supervision `FOR UPDATE SKIP LOCKED` (`agent_hub.supervision.store.step`), the guard after its tried prompt lock with `watch._task_free` (`FOR UPDATE SKIP LOCKED`), both then `lock_task` on the row they hold.
+- Both decide a task only under the task's row and take it without waiting: the supervision `FOR NO KEY UPDATE SKIP LOCKED` (`agent_hub.supervision.store.step`), the guard after its tried prompt lock with `watch._task_free` (`FOR NO KEY UPDATE SKIP LOCKED`), both then `lock_task` on the row they hold.
+  Both take the row lock of every writer of a task (`agent_hub.sessions.taskstate.ROW_LOCK`), never `FOR UPDATE`.
 - The task row no longer covers both sides, because the two may decide different tasks for one pull request.
   So, while both switches are on, each also takes the lock of the pull request before it reads the other's rows, tried and never waited for.
   It is a transaction-level advisory lock keyed by the pull request's row: `pg_try_advisory_xact_lock(PULL_LOCK, hashtext(core_pull.id))`, `PULL_LOCK` 742181490 in `agent_hub.supervision.facts`.

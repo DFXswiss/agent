@@ -482,6 +482,26 @@ def test_fetch_usage_documents_failure_hides_token(response_kind: str, message: 
     assert excinfo.value.__cause__ is None
 
 
+def test_fetch_usage_documents_deeply_nested_body_is_invalid_json(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # CPython's json decoder raises RecursionError, not ValueError, for a body
+    # nested deeply enough; it must be reported like any other invalid JSON.
+    def nested(_self: httpx.Response, **_kwargs: Any) -> Any:
+        raise RecursionError("maximum recursion depth exceeded while decoding a JSON array")
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, text="[[[]]]")
+
+    monkeypatch.setattr(httpx.Response, "json", nested)
+    with httpx.Client(transport=httpx.MockTransport(handler), follow_redirects=False) as client:
+        with pytest.raises(StoreError) as excinfo:
+            fetch_usage_documents(PERIOD_DRIVER, _usage(PERIOD_DRIVER), "test-token", client)
+
+    assert str(excinfo.value) == "driver-a usage request billing returned invalid JSON"
+    assert excinfo.value.__cause__ is None
+
+
 @pytest.mark.parametrize("proxy_from_environment", [False, True])
 def test_owned_usage_client_follows_the_proxy_setting(
     monkeypatch: pytest.MonkeyPatch, proxy_from_environment: bool
