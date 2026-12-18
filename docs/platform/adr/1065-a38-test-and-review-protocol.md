@@ -226,17 +226,19 @@ jobs show.
 
 So, changing only how section 7 shows the items:
 
-- The gate creates one commit status on the head, `release gate`, the one `main`'s ruleset requires. Its description
-  says how many items passed and which are open (`N of M passed; waiting for: ...`) or the first that failed.
+- The gate creates one commit status on the head, `release gate`, the one `main`'s ruleset requires.
+  Its description says how many items passed and which are open (`N of M passed; waiting for: ...`) or the first that
+  failed.
 - Its link opens the judging run, whose job summary lists every item - each light check, each heavy suite with its
   progress, each record - with its kind, state, detail and deciding run, job log or comment, every job that did not
   pass with a link to its log, and which reviews are still open.
 - The link carries a fragment of the digest of every item (`#gate-<digest>`): a changed detail posts the status again
   with the link of the run that shows it; another evaluation of the same state posts nothing.
 - No item status (`release gate / <suite>`, `release gate / release review`, `release gate / Cloudflare security
-  review`) is created. A head that already carries one, posted by an older gate file (the file of `main` that the
-  required `pull_request` run uses until this change is released), keeps it updated under the rules of section 7, so it
-  never stands stale; GitHub deletes no status.
+  review`) is created.
+  A head that already carries one, posted by an older gate file (the file of `main` that the required `pull_request`
+  run uses until this change is released), keeps it updated under the rules of section 7, so it never stands stale;
+  GitHub deletes no status.
 - Every state, rule and link of section 7 stays: a suite not started or running and a record not posted are `pending`,
   never `failure`; the overall status is `success` only when every item passed, on exactly the head.
 - GitHub limits what stays visible: the check run `release gate run` of the required `pull_request` run, the job
