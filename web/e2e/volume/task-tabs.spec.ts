@@ -109,7 +109,7 @@ test('tab:audit', async ({ volume }, info) => {
     id: 'tab:audit',
     path: tab(orgPath(volume.data, `/t/${volume.data.big_task}`), 'audit'),
     ready: (page) => page.getByTestId('audit.row').first(),
-    primary: (page) => page.getByTestId('audit.filter.apply'),
+    primary: (page) => page.getByTestId('audit.filter.action'),
     also: ['list:task.audit'],
   });
 });

@@ -60,6 +60,11 @@ describe('member screen', () => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
     rowAction(items[1]!, 'members.item.id');
     expect(writeText).toHaveBeenCalledWith(cy.id);
+    // the name opens the person's tasks (the task list filtered by the person)
+    expect(within(items[2]!).getByTestId('members.item.name')).toHaveAttribute(
+      'href',
+      `/o/${w.org}/tasks/all?assignee=${bob.id}`,
+    );
     // the role is a plain word, the access a quiet line
     expect(within(items[0]!).getByTestId('members.item.role')).toHaveTextContent('Admin');
     expect(within(items[2]!).getByTestId('members.item.access')).toHaveTextContent('Standard Write');

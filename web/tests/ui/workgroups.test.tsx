@@ -364,6 +364,16 @@ describe('workgroup screen', () => {
       within(row())
         .getAllByTestId('workgroups.vm-switch.item')
         .find((node) => node.dataset.vm === vm)!;
+    // "Switch now" of a VM is an item of the workgroup's row menu
+    const switchNow = (vm: string) => {
+      const more = within(row()).getByTestId('workgroups.item.menu.more');
+      if (more.getAttribute('aria-expanded') !== 'true') fireEvent.click(more);
+      return (
+        within(row())
+          .queryAllByTestId('workgroups.vm-switch.open')
+          .find((node) => node.dataset.action === `vm-switch-${vm}`) ?? null
+      );
+    };
     expect(item('vm-aaaaaaaa')).toHaveAttribute('data-status', 'held');
     expect(item('vm-aaaaaaaa')).toHaveTextContent('vm-aaaaaaaa: a new version is available (g2).');
     const holds = within(item('vm-aaaaaaaa')).getAllByTestId('workgroups.vm-switch.hold');
@@ -372,9 +382,9 @@ describe('workgroup screen', () => {
     expect(holds[1]).toHaveTextContent('The device has no room for the new VM yet (since');
     expect(item('vm-bbbbbbbb')).toHaveTextContent('It moves to the new version as soon as its sessions are paused.');
     expect(item('vm-cccccccc')).toHaveTextContent('It is switching to the new version now.');
-    expect(within(item('vm-cccccccc')).queryByTestId('workgroups.vm-switch.open')).toBeNull();
+    expect(switchNow('vm-cccccccc')).toBeNull();
     // the preview: which paused sessions move along; a refusal is shown, then the request is stored
-    fireEvent.click(within(item('vm-bbbbbbbb')).getByTestId('workgroups.vm-switch.open'));
+    fireEvent.click(switchNow('vm-bbbbbbbb')!);
     expect(screen.getByTestId('workgroups.vm-switch.dialog.sessions')).toHaveTextContent(
       'Paused sessions that move along: 2 (000000a1, 000000b2)',
     );
@@ -393,7 +403,7 @@ describe('workgroup screen', () => {
       ),
     );
     // a VM that turned out current: nothing requested, no line
-    fireEvent.click(within(item('vm-dddddddd')).getByTestId('workgroups.vm-switch.open'));
+    fireEvent.click(switchNow('vm-dddddddd')!);
     expect(screen.getByTestId('workgroups.vm-switch.dialog.sessions')).toHaveTextContent(
       'No paused session moves along.',
     );
@@ -406,7 +416,7 @@ describe('workgroup screen', () => {
     expect(never[0]).toHaveTextContent('Session 000000a1 cannot be saved on this VM');
     expect(never[0]).toHaveTextContent('Without a switch by hand the VM stays on its version');
     expect(screen.queryByTestId('workgroups.vm-switch.dialog.without')).toBeNull();
-    fireEvent.click(within(item('vm-ffffffff')).getByTestId('workgroups.vm-switch.open'));
+    fireEvent.click(switchNow('vm-ffffffff')!);
     expect(screen.getByTestId('workgroups.vm-switch.dialog.without')).toHaveTextContent(
       'Continue without the state of this VM',
     );
@@ -417,7 +427,7 @@ describe('workgroup screen', () => {
     // the shared fixture renders exactly its hub status and its sessions without state
     const shared = derived.devices[0]!.vms[0]!;
     expect(item(shared.vm_id)).toHaveAttribute('data-status', shared.upgrade.status);
-    fireEvent.click(within(item(shared.vm_id)).getByTestId('workgroups.vm-switch.open'));
+    fireEvent.click(switchNow(shared.vm_id)!);
     expect(screen.getAllByTestId('workgroups.vm-switch.dialog.without.item')).toHaveLength(
       shared.upgrade.without_state.length,
     );

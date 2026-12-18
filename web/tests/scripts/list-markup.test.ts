@@ -457,10 +457,7 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/work/TypeIcon.tsx': { count: 1, reason: 'the four bars of the priority signal' },
   'src/ui/work/icons.tsx': { count: 1, reason: 'the paths of one icon (at most eight)' },
-  'src/ui/screens/members/Chips.tsx': {
-    count: 1,
-    reason: 'workgroup chips of one row: the first 8, the rest (bounded by the org workgroups) on request',
-  },
+
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
   'src/ui/screens/messages/MessagesScreen.tsx': {
     count: 1,

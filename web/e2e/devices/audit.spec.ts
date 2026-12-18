@@ -37,7 +37,6 @@ test('the task tab shows the task rows and links the referenced events @R-7.6', 
   await expect(sessionEvent.first()).toBeVisible();
   // filters keep the tab
   await page.getByTestId('audit.filter.action').fill('event');
-  await page.getByTestId('audit.filter.apply').click();
   await expect(page).toHaveURL(/\?action=event&tab=audit$/);
   await expect(rows.first()).toHaveAttribute('data-action', 'event.append');
   await rows.first().getByTestId('audit.row.event').click();

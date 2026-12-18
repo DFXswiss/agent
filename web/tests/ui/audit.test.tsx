@@ -204,7 +204,6 @@ describe('audit view', () => {
     fireEvent.change(field('session'), { target: { value: 'nope' } });
     expect(screen.getByTestId('audit.filter.invalid')).toBeInTheDocument();
     expect(field('action')).toHaveAttribute('aria-invalid', 'true');
-    expect(field('apply')).toBeDisabled();
     fireEvent.submit(screen.getByTestId('audit.filters'));
     expect(router.state.location.search).toBe(`?from=${encodeURIComponent(iso(T0 + 6500))}`);
     fireEvent.change(field('action'), { target: { value: 'operation' } });
@@ -214,7 +213,6 @@ describe('audit view', () => {
     fireEvent.change(field('wg'), { target: { value: wg } });
     fireEvent.change(field('from'), { target: { value: '' } });
     fireEvent.change(field('to'), { target: { value: localInput(T0 + 9000) } });
-    fireEvent.click(field('apply'));
     const query = new URLSearchParams(router.state.location.search);
     expect(Object.fromEntries(query)).toEqual({
       action: 'operation',
@@ -237,7 +235,6 @@ describe('audit view', () => {
     expect((field('task') as HTMLInputElement).value).toBe('');
     // applying empty fields filters by nothing
     fireEvent.change(field('action'), { target: { value: '' } });
-    fireEvent.click(field('apply'));
     expect(router.state.location.search).toBe('');
     await act(async () => {
       await router.navigate(`/o/${w.org}/audit?action=log`);
@@ -708,7 +705,6 @@ describe('agent actors (ADR-095 section 4)', () => {
     expect(people).toContain('Ada');
     expect(people).not.toContain('Mac Studio');
     fireEvent.change(screen.getByTestId('audit.filter.on_behalf_of'), { target: { value: w.others.ada.id } });
-    fireEvent.click(screen.getByTestId('audit.filter.apply'));
     expect(new URLSearchParams(router.state.location.search).get('on_behalf_of')).toBe(w.others.ada.id);
     await waitFor(() =>
       expect(w.client.of(`GET /v1/orgs/${w.org}/audit`).at(-1)!.target).toContain(`on_behalf_of=${w.others.ada.id}`),
@@ -728,7 +724,6 @@ describe('audit task tab', () => {
     expect(screen.queryByTestId('audit.filter.task')).toBeNull();
     expect(w.client.of(`GET /v1/orgs/${w.org}/audit`)[0]!.target).toContain(`task=${TASK}`);
     fireEvent.change(screen.getByTestId('audit.filter.action'), { target: { value: 'event' } });
-    fireEvent.click(screen.getByTestId('audit.filter.apply'));
     expect(router.state.location.search).toBe('?action=event&tab=audit');
     fireEvent.click(screen.getByTestId('audit.filter.reset'));
     expect(router.state.location.search).toBe('?tab=audit');

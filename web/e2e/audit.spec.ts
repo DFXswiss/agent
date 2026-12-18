@@ -26,7 +26,6 @@ test('lists, filters, pages and verifies the audit rows of the org @R-7.6', asyn
 
   // the action group "log": only membership-log rows, with the founder's name
   await page.getByTestId('audit.filter.action').fill('log');
-  await page.getByTestId('audit.filter.apply').click();
   await expect(page).toHaveURL(/\?action=log$/);
   const genesis = page.locator('[data-testid="audit.row"][data-action="log.genesis"]');
   const actions = () => rows.evaluateAll((items) => items.map((item) => item.getAttribute('data-action')));
@@ -38,26 +37,22 @@ test('lists, filters, pages and verifies the audit rows of the org @R-7.6', asyn
   // a malformed action blocks the filter
   await page.getByTestId('audit.filter.action').fill('Log Genesis');
   await expect(page.getByTestId('audit.filter.invalid')).toBeVisible();
-  await expect(page.getByTestId('audit.filter.apply')).toBeDisabled();
 
   // the actor filter and a time window in the future (the hub finds nothing)
   await page.getByTestId('audit.filter.reset').click();
   await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/audit$`));
   await expect(page.getByTestId('audit.filter.action')).toHaveValue('');
   await page.getByTestId('audit.filter.actor').selectOption({ label: 'Ada Lovelace' });
-  await page.getByTestId('audit.filter.apply').click();
   await expect(page).toHaveURL(new RegExp(`actor=${api.userId}`));
   await expect(rows.first().getByTestId('audit.row.actor')).toHaveText('Ada Lovelace');
   const later = new Date(Date.now() + 3600_000);
   const local = (d: Date) =>
     `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:00`;
   await page.getByTestId('audit.filter.from').fill(local(later));
-  await page.getByTestId('audit.filter.apply').click();
   await expect(page.getByTestId('audit.empty')).toBeVisible();
   await expect(page).toHaveURL(/from=/);
   await page.getByTestId('audit.filter.from').fill('');
   await page.getByTestId('audit.filter.to').fill(local(later));
-  await page.getByTestId('audit.filter.apply').click();
   await expect(rows.first()).toBeVisible();
 
   // the chain verification (admin)

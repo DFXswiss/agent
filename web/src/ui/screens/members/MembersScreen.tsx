@@ -12,8 +12,9 @@
 // admin). Controls the user's verified rights do not allow are not rendered (section 1.2). The rows are windowed
 // (ADR-086 section 1: at most `MAX_ROWS` rendered, `useRowWindow`).
 import '../../../core/i18n/lazy/members';
-import { useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useCallback, useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { ASSIGNEE } from '../tasks/listAddress';
 import { directMessagesOn, workManagementOn } from '../../../core/work/features';
 import { useStore } from '../../hooks/useStore';
 import { APP_START } from '../login/StartRedirect';
@@ -49,7 +50,7 @@ import { useRowWindow } from './lists';
 import { WindowMoves } from './WindowMoves';
 import { Card } from '../../calm/Card';
 import { Page, PageHead } from '../../calm/Page';
-import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
+import { type Column, ResponsiveTable, ROW_HIT } from '../../calm/ResponsiveTable';
 import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
 import { useTableSort } from '../../calm/useTableSort';
 import '../../../core/i18n/lazy/names';
@@ -155,6 +156,8 @@ export interface MemberTableProps {
   /** The hub's open tasks and running agents per person; null: the columns are left out. */
   readonly people?: PeopleCounts | null;
   readonly onWrite?: (member: string) => void;
+  /** The address of a member's tasks (the task list filtered by the person, `assignee`); absent: the name is no link. */
+  readonly tasksOf?: (member: string) => string;
 }
 
 const memberKey = (row: MemberRow) => row.id;
@@ -163,7 +166,7 @@ const clipboardWrite = (text: string) => navigator.clipboard.writeText(text);
 
 /** The members as the design's card table: sortable heads, the role as a word, the actions in the row menu. */
 export function MemberList(props: MemberTableProps) {
-  const { rows, admin, directory, onOpen, messagesOrg = null, people = null, onWrite } = props;
+  const { rows, admin, directory, onOpen, messagesOrg = null, people = null, onWrite, tasksOf } = props;
   const { t, locale } = useI18n();
   const columns = useMemo((): readonly Column<MemberRow>[] => {
     const wgName = (wg: string) => directory.workgroups.get(wg) ?? t('members.wg.unnamed');
@@ -193,13 +196,25 @@ export function MemberList(props: MemberTableProps) {
                 : givenBy(t, directory, row.id);
           return (
             <span className="inline-flex min-w-0 flex-wrap items-baseline gap-x-2">
-              <span
-                data-testid="members.item.name"
-                data-source={row.nameSource?.source ?? 'none'}
-                title={note ?? undefined}
-              >
-                {memberName(t, row)}
-              </span>
+              {tasksOf === undefined ? (
+                <span
+                  data-testid="members.item.name"
+                  data-source={row.nameSource?.source ?? 'none'}
+                  title={note ?? undefined}
+                >
+                  {memberName(t, row)}
+                </span>
+              ) : (
+                <Link
+                  className={ROW_HIT}
+                  to={tasksOf(row.id)}
+                  data-testid="members.item.name"
+                  data-source={row.nameSource?.source ?? 'none'}
+                  title={note ?? undefined}
+                >
+                  {memberName(t, row)}
+                </Link>
+              )}
               {row.isMe && <span className="text-sm font-normal text-gray-600">{t('members.me')}</span>}
             </span>
           );
@@ -333,7 +348,7 @@ export function MemberList(props: MemberTableProps) {
       },
     );
     return list;
-  }, [t, directory, admin, messagesOrg, people, onOpen, onWrite]);
+  }, [t, directory, admin, messagesOrg, people, onOpen, onWrite, tasksOf]);
   const sorted = useTableSort(columns, rows, { locale });
   const window = useRowWindow(sorted.rows);
   return (
@@ -378,6 +393,11 @@ export function MembersScreen() {
   const orgs = useMemo(() => [org], [org]);
   const none = useMemo((): readonly string[] => [], []);
   const people = usePeopleCounts(counted && state !== null, orgs, null, none, wgs, none);
+  // a member's name opens the task list filtered by the person (the list's `assignee`)
+  const tasksOf = useCallback(
+    (member: string) => `/o/${encodeURIComponent(org)}/tasks/all?${ASSIGNEE}=${encodeURIComponent(member)}`,
+    [org],
+  );
   if (state === null) {
     return (
       <p className="p-4" data-testid="members.loading">
@@ -438,6 +458,7 @@ export function MembersScreen() {
         messagesOrg={messages ? org : null}
         people={counted ? people.people : null}
         onWrite={(member) => navigate(conversationPath(org, member))}
+        tasksOf={tasksOf}
       />
       {admin && <InviteStatuses org={org} state={state} version={version} directory={directory} />}
       {open?.kind === 'add' && (

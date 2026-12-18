@@ -61,7 +61,7 @@ import { SHORT_ID, ShortId } from '../../calm/ShortId';
 import { StateLabel } from '../../calm/StateLabel';
 import type { Tone } from '../../calm/tone';
 import { useTableSort } from '../../calm/useTableSort';
-import { BUTTON, PRIMARY } from '../members/ActionDialog';
+import { BUTTON } from '../members/ActionDialog';
 import { useRowWindow } from '../members/lists';
 import { WindowMoves } from '../members/WindowMoves';
 import { useDirectory, useOrgView } from '../tasks/hooks';
@@ -165,7 +165,12 @@ function Filters(props: {
     'aria-invalid': bad.includes(name),
     className: `min-h-11 w-full min-w-0 rounded-[10px] border px-3 text-sm ${bad.includes(name) ? 'border-red-700' : 'border-gray-300'}`,
     'data-testid': `audit.filter.${name}`,
-    onChange: (event: { target: { value: string } }) => setDraft({ ...draft, [name]: event.target.value }),
+    // the design's filter card: a field applies on change, as soon as every typed field is well-formed
+    onChange: (event: { target: { value: string } }) => {
+      const next = { ...draft, [name]: event.target.value };
+      setDraft(next);
+      if (invalidFields(next).length === 0) apply(filtersOf(next));
+    },
   });
   const label = (name: keyof Draft) => (
     <label htmlFor={`${ids.base}-${name}`} className="text-sm font-medium">
@@ -242,22 +247,21 @@ function Filters(props: {
         {label('to')}
         <input {...field('to')} type="datetime-local" step={1} />
       </div>
-      <div className="flex items-end gap-2">
-        <button type="submit" className={PRIMARY} disabled={bad.length > 0} data-testid="audit.filter.apply">
-          {t('audit.filter.apply')}
-        </button>
-        <button
-          type="button"
-          className={BUTTON}
-          onClick={() => {
-            setDraft(draftOf(NO_FILTERS));
-            apply(NO_FILTERS);
-          }}
-          data-testid="audit.filter.reset"
-        >
-          {t('audit.filter.reset')}
-        </button>
-      </div>
+      {filterQuery(props.fixedTask ? { ...props.filters, task: null } : props.filters) !== '' && (
+        <div className="flex items-end gap-2">
+          <button
+            type="button"
+            className={BUTTON}
+            onClick={() => {
+              setDraft(draftOf(NO_FILTERS));
+              apply(NO_FILTERS);
+            }}
+            data-testid="audit.filter.reset"
+          >
+            {t('audit.filter.reset')}
+          </button>
+        </div>
+      )}
       {bad.length > 0 && (
         <p className="text-sm text-red-800 sm:col-span-2 lg:col-span-4" role="alert" data-testid="audit.filter.invalid">
           {t('audit.filter.invalid')}

@@ -13,7 +13,7 @@
 // administration rights). A device a platform operator retired (ADR-1006 C6, marked in the hub's device list) is in no
 // device count of a row and no device choice of the create dialog; the default device and the composer read the
 // workgroup's devices from the hub, which lists only active devices.
-import { useId, useMemo, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { actionErrorCode } from '../../../core/org/batch';
 import { setWorkgroupPlacement, type WorkgroupDevices } from '../../../core/tasks/placement';
 import { type OutdatedVm, outdatedVms, requestVmSwitch, shortId } from '../../../core/tasks/vmswitch';
@@ -465,14 +465,12 @@ function WithoutStateList({ upgrade }: { readonly upgrade: OutdatedVm['upgrade']
   );
 }
 
-/** The outdated VMs of a workgroup: why each waits, and "Switch now" (ADR-093). */
+/** The outdated VMs of a workgroup and why each waits (ADR-093); "Switch now" of each is an item of the row menu. */
 function VmSwitchList(props: {
-  readonly row: WorkgroupRow;
   readonly devices: WorkgroupDevices;
   readonly requested: Readonly<Record<string, string>>;
-  readonly onOpen: (open: Open) => void;
 }) {
-  const { row, devices, requested, onOpen } = props;
+  const { devices, requested } = props;
   const { t, locale } = useI18n();
   const now = useNow(false);
   const time = (text: string) => formatEventTime(Date.parse(text), { locale, timeZone: localTimeZone(), now });
@@ -514,16 +512,6 @@ function VmSwitchList(props: {
                 {t('workgroups.vm-switch.requested', { time: time(at) })}
               </span>
             )}
-            {status !== 'switching' && (
-              <button
-                type="button"
-                className={`${BUTTON} self-start`}
-                onClick={() => onOpen({ kind: 'vm-switch', row, vm })}
-                data-testid="workgroups.vm-switch.open"
-              >
-                {t('workgroups.vm-switch.open')}
-              </button>
-            )}
           </li>
         );
       })}
@@ -533,13 +521,17 @@ function VmSwitchList(props: {
 
 /** Where the tasks of a workgroup the viewer reads run, and its outdated VMs (one hub read per row). */
 function PlaceCell({ item }: { readonly item: WorkgroupEntry }) {
-  const { org, row, version, requested, onOpen } = item;
+  const { org, row, version, requested, onDevices } = item;
   const devices = useWorkgroupDevices(row.id, version);
+  // the row menu offers "Switch now" for the outdated VMs this read names
+  useEffect(() => {
+    if (devices !== null) onDevices(row.id, devices);
+  }, [devices, row.id, onDevices]);
   if (devices === null) return null;
   return (
     <span className="flex min-w-0 flex-col gap-1 text-sm text-gray-600">
       <PlacementLine org={org} devices={devices} />
-      <VmSwitchList row={row} devices={devices} requested={requested} onOpen={onOpen} />
+      <VmSwitchList devices={devices} requested={requested} />
     </span>
   );
 }
@@ -557,6 +549,9 @@ interface WorkgroupEntry {
   /** When a switch of a VM was requested here (VM ID -> time). */
   readonly requested: Readonly<Record<string, string>>;
   readonly onOpen: (open: Open) => void;
+  /** The workgroup's devices as its row read them (null before), for "Switch now" in the row menu. */
+  readonly devices: WorkgroupDevices | null;
+  readonly onDevices: (wg: string, devices: WorkgroupDevices) => void;
 }
 
 /** The columns of the workgroups' card table: the name (a link for a workgroup the viewer reads), the viewer's access
@@ -631,8 +626,17 @@ function useWorkgroupColumns(): readonly Column<WorkgroupEntry>[] {
         id: 'menu',
         header: t('workgroups.column.actions'),
         kind: 'menu',
-        cell: ({ row, admin, writer, onOpen }) => {
+        cell: ({ row, admin, writer, onOpen, devices }) => {
           const items: RowMenuItem[] = [];
+          // "Switch now" of each outdated VM the row's read names, but one that switches already (ADR-093)
+          for (const vm of devices === null ? [] : outdatedVms(devices.devices))
+            if (vm.upgrade.status !== 'switching')
+              items.push({
+                id: `vm-switch-${vm.vm_id}`,
+                label: t('workgroups.vm-switch.item', { vm: vm.vm_id }),
+                onSelect: () => onOpen({ kind: 'vm-switch', row, vm }),
+                testId: 'workgroups.vm-switch.open',
+              });
           if (admin && !row.archived)
             items.push({
               id: 'rename',
@@ -666,6 +670,7 @@ const workgroupKey = (entry: WorkgroupEntry) => entry.row.id;
 const workgroupAttributes = (entry: WorkgroupEntry) => ({ 'data-testid': 'workgroups.item', 'data-wg': entry.row.id });
 
 const NONE_REQUESTED: Readonly<Record<string, string>> = {};
+const NO_DEVICES: ReadonlyMap<string, WorkgroupDevices> = new Map();
 
 /** The workgroup rows in the order of `workgroupRows` (default first, archived last), windowed. */
 export function WorkgroupList(props: {
@@ -681,10 +686,27 @@ export function WorkgroupList(props: {
   readonly onOpen: (open: Open) => void;
 }) {
   const { org, rows, admin, writable, version, requested = NONE_REQUESTED, onOpen } = props;
+  // the devices each shown row read (its "Where tasks run" cell), for "Switch now" in its row menu
+  const [loaded, setLoaded] = useState<ReadonlyMap<string, WorkgroupDevices>>(NO_DEVICES);
+  const onDevices = useCallback(
+    (wg: string, devices: WorkgroupDevices) =>
+      setLoaded((before) => (before.get(wg) === devices ? before : new Map(before).set(wg, devices))),
+    [],
+  );
   const entries = useMemo(
     () =>
-      rows.map((row): WorkgroupEntry => ({ org, row, admin, writer: writable(row.id), version, requested, onOpen })),
-    [org, rows, admin, writable, version, requested, onOpen],
+      rows.map((row): WorkgroupEntry => ({
+        org,
+        row,
+        admin,
+        writer: writable(row.id),
+        version,
+        requested,
+        onOpen,
+        devices: loaded.get(row.id) ?? null,
+        onDevices,
+      })),
+    [org, rows, admin, writable, version, requested, onOpen, loaded, onDevices],
   );
   const { t, locale } = useI18n();
   const columns = useWorkgroupColumns();

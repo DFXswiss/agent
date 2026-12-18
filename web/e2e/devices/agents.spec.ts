@@ -199,7 +199,6 @@ test('renames an agent, keeps the name across a reload and names the agents as a
   const requested: string[] = [];
   page.on('request', (request) => requested.push(request.url()));
   await page.getByTestId('audit.filter.on_behalf_of').selectOption(api.userId);
-  await page.getByTestId('audit.filter.apply').click();
   await expect(page).toHaveURL(new RegExp(`on_behalf_of=${api.userId}`));
   await expect
     .poll(() => requested.some((url) => url.includes('/audit?') && url.includes(`on_behalf_of=${api.userId}`)))

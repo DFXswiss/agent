@@ -73,5 +73,6 @@
   "column.devices": "Geräte",
   "column.place": "Wo Tasks laufen",
   "column.actions": "Aktionen",
-  "empty": "Noch keine Workgroups."
+  "empty": "Noch keine Workgroups.",
+  "vm-switch.item": "Jetzt wechseln: {vm}"
 }
