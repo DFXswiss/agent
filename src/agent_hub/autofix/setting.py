@@ -59,17 +59,19 @@ def set_setting(
     if session:
         raise HubError("forbidden")
     pull_id = pull.id
-    # the setting it has already, by a read without a lock, changes nothing and takes no lock: a row lock is a write of
-    # the transaction, whose commit waits for a flush of the write-ahead log (ADR-1191 section 4); the answer is the
-    # state that read saw, as a request a moment earlier would have answered
-    changed = store.setting(connection, pull_id) != setting
-    if changed:
-        store.hold(connection, pull_id, org, wait=True)  # the pull request's decision row first (`store.hold`)
-        changed = (
-            connection.execute(CHANGE, (pull_id, org, setting, user, now, setting, pull_id)).fetchone() is not None
-        )
-    if not changed:
-        unchanged()
+    # the setting it has already, by reads without a lock, changes nothing and takes no lock: a row lock is a write of
+    # the transaction, whose commit waits for a flush of the write-ahead log (ADR-1191 section 4). The answer is read
+    # after that check (each statement its own snapshot): only when it still shows the asked setting is the request
+    # answered so; when another person's request changed it in between, the request goes on as a change below, under
+    # the locks, exactly as every request did before
+    if store.setting(connection, pull_id) == setting:
+        answer = store.states(connection, [pull_id], known={pull_id: pull})[pull_id]
+        if answer["setting"] == setting:
+            unchanged()
+            return answer
+    store.hold(connection, pull_id, org, wait=True)  # the pull request's decision row first (`store.hold`)
+    if connection.execute(CHANGE, (pull_id, org, setting, user, now, setting, pull_id)).fetchone() is None:
+        unchanged()  # a writer set it to the asked setting between the read and the lock
         return store.states(connection, [pull_id], known={pull_id: pull})[pull_id]
     # the audit rows are held and appended last, so the request holds the audit lock only until its commit
     decision = store.Decision(connection, now, switches, Effects(), actor=("user", user, None), held=[])

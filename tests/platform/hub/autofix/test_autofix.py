@@ -1006,6 +1006,33 @@ def test_the_same_setting_locks_nothing(checkpoints: Checkpoints, pulls: PullsDo
     assert [row[3]["setting"] for row in audit_rows(desk, store.AUDIT_SETTING)] == ["off"]
 
 
+@pytest.mark.parametrize(("stored", "asked"), [("off", "off"), ("off", "on")])
+def test_a_setting_changed_between_the_read_and_the_answer_is_decided_under_the_locks(
+    checkpoints: Checkpoints, pulls: PullsDouble, monkeypatch: pytest.MonkeyPatch, stored: str, asked: str
+) -> None:
+    """Another person's request commits `on` right after the request's read without a lock: a request that asked
+    the setting the read saw is not answered with the other one, it is decided under the locks as before (stored
+    again and audited); a request whose setting the other one stored meanwhile changes nothing under the locks."""
+    desk = checkpoints.outbox.desk
+    pull, _task, _session = linked(checkpoints, pulls)
+    assert setting(checkpoints, pull, stored)[0] == 200
+    read = store.setting
+    pending = ["on"]
+
+    def raced(connection: Any, pull_id: Any) -> str:
+        found = read(connection, pull_id)
+        if pending:  # the other request commits now, through a connection of its own
+            desk.execute("UPDATE hub.pr_fix_setting SET setting = %s WHERE pull_id = %s", pending.pop(), pull.id)
+        return found
+
+    monkeypatch.setattr(store, "setting", raced)
+    status, body = setting(checkpoints, pull, asked)
+    assert (status, body["setting"]) == (200, asked)
+    assert desk.rows("SELECT setting FROM hub.pr_fix_setting WHERE pull_id = %s", pull.id) == [(asked,)]
+    audited = [row[3]["setting"] for row in audit_rows(desk, store.AUDIT_SETTING)]
+    assert audited == ([stored, asked] if asked == stored else [stored])
+
+
 def test_a_person_switches_auto_fix_of_a_pull_request_off_and_on(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
     """Section 7: `off` outdates an order not handed yet and a handed one runs; nothing new is ordered; a session's
     request and a reader's are refused; every change is audited once; `on` again orders."""
