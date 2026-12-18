@@ -253,6 +253,38 @@ it('keeps a newer result a retry wrote during a direct read instead of the older
   expect(Object.fromEntries(statuses())).toEqual({ 1: 'verified', 2: 'verified', 3: 'verified' });
 });
 
+it('keeps a newer result of the live channel that still waits for its frame instead of the older one of a read', async () => {
+  let keys = false;
+  vi.mocked(reader.read).mockImplementation(async (entry: EventEntry) => {
+    const header = { id: `id-${entry.scopeSeq}` };
+    if (entry.scopeSeq > 3) return { ...entry, status: 'verified', header, body: {} };
+    if (!keys) clock.time += 10;
+    return keys ? { ...entry, status: 'verified', header, body: {} } : { ...entry, status: 'locked', header };
+  });
+  // the pull reads events 1 and 2 without the key (locked) and waits for its next slice
+  const pull = reader.ingest(ORG, SCOPE, [1, 2, 3].map(stored));
+  for (let round = 0; round < 20; round += 1) await Promise.resolve();
+  // a live event is written now, so the next frame of the live channel is 16 ms away
+  await reader.ingest(ORG, SCOPE, [stored(8)], { defer: true });
+  reader.flush();
+  // the key arrives and the live channel delivers event 1 again: verified, waiting in the buffer for its frame
+  keys = true;
+  await reader.ingest(ORG, SCOPE, [stored(1)], { defer: true });
+  expect(Object.fromEntries(statuses())).toMatchObject({ 1: 'pending', 8: 'verified' });
+  // the pull ends before that frame: its older result of event 1 must not replace the buffered newer one
+  clock.advance(0);
+  await pull;
+  expect(Object.fromEntries(statuses())).toEqual({ 1: 'verified', 2: 'locked', 3: 'verified', 8: 'verified' });
+  expect(clock.timers).toEqual([]);
+});
+
+it('reads directly after a sign-out with the buffer of the earlier session dropped', async () => {
+  await reader.ingest(ORG, SCOPE, [stored(1)], { defer: true });
+  store.reset();
+  await reader.ingest(ORG, SCOPE, [stored(2)]);
+  expect(statuses()).toEqual([[2, 'verified']]);
+});
+
 it('drops what a direct read read when the store was signed out during it', async () => {
   vi.mocked(reader.read).mockImplementation(async (entry: EventEntry) => {
     clock.time += 10;

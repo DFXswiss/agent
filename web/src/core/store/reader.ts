@@ -190,8 +190,9 @@ export class EventReader {
    * Reads `entries` as a direct read (an `ingest` without `defer`, a `retry`) and writes them when it ends: they wait
    * in a buffer of the read's own, so the slices of `#settleAll` do not turn the one write of a pulled page into one
    * per frame (each write runs every view's selectors again). The live channel's entries keep their frame timer
-   * meanwhile (HOT-05). It writes an entry only while the store still holds the very entry it read: one that a newer
-   * write replaced meanwhile (a `retry` after new keys, the live channel) or that was evicted keeps that state, and a
+   * meanwhile (HOT-05). It writes an entry only while the store still holds the very entry it read and the live
+   * channel's buffer holds no settled write of it: one that a newer write replaced meanwhile (a `retry` after new
+   * keys, the live channel, written or still waiting for its frame) or that was evicted keeps that state, and a
    * sign-out during the read drops what it read.
    */
   async #held(entries: readonly EventEntry[]): Promise<void> {
@@ -200,7 +201,13 @@ export class EventReader {
     await this.#settleAll(entries, (next, from) => read.push({ from, next }));
     if (this.#store.generation === generation) {
       const events = this.#store.getState().events;
-      const current = read.filter(({ from }) => events[from.scopeId]?.entries.get(from.scopeSeq) === from);
+      // newer than the read's result: another entry in the store, or a settled write of the live channel that still
+      // waits for its frame timer (a buffered pending entry is older and is replaced)
+      const buffer = this.#bufferGeneration === generation ? this.#buffer : new Map<string, Map<number, Buffered>>();
+      const newer = (from: EventEntry) =>
+        events[from.scopeId]?.entries.get(from.scopeSeq) !== from ||
+        (buffer.get(from.scopeId)?.get(from.scopeSeq)?.entry.status ?? 'pending') !== 'pending';
+      const current = read.filter(({ from }) => !newer(from));
       if (current.length > 0)
         this.#queue(
           current.map(({ next }) => next),
