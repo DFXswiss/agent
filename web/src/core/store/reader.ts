@@ -182,7 +182,9 @@ export class EventReader {
     }));
     if (options.defer === true) {
       this.#queue(entries, true);
-      await this.#settleAll(entries, (next) => this.#queue([next], false));
+      await this.#settleAll(entries, (next) => {
+        if (this.#latest(next)) this.#queue([next], false);
+      });
       return;
     }
     this.flush();
@@ -194,28 +196,30 @@ export class EventReader {
    * Reads `entries` as a direct read (an `ingest` without `defer`, a `retry`) and writes them when it ends: they wait
    * in a buffer of the read's own, so the slices of `#settleAll` do not turn the one write of a pulled page into one
    * per frame (each write runs every view's selectors again). The live channel's entries keep their frame timer
-   * meanwhile (HOT-05). A result is written only when no read that began later has a result of the same position in
-   * the store or in the live channel's buffer (`#readNumber`): whichever of a pull and a `retry` after new keys ends
-   * first, the later read's result stays, as when both wrote at once. An entry evicted meanwhile stays evicted
-   * (`flush`), and a sign-out during the read drops what it read.
+   * meanwhile (HOT-05). A result is written only while it is the latest (`#latest`), an entry evicted meanwhile stays
+   * evicted (`flush`), and a sign-out during the read drops what it read.
    */
   async #held(entries: readonly EventEntry[]): Promise<void> {
     const generation = this.#store.generation;
     const read: EventEntry[] = [];
     await this.#settleAll(entries, (next) => read.push(next));
     if (this.#store.generation === generation) {
-      const events = this.#store.getState().events;
-      const buffer = this.#bufferGeneration === generation ? this.#buffer : new Map<string, Map<number, Buffered>>();
-      const number = (entry: EventEntry | undefined) => (entry === undefined ? 0 : (this.#readNumber.get(entry) ?? 0));
-      const latest = (next: EventEntry) =>
-        Math.max(
-          number(events[next.scopeId]?.entries.get(next.scopeSeq)),
-          number(buffer.get(next.scopeId)?.get(next.scopeSeq)?.entry),
-        ) < number(next);
-      const current = read.filter(latest);
+      const current = read.filter((next) => this.#latest(next));
       if (current.length > 0) this.#queue(current, false);
     }
     this.flush();
+  }
+
+  /**
+   * Whether no read that began later than the one that gave `next` has a result of the same position, in the store or
+   * in the buffer (`#readNumber`): of two reads of one event - a pull and a `retry` after new keys, the live channel
+   * and either of them - the later one's result stays, whichever ends first.
+   */
+  #latest(next: EventEntry): boolean {
+    const number = (entry: EventEntry | undefined) => (entry === undefined ? 0 : (this.#readNumber.get(entry) ?? 0));
+    const buffered = this.#bufferGeneration === this.#store.generation ? this.#buffer : null;
+    const stored = this.#store.getState().events[next.scopeId]?.entries.get(next.scopeSeq);
+    return Math.max(number(stored), number(buffered?.get(next.scopeId)?.get(next.scopeSeq)?.entry)) < number(next);
   }
 
   /**

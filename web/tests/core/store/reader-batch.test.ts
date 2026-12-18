@@ -276,6 +276,27 @@ it('keeps the result of a retry that began after a direct read and ends after it
   expect(Object.fromEntries(statuses())).toEqual({ 1: 'verified', 2: 'verified', 3: 'verified' });
 });
 
+it('keeps the result of a retry over a live read that began before it and ends after it', async () => {
+  // a pull leaves event 1 pending (no log yet); the live channel delivers it again and its read waits; the key arrives
+  // and a retry reads it verified; the live read ends later with its older result (locked), which must not win
+  vi.mocked(reader.read).mockImplementationOnce(async (entry: EventEntry) => entry);
+  await reader.ingest(ORG, SCOPE, [stored(1)]);
+  let release = () => {};
+  vi.mocked(reader.read).mockImplementationOnce(async (entry: EventEntry) => {
+    await new Promise<void>((resolve) => (release = resolve));
+    return { ...entry, status: 'locked', header: { id: `id-${entry.scopeSeq}` } };
+  });
+  const live = reader.ingest(ORG, SCOPE, [stored(1)], { defer: true });
+  await Promise.resolve();
+  await reader.retry(ORG);
+  expect(statuses()).toEqual([[1, 'verified']]);
+  release();
+  await live;
+  clock.advance(FRAME_MS);
+  expect(statuses()).toEqual([[1, 'verified']]);
+  expect(clock.timers).toEqual([]);
+});
+
 it('keeps a newer result of the live channel that still waits for its frame instead of the older one of a read', async () => {
   let keys = false;
   vi.mocked(reader.read).mockImplementation(async (entry: EventEntry) => {
