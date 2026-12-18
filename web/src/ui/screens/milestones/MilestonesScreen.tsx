@@ -339,11 +339,7 @@ export function MilestonesScreen() {
       {read.value === null && <Loading testId="milestones.loading" />}
       {read.value !== null && (
         <>
-          <MilestoneTiles
-            counts={read.value.counts}
-            selected={tile}
-            onSelect={(state) => filters.write({ state })}
-          />
+          <MilestoneTiles counts={read.value.counts} selected={tile} onSelect={(state) => filters.write({ state })} />
           <Card title={t('milestone.overview.list')} count={rows.length} testId="milestones.open">
             {rows.length === 0 ? (
               <p className="px-4 pb-4 text-gray-600" data-testid="milestones.empty">

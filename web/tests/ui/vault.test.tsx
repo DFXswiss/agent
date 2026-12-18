@@ -613,7 +613,11 @@ describe('VaultSection', () => {
     // the row menu holds only "Details" for a reader: nothing to change, nothing to revoke
     fireEvent.click(within(card).getByTestId(`vault.actions.${ITEM}.more`));
     const menu = within(card).getByTestId(`vault.actions.${ITEM}.menu`);
-    expect(within(menu).getAllByRole('menuitem').map((item) => item.dataset.action)).toEqual(['details']);
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.dataset.action),
+    ).toEqual(['details']);
   });
 
   it('names an item that does not open with its code and offers only to revoke it', async () => {
