@@ -7,6 +7,7 @@
 // against the verified log) can be revoked; one whose account was meanwhile admitted directly is shown as settled with
 // one action to close it. Every user invitation shows where it stands (KOR-36) in the design's card table with its
 // row menu, read page by page (ADR-086 sections 1 and 2).
+import { TimeLabel } from '../../calm/TimeLabel';
 import '../../../core/i18n/lazy/members';
 import { useCallback, useId, useMemo, useState } from 'react';
 import { type Access, type Role } from '../../../core/org/members';
@@ -29,10 +30,8 @@ import { personName } from '../../names/names';
 import { NameDialog } from './NameDialog';
 import type { OrgState } from '../../../core/log/state';
 import type { Directory } from '../../../core/tasks/directory';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
-import { useNow } from '../../countdown/useNow';
 import { Card } from '../../calm/Card';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
@@ -292,7 +291,6 @@ export function InviteStatuses({
 }) {
   const { app } = useAppEnv();
   const { t, error, locale } = useI18n();
-  const now = useNow(false);
   const [failed, setFailed] = useState<string | null>(null);
   const [revoking, setRevoking] = useState(false);
   const [naming, setNaming] = useState<string | null>(null);
@@ -330,8 +328,6 @@ export function InviteStatuses({
       }),
     [rows, directory, t],
   );
-  const expiry = (entry: StatusEntry) =>
-    formatEventTime(Date.parse(entry.row.expires), { locale, timeZone: localTimeZone(), now });
   const columns = useMemo(
     (): readonly Column<StatusEntry>[] => [
       {
@@ -370,9 +366,7 @@ export function InviteStatuses({
           entry.row.status === 'accepted' || entry.row.status === 'settled' ? null : Date.parse(entry.row.expires),
         cell: (entry) =>
           entry.row.status === 'accepted' || entry.row.status === 'settled' ? null : (
-            <time dateTime={entry.row.expires} data-testid="members.invites.expires">
-              {expiry(entry)}
-            </time>
+            <TimeLabel at={Date.parse(entry.row.expires)} variant="until" testId="members.invites.expires" />
           ),
       },
       {
@@ -402,9 +396,7 @@ export function InviteStatuses({
         },
       },
     ],
-    // `expiry` follows `now` and the locale
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [t, locale, now, revoking, revoke],
+    [t, revoking, revoke],
   );
   const sorted = useTableSort(columns, entries, { locale });
   const window = useRowWindow(sorted.rows);

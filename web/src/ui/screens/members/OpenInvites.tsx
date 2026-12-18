@@ -3,14 +3,13 @@
 // page shows the user invitations with their status, `InviteSection`). The hub's list is checked against the verified
 // log (`openInvites`), newest first. The rows are windowed (ADR-086 section 1, `useRowWindow`) over the hub's list read
 // page by page ("Load more", `usePagedList`); a capped answer of an old hub says so.
+import { TimeLabel } from '../../calm/TimeLabel';
 import '../../../core/i18n/lazy/devices';
 import '../../../core/i18n/lazy/members';
 import { useCallback, useMemo, useState } from 'react';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import type { ListPaging } from '../../../core/lists/window';
 import { actionErrorCode } from '../../../core/org/batch';
 import { type InviteRow, type OpenInvite, openInvites, revokeInvite } from '../../../core/org/invites';
-import { useNow } from '../../countdown/useNow';
 import { Card } from '../../calm/Card';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { RowMenu } from '../../calm/RowMenu';
@@ -40,7 +39,6 @@ export function InviteList(props: {
 }) {
   const { prefix, rows, busy, onRevoke, paging, label } = props;
   const { t, locale } = useI18n();
-  const now = useNow(false);
   const columns = useMemo(
     (): readonly Column<InviteRow>[] => [
       {
@@ -61,9 +59,8 @@ export function InviteList(props: {
         numeric: true,
         sortValue: (row) => Date.parse(row.expires_at),
         cell: (row) => (
-          <time dateTime={row.expires_at} data-testid={`${prefix}.expires`}>
-            {formatEventTime(Date.parse(row.expires_at), { locale, timeZone: localTimeZone(), now })}
-          </time>
+          // the kit's relative time ("in 2 d"), the exact one on demand
+          <TimeLabel at={Date.parse(row.expires_at)} variant="until" testId={`${prefix}.expires`} />
         ),
       },
       {
@@ -88,7 +85,7 @@ export function InviteList(props: {
         ),
       },
     ],
-    [t, locale, now, prefix, label, busy, onRevoke],
+    [t, prefix, label, busy, onRevoke],
   );
   const sorted = useTableSort(columns, rows, { locale });
   const window = useRowWindow(sorted.rows);

@@ -5,9 +5,9 @@
 // detail (`DeviceDetail`): the card with the measured values, the VM drill-down and the charts. Every figure is the
 // hub's; the table orders the rows by a column (`useTableSort`) and renders at most `MAX_ROWS` (`useRowWindow`); "Load
 // more" reads the hub's next page.
+import { TimeLabel } from '../../calm/TimeLabel';
 import '../../../core/i18n/lazy/devices';
 import { useMemo } from 'react';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
 import type { ListPaging } from '../../../core/lists/window';
 import type { DeviceRow } from '../../../core/org/devices';
 import { Card } from '../../calm/Card';
@@ -16,7 +16,6 @@ import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { RowMenu } from '../../calm/RowMenu';
 import { StateLabel } from '../../calm/StateLabel';
 import { useTableSort } from '../../calm/useTableSort';
-import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import { useRowWindow } from '../members/lists';
 import { WindowMoves } from '../members/WindowMoves';
@@ -44,7 +43,6 @@ export function DeviceTable(props: {
 }) {
   const { rows, context, onDetail, paging } = props;
   const { t, locale } = useI18n();
-  const now = useNow(false);
   const columns = useMemo((): readonly Column<DeviceRow>[] => {
     const workgroups = (row: DeviceRow) => {
       const names = [
@@ -121,9 +119,8 @@ export function DeviceTable(props: {
           row.hub === null ? null : row.hub.last_seen_at === null ? (
             <span data-testid="devices.item.seen">{t('devices.never-seen')}</span>
           ) : (
-            <time dateTime={row.hub.last_seen_at} data-testid="devices.item.seen">
-              {formatEventTime(Date.parse(row.hub.last_seen_at), { locale, timeZone: localTimeZone(), now })}
-            </time>
+            // the kit's relative time (the prototype's), the exact one on demand
+            <TimeLabel at={Date.parse(row.hub.last_seen_at)} testId="devices.item.seen" />
           ),
       },
       {
@@ -147,7 +144,7 @@ export function DeviceTable(props: {
         ),
       },
     ];
-  }, [t, locale, now, context, onDetail]);
+  }, [t, context, onDetail]);
   const sorted = useTableSort(columns, rows, { locale });
   const window = useRowWindow(sorted.rows);
   return (
