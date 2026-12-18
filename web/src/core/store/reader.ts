@@ -124,6 +124,10 @@ export class EventReader {
   #bufferGeneration = 0;
   #timer: unknown = null;
   #lastFlush = Number.NEGATIVE_INFINITY;
+  /** Reads begun so far; `#readNumber` holds the number of the read that gave each settled entry (`#held`). */
+  #reads = 0;
+  readonly #readNumber = new WeakMap<EventEntry, number>();
+
   constructor(store: Store, runner: Pick<JobRunner, 'trigger'>, clock: ReaderClock = SYSTEM_CLOCK) {
     this.#store = store;
     this.#runner = runner;
@@ -190,41 +194,38 @@ export class EventReader {
    * Reads `entries` as a direct read (an `ingest` without `defer`, a `retry`) and writes them when it ends: they wait
    * in a buffer of the read's own, so the slices of `#settleAll` do not turn the one write of a pulled page into one
    * per frame (each write runs every view's selectors again). The live channel's entries keep their frame timer
-   * meanwhile (HOT-05). It writes an entry only while the store still holds the very entry it read and the live
-   * channel's buffer holds no settled write of it: one that a newer write replaced meanwhile (a `retry` after new
-   * keys, the live channel, written or still waiting for its frame) or that was evicted keeps that state, and a
-   * sign-out during the read drops what it read.
+   * meanwhile (HOT-05). A result is written only when no read that began later has a result of the same position in
+   * the store or in the live channel's buffer (`#readNumber`): whichever of a pull and a `retry` after new keys ends
+   * first, the later read's result stays, as when both wrote at once. An entry evicted meanwhile stays evicted
+   * (`flush`), and a sign-out during the read drops what it read.
    */
   async #held(entries: readonly EventEntry[]): Promise<void> {
     const generation = this.#store.generation;
-    const read: { readonly from: EventEntry; readonly next: EventEntry }[] = [];
-    await this.#settleAll(entries, (next, from) => read.push({ from, next }));
+    const read: EventEntry[] = [];
+    await this.#settleAll(entries, (next) => read.push(next));
     if (this.#store.generation === generation) {
       const events = this.#store.getState().events;
-      // newer than the read's result: another entry in the store, or a settled write of the live channel that still
-      // waits for its frame timer (a buffered pending entry is older and is replaced)
       const buffer = this.#bufferGeneration === generation ? this.#buffer : new Map<string, Map<number, Buffered>>();
-      const newer = (from: EventEntry) =>
-        events[from.scopeId]?.entries.get(from.scopeSeq) !== from ||
-        (buffer.get(from.scopeId)?.get(from.scopeSeq)?.entry.status ?? 'pending') !== 'pending';
-      const current = read.filter(({ from }) => !newer(from));
-      if (current.length > 0)
-        this.#queue(
-          current.map(({ next }) => next),
-          false,
-        );
+      const number = (entry: EventEntry | undefined) => (entry === undefined ? 0 : (this.#readNumber.get(entry) ?? 0));
+      const latest = (next: EventEntry) =>
+        Math.max(
+          number(events[next.scopeId]?.entries.get(next.scopeSeq)),
+          number(buffer.get(next.scopeId)?.get(next.scopeSeq)?.entry),
+        ) < number(next);
+      const current = read.filter(latest);
+      if (current.length > 0) this.#queue(current, false);
     }
     this.flush();
   }
 
   /**
-   * Reads `entries` in order and hands each settled one to `done` with the entry it read, handing the main thread back once a frame
+   * Reads `entries` in order and hands each settled one to `done`, handing the main thread back once a frame
    * (`FRAME_MS`) has passed: the checks of an event settle on microtasks, so a pulled page of a thousand events was
    * read in one task of half a second and more on a phone, during which no input, frame or timer ran (KOR-35: the tab
    * "Consumption" pulls ten such pages after it is shown). Between two slices the timers, input and rendering of the
    * page run; the work and its order stay.
    */
-  async #settleAll(entries: readonly EventEntry[], done: (next: EventEntry, from: EventEntry) => void): Promise<void> {
+  async #settleAll(entries: readonly EventEntry[], done: (next: EventEntry) => void): Promise<void> {
     let slice = this.#clock.now();
     for (const entry of entries) {
       if (this.#clock.now() - slice >= FRAME_MS) {
@@ -279,11 +280,14 @@ export class EventReader {
     this.#timer = this.#clock.setTimeout(() => this.flush(), wait);
   }
 
-  async #settle(entry: EventEntry, done: (next: EventEntry, from: EventEntry) => void): Promise<void> {
+  async #settle(entry: EventEntry, done: (next: EventEntry) => void): Promise<void> {
     const generation = this.#store.generation;
+    this.#reads += 1;
+    const number = this.#reads;
     const next = this.#unique(await this.read(entry));
     if (next.status === 'pending' || this.#store.generation !== generation) return;
-    done(next, entry);
+    this.#readNumber.set(next, number);
+    done(next);
   }
 
   /** A second position of an already read event ID is `event_conflict` (the hub repeated or moved it). */
