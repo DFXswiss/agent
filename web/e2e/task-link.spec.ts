@@ -8,6 +8,9 @@ import { navigateInApp, onboard } from './helpers/onboard.ts';
 import { PageUser } from './helpers/user.ts';
 
 const TITLE = 'Check the release notes';
+/** The task page's heading: the suite's hub has work management on, so the handle `#1` of the organization's first
+ *  task stands before its title (no topic with keys; 06-web.md section 12.3a, "The part that names a task"; WM-06). */
+const HEADING = `#1 ${TITLE}`;
 
 test('a task link opens the task, leads through the sign-in to it and says plainly when it cannot be read', async ({
   page,
@@ -25,14 +28,16 @@ test('a task link opens the task, leads through the sign-in to it and says plain
 
   // signed in: the link opens the task
   await navigateInApp(page, link);
-  await expect(page.getByTestId('task.title')).toHaveText(TITLE);
+  await expect(page.getByTestId('task.title')).toHaveText(HEADING);
+  await expect(page.getByTestId('task.key')).toHaveText('#1');
+  await expect(page.getByTestId('task.key')).toHaveAttribute('data-kind', 'handle');
 
   // the link opened anew (a new load needs the passkey again): the sign-in, then the task itself
   await page.goto(`${origin}${link}`);
   await expect(page).toHaveURL(`${origin}/login?next=${encodeURIComponent(link)}`);
   await page.getByTestId('login.submit').click();
   await expect(page).toHaveURL(`${origin}${link}`);
-  await expect(page.getByTestId('task.title')).toHaveText(TITLE);
+  await expect(page.getByTestId('task.title')).toHaveText(HEADING);
 
   // signed out: the same way through the sign-in back to the task
   await page.getByTestId('shell.settings').click();
@@ -42,7 +47,7 @@ test('a task link opens the task, leads through the sign-in to it and says plain
   await expect(page).toHaveURL(`${origin}/login?next=${encodeURIComponent(link)}`);
   await page.getByTestId('login.submit').click();
   await expect(page).toHaveURL(`${origin}${link}`);
-  await expect(page.getByTestId('task.title')).toHaveText(TITLE);
+  await expect(page.getByTestId('task.title')).toHaveText(HEADING);
 
   // another person, signed in, who may not read the task: the task's own page says so, and the address stays
   const other = await (await newContext()).newPage();
