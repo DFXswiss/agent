@@ -159,7 +159,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 - `Done.recovered` means the recovery was carried out, and `ci_lost` is asked only `CI_WAIT_SECONDS` after that.
 - A pull request reopened on the same head starts a new open cycle (`View.cycle`); `ci_cancel`, `ci_dispatch`, `ci_recover` and the `ci_lost` question carry it in their keys, so the reopened pull request gets new CI.
 - Events: a snapshot of exactly the view's second decides only when its read began (`View.read_at`) after the view's newest pull request event arrived at the hub (`View.arrived_at`, from `Event.received_at`).
-- An earlier or unknown read changes neither the state nor `tied`: one that agrees with the view is `in_sync` and takes only its conflict flag, and one that differs is `tied` and marks the view `tied`.
+- An earlier or unknown read never changes the state and never clears `tied`: one that agrees with the view is `in_sync` and takes only its conflict flag, and one that differs is `tied` and marks the view `tied`.
 - A pull request event of a later second than the view takes its own receipt as `View.arrived_at`, so a newer event heals an unknown arrival; an event of the view's second keeps the later of both receipts.
 - Cancels: the cancel of a closed or merged pull request names its reason in its attempt, apart from the cancel of the same head for a moved head.
 - A head the branch returns to and leaves again or closes on gets a new cancel: the view counts the heads it left (`View.left`), and the attempt adds `return<n>` for a head left `n` times before; the cancel of a head left once keeps its key.

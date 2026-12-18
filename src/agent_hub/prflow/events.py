@@ -23,9 +23,9 @@ an event alone: `fold` takes one event into a `View` and says what it did, and `
   snapshot of exactly the view's second is no proof by its time alone: it repairs the view or clears `tied` only when
   its read began (`View.read_at`) after the newest pull request event of the view arrived at the hub
   (`View.arrived_at`). An earlier read (or one at an unknown time) may hold the state before that event, so it never
-  changes the state, its time or `tied`: one that agrees with the view is `in_sync` and takes only the snapshot's
-  `conflict`, which only a snapshot carries and which GitHub judged for exactly this head; one that differs is `tied`
-  and marks the view `tied`. A snapshot of a later second always decides and clears `tied`.
+  changes the state or its time and never clears `tied`: one that agrees with the view is `in_sync` and takes only the
+  snapshot's `conflict`, which only a snapshot carries and which GitHub judged for exactly this head; one that differs
+  is `tied` and marks the view `tied`. A snapshot of a later second always decides and clears `tied`.
 - **arrival**: a pull request event of a later second than the view takes its own receipt as the view's arrival
   (`View.arrived_at`), also when the view's arrival was unknown; one of the view's second keeps the later of both,
   and an unknown receipt of either makes it unknown.
@@ -312,9 +312,9 @@ def _read_after(view: View, snapshot: View) -> bool:
 
 def _undecided(view: View, snapshot: View) -> Folded:
     """A snapshot of the view's second read before the view's newest state arrived (or at an unknown time): it may
-    hold the state before that one, so it changes no field of the state, its time or `tied`. One that agrees is
-    `in_sync` and takes the snapshot's `conflict` (GitHub's judgement of exactly this head, which no event carries);
-    one that differs is `tied` and ties the view."""
+    hold the state before that one, so it changes no field of the state or its time and never clears `tied`. One that
+    agrees is `in_sync` and takes the snapshot's `conflict` (GitHub's judgement of exactly this head, which no event
+    carries); one that differs is `tied` and ties the view."""
     if _same(view, snapshot):
         return Folded(replace(view, conflict=snapshot.conflict), "in_sync")
     return Folded(replace(view, tied=True), "tied")

@@ -2290,6 +2290,7 @@
   },
   "src/agent_hub/automerge/rules/guard_config.py": {
    "MAX_BRANCH_LIST": "size",
+   "MAX_LIGHT_WORKFLOWS": "size",
    "MAX_ONE_REVIEW_AUTHORS": "size",
    "MAX_PROTECTED_PATHS": "size"
   },
@@ -2372,6 +2373,7 @@
   "src/agent_hub/prflow/events.py": {
    "MAX_LABELS": "external",
    "MAX_LABEL_CHARS": "external",
+   "LEFT_LIMIT": "answer",
    "MAX_SKEW": "time",
    "SEEN_LIMIT": "answer"
   },
