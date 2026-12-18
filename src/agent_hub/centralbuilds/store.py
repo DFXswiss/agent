@@ -764,10 +764,25 @@ def step_report(
     build = build_of(connection, build_id)
     if build is None or build.executor != str(executor):
         raise HubError("not_found")
-    changed = loop.on_step(build, step, outcome, reason, digest=digest, tag=tag)
+    changed = loop.on_step(
+        build,
+        step,
+        outcome,
+        reason,
+        digest=digest,
+        tag=tag,
+        external=outcome == loop.PUBLISHED and _external(connection, build),
+    )
     if seen is not None:
         seen.append(build if changed is None else changed)
     return _reported(connection, build, now, changed, executor)
+
+
+def _external(connection: Connection, build: loop.Build) -> bool:
+    """The build's own rule version is an external rule (`_items_of`, as its orders name it): only its `published`
+    carries a signed digest and tag (`loop.on_step`); a version the hub does not hold counts as none."""
+    version = _version(_items_of(connection, views(connection), [build]).get(build.id))
+    return version is not None and version.external
 
 
 def device_report(

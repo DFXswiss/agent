@@ -36,7 +36,7 @@ from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.quiet import quiet
 
 RULES, BUILDS, ROWS, PUBLISHED_EVERY = 200, 50, 6, 5
-SEEDED = ("hub.central_build", "hub.audit")
+SEEDED = ("hub.central_build", "hub.audit", "hub.build_rule")
 """The tables `_seed` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`)."""
 AUDIT_ROWS = 1_000_000
 RUNS = 100
@@ -56,6 +56,18 @@ SELECT {UUID7.format("'build-' || r || '-' || b")}, s, {UUID7.format("'rule-' ||
   now() - make_interval(secs => b * 10 + s)
 FROM generate_series(1, %(rules)s) r CROSS JOIN generate_series(1, %(builds)s) b
   CROSS JOIN generate_series(1, %(rows)s) s
+"""
+SEED_EXTERNAL_RULE = """
+INSERT INTO hub.build_rule (id, version, label, removed, rule, created_at, sig, stored_at)
+VALUES (%(id)s, 1, %(label)s, false, jsonb_build_object('kind', 'external',
+  'task', '01a27e33-0000-7000-8000-0000000000e2', 'repo', 'example-org/recipes', 'branch', 'develop',
+  'path', 'images/x',
+  'sources', jsonb_build_array('https://github.com/example/sdk.git'), 'app', 'example-builds',
+  'registry', 'registry-1.docker.io', 'image', 'example-org/measured', 'fail_on', 'critical',
+  'credentials', jsonb_build_object('source', 'socket', 'app_id', 7, 'token_host', 'auth.docker.io',
+    'registry_token', 'REGISTRY_TOKEN', 'registry_username', 'REGISTRY_USERNAME', 'signing_key', 'IMAGE_SIGNING_KEY',
+    'app_key', 'BUILD_APP_KEY'),
+  'cpus', 4, 'timeout_seconds', 3600, 'max_bytes', 8589934592), now(), decode(repeat('ab', 64), 'hex'), now())
 """
 SEED_AUDIT = """
 INSERT INTO hub.audit (seq, at, actor_kind, action, result, org_id, detail, prev_hash, hash)
@@ -120,6 +132,8 @@ def _seed(desk: Desk, executor: Actor, device: Actor) -> tuple[list[str], list[s
                 )
                 store.append(connection, build, desk.hub.clock())
                 ids.append(build.id)
+                if state == loop.PUBLISH:  # its rule is an external rule: only its `published` names a digest
+                    connection.execute(SEED_EXTERNAL_RULE, {"id": build.rule_id, "label": f"measured-{number}"})
     return judged, built, publishing
 
 

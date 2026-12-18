@@ -23,7 +23,8 @@ checks everything before it builds and after the build, and every check fails cl
   recipe directory of the rule's head, `extract_recipe`) as one `.tar.gz`, at most `HEAD_BYTES`; the build VM unpacks it
   without the top directory (`agent_runner.ci.area.UNPACK_SCRIPT`) and runs `agent_runner.ci.build.external_command`.
 - **The image** (`check_image`, after `publish.check_archive` with its `linux/arm64` check): the configuration's `User`
-  is set and is not `root` or `0` (`image_user_root`); the labels `org.opencontainers.image.revision`, `.version` and
+  is set and runs as no root - neither `root` nor a uid 0 in any form, with or without a group (`is_root`,
+  `image_user_root`); the labels `org.opencontainers.image.revision`, `.version` and
   `.source` are `COMMIT`, `TAG` and `REPO` (`image_label_mismatch`); the index names an SPDX or CycloneDX SBOM
   (`sbom_missing`) and a scan (`scan_missing`) by its annotations, both blobs of the archive; the scan (`grype`'s JSON)
   has no finding of the rule's `fail_on` or above (`scan_finding`).
@@ -84,10 +85,20 @@ GO_SPACE = (
     + "\u2028\u2029\u202f\u205f\u3000"
 )
 """The characters Go's `unicode.IsSpace` takes (`bytes.TrimLeftFunc` after the prefix)."""
+CONTINUATION_RE = re.compile(r"([^\\])\\[ \t]*\Z|^\\[ \t]*\Z")
+"""BuildKit's `lineContinuationRegex` for the escape `\\` (the only escape a recipe may name, `_check_escape`;
+`setEscapeToken` of `frontend/dockerfile/parser/parser.go` at v0.29.0): a final `\\` after another character, or
+alone."""
+SPLIT_RE = re.compile(r"[\t\v\f\r ]+")
+"""BuildKit's `reWhitespace`, which splits an instruction's word from its arguments."""
+HEREDOC_RE = re.compile(r"<<")
+"""A heredoc of `RUN`, `COPY` or `ADD`: its lines are no instructions to BuildKit, so a recipe takes none."""
 FROM_IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$")
 CARGO_RE = re.compile(r"\bcargo\s+(?:\+\S+\s+)?(?:build|install|b)\b")
 LOCKED_RE = re.compile(r"(?:^|\s)--(?:locked|frozen)(?:\s|$)")
-ROOT_USERS = frozenset({"", "root", "0"})
+ROOT_NAMES = frozenset({"", "root"})
+UID_RE = re.compile(r"^[+-]?[0-9]+$")
+"""A numeric user as the runtime parses it (Go's `strconv.Atoi`: a sign, then digits, leading zeros allowed)."""
 SEVERITY_ORDER = {"negligible": 0, "unknown": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 """A scan's severities by rank (`grype`'s names, in any case); `negligible` and `unknown` are below `low`."""
 CONF_INVALID = "build_conf_invalid"
@@ -159,24 +170,86 @@ def check_conf(conf: Conf, rule: Mapping[str, Any]) -> None:
         raise Refused(CONF_IMAGE)
 
 
+def _continued(line: str) -> tuple[str, bool]:
+    """BuildKit's `trimContinuationCharacter`: the line without a final `\\` (then blanks or tabs) that is not escaped
+    itself, and whether the instruction ends with it."""
+    found = CONTINUATION_RE.search(line)
+    return (line, True) if found is None else (line[: found.start()] + (found.group(1) or ""), False)
+
+
 def instructions(text: str) -> Iterator[tuple[str, str]]:
-    """`(instruction, arguments)` of each instruction of a Dockerfile: comment lines dropped, continued lines (a `\\`
-    at the end) joined."""
-    pending = ""
-    for line in text.splitlines():
-        if not pending and line.lstrip().startswith("#"):
+    """`(instruction, arguments)` of each instruction of a Dockerfile as BuildKit v0.29.0 reads them
+    (`frontend/dockerfile/parser/parser.go`, `Parse`): lines split as Go's `bufio.ScanLines` does (at `\\n` only, a
+    trailing `\\r` dropped - never at `\\f`, `\\v` or a lone `\\r`); a line's leading space dropped and a `#` line
+    dropped (`processLine`, `trimComments`); a final `\\` continues the instruction on the next line, where a comment
+    line and a line of space only are skipped (`isComment`, `isEmptyContinuationLine`); the instruction word split off
+    at `[\\t\\v\\f\\r ]` (`splitCommand`, `reWhitespace`), in any case."""
+    lines = [line.removesuffix("\r") for line in text.split("\n")]
+    index = 0
+    while index < len(lines):
+        first = lines[index].lstrip(GO_SPACE)
+        index += 1
+        line, ended = _continued("" if first.startswith("#") else first)
+        if ended and not line:
             continue
-        if line.rstrip().endswith("\\"):
-            pending += line.rstrip()[:-1] + " "
+        while not ended and index < len(lines):
+            raw = lines[index]
+            index += 1
+            stripped = raw.lstrip(GO_SPACE)
+            if not stripped or stripped.startswith("#"):
+                continue
+            part, ended = _continued(raw)
+            line += part
+        found = SPLIT_RE.split(line.strip(GO_SPACE), maxsplit=1)
+        if found[0]:
+            yield found[0].upper(), found[1] if len(found) > 1 else ""
+
+
+GO_BYTE_SPACE = frozenset({0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x20, 0x85, 0xA0})
+"""The bytes Go's `unicode.IsSpace(rune(byte))` takes: BuildKit reads a flag byte by byte."""
+
+
+def builder_flags(line: str) -> tuple[str, list[str]]:
+    """BuildKit v0.29.0's `extractBuilderFlags` (`frontend/dockerfile/parser/parser.go`): the leading `--` words of an
+    instruction's arguments, read byte by byte as BuildKit reads them - a word ends at a byte Go takes for space,
+    quotes group, a `\\` takes the next byte, a byte is a character of its own - and the rest of the line after them."""
+    data = line.encode("utf-8")
+    words: list[str] = []
+    pos = 0
+    while True:
+        while pos < len(data) and data[pos] in GO_BYTE_SPACE:
+            pos += 1
+        if pos == len(data):
+            return "", words
+        if data[pos : pos + 2] != b"--":  # the arguments after the flags
+            return data[pos:].decode("utf-8", "replace"), words
+        word, pos = _flag_word(data, pos)
+        if word == "--":  # the end of the flags
+            return data[pos:].decode("utf-8", "replace"), words
+        words.append(word)  # never empty: it starts with `--`
+
+
+def _flag_word(data: bytes, pos: int) -> tuple[str, int]:
+    """One word of `builder_flags` from `pos`: the word, and the position of the space (or the end) after it."""
+    word, quote = "", 0
+    while pos < len(data):
+        ch = data[pos]
+        pos += 1
+        if not quote and ch in GO_BYTE_SPACE:
+            return word, pos - 1
+        if not quote and ch in (0x22, 0x27):
+            quote = ch
             continue
-        joined = (pending + line).strip()
-        pending = ""
-        if joined:
-            word, _, rest = joined.partition(" ")
-            yield word.upper(), rest.strip()
-    if pending.strip():
-        word, _, rest = pending.strip().partition(" ")
-        yield word.upper(), rest.strip()
+        if quote and ch == quote:
+            quote = 0
+            continue
+        if ch == 0x5C:  # `\`: the next byte as it is; a `\` at the end is dropped (and ends a quote)
+            if pos == len(data):
+                continue
+            ch = data[pos]
+            pos += 1
+        word += chr(ch)
+    return word, pos
 
 
 def _check_source(image: str, stages: set[str], *, index: bool = True) -> None:
@@ -271,6 +344,8 @@ def check_dockerfile(raw: bytes) -> None:
     stages: set[str] = set()
     count = 0
     for word, rest in instructions(text):
+        if word == "ONBUILD" or (word in ("RUN", "COPY", "ADD") and HEREDOC_RE.search(rest) is not None):
+            raise Refused(CONF_INVALID)  # an instruction inside another, or lines that are no instructions: no recipe
         if word == "FROM":
             _check_from(rest, stages, count)
             count += 1
@@ -281,8 +356,13 @@ def check_dockerfile(raw: bytes) -> None:
 
 
 def _check_from(rest: str, stages: set[str], count: int) -> None:
-    """A `FROM` (`check_dockerfile`): its image, then its stage named by `AS <name>` and by its index `count`."""
-    parts = [part for part in rest.split() if not part.startswith("--platform=")]
+    """A `FROM` (`check_dockerfile`): its image, then its stage named by `AS <name>` and by its index `count`, its words
+    as BuildKit reads them (`builder_flags`, then `parseStringsWhitespaceDelimited`: split at `[\\t\\v\\f\\r ]`); a flag
+    other than `--platform=` is refused."""
+    remaining, flags = builder_flags(rest)
+    if any(not flag.startswith("--platform=") for flag in flags):
+        raise Refused(FROM_UNPINNED)
+    parts = SPLIT_RE.split(remaining) if remaining else []
     if not parts:
         raise Refused(FROM_UNPINNED)
     _check_source(parts[0], stages, index=False)
@@ -295,8 +375,9 @@ def _check_from(rest: str, stages: set[str], count: int) -> None:
 
 def _check_instruction(word: str, rest: str, stages: set[str]) -> None:
     """Every other instruction (`check_dockerfile`): the images `COPY --from`, `ADD --from` and `RUN --mount=...,from=`
-    take files from, and the cargo builds of a `RUN`."""
-    for flag in rest.split():
+    take files from - each flag as BuildKit reads it (`builder_flags`) and, stricter, every word of the arguments that
+    looks like such a flag - and the cargo builds of a `RUN`."""
+    for flag in builder_flags(rest)[1] + rest.split():
         if word in ("COPY", "ADD") and flag.startswith("--from="):
             _check_source(flag.removeprefix("--from="), stages)
         if word == "RUN" and flag.startswith("--mount="):
@@ -562,6 +643,13 @@ def findings(scan: Any) -> list[str] | None:
     return severities
 
 
+def is_root(user: str) -> bool:
+    """The image's configured `User` runs as root (`image_user_root`): empty, `root` in any case, or a uid that is 0 as
+    the runtime parses it (`0`, `00`, `+0`, `-0`), each with or without a group (`0:0`, `root:wheel`, `00:10001`)."""
+    name = user.split(":", 1)[0].strip()
+    return name.casefold() in ROOT_NAMES or (UID_RE.fullmatch(name) is not None and int(name) == 0)
+
+
 def check_image(archive: Path, checked: publish.Image, conf: Conf, fail_on: str) -> None:
     """The checks of the image of an external rule after `publish.check_archive` (module docstring, **The image**)."""
     config_digest = checked.blobs[0].digest
@@ -570,8 +658,7 @@ def check_image(archive: Path, checked: publish.Image, conf: Conf, fail_on: str)
     index = _json(first.get("index.json"))
     inner = config.get("config") if isinstance(config, dict) else None
     inner = inner if isinstance(inner, dict) else {}
-    user = str(inner.get("User") or "").split(":", 1)[0].strip()
-    if user.casefold() in ROOT_USERS:
+    if is_root(str(inner.get("User") or "")):
         raise Refused(USER_ROOT)
     found_labels = inner.get("Labels")
     labels: dict[str, Any] = found_labels if isinstance(found_labels, dict) else {}

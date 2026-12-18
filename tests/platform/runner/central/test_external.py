@@ -97,7 +97,7 @@ def test_the_source_must_be_allowed_and_the_image_the_rules() -> None:
 def test_the_dockerfile_pins_every_base_and_locks_cargo() -> None:
     external.check_dockerfile(DOCKERFILE)
     external.check_dockerfile(b"FROM scratch" + PIN.encode() + b"\nRUN cargo install --frozen x\n")
-    assert list(external.instructions("RUN a \\\n  b \\")) == [("RUN", "a    b")]
+    assert list(external.instructions("RUN a \\\n  b \\")) == [("RUN", "a   b")]
 
 
 @pytest.mark.parametrize(
@@ -378,6 +378,14 @@ def test_a_clean_image_passes(tmp_path: Path) -> None:
         ({"user": "root"}, "critical", external.USER_ROOT),
         ({"user": "0:0"}, "critical", external.USER_ROOT),
         ({"user": "ROOT:wheel"}, "critical", external.USER_ROOT),
+        # Review 2: a uid the runtime parses as 0 (Go's `strconv.Atoi`), with or without a group
+        ({"user": "00"}, "critical", external.USER_ROOT),
+        ({"user": "000"}, "critical", external.USER_ROOT),
+        ({"user": "+0"}, "critical", external.USER_ROOT),
+        ({"user": "-0"}, "critical", external.USER_ROOT),
+        ({"user": "0:10001"}, "critical", external.USER_ROOT),
+        ({"user": " 00 :0"}, "critical", external.USER_ROOT),
+        ({"user": "root:root"}, "critical", external.USER_ROOT),
         (
             {"labels": {REVISION_LABEL: "b" * 40, VERSION_LABEL: "0.28.3", SOURCE_LABEL: SOURCE}},
             "critical",
@@ -536,6 +544,77 @@ def test_a_pinned_frontend_passes_and_a_dockerfile_needs_a_from() -> None:
     ],
 )
 def test_an_escape_other_than_backslash_is_no_recipe(text: str) -> None:
+    with pytest.raises(Refused, match=external.CONF_INVALID):
+        external.check_dockerfile(text.encode())
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        ("", ("", [])),
+        ("  ", ("", [])),
+        ("/x /y", ("/x /y", [])),
+        ('--from="a b" /x', ("/x", ["--from=a b"])),  # quotes group
+        ("--from='a' /x", ("/x", ["--from=a"])),
+        ("--from=a\\ b /x", ("/x", ["--from=a b"])),  # `\` takes the next byte, also a space
+        ('--from="a\\"b"', ("", ['--from=a"b'])),
+        ("--from=a\\", ("", ["--from=a"])),  # a `\` at the end is dropped
+        ('--from="a\\', ("", ["--from=a"])),
+        ("-- --from=a /x", (" --from=a /x", [])),  # `--` ends the flags
+        ("--from=a --", ("", ["--from=a"])),
+        ("--from=s\xa0y /x", ("y /x", ["--from=s\xc2"])),  # byte by byte: the second byte of NBSP is a space to Go
+        ("--from=a\t--mount=b  /x", ("/x", ["--from=a", "--mount=b"])),
+    ],
+)
+def test_the_flags_are_read_as_buildkit_reads_them(line: str, found: tuple[str, list[str]]) -> None:
+    assert external.builder_flags(line) == found
+
+
+def test_a_from_names_one_image_as_buildkit_reads_it() -> None:
+    assert list(external.instructions("\\")) == []  # a continuation of nothing is no instruction
+    for text in ("FROM --platform=linux/arm64\n", f"FROM --network=none rust{PIN}\n", f"FROM rust{PIN}\xa0AS b\n"):
+        with pytest.raises(Refused, match=external.FROM_UNPINNED):
+            external.check_dockerfile(text.encode())
+    external.check_dockerfile(f"FROM --platform=linux/arm64 rust{PIN} AS b\nCOPY --from=b /x /y\n".encode())
+
+
+def test_a_uid_other_than_zero_is_no_root() -> None:
+    for user in ("10001", "10001:10001", "app", "app:0", "0x0", "1"):
+        assert not external.is_root(user), user
+    for user in ("", " ", "root", "Root", "0", "00", "+0", "-0", "0:0", "000:wheel"):
+        assert external.is_root(user), user
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # Review 2 at 937f40e0, each read by BuildKit v0.29.0 as an unpinned COPY --from=busybox or RUN --mount from=
+        f"FROM rust{PIN}\nCOPY \\\n# a comment inside the continuation\n--from=busybox /x /y\n",
+        f"FROM rust{PIN}\nCOPY \\\n\n--from=busybox /x /y\n",  # an empty line inside the continuation
+        f"FROM rust{PIN}\nCOPY \\\n   \t\n--from=busybox /x /y\n",  # a line of space only
+        f"FROM rust{PIN}\nRUN \\\n# c\n--mount=type=bind,from=busybox,target=/s true\n",
+        f"FROM rust{PIN}\nRUN \\\n\n--mount=type=bind,from=busybox,target=/s true\n",
+        f"FROM rust{PIN}\nCOPY\f--from=busybox /x /y\n",  # Python's splitlines splits at \f, BuildKit does not
+        f"FROM rust{PIN}\nCOPY\v--from=busybox /x /y\n",
+        f"FROM rust{PIN}\nCOPY\r--from=busybox /x /y\n",  # a lone \r
+        f"FROM rust{PIN}\ncopy\t--from=busybox /x /y\r\n",
+    ],
+)
+def test_every_line_buildkit_joins_is_checked(text: str) -> None:
+    with pytest.raises(Refused, match=external.FROM_UNPINNED):
+        external.check_dockerfile(text.encode())
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"FROM rust{PIN}\nONBUILD COPY --from=busybox /x /y\n",  # an instruction inside another: no recipe
+        f"FROM rust{PIN}\nonbuild RUN true\n",
+        f"FROM rust{PIN}\nRUN <<EOF\ncargo build\nEOF\n",  # a heredoc's lines are no instructions to BuildKit
+        f"FROM rust{PIN}\nCOPY <<EOF /x\nFROM busybox\nEOF\n",
+    ],
+)
+def test_onbuild_and_heredocs_are_no_recipe(text: str) -> None:
     with pytest.raises(Refused, match=external.CONF_INVALID):
         external.check_dockerfile(text.encode())
 

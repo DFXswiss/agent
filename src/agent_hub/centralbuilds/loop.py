@@ -180,13 +180,16 @@ def on_step(  # noqa: PLR0911 - one return per outcome
     *,
     digest: str | None = None,
     tag: str | None = None,
+    external: bool = False,
 ) -> Build | None:
     """The executor's report of `step` (module docstring); None when it does not fit the build's state. `published` of
-    an external rule names the signed digest and the revision tag the executor wrote (both or neither); the row keeps
-    them, so the hub lists the digest a consumer pins."""
-    if build.step != step or (digest is None) != (tag is None) or (digest is not None and outcome != PUBLISHED):
+    the step `publish` of an external rule (`external`) names the signed digest and the revision tag the executor wrote,
+    both, and only it does: a digest of another step or outcome, of a branch rule, or a `published` of an external rule
+    without one fits nothing, so the hub lists no digest that was not built, checked and signed."""
+    signed = step == "publish" and outcome == PUBLISHED and external
+    if build.step != step or (digest is None) != (tag is None) or (digest is not None) != signed:
         return None
-    if digest is not None:  # `published` of the step `publish` (checked above)
+    if digest is not None:  # `published` of the step `publish` of an external rule, in `upload` or `publish`
         return replace(build, state=PUBLISHED, reason=None, digest=digest, tag=tag)
     if outcome == HEAD_MOVED:
         return ended(build, SUPERSEDED, HEAD_MOVED)

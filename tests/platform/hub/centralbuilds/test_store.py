@@ -419,6 +419,8 @@ def test_the_steps_the_placement_and_the_reports(
         _fixed_task(connection)
         _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
         [build] = [order["build_id"] for order in store.executor_orders(connection, UUID(executor.id))]
+        if digest:  # the same rule as an external rule from here on (same version): only its image names a digest
+            wired[0] = {**item(), "rule": EXTERNAL_RULE}
         now, me = desk.hub.clock(), UUID(executor.id)
         with pytest.raises(HubError):
             store.step_report(connection, UUID(runner.id), build, step="judge", outcome="build", reason=None, now=now)
@@ -439,7 +441,7 @@ def test_the_steps_the_placement_and_the_reports(
             "org_id": ORG_ID,
             "wg_id": WG_ID,
             "session_id": SESSION_ID,  # the newest main session of the fixed task, never a subagent's
-            "kind": "branch",  # the fixed command of a branch rule
+            "kind": "external" if digest else "branch",  # the fixed command of the rule's kind
             "cpus": 4,
             "timeout_seconds": 3600,
             "max_bytes": 8 * 1024**3,
@@ -459,11 +461,24 @@ def test_the_steps_the_placement_and_the_reports(
         assert (order["step"], order["device"], order["size"], order["sha256"]) == ("publish", runner.id, 9, "c" * 64)
         store.step_report(connection, me, build, step="publish", outcome="received", reason=None, now=now)
         assert store.device_orders(connection, UUID(runner.id)) == []
+        tagged = {"digest": "sha256:" + "d" * 64, "tag": "0.28.3-a2732768-r1"}
+        for step in ("judge", "fetch", "publish"):  # the wrong rule kind, and the steps that publish nothing
+            wrong = store.step_report(
+                connection,
+                me,
+                build,
+                step=step,
+                outcome="published",
+                reason=None,
+                now=now,
+                digest=None if digest else tagged["digest"],
+                tag=None if digest else tagged["tag"],
+            )
+            assert wrong == {"state": "publish"}  # fails closed: nothing changes
         if not digest:
             store.step_report(connection, me, build, step="publish", outcome="published", reason=None, now=now)
             assert store.published(connection) == {"published": []}  # a branch rule's image names no digest
         else:  # an external rule's image: its signed digest and revision tag, both or neither
-            tagged = {"digest": "sha256:" + "d" * 64, "tag": "0.28.3-a2732768-r1"}
             alone = store.step_report(  # a digest without its tag does not fit: nothing changes
                 connection,
                 me,
