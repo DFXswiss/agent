@@ -6,7 +6,8 @@
 //    exactly once (`inventoryGaps`);
 // 3. the volume gate and the calm-page guard pass over the merged volume files of every shard (`mergeVolume`), and a
 //    volume shard without its seed file fails;
-// 4. the merged coverage gate passes over Vitest's data and the browser data of every shard - the same gates
+// 4. every shard but the time to interactive (`WITHOUT_COVERAGE`) left browser coverage, and the merged coverage gate
+//    passes over Vitest's data and the browser data of every shard - the same gates
 //    (`fixtures/gates.ts`) the global teardown runs after a run of the whole suite.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, statSync } from 'node:fs';
@@ -19,6 +20,7 @@ import {
   COVERAGE_OUT,
   inventoryGaps,
   mergeVolume,
+  missingCoverage,
   missingShards,
   REPORT_FILE,
   type Report,
@@ -69,12 +71,14 @@ console.log(
   `test inventory: all ${expected.length} tests of the whole suite ran, each in exactly one of ${known.length} shards`,
 );
 fail(mergeVolume(dirs, runDir(WEB_DIR)), 'volume files');
-// a shard whose tests open no instrumented page (the time to interactive) leaves no browser coverage; whatever a
-// shard's data would have covered and the others do not shows as a gap of the merged gate
-const raw = known.map((name) => join(dirs[name]!, COVERAGE_OUT)).filter((dir) => existsSync(dir));
-const without = known.filter((name) => !existsSync(join(dirs[name]!, COVERAGE_OUT)));
-if (without.length) console.log(`browser coverage: none from ${without.join(', ')}`);
-await runGates(WEB_DIR, raw);
+// only a shard whose tests open no instrumented page (the time to interactive, `WITHOUT_COVERAGE`) may leave no
+// browser coverage; any other shard without it fails before the merged gate
+const hasCoverage = (name: string) => existsSync(join(dirs[name]!, COVERAGE_OUT));
+fail(missingCoverage(known, hasCoverage), 'browser coverage');
+await runGates(
+  WEB_DIR,
+  known.filter(hasCoverage).map((name) => join(dirs[name]!, COVERAGE_OUT)),
+);
 // last, so a red shard still shows what the gates say about the merged data
 fail(shardFailures(reports), 'failed tests');
 console.log('merge: inventory, volume gate, calm pages, merged coverage and every test passed');

@@ -48,6 +48,21 @@ export const SHARDS: readonly Shard[] = [
   { name: 'performance', args: [...projects(...PERFORMANCE), '--no-deps'] },
 ];
 
+/**
+ * The shards whose specs open no page through the coverage fixture (`fixtures/test.ts`): `performance.spec.ts` imports
+ * `@playwright/test` directly, so the time to interactive leaves no browser coverage. Every other shard must leave it,
+ * or the job `merge` fails (a lost coverage upload would otherwise only show as a gap if no other shard covers the same
+ * code).
+ */
+export const WITHOUT_COVERAGE: readonly string[] = ['performance'];
+
+/** The shards of `names` that should have left browser coverage but did not (`has`: whether a shard left it). */
+export function missingCoverage(names: readonly string[], has: (name: string) => boolean): string[] {
+  return names
+    .filter((name) => !WITHOUT_COVERAGE.includes(name) && !has(name))
+    .map((name) => `shard ${name}: no browser coverage`);
+}
+
 /** The shard of a matrix value; an unknown name throws (a matrix entry without a plan would test nothing). */
 export function shardOf(name: string): Shard {
   const shard = SHARDS.find((entry) => entry.name === name);

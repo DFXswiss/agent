@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vitest';
 import {
   inventoryGaps,
   mergeVolume,
+  missingCoverage,
   missingShards,
   type Report,
   seedsData,
@@ -110,6 +111,17 @@ describe('the plan', () => {
     expect(missingShards(SHARDS.slice(1).map((shard) => shard.name))).toEqual([SHARDS[0]!.name]);
     expect(seedsData(shardOf('volume-mobile-2'))).toBe(true);
     expect(seedsData(shardOf('main-1'))).toBe(false);
+  });
+
+  it('requires browser coverage from every shard but the time to interactive', () => {
+    const names = SHARDS.map((shard) => shard.name);
+    expect(missingCoverage(names, (name) => name !== 'performance')).toEqual([]);
+    expect(missingCoverage(names, (name) => name !== 'main-2' && name !== 'performance')).toEqual([
+      'shard main-2: no browser coverage',
+    ]);
+    // performance.spec.ts opens its pages without the coverage fixture
+    const spec = readFileSync(join(WEB_DIR, 'e2e', 'performance.spec.ts'), 'utf8');
+    expect(spec).not.toMatch(/from '\.\/fixtures\/test(\.ts)?'/);
   });
 });
 
