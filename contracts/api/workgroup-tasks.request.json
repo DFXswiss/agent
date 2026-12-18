@@ -97,6 +97,11 @@
       ],
       "description": "contracts/changes/DFX-WORK-STATES.md: only the tasks of one task state of the design DFX Work, read from their attention record (agent_hub.attention.derive.work_state_of): the same tasks by_work_state of the counters counts"
     },
+    "done_today": {
+      "type": "string",
+      "pattern": "^(UTC|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)(/[A-Za-z0-9_+-]{1,32}){1,2})$",
+      "description": "contracts/changes/DFX-WORK-STATES.md (\"Finished today\"): a time zone in the form of tz - only the closed tasks closed at or after the start of the reader's day in that zone (their attention record entered done/closed then), the same tasks done_today of the counters counts for a request in the same zone (UTC: a counters request without tz); beyond this pattern the hub checks that the zone database lists the name (400 request_invalid /done_today otherwise); a parameter also while the feature work_management is off, independent of tz; an older hub refuses it like an unknown parameter"
+    },
     "mine": {
       "type": "string",
       "enum": [

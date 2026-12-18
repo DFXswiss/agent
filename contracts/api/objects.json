@@ -6986,6 +6986,35 @@
               },
               "active": {
                 "$ref": "../common.json#/$defs/count"
+              },
+              "by_work_state": {
+                "type": "object",
+                "description": "contracts/changes/DFX-WORK-STATES.md: the person's tasks that open counts, per task state of the design DFX Work, with the mapping of by_work_state of the counters (agent_hub.attention.derive.work_state_of); a task without an attention record yet counts in none, so the five add up to open at most; absent from an older hub",
+                "properties": {
+                  "merge": {
+                    "$ref": "../common.json#/$defs/count"
+                  },
+                  "waiting": {
+                    "$ref": "../common.json#/$defs/count"
+                  },
+                  "working": {
+                    "$ref": "../common.json#/$defs/count"
+                  },
+                  "noagent": {
+                    "$ref": "../common.json#/$defs/count"
+                  },
+                  "done": {
+                    "$ref": "../common.json#/$defs/count"
+                  }
+                },
+                "required": [
+                  "merge",
+                  "waiting",
+                  "working",
+                  "noagent",
+                  "done"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [

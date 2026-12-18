@@ -1165,6 +1165,8 @@ Every task with an attention record lies in exactly one of them (`agent_hub.atte
 Each `attention_row` names its state as `work_state`.
 The list and both counts take `work_state=merge|waiting|working|noagent|done` and keep, or count, only the tasks of that state (`agent_hub.attention.read.work_state_clause`), so a list of one state holds exactly the tasks `by_work_state` counts for it.
 `by_overview`, `by_situation` and `by_work_state` ignore the filter, as they ignore `overview` and `situation`; another value is `400 request_invalid` `/work_state`.
+Each entry of `people` (`people=1`) also names `by_work_state`: the person's tasks that `open` counts, per state with the same mapping (a task without an attention record yet in none).
+The list takes `done_today=<zone>` (`UTC` or a region's zone, the form of `tz`; also while `work_management` is off): only the tasks closed at or after the start of the reader's day in that zone (`agent_hub.tasks.read.DONE_SINCE_SQL`), exactly the tasks `done_today` counts for a counters request in the same zone; another value is `400 request_invalid` `/done_today`.
 
 **My tasks (contracts/changes/MY-TASKS.md).**
 `GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and

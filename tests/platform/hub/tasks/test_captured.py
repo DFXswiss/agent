@@ -15,6 +15,7 @@ from agent_hub.attention.derive import CATEGORIES, WORK_STATES, work_state_of
 from agent_hub.attention.read import work_state_clause
 from agent_hub.crypto.encoding import b64u_encode, canonical
 from agent_hub.stream.publish import MemoryPublisher
+from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, audit_rows, frames, hints
@@ -488,6 +489,53 @@ def test_finished_today_counts_the_closes_of_the_readers_day(desk: Desk) -> None
     for path in (base, "/v1/me/tasks/counts"):
         earlier = counted(path)
         assert (earlier["by_work_state"]["done"], earlier["done_today"]) == (1, 0), path
+
+
+def test_the_list_of_finished_today_holds_the_tasks_done_today_counts(desk: Desk) -> None:
+    """DFX-WORK-STATES: `done_today=<zone>` keeps in the list exactly the tasks `done_today` counts for a counters
+    request in the same zone (`UTC`: one without `tz`), with the other filters; a close of the day before is in none;
+    a value that is no zone is refused at `/done_today`."""
+    found = _dashboard(desk)
+    reader = desk.scene.reader.browser
+    counts = f"/v1/orgs/{desk.org}/tasks/counts"
+
+    def listed(query: str) -> set[str]:
+        response = reader.get(f"/v1/workgroups/{desk.wg}/tasks?{query}")
+        assert response.status_code == 200, response.text
+        return {row["task_id"] for row in response.json()["tasks"]}
+
+    def counted(query: str = "") -> int:
+        response = reader.get(f"{counts}?{query}" if query else counts)
+        assert response.status_code == 200, response.text
+        return int(response.json()["done_today"])
+
+    assert listed("done_today=UTC") == {found["done"]}
+    assert counted() == 1
+    # the reader's day of another zone: the list holds as many as the counters of that zone count, whatever the time
+    for zone in ("Europe/Zurich", "Pacific/Kiritimati", "Pacific/Pago_Pago"):
+        assert len(listed(f"done_today={zone}")) == counted(f"tz={zone}"), zone
+        assert listed(f"done_today={zone}") <= {found["done"]}, zone
+    # the other filters still apply
+    assert listed("done_today=UTC&work_state=waiting") == set()
+    assert listed("done_today=UTC&urgency=urgent") == set()
+    # the close is the record's `since`: a day earlier it is no close of today
+    desk.execute("UPDATE hub.task_attention SET since = since - interval '1 day' WHERE task_id = %s", found["done"])
+    assert (listed("done_today=UTC"), counted()) == (set(), 0)
+    assert listed("work_state=done") == {found["done"]}
+    for value in ("1", "utc", "localtime", "Europe/Nowhere"):
+        response = reader.get(f"/v1/workgroups/{desk.wg}/tasks?done_today={value}", extensions={"contract": False})
+        assert response.status_code == 400, value
+        assert response.json()["detail"]["pointers"] == ["/done_today"], value
+
+
+@switched_off
+def test_finished_today_is_a_parameter_also_without_work_management(desk: Desk) -> None:
+    """DFX-WORK-STATES: the counters count `done_today` also while `work_management` is off (in UTC), so the list
+    takes `done_today` then too - the zone is its value, never the gated `tz`."""
+    found = _dashboard(desk)
+    response = desk.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}/tasks?done_today=UTC")
+    assert response.status_code == 200, response.text
+    assert [row["task_id"] for row in response.json()["tasks"]] == [found["done"]]
 
 
 def test_the_filter_of_a_task_state_holds_the_records_the_state_names(desk: Desk) -> None:

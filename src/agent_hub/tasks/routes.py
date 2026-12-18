@@ -447,13 +447,16 @@ async def list_tasks(
     overview: str | None = None,
     situation: str | None = None,
     work_state: str | None = None,
+    done_today: str | None = None,
     mine: str | None = None,
     query: str | None = None,
     tz: str | None = None,
 ) -> dict[str, Any]:
     """`query` (while `work_management` is on): the hub part of a query, one more filter of the list beside the
     simple ones; its `order` replaces `order`, which a request then must not name. `tz`: the reader's time zone for
-    the days of the query (`_asked`)."""
+    the days of the query (`_asked`). `done_today` ("Finished today", contracts/changes/DFX-WORK-STATES.md): a time
+    zone (`UTC` or a region's zone, as `tz`) - only the tasks closed at or after the start of the reader's day in it,
+    the tasks `done_today` of the counters counts for the same zone (`_done_today`)."""
     if state is not None and state not in TASK_STATES:
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
     # `rank` is a value of the route only while `work_management` is on (ADR-906 section 3); off, it is refused like
@@ -467,17 +470,27 @@ async def list_tasks(
     count = parse_count(limit, read.LIST_DEFAULT, 1, read.LIST_MAX)
     user = cast(UUID, principal.principal_id)
     work = functools.partial(_list, mine=_mine(mine))
+    now = context.clock()
+    ticket = _ticket_filter(
+        status, urgency, assignee, topic, overview=overview, situation=situation, work_state=work_state
+    )
     options = {
         "state": state,
         "before": before,
         "limit": count,
         "order": order or "created",
-        "now": context.clock(),
-        "ticket": _ticket_filter(
-            status, urgency, assignee, topic, overview=overview, situation=situation, work_state=work_state
-        ),
+        "now": now,
+        "ticket": dataclasses.replace(ticket, closed_since=_done_today(done_today, now)),
     }
     return await asyncio.to_thread(work, context, user, path_id(wg), asked, **options)
+
+
+def _done_today(zone: str | None, now: datetime) -> datetime | None:
+    """The list's `done_today`: the start of the reader's day in the zone it names (`days.start_of`, the instant from
+    which the counters' `done_today` counts for the same zone; `400 request_invalid` at `/done_today` for a name the
+    hub does not take), None without. It is no parameter of `work_management`: the counters' `done_today` is not
+    either, and with the feature off they count the UTC day - so a client names `UTC` then."""
+    return None if zone is None else days.start_of(days.DAY, now, days.zone_of(zone, "/done_today"))
 
 
 def _ticket_filter(

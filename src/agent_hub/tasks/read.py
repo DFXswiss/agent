@@ -15,7 +15,8 @@
   `overview` (`working`, `waiting`, `no_agent`) keeps the open tasks of one overview of the start page: their
   attention record (`agent_hub.attention.derive.OVERVIEW`, the one rule of the three numbers) belongs to it;
   `situation` (HOT-53: `answer`, `person`, `merge`, `decision`, `stuck`, `paused`, `result`, `todo`, `working`) the
-  open tasks of one situation (`agent_hub.attention.derive.SITUATIONS`, the start page's tiles). Every row carries
+  open tasks of one situation (`agent_hub.attention.derive.SITUATIONS`, the start page's tiles); `closed_since` the
+  tasks closed at or after an instant (the route's `done_today`: the tasks `done_today` counts). Every row carries
   its `attention` (the `attention_row` with the state word, the overview, the situation and the next step; null while
   the backfill has not derived one), so a list never guesses a row's state from its filter.
 - `count_tasks(wgs)`: the counters of the task dashboard per status, per urgency, per overview and per situation
@@ -101,6 +102,14 @@ OVERVIEW_SQL = (
 """A task of one overview of the open tasks (`agent_hub.attention.derive.OVERVIEW`, the start page's three numbers):
 its attention record has a category of the overview and is not `done/closed`."""
 
+DONE_SINCE_SQL = (
+    "EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id AND a.category = %s AND a.reason = %s"
+    " AND a.since >= %s)"
+)
+"""A closed task closed at or after an instant (contracts/changes/DFX-WORK-STATES.md, "Finished today"): its record is
+`done/closed` and entered it then (a closed task's `since` is its close) - the tasks `done_today` of `count_tasks`
+counts (`work_state_of` `done` and `fresh`)."""
+
 
 _AGENTS_SQL = "ARRAY(SELECT id FROM hub.agent WHERE user_id = %s)"
 MINE_SQL = (
@@ -117,9 +126,10 @@ class TicketFilter:
     """The ticket filters of a list (ADR-107 section 5): a status, an urgency, a person and a topic (an ID, or `none`
     for tasks without one), the overview of the open tasks (`working`, `waiting`, `no_agent`; ADR-108) and their
     situation (`agent_hub.attention.derive.SITUATIONS`, HOT-53), the task state of the design DFX Work (`work_state`,
-    `agent_hub.attention.derive.WORK_STATES`: the same tasks `by_work_state` counts), and `mine`, the user whose own
-    tasks are kept (the caller, whom the route resolves from the authenticated request - never an ID of the query;
-    `MINE_SQL`); None filters nothing."""
+    `agent_hub.attention.derive.WORK_STATES`: the same tasks `by_work_state` counts), `closed_since`, the closed tasks
+    whose record entered `done/closed` at or after that instant (`DONE_SINCE_SQL`; the list's `done_today`: the same
+    tasks `done_today` of the counters counts), and `mine`, the user whose own tasks are kept (the caller, whom the
+    route resolves from the authenticated request - never an ID of the query; `MINE_SQL`); None filters nothing."""
 
     status: str | None = None
     urgency: str | None = None
@@ -129,6 +139,7 @@ class TicketFilter:
     situation: str | None = None
     mine: UUID | None = None
     work_state: str | None = None
+    closed_since: datetime | None = None
 
     def clauses(self) -> tuple[list[str], list[Any]]:
         """The SQL conditions over `hub.task t` and their parameters."""
@@ -148,6 +159,9 @@ class TicketFilter:
             condition, values = work_state_clause(self.work_state)
             clauses.append(f"EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id AND {condition})")
             params.extend(values)
+        if self.closed_since is not None:
+            clauses.append(DONE_SINCE_SQL)
+            params.extend([DONE, CLOSED, self.closed_since])
         given: tuple[tuple[str, UUID | str | None], ...] = (
             ("status", self.status),
             ("urgency", self.urgency),

@@ -13,6 +13,10 @@
   urgency, person, topic, overview or situation, "My tasks" and the query) and whose status is `todo` or
   `inProgress` - the open tasks, as `by_status` counts them; `active`: those of them whose agent works now (state
   `starting` or `working`). The counts are the hub's over the whole table, never over a page of a list.
+- `by_work_state` (contracts/changes/DFX-WORK-STATES.md): those open tasks per task state of the design DFX Work, read
+  from their attention record with the mapping of `by_work_state` of the counters (`work_state_clause`, the records
+  `agent_hub.attention.derive.work_state_of` gives each state); a task without a record yet counts in none, so the five
+  add up to `open` at most.
 - Order: the most open tasks first, then the person's ID; at most `PEOPLE_MAX` people, `complete` false when there
   are more.
 """
@@ -24,6 +28,8 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.attention.derive import WORK_STATES
+from agent_hub.attention.read import work_state_clause
 from agent_hub.sessions.derive import STARTING, WORKING
 from agent_hub.tasks.fields import COMPLETED, STATUSES
 
@@ -57,15 +63,23 @@ def count_people(
     if state is not None:
         conditions.append("t.state = %s")
         params.append(state)
+    states = [work_state_clause(state, "w") for state in WORK_STATES]
+    per_state = "".join(f", count(*) FILTER (WHERE {condition})" for condition, _ in states)
     found = connection.execute(
-        f"SELECT {PERSON_SQL} AS person, count(*) AS n, count(*) FILTER (WHERE t.state = ANY(%s))"
-        f" FROM hub.task t WHERE {' AND '.join(conditions)} GROUP BY person ORDER BY n DESC, person ASC LIMIT %s",
-        [list(ACTIVE_STATES), *params, PEOPLE_MAX + 1],
+        f"SELECT {PERSON_SQL} AS person, count(*) AS n, count(*) FILTER (WHERE t.state = ANY(%s)){per_state}"
+        " FROM hub.task t LEFT JOIN hub.task_attention w ON w.task_id = t.id"
+        f" WHERE {' AND '.join(conditions)} GROUP BY person ORDER BY n DESC, person ASC LIMIT %s",
+        [list(ACTIVE_STATES), *(value for _, values in states for value in values), *params, PEOPLE_MAX + 1],
     ).fetchall()
     return {
         "items": [
-            {"person_id": str(person), "open": int(count), "active": int(active)}
-            for person, count, active in found[:PEOPLE_MAX]
+            {
+                "person_id": str(row[0]),
+                "open": int(row[1]),
+                "active": int(row[2]),
+                "by_work_state": {state: int(count) for state, count in zip(WORK_STATES, row[3:], strict=True)},
+            }
+            for row in found[:PEOPLE_MAX]
         ],
         "complete": len(found) <= PEOPLE_MAX,
     }
