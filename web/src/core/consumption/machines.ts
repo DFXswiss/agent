@@ -90,6 +90,27 @@ function latest<T>(items: readonly Timed<T>[], key: (body: T) => string): Map<st
   return found;
 }
 
+const parsedTimes = new WeakMap<object, Map<string, number>>();
+
+/**
+ * `parseTime(text)` of the field `field` of an event (its body or its timed item), once per event object: the tab keeps
+ * the objects of its events from one read of them to the next (`collect` of `runtime.ts`), and reads them again at
+ * every change of the scope's events (KOR-35).
+ */
+function timeOf(owner: object, field: string, text: unknown): number {
+  let times = parsedTimes.get(owner);
+  if (times === undefined) {
+    times = new Map();
+    parsedTimes.set(owner, times);
+  }
+  let found = times.get(field);
+  if (found === undefined) {
+    found = parseTime(text);
+    times.set(field, found);
+  }
+  return found;
+}
+
 function counts(results: readonly string[]): Record<string, number> {
   const found: Record<string, number> = {};
   for (const result of [...results].sort()) found[result] = (found[result] ?? 0) + 1;
@@ -150,7 +171,7 @@ function clockedTestRuns(items: readonly Timed<TestRun>[], sizes: Sizes): Clocke
         : run.size === undefined
           ? undefined
           : sizes[run.size];
-    const started = parseTime(run.started_at);
+    const started = timeOf(run, 'started_at', run.started_at);
     // it starts once its VM is ready: it was requested `ready_ms` earlier
     const requestedAt = started - run.ready_ms;
     const row = (runMs: number): TestRunRow => ({
@@ -192,9 +213,10 @@ export function vmTimes(states: readonly Timed<WorkvmState>[], now: number): Map
 /** The work VMs of `states` with their times up to their newest state (read once; `vmTimesAt` applies a time). */
 function openVms(states: readonly Timed<WorkvmState>[]): ReadonlyMap<string, OpenVm> {
   const open = new Map<string, OpenVm>();
-  for (const { ts, body } of states) {
+  for (const item of states) {
+    const { ts, body } = item;
     // the request, before any wait in the capacity queue; from an older runner the earliest `started_at`
-    const asked = parseTime(body.requested_at ?? body.started_at);
+    const asked = timeOf(item, 'requested_at', body.requested_at ?? body.started_at);
     const vm = open.get(body.workvm_id) ?? {
       requested: asked,
       ready: null,
@@ -206,11 +228,11 @@ function openVms(states: readonly Timed<WorkvmState>[]): ReadonlyMap<string, Ope
     vm.requested = Math.min(vm.requested, asked);
     vm.state = body;
     if (body.state === 'created') {
-      vm.ready ??= parseTime(ts);
-      vm.since ??= parseTime(ts);
+      vm.ready ??= timeOf(item, 'ts', ts);
+      vm.since ??= timeOf(item, 'ts', ts);
     } else if (body.state === 'deleted' || body.state === 'stopped') {
       // its end; an end the state does not name is the time of the event
-      vm.ended = parseTime(body.ended_at ?? ts);
+      vm.ended = timeOf(item, 'ended_at', body.ended_at ?? ts);
       if (vm.since !== null) {
         vm.up += Math.max(0, vm.ended - vm.since);
         vm.since = null;
@@ -250,7 +272,7 @@ function clockedJobs(
 ): Clocked<JobRow>[] {
   const all = [...latest(items, (job) => job.job_id).values()].map((job) => ({
     job,
-    started: parseTime(job.started_at),
+    started: timeOf(job, 'started_at', job.started_at),
   }));
   const first = new Map<string, string>();
   for (const { job } of [...all].sort((a, b) => a.started - b.started || (a.job.job_id < b.job.job_id ? -1 : 1)))

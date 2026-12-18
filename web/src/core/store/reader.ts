@@ -21,8 +21,8 @@ import { CryptoError } from '../crypto/errors';
 import { openEvent } from '../crypto/event';
 import { refusalCode } from '../log/entries';
 import { checkEvent } from '../log/events';
-import { excludedFor } from '../log/platform';
-import { epochKey } from '../log/state';
+import { excludedFor, type PlatformState } from '../log/platform';
+import { epochKey, type OrgState } from '../log/state';
 import { checkLh } from '../jobs/log-verify';
 import { authorsOf } from '../support/names';
 import type { JobRunner } from '../jobs';
@@ -48,6 +48,41 @@ function headerOf(event: unknown): { org: unknown; scopeId: unknown; id: unknown
     id: header.id,
     lh: Number.isSafeInteger(header.lh) ? (header.lh as number) : null,
   };
+}
+
+/** The key of "no verified platform log" in `excludedMemo`. */
+const NO_PLATFORM = {};
+const excludedMemo = new WeakMap<object, WeakMap<OrgState, readonly string[]>>();
+const hasPlatformDevice = new WeakMap<OrgState, boolean>();
+
+/**
+ * The excluded platform devices of an org (`excludedFor`), once per platform state and org state - both are immutable
+ * snapshots - instead of once per event: each answer walks every principal of the org, and a tab that pulls ten pages
+ * of events read them ten thousand times (KOR-35, the tab "Consumption" of the volume task).
+ */
+export function excludedOnce(platform: PlatformState | null, state: OrgState): readonly string[] {
+  const key = platform ?? NO_PLATFORM;
+  let byOrg = excludedMemo.get(key);
+  if (byOrg === undefined) {
+    byOrg = new WeakMap();
+    excludedMemo.set(key, byOrg);
+  }
+  let found = byOrg.get(state);
+  if (found === undefined) {
+    found = Object.freeze(excludedFor(platform, state));
+    byOrg.set(state, found);
+  }
+  return found;
+}
+
+/** Whether an org has a platform device, once per org state (see `excludedOnce`). */
+export function withPlatformDevice(state: OrgState): boolean {
+  let found = hasPlatformDevice.get(state);
+  if (found === undefined) {
+    found = [...state.principals.values()].some((principal) => principal.platformSeq !== null);
+    hasPlatformDevice.set(state, found);
+  }
+  return found;
 }
 
 const unverifiable = (entry: EventEntry, code: string): EventEntry => ({
@@ -237,7 +272,7 @@ export class EventReader {
       found.log !== null &&
       this.#store.getState().orgs.platform === null &&
       !this.#platformMissing.has(entry.org) &&
-      [...found.log.state.principals.values()].some((principal) => principal.platformSeq !== null);
+      withPlatformDevice(found.log.state);
     if (found.blocked === null && (found.log === null || lh > found.log.head.seq || platformUnread)) {
       const refreshed = await this.#runner.trigger('lh', entry.org);
       // a successful run that found no platform log: later events of the org need no run of their own
@@ -254,7 +289,7 @@ export class EventReader {
       const platform = this.#store.getState().orgs.platform?.state ?? null;
       // events of DFX support persons are checked against the support authors of the platform log (ADR-096)
       const checked = await checkEvent(entry.event, found.log, {
-        excluded: excludedFor(platform, found.log.state),
+        excluded: excludedOnce(platform, found.log.state),
         support: authorsOf(platform),
       });
       const { header } = checked;

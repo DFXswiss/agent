@@ -2,7 +2,6 @@
 // `workvm.state` and `mac.state` events of the task - so the consumption tab reads it from the verified events of the
 // workgroup scope, as the session header does (`workvmRuntime` of `core/chat/workvm.ts`, `macRuntimeMs` of
 // `core/mac/state.ts`). Per Mac its newest state counts (a release stays: nothing follows it).
-import { sortedEntries } from '../chat/shape';
 import { parseTestRun, TEST_RUN_KIND, type TestRun } from '../chat/testrun';
 import {
   parseWorkvmRun,
@@ -14,7 +13,7 @@ import {
 } from '../chat/workvm';
 import { MAC_STATE_KIND, macRuntimeMs, type MacState, parseMacState } from '../mac/state';
 import type { Timed } from './machines';
-import type { ScopeEvents } from '../store/slices/events';
+import type { EventEntry, ScopeEvents } from '../store/slices/events';
 import type { StoreState } from '../store/store';
 
 const WORKVM_STATE_KIND = 'workvm.state';
@@ -41,14 +40,35 @@ const PARSERS: Readonly<Record<string, (body: unknown) => unknown>> = {
   [WORKVM_RUN_KIND]: parseWorkvmRun,
 };
 
+/** The parsed machine event of each verified entry (entries are immutable: a new state is a new entry), null for a
+ * body its kind's parser refuses. */
+const parsed = new WeakMap<EventEntry, Timed<unknown> | null>();
+
+function machineOf(entry: EventEntry, parse: (body: unknown) => unknown): Timed<unknown> | null {
+  let found = parsed.get(entry);
+  if (found === undefined) {
+    const body = parse(entry.body);
+    found = body === null ? null : { ts: String(entry.header!.ts), body };
+    parsed.set(entry, found);
+  }
+  return found;
+}
+
+/**
+ * The machine states of `task` in scope order. It runs at every change of the scope's events - while the tab pulls its
+ * ten pages, at every batch the reader writes -, so it sorts only the task's machine events and parses each of them
+ * once, not every event of the scope at every change (KOR-35, the tab "Consumption" of the volume task).
+ */
 function collect(scope: ScopeEvents | undefined, task: string): MachineStates {
   const found = new Map<string, Timed<unknown>[]>(MACHINE_KINDS.map((kind) => [kind, []]));
-  for (const entry of sortedEntries(scope)) {
-    if (entry.status !== 'verified' || entry.header!.task !== task) continue;
+  const mine = [...(scope?.entries.values() ?? [])].filter(
+    (entry) =>
+      entry.status === 'verified' && entry.header!.task === task && Object.hasOwn(PARSERS, String(entry.header!.kind)),
+  );
+  for (const entry of mine.sort((a, b) => a.scopeSeq - b.scopeSeq)) {
     const kind = String(entry.header!.kind);
-    const parse = PARSERS[kind];
-    const body = parse === undefined ? null : parse(entry.body);
-    if (body !== null) found.get(kind)!.push({ ts: String(entry.header!.ts), body });
+    const timed = machineOf(entry, PARSERS[kind]!);
+    if (timed !== null) found.get(kind)!.push(timed);
   }
   const of = <T>(kind: string) => found.get(kind)! as Timed<T>[];
   const timedWorkvms = of<WorkvmState>(WORKVM_STATE_KIND);
