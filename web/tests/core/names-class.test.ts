@@ -33,6 +33,9 @@ const ID_CUTS: Readonly<Record<string, string>> = {
     "the design's short ID (06-web.md section 12.3a, the prototype's PROTO.id): where a page shows an ID itself, its " +
     'first eight characters in the monospace with the whole ID as tooltip and copy; a thing with a name keeps its ' +
     'name (`NameWithId`)',
+  'calm/ShortId.tsx: /\\w/.test(id.charAt(SHORT_ID)) ? `${id.slice(0, SHORT_ID)} ${id.slice(SHORT_ID)}` : id;':
+    "the spoken name of the short ID's copy control: the whole ID, only parted after the shown characters so they stay " +
+    'a word of their own (WCAG 2.5.3); nothing is cut away',
   'shell/AccountMenu.tsx: @{person.userId.slice(0, SHORT_ID)}':
     "the account menu shows the person's own short ID below their own name, as the prototype's account menu; the " +
     'name is there, the ID never stands in for it',
