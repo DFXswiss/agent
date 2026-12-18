@@ -28,6 +28,11 @@ export function useChartCode(): void {
   }, [wide]);
 }
 
+/** The control "Data table" in sight: a full touch target. */
+const SHOWN = 'min-h-11 px-2';
+/** The same out of sight until it has the focus (`quietTable`): visually hidden, the target only with the focus. */
+const QUIET = 'sr-only focus:not-sr-only focus:min-h-11 focus:px-2';
+
 export function Chart({
   info,
   quietTable = false,
@@ -62,7 +67,9 @@ export function Chart({
         </span>
         <button
           type="button"
-          className={`min-h-11 rounded px-2 text-sm text-blue-800 underline${quietTable && !table ? ' sr-only focus:not-sr-only' : ''}`}
+          // out of sight it is the visually hidden box of one pixel: its target's height and padding only while it is
+          // seen (with the focus), else they would make a box of 44 px that cuts its words off sideways (C12)
+          className={`rounded text-sm text-blue-800 underline ${quietTable && !table ? QUIET : SHOWN}`}
           aria-pressed={table}
           onClick={() => setTable((shown) => !shown)}
           data-testid="monitoring.chart.table-toggle"

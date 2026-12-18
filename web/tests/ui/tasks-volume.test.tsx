@@ -1,4 +1,4 @@
-// U-WEB-ui-tasks (volume, ADR-086 section 1): the task lists render a window of at most `MAX_ROWS` rows with
+// U-WEB-ui-tasks (volume, ADR-086 section 1): the task lists render a window of at most `LIST_MAX_ROWS` rows with
 // "older"/"newer" and "Load more" only on request; the rows read titles and owners through one selector per list and
 // are memoized on their content; the title search loads at most `SCAN_PAGES` further pages per request and says how
 // many tasks it searched ("Search further").
@@ -16,7 +16,7 @@ import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { SCAN_PAGES } from '../../src/ui/screens/tasks/scan';
 import { sameTaskItem, type TaskItemData } from '../../src/ui/screens/tasks/TaskItem';
 import { TaskListAllScreen } from '../../src/ui/screens/tasks/TaskListScreen';
-import { MAX_ROWS, ScanStatus } from '../../src/ui/screens/tasks/TaskTable';
+import { LIST_MAX_ROWS, ScanStatus } from '../../src/ui/screens/tasks/TaskTable';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { record as attention } from '../core/attention/rows';
 import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
@@ -60,7 +60,9 @@ const pages = (t: TaskWorld) =>
   t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).filter((call) => before(call.target) !== null).length;
 
 describe('task list window', () => {
-  it('renders at most MAX_ROWS of 500 loaded tasks and offers "Load more" only at the loaded end', async () => {
+  it('renders at most LIST_MAX_ROWS of 500 loaded tasks and offers "Load more" only at the loaded end', async () => {
+    // a task row is heavy: the window of the list is two pages, below the table's 200 (KOR-35)
+    expect(LIST_MAX_ROWS).toBe(100);
     const t = await taskWorld();
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, (_body, target) =>
       before(target) === null
@@ -78,15 +80,15 @@ describe('task list window', () => {
     while (screen.queryByTestId('tasks.list.older') !== null) {
       fireEvent.click(screen.getByTestId('tasks.list.older'));
       clicks += 1;
-      expect(shown().length).toBeLessThanOrEqual(MAX_ROWS);
+      expect(shown().length).toBeLessThanOrEqual(LIST_MAX_ROWS);
     }
     expect(clicks).toBe(8);
-    expect(shown()).toHaveLength(MAX_ROWS);
-    expect(screen.getByTestId('tasks.list.newer')).toHaveTextContent('300 newer entries – show');
+    expect(shown()).toHaveLength(LIST_MAX_ROWS);
+    expect(screen.getByTestId('tasks.list.newer')).toHaveTextContent('400 newer entries – show');
     expect(pages(t)).toBe(0);
     fireEvent.click(screen.getByTestId('tasks.more'));
     await waitFor(() => expect(shown().at(-1)).toHaveAttribute('data-task', id(549)));
-    expect(shown()).toHaveLength(MAX_ROWS);
+    expect(shown()).toHaveLength(LIST_MAX_ROWS);
     expect(pages(t)).toBe(1);
     expect(screen.queryByTestId('tasks.more')).toBeNull();
     const original = Element.prototype.scrollIntoView;
@@ -103,7 +105,7 @@ describe('task list window', () => {
   it('keeps every loaded board row reachable through the shared bounded window', async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({
-      tasks: rowsOf(t, 0, MAX_ROWS + 25).map((row) => ({
+      tasks: rowsOf(t, 0, LIST_MAX_ROWS + 25).map((row) => ({
         ...row,
         attention: attention(row.task_id, { overview: 'working', situation: 'working' }),
       })),
@@ -113,11 +115,13 @@ describe('task list window', () => {
     fireEvent.click(screen.getByTestId('tasks.mode.board'));
     await waitFor(() => expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(100));
     while (screen.queryByTestId('tasks.board.window.older') !== null) {
-      expect(screen.getAllByTestId('tasks.board.card').length).toBeLessThanOrEqual(MAX_ROWS);
+      expect(screen.getAllByTestId('tasks.board.card').length).toBeLessThanOrEqual(LIST_MAX_ROWS);
       fireEvent.click(screen.getByTestId('tasks.board.window.older'));
     }
-    expect(screen.getByTestId('tasks.board.window')).toHaveAttribute('data-shown', String(MAX_ROWS));
-    expect(screen.getByTestId('tasks.board').querySelector(`[data-task="${id(224)}"]`)).toBeInTheDocument();
+    expect(screen.getByTestId('tasks.board.window')).toHaveAttribute('data-shown', String(LIST_MAX_ROWS));
+    expect(
+      screen.getByTestId('tasks.board').querySelector(`[data-task="${id(LIST_MAX_ROWS + 24)}"]`),
+    ).toBeInTheDocument();
     expect(screen.getByTestId('tasks.board.window.newer')).toBeInTheDocument();
     const original = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = vi.fn();
