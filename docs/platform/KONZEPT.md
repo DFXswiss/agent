@@ -4064,8 +4064,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   2. **Entwicklung:** die Ubuntu-Arbeits-VM von `workvm_exec` zum Bearbeiten, Bauen, Formatieren und Ausprobieren; eine neue Arbeits-VM ohne Grössenangabe hat 1 Kern ([E-84](#e-84) Punkt 2).
   3. **Tests:** jeder Test, den ein Agent für ein privates Repository startet, läuft in einer frischen, kurzlebigen Test-VM von `test.run` ([ADR-080](adr/080-test-runs-as-operations.md)), nie in der Arbeits-VM; die Plattform weist einen erkennbaren Testbefehl in `workvm_exec` ab und nennt `test.run`.
   4. **CI:** die Prüfungen der Pull Requests laufen unabhängig davon (GitHub Actions, CI-Läufe des Hubs) und bleiben unverändert.
-     Ausdrückliche Grössen eines Aufrufs oder einer Deklaration bleiben, ebenso die Grössen der Testläufe und der CI; laufende VMs werden nicht verkleinert.
-     Die Erwartung, dass 1 Kern danach für etwa 90 % der Entwicklungsarbeit reicht, ist eine Annahme, keine Grenze.
+  Ausdrückliche Grössen eines Aufrufs oder einer Deklaration bleiben, ebenso die Grössen der Testläufe und der CI; laufende VMs werden nicht verkleinert.
+  Die Erwartung, dass 1 Kern danach für etwa 90 % der Entwicklungsarbeit reicht, ist eine Annahme, keine Grenze.
 - **Wortlaut:** „Owner decision: separate AI/control, Ubuntu development, short-lived test and independent CI environments.
   Owner expects one core sufficient for ~90% after offloading tests (hypothesis, not a quota).“
   (Auftrag vom 2026-12-18, über den Agenten erteilt.)

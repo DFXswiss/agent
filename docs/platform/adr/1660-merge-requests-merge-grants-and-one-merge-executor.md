@@ -108,7 +108,7 @@ What existed before this decision:
 - A refusal of a first write is recorded at once; the read before `refused` is needed only after an earlier write of the same request.
 - A writer that cannot begin (its token does not come) writes nothing: the request returns to `queued` with the reason `writer_unavailable`, without an attempt, and is taken again after `RECHECK_SECONDS` (one minute), so a revoked or broken key never loops every pass.
 - Every transition is audited (`pr.merge_request`) with the request, the origin, the state, the reason and the attempt; a person's own steps name the person as actor, the executor's steps name the hub, and the request's record keeps the person who asked.
-- A writer whose read keeps failing leaves its request cycling through its lease, visible as `lease_expired`; the log line `merging.execute request failed` is the alarm for it.
+- A read that fails in a look at an enqueued request, or before a refusal of a retried request is recorded, leaves the request to its lease (`lease_expired`) or to its next look; the log line `merging.execute request failed` is the alarm for it.
 
 ### 5. The decision engine decides, the executor obeys
 
