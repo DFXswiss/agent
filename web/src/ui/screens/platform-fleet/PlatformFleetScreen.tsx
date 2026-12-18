@@ -787,6 +787,12 @@ function useHardwareFooter(total: HardwareTotal | null): TableFooter | undefined
 
 // --- the landing page ---
 
+/** The rows of the landing page a phone shows (06-web.md section 7.6: at most ten devices; "Show all" leads to every
+ *  one). Below `md` each row is a card of five lines (name, state, active work, VMs, notice), and ten of them with the
+ *  figures and the total's card made the page 2 969 px high, over the 2 532 px of a phone's landing page (§12.3c C2);
+ *  from `md` on the table shows all ten rows. */
+export const PHONE_ROWS = 5;
+
 function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: KnownNames }) {
   const { t, locale } = useI18n();
   const units = useUnits();
@@ -804,6 +810,12 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
     const turn = sort.direction === 'asc' ? 1 : -1;
     return [...items].sort((a, b) => turn * compare(a.device, b.device));
   }, [items, sort, locale]);
+  // a phone shows the first `PHONE_ROWS` of the landing page's rows: each is a stacked card there
+  const onPhone = useMemo(() => new Set(rows.slice(0, PHONE_ROWS).map(deviceKey)), [rows]);
+  const landingAttributes = (item: DeviceItem) => {
+    const phone = onPhone.has(deviceKey(item));
+    return { ...deviceAttributes(item), 'data-phone': String(phone), ...(!phone && { className: 'max-md:hidden' }) };
+  };
   const counts = fleetCounts(fleet);
   const { paused, activeSessions, activeVms } = counts;
   const figures: Figure[] = [
@@ -947,7 +959,14 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
         </p>
       ) : (
         <>
-          <Overview figures={figures} total={items.length} allTo={`${FLEET}/all`} testId="platform-fleet.overview">
+          {/* "Show all" once a phone shows fewer devices than there are (`PHONE_ROWS`): every device stays reachable */}
+          <Overview
+            figures={figures}
+            total={items.length}
+            limit={PHONE_ROWS}
+            allTo={`${FLEET}/all`}
+            testId="platform-fleet.overview"
+          >
             {/* the devices as a collapsible monitoring section with its lock (`calm/Disclosure.tsx`): the figures above
               and the way to every device stay in sight; closed while every device is calm, open by itself while one
               needs attention for its host (`deviceNeedsAttention`, the hub's states); a VM's memory alarm opens only its
@@ -966,7 +985,7 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
                 columns={columns}
                 rows={rows}
                 getKey={deviceKey}
-                rowAttributes={deviceAttributes}
+                rowAttributes={landingAttributes}
                 scroll
                 {...(footer !== undefined && { footer })}
                 {...(sort !== null && { sort })}

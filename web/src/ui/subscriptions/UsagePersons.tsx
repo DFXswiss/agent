@@ -129,15 +129,22 @@ export function PersonOverallRow({ item }: RowProps<PersonOverallItem>) {
       : t('subusage.people.sessions.many', { count: formatNumber(person.sessions, locale) }),
   ].join(' · ');
   return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-4" data-testid="subusage.people.person">
+    // one line from `lg` (ten rows of the landing page within one and a half screens, calm pages C2): the name, the bar
+    // and the figures in widths that hold their texts on one line, and the toggle of the detail, whose 44 px target
+    // takes a line of 28 px (`-my-2`) and so never reaches into the next row; on a phone the name keeps one line
+    // (the whole name as its title)
+    <div
+      className="flex min-w-0 flex-wrap items-center gap-x-4 [&>div>button]:-my-2"
+      data-testid="subusage.people.person"
+    >
       <span
-        className="min-w-0 basis-full font-medium [overflow-wrap:anywhere] md:shrink-0 md:basis-48 md:truncate"
+        className="min-w-0 basis-full truncate font-medium md:shrink-0 md:basis-48 lg:basis-40"
         title={name}
         data-testid="subusage.people.name"
       >
         {name}
       </span>
-      <span className="flex min-w-0 grow basis-40 items-center">
+      <span className="flex min-w-0 grow basis-40 items-center lg:basis-24">
         {share === null ? (
           <span className="text-sm text-gray-600" data-testid="subusage.people.unmeasured">
             {t('subusage.people.unmeasured')}
@@ -151,10 +158,16 @@ export function PersonOverallRow({ item }: RowProps<PersonOverallItem>) {
         )}
       </span>
       {/* from `lg` the figures have fixed widths, so the bars of all rows start and end at the same place */}
-      <span className="shrink-0 font-semibold tabular-nums lg:w-60" data-testid="subusage.people.consumed">
+      <span
+        className="shrink-0 font-semibold tabular-nums lg:w-64 lg:whitespace-nowrap"
+        data-testid="subusage.people.consumed"
+      >
         {consumed(t, locale, item)}
       </span>
-      <span className="shrink-0 text-sm tabular-nums text-gray-600 lg:w-40" data-testid="subusage.people.secondary">
+      <span
+        className="shrink-0 text-sm tabular-nums text-gray-600 lg:w-52 lg:whitespace-nowrap"
+        data-testid="subusage.people.secondary"
+      >
         {secondary}
       </span>
       <Disclosure

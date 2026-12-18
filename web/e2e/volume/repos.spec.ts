@@ -1,8 +1,8 @@
 // Volume gate (ADR-086 §4): the repository overview of the volume org (ADR-1035 section 7 as ADR-1137 sections 7 and 9
-// keep it). The core repositories come from `src/agent_hub/pulls/core_repos.json` for the organization of
-// `AGENT_HUB_CORE_REPOS_ORG` only, and the lane runs no GitHub reader, so the volume org lists none: the pages are
-// measured with their empty answers and the org's membership, workgroups and devices at volume, the page of one
-// repository with a repository the hub keeps no pull request of.
+// keep it). The lane runs no GitHub reader; the seed writes the one core repository of the volume org, `dfxswiss/agent`,
+// with the pull requests of the big task (`core_pulls` of `scripts/hub_test_volume.py`, TASK-GLANCE), as the pull
+// reader of ADR-1137 writes them: the landing page and the full list show it beside the org's membership, workgroups
+// and devices at volume, and the page of one repository shows its open pull requests (`list:repos.pulls`).
 // The tests run in this order in the project's one worker.
 import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
@@ -16,8 +16,9 @@ export const COVERS = [
   'route:/o/:org/repos/:former',
 ];
 
-/** A repository of the page of one repository (no core repository of the volume org: its list is empty). */
-const REPO = 'volume-org/volume-repo';
+/** The repository of the page of one repository: the core repository the seed gives the volume org, with its open pull
+ *  requests (`core_pulls` of `scripts/hub_test_volume.py`). */
+const REPO = 'dfxswiss/agent';
 
 test('route:/o/:org/repos', async ({ volume }, info) => {
   await openView(volume, info, {
@@ -42,7 +43,8 @@ test('route:/o/:org/repos/:owner/:name', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/repos/:owner/:name',
     path: orgPath(volume.data, `/repos/${REPO}`),
-    ready: (page) => page.getByTestId('repos.repo.empty').or(page.getByTestId('repos.pull').first()),
+    // its open pull requests: the list must show rows
+    ready: (page) => page.getByTestId('repos.pull').first(),
     primary: (page) => page.getByTestId('repos.repo.release'),
     also: ['list:repos.pulls'],
   });

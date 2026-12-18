@@ -3,7 +3,7 @@
 //
 // The first line: the state in words with its tone (open, draft, merged, closed - for a link the hub knows as merged or
 // closed its outcome, without a device read, contracts/changes/PR-LINKS.md - or what keeps it from being known: being
-// read, not readable, the reason of a failed read), for an open one the conflict state ("Conflict", "Being checked" –
+// read, not readable, a failed read in three words with its reason in "Details"), for an open one the conflict state ("Conflict", "Being checked" –
 // never "No conflict" before GitHub computed it – or "No conflict"), the pull request `owner/name#n` as the link to
 // GitHub (https only; "details unavailable" for a link whose body is missing or does not open) and its title, and the
 // actions (`ActionGroup`, C13):
@@ -13,14 +13,15 @@
 // - "Check again" (reads the state once more) in the quiet menu, and "Unlink" for a link a person made (users with
 //   write access to the workgroup) apart in it, in the danger tone.
 //
-// The second line: the task it is linked to (the workgroup's pages), its responsible person and its age (`Person.tsx`,
+// The second line: the task it is linked to (the workgroup's pages) with "Details" right beside it (on a phone one line
+// for both; the auto-merge line there says the state alone and Details the whole sentence), its responsible person and its age (`Person.tsx`,
 // PR-AGE-RESPONSIBLE: "Older than 24 h" where the hub says so), the hub's reader of the repository when it is not
 // `ok` (`ReaderLine`: throttled by GitHub until a time, or without the hub's GitHub App - the row is its last read,
 // REVIEW.md E-88), the migration check in one sentence (HOT-54, ADR-386:
 // the commit status `agent/migrations` of the head from the hub's row - "Not mergeable" while it fails, else passed or
 // running), the task's newest review verdict with its head (marked when the head has moved on since), the auto-merge
 // line as the hub decided it (ADR-695, `AutoMerge.tsx`), the one-line conflict auto-fix state as the hub decided it
-// (ADR-1088, `AutoFix.tsx`), and "Details".
+// (ADR-1088, `AutoFix.tsx`).
 //
 // "Details" (C6, closed until asked for): which GitHub account opened it ("Opened by <login>": the task owner's own
 // account or a company account, ADR-113, ADR-636), the responsible person by hand and the auto-merge settings for
@@ -100,8 +101,9 @@ function TaskLink({ org, task }: { readonly org: string; readonly task: string }
   const named = useKeyedText(task, text);
   return (
     <Link
-      // one line: a long title is cut, the whole stands on the task's page
-      className="inline-flex min-h-11 min-w-0 max-w-full items-center text-blue-800 underline sm:-my-4"
+      // one line: a long title is cut, the whole stands on the task's page; on a phone it leaves room for "Details"
+      // beside it (5.5rem: its toggle and the gap)
+      className="inline-flex min-h-11 min-w-0 max-w-full items-center text-blue-800 underline max-sm:max-w-[calc(100%-5.5rem)] sm:-my-3"
       to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`}
       data-testid="pulls.task"
     >
@@ -178,7 +180,6 @@ function VerdictLine({ verdict, applies }: { readonly verdict: Verdict; readonly
 /** The state in words with its tone (module comment); `data-at` is the hub's time of an outcome. */
 function StateWord({ display, hideOpen }: { readonly display: PullDisplay; readonly hideOpen: boolean }) {
   const { t } = useI18n();
-  const reason = useFailure();
   const state = stateOf(display);
   return (
     <span
@@ -198,11 +199,9 @@ function StateWord({ display, hideOpen }: { readonly display: PullDisplay; reado
       data-at={display.kind === 'ended' ? display.at : undefined}
     >
       <StateLabel
-        label={
-          display.kind === 'failed'
-            ? t('pulls.state.failed', { reason: reason(display.code) })
-            : t(`pulls.state.${state}`)
-        }
+        // a failed read in three words on the row; the reason, a sentence of up to four lines on a phone, stands in the
+        // row's "Details" (`pulls.state.reason`, ADR-796 C6)
+        label={display.kind === 'failed' ? t('pulls.state.failed.short') : t(`pulls.state.${state}`)}
         tone={STATE_TONE[state] ?? 'neutral'}
         code={state}
         testId="pulls.state.label"
@@ -412,15 +411,15 @@ export function PullRow({
             </span>
           )}
           {showTask && <TaskLink org={org} task={task} />}
-          <PersonLine org={org} link={link} />
-          <AgeLine link={link} />
-          {display.kind === 'found' && display.reader !== null && <ReaderLine reader={display.reader} />}
-          {migrations !== null && <MigrationSummary status={migrations} />}
-          {verdict !== null && <VerdictLine verdict={verdict} applies={verdictApplies(verdict, head)} />}
-          <AutoMergeBlock link={link} writer={writer} part="line" />
-          <AutoFixBlock org={org} link={link} writer={writer} part="line" />
+          {/* "Details" right after the task: on a phone both share one line of 44 px targets instead of two, so ten
+              rows of the landing page stay within three screens (calm pages C2); its panel opens below the line */}
           <Disclosure inline summary={t('pulls.details')} testId="pulls.details">
             <div className="flex min-w-0 flex-col gap-2 text-sm text-gray-900">
+              {display.kind === 'failed' && (
+                <p className="[overflow-wrap:anywhere]" data-testid="pulls.state.reason" data-code={display.code}>
+                  {t('pulls.state.failed', { reason: reason(display.code) })}
+                </p>
+              )}
               {display.kind === 'found' && display.openedBy !== null && (
                 <p className="break-all text-gray-700" data-testid="pulls.opened-by">
                   {t('pulls.opened-by', { login: display.openedBy })}
@@ -432,6 +431,13 @@ export function PullRow({
               <Involved org={org} link={link} />
             </div>
           </Disclosure>
+          <PersonLine org={org} link={link} />
+          <AgeLine link={link} />
+          {display.kind === 'found' && display.reader !== null && <ReaderLine reader={display.reader} />}
+          {migrations !== null && <MigrationSummary status={migrations} />}
+          {verdict !== null && <VerdictLine verdict={verdict} applies={verdictApplies(verdict, head)} />}
+          <AutoMergeBlock link={link} writer={writer} part="line" />
+          <AutoFixBlock org={org} link={link} writer={writer} part="line" />
         </div>
       </div>
       {fixed !== null && (

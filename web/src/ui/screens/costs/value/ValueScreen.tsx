@@ -14,7 +14,7 @@ import { Link, useParams } from 'react-router-dom';
 import { Disclosure } from '../../../calm/Disclosure';
 import { Overview, OverviewList } from '../../../calm/Overview';
 import { useI18n } from '../../../i18n';
-import { costsPath, LINK, MAIN, MODELS_SHOWN, PeriodBar, ReadState, usePersonName } from '../parts';
+import { costsPath, LINK, MODELS_SHOWN, PeriodBar, ReadState, usePersonName } from '../parts';
 import { useCostPeriod } from '../useCosts';
 import {
   CostsLink,
@@ -38,6 +38,10 @@ import { useValueRead, useValueView, valuePath, viewSearch } from './useValue';
 /** The rows of each list on the overview (as the costs overview: five keep the page within its height, C2). */
 export const OVERVIEW_ROWS = 5;
 
+/** The frame of the costs pages (`MAIN`) with the gap of the phone at 12 px, from `md` 16 px, and the wide page from
+ *  `lg` (written out: two gap classes on one element would leave the order of the stylesheet to decide). */
+export const PHONE_MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-3 p-4 md:gap-4 lg:max-w-7xl';
+
 export function ValueScreen() {
   const { org } = useParams() as { org: string };
   const { t } = useI18n();
@@ -49,8 +53,11 @@ export function ValueScreen() {
   const search = viewSearch(period.search, view);
   const base = valuePath(org);
   return (
-    <main className={`${MAIN} lg:max-w-7xl`} data-testid="value.page">
-      <div className="flex min-w-0 flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+    // below `md` the blocks stand one below the other with a gap of 12 px instead of 16 px: with the figures, the two lists
+    // of five and the details the page was 2 533 px high on a phone, one pixel over the 2 532 px of a landing page
+    // (06-web.md section 12.3c C2); nothing it shows changes
+    <main className={PHONE_MAIN} data-testid="value.page">
+      <div className="flex min-w-0 flex-col gap-3 md:gap-4 lg:flex-row lg:items-end lg:justify-between">
         <header className="flex min-w-0 flex-col gap-1">
           <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="value.title">
             {t('value.title')}
@@ -71,7 +78,7 @@ export function ValueScreen() {
           )}
           <ValueHeadline answer={answer} view={view} />
           <CostsLink to={`${costsPath(org)}${period.search}`} text={t('value.costs.link')} testId="value.costs.link" />
-          <div className="grid min-w-0 grid-cols-1 gap-4 lg:grid-cols-2">
+          <div className="grid min-w-0 grid-cols-1 gap-3 md:gap-4 lg:grid-cols-2">
             <section className="flex min-w-0 flex-col gap-2" data-testid="value.people">
               <h2 className="font-semibold">{t(`value.people.title.${view}`)}</h2>
               {answer.people.length === 0 ? (

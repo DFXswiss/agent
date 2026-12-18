@@ -20,9 +20,9 @@
 // A device a platform operator retired (ADR-1006) is in no card and no count; for an admin a notice above the list
 // names each retired org device that is still a member, with "Remove from the organization" - the unpair dialog.
 //
-// The cards and the rows of an open card's VMs are one `WindowedList` (ADR-086 section 1: at most `MAX_ROWS` rendered),
-// rebuilt when their inputs change and memoized on their content, so a presence poll re-renders only the rows whose
-// content changed. The hub's list is read page by page (pages of 200, newest enrolment first): while older pages exist
+// The cards and the rows of an open card's VMs are one `WindowedList` (ADR-086 section 1: at most `DEVICE_MAX_ROWS`
+// rendered), rebuilt when their inputs change and memoized on their content, so a presence poll re-renders only the
+// rows whose content changed. The hub's list is read page by page (pages of 200, newest enrolment first): while older pages exist
 // the rows end with the last device the loaded pages name and "Load more" reads the next page (`listedRows`); the log
 // change and the presence poll read the whole loaded range again (one request per loaded page), so every shown row has
 // current presence. A capped answer of an old hub says so.
@@ -57,7 +57,7 @@ import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
 import { ActionDialog, BUTTON, PRIMARY } from '../members/ActionDialog';
-import { MAX_ROWS, PAGE, sameValue } from '../members/lists';
+import { PAGE, sameValue } from '../members/lists';
 import { PagedNotes } from '../members/PagedNotes';
 import { type PagedList, usePagedList } from '../members/usePagedList';
 import { type TreeActions, TreeContext, TreeRowView, treeRowAttributes } from '../monitoring/rows';
@@ -167,6 +167,13 @@ export const sameListRow = (a: DeviceListRow, b: DeviceListRow): boolean =>
 
 const listRowKey = (item: DeviceListRow): string => item.key;
 
+/** The most rows the device list renders: one page. A device card is a heavy row (its name line, presence and version,
+ *  the section of measured values with its lock, the workgroups, the drill-downs and an admin's controls: about 50
+ *  elements while closed), so the list sets its window from that weight, far below the 200 of a table (ADR-086 section
+ *  1, "Weight, not only rows"; 06-web.md: heavy rows fewer): the devices of the volume data set measured 6 103 elements
+ *  with 100 cards shown and up to 9 069 in the table window of 200, over the page budget of 6 000 (KOR-35). */
+export const DEVICE_MAX_ROWS = PAGE;
+
 /** The entries of the whole list while only the devices of the loaded pages are shown: every device of the log and the
  *  rows of the open cards (the list counts entries, a card and each row below it). */
 export const listTotal = (devices: number, shown: number, items: number): number => devices + (items - shown);
@@ -191,7 +198,7 @@ export function DeviceList(props: {
         same={sameListRow}
         newest="start"
         page={PAGE}
-        maxRows={MAX_ROWS}
+        maxRows={DEVICE_MAX_ROWS}
         testId="devices.list"
         labels={{ older: 'devices.list.more', newer: 'devices.list.above', newest: 'devices.list.top' }}
         rowAttributes={listRowAttributes}
