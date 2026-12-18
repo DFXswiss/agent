@@ -2,7 +2,9 @@
 // list of repositories is the organization's setting, never a list of the client.
 //
 // - `loadOpenCounts`: `GET /v1/orgs/{org}/pulls/open-counts` - per repository of the setting, in its order, the pull
-//   requests GitHub lists as open; null where the hub holds no current read (the page shows a dash, never a zero).
+//   requests GitHub lists as open; null where the hub holds no current read (the page shows a dash, never a zero); and
+//   the two figures of the page's summary as the hub computes them: the sum of the counts it holds (null while it holds
+//   none) and how many repositories have no count.
 // - `loadOverviewSetting`, `saveOverviewSetting`: `GET` and `PUT /v1/orgs/{org}/pull-overview` - the setting as the
 //   hub stores it (an admin saves the whole list).
 //
@@ -17,6 +19,15 @@ export interface OpenCount {
   readonly repo: string;
   /** The open pull requests, null while the hub holds no current read of them. */
   readonly open: number | null;
+}
+
+/** The answer of `GET /v1/orgs/{org}/pulls/open-counts` (module comment). */
+export interface OpenCounts {
+  readonly repos: readonly OpenCount[];
+  /** The sum of the counts the hub holds, null while it holds none (a dash, never a false zero). */
+  readonly total: number | null;
+  /** The repositories without a current count. */
+  readonly uncounted: number;
 }
 
 export interface OverviewSetting {
@@ -38,10 +49,17 @@ function count(value: unknown): OpenCount {
 }
 
 /** The open pull requests of the setting's repositories (module comment). */
-export async function loadOpenCounts(context: TasksContext, org: string): Promise<readonly OpenCount[]> {
+export async function loadOpenCounts(context: TasksContext, org: string): Promise<OpenCounts> {
   const body = await context.client.request('GET', `${path(org)}/pulls/open-counts`);
-  if (!isRecord(body) || !Array.isArray(body.repos)) invalid();
-  return body.repos.map(count);
+  if (
+    !isRecord(body) ||
+    !Array.isArray(body.repos) ||
+    !(body.total === null || isCount(body.total)) ||
+    !isCount(body.uncounted)
+  ) {
+    invalid();
+  }
+  return { repos: body.repos.map(count), total: body.total, uncounted: body.uncounted };
 }
 
 function setting(body: unknown): OverviewSetting {

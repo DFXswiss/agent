@@ -16,6 +16,9 @@
   organization has no listed row of that repository, the row was never read, its newest read failed (`read_error`,
   or `read_failure`, which a failed reconciliation records and the next successful read clears) or its newest read is
   older than `STALE_SECONDS`.
+  The same answer holds the two figures of the page's summary (calm page C14, owner decision of 2026-12-18 on release
+  #1560): `total`, the sum of the counts that are not null (null while no repository has one, never a false zero), and
+  `uncounted`, the number of repositories whose count is null. The page computes neither (E-58).
 
 Only the organization's own rows count, so a setting of another organization that names the same repository reads
 nothing of the core organization (ADR-1516 section 3).
@@ -124,4 +127,6 @@ def put(connection: Connection, org_id: UUID, user: UUID, repos: Sequence[str], 
 def counts(connection: Connection, org_id: UUID, now: datetime) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/pulls/open-counts` (module docstring) at the hub's time `now`."""
     rows = connection.execute(COUNTS, {"org": org_id, "stale": STALE_SECONDS, "now": now}).fetchall()
-    return {"repos": [{"repo": name, "open": None if count is None else int(count)} for name, count in rows]}
+    repos = [{"repo": name, "open": None if count is None else int(count)} for name, count in rows]
+    counted = [repo["open"] for repo in repos if repo["open"] is not None]
+    return {"repos": repos, "total": sum(counted) if counted else None, "uncounted": len(repos) - len(counted)}
