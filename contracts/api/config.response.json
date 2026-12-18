@@ -266,6 +266,14 @@
         "tests_in_run_vm": {
           "type": "boolean",
           "description": "ADR-1594 (contracts/changes/ADR-1594.md): agent tests run in a test VM of test.run, not in the development VM - the device state names test_rule and the runner refuses a workvm_exec of a command it names; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
+        },
+        "merge_requests": {
+          "type": "boolean",
+          "description": "ADR-1660 (contracts/changes/ADR-1660.md): the routes of merge grants, merge requests and the merge freeze; absent from a hub older than the feature, which a client reads as off"
+        },
+        "merge_executor": {
+          "type": "boolean",
+          "description": "ADR-1660 sections 4 and 7: the hub's single merge executor; no route of the hub is behind it; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

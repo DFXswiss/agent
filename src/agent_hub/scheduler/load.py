@@ -135,6 +135,11 @@ def bind(switches: Switches) -> None:
 
 OCCUPYING = occupancy.OCCUPYING
 """Session states that take a place on a VM (the runner's `ACTIVE_SESSION_STATES`; not `suspended`)."""
+_PENDING_STATES = ", ".join(f"'{state}'" for state in OCCUPYING)
+"""`OCCUPYING` as the SQL literal list of the partial index `session_device_pending` (migration
+`20261218125813_admission_pending_and_release_marks`): written into `_rows` as literals, so the planner proves the
+index's predicate; `test_the_pending_count_of_the_candidates_names_the_states_of_its_index`
+(`tests/platform/hub/scheduler/test_symmetric.py`) keeps the two equal."""
 _SOLD_CLASSES = ", ".join(f"'{name}'" for name, found in vm_size.CLASSES.items() if found.sold)
 SIZE_ALLOWS = vm_size.offered_sql("d", "w.session_vm_cpus")
 """SQL over a device `d` and the workgroup `w` of the work, whatever the switch `vm_classes`: the stored class of the
@@ -255,8 +260,9 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         " EXISTS (SELECT 1 FROM hub.session r WHERE r.device_id = d.id AND r.wg_id = a.wg_id AND r.state = 'failed'"
         " AND r.state_reason = 'capacity_exhausted' AND r.ended_at >= CASE WHEN p.last_heartbeat_at > p.connected_at"
         " THEN p.last_heartbeat_at ELSE p.connected_at - make_interval(secs => %s) END),"
+        # the pending sessions: an index probe of `session_device_pending`, whose predicate these literals match
         " (SELECT count(*) FROM hub.session s WHERE s.device_id = d.id AND s.wg_id = a.wg_id AND s.vm_id IS NULL"
-        " AND s.state = ANY(%s)),"
+        f" AND s.state IN ({_PENDING_STATES})),"
         " EXISTS (SELECT 1 FROM hub.org_device o WHERE o.org_id = w.org_id AND o.device_id = d.id"
         " AND o.unassigned_seq IS NULL),"
         " EXISTS (SELECT 1 FROM hub.key_wrap k WHERE k.scope = 'wg' AND k.scope_id = a.wg_id"
@@ -282,7 +288,7 @@ def _rows(connection: Connection, wg_id: UUID | str, now: datetime, online_secon
         # class offers the session VM's size, a device without a class takes nothing
         f" AND {class_allows()}"
         " ORDER BY d.id",
-        (online_after(now, online_seconds), online_seconds, online_seconds, list(OCCUPYING), wg_id),
+        (online_after(now, online_seconds), online_seconds, online_seconds, wg_id),
     ).fetchall()
 
 
@@ -433,11 +439,15 @@ def inputs(
     task: UUID | str | None = None,
     runtime: str | None = None,
     switches: Switches | None = None,
+    read: list[Candidate] | None = None,
 ) -> Inputs:
     """The scheduler's inputs for a new session of the workgroup (module docstring): for a session of `task` only the
     devices that run its program (`runtime_of`; `runtime` names that feature for a task that is not stored yet);
-    `switches` the hub's feature switches (absent: those the app bound, `bind`)."""
-    found = with_owner(connection, candidates(connection, wg_id, now, online_seconds), owner)
+    `switches` the hub's feature switches (absent: those the app bound, `bind`). `read`: the workgroup's
+    `candidates` for the same `now` and `online_seconds` that the caller read already in this transaction and has
+    written nothing since (the work start admission, `agent_hub.capacity.starts`), so they are not read a second time;
+    absent: read here."""
+    found = with_owner(connection, candidates(connection, wg_id, now, online_seconds) if read is None else read, owner)
     needed = runtime if runtime is not None else runtime_of(connection, task)
     kept = with_runtime(connection, found, needed)
     if found and not kept:
@@ -472,6 +482,7 @@ def elsewhere(
     online_seconds: int,
     session: bool = True,
     model: bool = False,
+    read: list[Candidate] | None = None,
 ) -> Inputs:
     """The scheduler's candidates for a task of `owner` without the `source` device (with the task's chosen device as
     the preference while it is not the source), only devices of the same organization when the source is an
@@ -483,7 +494,7 @@ def elsewhere(
     CI checks once handed off the device; none is handed since the ADR-631 addendum of 2026-12-12).
     `model`: a session of the task is placed and the task's model is chosen (`task_model`, `with_model`) - not for the
     test runs and CI checks once handed to another device, which never ran the task's model (no run is handed since
-    the ADR-631 addendum of 2026-12-12)."""
+    the ADR-631 addendum of 2026-12-12). `read`: the workgroup's `candidates` the caller read already (`inputs`)."""
     found = for_model(
         connection,
         inputs(
@@ -494,6 +505,7 @@ def elsewhere(
             pin=task_pin(connection, task_id),
             owner=owner,
             task=task_id if session else None,
+            read=read,
         ),
         model,
     )

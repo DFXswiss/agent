@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-merge-request-cancel-post.request.json",
+  "title": "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel request",
+  "description": "POST /v1/workgroups/{wg}/merge-requests/{request}/cancel carries no body (ADR-1660 section 2): the requesting person or an admin cancels a queued request at once and marks a running one cancel_requested; an ended one stays as it is.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

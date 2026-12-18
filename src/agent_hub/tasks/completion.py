@@ -218,7 +218,7 @@ def _central_session(connection: Connection, view: DeviceView, item: Item) -> Se
 
 
 _LINKS = (
-    "SELECT k.n, s.org_id, s.wg_id, s.device_id, l.task_id FROM unnest(%s::uuid[], %s::int[], %s::text[])"
+    "SELECT k.n, s.org_id, s.wg_id, s.device_id, l.task_id FROM unnest(%b::uuid[], %b::int[], %b::text[])"
     " WITH ORDINALITY AS k(session_id, epoch, tag, n) JOIN hub.session s ON s.id = k.session_id"
     " LEFT JOIN hub.pr_link l ON l.wg_id = s.wg_id AND l.epoch = k.epoch AND l.tag = k.tag AND l.session_id = s.id"
 )
@@ -278,12 +278,12 @@ def _store(connection: Connection, link: tuple[UUID, int, str], outcome: str, at
 
 _OUTCOMES = (
     "SELECT l.wg_id, l.epoch, l.tag, l.outcome, l.outcome_at, l.outcome_seen_at FROM hub.pr_link l"
-    " JOIN unnest(%s::uuid[], %s::int[], %s::text[]) AS k(wg_id, epoch, tag)"
+    " JOIN unnest(%b::uuid[], %b::int[], %b::text[]) AS k(wg_id, epoch, tag)"
     " ON l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
 )
 _STORE_ALL = (
     "UPDATE hub.pr_link l SET outcome = k.outcome, outcome_at = k.at, outcome_seen_at = k.seen"
-    " FROM unnest(%s::uuid[], %s::int[], %s::text[], %s::text[], %s::timestamptz[], %s::timestamptz[])"
+    " FROM unnest(%b::uuid[], %b::int[], %b::text[], %b::text[], %b::timestamptz[], %b::timestamptz[])"
     " AS k(wg_id, epoch, tag, outcome, at, seen) WHERE l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
 )
 
@@ -341,18 +341,30 @@ def _audited(device: UUID, item: Item, scope: tuple[UUID, UUID, UUID], now: date
     )
 
 
-def _reopened_all(connection: Connection, task_ids: Sequence[UUID]) -> dict[UUID, datetime]:
-    """The newest time each task left `closed` (a prompt or its status reopened it), in one query for all of them; a
-    task that never did is left out. A transition left `closed` when the one before it (`seq - 1`) was `closed`; both
-    are read from the transitions of these tasks alone, in the order of the key (ADR-1191: a join of the table with
-    itself let the planner scan every task's `closed` transitions)."""
-    found = connection.execute(
-        "SELECT task_id, max(at) FROM (SELECT task_id, seq, state, at, lag(seq) OVER w AS before_seq,"
-        " lag(state) OVER w AS before_state FROM hub.task_transition WHERE task_id = ANY(%s::uuid[])"
-        " WINDOW w AS (PARTITION BY task_id ORDER BY seq)) AS t"
-        " WHERE before_state = 'closed' AND before_seq = seq - 1 AND state <> 'closed' GROUP BY task_id",
-        (list(task_ids),),
-    ).fetchall()
+_REOPENED = (
+    "SELECT task_id, max(at) FROM (SELECT task_id, seq, state, at, lag(seq) OVER w AS before_seq,"
+    " lag(state) OVER w AS before_state FROM hub.task_transition WHERE task_id = ANY(%b::uuid[])"
+    " WINDOW w AS (PARTITION BY task_id ORDER BY seq)) AS t"
+    " WHERE before_state = 'closed' AND before_seq = seq - 1 AND state <> 'closed' GROUP BY task_id"
+)
+"""The newest time each task left `closed` (a prompt or its status reopened it), in one query for all of them; a
+task that never did is left out. A transition left `closed` when the one before it (`seq - 1`) was `closed`; both are
+read from the transitions of these tasks alone, in the order of the key (ADR-1191: a join of the table with itself let
+the planner scan every task's `closed` transitions)."""
+_CALM = "SELECT task_id FROM hub.task_attention WHERE task_id = ANY(%b::uuid[]) AND category = ANY(%s)"
+"""The tasks whose attention record is one of the overview's \"No agent\" (`_busy_all`)."""
+_RUNNING = "SELECT DISTINCT task_id FROM hub.session WHERE task_id = ANY(%b::uuid[]) AND state = ANY(%s)"
+"""The tasks with a session in a running state (`_busy_all`)."""
+_PULLS = (
+    "SELECT task_id, epoch, tag, outcome, outcome_at, outcome_seen_at FROM hub.pr_link"
+    " WHERE task_id = ANY(%b::uuid[]) AND session_id IS NOT NULL"
+    ' ORDER BY task_id, created_at, epoch, tag COLLATE "C"'
+)
+"""The pull requests the tasks opened, oldest first per task (`_pulls_all`)."""
+
+
+def _reopened(found: Sequence[tuple[Any, ...]]) -> dict[UUID, datetime]:
+    """The rows of `_REOPENED` by task."""
     return {cast(UUID, row[0]): cast(datetime, row[1]) for row in found}
 
 
@@ -365,21 +377,15 @@ def _busy_all(connection: Connection, task_ids: Sequence[UUID]) -> set[UUID]:
     """The tasks of `task_ids` an agent works on or where somebody is asked (the rule's step 3): no attention record of
     the overview's "No agent", or a session in a running state - two queries for all of them."""
     ids = list(task_ids)
-    calm = {
-        cast(UUID, row[0])
-        for row in connection.execute(
-            "SELECT task_id FROM hub.task_attention WHERE task_id = ANY(%s::uuid[]) AND category = ANY(%s)",
-            (ids, list(NO_AGENT)),
-        ).fetchall()
-    }
-    running = {
-        cast(UUID, row[0])
-        for row in connection.execute(
-            "SELECT DISTINCT task_id FROM hub.session WHERE task_id = ANY(%s::uuid[]) AND state = ANY(%s)",
-            (ids, list(RUNNING)),
-        ).fetchall()
-    }
-    return {task_id for task_id in ids if task_id not in calm or task_id in running}
+    calm = {cast(UUID, row[0]) for row in connection.execute(_CALM, (ids, list(NO_AGENT))).fetchall()}
+    running = {cast(UUID, row[0]) for row in connection.execute(_RUNNING, (ids, list(RUNNING))).fetchall()}
+    return _busy_of(ids, calm, running)
+
+
+def _busy_of(task_ids: Sequence[UUID], calm: set[UUID], running: set[UUID]) -> set[UUID]:
+    """The tasks of `task_ids` an agent works on or where somebody is asked, from the tasks of `_CALM` and
+    `_RUNNING`."""
+    return {task_id for task_id in task_ids if task_id not in calm or task_id in running}
 
 
 def _pulls(connection: Connection, task_id: UUID) -> list[tuple[Any, ...]]:
@@ -390,15 +396,41 @@ def _pulls(connection: Connection, task_id: UUID) -> list[tuple[Any, ...]]:
 
 def _pulls_all(connection: Connection, task_ids: Sequence[UUID]) -> dict[UUID, list[tuple[Any, ...]]]:
     """The pull requests each task opened (`_pulls`), read in one query for all of them (ADR-1191)."""
+    return _pulls_of(task_ids, connection.execute(_PULLS, (list(task_ids),)).fetchall())
+
+
+def _pulls_of(task_ids: Sequence[UUID], rows: Sequence[tuple[Any, ...]]) -> dict[UUID, list[tuple[Any, ...]]]:
+    """The rows of `_PULLS` by task, every task of `task_ids` with a list (empty without a pull request)."""
     found: dict[UUID, list[tuple[Any, ...]]] = {task_id: [] for task_id in task_ids}
-    for row in connection.execute(
-        "SELECT task_id, epoch, tag, outcome, outcome_at, outcome_seen_at FROM hub.pr_link"
-        " WHERE task_id = ANY(%s::uuid[]) AND session_id IS NOT NULL"
-        ' ORDER BY task_id, created_at, epoch, tag COLLATE "C"',
-        (list(task_ids),),
-    ).fetchall():
+    for row in rows:
         found[row[0]].append(tuple(row[1:]))
     return found
+
+
+def _before_close(
+    connection: Connection, task_ids: Sequence[UUID]
+) -> tuple[dict[UUID, list[tuple[Any, ...]]], set[UUID], set[UUID], dict[UUID, datetime]]:
+    """What `complete_all` reads of its open tasks after their attention records are refreshed: their pull requests
+    (`_PULLS`), the tasks of the overview's "No agent" (`_CALM`) and those with a running session (`_RUNNING`), and
+    when each was reopened (`_REOPENED`). The four statements go out together and are read after the last one is
+    sent: in the pipeline of a report (`report`) that is one wait instead of four (ADR-1191). They read the open tasks;
+    `complete_all` takes the verdicts of its candidates among them (`_busy_of`, `_reopened`)."""
+    ids = list(task_ids)
+    if not ids:
+        return {}, set(), set(), {}
+    sent = (
+        connection.execute(_PULLS, (ids,)),
+        connection.execute(_CALM, (ids, list(NO_AGENT))),
+        connection.execute(_RUNNING, (ids, list(RUNNING))),
+        connection.execute(_REOPENED, (ids,)),
+    )
+    pulls, calm, running, reopened = (cursor.fetchall() for cursor in sent)
+    return (
+        _pulls_of(ids, pulls),
+        {cast(UUID, row[0]) for row in calm},
+        {cast(UUID, row[0]) for row in running},
+        _reopened(reopened),
+    )
 
 
 def complete_if_done(
@@ -427,13 +459,15 @@ def complete_all(
     every task needs is done once for all of them (ADR-1191: a page of `MAX_ITEMS` items of many tasks): their rows
     locked in the order of their IDs (`lock_tasks`), the attention records of the open ones refreshed together
     (`attention_store.refresh_all`), their pull requests, whether an agent works on them and when they were reopened
-    read in one query each, and the close of every task the rule books (`_close_all`)."""
+    read in one query each, sent together (`_before_close`), and the close of every task the rule books
+    (`_close_all`)."""
     ids = sorted(set(task_ids))
     tasks = lock_tasks(connection, ids)  # every task of a link exists (foreign key)
     unclosed = [task_id for task_id in ids if tasks[task_id].state != CLOSED]
     # the record reads the outcomes too: a pull request still open is "waiting for the merge" (attention rule 6)
     attention_store.refresh_all(connection, unclosed, now, effects)
-    pulls = _pulls_all(connection, unclosed)
+    # the reads before the close go out together, after the refresh (`_CALM` reads the refreshed records)
+    pulls, calm, running, reopened = _before_close(connection, unclosed)
     verdicts = {task_id: Verdict(ALREADY_CLOSED) for task_id in ids if task_id not in pulls}
     candidates: list[UUID] = []
     for task_id in unclosed:
@@ -442,8 +476,7 @@ def complete_all(
             candidates.append(task_id)
         else:
             verdicts[task_id] = Verdict(OPEN, found)
-    busy = _busy_all(connection, candidates) if candidates else set()
-    reopened = _reopened_all(connection, candidates) if candidates else {}
+    busy = _busy_of(candidates, calm, running)
     closing: list[tuple[TaskRow, list[tuple[Any, ...]]]] = []
     for task_id in candidates:
         when = reopened.get(task_id)

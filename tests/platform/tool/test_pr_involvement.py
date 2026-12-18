@@ -271,18 +271,26 @@ def test_fix_conflicts_records_that_the_task_was_asked(
     _org, wg, _device = assign_device(tool, hub, account)
     task = new_task(tool, wg)
     device_link(hub, account, task, *PULL)
-    sent = tool.run("pr", "fix-conflicts", REF, "--anyway")[1]
+
+    def ran(*argv: str) -> dict[str, Any]:
+        """The answer of a command that must succeed; a failure names the tool's answer (develop 4bcc98f5, shard 40/63:
+        `pr show` answered without `involved`, and the run kept no trace of why)."""
+        code, answer = tool.run(*argv)
+        assert code == 0, answer
+        return answer
+
+    sent = ran("pr", "fix-conflicts", REF, "--anyway")
     assert sent["asked"] == {"recorded": True, "code": None}
-    shown = tool.run("pr", "show", REF, "--no-status")[1]
+    shown = ran("pr", "show", REF, "--no-status")
     [found] = shown["involved"]["tasks"]
     assert found["roles"] == ["created", "asked"]
     assert [a["user_id"] for a in found["asked"]] == [account.id]
     # an older hub, a missing key: the instruction went out, the record did not
     index(hub).older = True
-    assert tool.run("pr", "fix-conflicts", REF, "--anyway")[1]["asked"] == {"recorded": False, "code": "not_found"}
+    assert ran("pr", "fix-conflicts", REF, "--anyway")["asked"] == {"recorded": False, "code": "not_found"}
     index(hub).older = False
     monkeypatch.setattr(involvement, "seal_epoch", lambda state, scope, wg: 99)
-    assert tool.run("pr", "fix-conflicts", REF, "--anyway")[1]["asked"] == {"recorded": False, "code": "epoch_stale"}
+    assert ran("pr", "fix-conflicts", REF, "--anyway")["asked"] == {"recorded": False, "code": "epoch_stale"}
 
 
 def test_a_reader_sees_only_the_workgroups_they_may_read(

@@ -17,12 +17,16 @@ import pytest
 
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.autofix.test_autofix_timing import ok
-from tests.platform.hub.monitorops.test_notices_timing import _measure, _seed
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.monitorops.test_notices_timing import SEEDED, _measure, _seed
 from tests.platform.hub.openpulls.test_openpulls import LATER, _now, _session, _sweep
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.quiet import quiet
 
 ORDERS = 100
 ENDED_ORDERS = 20_000
+ORDERS_SEEDED = ("core_repo", "core_pull", "core_pull_task", "core_pull_order")
+"""The tables of schema `hub` `_orders` fills beside those of `_seed` (`SEEDED`), quieted with them."""
 
 
 def _orders(ops: Ops) -> None:
@@ -76,11 +80,13 @@ def _orders(ops: Ops) -> None:
 
 @pytest.mark.timing
 def test_the_open_pull_notices_stay_below_100_ms(
-    ops: Ops, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     _seed(ops, owner, monkeypatch)
     _orders(ops)
     owner.execute("ANALYZE hub.core_pull_order")
+    # the seed's checkpoints and autovacuum before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING)
+    quiet(migrated_db, *(f"hub.{table}" for table in (*SEEDED, *ORDERS_SEEDED)))
     device = ops.fleet.client(ops.device)
     notices = ok(device.get("/v1/device/notices"))["notices"]
     listed = [item for item in notices if item["kind"] == "pull"]

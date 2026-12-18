@@ -186,7 +186,7 @@ function StateWord({ display, hideOpen }: { readonly display: PullDisplay; reado
       // "Open" is what every row of the workgroup's list is (it lists the open links only): there it is said to a
       // screen reader, not shown on each row, and the conflict state beside it carries what differs; the task's tab
       // lists every link of the task, so it shows the word (Review 2, defect 3)
-      // a failed read says its reason in a sentence: that one wraps within the row on a phone (06-web.md section 12.1)
+      // a failed read's short state may wrap within the row on a phone (06-web.md section 12.3c, C12)
       className={
         hideOpen && state === 'open'
           ? 'sr-only'

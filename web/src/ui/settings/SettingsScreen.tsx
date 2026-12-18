@@ -6,7 +6,9 @@
 // notifications of the account reach a browser that signed out. A former address `/settings#<section>` of a section
 // that is on another page now leads there (`formerTarget`). An address with the anchor of a section
 // (`#settings-<id>`, `sectionAnchor`, as the credential list's link to the section "Telegram") scrolls that section into
-// view once it is on the page, also after lazy sections rendered (`useHashScroll`).
+// view once it is on the page, also after lazy sections rendered (`useHashScroll`). A page with sections in a second
+// column (`SECOND_COLUMN`, the page "Connections") shows them beside the others from `lg` on, one column below it, with
+// a denser spacing (ADR-796 C2).
 import { useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { featureCheck } from '../../core/work/features';
@@ -15,7 +17,7 @@ import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { signOutHere } from '../push/start';
 import { useAppEnv } from '../shell/context';
-import { formerTarget, PAGE_TITLES, sectionAnchor, type SettingsPage } from './pages';
+import { formerTarget, PAGE_TITLES, SECOND_COLUMN, sectionAnchor, type SettingsPage } from './pages';
 import { useHashScroll } from './useHashScroll';
 
 export function SettingsScreen({
@@ -37,28 +39,55 @@ export function SettingsScreen({
   if (former !== null) return <Navigate to={former} replace />;
   // a section of a feature this hub has switched off is not on its page (ADR-906 section 11)
   const shown = shownSections(sections, page, featureCheck(app.config));
+  // a page with a second column on a wide screen (`SECOND_COLUMN`): its sections after the others, the first of them
+  // starting the second column, and the page laid out denser (ADR-796 C2)
+  const aside = SECOND_COLUMN[page] ?? [];
+  const second = shown.filter((section) => aside.includes(section.id));
+  const columns = second.length > 0 && second.length < shown.length;
+  const ordered = columns ? [...shown.filter((section) => !aside.includes(section.id)), ...second] : shown;
   const signOut = async () => {
     setLeaving(true);
     await signOutHere(app);
     navigate('/login', { replace: true });
   };
+  const list = ordered.map(({ id, titleKey, Component }) => (
+    <section
+      key={id}
+      className={
+        columns
+          ? `flex min-w-0 flex-col gap-2 lg:mb-6 lg:break-inside-avoid${id === second[0]!.id ? ' lg:break-before-column' : ''}`
+          : 'flex flex-col gap-3'
+      }
+      aria-labelledby={sectionAnchor(id)}
+      data-testid={`settings.${id}`}
+    >
+      <h2 id={sectionAnchor(id)} className="text-xl font-semibold">
+        {t(titleKey)}
+      </h2>
+      <Component />
+    </section>
+  ));
   return (
-    <main ref={main} className="mx-auto flex max-w-2xl flex-col gap-6 p-6" data-testid="settings.page" data-page={page}>
+    <main
+      ref={main}
+      className={
+        columns
+          ? 'mx-auto flex max-w-2xl flex-col gap-4 p-4 lg:max-w-6xl lg:p-6'
+          : 'mx-auto flex max-w-2xl flex-col gap-6 p-6'
+      }
+      data-testid="settings.page"
+      data-page={page}
+    >
       <h1 className="text-2xl font-semibold">{t(PAGE_TITLES[page])}</h1>
       {page === 'account' && app.landingOrg() === null && <p data-testid="settings.no-org">{t('settings.no-org')}</p>}
-      {shown.map(({ id, titleKey, Component }) => (
-        <section
-          key={id}
-          className="flex flex-col gap-3"
-          aria-labelledby={sectionAnchor(id)}
-          data-testid={`settings.${id}`}
-        >
-          <h2 id={sectionAnchor(id)} className="text-xl font-semibold">
-            {t(titleKey)}
-          </h2>
-          <Component />
-        </section>
-      ))}
+      {columns ? (
+        // one column below `lg`; from `lg` two, the second starting with the first section of `SECOND_COLUMN`
+        <div className="flex flex-col gap-4 lg:block lg:columns-2 lg:gap-x-8" data-testid="settings.columns">
+          {list}
+        </div>
+      ) : (
+        list
+      )}
       {page === 'account' && (
         <button
           type="button"

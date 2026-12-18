@@ -264,6 +264,22 @@ def test_the_states_that_count_are_one_list_and_the_index_predicates_name_them()
         assert f"IN ({', '.join(repr(state) for state in states)})" in occupancy.COUNTS
 
 
+def test_the_pending_count_of_the_candidates_names_the_states_of_its_index() -> None:
+    """The pending count of the scheduler's candidates (`load._rows`) reads the states of `OCCUPYING` as literals, and
+    the predicate of the partial index that serves it (`session_device_pending`, migration
+    `20261218125813_admission_pending_and_release_marks`) names the same states and `vm_id IS NULL`: a drift would
+    drop the index silently and bring back the walk of every occupying session of every candidate (rule E-87)."""
+    assert ", ".join(repr(state) for state in occupancy.OCCUPYING) == load._PENDING_STATES
+    text = (
+        Path(__file__).resolve().parents[4]
+        / "src/agent_hub/db/migrations/20261218125813_admission_pending_and_release_marks.sql"
+    ).read_text()
+    predicate = text.split("CREATE INDEX CONCURRENTLY session_device_pending", 1)[1].split(";", 1)[0]
+    assert "vm_id IS NULL" in predicate
+    named = predicate.split("IN (", 1)[1].rsplit(")", 1)[0]
+    assert [part.strip().strip("'") for part in named.split(",")] == list(occupancy.OCCUPYING)
+
+
 def test_the_turn_rotates_by_the_round() -> None:
     ranks = occupancy.turns([C, A, B, A])
     assert ranks == {A: 0, B: 1, C: 2}

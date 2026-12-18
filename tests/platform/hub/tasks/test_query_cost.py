@@ -33,6 +33,8 @@ import pytest
 from agent_hub.http import limits
 from agent_hub.tasks import query
 from agent_hub.tasks.query import Reader
+from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.quiet import quiet
 from tests.platform.hub.tasks import query_cost_scene as large
 from tests.platform.hub.tasks.support import Desk
 
@@ -41,6 +43,9 @@ BUDGET = 5.0
 passes, and a twentieth of what the worst tree took before its statement was bounded (104 s)."""
 SOURCE = "0193a000-0000-7000-8000-00000000c001"
 ORDER = [{"field": "priority", "dir": "desc"}, {"field": "closed", "dir": "asc"}, {"field": "updated", "dir": "desc"}]
+SEEDED = ("hub.task", "hub.task_attention", "hub.task_link")
+"""The tables `query_cost_scene.seed` fills, quieted before the first timed request (`tests/platform/hub/quiet.py`,
+CONTRIBUTING)."""
 
 pytestmark = pytest.mark.timing
 
@@ -109,11 +114,12 @@ def seeded(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> tuple[Desk, large.Lar
 
 
 def test_the_worst_trees_of_the_bounds_stay_in_their_budget(
-    seeded: tuple[Desk, large.Large], record_property: Callable[[str, object], None]
+    seeded: tuple[Desk, large.Large], record_property: Callable[[str, object], None], migrated_db: HubDatabase
 ) -> None:
     """Every worst tree of the module docstring through the routes; the five slowest and the sum are recorded with
     the test (`record_property`) and printed."""
     desk, scene = seeded
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     writer = desk.scene.writer
     taken: list[tuple[float, str]] = []
 

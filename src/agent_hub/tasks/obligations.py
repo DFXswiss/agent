@@ -248,9 +248,9 @@ _OBLIGATION = (
 )
 """The obligations `where` names, with the base of their core pull request (`Obligation.model_base`)."""
 _BY_LINKS = (
-    "o.id IN (SELECT m.id FROM hub.merge_obligation m JOIN unnest(%s::uuid[], %s::int[], %s::text[]) AS k(wg_id,"
+    "o.id IN (SELECT m.id FROM hub.merge_obligation m JOIN unnest(%b::uuid[], %b::int[], %b::text[]) AS k(wg_id,"
     " epoch, tag) ON m.wg_id = k.wg_id AND m.epoch = k.epoch AND m.tag = k.tag UNION ALL SELECT s.obligation_id"
-    " FROM hub.merge_obligation_step s JOIN unnest(%s::uuid[], %s::int[], %s::text[]) AS k(wg_id, epoch, tag)"
+    " FROM hub.merge_obligation_step s JOIN unnest(%b::uuid[], %b::int[], %b::text[]) AS k(wg_id, epoch, tag)"
     " ON s.epoch = k.epoch AND s.tag = k.tag JOIN hub.merge_obligation m ON m.id = s.obligation_id"
     " AND m.wg_id = k.wg_id WHERE s.kind = 'linked')"
 )
@@ -430,7 +430,7 @@ class Known:
 
 _NEWEST_REVIEWS = (
     "SELECT DISTINCT ON (r.wg_id, r.epoch, r.tag) r.wg_id, r.epoch, r.tag, r.seq, r.review1, r.review2"
-    " FROM hub.merge_review r JOIN unnest(%s::uuid[], %s::int[], %s::text[]) AS k(wg_id, epoch, tag)"
+    " FROM hub.merge_review r JOIN unnest(%b::uuid[], %b::int[], %b::text[]) AS k(wg_id, epoch, tag)"
     " ON r.wg_id = k.wg_id AND r.epoch = k.epoch AND r.tag = k.tag ORDER BY r.wg_id, r.epoch, r.tag, r.seq DESC"
 )
 """The newest kept review facts of a set of links (the primary key of `hub.merge_review`)."""
@@ -528,7 +528,7 @@ def save_reviews(connection: Connection, kept: Known) -> None:
     columns = list(zip(*kept.unsaved, strict=True))
     connection.execute(
         "INSERT INTO hub.merge_review (wg_id, epoch, tag, seq, at, review1, review2) SELECT * FROM"
-        " unnest(%s::uuid[], %s::int[], %s::text[], %s::int[], %s::timestamptz[], %s::text[], %s::text[])",
+        " unnest(%b::uuid[], %b::int[], %b::text[], %b::int[], %b::timestamptz[], %b::text[], %b::text[])",
         [list(column) for column in columns],
     )
     kept.unsaved.clear()

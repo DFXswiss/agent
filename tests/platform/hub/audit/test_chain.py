@@ -32,6 +32,7 @@ from agent_hub.audit.chain import (
     verify_chain,
     verify_rows,
 )
+from agent_hub.crypto.errors import CryptoError
 from tests.platform.contracts.harness import Contracts
 from tests.platform.hub.conftest import FixedClock, HubDatabase
 
@@ -83,6 +84,27 @@ def test_hash_text_and_hash_match_the_hand_computed_vectors() -> None:
     assert audit_hash(1, ROW_1, None) == HASH_1
     assert hash_text(2, ROW_2, HASH_1) == f"agent-audit-v1\n2\n{CANONICAL_2}\n{HASH_1}".encode()
     assert audit_hash(2, ROW_2, HASH_1) == HASH_2
+
+
+def test_the_hash_of_a_prepared_row_is_the_audit_hash() -> None:
+    """`append_audits` hashes its checked rows without the second check of `canonical` (`chain._prepared_hash`): the
+    hash is byte for byte `audit_hash`, for the hand-computed vectors and for rows with every kind of value the checks
+    let through (an agent and the person it acted for, the shortest and the longest target, the largest safe integer,
+    nulls); a `seq` outside the safe range is refused as `audit_hash` refuses it."""
+    assert chain._prepared_hash(1, chain._prepared(ROW_1), None) == HASH_1
+    assert chain._prepared_hash(2, chain._prepared(ROW_2), HASH_1) == HASH_2
+    rows = [
+        replace(ROW_2, actor_kind="main_agent", agent_id=uid(8), on_behalf_of=uid(9)),
+        replace(ROW_2, action="read.session.get_context", target_id="~" * 128, detail={"result_count": 2**53 - 1}),
+        replace(ROW_2, action="read.session.get_context", target_id=" ", detail={"result_count": 0}),
+        replace(ROW_1, action="device.enroll", detail={"device_kind": "org", "state": "active"}),
+    ]
+    for seq, row in enumerate(rows, start=3):
+        prepared = chain._prepared(row)
+        assert chain._prepared_hash(seq, prepared, HASH_2) == audit_hash(seq, prepared, HASH_2)
+        assert chain._prepared_hash(2**53 - 1, prepared, None) == audit_hash(2**53 - 1, prepared, None)
+    with pytest.raises(CryptoError):
+        chain._prepared_hash(2**53, chain._prepared(ROW_1), None)
 
 
 def test_constants() -> None:

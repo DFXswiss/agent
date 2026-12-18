@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-merge-requests-post.response.json",
+  "title": "POST /v1/workgroups/{wg}/merge-requests response",
+  "description": "Body of a successful response to POST /v1/workgroups/{wg}/merge-requests (ADR-1660): the queued request, or the first request of the same idempotency key unchanged.",
+  "$ref": "objects.json#/$defs/merge_request"
+}
