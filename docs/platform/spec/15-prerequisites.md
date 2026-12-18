@@ -97,7 +97,7 @@ packages that add them.
 - Code: `build_conf_invalid`
   - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
   - Class: `technical`
-  - Why it is needed: the recipe's `build.conf` is not exactly `REPO`, `TAG`, `COMMIT` (40 hex), `REVISION`, `IMAGE` in their form, or its Dockerfile is no text of a recipe (too large, no UTF-8, a JSON document, no `FROM`, an `escape` directive other than `\`) (ADR-538 §4c point 11)
+  - Why it is needed: the recipe's `build.conf` is not exactly `REPO`, `TAG`, `COMMIT` (40 hex), `REVISION`, `IMAGE` in their form, or its Dockerfile is no text of a recipe (too large, no UTF-8, a JSON document, no `FROM`, an `escape` directive other than `\`, an `ONBUILD`, a heredoc of `RUN`, `COPY` or `ADD`) (ADR-538 §4c point 11)
   - Handling: the step the platform starts (E-05): the recipe's owner corrects `build.conf` or the Dockerfile; the next head is built
   - Started by: operator
 - Code: `cargo_unlocked`
@@ -493,7 +493,7 @@ packages that add them.
 - Code: `image_user_root`
   - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
   - Class: `technical`
-  - Why it is needed: the built image runs as no user, `root` or `0` (ADR-538 §4c point 11)
+  - Why it is needed: the built image runs as no user, `root` or a uid that is 0 in any form (`0`, `00`, `+0`, `0:<gid>`) (ADR-538 §4c point 11)
   - Handling: the step the platform starts (E-05): the hub shows the build as `failed`; the recipe's owner adds a `USER` that is not root; the next head is built
   - Started by: operator
 - Code: `invalid_response`
