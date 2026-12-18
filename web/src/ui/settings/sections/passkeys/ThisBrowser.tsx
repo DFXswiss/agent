@@ -64,7 +64,7 @@ export function ThisBrowser({ keys = deviceKeys }: { readonly keys?: () => Promi
 
   return (
     <div className="flex flex-col gap-4" data-testid="passkeys.browser" data-state={state.step}>
-      <h3 className="text-lg font-semibold">{t('passkeys.browser.title')}</h3>
+      <h3 className="text-sm font-semibold text-gray-900">{t('passkeys.browser.title')}</h3>
       {state.step === 'failed' && (
         <p role="alert" data-testid="passkeys.browser.failed">
           {t('passkeys.browser.failed')}

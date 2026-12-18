@@ -152,7 +152,7 @@ export function PushView({ env: given }: { readonly env?: PushEnv | undefined })
           {notice.text}
         </p>
       )}
-      <h3 className="text-lg font-semibold">{t('pushview.devices.title')}</h3>
+      <h3 className="text-sm font-semibold text-gray-900">{t('pushview.devices.title')}</h3>
       {devices.kind === 'loading' && (
         <p aria-live="polite" data-testid="push.devices.loading">
           {t('pushview.devices.loading')}

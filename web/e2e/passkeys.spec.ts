@@ -50,9 +50,11 @@ test('a second passkey on another device unlocks the same identity, the first is
   const usbId = await current.getAttribute('data-credential');
   // the first passkey is removed (after a confirmation that can be cancelled)
   const first = items.filter({ hasNot: page.getByTestId('passkeys.item.current') });
+  await first.getByTestId('passkeys.row.more').click();
   await first.getByTestId('passkeys.remove').click();
   await page.getByTestId('passkeys.remove.cancel').click();
   await expect(page.getByTestId('passkeys.remove-dialog')).toHaveCount(0);
+  await first.getByTestId('passkeys.row.more').click();
   await first.getByTestId('passkeys.remove').click();
   await expect(page.getByTestId('passkeys.remove-dialog')).toContainText('Your other passkeys still sign you in');
   await page.getByTestId('passkeys.remove.confirm').click();
@@ -99,6 +101,7 @@ test('the hub refuses the last passkey when the list is stale, and removing this
   const user = await PageUser.open(page, done.recoveryCode);
   await user.request('DELETE', `/v1/passkeys/${staleId}`);
   const current = page.getByTestId('passkeys.item').filter({ has: page.getByTestId('passkeys.item.current') });
+  await current.getByTestId('passkeys.row.more').click();
   await current.getByTestId('passkeys.remove').click();
   await expect(page.getByTestId('passkeys.remove-dialog')).toContainText('This passkey signed in this browser.');
   await page.getByTestId('passkeys.remove.confirm').click();
@@ -121,6 +124,7 @@ test('the hub refuses the last passkey when the list is stale, and removing this
   await expect(page.getByTestId('passkeys.item')).toHaveCount(2);
   expect(await spare.authenticator!.credentials()).toHaveLength(1);
   const now = page.getByTestId('passkeys.item').filter({ has: page.getByTestId('passkeys.item.current') });
+  await now.getByTestId('passkeys.row.more').click();
   await now.getByTestId('passkeys.remove').click();
   await page.getByTestId('passkeys.remove.confirm').click();
   await expect(page).toHaveURL(/\/login$/);

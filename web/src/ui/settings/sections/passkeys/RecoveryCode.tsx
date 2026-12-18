@@ -74,7 +74,7 @@ export function RecoveryCode() {
 
   return (
     <div className="flex flex-col gap-4" data-testid="passkeys.recovery" data-status={status} data-step={flow.step}>
-      <h3 className="text-lg font-semibold">{t('passkeys.recovery.title')}</h3>
+      <h3 className="text-sm font-semibold text-gray-900">{t('passkeys.recovery.title')}</h3>
       {flow.step === 'idle' ? (
         <>
           <p>{t('passkeys.recovery.explain')}</p>

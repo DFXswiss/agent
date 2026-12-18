@@ -84,7 +84,7 @@ export function AddPasskey() {
 
   return (
     <div className="flex flex-col gap-4" data-testid="passkeys.add" data-step={state.step}>
-      <h3 className="text-lg font-semibold">{t('passkeys.add.title')}</h3>
+      <h3 className="text-sm font-semibold text-gray-900">{t('passkeys.add.title')}</h3>
       {state.step === 'prf_required' && (
         <PrfRequired
           context="add"

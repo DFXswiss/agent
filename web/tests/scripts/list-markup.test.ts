@@ -110,7 +110,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'native <option>s of the rights profiles usable in the workgroup (administrative set)',
   },
-  'src/ui/settings/sections/passkeys/PasskeyList.tsx': { count: 1, reason: 'passkeys of one account (a handful)' },
   'src/ui/settings/sections/push/PushView.tsx': {
     count: 1,
     reason: 'push devices of one account (a handful: one per browser that switched push on)',
@@ -578,12 +577,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/task-tabs/consumption/ConsumptionTab.tsx': {
     count: 1,
     reason: 'the models of one task (one row per model the task used, a handful; ADR-477)',
-  },
-  'src/ui/settings/sections/agents/index.tsx': {
-    count: 2,
-    reason:
-      'agents the account paired, each an explicit pairing by the user: the active orchestrators (ADR-432) and the ' +
-      'earlier ones',
   },
   'src/ui/settings/sections/agents/Unconfirmed.tsx': {
     count: 1,

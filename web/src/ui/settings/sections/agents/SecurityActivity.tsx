@@ -111,7 +111,7 @@ export function SecurityActivity() {
   );
   return (
     <section className="flex flex-col gap-2" aria-labelledby="agents-activity" data-testid="agents.activity">
-      <h3 id="agents-activity" className="text-lg font-semibold">
+      <h3 id="agents-activity" className="text-sm font-semibold text-gray-900">
         {t('agents.activity.title')}
       </h3>
       {code !== null && (

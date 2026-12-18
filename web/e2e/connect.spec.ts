@@ -150,7 +150,7 @@ test('connects the main orchestrator with one gesture; a second one is added nex
   expect(both.member(second.id)!.alongside).toBe(true);
   expect(both.epoch('org', ada.org)).toBe(1);
   await expect(page.getByTestId('agents.item.replaces')).toHaveCount(0);
-  await expect(first.getByTestId('agents.item.disconnect')).toHaveCount(1);
+  await expect(first.getByTestId('agents.item.menu.more')).toHaveCount(1);
   // the account audit marks what the first agent did
   await expect(
     page.getByTestId('agents.activity.row.who').filter({ hasText: 'by agent Claude Code' }).first(),
@@ -164,6 +164,7 @@ test('connects the main orchestrator with one gesture; a second one is added nex
 
   // the dialogs say what happens
   await page.getByTestId('shell.settings').click();
+  await helper.getByTestId('agents.item.menu.more').click();
   await helper.getByTestId('agents.item.disconnect').click();
   await expect(page.getByTestId('agents.dialog.body')).toHaveText(
     'The agent loses all access at once: it is removed from every organization and the keys it could read are ' +

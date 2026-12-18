@@ -1,14 +1,17 @@
 // One page of the settings registry (ADR-642, `settings/pages.ts`): the discovered sections
-// (`settings/sections/<area>/index.tsx`, ADR-027 section 4) of that page, each under its heading as before.
-// `/settings` (06-web.md sections 2.4, 3.6, 8; the page "Account and security") also has "Sign out"
-// (`POST /v1/session/end`, IndexedDB session entries deleted, memory cleared, section 2.6): push of this browser is
-// switched off first (`pushSignOut`), its subscription is deleted at the hub while the session still exists, so no
-// notifications of the account reach a browser that signed out. A former address `/settings#<section>` of a section
-// that is on another page now leads there (`formerTarget`). An address with the anchor of a section
-// (`#settings-<id>`, `sectionAnchor`, as the credential list's link to the section "Telegram") scrolls that section into
-// view once it is on the page, also after lazy sections rendered (`useHashScroll`).
+// (`settings/sections/<area>/index.tsx`, ADR-027 section 4) of that page, each as a card of the DFX Work design with
+// its heading in the card's head (the prototype's settings stack: cards 24 px apart, one heading level below the page
+// heading). A page whose only section has the page's own name (the skills, the credit) shows that section without a
+// second heading of the same name. `/settings` (06-web.md sections 2.4, 3.6, 8; the page "Account and security") also
+// has "Security" and "Sign out" as quiet tools of its head (`POST /v1/session/end`, IndexedDB session entries deleted,
+// memory cleared, section 2.6): push of this browser is switched off first (`pushSignOut`), its subscription is deleted
+// at the hub while the session still exists, so no notifications of the account reach a browser that signed out. A
+// former address `/settings#<section>` of a section that is on another page now leads there (`formerTarget`). An address
+// with the anchor of a section (`#settings-<id>`, `sectionAnchor`, as the credential list's link to the section
+// "Telegram") scrolls that section into view once it is on the page, also after lazy sections rendered
+// (`useHashScroll`).
 import { useRef, useState } from 'react';
-import { Navigate, useLocation, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { featureCheck } from '../../core/work/features';
 import { settingsSections, shownSections, type SettingsSection } from '../registries/settings-sections';
 import { useStore } from '../hooks/useStore';
@@ -17,7 +20,8 @@ import { signOutHere } from '../push/start';
 import { useAppEnv } from '../shell/context';
 import { formerTarget, PAGE_TITLES, sectionAnchor, type SettingsPage } from './pages';
 import { useHashScroll } from './useHashScroll';
-import { PAGE } from '../calm/Page';
+import { PAGE, PageHead } from '../calm/Page';
+import { CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, QUIET } from '../screens/task/look';
 
 export function SettingsScreen({
   page = 'account',
@@ -38,38 +42,62 @@ export function SettingsScreen({
   if (former !== null) return <Navigate to={former} replace />;
   // a section of a feature this hub has switched off is not on its page (ADR-906 section 11)
   const shown = shownSections(sections, page, featureCheck(app.config));
+  const title = t(PAGE_TITLES[page]);
+  // the one section of a page that has the page's name is the page itself: no second heading of that name below it
+  const alone = shown.length === 1 && t(shown[0]!.titleKey) === title;
   const signOut = async () => {
     setLeaving(true);
     await signOutHere(app);
     navigate('/login', { replace: true });
   };
-  return (
-    <main ref={main} className={PAGE} data-testid="settings.page" data-page={page}>
-      <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t(PAGE_TITLES[page])}</h1>
-      {page === 'account' && app.landingOrg() === null && <p data-testid="settings.no-org">{t('settings.no-org')}</p>}
-      {shown.map(({ id, titleKey, Component }) => (
-        <section
-          key={id}
-          className="flex flex-col gap-2"
-          aria-labelledby={sectionAnchor(id)}
-          data-testid={`settings.${id}`}
-        >
-          <h2 id={sectionAnchor(id)} className="text-xl font-semibold">
-            {t(titleKey)}
-          </h2>
-          <Component />
-        </section>
-      ))}
-      {page === 'account' && (
+  const tools =
+    page === 'account' ? (
+      <>
+        <Link className={QUIET} to="/security" data-testid="settings.security">
+          {t('settings.security')}
+        </Link>
         <button
           type="button"
-          className="min-h-11 self-start rounded border border-gray-400 px-4"
+          className={QUIET}
           onClick={() => void signOut()}
           disabled={leaving}
           data-testid="settings.sign-out"
         >
           {t('settings.sign-out')}
         </button>
+      </>
+    ) : undefined;
+  return (
+    <main ref={main} className={PAGE} data-testid="settings.page" data-page={page}>
+      <PageHead title={title} tools={tools} testId="settings.head" />
+      {page === 'account' && app.landingOrg() === null && (
+        <p className="text-sm text-gray-700" data-testid="settings.no-org">
+          {t('settings.no-org')}
+        </p>
+      )}
+      {shown.map(({ id, titleKey, Component }) =>
+        alone ? (
+          <section
+            key={id}
+            id={sectionAnchor(id)}
+            className="flex min-w-0 flex-col gap-4"
+            aria-label={title}
+            data-testid={`settings.${id}`}
+          >
+            <Component />
+          </section>
+        ) : (
+          <section key={id} className={CARD} aria-labelledby={sectionAnchor(id)} data-testid={`settings.${id}`}>
+            <div className={CARD_HEAD}>
+              <h2 id={sectionAnchor(id)} className={CARD_TITLE}>
+                {t(titleKey)}
+              </h2>
+            </div>
+            <div className={CARD_BODY}>
+              <Component />
+            </div>
+          </section>
+        ),
       )}
     </main>
   );

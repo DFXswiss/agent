@@ -25,6 +25,12 @@ configure({ asyncUtilTimeout: 10_000 });
 const T = '2026-11-23T12:00:00.000Z';
 const THIRD = '01a1ee56-5e00-7aaa-8d68-1fafbfc5d917';
 
+/** "Disconnect" of an agent's row: the row's menu opened first (the card table's row menu). */
+function disconnectIn(item: HTMLElement): HTMLElement {
+  fireEvent.click(within(item).getByTestId('agents.item.menu.more'));
+  return within(item).getByTestId('agents.item.disconnect');
+}
+
 type World = Awaited<ReturnType<typeof agentWorld>>;
 
 function mount(w: World, element: ReactNode, path = '/settings') {
@@ -148,7 +154,6 @@ describe('AgentsSection', () => {
     // every live agent is one of the orchestrators (ADR-432); the rest is history; no agent names one it replaced
     expect(within(screen.getByTestId('agents.main')).getAllByTestId('agents.item')).toEqual([items[0], items[1]]);
     expect(screen.getByTestId('agents.main')).toHaveTextContent('Orchestrators');
-    expect(screen.getByTestId('agents.main')).toHaveTextContent('A new one is added next to the others');
     expect(within(screen.getByTestId('agents.history')).getAllByTestId('agents.item')).toEqual([items[2]]);
     expect(screen.queryByTestId('agents.item.replaces')).toBeNull();
     expect(screen.getByTestId('agents.section')).not.toHaveTextContent('Replace');
@@ -167,10 +172,10 @@ describe('AgentsSection', () => {
     expect(screen.queryByTestId('agents.activity.more')).toBeNull();
 
     // disconnect one: refused first, then done; the unknown agent's dialog names it so
-    fireEvent.click(within(items[1]!).getByTestId('agents.item.disconnect'));
+    fireEvent.click(disconnectIn(items[1]!));
     expect(screen.getByTestId('agents.dialog')).toHaveTextContent('Disconnect Unknown agent?');
     fireEvent.click(screen.getByTestId('agents.dialog.cancel'));
-    fireEvent.click(within(items[0]!).getByTestId('agents.item.disconnect'));
+    fireEvent.click(disconnectIn(items[0]!));
     expect(screen.getByTestId('agents.dialog')).toHaveTextContent('Disconnect Claude Code?');
     fireEvent.click(screen.getByTestId('agents.dialog.confirm'));
     expect(await screen.findByTestId('agents.dialog.failed')).toHaveAttribute('data-code', 'unavailable');
@@ -240,12 +245,12 @@ describe('AgentsSection', () => {
     expect(within(items[1]!).queryByTestId('agents.item.runs')).toBeNull();
     expect(within(items[2]!).queryByTestId('agents.item.runs')).toBeNull();
     // an own-identity agent: no word about a copy of the account key
-    fireEvent.click(within(items[0]!).getByTestId('agents.item.disconnect'));
+    fireEvent.click(disconnectIn(items[0]!));
     expect(screen.getByTestId('agents.dialog.body')).toHaveTextContent('it is removed from every organization');
     expect(screen.queryByTestId('agents.dialog.held')).toBeNull();
     fireEvent.click(screen.getByTestId('agents.dialog.cancel'));
     // a held copy keeps opening what is encrypted for the user
-    fireEvent.click(within(items[1]!).getByTestId('agents.item.disconnect'));
+    fireEvent.click(disconnectIn(items[1]!));
     expect(screen.getByTestId('agents.dialog.held')).toHaveTextContent(
       'That copy keeps opening what is encrypted for you',
     );
@@ -256,7 +261,7 @@ describe('AgentsSection', () => {
     // the disconnect waits for the log clean-up
     const only = [await row(AGENT, { own_identity: true, gen: 2 })];
     agents = only;
-    fireEvent.click(within(items[0]!).getByTestId('agents.item.disconnect'));
+    fireEvent.click(disconnectIn(items[0]!));
     fireEvent.click(screen.getByTestId('agents.dialog.confirm'));
     expect(await screen.findByTestId('agents.dialog.cleaning')).toHaveTextContent('Removing the agent');
     // the clean-up starts after the revocation and the reload of the list
@@ -332,14 +337,17 @@ describe('AgentsSection', () => {
     expect(within(items[0]!).getByTestId('agents.item.name')).toHaveTextContent('Orchestrator');
     expect(within(items[0]!).getByTestId('agents.item.kind')).toHaveTextContent('On the platform');
     expect(within(items[0]!).getByTestId('agents.item.session')).toHaveAttribute('data-session', THIRD);
-    expect(within(items[0]!).getByTestId('agents.item.last-used')).toHaveTextContent('Last used');
+    expect(within(items[0]!).getByTestId('agents.item.last-used')).toHaveAttribute(
+      'title',
+      expect.stringMatching(/^Last used /),
+    );
     expect(within(items[1]!).getByTestId('agents.item.name')).toHaveTextContent('Claude Code');
     expect(within(items[1]!).getByTestId('agents.item.kind')).toHaveTextContent('Local');
     expect(within(items[1]!).getByTestId('agents.item.host')).toHaveTextContent('on Laptop');
     expect(within(items[1]!).getByTestId('agents.item.last-used')).toHaveTextContent('Not used yet');
     expect(screen.queryByTestId('agents.history')).toBeNull();
     // "Disconnect" on the local one revokes only it; the orchestrator on the platform stays in the list
-    fireEvent.click(within(items[1]!).getByTestId('agents.item.disconnect'));
+    fireEvent.click(disconnectIn(items[1]!));
     expect(screen.getByTestId('agents.dialog')).toHaveTextContent('Disconnect Claude Code?');
     agents = [platform, { ...local, state: 'revoked', revoked_at: T }];
     fireEvent.click(screen.getByTestId('agents.dialog.confirm'));
