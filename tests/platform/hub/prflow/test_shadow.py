@@ -543,6 +543,88 @@ def test_a_head_without_records_reads_back_as_nothing_done(owner: psycopg.Connec
     )
 
 
+def _change(owner: psycopg.Connection[Any], repo: UUID, kind: str, value: str, at: datetime) -> None:
+    """A row of the reader's change feed of #7, as `agent_hub.pulls.store` writes it."""
+    owner.execute(
+        "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, 'reconcile')",
+        (uuid7(), ORG, repo, 7, at, kind, value),
+    )
+
+
+def _decide(pool: Pool, repo: UUID, now: datetime, assessor: Any) -> None:
+    with pool.connection() as connection:
+        jobs.decide(connection, repo, 7, now=now, known=CHAINS, budget=10, assessor=assessor)
+
+
+def _kinds(owner: psycopg.Connection[Any], kind: str) -> list[dict[str, Any]]:
+    return [detail for found, _, detail in _intents(owner, 7) if found == kind]
+
+
+def test_a_pull_request_reopened_on_the_same_head_is_dispatched_and_cancelled_again(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """ADR-1661 section 8: the open cycle comes from the reader's `reopened` changes, so a pull request closed (its runs
+    cancelled) and reopened on the same head gets a new dispatch and, closed again, a new cancel; what was dispatched
+    in an earlier cycle is not this cycle's dispatch."""
+    repo = _repo(owner)
+    _pull(owner, repo, 7)
+    owner.execute("UPDATE hub.core_pull SET draft = false WHERE repo_id = %s", (repo,))
+    missing = Fixed(light="missing")
+    _decide(hub_pool, repo, FIXED, missing)
+    assert [detail["cycle"] for detail in _kinds(owner, "ci_dispatch")] == ["0"]
+
+    def close_and_reopen(cycle: int, at: datetime) -> None:
+        owner.execute("UPDATE hub.core_pull SET state = 'closed', closed_at = %s WHERE repo_id = %s", (at, repo))
+        _change(owner, repo, "closed", "closed", at)
+        _decide(hub_pool, repo, at, missing)
+        assert [detail["cycle"] for detail in _kinds(owner, "ci_cancel")] == [str(n) for n in range(cycle + 1)]
+        owner.execute("UPDATE hub.core_pull SET state = 'open', closed_at = NULL WHERE repo_id = %s", (repo,))
+        _change(owner, repo, "reopened", "open", at + timedelta(minutes=1))
+
+    close_and_reopen(0, FIXED + timedelta(minutes=5))
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    assert pull.view.cycle == 1
+    assert store.read_done(owner, pull).dispatched_at is None  # the dispatch of cycle 0 is not this cycle's
+    _decide(hub_pool, repo, FIXED + timedelta(minutes=7), missing)
+    assert [detail["cycle"] for detail in _kinds(owner, "ci_dispatch")] == ["0", "1"]
+    assert store.read_done(owner, pull).dispatched_at == FIXED + timedelta(minutes=7)
+    close_and_reopen(1, FIXED + timedelta(minutes=10))
+    assert len(_kinds(owner, "ci_cancel")) == 2
+
+
+def test_a_second_ready_click_on_a_held_head_is_held_back_again(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """ADR-1661 section 8: a recorded hold is not repeated until the reader showed the draft (`transition_shown`);
+    once it has, a person's next Ready click on the same held head goes back to draft once more."""
+    repo = _repo(owner)
+    _pull(owner, repo, 7)
+    owner.execute("UPDATE hub.core_pull SET draft = false WHERE repo_id = %s", (repo,))
+    held = Fixed(holds=("draft_hold:held",))
+    _decide(hub_pool, repo, FIXED, held)
+    _decide(hub_pool, repo, FIXED + timedelta(minutes=1), held)  # the view still shows Ready: no second hold
+    assert [detail["reason"] for detail in _kinds(owner, "draft_hold")] == ["draft_hold:held"]
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    assert store.read_done(owner, pull).transition_shown is False
+    # the reader shows the draft, then the person marks the pull request Ready again
+    owner.execute("UPDATE hub.core_pull SET draft = true WHERE repo_id = %s", (repo,))
+    _change(owner, repo, "draft", "true", FIXED + timedelta(minutes=2))
+    shown = store.read_pull(owner, repo, 7)
+    assert shown is not None
+    assert store.read_done(owner, shown).transition_shown is True
+    owner.execute("UPDATE hub.core_pull SET draft = false WHERE repo_id = %s", (repo,))
+    _change(owner, repo, "draft", "false", FIXED + timedelta(minutes=3))
+    _decide(hub_pool, repo, FIXED + timedelta(minutes=4), held)
+    assert len(_kinds(owner, "draft_hold")) == 2
+    # a draft change from before the hold shows nothing of it
+    again = store.read_pull(owner, repo, 7)
+    assert again is not None
+    assert store.read_done(owner, again).transition_shown is False
+
+
 def test_the_writer_may_only_read_and_insert(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]) -> None:
     repo = _repo(owner)
     owner.execute(

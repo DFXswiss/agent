@@ -173,7 +173,10 @@ The second review of this ADR's first pull request found seven defects; the foll
 - The assessor is asked for exactly the view's head; an assessment of another head is dropped, and an assessor that fails counts as none, so the plan only shrinks.
 - In step 2 the assessor was `Unassessed`: the job recorded only the cancellation of a head a pull request left or of a closed one, and the explaining status (`assessment_pending`, or the route's explanation for a pull request off its chain; none for a closed one).
 - Step 3 (pull request #1674) replaced it with `FactsAssessor`, the shipped assessor; `Unassessed` remains for the tests.
-- The planned intents are recorded once per organization and key in `hub.core_pull_intent` (mode `shadow`); a recorded intent counts as carried out when it was recorded, since nothing carries it out, so the planner never records a second transition before the reader's row catches up.
+- The planned intents are recorded once per organization and key in `hub.core_pull_intent` (mode `shadow`); a recorded intent counts as carried out when it was recorded, since nothing carries it out.
+- A recorded transition is not repeated while the reader has not shown its result: `Done.transition_shown` holds once the reader's row is a draft after a hold or Ready after a Ready, or the reader recorded that `draft` change after the intent in `hub.core_pull_change`, so a person's next Ready click on a held head is held back again (pull request #1674).
+- The open cycle of a pull request (`View.cycle`) is the number of its `reopened` changes in `hub.core_pull_change`, and a dispatch or recovery counts only in the cycle its detail names (pull request #1674).
+- Both reads use the partial index `core_pull_change_cycle` (migration `20261218203050_core_pull_change_cycle`) and are measured within 100 ms on every call (`tests/platform/hub/prflow/test_shadow_timing.py`).
 - The job writes nothing on GitHub, tells no device and starts no session; the writer may only read and insert the table.
 - Each statement is measured within 100 ms on every call at a volume above the real one (`tests/platform/hub/prflow/test_shadow_timing.py`).
 

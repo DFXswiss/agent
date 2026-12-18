@@ -10,15 +10,21 @@
   it is unknown and counts as a fork, so nothing is dispatched or cancelled on a guess. `previous_head` is the head of
   the newest intent recorded for another head while it was current - every intent but a `ci_cancel`, which a pass
   records for the head it left at the same instant as the new head's intents, so their order would be a guess.
+  `cycle` (ADR-1661 section 8) is the number of times the reader saw the pull request reopened (its `reopened` rows
+  of `hub.core_pull_change`), so a pull request closed and reopened on the same head is a new open cycle.
 - `read_done`: what the hub recorded for the view's head (`plan.Done`). An intent of the mode `shadow` counts as
   carried out when it was recorded, since nothing carries it out; one of the mode `live` (ADR-1661 step 5) once
   `prflow.live` claimed or recorded it, whatever the outcome, at the time of its first row (the claim; one value per
   intent, however many rows its run has), or - when it never ran within
   `LIVE_WINDOW` - at its record, so the recovery, the fix and the question to a person follow a write that did not
   happen as they follow one that did not help. `dispatched_at` and `rerun_at` are those times of the newest
-  `ci_dispatch`/`ci_recover` and `ci_rerun`; the transitions and statuses count as recorded, so a write that failed is
-  not planned again for the same head. `light_seen`: the reader keeps a check run of the head
-  (`hub.core_check`); a commit status - the hub's own `agent/hub` among them - is no run.
+  `ci_dispatch`/`ci_recover` and `ci_rerun`, the dispatches and `recovered` only of the view's open cycle (the
+  intent's detail `cycle`, `0` for an intent without one); the transitions and statuses count as recorded, so a write
+  that failed is not planned again for the same head. `transition_shown`: the reader showed the result of the newest
+  `ready` or `draft_hold` of the head - the view is a draft after a hold or Ready after a Ready, or the reader recorded
+  that `draft` change after the intent (`hub.core_pull_change`), so a person's next Ready click on a held head is held
+  back again. `light_seen`: the reader keeps a check run of the head (`hub.core_check`); a commit status - the hub's
+  own `agent/hub` among them - is no run.
 - `record_new`: the planned intents in a mode (`SHADOW` or `LIVE`), once per key and organization
   (`INSERT ... ON CONFLICT DO NOTHING`); the intents that were new.
 
@@ -76,12 +82,19 @@ _PULL = (
     " (SELECT (f.facts->>'fork')::boolean FROM hub.core_pull_facts f"
     "   WHERE f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha),"
     " (SELECT i.head_sha FROM hub.core_pull_intent i WHERE i.repo_id = p.repo_id AND i.number = p.number"
-    "   AND i.head_sha <> p.head_sha AND i.kind <> 'ci_cancel' ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1)"
+    "   AND i.head_sha <> p.head_sha AND i.kind <> 'ci_cancel' ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1),"
+    " (SELECT count(*) FROM hub.core_pull_change c WHERE c.repo_id = p.repo_id AND c.number = p.number"
+    "   AND c.kind = 'reopened')"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE p.repo_id = %s AND p.number = %s AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
 )
+_SHOWN = (
+    "SELECT EXISTS (SELECT 1 FROM hub.core_pull_change c WHERE c.repo_id = %s AND c.number = %s AND c.kind = 'draft'"
+    " AND c.at > %s AND c.to_value = %s)"
+)
+"""The reader recorded the pull request's change to the draft state `to_value` after an instant (`read_done`)."""
 _DONE = (
-    "SELECT i.key, i.kind, i.head_sha, i.detail,"
+    "SELECT i.key, i.kind, i.head_sha, i.detail, i.recorded_at,"
     " CASE WHEN i.mode = 'shadow' THEN i.recorded_at"
     "   ELSE COALESCE("
     "     (SELECT min(r.ran_at) FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key),"
@@ -143,8 +156,20 @@ def read_pull(connection: Connection[Any], repo_id: UUID, number: int) -> Pull |
         at=row[9],
         previous_head=None if row[13] is None else str(row[13]),
         conflict=bool(row[10]),
+        cycle=int(row[14]),
     )
     return Pull(cast(UUID, row[0]), repo_id, str(row[1]), row[2], view, bool(row[11]))
+
+
+def _shown(connection: Connection[Any], pull: Pull, last: Any) -> bool:
+    """The reader showed the result of the transition `last` (a row of `_DONE`) after it was recorded (module
+    docstring, `read_done`)."""
+    draft = last[1] == "draft_hold"
+    if pull.view.draft == draft:
+        return True
+    found = connection.execute(_SHOWN, (pull.repo_id, pull.view.number, last[4], "true" if draft else "false"))
+    row = found.fetchone()
+    return bool(row is not None and row[0])
 
 
 def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = None) -> Done:
@@ -156,20 +181,23 @@ def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = No
     rows = connection.execute(_DONE, (expired, pull.repo_id, view.number, heads, pull.org_id, KEYS_LIMIT)).fetchall()
     keys = frozenset(str(row[0]) for row in rows)
     own = [row for row in rows if row[2] == view.head_sha]
-    dispatched = sorted(row[4] for row in own if row[1] in ("ci_dispatch", "ci_recover") and row[4] is not None)
-    reruns = sorted(row[4] for row in own if row[1] == "ci_rerun" and row[4] is not None)
-    transitions = [row[1] for row in own if row[1] in ("ready", "draft_hold")]
+    cycle = str(view.cycle)
+    ci = [row for row in own if row[1] in ("ci_dispatch", "ci_recover") and str(row[3].get("cycle", "0")) == cycle]
+    dispatched = sorted(row[5] for row in ci if row[5] is not None)
+    reruns = sorted(row[5] for row in own if row[1] == "ci_rerun" and row[5] is not None)
+    transitions = [row for row in own if row[1] in ("ready", "draft_hold")]
     statuses = [row[3] for row in own if row[1] == "status"]
     status = statuses[-1].get("description") if statuses else None
     last = transitions[-1] if transitions else None
     return Done(
         keys=keys,
         dispatched_at=dispatched[-1] if dispatched else None,
-        recovered=any(row[1] == "ci_recover" for row in own),
+        recovered=any(row[1] == "ci_recover" and row[5] is not None for row in ci),
         light_seen=pull.light_seen,
         rerun_at=reruns[-1] if reruns else None,
         transitions=len(transitions),
-        last_transition="ready" if last == "ready" else "draft_hold" if last == "draft_hold" else None,
+        last_transition=None if last is None else "ready" if last[1] == "ready" else "draft_hold",
+        transition_shown=last is not None and _shown(connection, pull, last),
         status=None if status is None else str(status),
         status_writes=len(statuses),
     )
