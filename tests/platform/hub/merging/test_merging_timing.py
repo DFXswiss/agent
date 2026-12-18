@@ -75,7 +75,8 @@ MEASURED, CANCELLED = 500, 501
 
 
 def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> Bench:
-    """Seed the volume, grant the admin and put the timer around the app (module docstring)."""
+    """Seed the volume, make the admin a merge manager, grant the admin and put the timer around the app (module
+    docstring)."""
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
@@ -92,6 +93,8 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
     grants_path = f"/v1/workgroups/{wg}/merge-grants"
     requests_path = f"/v1/workgroups/{wg}/merge-requests"
     freeze_path = f"/v1/orgs/{org}/merge-freeze"
+    # only a merge manager sets grants and freezes (owner decision of 2026-12-18): the admin is appointed first
+    ok(admin.post(f"/v1/orgs/{org}/merge-managers", json={"person_id": scene_.admin.id}))
     own = ok(admin.post(grants_path, json={"person_id": scene_.admin.id, "repo": "DFXswiss/agent", "base": "develop"}))
     timed = {"person_id": scene_.writer.id, "repo": "dfxswiss/app", "base": "develop"}
     keys = (f"timed-key-{n}" for n in itertools.count())

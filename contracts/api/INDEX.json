@@ -3636,7 +3636,7 @@
       "section": "4.5",
       "auth": "browser",
       "rights": [
-        "org:admin"
+        "org:member"
       ],
       "path_params": {
         "wg": "uuid"
@@ -3655,7 +3655,7 @@
       "section": "4.5",
       "auth": "browser",
       "rights": [
-        "org:admin"
+        "org:member"
       ],
       "path_params": {
         "wg": "uuid",
@@ -3752,7 +3752,7 @@
       "section": "4.5",
       "auth": "browser",
       "rights": [
-        "org:admin"
+        "org:member"
       ],
       "path_params": {
         "org": "uuid"
@@ -3760,6 +3760,64 @@
       "request_kind": "body",
       "request": "api/org-merge-freeze-put.request.json",
       "response": "api/org-merge-freeze-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1660"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/merge-managers",
+      "name": "org-merge-managers",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-merge-managers.request.json",
+      "response": "api/org-merge-managers.response.json",
+      "read_resource": "org.merge_managers",
+      "streaming": false,
+      "owner": "ADR-1660"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/merge-managers",
+      "name": "org-merge-managers-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-merge-managers-post.request.json",
+      "response": "api/org-merge-managers-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-1660"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/merge-managers/{manager}/end",
+      "name": "org-merge-manager-end-post",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "manager": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-merge-manager-end-post.request.json",
+      "response": "api/org-merge-manager-end-post.response.json",
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-1660"

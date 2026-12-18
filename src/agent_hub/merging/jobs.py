@@ -18,7 +18,7 @@ DELAY_SECONDS = 30.0
 
 
 def execute(context: Any) -> int:
-    """One pass; the number of requests moved (logged when there were some). None while the feature is off."""
+    """One pass; the number of requests moved (logged when there were some), 0 while the feature is off."""
     if not context.config.features.enabled(MERGE_EXECUTOR):
         return 0
     moved = executor.run_pass(context.pool, context.clock)

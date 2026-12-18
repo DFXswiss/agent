@@ -1,6 +1,6 @@
 # ADR-902: No CI before Review 1
 
-Status: Accepted (2026-12-10); supersedes the start parts of [ADR-889](889-one-ci-start-rule.md) (rules 1 to 3: a pull
+Status: Accepted (2026-12-10; the addendum on repositories without the gate 2026-12-18); supersedes the start parts of [ADR-889](889-one-ci-start-rule.md) (rules 1 to 3: a pull
 request that is no draft, or a draft with the label `ci`, starts its light checks; the control workflows' exemption),
 of [ADR-863](863-heavy-suites-only-by-manual-start.md) (the light checks and the signal on every pull request event) and
 of [ADR-692](692-pull-request-ci-of-this-repository-after-review-1.md) (a held run that fails on a runner while it waits),
@@ -485,11 +485,11 @@ The decision text, one sentence per line:
 - Heavy suites start only after Review 1, by hand (ADR-655, ADR-863).
 - Every task without the mode keeps this ADR unchanged.
 
-## Addendum (2026-12-18): the CI controller dispatches the light checks of repositories without the gate
+## Addendum: the CI controller dispatches the light checks of repositories without the gate
 
-The owner decided the hub-only merge on 2026-12-18 in the words "ich will das vollständig umgesetzt haben, nichts anderes, jetzt umsetzen! so wie ich es verlangt habe, nichts anderes!!!".
+The owner decided the hub-only merge (the date is in the status line) in the words "ich will das vollständig umgesetzt haben, nichts anderes, jetzt umsetzen! so wie ich es verlangt habe, nichts anderes!!!".
 The A38 guard was retired in `DFXswiss/app`, `DFXswiss/backend`, `DFXswiss/front-api`, `DFXswiss/wallet-api`, `DFXswiss/packages` and `DFXswiss/docs` (their pull requests #2259, #7070, #96, #220, #382 and #171, merged by the owner).
-`app`, `backend`, `front-api` and `wallet-api` lost `ci-after-review-1.yml` with it, so section 1's gate no longer dispatches their light checks, and the controller's start of that gate (ADR-1145) answers `absent`.
+`app`, `backend`, `front-api` and `wallet-api` lost `ci-after-review-1.yml` with it, so section 1's gate dispatches none of their light checks, and the controller's start of that gate (ADR-1145) answers `absent`.
 
 - The key: a repository's trusted default branch's `.github/pr-guard.json` may name `lifecycle.light_workflows`, 1 to 16 unique paths `.github/workflows/<file>`, none of them in `ignored_workflows`.
   Both loaders of the file accept it (`agent_cli.pr_guard_config`, the hub's copy `agent_hub.automerge.rules.guard_config`).
@@ -498,9 +498,11 @@ The A38 guard was retired in `DFXswiss/app`, `DFXswiss/backend`, `DFXswiss/front
   It waits for the defect-free Review 1 comment of the current head that the A38 guard counts (`AppGitHub.first_review`: the pull request author's comment of the first run, judged by the guard's own check, whose block names exactly the head with `defects` 0).
   It serves only an open pull request of the repository itself into `develop` whose head branch is not `develop`, `staging` or `main` (compared without case) and that is no draft or carries the label `ci`.
   It reads each listed workflow at the head commit and dispatches it on the head branch only when its `workflow_dispatch` declares the input `head`, with exactly the inputs it declares among `pr`, `head` and `base`.
-- Once: the head is kept in the controller's ledger (`gated`) once every listed workflow has been decided, and a workflow that already has a run on the head is not dispatched again.
+- Once: the head is kept in the controller's ledger (`gated`) once every listed workflow has been decided, and a workflow that already has a run on the head created since the head's oldest counted Review 1 comment (`AppGitHub.first_review_at`, `light_started` with `created=>=`) is not dispatched again.
+  A run created before it, an earlier head's dispatch that landed on this commit and failed its head check, does not count.
   So neither a replay of the same comment, a restart nor a failed later dispatch starts a light check twice.
   A head pushed after the dispatch is refused by the light workflow's own first step (section 1, unchanged).
+  Right before each dispatch the controller reads the pull request's head again (`AppGitHub.head_of`); when it moved, nothing more is started and nothing is marked (`ci.light_moved`).
 - Failures: a read or dispatch GitHub does not answer (`5xx`, a rate limit, no answer) starts nothing else, marks nothing done and is asked again on a later poll.
   A file the guard's schema refuses starts nothing either and never falls back to the gate.
 - Unchanged: a repository without the key, this one included, keeps its gate and ADR-1145's start of it; the label rule, the heavy suites (only by hand), the release pull requests and ADR-1478 stay as they are.

@@ -304,6 +304,7 @@ def account(real: RealHub) -> tuple[dict[str, str], Tool]:
         "<next_before>": "1",
         "<owner>": "octo-org",  # a pull request address: https://github.com/<owner>/<name>/pull/<n>
         "<n>": "7",
+        "<sha>": "a" * 40,  # `merge request --head`: a full commit SHA, refused on the merits (not a core repository)
         "<owner/name>": "octo-org/demo",  # not a core repository (ADR-1137), not watched (`repo watch`, ADR-1035)
         "<time>": "2026-12-01T00:00:00.000Z",  # `repo overview --since`: the hub's time form
         "<YYYY-MM-DD>": "2027-03-31",  # `milestone create --target`, `milestone edit --target`: a day (ADR-1049)

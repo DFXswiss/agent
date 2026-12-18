@@ -7,13 +7,15 @@ own actions (`actor_id` = the member); a non-member gets `404 not_found`. No lis
 of the hub-internal rank (`HIDDEN`). Filters (all optional, combined with AND):
 `action` (the action itself or a dotted group, e.g. `operation` matches `operation.accepted`), `actor` (a principal
 or the session of a main agent or subagent), `task`, `session`, `wg`, `on_behalf_of` (the person an agent acted for,
-ADR-095 section 4), and the time window `from`/`to` (header times, 03-api.md section 1; each optional, both bounds
-inclusive to the millisecond the row's `at` is shown with: the half-open period `from <= at < to + 1 ms` of
-`agent_hub.audit.period`, the rule of the process analysis' audit reads, served by the indexes on `at`; `from` after
-`to` is an empty page answered without a query; rule E-58: the hub applies it, the clients only send it). Rows are
-returned as the hash covers them (`agent_hub.audit.chain.row_json`), so a client can recompute a row's hash with its
-`prev_hash` taken from the verification. Outside the rows, `actors` names the agent of every `main_agent`/`subagent`
-actor of the page with its handles (`agent_hub.audit.agents.actors`).
+ADR-095 section 4), `target` (the row's `target_id`, printable ASCII up to 128 characters; ADR-1660, owner decision of
+2026-12-18, behind the switch `merge_requests`; served by the index `audit_org_target`), and the time window
+`from`/`to` (header times, 03-api.md section 1; each optional, both bounds inclusive to the millisecond the row's
+`at` is shown with: the half-open period `from <= at < to + 1 ms` of `agent_hub.audit.period`, the rule of the
+process analysis' audit reads, served by the indexes on `at`; `from` after `to` is an empty page answered without a
+query; rule E-58: the hub applies it, the clients only send it). Rows are returned as the hash covers them
+(`agent_hub.audit.chain.row_json`), so a client can recompute a row's hash with its `prev_hash` taken from the
+verification. Outside the rows, `actors` names the agent of every `main_agent`/`subagent` actor of the page with its
+handles (`agent_hub.audit.agents.actors`).
 
 **Account.** `GET /v1/me/audit` (KOR-24) returns the caller's account audit in the same form and paging: the rows the
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
@@ -62,15 +64,18 @@ Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
 LIST_MAX = 200
 EMPTY_HASH = "0" * 64
-FILTERS = ("action", "actor", "task", "session", "wg", "on_behalf_of")
+FILTERS = ("action", "actor", "task", "session", "wg", "on_behalf_of", "target")
 _FILTER_COLUMNS = {
     "actor": "actor_id",
     "task": "task_id",
     "session": "session_id",
     "wg": "wg_id",
     "on_behalf_of": "on_behalf_of",
+    "target": "target_id",
 }
 _ACTION_RE = re.compile(r"[a-z_]+(?:\.[a-z_]+)*")
+_TARGET_RE = re.compile(r"[ -~]{1,128}")
+"""A `target` filter: a `target_id` as the chain admits it (`agent_hub.audit.chain`), printable ASCII, 1 to 128."""
 COLUMNS = (
     "seq, at, actor_id, actor_kind, action, result, org_id, wg_id, task_id, session_id, device_id, target_kind,"
     " target_id, detail, event_id, agent_id, on_behalf_of"
@@ -124,6 +129,10 @@ def parse_filters(params: Mapping[str, str | None]) -> dict[str, Any]:
         if name == "action":
             if len(text) > MAX_ACTION or _ACTION_RE.fullmatch(text) is None:
                 raise HubError("request_invalid", detail={"pointers": ["/action"]})
+            found[name] = text
+        elif name == "target":
+            if _TARGET_RE.fullmatch(text) is None:
+                raise HubError("request_invalid", detail={"pointers": ["/target"]})
             found[name] = text
         else:
             found[name] = _uuid(text, name)

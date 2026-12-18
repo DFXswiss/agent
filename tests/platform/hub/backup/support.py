@@ -542,6 +542,13 @@ class Estate:
                 (new_id(), org, core_repo, "1" * 40, self.task, self.session, now, now, new_id()),
             ),
             (
+                # an intent the shadow of the hub's pull request orchestration recorded for it (ADR-1661)
+                "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
+                " recorded_at) VALUES (%s, %s, %s, 7, %s, 'status', %s, 'shadow', '{\"explanation\": \"waiting\"}',"
+                " %s)",
+                (new_id(), org, core_repo, "b" * 40, "e" * 64, now),
+            ),
+            (
                 # the stage the merged pull request reached and the pull request that reverted it (TASK-GLANCE)
                 "INSERT INTO hub.core_pull_stage (id, org_id, repo_id, number, branch, state, via, reached_at,"
                 " carrier_sha, checked_at) VALUES (%s, %s, %s, 7, 'staging', 'reached', 'ancestor', %s, %s, %s)",
@@ -851,6 +858,12 @@ class Estate:
                 # the merge freeze of the organization (ADR-1660 section 6)
                 "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, %s)",
                 (org, writer.id, now),
+            ),
+            (
+                # an ended merge manager, every column filled (ADR-1660 amendment of 2026-12-18)
+                "INSERT INTO hub.merge_manager (id, org_id, person_id, set_by, set_at, ended_by, ended_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (new_id(), org, writer.id, writer.id, now, writer.id, now),
             ),
             (
                 # the organization's role models and preselected handling (ADR-1012 section 4)

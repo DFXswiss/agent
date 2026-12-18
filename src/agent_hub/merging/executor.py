@@ -74,8 +74,9 @@ _OLDEST = (
 )
 _RUNNING = "SELECT 1 FROM hub.merge_request WHERE org_id = %s AND repo = %s AND base = %s AND state = 'running'"
 _ORDER_OPEN = "SELECT 1 FROM hub.auto_merge_order WHERE id = %s AND wg_id = %s AND ended_at IS NULL"
-_SWITCH_ON = "SELECT 1 FROM hub.auto_merge_release WHERE wg_id = %s AND enabled"
-"""The workgroup's auto-merge switch (ADR-695) is on: the emergency stop of every automatic merge stays it."""
+_SWITCH_OFF = "SELECT 1 FROM hub.auto_merge_release WHERE wg_id = %s AND NOT enabled"
+"""The workgroup's auto-merge switch (ADR-695) is off, the emergency stop of every automatic merge; a workgroup
+without a row has it on (owner decision of 2026-12-14, ADR-695 "merge by default", `automerge.store`)."""
 
 
 def pinned(row: tuple[Any, ...]) -> Pinned:
@@ -127,7 +128,7 @@ def _authority(connection: Connection, row: tuple[Any, ...], now: datetime) -> s
     for a merge order, that the order is still open."""
     wg, actor, grant, order = row[WG], row[ACTOR], row[GRANT], row[ORDER]
     if actor is None:
-        if connection.execute(_SWITCH_ON, (wg,)).fetchone() is None:
+        if connection.execute(_SWITCH_OFF, (wg,)).fetchone() is not None:
             return "switch_off"
         if order is not None and connection.execute(_ORDER_OPEN, (order, wg)).fetchone() is None:
             return "order_ended"

@@ -121,7 +121,7 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 ### 6. Rollout behind safe defaults
 
 1. Pure code, unreachable (this pull request so far): nothing calls `agent_hub.prflow`.
-2. Shadow: a hub job records the intents of every pull request of the core repositories in an append-only table, behind the switch `hub_pr_orchestration`, off in every environment; it writes nothing on GitHub.
+2. Shadow: a hub job records the intents of every pull request of the core repositories in an append-only table, behind the switch `hub_pr_orchestration` (`src/agent_hub/features.json`); it writes nothing on GitHub.
 3. Parity: part 1's shadow comparison lists every difference between the recorded intents and what the guard, the CI gate and the coordinator did; zero unexplained differences per repository before step 4.
 4. Live per repository: the executor of part 2 carries out the intents of a migrated repository; part 5 moves people to Triage; part 6 retires the guard.
 5. Rollback at every step: switching the repository or the switch off stops the intents; the guard and the gate stay installed until part 6 removes them.
@@ -166,6 +166,30 @@ The second review of this ADR's first pull request found seven defects, and the 
 - The shadow job's store (`agent_hub.prflow.store`, step 2) builds its view from the reader's row and does not fill `View.left`, `View.cycle` or `Done.transition_shown` yet, so there a returned head, a reopened pull request and a second Ready click on a held head get no new intent; the follow-up pull request #1674 fills them, and it is owed before the parity of section 6 step 3.
 - Labels are compared as a set.
 - Write path: a branch name follows the rules of `agent_runner.operations.rules.branch_valid` (repeated in the hub, which does not ship `agent_runner`, and compared by the tests), and the repository's protected branches are matched as patterns as `agent_runner.operations.rules.protected` matches them, without case.
+
+## Addendum: step 2 as built (pull request #1666)
+
+- The steps the addenda number from 3 on are build stages of the code, not the rollout steps of section 6: the rollout holds as it is, so no merge request enters the queue and nothing is written on GitHub before the parity of its step 3.
+- The job `prflow.shadow` (`agent_hub.prflow.jobs`) runs every minute while the switch `hub_pr_orchestration` is on; the switch is set in `src/agent_hub/features.json`.
+- A pass plans at most 200 open pull requests of the listed, coordinated core repositories, going on after the last one of the pass before, and at the start of a cycle those closed or merged within the last hour, so their runs are cancelled once.
+- Each pull request is decided in a transaction of its own; a failure is logged with its repository row and number, rolled back, and the pass goes on.
+- The view is the reader's reconciled row of `hub.core_pull` (ADR-1137), so the job never acts on a single delivery.
+- `conflict` is GitHub's conflict for exactly the current head; `fork` comes from the hub's own facts of exactly that head, and without them it counts as a fork, so nothing is dispatched or cancelled on a guess.
+- The release chain comes from `core_repos.json` by name or alias; a repository it does not name is skipped, never planned on a guessed chain.
+- The assessor is asked for exactly the view's head; an assessment of another head is dropped, and an assessor that fails counts as none, so the plan only shrinks.
+- Until step 3 the assessor is `Unassessed`: the job records only the cancellation of a head a pull request left or of a closed one, and the explaining status (`assessment_pending`, or the route's explanation for a pull request off its chain; none for a closed one).
+- The planned intents are recorded once per organization and key in `hub.core_pull_intent` (mode `shadow`); a recorded intent counts as carried out when it was recorded, since nothing carries it out, so the planner never records a second transition before the reader's row catches up.
+- The job writes nothing on GitHub, tells no device and starts no session; the writer may only read and insert the table.
+- Each statement is measured within 100 ms on every call at a volume above the real one (`tests/platform/hub/prflow/test_shadow_timing.py`).
+
+### The next stages, each a pull request of its own
+
+- Step 3, now that #1658 is on `develop`: an assessor that adapts `agent_hub.mergepolicy.assess` to `plan.Assessment`; the shadow then records the whole plan, and part 1's comparison reads both.
+- Step 4, now that #1660 is on `develop`: a recorded `merge_request` enters the executor's queue with `agent_hub.merging.requests.enqueue_automatic` (origin `coordinator`, the intent's key as the idempotency key), only after the parity of section 6 step 3, and still in the shadow while the executor's switch `merge_executor` is off.
+- The queue takes a workgroup, which a core pull request has only through its linked task: an unlinked pull request is never enqueued automatically and stays with a person's request.
+- The queue refuses a release base, so a merge request with `needs_person` never enters it automatically; it stays a person's request through the Agent.
+- The executor revalidates every request with its own assessor, which stays `Unassessed` (every request refused `assessment_unavailable`) until the decision engine of ADR-1658 is wired into it.
+- Live writes of the other intents wait for the hub's own write credential (ADR-1316 D-1, the owner's decision) and for the parity of section 6.
 
 ## Consequences
 

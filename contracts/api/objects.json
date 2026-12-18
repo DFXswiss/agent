@@ -11023,7 +11023,7 @@
     },
     "merge_grant": {
       "type": "object",
-      "description": "ADR-1660: a merge grant of a workgroup - person_id may request merges of pull requests of repo into exactly base until until (null: no end); release is true exactly for a release base (staging, main); set and revoked by an admin of the organization, never by a session; a revoked grant stays (revoked_by, revoked_at)",
+      "description": "ADR-1660: a merge grant of a workgroup - person_id may request merges of pull requests of repo into exactly base until until (null: no end); release is true exactly for a release base (staging, main); set and revoked by a live merge manager of the organization (owner decision of 2026-12-18; before it by an admin), never by a session; a revoked grant stays (revoked_by, revoked_at), and it stays valid when its setter stops being a manager",
       "properties": {
         "id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -11310,6 +11310,53 @@
         "frozen",
         "set_by",
         "set_at"
+      ],
+      "additionalProperties": false
+    },
+    "merge_manager": {
+      "type": "object",
+      "description": "ADR-1660, owner decision of 2026-12-18: a merge manager of an organization - person_id may set and revoke merge grants and freeze and thaw the organization's merges while the row is live (ended_at null) and the person is an active member; appointed and ended by an admin of the organization, never by a session; an ended manager stays (ended_by, ended_at), and ending one ends no grant the manager set",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "person_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "set_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "set_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "ended_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "person_id",
+        "set_by",
+        "set_at",
+        "ended_by",
+        "ended_at"
       ],
       "additionalProperties": false
     }
