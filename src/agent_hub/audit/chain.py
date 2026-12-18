@@ -391,10 +391,12 @@ _TYPES = (
 """The types of `_COLUMNS`, in their order."""
 _INSERT = (
     f"INSERT INTO hub.audit ({_COLUMNS}) SELECT * FROM unnest("
-    + ", ".join(f"%s::{kind.strip()}[]" for kind in _TYPES.split(","))
+    + ", ".join(f"%b::{kind.strip()}[]" for kind in _TYPES.split(","))
     + ") AS k ORDER BY 1"
 )
-"""The rows of one append in one statement, in the order of their `seq` (ADR-1191)."""
+"""The rows of one append in one statement, in the order of their `seq` (ADR-1191). The arrays go in psycopg's binary
+format (`%b`): its text format quotes every element with a regular expression in Python, which cost a page that closes
+50 tasks (about 150 rows of 19 columns) several milliseconds."""
 
 
 def _values(stored: StoredAudit) -> tuple[Any, ...]:
