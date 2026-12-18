@@ -13,8 +13,11 @@ import type { Browser, BrowserContext, BrowserContextOptions, Page } from '@play
 export const START_NET_FREE = 'start_net_free';
 
 /** What Playwright says of a routed request whose test ended or whose page, context or browser closed meanwhile (a
- *  page load of the app that the test's end cut off; seen on a loaded machine in `connect.spec.ts`). */
-const ENDED = ['Test ended', 'has been closed'];
+ *  page load of the app that the test's end cut off; seen on a loaded machine in `connect.spec.ts`): the reason of
+ *  Playwright's own `context` fixture at the test's end ("Test ended."), a context closed without a reason - the
+ *  fixtures' `newContext`, the volume user's context, a page of `switchedBrowser` - ("Request context disposed."), and
+ *  a page, context or browser closed under the read ("… has been closed"). */
+const ENDED = ['Test ended', 'Request context disposed', 'has been closed'];
 
 /**
  * Answers `GET /v1/config` of `context` with the hub's own answer and the switch `start_net_free` (`START_NET_FREE`

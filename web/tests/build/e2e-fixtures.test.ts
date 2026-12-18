@@ -328,6 +328,7 @@ describe('the switch of the start page of net free in the Playwright suites', ()
     };
     for (const message of [
       'route.fetch: Test ended.',
+      'route.fetch: Request context disposed.',
       'route.fetch: Target page, context or browser has been closed',
     ]) {
       const cut = failing(message);
