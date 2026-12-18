@@ -885,6 +885,10 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - #1615 reads the workgroup's candidates once per admission (the plan of a move took them a second time): medians on a work VM with 4 cores 58.8 to 38.2 ms with grant, 62.2 to 40.4 ms with move.
 - #1624 adds the partial indexes `session_device_pending` and `session_release_requested` (migration `20261218125813_admission_pending_and_release_marks`): the candidates' read took 10.2 ms (29,079 buffers) and the count of a source's releases 5.0 ms (1,926 sessions read) in a move.
 - After #1624, on the same VM (develop 845034a3 before, with #1615): medians 34.1 to 29.2 ms with grant, 39.2 to 33.7 ms with move, 39.6 to 33.9 ms booked full; the slowest move 74.4 to 55.1 ms (the first try, which asks the release); the candidates' read 6.0 ms (9,056 buffers).
+- #1650 takes the audit lock before the task and session rows and those rows `SKIP LOCKED` (the deadlocks of 2026-12-18, `starts`, "Lock order"); before, a start that met a writer under the audit lock deadlocked and answered `503` after PostgreSQL's deadlock timeout (1,003.7 ms in the database in `test_work_start_locks.py` on develop e1de2001).
+- Same test, work VM with 2 cores, three runs each, before (develop e1de2001) and after (1f7434f), the slowest at the hub: renewal 5.0, 4.8, 5.1 and 5.8, 7.5, 5.2 ms; waiting poll 4.2, 7.0, 4.4 and 4.0, 4.1, 3.4 ms; admission with grant 22.4, 33.9, 21.7 and 23.0, 24.1, 25.1 ms.
+- Admission with move 30.5, 28.3, 29.2 and 25.1, 32.8, 34.7 ms; booked full 26.0, 25.1, 24.8 and 25.5, 30.5, 28.7 ms; the three disk paths 12.3 to 16.7 and 14.9 to 18.3 ms; medians 3.0 to 23.1 ms after; 0 of 480 over 100 ms.
+- A start whose task or session row another writer holds answers `503` at once (`errors.busy`, `Retry-After: 1`) instead of waiting under the audit lock.
 
 ### M46
 

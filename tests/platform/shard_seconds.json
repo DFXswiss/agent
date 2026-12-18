@@ -355,6 +355,7 @@
   "hub/capacity/test_stuck.py": 36.7,
   "hub/capacity/test_work_start.py": 4.6,
   "hub/capacity/test_work_start_disk.py": 11.7,
+  "hub/capacity/test_work_start_locks.py": 1.3,
   "hub/capacity/test_work_start_timing.py": 0.0,
   "hub/capacity/test_work_start_volume.py": 4.2,
   "hub/central/test_build_rules.py": 14.2,
