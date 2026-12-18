@@ -35,7 +35,7 @@ test('route:/platform/fleet', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/platform/fleet',
     path: '/platform/fleet',
-    ready: (page) => page.getByTestId('platform-fleet.overview').or(page.getByTestId('platform-fleet.empty')),
+    ready: (page) => page.getByTestId('platform-fleet.tiles'),
     // the account entry of the header: the category "Platform" (ADR-765) is hidden on the phone project
     primary: (page) => page.getByTestId('shell.settings'),
   });
