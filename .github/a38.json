@@ -208,7 +208,12 @@
     {
       "workflow": ".github/workflows/platform-web.yml",
       "job": "web",
-      "reason": "Platform web suite (release checks, lint, types, Vitest with its coverage thresholds, build); 4 to 7 minutes, so a heavy suite under the CI start rule (ADR-889) that runs only on an explicit manual start (workflow_dispatch), never on a pull request, a label, a push but to staging or a schedule; on the newest staging head the release suites or the release gate start it (ADR-1065 sections 9 and 8); a GitHub check of this public repository (ADR-552), not part of the author report."
+      "reason": "Platform web suite, its job of release checks, lint, types and build (Vitest is its job vitest); 4 to 7 minutes, so a heavy suite (ADR-889) that runs only on a manual start (workflow_dispatch), never on a pull request, a label, a push but to staging or a schedule; on the newest staging head the release suites or the release gate start it (ADR-1065 sections 9 and 8); a GitHub check of this public repository (ADR-552), not part of the author report."
+    },
+    {
+      "workflow": ".github/workflows/platform-web.yml",
+      "job": "vitest",
+      "reason": "Platform web suite, its job of Vitest with the coverage thresholds beside the job web, each within 9 minutes; a heavy suite (ADR-889) that runs only on a manual start (workflow_dispatch), never on a pull request, a label, a push but to staging or a schedule; on the newest staging head the release suites or the release gate start it (ADR-1065 sections 9 and 8); a GitHub check of this public repository (ADR-552), not part of the author report."
     },
     {
       "workflow": ".github/workflows/platform-web-e2e.yml",
