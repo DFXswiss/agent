@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-merge-freeze-put.request.json",
+  "title": "PUT /v1/orgs/{org}/merge-freeze request",
+  "description": "Body of PUT /v1/orgs/{org}/merge-freeze (ADR-1660 section 6): an admin of the organization freezes (frozen true) or thaws every merge of the organization; never a session. The same state and reason again change nothing.",
+  "type": "object",
+  "properties": {
+    "frozen": {
+      "type": "boolean"
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "pattern": "^[ -~]{1,200}$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "frozen"
+  ],
+  "additionalProperties": false
+}
