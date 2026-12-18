@@ -17,6 +17,7 @@ import psycopg
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
+from agent_hub.automerge.orders import admin_of
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -68,20 +69,6 @@ def list_grants(connection: Connection, user: UUID, wg: UUID) -> dict[str, Any]:
     cut = len(ended) > ENDED_SHOWN
     dropped = ended[-1] if cut else None
     return {"grants": [_view(row) for row in rows if row is not dropped], "cut": cut}
-
-
-def admin_of(connection: Connection, user: UUID, wg: UUID, *, session: bool) -> UUID:
-    """The organization of the workgroup after the checks every change of a grant passes: an admin of it, a person and
-    no session, a workgroup that is not archived."""
-    org = rights.wg_org(connection, wg)
-    if org is None:
-        raise HubError("not_found")
-    rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
-    if session:
-        raise HubError("mode_needs_instruction")
-    if rights.wg_archived(connection, wg):
-        raise HubError("forbidden")
-    return org
 
 
 def _member(connection: Connection, org: UUID, person: UUID) -> bool:
