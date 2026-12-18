@@ -198,6 +198,8 @@ def test_a_named_release_of_an_owner_who_left_does_not_count(keys: Keys) -> None
     """The one rule counts a release by name only while its owner is an active member of the organization."""
     found = _scene(keys, own=False)
     _need(keys, found["named"])
+    # while the owner is a member, both of the owner's released records wait
+    assert _causes(_waiting(keys, None)) == [("renewal_failed", "human_check"), ("unreadable", "manual")]
     keys.execute(
         "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE principal_id = %s AND org_id = %s",
         keys.bill.scene.reader.id,
