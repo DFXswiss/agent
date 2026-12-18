@@ -341,11 +341,41 @@ def test_list_and_show_with_the_decision_history(tool: Tool, hub: HubFake, accou
         "wg_id": wg,
         "request": mine,
         "history": [as_event(rows[3]), as_event(rows[2]), as_event(rows[0])],
+        "history_cut": False,
     }
     audit = next(r for r in hub.requests if r.path.endswith("/audit"))
-    assert audit.query == {"action": "pr.merge_request", "wg": wg, "limit": "200"}
+    assert audit.query == {"action": "pr.merge_request", "wg": wg, "from": TIME, "limit": "200"}
     # nothing but the hub's routes was asked
     assert all(path.startswith("/v1/") for path in asked_paths(hub))
+
+
+def test_the_history_follows_the_pages_of_the_audit_and_says_when_it_is_cut(
+    tool: Tool, hub: HubFake, account: User, wg: str
+) -> None:
+    mine = request(state="merged", merge_sha=MERGED)
+    serve(hub, "GET", f"/v1/workgroups/{wg}/merge-requests", 200, {"requests": [mine], "cut": False})
+    pages = {
+        None: {"rows": [audit_row(mine["id"], event="merged", state="merged")], "next_before": "p2"},
+        "p2": {"rows": [audit_row(uuid7())], "next_before": "p3"},
+        "p3": {"rows": [audit_row(mine["id"], at="2026-12-18T16:59:00.000Z")], "next_before": None},
+    }
+    hub.hooks[("GET", f"/v1/orgs/{private_org(hub, account)}/audit")] = lambda body, request: (
+        200,
+        pages[request.query.get("before")],
+    )
+    found = tool.run("merge", "show", mine["id"], "--wg", wg)[1]
+    assert [item["state"] for item in found["history"]] == ["queued", "merged"]
+    assert found["history_cut"] is False
+    # more pages than a history reads: the older transitions are said to be left out
+    endless = {"rows": [audit_row(mine["id"], event="merged", state="merged")], "next_before": "more"}
+    serve_audit(hub, account, 200, endless)
+    found = tool.run("merge", "show", mine["id"], "--wg", wg)[1]
+    assert found["history_cut"] is True
+    asked = [r for r in hub.requests if r.path.endswith("/audit")]
+    assert len(asked) == 3 + mergerequests.HISTORY_PAGES
+    for bad in ({"rows": [], "next_before": 1}, {"rows": [], "next_before": ""}):
+        serve_audit(hub, account, 200, bad)
+        assert tool.run("merge", "show", mine["id"], "--wg", wg)[1]["reason"] == "response_invalid", bad
 
 
 def test_show_without_the_right_of_the_audit_keeps_the_request(

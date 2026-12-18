@@ -137,25 +137,52 @@ function HistoryRow({ event, org }: { readonly event: MergeEvent; readonly org: 
   );
 }
 
-function HistoryView({ org, history }: { readonly org: string; readonly history: Load<History> }) {
+function HistoryView({
+  org,
+  history,
+  onRetry,
+}: {
+  readonly org: string;
+  readonly history: Load<History>;
+  readonly onRetry: () => void;
+}) {
   const { t } = useI18n();
   if (history.kind === 'loading') return null;
-  if (history.kind === 'failed' || history.value.kind === 'refused') {
-    const code = history.kind === 'failed' ? history.code : (history.value as { code: string }).code;
+  if (history.kind === 'failed')
     return (
-      <p className="text-sm text-gray-700" data-testid="merge.history.unavailable" data-code={code}>
-        {t('merge.history.unavailable')}
+      <div role="alert" className="flex flex-col gap-2" data-testid="merge.history.failed" data-code={history.code}>
+        <p className="text-sm text-red-800">{t('merge.history.failed')}</p>
+        <button type="button" className={BUTTON} onClick={onRetry} data-testid="merge.history.retry">
+          {t('merge.target.retry')}
+        </button>
+      </div>
+    );
+  if (history.value.kind === 'refused')
+    return (
+      <p className="text-sm text-gray-700" data-testid="merge.history.refused" data-code={history.value.code}>
+        {t('merge.history.refused')}
       </p>
     );
-  }
-  const { events } = history.value;
-  if (events.length === 0) return <p className="text-sm text-gray-700">{t('merge.history.empty')}</p>;
+  const { events, cut } = history.value;
   return (
-    <ol className="flex flex-col gap-1 text-sm" data-testid="merge.history">
-      {events.map((event, index) => (
-        <HistoryRow key={`${event.at} ${index}`} event={event} org={org} />
-      ))}
-    </ol>
+    <>
+      {events.length === 0 ? (
+        <p className="text-sm text-gray-700" data-testid="merge.history.empty">
+          {t('merge.history.empty')}
+        </p>
+      ) : (
+        <ol className="flex flex-col gap-1 text-sm" data-testid="merge.history">
+          {events.map((event, index) => (
+            <HistoryRow key={`${event.at} ${index}`} event={event} org={org} />
+          ))}
+        </ol>
+      )}
+      {cut && (
+        <p className="text-xs text-gray-700" data-testid="merge.history.cut">
+          {t('merge.history.cut')}
+        </p>
+      )}
+    </>
   );
 }
 
@@ -164,6 +191,7 @@ function Current({
   org,
   request,
   history,
+  onRetryHistory,
   mayCancel,
   onCancel,
   busy,
@@ -171,6 +199,7 @@ function Current({
   readonly org: string;
   readonly request: MergeRequest;
   readonly history: Load<History>;
+  readonly onRetryHistory: () => void;
   readonly mayCancel: boolean;
   readonly onCancel: () => void;
   readonly busy: boolean;
@@ -208,7 +237,7 @@ function Current({
       )}
       {live && <p className="text-xs text-gray-700">{t('merge.progress.live')}</p>}
       <h4 className="text-sm font-semibold">{t('merge.history')}</h4>
-      <HistoryView org={org} history={history} />
+      <HistoryView org={org} history={history} onRetry={onRetryHistory} />
       {live && mayCancel && !request.cancel_requested && (
         <button type="button" className={BUTTON} onClick={onCancel} disabled={busy} data-testid="merge.cancel">
           {busy ? t('merge.cancelling') : t('merge.cancel')}
@@ -240,9 +269,13 @@ export function MergeRequestSection({
   const admin = log !== null && userId !== null && log.isAdmin(userId);
   const [target, setTarget] = useState<Load<MergeTarget>>({ kind: 'loading' });
   const [current, setCurrent] = useState<MergeRequest | null>(null);
-  const [history, setHistory] = useState<Load<History>>({ kind: 'loading' });
-  // the state the shown history was read for: a new state reads it again
-  const [historyOf, setHistoryOf] = useState<string | null>(null);
+  // the last read history with the request and the state it was read for: a new state reads it again
+  const [historyRead, setHistoryRead] = useState<{
+    readonly key: string;
+    readonly id: string;
+    readonly load: Load<History>;
+  } | null>(null);
+  const [historyAttempt, setHistoryAttempt] = useState(0);
   const [readFailed, setReadFailed] = useState<string | null>(null);
   const [exact, setExact] = useState(false);
   const [release, setRelease] = useState(false);
@@ -290,27 +323,27 @@ export function MergeRequestSection({
     void readRequest(null);
   }, [fetchTarget, readRequest]);
 
-  // the history of the request, read again when its state changed
-  const historyKey = current === null ? null : `${current.id} ${current.state}`;
+  // the history of the request, read again when its state changed or on "Read again"; a history read for another
+  // request is never shown for this one
+  const currentId = current?.id ?? null;
+  const createdAt = current?.created_at ?? null;
+  const historyKey = current === null ? null : `${current.id} ${current.state} ${historyAttempt}`;
+  const readKey = historyRead?.key ?? null;
   useEffect(() => {
-    if (current === null || historyKey === historyOf) return undefined;
+    if (currentId === null || createdAt === null || historyKey === null || historyKey === readKey) return undefined;
     let live = true;
-    loadHistory(app.tasks, org, wg, current.id).then(
-      (value) => {
-        if (!live) return;
-        setHistory({ kind: 'ready', value });
-        setHistoryOf(historyKey);
-      },
-      (caught: unknown) => {
-        if (!live) return;
-        setHistory({ kind: 'failed', code: requestErrorCode(caught) });
-        setHistoryOf(historyKey);
-      },
+    loadHistory(app.tasks, org, wg, { id: currentId, created_at: createdAt }).then(
+      (value) => live && setHistoryRead({ key: historyKey, id: currentId, load: { kind: 'ready', value } }),
+      (caught: unknown) =>
+        live &&
+        setHistoryRead({ key: historyKey, id: currentId, load: { kind: 'failed', code: requestErrorCode(caught) } }),
     );
     return () => {
       live = false;
     };
-  }, [app, org, wg, current, historyKey, historyOf]);
+  }, [app, org, wg, currentId, createdAt, historyKey, readKey]);
+  const history: Load<History> =
+    historyRead !== null && historyRead.id === currentId ? historyRead.load : { kind: 'loading' };
 
   // the live progress: read again while the request waits or runs and the page is visible
   const wait = nextReadIn(current, visible);
@@ -487,6 +520,7 @@ export function MergeRequestSection({
           org={org}
           request={current}
           history={history}
+          onRetryHistory={() => setHistoryAttempt((value) => value + 1)}
           mayCancel={mayCancel}
           onCancel={() => void cancel()}
           busy={busy}

@@ -36,7 +36,6 @@
   "progress.live": "Wird laufend aktualisiert, solange die Anfrage wartet oder läuft.",
   "history": "Entscheidungsverlauf",
   "history.empty": "Noch keine Entscheidung.",
-  "history.unavailable": "Der Hub liefert den Entscheidungsverlauf einer Anfrage noch nicht; Stand und Grund oben sind die aktuellen.",
   "history.by.person": "{name}",
   "history.by.hub": "der Hub",
   "history.attempt": "Versuch {attempt}",
@@ -90,5 +89,8 @@
   "freeze.unset": "Merge-Stopp beenden",
   "freeze.reason.label": "Grund (für die Mitglieder sichtbar)",
   "freeze.failed": "Der Merge-Stopp konnte nicht gelesen werden.",
-  "freeze.retry": "Erneut lesen"
+  "freeze.retry": "Erneut lesen",
+  "history.failed": "Der Entscheidungsverlauf konnte nicht gelesen werden.",
+  "history.refused": "Du darfst den Entscheidungsverlauf dieser Anfrage nicht lesen; Stand und Grund oben sind die aktuellen des Hubs.",
+  "history.cut": "Ältere Schritte dieser Anfrage sind nicht gezeigt."
 }

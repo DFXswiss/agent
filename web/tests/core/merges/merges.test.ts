@@ -14,6 +14,7 @@ import {
   setFreeze,
   setGrant,
   findRequest,
+  HISTORY_PAGES,
   loadHistory,
 } from '../../../src/core/merges/api';
 import { FOLLOW_MS, nextReadIn, requestOf } from '../../../src/core/merges/live';
@@ -229,27 +230,56 @@ describe('calls', () => {
       auditRow(ID, {}, { actor_kind: 'user', actor_id: PERSON, at: '2026-12-18T17:00:01.000Z' }),
     ];
     client.on(`GET /v1/orgs/${ORG}/audit`, () => ({ rows }));
-    const history = await loadHistory(context(client), ORG, WG, ID);
+    const history = await loadHistory(context(client), ORG, WG, { id: ID, created_at: TIME });
     expect(history.kind === 'events' && history.events.map((event) => event.state)).toEqual(['queued', 'merged']);
     const [call] = client.of(`GET /v1/orgs/${ORG}/audit`);
-    expect(new URLSearchParams(call!.target.split('?')[1]).toString()).toBe(
-      `action=pr.merge_request&wg=${WG}&limit=200`,
-    );
+    expect(Object.fromEntries(new URLSearchParams(call!.target.split('?')[1]))).toEqual({
+      action: 'pr.merge_request',
+      wg: WG,
+      from: TIME,
+      limit: '200',
+    });
+    expect(history.kind === 'events' && history.cut).toBe(false);
     for (const code of ['forbidden', 'not_found']) {
       client.on(`GET /v1/orgs/${ORG}/audit`, () => {
         throw new HubError(code, code === 'forbidden' ? 403 : 404);
       });
-      expect(await loadHistory(context(client), ORG, WG, ID)).toEqual({ kind: 'refused', code });
+      expect(await loadHistory(context(client), ORG, WG, { id: ID, created_at: TIME })).toEqual({
+        kind: 'refused',
+        code,
+      });
     }
     client.on(`GET /v1/orgs/${ORG}/audit`, () => {
       throw new HubError('unavailable', 503);
     });
-    await expect(loadHistory(context(client), ORG, WG, ID)).rejects.toThrow('unavailable');
+    await expect(loadHistory(context(client), ORG, WG, { id: ID, created_at: TIME })).rejects.toThrow('unavailable');
     for (const bad of [{ rows: 'x' }, { rows: [auditRow(ID, { state: 'x' })] }]) {
       client.on(`GET /v1/orgs/${ORG}/audit`, () => bad);
-      await expect(loadHistory(context(client), ORG, WG, ID)).rejects.toThrow('unavailable');
+      await expect(loadHistory(context(client), ORG, WG, { id: ID, created_at: TIME })).rejects.toThrow('unavailable');
     }
     expect(onlyHub(client)).toBe(true);
+  });
+
+  it('follows the pages of the audit and says when the history is cut', async () => {
+    const client = new FakeClient();
+    const pages: Record<string, unknown> = {
+      first: { rows: [auditRow(ID, { event: 'merged', state: 'merged' })], next_before: 'p2' },
+      p2: { rows: [auditRow(PERSON)], next_before: 'p3' },
+      p3: { rows: [auditRow(ID, {}, { at: '2026-12-18T16:59:00.000Z' })], next_before: null },
+    };
+    client.on(`GET /v1/orgs/${ORG}/audit`, (_body, target) => {
+      const before = new URLSearchParams(target.split('?')[1]).get('before');
+      return pages[before ?? 'first'];
+    });
+    const read = await loadHistory(context(client), ORG, WG, { id: ID, created_at: TIME });
+    expect(read.kind === 'events' && read.events.map((event) => event.state)).toEqual(['queued', 'merged']);
+    expect(read.kind === 'events' && read.cut).toBe(false);
+    client.on(`GET /v1/orgs/${ORG}/audit`, () => ({ rows: [], next_before: 'more' }));
+    const cut = await loadHistory(context(client), ORG, WG, { id: ID, created_at: TIME });
+    expect(cut).toEqual({ kind: 'events', events: [], cut: true });
+    expect(client.of(`GET /v1/orgs/${ORG}/audit`)).toHaveLength(3 + HISTORY_PAGES);
+    client.on(`GET /v1/orgs/${ORG}/audit`, () => ({ rows: [], next_before: 7 }));
+    await expect(loadHistory(context(client), ORG, WG, { id: ID, created_at: TIME })).rejects.toThrow('unavailable');
   });
 
   it('lists, sets and revokes grants and sets the freeze', async () => {

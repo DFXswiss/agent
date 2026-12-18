@@ -36,7 +36,6 @@
   "progress.live": "Updated live while the request waits or runs.",
   "history": "Decision history",
   "history.empty": "No decision yet.",
-  "history.unavailable": "The hub does not serve the decision history of a request yet; the state and reason above are its current ones.",
   "history.by.person": "{name}",
   "history.by.hub": "the hub",
   "history.attempt": "attempt {attempt}",
@@ -90,5 +89,8 @@
   "freeze.unset": "End the freeze",
   "freeze.reason.label": "Reason (shown to the members)",
   "freeze.failed": "The merge freeze could not be read.",
-  "freeze.retry": "Read again"
+  "freeze.retry": "Read again",
+  "history.failed": "The decision history could not be read.",
+  "history.refused": "You may not read the decision history of this request; its state and reason above are the hub's current ones.",
+  "history.cut": "Older transitions of this request are not shown."
 }

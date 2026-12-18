@@ -31,7 +31,9 @@ Where #1660 decides a name or a form differently, #1660 wins and the clients fol
 - `GET /v1/orgs/{org}/merge-freeze` and `PUT /v1/orgs/{org}/merge-freeze` with `{frozen, reason?}` (a reason of at most 200 characters).
 - An answer wrapped in an object of its name (`{request}`, `{grant}`) is read as well.
 - One request is taken from the list, since ADR-1660 has no route of one request.
-- Its decision history is the audit the hub writes for every transition: `GET /v1/orgs/{org}/audit?action=pr.merge_request&wg={wg}&limit=200`, the rows whose `target_id` is the request, oldest first; a reader the audit refuses (`forbidden`, `not_found`) still sees the request, and the clients say that the history is not readable.
+- Its decision history is the audit the hub writes for every transition: `GET /v1/orgs/{org}/audit?action=pr.merge_request&wg={wg}&from={created_at}&limit=200`, followed along `next_before` for at most 5 pages, the rows whose `target_id` is the request, oldest first.
+- When the 5 pages do not reach the end, the clients say that older transitions are not shown (`history_cut`).
+- A reader the audit refuses (`forbidden`, `not_found`) still sees the request, and the clients say that the person may not read the history; a failed read is said as such, the web client with a retry.
 - Every route the clients call is one the hub registers once #1660 is on `develop`, so this pull request is merged after #1660 (`tests/platform/test_agent_parity.py`).
 
 ## Fields the clients read
@@ -45,7 +47,7 @@ Where #1660 decides a name or a form differently, #1660 wins and the clients fol
 
 ## What the clients still need from #1660
 
-- A filter of the audit by its target (`target`), or a route of one request with its history, so a history never misses transitions older than the newest 200 rows of the workgroup.
+- A filter of the audit by its target (`target`), or a route of one request with its history, so a history of a busy workgroup is never cut after 5 pages.
 - The hub's refusal of the merge routes to a session's agent also through the generic `agent-platform api` call, which the tool's session refusal does not cover.
 - Whether the grant routes and the freeze need `org:admin` or a separate right: the task of part 4 asks for scoped policy management that is privileged separately from the other admin rights, and ADR-1660 names `org:admin`; the owner decides.
 - A field that says whether the caller may set grants and freeze (`can_manage`), so a client shows those controls exactly to whom the hub allows them, whichever right it is; until then they show to the admins of the organization.

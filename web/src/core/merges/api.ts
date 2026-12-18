@@ -140,33 +140,57 @@ export async function findRequest(context: Client, wg: string, id: string): Prom
   return found;
 }
 
-/** The audit rows one history reads: one page of the hub's most (`q_limit_list`). */
+/** The audit rows of one page of a history: the hub's most (`q_limit_list`). */
 export const HISTORY_ROWS = 200;
+/** The pages a history reads at most; beyond them it says that older transitions are left out (`cut`). */
+export const HISTORY_PAGES = 5;
 
 /** A request's decision history, or why it is not shown. */
 export type History =
-  | { readonly kind: 'events'; readonly events: readonly MergeEvent[] }
+  /** `cut`: the window since the request was created held more rows than `HISTORY_PAGES` pages. */
+  | { readonly kind: 'events'; readonly events: readonly MergeEvent[]; readonly cut: boolean }
   /** The audit refused the reader (`forbidden`) or is not there (`not_found`): the request stays shown. */
   | { readonly kind: 'refused'; readonly code: string };
 
-/** The decision history of a request, oldest first: the newest `HISTORY_ROWS` audit rows `pr.merge_request` of the
- *  workgroup (`GET /v1/orgs/{org}/audit`, the audit the hub writes for every transition) that name it. */
-export async function loadHistory(context: Client, org: string, wg: string, id: string): Promise<History> {
-  const query = new URLSearchParams({ action: AUDIT_ACTION, wg, limit: String(HISTORY_ROWS) });
-  let answer: unknown;
-  try {
-    answer = await context.client.request('GET', `/v1/orgs/${enc(org)}/audit?${query.toString()}`);
-  } catch (caught) {
-    if (caught instanceof HubError && (caught.code === 'forbidden' || caught.code === 'not_found')) {
-      return { kind: 'refused', code: caught.code };
+/** The decision history of a request, oldest first: the audit rows `pr.merge_request` of the workgroup since the
+ *  request was created that name it (`GET /v1/orgs/{org}/audit?action=&wg=&from=`, the audit the hub writes for every
+ *  transition), page by page along `next_before`, at most `HISTORY_PAGES` pages. */
+export async function loadHistory(
+  context: Client,
+  org: string,
+  wg: string,
+  request: Pick<MergeRequest, 'id' | 'created_at'>,
+): Promise<History> {
+  const rows: unknown[] = [];
+  let before: string | null = null;
+  for (let page = 0; page < HISTORY_PAGES; page += 1) {
+    const query = new URLSearchParams({
+      action: AUDIT_ACTION,
+      wg,
+      from: request.created_at,
+      limit: String(HISTORY_ROWS),
+      ...(before !== null && { before }),
+    });
+    let answer: unknown;
+    try {
+      answer = await context.client.request('GET', `/v1/orgs/${enc(org)}/audit?${query.toString()}`);
+    } catch (caught) {
+      if (caught instanceof HubError && (caught.code === 'forbidden' || caught.code === 'not_found')) {
+        return { kind: 'refused', code: caught.code };
+      }
+      throw caught;
     }
-    throw caught;
+    if (!isRecord(answer) || !Array.isArray(answer.rows)) return invalid();
+    const after = answer.next_before ?? null;
+    if (!(after === null || (typeof after === 'string' && after.length > 0 && after.length <= 256))) return invalid();
+    rows.push(...answer.rows);
+    before = after;
+    if (before === null) break;
   }
-  if (!isRecord(answer) || !Array.isArray(answer.rows)) return invalid();
-  const mine = answer.rows.filter((row) => isRecord(row) && row.target_id === id).map(eventOfAuditRow);
+  const mine = rows.filter((row) => isRecord(row) && row.target_id === request.id).map(eventOfAuditRow);
   if (mine.some((event) => event === null)) return invalid();
   const events = (mine as MergeEvent[]).sort((a, b) => a.at.localeCompare(b.at));
-  return { kind: 'events', events };
+  return { kind: 'events', events, cut: before !== null };
 }
 
 export async function cancelRequest(context: Client, wg: string, id: string): Promise<MergeRequest> {

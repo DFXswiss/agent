@@ -67,8 +67,9 @@ FREEZE_REASON_MAX = 200
 """The longest reason of a freeze (`merge_freeze.reason` of ADR-1660 section 6)."""
 AUDIT_ACTION = "pr.merge_request"
 HISTORY_ROWS = 200
-"""The audit rows a history reads: one page of the hub's most (`q_limit_list`), the newest transitions of the
-workgroup's requests."""
+"""The audit rows of one page of a history: the hub's most (`q_limit_list`)."""
+HISTORY_PAGES = 5
+"""The pages a history reads at most; beyond them it says `history_cut`."""
 CONFLICT_REASONS = ("stale_head", "base_mismatch", "not_open", "frozen", "duplicate", "idempotency_mismatch")
 
 SLEEP: Callable[[float], None] = time.sleep
@@ -351,27 +352,38 @@ def _listed(account: Account, wg: str, request: str) -> dict[str, Any]:
     return found
 
 
-def _history(account: Account, wg: str, request: str) -> tuple[list[dict[str, Any]] | None, str | None]:
-    """The decision history of a request, oldest first: the newest `HISTORY_ROWS` audit rows `pr.merge_request` of
-    the workgroup that name it (`GET /v1/orgs/{org}/audit`, the audit the hub writes for every transition). A refusal
-    of the audit (a reader without the right) gives no history and its code; the request itself stays shown."""
+def _history(account: Account, wg: str, request: dict[str, Any]) -> dict[str, Any]:
+    """The decision history of a request, oldest first: the audit rows `pr.merge_request` of the workgroup since the
+    request was created that name it (`GET /v1/orgs/{org}/audit?action=&wg=&from=`, the audit the hub writes for every
+    transition), page by page along `next_before`, at most `HISTORY_PAGES` pages; `history_cut` says when older rows of
+    the window were left out. A refusal of the audit (a reader without the right) gives no history and its code as
+    `history_refused`; the request itself stays shown."""
     org = find_org(account, wg)
-    query = urlencode({"action": AUDIT_ACTION, "wg": wg, "limit": HISTORY_ROWS})
-    try:
-        answer = account.call("GET", f"/v1/orgs/{segment(org)}/audit?{query}")
-    except PlatformError as error:
-        code = error.fields.get("hub_error")
-        if error.code != "hub_refused" or code not in ("forbidden", "not_found"):
-            raise
-        return None, str(code)
-    rows = answer.get("rows")
-    if not isinstance(rows, list):
-        raise unverified("response_invalid")
-    mine = [row for row in rows if isinstance(row, dict) and row.get("target_id") == request]
+    rows: list[Any] = []
+    before: str | None = None
+    for _page in range(HISTORY_PAGES):
+        query = {"action": AUDIT_ACTION, "wg": wg, "from": request["created_at"], "limit": HISTORY_ROWS}
+        if before is not None:
+            query["before"] = before
+        try:
+            answer = account.call("GET", f"/v1/orgs/{segment(org)}/audit?{urlencode(query)}")
+        except PlatformError as error:
+            code = error.fields.get("hub_error")
+            if error.code != "hub_refused" or code not in ("forbidden", "not_found"):
+                raise
+            return {"history": None, "history_refused": str(code)}
+        page, after = answer.get("rows"), answer.get("next_before")
+        if not isinstance(page, list) or not (after is None or (isinstance(after, str) and 0 < len(after) <= 256)):
+            raise unverified("response_invalid")
+        rows.extend(page)
+        before = after
+        if before is None:
+            break
+    mine = [row for row in rows if isinstance(row, dict) and row.get("target_id") == request["id"]]
     if not all(row.get("action") == AUDIT_ACTION for row in mine):
         raise unverified("response_invalid")
-    events = [event_of(row) for row in mine]
-    return sorted(events, key=lambda item: str(item["at"])), None
+    events = sorted((event_of(row) for row in mine), key=lambda item: str(item["at"]))
+    return {"history": events, "history_cut": before is not None}
 
 
 def _shown(account: Account, wg: str, request: str, *, history: bool = True) -> dict[str, Any]:
@@ -380,11 +392,7 @@ def _shown(account: Account, wg: str, request: str, *, history: bool = True) -> 
     found = _listed(account, _wg(wg), request)
     if not history:
         return {"wg_id": wg, "request": found}
-    events, refused = _history(account, wg, request)
-    shown: dict[str, Any] = {"wg_id": wg, "request": found, "history": events}
-    if refused is not None:
-        shown["history_refused"] = refused
-    return shown
+    return {"wg_id": wg, "request": found, **_history(account, wg, found)}
 
 
 def merge_show(account: Account, wg: str, request: str, *, follow: bool, timeout: int | None) -> dict[str, Any]:
@@ -403,8 +411,7 @@ def merge_show(account: Account, wg: str, request: str, *, follow: bool, timeout
         if shown["request"]["state"] != seen[-1]:
             seen.append(shown["request"]["state"])
     # the history once, when following ended
-    events, refused = _history(account, wg, request)
-    shown = {**shown, "history": events, **({} if refused is None else {"history_refused": refused})}
+    shown = {**shown, **_history(account, wg, shown["request"])}
     return {**shown, "followed": seen, "ended": shown["request"]["state"] in ENDED}
 
 

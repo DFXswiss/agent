@@ -344,8 +344,28 @@ describe('merge through the hub', () => {
       throw new HubError('forbidden', 403);
     });
     renderSection(t);
-    expect(await screen.findByTestId('merge.history.unavailable')).toHaveAttribute('data-code', 'forbidden');
+    expect(await screen.findByTestId('merge.history.refused')).toHaveAttribute('data-code', 'forbidden');
+    expect(screen.getByTestId('merge.history.refused')).toHaveTextContent('You may not read the decision history');
     expect(screen.getByTestId('merge.request.state')).toHaveAttribute('data-state', 'refused');
+  });
+
+  it('says a failed read of the history, reads it again, and says when older transitions are left out', async () => {
+    const t = await taskWorld();
+    serveEmpty(t);
+    let up = false;
+    t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: [request(t, { state: 'refused' })], cut: false }));
+    t.client.on(auditPath(t), () => {
+      if (!up) throw new HubError('unavailable', 503);
+      return { rows: [auditRow(REQUEST_ID, { event: 'refused', state: 'refused' })], next_before: 'more' };
+    });
+    renderSection(t);
+    const failed = await screen.findByTestId('merge.history.failed');
+    expect(failed).toHaveAttribute('role', 'alert');
+    expect(failed).toHaveTextContent('The decision history could not be read.');
+    up = true;
+    fireEvent.click(screen.getByTestId('merge.history.retry'));
+    expect(await screen.findByTestId('merge.history.cut')).toHaveTextContent('Older transitions');
+    expect(screen.getAllByTestId('merge.history.row')).toHaveLength(1);
   });
 
   it('says when the hub cannot be read and reads again on request', async () => {
