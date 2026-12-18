@@ -390,7 +390,7 @@ describe('situation view', () => {
     const router = mount(t, `/o/${t.org}`);
     // it stands open because the organization has no task yet
     await waitFor(() => expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'true'));
-    // untouched, it closes with the first task (the page may open on counters of before that still count none)
+    // untouched, it closes with the first task (an answer of this visit that counts it)
     act(() => putSummary(t.store, t.org, SUMMARY));
     expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'false');
     expect(screen.queryByTestId('attention.compose')).toBeNull();
@@ -417,6 +417,76 @@ describe('situation view', () => {
     fireEvent.click(screen.getByTestId('home.new.toggle'));
     expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'true');
     expect(router.state.location.search).toBe('');
+  });
+
+  /** The org's counters of an earlier visit in the store, and the hub's counters of this visit held back until
+   *  `release` is called (the page opens before the hub answers). */
+  async function revisit(now: typeof SUMMARY) {
+    const t = await world();
+    putSummary(t.store, t.org, { ...SUMMARY, done_since: 0, open_total: 0 });
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, async () => {
+      await gate;
+      return now;
+    });
+    t.client.on('GET /v1/me/attention/summary', async () => {
+      await gate;
+      return { total: now, orgs: [{ org_id: t.org, summary: now }] };
+    });
+    // Home itself: this file's `mount` opens the sub-page of the situations by default
+    mount(t, `/o/${t.org}`);
+    return { t, release };
+  }
+
+  it('does not open "New task" on counters of an earlier visit that count no task yet', async () => {
+    // the store still holds the counters of before the org's first task; the hub counts the task now
+    const { t, release } = await revisit(SUMMARY);
+    // the page opens closed: a stale "none" would open it and the hub's answer would close it again under the user
+    expect(await screen.findByTestId('home.new')).toHaveAttribute('data-open', 'false');
+    expect(screen.queryByTestId('attention.compose')).toBeNull();
+    release();
+    // the answer of this visit counts the task: it stays closed
+    await waitFor(() => expect(t.store.getState().attention.summaries[t.org]?.open_total).toBe(SUMMARY.open_total));
+    expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'false');
+    expect(screen.queryByTestId('attention.compose')).toBeNull();
+  });
+
+  it('does not carry the use of the composer over an org switch of the same page', async () => {
+    const t = await world();
+    const none = { ...SUMMARY, done_since: 0, open_total: 0 };
+    let counters = none;
+    serve(t, () => counters);
+    const router = mount(t, `/o/${t.org}`);
+    // the person types into the composer of an org without a task; when its first task appears, it stays open for them
+    await waitFor(() => expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'true'));
+    fireEvent.change(screen.getByTestId('composer.prompt'), { target: { value: 'Half a sentence' } });
+    counters = SUMMARY;
+    act(() => putSummary(t.store, t.org, SUMMARY));
+    expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'true');
+    // another org is opened (the route keeps the page) and then this one again: the use stayed with the earlier visit,
+    // and the org has tasks, so "New task" is closed
+    await act(() => router.navigate('/o/0190f000-0000-7000-8000-0000000007b2'));
+    expect(screen.queryByTestId('home.new')).toBeNull();
+    await act(() => router.navigate(`/o/${t.org}`));
+    expect(await screen.findByTestId('home.new')).toHaveAttribute('data-open', 'false');
+    expect(screen.queryByTestId('attention.compose')).toBeNull();
+    // the suggestions opened in one visit are closed after an org switch as well
+    fireEvent.click(screen.getByTestId('home.new.toggle'));
+    fireEvent.click(screen.getByTestId('home.suggestions'));
+    expect(screen.getByTestId('home.suggestions')).toHaveAttribute('aria-expanded', 'true');
+    await act(() => router.navigate('/o/0190f000-0000-7000-8000-0000000007b2'));
+    await act(() => router.navigate(`/o/${t.org}?new=1`));
+    expect(await screen.findByTestId('home.suggestions')).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('opens "New task" once the counters of this visit count no task either', async () => {
+    const none = { ...SUMMARY, done_since: 0, open_total: 0 };
+    const { release } = await revisit(none);
+    expect(await screen.findByTestId('home.new')).toHaveAttribute('data-open', 'false');
+    release();
+    await waitFor(() => expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'true'));
+    expect(screen.getByTestId('composer.chips')).toBeInTheDocument();
   });
 
   it('puts a subscription that needs its owner first into "Needs a decision" and counts it in its tile', async () => {

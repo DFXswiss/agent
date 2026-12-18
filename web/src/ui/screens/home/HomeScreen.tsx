@@ -91,14 +91,22 @@ export function HomeScreen() {
   const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
   const { app } = useAppEnv();
-  const empty = useStore(
+  // The store keeps an org's counters between reads: the counters the page opens on are those of the last answer, which
+  // may be of before the org's first task (a task sent since has not been counted by any answer yet). "No task yet"
+  // therefore counts only on counters read during this visit – the org's first counters, or any answer newer than the
+  // one the page opened on – so "New task" never opens on a stale "none" and closes again under the user once the hub
+  // answers.
+  const opened = useMemo(() => app.store.getState().attention.summaries[org], [app, org]);
+  const fresh = useStore((store) => store.attention.summaries[org] !== opened, app.store);
+  const none = useStore(
     useMemo(() => selectNoTask(org), [org]),
     app.store,
   );
+  const empty = fresh && none;
   // "New task" stands open while the organization has no task yet. A person who uses the composer while it stands open
   // for that reason (types the prompt, chooses the workgroup, a model or a file) keeps it open when the first task
   // appears – closing it would drop the composer and the typed text – until the person closes it. Untouched, it closes
-  // with the first task (also when the page opens on counters of before that still count none)
+  // with the first task
   const [used, setUsed] = useState(false);
   const composeId = useId();
   const [newParam, setNewParam] = useQueryParam('new');
@@ -114,6 +122,15 @@ export function HomeScreen() {
   const availability = useAvailabilityRead();
   const [chosen, setChosen] = useState<string | null>(null);
   const [chips, setChips] = useState(false);
+  // the route keeps this page when another org is opened (`/o/A` -> `/o/B`): what the person did with the composer of
+  // one org – used it, opened the suggestions – is not carried into the next org's page (a chosen workgroup needs no
+  // reset: it counts only while it is a writable workgroup of the shown org)
+  const [shownOrg, setShownOrg] = useState(org);
+  if (shownOrg !== org) {
+    setShownOrg(org);
+    setUsed(false);
+    setChips(false);
+  }
   const [search] = useSearchParams();
   const former = formerTarget(org, search);
   if (former !== null) return <Navigate to={former} replace />;
