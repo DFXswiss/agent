@@ -169,7 +169,10 @@ def task(
     return access.decide_again(connection, found, now, trigger=trigger, effects=effects, notices=notices)
 
 
-_STORED_VERSION = "SELECT version FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary"
+_STORED_VERSION = "SELECT version FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary FOR UPDATE"
+"""The stored version, locked until the write commits: the judgement of a late `429` reads the record's write time
+under a share lock of this row (`limits._RENEWED`), so it either commits before the marks end (and its mark ends with
+them) or waits and reads the new write time."""
 
 
 def new_version(

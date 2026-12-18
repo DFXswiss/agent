@@ -30,6 +30,7 @@ from tests.platform.hub.credentials.test_device import (
 )
 from tests.platform.hub.credentials.test_device import _device_put as _own_device_put
 from tests.platform.hub.credentials.test_device import _request as _own_request
+from tests.platform.hub.credentials.test_rotate import _rotate, _rotated, _wraps
 from tests.platform.hub.subscriptions.test_records import KIND, _created, _device_put, _put, _record, _request
 
 Call = tuple[str, str, str | None, bool]
@@ -176,6 +177,31 @@ def test_a_renewal_of_the_stored_login_by_its_device_is_the_same_account(
     )
     assert _renew(desk.client(device), writer, renewed, 1).json() == {"version": 2}
     assert (_open(desk, key), _open(desk, first_program)) == (1, 1)
+
+
+def test_a_rotation_between_two_uploads_of_the_same_account_keeps_the_marks(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A key rotation writes every record again under the new key (`records.rotate`) and keeps the login: the next
+    upload of the same account still keeps the used-up marks."""
+    monkeypatch.setattr(occasions, "credential", lambda *_args, **_options: [])
+    writer = desk.scene.writer
+    key = limits.own_key(writer.id)
+    one = "a" * 64
+    first = desk.record(writer, KIND)
+    assert writer.browser.put(
+        f"/v1/me/credentials/{KIND}", json={"record": first, "expected_version": 0, "account_ref": one}
+    ).json() == {"version": 1}
+    desk.hub.clock.advance(60)
+    rotated = _rotated(desk, writer, {KIND: first})
+    assert _rotate(writer, 2, _wraps(desk, writer), rotated).status_code == 200
+    desk.hub.clock.advance(60)
+    _mark(desk, key)
+    again = desk.record(writer, KIND, version=3, epoch=2, record_id=first["header"]["id"], key=desk.key_only(writer, 2))
+    assert writer.browser.put(
+        f"/v1/me/credentials/{KIND}", json={"record": again, "expected_version": 2, "account_ref": one}
+    ).json() == {"version": 3}
+    assert _open(desk, key) == 1
 
 
 def test_the_marks_end_with_the_write_also_when_the_occasion_fails(desk: Desk, calls: list[Call]) -> None:

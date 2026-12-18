@@ -556,7 +556,11 @@ def _own_replaced(connection: Connection, seen: Observed, key: str) -> bool | No
     return None if row is None else int(row[0]) != seen.record_version
 
 
-_RENEWED = "SELECT 1 FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary AND updated_at > %s"
+_RENEWED = "SELECT updated_at > %s FROM hub.credential WHERE owner_id = %s AND kind = %s AND is_primary FOR SHARE"
+"""Locked against the write of a new version (`agent_hub.models.occasions.new_version` takes the row `FOR UPDATE`):
+a judgement during that write waits for it and reads the new `updated_at`, so a late `429` of the former login never
+leaves a mark the new version did not end. The time is compared in the answer, not in the filter: a filter that the
+row's old version fails would skip the row without waiting for its lock."""
 FIRST_SUBSCRIPTION = "claude_subscription"
 """The credential kind of the first program's own subscription; a further program's is `<family>_subscription`."""
 _WRITTEN = "SELECT 1 FROM hub.credential WHERE id = %s AND updated_at > %s"
@@ -570,7 +574,8 @@ def _renewed_since(connection: Connection, key: str, since: datetime) -> bool:
     if key.startswith(OWN):
         family, owner = owned(key)
         kind = FIRST_SUBSCRIPTION if family is None else f"{family}_subscription"
-        return connection.execute(_RENEWED, (owner, kind, since)).fetchone() is not None
+        row = connection.execute(_RENEWED, (since, owner, kind)).fetchone()
+        return row is not None and bool(row[0])
     if RECORD_RE.fullmatch(key):
         return connection.execute(_WRITTEN, (key, since)).fetchone() is not None
     return False

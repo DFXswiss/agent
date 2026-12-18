@@ -799,6 +799,13 @@ def rotate(
         (owner.id, epoch, now),
     )
     stored_wraps = store_wraps(connection, list(wraps), wrapper=str(writer.id), now=now, root_key=root_key)
+    # a rotation writes the same login under a new key: a naming made since the record's last version still names its
+    # account (`agent_hub.subscriptions.accounts.same`)
+    connection.execute(
+        "UPDATE hub.subscription_account p SET seen_at = %s FROM hub.credential c WHERE c.id = p.credential_id"
+        " AND c.owner_id = %s AND p.seen_at >= c.updated_at",
+        (now, owner.id),
+    )
     for values in updates:
         connection.execute(
             "UPDATE hub.credential SET version = %s, epoch = %s, header_text = %s, ct = %s, sig = %s, updated_at = %s"

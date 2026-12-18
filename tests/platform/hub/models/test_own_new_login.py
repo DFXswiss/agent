@@ -9,6 +9,7 @@ login marks nothing."""
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Iterator
 from datetime import datetime, timedelta
 from typing import Any
@@ -184,6 +185,38 @@ def test_a_new_login_ends_a_provider_wait_and_the_waiting_session_runs_on_it_at_
         held = limits.of(connection, OWN(writer), _now(keys))
     assert held is not None
     assert held.kind == "exhausted"
+
+
+def test_a_late_429_judged_while_the_new_version_is_written_waits_for_the_write(keys: Keys) -> None:
+    """Two transactions: the write of a new version has ended the marks and not yet committed when the push of a late
+    `429` of the former login is judged. The judgement waits for the write's lock of the record (`limits._RENEWED`),
+    reads the new write time and marks nothing; without the lock it read the former time and left a mark the new
+    version never ended."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, SUBSCRIPTION)
+    session = _placed(keys)
+    _wait(keys, 120)
+    sent = _now(keys)
+    effects: list[str] = []
+    late = threading.Thread(target=lambda: effects.append(_observe(keys, session, "429", at=sent, retry_after=DAYS)))
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        row = connection.execute(occasions._STORED_VERSION, (writer, SUBSCRIPTION)).fetchone()
+        assert row is not None
+        occasions.new_version(
+            connection, UUID(writer), SUBSCRIPTION, sent, expected_version=int(row[0]), same_account=False
+        )
+        connection.execute(
+            "UPDATE hub.credential SET version = version + 1, updated_at = %s WHERE owner_id = %s AND kind = %s"
+            " AND is_primary",
+            (sent, writer, SUBSCRIPTION),
+        )
+        late.start()
+        late.join(2)
+        assert late.is_alive(), "the judgement of the 429 did not wait for the write of the new version"
+    late.join(30)
+    assert effects == ["none"]
+    with keys.hub.pool.connection() as connection:
+        assert limits.of(connection, OWN(writer), _now(keys)) is None
 
 
 def test_a_new_version_ends_a_streak_mark_and_keeps_what_is_not_its_own(keys: Keys) -> None:
