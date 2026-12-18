@@ -68,6 +68,7 @@ function useLineWords(autoMerge: AutoMerge): { readonly short: string; readonly 
 }
 
 export function AutoMergeLine({ autoMerge }: { readonly autoMerge: AutoMerge }) {
+  const { t } = useI18n();
   const { short, full } = useLineWords(autoMerge);
   const tone = autoMerge.state === null ? 'neutral' : TONE[autoMerge.state];
   const code = autoMerge.state ?? autoMerge.setting;
