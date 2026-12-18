@@ -1,0 +1,120 @@
+# ADR-1660: Merge requests, merge grants and one merge executor per base
+
+Status: Proposed (2026-12-18), on the owner's mandate "DFX Hub alone coordinates and executes all normal PR merges, including releases"; staged behind a switch that stays off.
+Extends [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (merge orders, sessions never merge) and [ADR-695](695-auto-merge-per-task-and-pull-request.md) (auto-merge); it weakens no condition of [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), [ADR-1298](1298-no-ready-before-review-1-and-review-2.md) or [ADR-1065](1065-a38-test-and-review-protocol.md).
+Follows [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88: coordination runs on the hub only) and keeps its open decision D-1 open: this decision builds no GitHub write credential.
+Every route answers within 100 ms at the hub ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)); the executor's external work runs outside every request.
+
+- [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
+- Deviates from DESIGN.md: no
+- Summary: A person asks the hub to merge exactly one pull request at exactly one head, and the hub does it only when a merge grant of an admin names that person, repository and base.
+  Automatic paths (auto-merge, merge orders, the coordinator) enter the same queue as the hub itself.
+  One executor per base revalidates the person, the grant, the freeze, the trusted policy version and the pull request's facts right before the single write, and only the hub's isolated installation may write.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+The owner's mandate of 2026-12-18, verbatim in its core sentences:
+
+> DFX Hub alone coordinates and executes all normal PR merges, including releases, across DFXswiss/{agent,app,backend,front-api,wallet-api,packages,docs,intern}.
+
+> Employees use Agent with scoped internal authority, or explicit policy permits unattended merge.
+
+> No GitHub commands, direct employee writes, session merges or independent automation.
+
+What existed before this decision:
+
+- ADR-695 and ADR-1276: the hub decides auto-merge of a link and the watching device carries out the merge call with the organization's merge account.
+- ADR-1433: an admin's merge order lifts `not_eligible` for a person's pull requests into `develop`; no session merges; `staging` and `main` are never a base of an order.
+- ADR-1316 D-1: the hub holds no GitHub write credential; P6 (the hub merges itself) waits for the owner.
+- ADR-1471: a base with a merge queue needs the hub's own enqueue, which waits for P6 as well.
+- Nothing let a person ask the hub for one merge, and nothing gave a person a scoped right to do so: a person with write on GitHub merged by hand.
+
+## Decision
+
+### 1. Deny by default: a merge grant names person, repository and base
+
+- A merge grant (`hub.merge_grant`) of a workgroup names one person, one repository (`owner/name`, lower case) and one base branch, and an optional end (`until`).
+  It lets exactly that person request merges of pull requests of that repository into exactly that base.
+- Nothing else grants it: no role, no membership, no GitHub permission, no wildcard and no other grant.
+  A person without a grant that covers the request is refused `403 forbidden` with the reason `no_grant`.
+- Only the eight repositories of the mandate are allowed (`MERGE_REPOS`): `dfxswiss/agent`, `dfxswiss/app`, `dfxswiss/backend`, `dfxswiss/front-api`, `dfxswiss/wallet-api`, `dfxswiss/packages`, `dfxswiss/docs` and `dfxswiss/intern`; any other is `request_invalid` `/repo`.
+- A release base (`staging`, `main`) is an explicit release route: a grant for it is set only with `release: true`, and a grant with `release: true` names only a release base.
+  A request into a release base needs a release grant of its own; a grant for `develop` never covers it.
+- Only an admin of the organization sets and revokes a grant (`org:admin`), never a session (`403 mode_needs_instruction`); the admin's hosted orchestrator acts for its admin ([ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md)).
+- The person must be an active member of the organization when the grant is set, and again at every check (section 4).
+- A grant is revoked, never deleted (rule E-66); setting and revoking are audited (`workgroup.merge_grant`, `workgroup.merge_grant_revoke`).
+- An automatic rule (an order of ADR-1433, a link's auto-merge of ADR-695) stays what it is and never covers `staging` or `main`: there is no blanket automatic merge into a release base.
+
+### 2. A merge request pins exactly one merge
+
+- `POST /v1/workgroups/{wg}/merge-requests` (`wg:write`) with `{repo, number, base, head_sha, idempotency_key}` asks the hub to merge pull request `number` of `repo` into `base` at exactly `head_sha`.
+- The request is pinned to the organization and workgroup of the route, the repository, the number, the base, the head, the acting person (`actor_id`), the grant that covered it (`grant_id`) and the trusted policy version the hub held at that moment (`policy_version`, section 5).
+- It is accepted only when every fact holds in the hub's own records, read without GitHub (ADR-1137):
+  - the repository is in `MERGE_REPOS` and belongs to the organization of the workgroup (`hub.core_repo.org_id`); another organization's repository is `not_found`, never a hint that it exists;
+  - the pull request is linked to a task of this workgroup (`hub.core_pull_task`); otherwise `not_found`;
+  - it is open and its base is `base` (`conflict` reason `not_open` or `base_mismatch`);
+  - its head in the hub's reader is `head_sha` (`conflict` reason `stale_head`): a request for a head the hub has not seen, or no longer holds, is refused;
+  - a grant covers person, repository and base (section 1), and the organization is not frozen (`conflict` reason `frozen`).
+- A session never requests a merge (`403 mode_needs_instruction`); the person's hosted orchestrator requests it for its person (ADR-1528).
+- `idempotency_key` (8 to 64 characters of `[A-Za-z0-9_-]`) makes a repetition safe: the same person with the same key and the same pinned fields answers the first request unchanged; the same key with other fields is `conflict` reason `idempotency_mismatch`.
+- At most one live request (`queued` or `running`) exists per pull request: a second one is `conflict` reason `duplicate` with the live request's ID, whoever asks.
+- `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`): the requesting person or an admin cancels a queued request at once; a running one is marked `cancel_requested`, and the executor honours that before its write.
+- `GET /v1/workgroups/{wg}/merge-requests` (`wg:read`): every live request of the workgroup and its newest 100 ended ones, newest first, with `cut`.
+
+### 3. Automatic paths enter the same queue
+
+- Auto-merge (ADR-695), a merge order (ADR-1433) and the coordinator (ADR-1417) do not call a merge of their own once the executor is on: they enqueue a merge request with `actor_kind` `hub` and their `origin` (`auto_merge`, `merge_order`, `coordinator`) through `agent_hub.merging.requests.enqueue_automatic`, pinned the same way, and the executor treats it like a person's.
+- The API, the agent tool, the web client and the hosted orchestrator all use the route of section 2 (`origin` `api`); there is no second door.
+- Until the switch of section 7 is on, the existing device path of ADR-695 section 10 keeps carrying out the automatic merges unchanged, and nothing enqueues automatically.
+
+### 4. One executor per base revalidates everything right before the write
+
+- The executor runs on the hub only (E-88), outside every request, in passes.
+- It serializes per base: at most one request of a repository and base is `running` (a partial unique index), and a pass claims the oldest queued request of a base under a transaction-scoped advisory lock with `FOR UPDATE SKIP LOCKED`, so two hub processes never run two merges into one base.
+- A claim holds a lease (`lease_until`, 120 s); a running request whose lease ran out returns to `queued` with one more attempt, and after three attempts it ends `failed` (`attempts_exhausted`).
+- Right before the write, inside the claim, it checks again and ends the request `refused` with the first reason that fails:
+  - `frozen` keeps the request queued instead (section 6); it is not refused;
+  - `cancelled` when cancellation was requested;
+  - `rights_lost` when a person actor is no longer an active member of the organization or no longer has `wg:write`;
+  - `grant_revoked` when the covering grant was revoked or ended, or no longer covers the request;
+  - `stale_head` when the pull request's head in the hub's reader is no longer the pinned head;
+  - `not_open` or `base_mismatch` when the pull request closed, merged by someone else or changed its base;
+  - `policy_changed` when the trusted policy version is no longer the pinned one;
+  - `assessment_failed` with the assessment's reasons when the decision engine does not pass exactly this head (section 5).
+- Only then it calls the writer once with the pinned head as GitHub's expected head SHA (`sha`), so GitHub itself refuses a moved head, and records the merge commit.
+- An unclear answer (a timeout, a lost response) is never retried blindly: the request returns to `queued`, and the next attempt first reads whether the pull request is merged at the pinned head; it then ends `merged` without a second write.
+- Every transition is audited (`pr.merge_request`) with the request, the actor, the origin, the reason and the attempt.
+
+### 5. The decision engine decides, the executor obeys
+
+- The executor asks one assessor (`agent_hub.merging.executor.Assessor`) whether exactly this pull request at exactly this head may merge now, and with which policy version and method.
+- The assessment is the hub policy decision of the sibling task "Hub-only merge 1" (the guard's evaluation, the approval policy, the trusted versioned configuration); until it is on `develop`, the assessor is `Unassessed`, which refuses every request with `assessment_unavailable`, fail-closed.
+- The executor never runs code of the pull request and never weakens a condition: an assessment that is missing, unreadable or of another head fails.
+
+### 6. Emergency freeze
+
+- `PUT /v1/orgs/{org}/merge-freeze` (`org:admin`, never a session) with `{frozen, reason?}` freezes or thaws every merge of the organization at once; `GET /v1/orgs/{org}/merge-freeze` (`org:member`) shows it.
+- While frozen, the executor claims nothing, new requests are refused `conflict` reason `frozen`, and queued requests wait; a running request checks the freeze right before its write.
+- Freezing and thawing are audited (`org.merge_freeze`); the workgroup switch of ADR-695 stays the emergency stop of auto-merge as well.
+
+### 7. Staged behind safe defaults
+
+- The executor runs only when the hub's setting `merge_executor` is `on`; it ships `off`.
+- Its writer is `Unconfigured` until the owner decides D-1 of ADR-1316: with it the executor claims nothing and every queued request waits with the reason `executor_unavailable`.
+- Only the hub's isolated installation may hold the writer's credential; no token is handed to a device, a session or a work VM, and this decision creates none.
+- While the executor is off, requests and grants are recorded and shown, so the web client, the agent tool and the orchestration can be built and tested against them (sibling tasks 3, 4 and 6), and nothing merges through them.
+
+## Consequences
+
+- A person merges only through the hub and only what an admin granted them, at the head they saw.
+- Releases (`staging`, `main`) have an explicit route with grants of their own; nothing automatic reaches them.
+- Losing rights, a revoked grant, a moved head, a new policy version or a freeze stops a queued merge before its write.
+- Until D-1 and the switch, nothing changes in production: auto-merge still runs through the device, and people with write on GitHub still merge what stays with a person.
+
+## Alternatives considered
+
+- **Reuse the merge orders for single requests**: an order covers every pull request of a person and lifts only `not_eligible`; a request is a single, pinned act with its own authority, and mixing both would blur who decided a merge.
+- **Grant by role (every write member may merge)**: an implicit grant, which the mandate excludes.
+- **Hand the merge account's token to the device for requests**: general token delegation, which the mandate excludes.
