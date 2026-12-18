@@ -426,12 +426,14 @@ def run_release_gate(
     script: str | None = None,
     suites_file: list[str] | None = None,
     pushed: dict[str, list[dict[str, Any]]] | None = None,
+    summary_path: str | None = "",
 ) -> Run:
     """Run the gate's script once. `expect` is how the run must end: `green`, `red` or `cancelled` (terminated by a
     cancel of its own run, which no run of the gate may do any more). `staging` is the head of staging, `gate_runs` the
     runs of the gate itself (a run with `after: k` shows only from the (k+1)-th listing on), and their jobs come from
     `jobs` by run ID. `suites_file` names the heads that hold the release suites' workflow, and `pushed` holds push runs
-    by workflow file that show only from the (k+1)-th listing of that workflow's runs on (`after: k`)."""
+    by workflow file that show only from the (k+1)-th listing of that workflow's runs on (`after: k`). `summary_path`
+    is the job summary file (empty: one in `tmp_path`; None: no `GITHUB_STEP_SUMMARY`, as outside GitHub)."""
     default_runs, default_jobs = green_runs()
     tmp_path.mkdir(parents=True, exist_ok=True)  # a second run of one test gets a directory below its `tmp_path`
     (tmp_path / "gate.py").write_text(committed_script() if script is None else script, encoding="utf-8")
@@ -478,8 +480,9 @@ def run_release_gate(
         "ORDER_WAIT_SECONDS": order_wait,
         "APPEAR_SECONDS": appear_wait,
         "POLL_SECONDS": "0",
-        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
     }
+    if summary_path is not None:
+        env["GITHUB_STEP_SUMMARY"] = summary_path or str(tmp_path / "summary.md")
     if recorders is not None:
         env["RECORDERS"] = recorders
     done = subprocess.run(
@@ -1203,6 +1206,40 @@ def test_every_job_that_did_not_pass_is_listed_with_its_log(tmp_path: Path) -> N
     assert "pytest 1/4" not in run.summary
 
 
+def test_an_item_or_job_without_a_link_shows_no_link_and_a_backtick_ends_no_code_span(tmp_path: Path) -> None:
+    jobs = suites_jobs()
+    bad = suite_jobs(jobs, "test.yml")[0]
+    bad.update({"conclusion": "failure", "name": "test / pytest `1/4`"})
+    del bad["html_url"]
+    run_ = suites_run("failure")
+    del run_["html_url"]
+    runs, all_jobs = with_suites(run_, jobs)
+    run = run_release_gate(tmp_path, runs=runs, jobs=all_jobs, suites_file=[HEAD])
+    assert run.rows()["test"]["url"] == ""
+    assert "| test | heavy suite | ❌ failure | failed: failure; start a new run by hand |  |" in run.summary
+    assert "- test: `test / pytest '1/4'` failure\n" in run.summary
+    assert run.final() == "failure"
+
+
+def test_without_a_summary_file_the_summary_goes_to_the_log(tmp_path: Path) -> None:
+    """A run outside GitHub (no GITHUB_STEP_SUMMARY): the same verdict and status, the summary in the log."""
+    with_file = run_release_gate(tmp_path / "file")
+    run = run_release_gate(tmp_path / "none", summary_path=None)
+    assert run.summary == ""
+    assert [(s["state"], s["description"]) for s in run.statuses] == [
+        (s["state"], s["description"]) for s in with_file.statuses
+    ]
+    assert "| test | heavy suite | ✅ success | passed (attempt 1) |" in run.output
+
+
+def test_a_summary_that_cannot_be_written_never_breaks_the_gate(tmp_path: Path) -> None:
+    """The summary file is a directory: the write fails, the run says so, still judges, posts and ends green."""
+    (tmp_path / "blocked").mkdir(parents=True)
+    run = run_release_gate(tmp_path, summary_path=str(tmp_path / "blocked"))
+    assert run.final() == "success"
+    assert "release gate: the job summary was not written:" in run.output
+
+
 @pytest.mark.parametrize("conclusion", ["cancelled", "failure", "startup_failure", None])
 def test_a_finished_release_suites_run_without_a_suite_s_jobs_fails(tmp_path: Path, conclusion: str | None) -> None:
     """A run cancelled (by a person, or by a newer push) before a suite began: the run's conclusion is the reason."""
@@ -1436,7 +1473,12 @@ def test_a_changed_detail_moves_the_overall_link_to_the_run_that_shows_it(tmp_pa
     mine[0].update({"status": "completed", "conclusion": "success"})
     runs, all_jobs = with_suites(suites_run(None, status="in_progress"), jobs)
     later = run_release_gate(
-        tmp_path / "later", runs=runs, jobs=all_jobs, suites_file=[HEAD], existing=_existing(first), run_url=RUN_URL + "0"
+        tmp_path / "later",
+        runs=runs,
+        jobs=all_jobs,
+        suites_file=[HEAD],
+        existing=_existing(first),
+        run_url=RUN_URL + "0",
     )
     assert later.description() == first.description()
     assert [status["context"] for status in later.statuses] == [CONTEXT]
@@ -1975,7 +2017,11 @@ MUTATIONS = (
         'if job.get("status") != "completed" or job.get("conclusion") in ("success", "failure"):',
         "if True:",
     ),
-    ("superseded-red", 'this run posted nothing more.")\n        return', 'this run posted nothing more.")\n        raise'),
+    (
+        "superseded-red",
+        'this run posted nothing more.")\n        return',
+        'this run posted nothing more.")\n        raise',
+    ),
     ("no-start", "    start_suites(repo)\n    except Superseded:", "    pass\n    except Superseded:"),
     ("start-twice", "if counted_runs(repo, workflow, head):\n            continue", "if False:\n            continue"),
     ("no-appear-wait", "while not shows():", "while False:"),

@@ -709,15 +709,16 @@ jobs:
 
 
           def cell(text):
-              """A table cell of the summary: one line, no column break."""
-              return " ".join(str(text).split()).replace("|", "/")
+              """A table cell of the summary: one line, no column break, no end of a code span."""
+              return " ".join(str(text).split()).replace("|", "/").replace("`", "'")
 
 
           def summarize(text):
               """Append Markdown to this run's job summary (the page the overall status links); without a summary file
-              (a run outside GitHub) it is printed only."""
+              (a run outside GitHub) it is printed to the log instead."""
               path = os.environ.get("GITHUB_STEP_SUMMARY", "")
               if not path:
+                  print(text)
                   return
               try:
                   with open(path, "a", encoding="utf-8") as out:
