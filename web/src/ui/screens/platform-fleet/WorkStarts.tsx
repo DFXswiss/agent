@@ -13,6 +13,8 @@
 // A hub that does not report the waits (before WORK-DISK, or a malformed report) reads "not reported", never "0"; a
 // report without waits reads "none waits". The figures are the hub's of the newest read (every `POLL_MS`), so a wait
 // that ended is gone with the next read. No task, session or text is shown: the hub sends none.
+import '../../../core/i18n/lazy/monitoring';
+import '../../../core/i18n/lazy/platform-fleet';
 import { useId } from 'react';
 import { Link } from 'react-router-dom';
 import {
