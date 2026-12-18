@@ -16,6 +16,12 @@
 -- migration `20261218190123_audit_target` serves no read any more and is dropped, so the audit keeps no index it
 -- writes for nothing.
 --
+-- Each index serves only its own window: `audit_org_target_newest` holds the rows `seq > 0` (every row), a predicate
+-- only the window of a target alone states, and `audit_org_target_action_newest` the rows `action IS NOT NULL` (every
+-- row), which only the window of one action proves (`action = $n`). So a generic plan never reads a dense target's
+-- rows through the first index to find one rare action, nor every action of a target through the second (Review 2 of
+-- #1709: a generic plan of the action's window took the first index at production's volume).
+--
 -- `CREATE INDEX CONCURRENTLY` does not block the writers of the table and cannot run in a transaction block:
 -- `agent-hub migrate` runs this file after the transaction of the other pending files, one statement at a time
 -- (`agent_hub.db.migrate`). An interrupted build leaves an invalid index and the version unrecorded; the next run drops
@@ -23,10 +29,10 @@
 
 DROP INDEX CONCURRENTLY IF EXISTS hub.audit_org_target_newest;
 CREATE INDEX CONCURRENTLY audit_org_target_newest ON hub.audit (org_id, target_id, (- seq))
-  WHERE org_id IS NOT NULL AND target_id IS NOT NULL;
+  WHERE org_id IS NOT NULL AND target_id IS NOT NULL AND seq > 0;
 
 DROP INDEX CONCURRENTLY IF EXISTS hub.audit_org_target_action_newest;
 CREATE INDEX CONCURRENTLY audit_org_target_action_newest ON hub.audit (org_id, target_id, action, (- seq))
-  WHERE org_id IS NOT NULL AND target_id IS NOT NULL;
+  WHERE org_id IS NOT NULL AND target_id IS NOT NULL AND action IS NOT NULL;
 
 DROP INDEX CONCURRENTLY IF EXISTS hub.audit_org_target;

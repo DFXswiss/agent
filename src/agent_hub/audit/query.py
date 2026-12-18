@@ -287,12 +287,17 @@ def target_window_statement(
     return in order, with the cursor as `(- seq) > -cursor`, a bound of the same index: no other index of `hub.audit`
     yields that order, so neither statistics nor a custom or generic plan can choose to walk `audit_pkey` backwards over
     other organizations' rows (Review 2 of #1709) - a plan without the index would have to sort every row of the target,
-    which costs more than any index scan of `TARGET_SCAN` rows."""
+    which costs more than any index scan of `TARGET_SCAN` rows. Each index serves only its own window: the window of a
+    target alone states `seq > 0`, the predicate of `audit_org_target_newest`, and the window of one action proves
+    `action IS NOT NULL`, the predicate of `audit_org_target_action_newest` (migration
+    `20261218203702_audit_target_action`), so no generic plan finds one rare action by reading a dense target."""
     scan, scan_params = ["org_id = %s", "target_id = %s"], list[Any]([org, filters["target"]])
     action = filters.get("action")
     if action is not None and _leaf(action):
-        scan.append("action = %s")
+        scan.append("action = %s")  # proves `action IS NOT NULL`, the predicate of `audit_org_target_action_newest`
         scan_params.append(action)
+    else:
+        scan.append("seq > 0")  # true of every row: the predicate of `audit_org_target_newest`, which only this states
     if cursor is not None:
         scan.append("(- seq) > %s::bigint")  # a bigint bound of the index, never a numeric filter
         scan_params.append(-cursor)
