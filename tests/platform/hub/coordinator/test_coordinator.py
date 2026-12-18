@@ -441,6 +441,29 @@ def test_a_held_row_is_skipped_and_a_held_outcome_is_answered_busy(ops: Ops) -> 
     assert _post(ops, job["id"], session).status_code == 200
 
 
+def test_a_repeated_delivery_is_answered_from_the_read_without_a_write(ops: Ops) -> None:
+    """ADR-1191 section 4: a repeated `delivered` of a job delivered before takes no lock of the mode's row, so it
+    neither waits for a transaction that holds the row (the first report waits, `503` above) nor starts a write
+    transaction of its own: no audit row, no change of the stored state."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    assert _sweep(ops, now) == 1
+    [job] = _jobs(ops)
+    assert _post(ops, job["id"], session).json() == {"state": "delivered"}
+    stored = _state(ops, task)
+    [(audits,)] = ops.desk.rows("SELECT count(*) FROM hub.audit")
+    with ops.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.task_mode WHERE task_id = %s AND mode = 'coordinator' FOR UPDATE", (task,))
+        again = _post(ops, job["id"], session)  # before, the report waited 50 ms for the row and answered 503
+        assert (again.status_code, again.json()) == (200, {"state": "delivered"}), again.text
+    # the guard's row of an unchanged repeat (`agent_hub.http.writelog`, windowed) as before, no row of the coordinator
+    added = ops.desk.rows("SELECT action, result FROM hub.audit ORDER BY seq OFFSET %s", audits)
+    assert set(added) <= {("request.write", "ok")}, added
+    assert _state(ops, task) == stored
+
+
 def test_a_job_that_is_no_longer_current_is_not_delivered(ops: Ops) -> None:
     now = _now(ops)
     task, session = _on(ops)
