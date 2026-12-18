@@ -573,6 +573,87 @@ def test_the_end_of_the_run_waits_for_a_process_wide_growing_pool_until_it_is_id
     assert statement_budget.busy_pools([], time.monotonic()) == []
 
 
+def test_the_end_of_the_run_follows_work_handed_on_to_a_drained_executor_or_a_new_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 2 of 4d643a9: a job still running hands its slow statement to an executor whose no-ops had already met,
+    and a pool step starts a thread that makes one later. The pass that drained them is not quiet (a queue not empty,
+    a thread it did not know), so the end of the run passes again until the run is quiet, and both statements fail
+    the run."""
+    router = statement_budget.Router()
+    monkeypatch.setattr(statement_budget, "ROUTER", router)
+    monkeypatch.setattr(statement_budget, "GRACE_SECONDS", 3.0)
+    holder = types.ModuleType("statement_budget_probe_chain")
+    pool = GrowingPool("chain pool", idle_s=60)
+    holder.pool = pool  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, holder.__name__, holder)
+    second = 'hub.statement owner="(unattributed)" ms=200.0 statement=0 sql="SELECT handed_on"'
+    third = 'hub.statement owner="(unattributed)" ms=200.0 statement=0 sql="SELECT from_a_new_thread"'
+
+    def later_thread() -> None:
+        time.sleep(0.3)
+        router.filter(_record(third))
+
+    def step() -> None:
+        time.sleep(0.2)  # the end of the run has read its threads by now
+        threading.Thread(target=later_thread, name="started by a step").start()
+
+    with (
+        ThreadPoolExecutor(1, thread_name_prefix="first executor") as first,
+        ThreadPoolExecutor(1, thread_name_prefix="second executor") as handed,
+    ):
+        handed.submit(int).result()  # its worker exists and is idle
+
+        def hand_on() -> None:
+            time.sleep(0.3)  # the second executor's no-op has met the barrier by now
+            handed.submit(router.filter, _record(second))
+
+        first.submit(hand_on)
+        pool.submit(step)
+        try:
+            lines = statement_budget.finish(SimpleNamespace())  # type: ignore[arg-type]
+        finally:
+            pool.shutdown(wait=True)
+    assert second in lines
+    assert third in lines
+    assert not [line for line in lines if line.startswith(statement_budget.STILL_RUNS)]
+
+
+def test_a_pass_of_the_end_of_the_run_is_not_quiet_while_a_pool_runs_a_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The moment the executors hold their no-ops, a pool that still runs a step (here past the deadline) names its
+    threads, and the pass is not quiet."""
+    monkeypatch.setattr(statement_budget, "_BASELINE", set(threading.enumerate()))
+    holder = types.ModuleType("statement_budget_probe_busy")
+    pool = GrowingPool("busy pool", idle_s=60)
+    holder.pool = pool  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, holder.__name__, holder)
+    release = threading.Event()
+    pool.submit(release.wait)
+    try:
+        alive, quiet = statement_budget.settle_pass(time.monotonic() + 0.2)
+    finally:
+        release.set()
+        pool.shutdown(wait=True)
+    assert quiet is False
+    assert alive == ["busy pool_0"]
+
+
+class _ShutOnSubmit(ThreadPoolExecutor):
+    """An executor shut down between the check of `drained` and its submit."""
+
+    def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("cannot schedule new futures after shutdown")
+
+
+def test_an_executor_shut_down_during_the_drain_leaves_the_pass_not_quiet() -> None:
+    racing = _ShutOnSubmit(1)
+    try:
+        late, shut, found = statement_budget.drained({racing: 1}, time.monotonic() + 1)
+    finally:
+        racing.shutdown()
+    assert (late, shut, found) == (set(), {racing}, None)
+
+
 def test_the_end_of_the_run_reports_statements_and_threads_under_their_own_headers() -> None:
     thread = f"thread 'x' still runs after the last test: {statement_budget.UNSEEN}"
     assert statement_budget.report_outside([WRITTEN]) == statement_budget.report([WRITTEN])

@@ -65,7 +65,7 @@ import threading
 import time
 import warnings
 from collections.abc import Callable, Generator, Iterable, Iterator
-from concurrent.futures import Future, ThreadPoolExecutor, wait
+from concurrent.futures import ThreadPoolExecutor
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
@@ -450,52 +450,68 @@ def executor_of(thread: threading.Thread) -> ThreadPoolExecutor | None:
 
 
 def drained(
-    executors: dict[ThreadPoolExecutor, int], deadline: float, meanwhile: Callable[[], None] = lambda: None
-) -> tuple[set[ThreadPoolExecutor], set[ThreadPoolExecutor]]:
-    """Two sets of the executors given (each with the number of no-ops it gets): the late ones, of which not every job
-    submitted before now has finished by `deadline`, and the shut ones, which were shut down and take no job any more.
-    Per executor one no-op per worker joins a barrier of all of them, so each worker must take one, and the queue hands
-    them out after every earlier job; all executors are drained at once. Reads no counter of an executor. A shut
-    executor (also one shut down with `wait=False` while a job of it still runs) takes no no-op: its workers end after
-    its queued jobs, so the caller must join each of them by `deadline` like a plain thread and name every one still
-    alive. `meanwhile` runs after the no-ops are submitted, before the wait (the joins of the other threads)."""
-    started: dict[ThreadPoolExecutor, tuple[threading.Barrier, list[Future[None]]]] = {}
-    shut: set[ThreadPoolExecutor] = set()
-    for executor, workers in executors.items():
-        barrier = threading.Barrier(workers)
+    executors: dict[ThreadPoolExecutor, int],
+    deadline: float,
+    meanwhile: Callable[[set[ThreadPoolExecutor]], None] = lambda shut: None,
+    quiet: Callable[[], list[str]] = list,
+) -> tuple[set[ThreadPoolExecutor], set[ThreadPoolExecutor], list[str] | None]:
+    """The late executors of those given (each with the number of no-ops it gets), of which not every job submitted
+    before now has finished by `deadline`; the shut ones, which were shut down and take no job any more; and what
+    `quiet` found at the one moment every worker of every executor held its no-op (None when that moment never came).
+    One no-op per possible worker of every executor joins one barrier of all of them and of the caller, so each worker
+    must take one, and a queue hands them out after every earlier job; reads no counter of an executor. While the
+    barrier holds, no worker of any executor runs a job, so `quiet` (the barrier's action) sees a state no executor can
+    change. A shut executor (also one shut down with `wait=False` while a job of it still runs) takes no no-op: its
+    workers end after its queued jobs, and `meanwhile` (run after the no-ops are submitted, before the caller waits at
+    the barrier, with the shut executors) joins them like the plain threads."""
+    shut = {executor for executor in executors if getattr(executor, "_shutdown", False)}
+    live = {executor: workers for executor, workers in executors.items() if executor not in shut}
+    found: list[list[str]] = []
+    barrier = threading.Barrier(sum(live.values()) + 1, action=lambda: found.append(quiet()))
+    arrived = dict.fromkeys(live, 0)
+    counting = threading.Lock()
 
-        def meet(barrier: threading.Barrier = barrier) -> None:
-            barrier.wait(max(0.0, deadline - time.monotonic()))
+    def meet(executor: ThreadPoolExecutor) -> None:
+        with counting:
+            arrived[executor] += 1
+        barrier.wait(max(0.0, deadline - time.monotonic()))
 
-        futures: list[Future[None]] = []
+    for executor, workers in live.items():
         try:
             for _ in range(workers):
-                futures.append(executor.submit(meet))
-        except RuntimeError:  # shut down (before or between the submits): no no-op runs to its barrier
-            barrier.abort()
+                executor.submit(meet, executor)
+        except RuntimeError:  # shut down between the check and a submit: its no-ops never all arrive
             shut.add(executor)
-            continue
-        started[executor] = (barrier, futures)
-    meanwhile()
-    every = [future for _, futures in started.values() for future in futures]
-    wait(every, timeout=max(0.0, deadline - time.monotonic()))
-    late: set[ThreadPoolExecutor] = set()
-    for executor, (barrier, futures) in started.items():
-        if not all(future.done() and future.exception() is None for future in futures):
             barrier.abort()
-            late.add(executor)
-    return late, shut
+    meanwhile(shut)
+    with contextlib.suppress(threading.BrokenBarrierError):
+        barrier.wait(max(0.0, deadline - time.monotonic()))
+    barrier.abort()  # a broken or passed barrier: no later no-op waits for it
+    with counting:
+        late = {executor for executor, workers in live.items() if executor not in shut and arrived[executor] < workers}
+    return late, shut, found[0] if found else None
 
 
 def settle() -> list[str]:
-    """Wait up to `GRACE_SECONDS` in all for the threads started during the run, daemon threads included: a plain or
-    daemon thread until it ends, the workers of an executor until every job submitted before has finished (`drained`);
-    the names of those still running after it: a slow statement they make later would be seen only at the process's
-    exit, which an xdist controller does not read, and a daemon thread may not even reach that exit. The threads of a
-    process-wide `GrowingPool` (the runner's pool for file work keeps an idle thread for `bulkio.IDLE_S`, longer than
-    the grace time) are waited for until each is idle, waiting for a step that only a thread already waited for could
-    submit (`busy_pools`)."""
+    """Wait up to `GRACE_SECONDS` in all for the threads started during the run, daemon threads included, until the
+    run is quiet: the names of those still running after it (a slow statement they make later would be seen only at the
+    process's exit, which an xdist controller does not read, and a daemon thread may not even reach that exit). One
+    pass (`settle_pass`) joins the plain and daemon threads, drains the executors (`drained`) and waits for the
+    process-wide `GrowingPool`s until each is idle (the runner's pool for file work keeps an idle thread for
+    `bulkio.IDLE_S`, longer than the grace time; an idle one runs nothing). A job, step or thread that handed work on
+    during a pass - to an executor already drained, to a pool, to a new thread - leaves the run not quiet, so passes
+    repeat until one finds it quiet or the deadline names what still runs."""
     deadline = time.monotonic() + GRACE_SECONDS
+    while True:
+        alive, quiet = settle_pass(deadline)
+        if quiet or time.monotonic() >= deadline:
+            return alive
+
+
+def settle_pass(deadline: float) -> tuple[list[str], bool]:
+    """One pass of `settle`: the names of the threads still running at its end, and whether the run was quiet at the
+    moment every executor held its no-ops: every plain thread and every worker of a shut executor ended, every queue
+    of an executor empty, every pool idle and no thread started that the pass did not know."""
     alive: list[str] = []
     executors: dict[ThreadPoolExecutor, list[threading.Thread]] = {}
     plain: list[threading.Thread] = []
@@ -509,34 +525,52 @@ def settle() -> list[str]:
             executors.setdefault(executor, []).append(thread)
         else:
             plain.append(thread)
-
-    def join_plain() -> None:
-        for thread in plain:
-            thread.join(max(0.0, deadline - time.monotonic()))
-            if thread.is_alive():
-                alive.append(thread.name)
-
     for thread in threading.enumerate():  # every worker of those executors, also one alive before the run
         executor = executor_of(thread)
         if executor in executors and thread not in executors[executor]:
             executors[executor].append(thread)
+    known = {threading.current_thread(), *_BASELINE, *pooled, *plain, *(t for ws in executors.values() for t in ws)}
+    shut_threads: list[threading.Thread] = []
+    shut_executors: set[ThreadPoolExecutor] = set()
+
+    def meanwhile(shut: set[ThreadPoolExecutor]) -> None:
+        shut_executors.update(shut)
+        shut_threads.extend(thread for executor in shut for thread in executors[executor])
+        for thread in [*plain, *shut_threads]:  # a shut executor's workers end after its queued jobs
+            thread.join(max(0.0, deadline - time.monotonic()))
+            if thread.is_alive():
+                alive.append(thread.name)
+        for found in busy_pools(pools, deadline):
+            alive.extend(sorted(thread.name for thread in list(found.threads) if thread not in _BASELINE))
+
+    def quiet() -> list[str]:
+        """What still runs or was handed on, read while every executor's workers hold their no-ops."""
+        names = [thread.name for thread in [*plain, *shut_threads] if thread.is_alive()]
+        for executor, workers in executors.items():
+            if executor not in shut_executors and not executor._work_queue.empty():
+                names.extend(thread.name for thread in workers if thread.is_alive())
+        for found in pools:
+            if not idle(found):
+                names.extend(thread.name for thread in list(found.threads))
+        names.extend(  # a thread started during the pass; a new worker of a drained executor holds a no-op
+            thread.name
+            for thread in threading.enumerate()
+            if thread not in known and executor_of(thread) not in executors
+        )
+        return names
+
     # as many no-ops as an executor may have workers: a submit that finds no idle worker starts a new one, so fewer
     # could meet on new workers while an old one is still busy
     sizes = {
         executor: max(len(workers), int(getattr(executor, "_max_workers", len(workers))))
         for executor, workers in executors.items()
     }
-    late, shut = drained(sizes, deadline, join_plain)
+    late, _shut, found = drained(sizes, deadline, meanwhile, quiet)
     for executor in late:
         alive.extend(thread.name for thread in executors[executor] if thread.is_alive())
-    for executor in shut:  # its workers end after its queued jobs: wait for them like plain threads
-        for thread in executors[executor]:
-            thread.join(max(0.0, deadline - time.monotonic()))
-            if thread.is_alive():
-                alive.append(thread.name)
-    for found in busy_pools(pools, deadline):
-        alive.extend(sorted(thread.name for thread in list(found.threads) if thread not in _BASELINE))
-    return alive
+    alive.extend(found or [])
+    unique = list(dict.fromkeys(alive))
+    return unique, found == [] and not late
 
 
 def growing_pools() -> list[GrowingPool]:
