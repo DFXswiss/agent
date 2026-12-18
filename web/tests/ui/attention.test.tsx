@@ -490,6 +490,13 @@ describe('situation view', () => {
     await act(() => router.navigate(`/o/${t.org}`));
     expect(await screen.findByTestId('home.new')).toHaveAttribute('data-open', 'false');
     expect(screen.queryByTestId('attention.compose')).toBeNull();
+    // the suggestions opened in one visit are closed after an org switch as well
+    fireEvent.click(screen.getByTestId('home.new.toggle'));
+    fireEvent.click(screen.getByTestId('home.suggestions'));
+    expect(screen.getByTestId('home.suggestions')).toHaveAttribute('aria-expanded', 'true');
+    await act(() => router.navigate('/o/0190f000-0000-7000-8000-0000000007b2'));
+    await act(() => router.navigate(`/o/${t.org}?new=1`));
+    expect(await screen.findByTestId('home.suggestions')).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('opens "New task" once the counters of this visit count no task either', async () => {

@@ -116,12 +116,12 @@ export function HomeScreen() {
   const [chosen, setChosen] = useState<string | null>(null);
   const [chips, setChips] = useState(false);
   // the route keeps this page when another org is opened (`/o/A` -> `/o/B`): what the person did with the composer of
-  // one org – used it, chose a workgroup, opened the suggestions – is not carried into the next org's page
+  // one org – used it, opened the suggestions – is not carried into the next org's page (a chosen workgroup needs no
+  // reset: it counts only while it is a writable workgroup of the shown org)
   const [shownOrg, setShownOrg] = useState(org);
   if (shownOrg !== org) {
     setShownOrg(org);
     setUsed(false);
-    setChosen(null);
     setChips(false);
   }
   const [search, setSearch] = useSearchParams();
