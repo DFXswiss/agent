@@ -138,7 +138,14 @@ def read(connection: Connection, task_id: UUID, now: datetime, *, guard: bool = 
         for row in connection.execute(_PULLS, (guard, task_id, list(HEAD_ROLES), person_at)).fetchall():
             pull_id, repo, number, head, read_at, review1, review2, guarded, conflicted = row
             pull = Pull(
-                cast(UUID, pull_id), repo, number, head, review1, review2, guarded=bool(guarded), conflicted=bool(conflicted)
+                cast(UUID, pull_id),
+                repo,
+                number,
+                head,
+                review1,
+                review2,
+                guarded=bool(guarded),
+                conflicted=bool(conflicted),
             )
             pulls.append(pull)
             unread = unread or (ended is not None and read_at < ended)

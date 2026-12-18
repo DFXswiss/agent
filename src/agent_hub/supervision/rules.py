@@ -36,9 +36,9 @@ earlier rows of `hub.task_supervision`.
 Nothing else writes a row: a case that is already escalated is escalated once, so neither a wake nor an escalation
 repeats, and a person's new input starts a new count. An escalation counts for its key and its input wherever it
 stands in the rows (`_escalated`): when its case resolved and was `cleared` and the same heads come back unfinished
-under the same input, they are neither woken nor escalated again. An ended wake still counts for its key and its input but decides
-nothing more: the same unfinished heads under the same input are neither woken again nor escalated, only a new head or
-a new input of a person is decided anew. The task's newest row is always its newest row that is not
+under the same input, they are neither woken nor escalated again. An ended wake still counts for its key and its
+input but decides nothing more: the same unfinished heads under the same input are neither woken again nor escalated,
+only a new head or a new input of a person is decided anew. The task's newest row is always its newest row that is not
 `delivered` (`newest`): a device's report of a delivery is stored also when it comes after the hub escalated that
 wake (E-66), and it never takes the place of the escalation.
 """

@@ -13,6 +13,8 @@ heads are invented.
 from __future__ import annotations
 
 import itertools
+import threading
+import time
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from types import SimpleNamespace
@@ -464,14 +466,21 @@ def test_a_held_task_is_decided_by_the_next_pass_and_a_held_delivery_is_reported
 def test_a_held_audit_lock_answers_the_delivery_busy_and_writes_nothing(ops: Ops) -> None:
     """Review 2 finding 8 of #1490: the audit row of `store.delivered` waits for the global audit lock as well; while
     another transaction holds it, the report answers `503` with `Retry-After` and writes nothing, as for a held task
-    row, and the device's next report is taken."""
+    row, and the device's next report is taken. The pipeline's own `request.refused` row of the `503` waits for the
+    audit lock in a transaction of its own (`agent_hub.http.writelog.settle`), so the holder lets it go after the
+    route's 50 ms have long passed: a route that still waited would then write and answer `200`."""
     scene = _incident(ops)
     notice = _woken(ops, scene)
     audits = len(audit_rows(ops.desk, "task.supervision"))
+    answers: list[Any] = []
     with ops.hub.pool.connection() as holder, holder.transaction():
         holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-        busy = _post(ops, notice["id"], scene.session)
-        assert (busy.status_code, busy.headers.get("retry-after")) == (503, "1")
+        report = threading.Thread(target=lambda: answers.append(_post(ops, notice["id"], scene.session)))
+        report.start()
+        time.sleep(1)  # twenty times the route's lock timeout
+    report.join(timeout=30)
+    [busy] = answers
+    assert (busy.status_code, busy.headers.get("retry-after")) == (503, "1")
     assert [row[0] for row in _rows(ops, scene.task)] == ["woken"]
     assert len(audit_rows(ops.desk, "task.supervision")) == audits
     assert _post(ops, notice["id"], scene.session).json() == {"state": "delivered"}
