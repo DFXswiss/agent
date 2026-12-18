@@ -189,8 +189,8 @@ job enqueues nothing. No route is behind it."""
 HUB_PR_LIVE = "hub_pr_live"
 """Step 5 of ADR-1661 (`agent_hub.prflow.live`): while `hub_pr_orchestration` is on too, the job `prflow.live` carries
 out the recorded GitHub writes of the orchestration (status, Ready, back to draft, dispatch, re-run, cancel) through
-the hub's writer, which does nothing until the hub holds its own write installation. Off, the job reads and writes
-nothing. No route is behind it."""
+the hub's writer, which does nothing until it is built from the merge App installation of #1682 (the hub's only GitHub
+write credential). Off, the job reads and writes nothing. No route is behind it."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,

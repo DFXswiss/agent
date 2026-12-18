@@ -226,8 +226,10 @@ The second review of this ADR's first pull request found seven defects; the foll
 - The hub relies on runners that leave the status out, so the release raises the runner version to 6 ([KONZEPT E-89](../KONZEPT.md#e-89), `RUNNER_VERSION` and `MINIMUM`) and releases its runners before its hub ([platform-release.md §1.2](../runbooks/platform-release.md#12-a-release-that-raises-the-runner-version)).
 - The CI rollup of the pull request overview stays GitHub's own (`statusCheckRollup`, which the reader compares to find changed heads), so it shows the explanation as GitHub shows it.
 - A re-run starts only the red runs of the repository's light workflows again; a heavy suite, the guard or a release workflow starts only by hand (ADR-902).
-- The writer is the hub's own GitHub write installation; `GitHubWriter` carries a write out over one authenticated call of it and never holds a token, and the light workflows a dispatch starts are named with it per repository.
-- Until the owner provides that installation the writer is `Unconfigured`: the job reads and writes nothing.
+- The hub has exactly one GitHub App credential for its writes: the merge App installation of the merge executor, `HubConfig.merge_app` of pull request #1682 (`AGENT_HUB_MERGE_APP_ID`, `AGENT_HUB_MERGE_APP_INSTALLATION_ID`, `AGENT_HUB_MERGE_APP_KEY`).
+- `GitHubWriter` carries a write out over one authenticated call (`live.Call`) built from that same installation once #1682 is on `develop`; it never holds a token, and the light workflows a dispatch starts are named with it per repository.
+- This step adds no configuration key, environment variable or secret of its own and never a second credential.
+- Until the call is built from the merge App installation the writer is `Unconfigured`: the job reads and writes nothing.
 - A merge is never written by this job: a merge request goes to the single merge executor of ADR-1660 (step 4).
 - Every statement of the live job, of the assessor's facts and of the handoff's workgroup is measured within 100 ms on every call over 100,000 older intents and their runs (`tests/platform/hub/prflow/test_live_timing.py`).
 

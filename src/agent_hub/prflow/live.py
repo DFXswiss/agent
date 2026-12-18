@@ -28,12 +28,14 @@ An intent with a claim is never run again, whether or not its outcome was record
 or a second transaction that failed, leaves the claim, which counts as carried out at its time (`store.read_done`).
 So a write happens at most once, never twice; the next head is planned and recorded anew.
 
-The writer is the hub's own GitHub write installation (ADR-1316 decision D-1, the owner's decision; ADR-1660 section 7
-for the merge). Until the hub holds it the writer is `Unconfigured`: the job reads nothing and writes nothing, and
-every recorded intent stays as it is. `GitHubWriter` is the writer over one authenticated call of that installation
-(`Call`), which the hub's configuration hands it; it never holds a token itself, and no token reaches a device, a
-session or a work VM. A merge is never written here: a `merge_request` goes to the single merge executor (`handoff`,
-ADR-1660).
+The hub has exactly one GitHub App credential for its writes: the merge App installation of the merge executor
+(ADR-1316 decision D-1, the owner's decision; ADR-1660 section 7), which #1682 brings as `HubConfig.merge_app`
+(`AGENT_HUB_MERGE_APP_ID`, `AGENT_HUB_MERGE_APP_INSTALLATION_ID`, `AGENT_HUB_MERGE_APP_KEY`). `GitHubWriter`'s one
+authenticated call (`Call`) is built from that same installation once #1682 is on `develop`; this module adds no
+configuration key, environment variable or secret of its own and never a second credential. Until then the writer is
+`Unconfigured`: the job reads nothing and writes nothing, and every recorded intent stays as it is. `GitHubWriter`
+never holds a token itself, and no token reaches a device, a session or a work VM. A merge is never written here: a
+`merge_request` goes to the single merge executor (`handoff`, ADR-1660).
 """
 
 from __future__ import annotations
@@ -115,14 +117,15 @@ class Write:
 
 class Writer(Protocol):
     def available(self) -> bool:
-        """The writer holds the hub's write installation."""
+        """The writer holds the hub's merge App installation (module docstring)."""
 
     def write(self, write: Write) -> None:
         """Carry the write out; `WriteRefused` with a code when it cannot."""
 
 
 class Unconfigured:
-    """The writer until the hub holds its own GitHub write installation (module docstring): never available."""
+    """The writer until the hub builds its call from the merge App installation of #1682 (module docstring): never
+    available."""
 
     def available(self) -> bool:
         return False
@@ -132,11 +135,13 @@ class Unconfigured:
 
 
 WRITER: list[Writer] = [Unconfigured()]
-"""The writer of the passes, set by the hub's configuration once the owner provided the write installation."""
+"""The writer of the passes: `Unconfigured` until the hub's start sets a `GitHubWriter` over the merge App installation
+(`HubConfig.merge_app` of #1682, module docstring); no other credential is ever set here."""
 
 Call = Callable[[str, str, Mapping[str, Any] | None], tuple[int, Any]]
-"""One authenticated call of the hub's write installation: method, path below `https://api.github.com`, JSON body;
-the status and the parsed answer."""
+"""One authenticated call of the hub's merge App installation (`HubConfig.merge_app` of #1682, the hub's only GitHub
+App credential for writes): method, path below `https://api.github.com`, JSON body; the status and the parsed
+answer."""
 
 
 def state_of(explanation: str) -> str:
@@ -158,9 +163,9 @@ _PER_PAGE = 100
 
 
 class GitHubWriter:
-    """The writer over the hub's write installation (module docstring). `light` names the light workflow files of each
-    repository (`owner/name` in lower case) that a dispatch starts with the inputs `head` and `pr`, as the CI gate of
-    ADR-902 dispatches them, and the only runs a re-run starts again; a repository it does not name refuses both
+    """The writer over the hub's merge App installation (module docstring). `light` names the light workflow files of
+    each repository (`owner/name` in lower case) that a dispatch starts with the inputs `head` and `pr`, as the CI gate
+    of ADR-902 dispatches them, and the only runs a re-run starts again; a repository it does not name refuses both
     (`no_light_workflows`). A cancellation, re-run or dispatch of several runs or workflows goes on over all of them
     after a refusal, takes GitHub's `409` (the run already ended) as done, and raises the first other refusal after the
     last one; the runs of a head are read in pages of 100, at most `RUN_PAGES`."""

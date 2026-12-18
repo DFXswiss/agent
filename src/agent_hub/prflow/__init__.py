@@ -25,7 +25,8 @@ These five are pure: no database, no GitHub call, no clock of its own.
   decided as auto-merge decides.
 - `handoff`: step 4. While the switch `hub_pr_merge_handoff` is on as well, a merge request the job has just recorded
   enters the hub's merge queue of ADR-1660 with the origin `coordinator`; the queue's executor revalidates it.
-- `live`: step 5. While the switch `hub_pr_live` is on as well and the hub holds its own GitHub write installation, the
-  job `prflow.live` carries out each recorded GitHub write at most once (a claim before the call, the outcome after
-  it), revalidated against the reader's newest row and the assessment of the head right before the call.
+- `live`: step 5. While the switch `hub_pr_live` is on as well and the hub holds its merge App installation (#1682,
+  its only GitHub write credential), the job `prflow.live` carries out each recorded GitHub write at most once (a
+  claim before the call, the outcome after it), revalidated against the reader's newest row and the assessment of the
+  head right before the call.
 """
