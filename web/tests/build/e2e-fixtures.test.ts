@@ -313,6 +313,32 @@ describe('the switch of the start page of net free in the Playwright suites', ()
     expect(bare.fulfilled[0]!.json).toEqual({ rp_id: 'x', features: { [START_NET_FREE]: true } });
   });
 
+  it('drops a read that the end of the test or a closed context cut off, and reports every other failure', async () => {
+    const { context, routes } = fakeContext();
+    await startNetFreeSwitch(context as never, () => false);
+    const failing = (message: string) => {
+      const fulfilled: unknown[] = [];
+      return {
+        fulfilled,
+        route: {
+          fetch: async () => Promise.reject(new Error(message)),
+          fulfill: async (options: unknown) => fulfilled.push(options),
+        },
+      };
+    };
+    for (const message of [
+      'route.fetch: Test ended.',
+      'route.fetch: Target page, context or browser has been closed',
+    ]) {
+      const cut = failing(message);
+      await expect(routes[0]!.handler(cut.route)).resolves.toBeUndefined();
+      expect(cut.fulfilled).toEqual([]);
+    }
+    const broken = failing('route.fetch: net::ERR_CONNECTION_REFUSED');
+    await expect(routes[0]!.handler(broken.route)).rejects.toThrow('ERR_CONNECTION_REFUSED');
+    await expect(routes[0]!.handler({ fetch: async () => Promise.reject('no error') })).rejects.toBe('no error');
+  });
+
   it('gives every context and page of a switched browser the switch, and keeps the rest of the browser', async () => {
     const made: ReturnType<typeof fakeContext>[] = [];
     const options: unknown[] = [];
