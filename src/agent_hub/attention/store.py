@@ -418,21 +418,24 @@ def _conflicts_untold(connection: Connection, task_ids: list[UUID], now: datetim
 def _lock(connection: Connection, task_ids: list[UUID], now: datetime) -> dict[UUID, tuple[Stored, bool]]:
     """The tasks' attention rows held `FOR UPDATE` (in the order of their task IDs) and whether this call inserted
     each; an unknown task is left out. A captured task without a session gets its record too (`done/unstarted`: no
-    agent works on it, ADR-107 section 6, HOT-53)."""
+    agent works on it, ADR-107 section 6, HOT-53). The insert and the locking read go out together and are read after
+    both are sent: the server runs them in that order, so the read sees the inserted rows, and in the pipeline of a
+    request (`agent_hub.tasks.completion.report`) they cost one wait instead of two (ADR-1191)."""
     connection.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
-    inserted = connection.execute(
+    inserting = connection.execute(
         "INSERT INTO hub.task_attention (task_id, org_id, wg_id, owner_id, category, reason, since, seq,"
         " subagents_total, subagents_active, updated_at)"
         " SELECT t.id, t.org_id, t.wg_id, t.owner_id, 'working', 'queued', t.state_at, 1, 0, 0, %s FROM hub.task t"
         " WHERE t.id = ANY(%s::uuid[]) ORDER BY t.id ON CONFLICT (task_id) DO NOTHING RETURNING task_id",
         (now, task_ids),
-    ).fetchall()
-    new = {cast(UUID, row[0]) for row in inserted}
-    found = connection.execute(
+    )
+    locking = connection.execute(
         f"SELECT task_id, {_STORED} FROM hub.task_attention WHERE task_id = ANY(%s::uuid[]) ORDER BY task_id"
         " FOR UPDATE",
         (task_ids,),
-    ).fetchall()
+    )
+    new = {cast(UUID, row[0]) for row in inserting.fetchall()}
+    found = locking.fetchall()
     return {cast(UUID, row[0]): (Stored(*row[1:]), row[0] in new) for row in found}
 
 
