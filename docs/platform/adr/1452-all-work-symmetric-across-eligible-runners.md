@@ -35,6 +35,8 @@ Every path of the hub that gives a device work, and what this decision does with
   - Now: each session's transaction counts again after the lock, so a round spreads; the avoided device stays avoided.
 - Path: the successor after a device failure (`failover.sweep.target`) and after a runner below the minimum version (`failover.outdated.decision`)
   - Now: the occupancy order, after the lock.
+- Path: the successor of a resting monitor session whose device lacks the key epochs of its check (`failover.keyless.handle`, through `failover.outdated.decision`, ADR-940 §5)
+  - Now: the occupancy order, after the lock.
 - Path: a child of a `subagent.request` (`operations.placement.device_for`) and its attempt after a refusal (`sessions.child_retry.device_for`)
   - Now: the parent's device keeps the child while it has room, is not strained and is as little occupied as the best other candidate with room; otherwise the least occupied candidate takes it.
     A child bound to its parent (a test workgroup's shared VM, a dedicated Mac) stays as before.

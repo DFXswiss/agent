@@ -11,10 +11,11 @@ the way `agent_hub.failover.outdated` moves one off a device below the minimum r
 - only a monitor task that is open and whose monitor holds work (`outdated.monitor_work`: a due run or a wake);
 - only while its newest main session rests (`idle`, `suspended`) on a device that lacks one of the epochs and no run
   is ordered (a run in flight is never cut);
-- only when the scheduler chooses a device that holds them (`outdated.decision`, the candidates without the old device,
-  each judged with `with_monitor_keys`, which leaves them unjudged while no online device holds the epochs): without
-  one the session stays, its runs keep naming `key_missing`, and the session can still publish its check again under
-  an epoch the device holds;
+- only while another device the scheduler can choose holds them (`load.monitor_holder`, checked by `due` before any
+  lock, so a monitor that cannot move takes no lock and no scheduler turn), and only when the scheduler then chooses a
+  device that holds them (`outdated.decision`, the candidates without the old device, each judged with
+  `with_monitor_keys`): without one the session stays, its runs keep naming `key_missing`, and the session can still
+  publish its check again under an epoch the device holds;
 - every session of the task there ends `stopped` with `device_failed`, their operations end, and the successor
   continues from the newest checkpoint on the chosen device (`agent_hub.sessions.failover.successor`, or
   `outdated._monitor_successor` for a session that holds no prompt); the old device gets the hint `reconcile`.
@@ -35,6 +36,7 @@ from agent_hub.failover import outdated
 from agent_hub.failover import sweep as failed
 from agent_hub.monitor import keys
 from agent_hub.monitor import store as monitors
+from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Placement
 from agent_hub.sessions import failover, prompts
 from agent_hub.sessions.effects import Effects
@@ -43,7 +45,7 @@ from agent_hub.sessions.taskstate import TaskRow
 Connection = psycopg.Connection[Any]
 
 RESTING_MONITORS = (
-    "SELECT s.task_id, s.device_id, m.wg_id FROM hub.monitor m JOIN hub.task t ON t.id = m.task_id"
+    "SELECT s.task_id, s.device_id, m.wg_id, t.owner_id FROM hub.monitor m JOIN hub.task t ON t.id = m.task_id"
     " JOIN LATERAL (SELECT x.task_id, x.device_id, x.state FROM hub.session x WHERE x.task_id = m.task_id"
     " AND x.depth = 0 ORDER BY x.created_at DESC, x.id DESC LIMIT 1) s ON true"
     f" WHERE {monitors.ACTIVE} AND m.check_version IS NOT NULL AND s.device_id IS NOT NULL"
@@ -54,14 +56,21 @@ RESTING_MONITORS = (
 """The open monitor tasks with a check whose newest main session rests on a device and that have no run in flight."""
 
 
-def due(connection: Connection) -> list[UUID]:
-    """The tasks of `RESTING_MONITORS` whose session's device lacks an epoch of the check or state (module docstring),
-    read without a lock; `handle` checks them again under it."""
+def due(connection: Connection, now: datetime, online_seconds: int) -> list[UUID]:
+    """The tasks of `RESTING_MONITORS` whose session's device lacks an epoch of the check or state, whose monitor
+    holds work (`outdated.monitor_work`) and for which another usable device holds the epochs
+    (`load.monitor_holder`), read without a lock; `handle` checks them again under it. A monitor that cannot move
+    takes no lock and no scheduler turn."""
     found: list[UUID] = []
-    for task_id, device_id, wg_id in connection.execute(RESTING_MONITORS).fetchall():
-        epochs = keys.needed(connection, task_id)
-        if keys.lacking(connection, wg_id, [str(device_id)], epochs):
-            found.append(UUID(str(task_id)))
+    for task_id, device_id, wg_id, owner in connection.execute(RESTING_MONITORS).fetchall():
+        task = UUID(str(task_id))
+        if not keys.lacking(connection, wg_id, [str(device_id)], keys.needed(connection, task)):
+            continue
+        if not outdated.monitor_work(connection, [task], now):
+            continue
+        holder = load.MonitorTask(task, wg_id, owner)
+        if load.monitor_holder(connection, holder, now, online_seconds, without=str(device_id)):
+            found.append(task)
     return found
 
 
@@ -155,7 +164,7 @@ def sweep(context: Any) -> int:
     (`due`); only those take the audit lock."""
     online = context.config.device_online_seconds
     with transaction(context.pool) as connection:
-        affected = due(connection)
+        affected = due(connection, context.clock(), online)
     moved = 0
     for task_id in affected:
         effects = Effects()

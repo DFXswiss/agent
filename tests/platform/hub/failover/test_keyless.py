@@ -7,6 +7,7 @@ them (monitor #1635 on 2026-12-18)."""
 from __future__ import annotations
 
 import secrets
+from typing import Any
 from uuid import UUID
 
 from agent_hub.failover import keyless
@@ -15,7 +16,7 @@ from agent_hub.monitor import store as monitors
 from agent_hub.monitorops import placement
 from agent_hub.sessions.effects import Effects
 from agent_runner.monitor import seal
-from tests.platform.hub.failover.test_outdated import _monitor_on, _monitor_sweep, _prompted, _runs
+from tests.platform.hub.failover.test_outdated import _monitor_on, _monitor_sweep, _old, _prompted, _runs
 from tests.platform.hub.failover.test_sweep import context, mains, routed, sweep, two, working
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.tasks.support import Desk
@@ -75,6 +76,10 @@ def _handle(desk: Desk, task: str) -> bool:
         return keyless.handle(connection, UUID(task), desk.hub.clock(), online, Effects())
 
 
+def _due(desk: Desk, connection: Any) -> list[UUID]:
+    return keyless.due(connection, desk.hub.clock(), context(desk).config.device_online_seconds)
+
+
 def _place(desk: Desk, task: str) -> bool:
     online = context(desk).config.device_online_seconds
     with desk.hub.pool.connection() as connection, connection.transaction():
@@ -131,7 +136,7 @@ def test_a_resting_monitor_session_on_a_device_without_the_epoch_continues_where
     task, lost = _resting_monitor(two)
     _wrap(two, other)
     with two.hub.pool.connection() as connection:
-        assert keyless.due(connection) == [UUID(task)]
+        assert _due(two, connection) == [UUID(task)]
     assert sweep(two) == 1
     successor = mains(two, task)[1]
     assert mains(two, task)[0][:4] == (lost, "stopped", "device_failed", device.id)
@@ -160,12 +165,16 @@ def test_without_an_online_device_that_holds_the_epoch_the_session_stays(two: De
     still publish its check again."""
     device, other = two.scene.device, two.scene.other_device
     task, lost = _resting_monitor(two)
+    with two.hub.pool.connection() as connection:
+        assert _due(two, connection) == []  # no holder: no lock and no scheduler turn
     assert sweep(two) == 0
     assert not _handle(two, task)  # the scheduler chose a device without the epoch
     two.offline(other)
     assert not _handle(two, task)  # no candidate
     _wrap(two, other)
-    assert not _handle(two, task)  # the holder is offline
+    with two.hub.pool.connection() as connection:
+        assert _due(two, connection) == []  # the holder is offline
+    assert not _handle(two, task)
     assert mains(two, task) == [(lost, "idle", None, device.id, None)]
     _monitor_sweep(two)
     assert _runs(two, task) == [(device.id, "ordered")]
@@ -178,7 +187,7 @@ def test_a_run_in_flight_a_working_session_or_no_due_work_is_never_cut(two: Desk
     _monitor_sweep(two)
     assert _runs(two, task) == [(device.id, "ordered")]
     with two.hub.pool.connection() as connection:
-        assert keyless.due(connection) == []
+        assert _due(two, connection) == []
     assert not _handle(two, task)  # a run in flight
     two.execute(
         "UPDATE hub.monitor_run SET state = 'error', error_code = 'key_missing', reported_at = %s WHERE task_id = %s",
@@ -186,6 +195,8 @@ def test_a_run_in_flight_a_working_session_or_no_due_work_is_never_cut(two: Desk
         task,
     )
     two.execute("UPDATE hub.monitor SET last_started_at = %s WHERE task_id = %s", two.hub.clock(), task)
+    with two.hub.pool.connection() as connection:
+        assert _due(two, connection) == []  # nothing due and no wake
     assert not _handle(two, task)  # nothing due and no wake: no work for the session
     two.execute("UPDATE hub.monitor SET last_started_at = NULL WHERE task_id = %s", task)
     two.transition(lost, "working")
@@ -218,3 +229,19 @@ def test_the_monitor_s_placement_takes_a_device_that_holds_the_epoch_while_one_i
     two.transition(lost, "stopped")
     assert _place(two, task)
     assert mains(two, task)[1][1:4] == ("requested", None, other.id)
+
+
+def test_a_holder_the_scheduler_cannot_choose_counts_as_none(two: Desk) -> None:
+    """The only holder runs below the minimum runner version: the monitor is neither moved nor kept waiting for it -
+    its placement takes the device without the epoch, as without any holder."""
+    device, other = two.scene.device, two.scene.other_device
+    task, lost = _resting_monitor(two)
+    _wrap(two, other)
+    _old(two, other)
+    with two.hub.pool.connection() as connection:
+        assert _due(two, connection) == []
+    assert sweep(two) == 0
+    assert mains(two, task) == [(lost, "idle", None, device.id, None)]
+    two.transition(lost, "stopped")
+    assert _place(two, task)
+    assert mains(two, task)[1][1:4] == ("requested", None, device.id)
