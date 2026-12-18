@@ -62,7 +62,9 @@ test('the overview explains how to create a task, then lists it; Tasks sits dire
 }) => {
   const user = await freshUser(page, baseURL!);
   if (await page.getByTestId('shell.nav').isVisible()) {
-    const entries = page.getByTestId('shell.nav').locator('[data-testid^="shell.nav."]');
+    // the entries are the links of the navigation: `[data-testid^="shell.nav."]` would also match the parts inside a
+    // link (`shell.nav.<id>.anchor`, `.badges`, `.label`)
+    const entries = page.getByTestId('shell.nav').getByRole('link');
     await expect(entries.nth(0)).toHaveAttribute('data-testid', 'shell.nav.home');
     await expect(entries.nth(1)).toHaveAttribute('data-testid', 'shell.nav.work');
     // Home is the current page only on its own path
