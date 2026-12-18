@@ -78,6 +78,7 @@ from agent_runner.workvm.manager import (
     new_workvm_id,
 )
 from agent_runner.workvm.records import WorkVm
+from agent_runner.workvm.shell import EXIT_REFUSED
 
 BROWSER_CPUS = 4
 """The cores of a platform browser VM (8 GiB RAM, `agent_runner.vm_size`), named at its request."""
@@ -469,7 +470,9 @@ class Browsers:
         if not await self._probe(vm, PROBE_TIMEOUT):
             await self._lose(row, vm)
             return _blank(row.url, LOST_ERROR)
-        return _blank(row.url, TIMEOUT_ERROR if result.returncode == EXIT_TIMEOUT else FAILED_ERROR)
+        # a call the linger bound refused (`shell.EXIT_REFUSED`, WV-48) is no answer from the VM, like a time-out
+        unanswered = result.returncode in (EXIT_TIMEOUT, EXIT_REFUSED)
+        return _blank(row.url, TIMEOUT_ERROR if unanswered else FAILED_ERROR)
 
     def _default_path(self, tool: str, row: BrowserRow, seq: int, found: File) -> str:
         if tool == "browser_download":

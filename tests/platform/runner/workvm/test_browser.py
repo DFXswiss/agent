@@ -30,6 +30,7 @@ from agent_runner.workvm import browser_records as rows
 from agent_runner.workvm.browser import Browsers, BrowserSettings, describe
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import CallFailed, WorkVms
+from agent_runner.workvm.shell import EXIT_REFUSED
 from tests.platform.contracts.harness import ID_BASE, Contracts, StrictValidator
 
 from .kit import (
@@ -781,15 +782,29 @@ def run_calls(world: World, steps: list[tuple[str, dict[str, Any]]], before: Any
 
 
 def test_a_timed_out_call_keeps_the_vm(world: World) -> None:
-    world.browser.script += [browser_answer(), ShellResult(EXIT_TIMEOUT, b"", False), ShellResult(1, b"", False)]
-    _first, slow, failed = run_calls(
-        world, [("browser_snapshot", {}), ("browser_navigate", {"url": "https://slow.test/"}), ("browser_snapshot", {})]
+    """A call that timed out, and one the linger bound refused (`EXIT_REFUSED`, WV-48: no answer from the VM either),
+    answer `timeout` and keep the VM while its probe answers; any other failure answers `failed`."""
+    world.browser.script += [
+        browser_answer(),
+        ShellResult(EXIT_TIMEOUT, b"", False),
+        ShellResult(1, b"", False),
+        ShellResult(EXIT_REFUSED, b"", False),
+    ]
+    _first, slow, failed, refused = run_calls(
+        world,
+        [
+            ("browser_snapshot", {}),
+            ("browser_navigate", {"url": "https://slow.test/"}),
+            ("browser_snapshot", {}),
+            ("browser_snapshot", {}),
+        ],
     )
     assert (slow["ok"], slow["error"], slow["url"]) == (False, "timeout", PAGE_URL)
     assert (failed["ok"], failed["error"]) == (False, browser.FAILED_ERROR)
+    assert (refused["ok"], refused["error"]) == (False, browser.TIMEOUT_ERROR)
     [vm] = vm_rows(world)
     assert vm["state"] == "running"
-    assert [call for _vm, call in world.shell_calls].count("browser.selftest") == 3  # start and two probes
+    assert [call for _vm, call in world.shell_calls].count("browser.selftest") == 4  # start and three probes
 
 
 @pytest.mark.parametrize("failure", ["probe", "invalid", "too_large", "dead"])

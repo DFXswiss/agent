@@ -76,10 +76,10 @@ added what the first reading missed (the `additions-*` files):
 |---|---|---|---|---|
 | high | 142 | 10 | 4 | 156 |
 | medium | 195 | 23 | 13 | 231 |
-| low | 91 | 23 | 80 | 194 |
-| total | 428 | 56 | 97 | 581 |
+| low | 92 | 23 | 82 | 197 |
+| total | 429 | 56 | 99 | 584 |
 
-581 items in 907 modules; 428 modules decide nothing (their line in the module table names why).
+584 items in 907 modules; 428 modules decide nothing (their line in the module table names why).
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -4506,7 +4506,7 @@ covers that.
 | guest agent and legacy modules | [guest.md](runner-logic-inventory/guest.md) | 36 |
 | sessions, subagents, prompts and operations | [sessions.md](runner-logic-inventory/sessions.md) | 64 |
 | VMs, Macs, screens and host | [vm-host.md](runner-logic-inventory/vm-host.md) | 57 |
-| work VMs | [workvm.md](runner-logic-inventory/workvm.md) | 45 |
+| work VMs | [workvm.md](runner-logic-inventory/workvm.md) | 46 |
 | additions for the CI start rule (#889, #895, #900) | [additions-ci-start-rule.md](runner-logic-inventory/additions-ci-start-rule.md) | 5 |
 | additions for device code develop changed up to ffdd2a3 | [additions-develop-2.md](runner-logic-inventory/additions-develop-2.md) | 6 |
 | additions for device code develop changed up to ceded4c | [additions-develop-3.md](runner-logic-inventory/additions-develop-3.md) | 5 |

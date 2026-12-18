@@ -39,6 +39,7 @@ case "$mode" in
     orphan) sleep 30 & printf '%s %s\\n' "$$" "$!" >> "{pids}"; exec sleep 30 ;;
     stubborn) trap '' TERM; printf '%s\\n' "$$" >> "{pids}"; while :; do sleep 0.1; done ;;
     polite) trap 'echo term >> "$1"; exit 0' TERM; printf '%s\\n' "$$" >> "{pids}"; while :; do sleep 0.1; done ;;
+    hoard) exec 3<&0; (sleep 0.5; wc -c <&3 > "$1") & printf '%s %s\\n' "$$" "$!" >> "{pids}"; exec sleep 30 ;;
     leaves) sh -c 'sleep 0.6; echo late; exec sleep 30' & printf '%s %s\\n' "$$" "$!" >> "{pids}"; exit 0 ;;
 esac
 """
@@ -419,6 +420,32 @@ def test_a_cancelled_call_gives_its_command_sigterm_first(
         return marker.read_text(encoding="utf-8")
 
     assert asyncio.run(body()) == "term\n"
+
+
+def test_a_cancelled_call_drops_its_buffered_stdin(
+    limactl: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A descendant holds stdin and reads nothing yet (an `ssh` before the banner): the cancelled call closes the
+    runner's end of stdin at once and drops what is still buffered, so the descendant later reads only what was in the
+    pipe and then its end - the runner keeps no open stdin for it."""
+    monkeypatch.setattr(spawner, "END_GRACE_S", 0.2)
+    count = tmp_path / "count"
+    data = b"x" * (4 << 20)
+
+    async def body() -> int:
+        task = asyncio.ensure_future(vm(limactl)(["hoard", str(count)], stdin=data, timeout=30.0, limit=100))
+        assert await until(lambda: len(pids(tmp_path)) == 1)
+        await asyncio.sleep(0.1)  # the pipe is full, the rest waits in the runner's buffer
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        [[_command, reader]] = pids(tmp_path)
+        assert await until(lambda: not alive(reader))  # it read to the end of stdin
+        await asyncio.sleep(0.3)  # the timer after the grace
+        return int(count.read_text(encoding="utf-8"))
+
+    read = asyncio.run(body())
+    assert 0 < read < len(data)  # only what the pipe held; the buffer was dropped
 
 
 def test_a_cancelled_call_whose_command_already_exited(
