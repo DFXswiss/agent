@@ -1065,6 +1065,7 @@ There is no P3 since #1382: its call `GET /v1/me/host` was measured at a volume 
 - `POST /v1/recovery/finish` on the slow disk: 36.5, 36.4, 34.1 before, 22.8, 22.3, 20.3 after; 2 transactions with a write before, 1 after; 13 statements before, 10 after; on the own disk 9.7, 8.6, 7.4 before, 10.1, 9.1, 6.8 after.
 - Unchanged, two necessary commits (the consumed ceremony and the stored passkey) besides the nonce: `POST /v1/me/approval-passkeys/register/finish` (slow disk 45.9, 45.7, 31.9 before, 45.4, 44.1, 31.4 after) and `POST /v1/passkeys/register/finish` of a further passkey (48.9, 48.1, 33.7 before).
 - The WAL bytes per request are the same before and after within the runs' spread (the same rows; a commit record fewer).
+- The timing test measures both calls since #1680 (`POST /v1/passkeys/register/begin (add)`, `POST /v1/recovery/finish`); its run on the work VM's own disk at #1680's head: 8.0, 6.7, 5.6 and 7.9, 7.9, 7.0 ms, every other route of the test below 25 ms; a run of the test on GitHub's runners decides whether they hold there, as for the other calls of this entry.
 - On the own disk a flush takes well under 1 ms, so the times there are the same within the spread: two more runs, before and after in turn, gave slowest 10.0 and 8.2 ms before, 6.6 and 9.4 ms after for the approval begin, 8.4 and 8.9 ms before, 7.3 and 7.8 ms after for the add begin (16.4 ms in the first run after) and 10.6 and 8.5 ms before, 8.4 and 7.2 ms after for the recovery finish.
 
 ### P6
