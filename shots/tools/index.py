@@ -1,6 +1,6 @@
 """Writes shots/index.md of the screenshot branch: one table per page, app and prototype per width and theme, before.
 
-    python index.py <shots dir> <app head sha> <develop sha> <prototype commit>
+    python index.py <shots dir> <app head sha> <develop sha> <prototype commit> [<commit of the proto/before images>]
 """
 
 from __future__ import annotations
@@ -26,8 +26,10 @@ def main(argv: list[str]) -> int:
         f"- before: `develop` at `{base}`, the same seed, 1470 px light",
         f"- prototype: `bundle/projects/dfx-work/prototype` at `{proto}`, opened from disk",
         "- `app/`, `proto/` and `before/` hold `<page>-<width>-<theme>.png`; long pages are shot whole.",
-        "",
     ]
+    if len(argv) > 4:
+        lines.append(f"- the `proto/` and `before/` images were shot in commit `{argv[4]}` of this branch")
+    lines.append("")
     for page in sorted(pages):
         lines += [f"## {page}", "", "| variant | app | prototype |", "| --- | --- | --- |"]
         if (root / "before" / f"{page}-1470-light.png").exists():

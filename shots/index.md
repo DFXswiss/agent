@@ -1,9 +1,10 @@
 # DFX Work: proof screenshots
 
-- app: `design/dfx-work` at `47fa62ec3c5cd449f9c1ba6cff76c0393af0a98c` on a seeded test hub (invented names only, no production data)
+- app: `design/dfx-work` at `552ebf3ccf8885f656d44ab1d29f11d2bb996bde` on a seeded test hub (invented names only, no production data)
 - before: `develop` at `5d00498b13cdec04a1cc2238d4bf04eb7842808a`, the same seed, 1470 px light
 - prototype: `bundle/projects/dfx-work/prototype` at `3b4f9292c6c1e1312fa2ec73b3ad1da929115886`, opened from disk
 - `app/`, `proto/` and `before/` hold `<page>-<width>-<theme>.png`; long pages are shot whole.
+- the `proto/` and `before/` images were shot in commit `d9fb4919e2e99597d77cc6f0247e1c1fc91f28de` of this branch
 
 ## account-menu
 
