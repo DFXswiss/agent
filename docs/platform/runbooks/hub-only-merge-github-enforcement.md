@@ -16,7 +16,8 @@ It changes none of them.
 `scripts/github_enforcement_inventory.py` reads and never writes: its client has one method, `get`, and sends `GET` only.
 
 - `inventory --out <file>` reads the organization and the public repositories into one JSON snapshot, anonymously or with `GITHUB_TOKEN`; each `--repo` adds a repository, `--no-staging` and `--main-only` name its branches.
-- `findings <file> [--ruleset-export <dir>] [--hub-app-id N] [--outage-team-id N]` lists every gap to the target below, one line per gap with the least action that clears it, and exits 1 while any gap is left.
+- `findings <file> [--ruleset-export <dir>] [--hub-app-id N] [--outage-team-id N] [--outage-admin LOGIN ...]` lists every gap to the target below, one line per gap with the least action that clears it, and exits 1 while any gap is left.
+- The findings leave the outage team and its members out of the Triage move, judge organization owners once (only outage administrators may stay owners, since an owner's role on a repository cannot be lowered), and check per protected branch that the active update ruleset covers it.
 - `plan --hub-app-id N --outage-team-id N` prints the update ruleset of every repository as `gh api` commands marked as a dry run; without both IDs it prints `BLOCKED`.
 - `scan <dir>` is a heuristic over the workflow files of local clones: it names workflows that look like they push a ref, merge, approve or run on `pull_request_target`, and a person still reads every workflow.
 
@@ -73,7 +74,7 @@ The canary order is `docs`, `packages`, `wallet-api`, `front-api`, `app`, `agent
 3. Settings: native auto-merge off, Actions approval off, default token read; rollback: the old values from the snapshot.
 4. Update rulesets: `plan` output created with enforcement `disabled`, then enabled per repository in canary order after the probes of that repository passed; rollback: `enforcement=disabled`, which keeps the ruleset and its history.
 5. Bypass clean-up: every bypass actor the findings name is removed, only after stage 4 works on that repository.
-6. Triage: write, maintain and admin of people move to Triage per repository, team by team, the outage team last; rollback: the roles from the snapshot.
+6. Triage: write, maintain and admin of people move to Triage per repository, team by team; the outage team and its members keep their role, and the organization owners are reduced to them; rollback: the roles from the snapshot.
 
 No stage removes a protection before its replacement is active and proven on that repository.
 

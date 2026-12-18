@@ -150,14 +150,19 @@ UPDATE = {
     "rules": [{"type": "update"}],
     "bypass_actors": [HUB, OUTAGE],
 }
-TARGET = m.Target(HUB_APP, TEAM, {"repo": {"1": {"bypass_actors": []}}})
+TARGET = m.Target(HUB_APP, TEAM, {"repo": {"1": {"bypass_actors": []}}}, frozenset({"owner", "outage-member"}))
+OWNER = {"login": "owner", "type": "User", "role_name": "admin", "permissions": {"admin": True}}
+OUTAGE_MEMBER = {"login": "outage-member", "type": "User", "role_name": "maintain", "permissions": {"maintain": True}}
+OUTAGE_TEAM = {"id": TEAM, "slug": "outage", "permission": "maintain"}
 
 
 def snapshot_of(repo: Mapping[str, Any], org: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The target state as GitHub shows it: the owner and the outage team with its member keep their roles."""
     base_org = {
         "org": ok({"default_repository_permission": "read"}),
         "workflow_permissions": ok({"default_workflow_permissions": "read", "can_approve_pull_request_reviews": False}),
-        **{k: ok([]) for k in ("admins", "outside_collaborators", "teams", "installations", "rulesets")},
+        "admins": ok([{"login": "owner"}]),
+        **{k: ok([]) for k in ("outside_collaborators", "teams", "installations", "rulesets")},
         "custom_repository_roles": ok({"custom_roles": []}),
         "actions_permissions": ok({}),
     }
@@ -165,10 +170,12 @@ def snapshot_of(repo: Mapping[str, Any], org: Mapping[str, Any] | None = None) -
         "repo": ok({"allow_auto_merge": False}),
         "rulesets": ok([{"id": 1, "name": "develop", "enforcement": "active"}, {"id": 2, "name": m.UPDATE_RULESET}]),
         "ruleset_details": {"1": ok({"name": "develop", "rules": [{"type": "pull_request"}]}), "2": ok(UPDATE)},
-        "branch_rules": {"develop": ok([{"type": "pull_request"}, {"type": "update"}])},
+        "branch_rules": {
+            "develop": ok([{"type": "pull_request", "ruleset_id": 1}, {"type": "update", "ruleset_id": 2}])
+        },
         "classic_protection": {"develop": {"status": 404, "unreadable": True, "message": m.NOT_PROTECTED}},
-        "collaborators": ok([]),
-        "teams": ok([]),
+        "collaborators": ok([OWNER, OUTAGE_MEMBER]),
+        "teams": ok([OUTAGE_TEAM]),
         "keys": ok([]),
     }
     return {"organization": {**base_org, **(org or {})}, "repositories": {"repo": {**base_repo, **repo}}}
@@ -182,10 +189,35 @@ def test_the_target_state_has_no_finding() -> None:
     assert codes(snapshot_of({})) == set()
 
 
+def test_only_the_outage_administrators_may_be_owners_and_keep_their_roles() -> None:
+    without = m.Target(HUB_APP, TEAM, TARGET.exports)
+    found = m.judge(snapshot_of({}), without)
+    assert [(f.repo, f.code, f.detail) for f in found] == [
+        ("org", "owner_not_outage_admin", "owner"),
+        ("repo", "human_write", "outage-member (maintain)"),
+    ]
+    other_team = m.Target(HUB_APP, TEAM + 1, {"repo": {"1": {"bypass_actors": []}}}, TARGET.outage_admins)
+    assert "team_write" in codes(snapshot_of({}), other_team)
+
+
+def test_an_update_ruleset_that_misses_a_branch_is_a_finding() -> None:
+    rules = {
+        "develop": ok([{"type": "pull_request", "ruleset_id": 1}]),
+        "main": ok([{"type": "pull_request", "ruleset_id": 1}, {"type": "update", "ruleset_id": 2}]),
+        "staging": ok([{"type": "pull_request", "ruleset_id": 1}, {"type": "update", "ruleset_id": 9}]),
+    }
+    found = m.judge(snapshot_of({"branch_rules": rules}), TARGET)
+    assert [(f.code, f.detail) for f in found] == [
+        ("update_rule_missing", "develop"),
+        ("update_rule_missing", "staging"),
+    ]
+
+
 def test_without_the_hub_app_and_the_outage_team_the_plan_is_blocked() -> None:
     target = m.Target(None, None, TARGET.exports)
     assert {"hub_app_missing", "outage_team_missing"} <= codes(snapshot_of({}), target)
     assert m.plan(["agent"], None, TEAM)[-1].startswith("# BLOCKED")
+    assert "# agent: develop takes the merge queue or this ruleset" in "\n".join(m.plan(["agent"], HUB_APP, TEAM))
 
 
 def test_repository_settings_findings() -> None:

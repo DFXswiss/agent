@@ -215,11 +215,15 @@ class Finding:
 
 @dataclass(frozen=True)
 class Target:
-    """The target's identities, and the rulesets an owner exported on GitHub per repository (by ID and by name)."""
+    """The target's identities, and the rulesets an owner exported on GitHub per repository (by ID and by name).
+
+    `outage_admins` are the logins of the outage team's members: they keep their role, and they are the only people
+    who may be organization owners, since an owner's role on a repository cannot be lowered."""
 
     hub_app_id: int | None = None
     outage_team_id: int | None = None
     exports: Mapping[str, Mapping[str, Mapping[str, Any]]] = field(default_factory=dict)
+    outage_admins: frozenset[str] = frozenset()
 
 
 def _data(record: Mapping[str, Any]) -> Any:
@@ -233,6 +237,11 @@ def _rule_types(rules: Iterable[Mapping[str, Any]]) -> list[str]:
 def judge(snapshot: Mapping[str, Any], target: Target) -> list[Finding]:
     """Every gap between a snapshot and the target of the runbook; an unreadable fact is a gap of its own."""
     found = _judge_org(snapshot["organization"])
+    owners = {str(person.get("login")) for person in _data(snapshot["organization"]["admins"]) or []}
+    found.extend(
+        Finding("org", "owner_not_outage_admin", login, "owner keeps only the outage administrators as owners")
+        for login in sorted(owners - target.outage_admins)
+    )
     if target.hub_app_id is None:
         found.append(
             Finding("org", "hub_app_missing", "no isolated hub App with a write key", "owner decides ADR-1316 D-1")
@@ -242,8 +251,8 @@ def judge(snapshot: Mapping[str, Any], target: Target) -> list[Finding]:
     for repo, data in snapshot["repositories"].items():
         found.extend(_judge_settings(repo, data))
         found.extend(_judge_rulesets(repo, data, target))
-        found.extend(_judge_branches(repo, data))
-        found.extend(_judge_people(repo, data))
+        found.extend(_judge_branches(repo, data, _update_ruleset_ids(data)))
+        found.extend(_judge_people(repo, data, target, frozenset(owners)))
         found.extend(_judge_keys(repo, data))
     return found
 
@@ -289,6 +298,16 @@ def _is_update_shape(body: Mapping[str, Any]) -> bool:
     return body.get("name") == UPDATE_RULESET and _rule_types(body.get("rules") or []) == ["update"]
 
 
+def _update_ruleset_ids(data: Mapping[str, Any]) -> set[str]:
+    """The IDs of the repository's active update-only rulesets."""
+    out: set[str] = set()
+    for rid, detail in data["ruleset_details"].items():
+        body = _data(detail)
+        if body is not None and _is_update_shape(body) and body.get("enforcement") == "active":
+            out.add(str(rid))
+    return out
+
+
 def _judge_rulesets(repo: str, data: Mapping[str, Any], target: Target) -> list[Finding]:
     rulesets = _data(data["rulesets"])
     if rulesets is None:
@@ -296,14 +315,12 @@ def _judge_rulesets(repo: str, data: Mapping[str, Any], target: Target) -> list[
     found: list[Finding] = []
     if not any(r.get("enforcement") == "active" for r in rulesets):
         found.append(Finding(repo, "no_active_ruleset", "every ruleset disabled or none", "owner decision"))
-    update_active = False
     exports = target.exports.get(repo, {})
     for rid, detail in data["ruleset_details"].items():
         body = _data(detail)
         if body is None:
             found.append(Finding(repo, "ruleset_unreadable", f"ruleset {rid}", "admin read"))
             continue
-        update_active = update_active or (_is_update_shape(body) and body.get("enforcement") == "active")
         export = exports.get(rid) or exports.get(str(body.get("name")))
         actors = (export if export is not None else body).get("bypass_actors")
         if export is None and not actors:
@@ -315,21 +332,24 @@ def _judge_rulesets(repo: str, data: Mapping[str, Any], target: Target) -> list[
                 found.append(
                     Finding(repo, "bypass_actor", f"ruleset {rid}: {_actor(actor)}", "admin removes it (stage 5)")
                 )
-    if not update_active:
+    if not _update_ruleset_ids(data):
         found.append(Finding(repo, "update_restriction_missing", "no active update-only ruleset", "stage 4 of plan"))
     return found
 
 
-def _judge_branches(repo: str, data: Mapping[str, Any]) -> list[Finding]:
+def _judge_branches(repo: str, data: Mapping[str, Any], update_ids: set[str]) -> list[Finding]:
     found: list[Finding] = []
     for branch, record in data["branch_rules"].items():
         rules = _data(record)
         if rules is None:
             found.append(Finding(repo, "branch_rules_unreadable", branch, "admin read"))
-        elif not rules:
+            continue
+        if not rules:
             found.append(Finding(repo, "branch_unprotected", branch, "owner restores its ruleset first"))
         elif "pull_request" not in _rule_types(rules):
             found.append(Finding(repo, "no_pull_request_rule", branch, "owner adds the PR rule"))
+        if not any(r.get("type") == "update" and str(r.get("ruleset_id")) in update_ids for r in rules):
+            found.append(Finding(repo, "update_rule_missing", branch, "stage 4: the update ruleset covers it"))
     for branch, record in data["classic_protection"].items():
         if record.get("status") == 200:
             found.append(Finding(repo, "classic_protection", branch, "admin inventories its push allowances"))
@@ -349,8 +369,11 @@ def _judge_keys(repo: str, data: Mapping[str, Any]) -> list[Finding]:
     ]
 
 
-def _judge_people(repo: str, data: Mapping[str, Any]) -> list[Finding]:
+def _judge_people(repo: str, data: Mapping[str, Any], target: Target, owners: frozenset[str]) -> list[Finding]:
+    """Write access of people and teams; the outage team and its members keep their role, and owners are judged once
+    at the organization (`owner_not_outage_admin`), since their role on a repository cannot be lowered."""
     found: list[Finding] = []
+    keep = target.outage_admins | owners
     collaborators = _data(data["collaborators"])
     if collaborators is None:
         found.append(
@@ -359,6 +382,8 @@ def _judge_people(repo: str, data: Mapping[str, Any]) -> list[Finding]:
     else:
         for person in collaborators:
             role = str(person.get("role_name") or "")
+            if person.get("login") in keep:
+                continue
             if person.get("type") == "User" and _writes(person, role):
                 found.append(Finding(repo, "human_write", f"{person.get('login')} ({role})", "stage 6: Triage"))
     teams = _data(data["teams"])
@@ -367,6 +392,8 @@ def _judge_people(repo: str, data: Mapping[str, Any]) -> list[Finding]:
     else:
         for team in teams:
             permission = str(team.get("permission") or "")
+            if target.outage_team_id is not None and team.get("id") == target.outage_team_id:
+                continue
             if _writes(team, permission):
                 parent = (team.get("parent") or {}).get("slug")
                 via = f", nested in {parent}" if parent else ""
@@ -434,6 +461,8 @@ def plan(
     for repo in repos:
         body = json.dumps(update_ruleset(shape.branches(_repo_name(repo)), hub_app_id, outage_team_id), sort_keys=True)
         lines.append(f"# {ORG}/{repo}: create disabled, enable after the probes, roll back by disabling")
+        if repo == "agent":
+            lines.append("# agent: develop takes the merge queue or this ruleset until the queue probe passed")
         lines.append(f"gh api --method POST repos/{ORG}/{repo}/rulesets --input - <<'JSON'\n{body}\nJSON")
         lines.append(f"gh api --method PUT repos/{ORG}/{repo}/rulesets/<id> -f enforcement=active")
         lines.append(f"gh api --method PUT repos/{ORG}/{repo}/rulesets/<id> -f enforcement=disabled  # rollback")
@@ -487,6 +516,7 @@ def main(argv: Sequence[str] | None = None, opener: Opener | None = None) -> int
     fnd = sub.add_parser("findings")
     fnd.add_argument("snapshot", type=Path)
     fnd.add_argument("--ruleset-export", type=Path, help="<dir>/<repo>/*.json exported on GitHub by an owner")
+    fnd.add_argument("--outage-admin", action="append", default=[], help="a login of the outage team")
     pln = sub.add_parser("plan")
     for command in (fnd, pln):
         command.add_argument("--hub-app-id", type=int)
@@ -501,7 +531,8 @@ def main(argv: Sequence[str] | None = None, opener: Opener | None = None) -> int
     if args.command == "findings":
         snapshot = json.loads(args.snapshot.read_text(encoding="utf-8"))
         exports = load_exports(args.ruleset_export) if args.ruleset_export else {}
-        findings = judge(snapshot, Target(args.hub_app_id, args.outage_team_id, exports))
+        target = Target(args.hub_app_id, args.outage_team_id, exports, frozenset(args.outage_admin))
+        findings = judge(snapshot, target)
         for finding in findings:
             print(finding.line())
         return 1 if findings else 0
