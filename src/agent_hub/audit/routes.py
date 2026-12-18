@@ -5,7 +5,8 @@
 forbidden orgs are `404 not_found`. The read log (`read.org.audit`, `read.org.audit.verify`) is written by the
 pipeline, after the response - a verification does not see its own read row. `GET /v1/me/audit` (`user`, KOR-24):
 the caller's account audit (`read.me.audit`). Both lists take the time window `from`/`to`
-(`agent_hub.audit.query.parse_window`, rule E-58).
+(`agent_hub.audit.query.parse_window`, rule E-58). The org list's filter `target` exists only while the switch
+`merge_requests` is on (ADR-1660, owner decision of 2026-12-18).
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from fastapi import Query
 
 from agent_hub.audit import query, verification
 from agent_hub.events.routes import parse_count
+from agent_hub.features import MERGE_REQUESTS
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.orgs import rights
@@ -48,7 +50,13 @@ def _verify(context: HubContext, user: UUID, org: UUID) -> dict[str, Any]:
         return verification.stored_verification(connection, context.signer.key_id, context.signer.public_key)
 
 
-@router.get("/v1/orgs/{org}/audit", auth="browser", right=("org:admin", "org:member"), read_resource="org.audit")
+@router.get(
+    "/v1/orgs/{org}/audit",
+    auth="browser",
+    right=("org:admin", "org:member"),
+    read_resource="org.audit",
+    query_features={"target": MERGE_REQUESTS},
+)
 async def get_audit(
     context: Context,
     principal: CurrentPrincipal,
@@ -62,13 +70,22 @@ async def get_audit(
     session: str | None = None,
     wg: str | None = None,
     on_behalf_of: str | None = None,
+    target: str | None = None,
     start: str | None = Query(default=None, alias="from"),
     end: str | None = Query(default=None, alias="to"),
 ) -> dict[str, Any]:
     org_id = path_id(org)
     count = parse_count(limit, query.LIST_DEFAULT, 1, query.LIST_MAX)
     filters = query.parse_filters(
-        {"action": action, "actor": actor, "task": task, "session": session, "wg": wg, "on_behalf_of": on_behalf_of}
+        {
+            "action": action,
+            "actor": actor,
+            "task": task,
+            "session": session,
+            "wg": wg,
+            "on_behalf_of": on_behalf_of,
+            "target": target,
+        }
     )
     window = query.parse_window(start, end)
     user = cast(UUID, principal.principal_id)

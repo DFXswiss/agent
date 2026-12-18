@@ -227,7 +227,7 @@
     },
     "merge_requests": {
       "environments": {
-        "dev": false,
+        "dev": true,
         "stg": false,
         "prd": false,
         "local": true
@@ -235,7 +235,15 @@
     },
     "merge_executor": {
       "environments": {
-        "dev": false,
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": false
+      }
+    },
+    "hub_pr_orchestration": {
+      "environments": {
+        "dev": true,
         "stg": false,
         "prd": false,
         "local": false

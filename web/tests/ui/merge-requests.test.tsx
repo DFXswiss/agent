@@ -679,6 +679,105 @@ describe('review findings of the merged head 1349635', () => {
     expect(t.client.of(`POST /v1/workgroups/${t.wg}/merge-grants/${id}/revoke`)).toHaveLength(0);
   });
 
+  it('names the grants of two persons without a known name apart when revoking', async () => {
+    const t = await taskWorld();
+    const first = '0193002d-0000-7000-8000-0000000000d1';
+    const second = '0193002d-0000-7000-8000-0000000000d2';
+    const grantOf = (id: string, person: string) => ({
+      id,
+      person_id: person,
+      repo: 'dfxswiss/agent',
+      base: 'develop',
+      release: false,
+      set_by: t.me.id,
+      set_at: TIME,
+    });
+    const grants = [
+      grantOf('0193002d-0000-7000-8000-0000000000e1', first),
+      grantOf('0193002d-0000-7000-8000-0000000000e2', second),
+    ];
+    t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants, cut: false, can_manage: true }));
+    t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => ({ frozen: false }));
+    serveManagers(t);
+    inProviders(
+      t,
+      <MergeGrantsSection org={t.org} wg={t.wg} admin={false} candidates={[first, second]} members={[]} />,
+    );
+    const menus = await screen.findAllByTestId('merge.grants.revoke.actions.more');
+    expect(menus).toHaveLength(2);
+    expect(menus[0]).toHaveAccessibleName(new RegExp(first));
+    expect(menus[1]).toHaveAccessibleName(new RegExp(second));
+    fireEvent.click(menus[1]!);
+    fireEvent.click(screen.getByTestId('merge.grants.revoke'));
+    expect(screen.getByTestId('merge.grants.revoke.question')).toHaveTextContent(second);
+    expect(screen.getByTestId('merge.grants.revoke.question')).not.toHaveTextContent(first);
+    // a submit of the form while it is not valid sends nothing
+    fireEvent.submit(screen.getByTestId('merge.grants.form'));
+    expect(t.client.of(`POST /v1/workgroups/${t.wg}/merge-grants`)).toHaveLength(0);
+  });
+
+  it('lets only the requester or an admin cancel, never on a request of the hub', async () => {
+    const t = await taskWorld();
+    const stranger = '0193002d-0000-7000-8000-0000000000f9';
+    // a reader who is no admin and cannot write the workgroup
+    act(() => t.store.update('me', (me) => ({ ...me, userId: stranger })));
+    let shown = request(t, { actor_id: stranger });
+    t.client.on(pullPath(t), () => row());
+    t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: [shown], cut: false }));
+    t.client.on(auditPath(t), () => ({ rows: [] }));
+    const first = renderSection(t);
+    await screen.findByTestId('merge.request.state');
+    expect(screen.getByTestId('merge.cancel.actions.more')).toBeVisible();
+    first.unmount();
+    for (const other of [request(t, { actor_kind: 'hub', actor_id: null }), request(t)]) {
+      shown = other;
+      const view = renderSection(t);
+      await screen.findByTestId('merge.request.state');
+      expect(screen.queryByTestId('merge.cancel.actions.more')).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it('sends nothing on a submit without the confirmation', async () => {
+    const t = await taskWorld();
+    serveEmpty(t);
+    renderSection(t);
+    fireEvent.submit(await screen.findByTestId('merge.form'));
+    expect(t.client.of(`POST ${requestsPath(t)}`)).toHaveLength(0);
+  });
+
+  it('drops the read after an ended request when the page closed meanwhile', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    for (const outcome of ['answer', 'failure'] as const) {
+      const t = await taskWorld();
+      let reads = 0;
+      let lists = 0;
+      let settle: () => void = () => undefined;
+      t.client.on(pullPath(t), () => {
+        reads += 1;
+        if (reads === 1) return row();
+        return new Promise((resolve, reject) => {
+          settle = () =>
+            outcome === 'answer' ? resolve(row({ head_sha: NEW_HEAD })) : reject(new HubError('unavailable', 503));
+        });
+      });
+      t.client.on(`GET ${requestsPath(t)}`, () => {
+        lists += 1;
+        const state = lists === 1 ? 'queued' : 'refused';
+        return { requests: [request(t, { id: OTHER_ID, actor_kind: 'hub', actor_id: null, state })], cut: false };
+      });
+      t.client.on(auditPath(t), () => ({ rows: [] }));
+      const view = renderSection(t);
+      expect(await screen.findByTestId('merge.request.state')).toHaveAttribute('data-state', 'queued');
+      await act(() => vi.advanceTimersByTimeAsync(5000));
+      await waitFor(() => expect(reads).toBe(2));
+      view.unmount();
+      await act(async () => settle());
+      // nothing is set on a closed page: no error, and the read is not repeated
+      expect(reads).toBe(2);
+    }
+  });
+
   it('tells two persons without a known name apart in the grant form', async () => {
     const t = await taskWorld();
     const first = '0193002d-0000-7000-8000-0000000000d1';

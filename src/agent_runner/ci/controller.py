@@ -32,8 +32,11 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    request of the repository itself (no fork) into `develop` whose head branch is not `develop`, `staging` or `main`,
    it reads each listed workflow at the head commit (`AppGitHub.workflow_inputs`) and dispatches it on the head branch
    (`AppGitHub.dispatch_light`) only when its `workflow_dispatch` declares the input `head`, passing exactly the inputs
-   it declares among `pr`, `head` and `base`; a workflow that already has a run on the head (`AppGitHub.light_started`)
-   is not dispatched again. A head moved after the dispatch is refused by the workflow's own first step. A failed read
+   it declares among `pr`, `head` and `base`; a workflow that already has a run on the head created since its Review 1
+   comment (`AppGitHub.light_started`, `AppGitHub.first_review_at`) is not dispatched again, and an older run there (an
+   earlier head's dispatch that landed on this commit and failed its head check) does not count. Right before each
+   dispatch the pull request's head is read again (`AppGitHub.head_of`): a moved head starts nothing more and marks
+   nothing. A head moved after the dispatch is refused by the workflow's own first step. A failed read
    or dispatch at GitHub is logged (`ci.github_failed call=gate`) and asked again on a later poll; a file the guard's
    schema refuses starts nothing. A repository without the key keeps step 1b unchanged.
 2. **A new head** is attributed (`attribution.attribute`, the runner's records of this device, else the hub's link of
@@ -397,7 +400,11 @@ class GitHub(Protocol):
 
     async def light_workflows(self, repository: Repository) -> tuple[str, ...] | None: ...
 
-    async def light_started(self, repository: Repository, workflow: str, sha: str) -> bool: ...
+    async def first_review_at(self, repository: Repository, number: int, sha: str) -> float | None: ...
+
+    async def light_started(self, repository: Repository, workflow: str, sha: str, since: float) -> bool: ...
+
+    async def head_of(self, repository: Repository, number: int) -> str | None: ...
 
     async def workflow_inputs(self, repository: Repository, workflow: str, sha: str) -> frozenset[str] | None: ...
 
@@ -1255,7 +1262,7 @@ class Controller:
         try:
             workflows = await self._light_of(repository)
             if workflows is not None:
-                return await self._light(repository, pull, known, workflows)
+                return await self._light(repository, pull, workflows)
             if not known and not await self.github.first_review(repository, pull.number, pull.head_sha):
                 return None
             if await self.github.gate_started(repository, pull.head_sha):
@@ -1280,29 +1287,37 @@ class Controller:
         self.light_config[repository.key] = (now, found)
         return found
 
-    async def _light(self, repository: Repository, pull: Pull, known: bool, workflows: tuple[str, ...]) -> str | None:
+    async def _light(self, repository: Repository, pull: Pull, workflows: tuple[str, ...]) -> str | None:
         """Step 1c of the module docstring (`light`): the light workflows of a repository without the gate, dispatched
         by the controller after the defect-free Review 1 comment of the current head. None when nothing is to be done
         now - the pull request is a fork's, targets another base than `develop` or comes from a long-lived branch
         (`light.refusal`; checked again on every poll, nothing read at GitHub), or no Review 1 comment of the head is
-        found. Else, per workflow in the configured order: `ran` when it has a run on the head already (a replay after a
-        restart or after a failed later dispatch starts nothing twice), `skipped` when its file at the head declares no
-        input `head` (or none at all), else the answer of the dispatch with exactly the inputs the file declares among
-        `pr`, `head` and `base`. The outcome names each, `light <workflow>=<outcome> ...`."""
+        found (`first_review_at`, read also for a head the controller follows, since its time is needed). Else, per
+        workflow in the configured order: `ran` when it has a run on the head created since that comment (a replay after
+        a restart or after a failed later dispatch starts nothing twice; a run created before it - an earlier head's
+        dispatch that landed on this commit after a push and failed its head check - does not count), `skipped` when its
+        file at the head declares no input `head` (or none at all), else the answer of the dispatch with exactly the
+        inputs the file declares among `pr`, `head` and `base`. Right before each dispatch the pull request's head is
+        read again (`head_of`): when it moved, nothing more is started and nothing is marked (`ci.light_moved`), and
+        the new head is judged on a later poll. The outcome names each, `light <workflow>=<outcome> ...`."""
         reason = light.refusal(same_repository=pull.same_repository, base_ref=pull.base_ref, head_ref=pull.head_ref)
         if reason is not None or pull.head_ref is None:
             return None
-        if not known and not await self.github.first_review(repository, pull.number, pull.head_sha):
+        reviewed_at = await self.github.first_review_at(repository, pull.number, pull.head_sha)
+        if reviewed_at is None:
             return None
         outcomes: list[str] = []
         for workflow in workflows:
-            if await self.github.light_started(repository, workflow, pull.head_sha):
+            if await self.github.light_started(repository, workflow, pull.head_sha, reviewed_at):
                 outcomes.append(f"{workflow}=ran")
                 continue
             declared = await self.github.workflow_inputs(repository, workflow, pull.head_sha)
             if declared is None or light.REQUIRED_INPUT not in declared:
                 outcomes.append(f"{workflow}=skipped")
                 continue
+            if await self.github.head_of(repository, pull.number) != pull.head_sha:
+                self.log(f"ci.light_moved number={pull.number} sha={pull.head_sha[:12]}")
+                return None
             inputs = light.inputs_for(declared, number=pull.number, head=pull.head_sha, base=pull.base_ref)
             answer = await self.github.dispatch_light(repository, workflow, pull.head_ref, inputs)
             outcomes.append(f"{workflow}={answer}")

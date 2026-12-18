@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-merge-managers-post.response.json",
+  "title": "POST /v1/orgs/{org}/merge-managers response",
+  "description": "Body of a successful response to POST /v1/orgs/{org}/merge-managers (ADR-1660, owner decision of 2026-12-18): the merge manager, new or the same live one.",
+  "$ref": "objects.json#/$defs/merge_manager"
+}
