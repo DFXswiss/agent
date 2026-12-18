@@ -224,6 +224,10 @@ describe('workgroup screen', () => {
     expect(await screen.findByTestId('whiteboard.title')).toHaveTextContent('Whiteboard of Workgroup');
     const levels = screen.getAllByTestId('whiteboard.level');
     expect(levels.map((level) => level.dataset.level)).toEqual(['org', w.wg, w.research]);
+    // each level a touch target of 44 px below md, the segmented control's 36 px from md (06-web.md section 12.3a)
+    for (const level of levels) {
+      expect(level.className.split(' ')).toEqual(expect.arrayContaining(['min-h-11', 'md:min-h-9']));
+    }
     expect(screen.getByTestId('whiteboard.readonly')).toBeInTheDocument();
     fireEvent.click(levels[1]!);
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${w.org}/w/${w.wg}/whiteboard`));

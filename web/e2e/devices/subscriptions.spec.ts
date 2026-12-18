@@ -573,10 +573,12 @@ test('the readings show once, in their category on three levels, sorted, with an
   await expect(page.getByTestId('subscriptions.overview.figure.free')).toContainText('10.6%');
   await expect(page.getByTestId('subscriptions.history')).toBeVisible();
   await expect(page).toHaveURL(/\/subscriptions$/);
-  const row = page.getByTestId('subscriptions.row');
+  // the card table "Subscriptions" of the landing page (the DFX Work design): one row per subscription
+  const row = page.getByTestId('subscriptions.list.row');
   await expect(row).toHaveCount(1);
   await expect(row.getByTestId('subscriptions.row.state')).toHaveText('usable');
-  await expect(row.getByTestId('subscriptions.row.free')).toHaveText('net 10.6% free');
+  // the share with its bar, whose image names the rounded share
+  await expect(row.getByTestId('subscriptions.row.free')).toContainText('net 10.6% free');
   await expect(row.getByTestId('subscriptions.row.when')).toContainText('Reset in');
   await page.screenshot({ path: info.outputPath('landing.png'), fullPage: true });
   expect(await layoutProblems(page)).toEqual([]);

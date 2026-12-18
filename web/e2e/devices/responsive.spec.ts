@@ -69,10 +69,10 @@ test('every signed-in route passes the layout, touch-target and accessibility ch
   const routes: [string, string][] = [
     [`/o/${user.org}`, 'home.screen'],
     // the calm pages of the tasks (ADR-796): the start page with "New task with agent" opened, the sub-page of the
-    // situations with one shown, the landing pages of the tasks and their full lists
+    // situations with one shown, the one Tasks page (both addresses) and the workgroup's landing page and full list
     [`/o/${user.org}?new=1`, 'composer.prompt'],
     [`/o/${user.org}/situation?show=working`, 'attention.item'],
-    [`/o/${user.org}/tasks`, 'tasks.landing'],
+    [`/o/${user.org}/tasks`, 'tasks.overview'],
     [`/o/${user.org}/tasks/all`, 'tasks.overview'],
     [`/o/${user.org}/w/${wg}`, 'tasks.screen'],
     [`/o/${user.org}/w/${wg}?new=1`, 'composer.prompt'],

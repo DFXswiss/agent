@@ -372,8 +372,8 @@ describe('Segmented', () => {
     const list = screen.getByTestId('view.list');
     expect(list).toHaveAttribute('aria-pressed', 'true');
     expect(list.className).toContain('bg-white');
-    // 40 px from md, 44 px below (with the track's inset)
-    expect(list.className).toContain('min-h-10');
+    // 40 px from md (with the track's inset); below md each button is a touch target of 44 px itself
+    expect(list.className.split(' ')).toContain('min-h-11');
     expect(list.className).toContain('md:min-h-9');
     fireEvent.click(screen.getByTestId('view.board'));
     expect(screen.getByTestId('view.board')).toHaveAttribute('aria-pressed', 'true');
@@ -541,6 +541,24 @@ describe('ShortId', () => {
     await act(async () => fireEvent.click(button));
     expect(copy).toHaveBeenCalledWith(id);
     expect(screen.getByTestId('calm.id.status')).toHaveTextContent('ID copied');
+  });
+
+  it('names an ID without a separator after its shown characters with them as a word of their own', async () => {
+    const copy = vi.fn(async () => undefined);
+    const id = '6a1APo3UAKdJqOyPp3L5qg';
+    mount(<ShortId id={id} copy={copy} />);
+    const button = screen.getByRole('button', { name: 'Copy the ID 6a1APo3U AKdJqOyPp3L5qg' });
+    expect(button).toHaveTextContent(/^6a1APo3U$/);
+    expect(button).toHaveAttribute('title', id);
+    expect(button.className.split(' ')).not.toContain('md:min-h-6');
+    await act(async () => fireEvent.click(button));
+    expect(copy).toHaveBeenCalledWith(id);
+  });
+
+  it('keeps a dense table row: 44 px below md, a 24 px target inside its row from md', () => {
+    mount(<ShortId id="0190f000-0000-7000-8000-0000000000dd" dense />);
+    const classes = screen.getByTestId('calm.id').className.split(' ');
+    expect(classes).toEqual(expect.arrayContaining(['-my-3', 'min-h-11', 'md:my-0', 'md:min-h-6']));
   });
 });
 

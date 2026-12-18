@@ -6,7 +6,8 @@
 // stay focusable and ignore activation (`busy`: a disabled control would drop the focus).
 //
 // Its look is the segmented control of the DFX Work design (06-web.md section 12.3a, "Segmented control"): the buttons
-// on a sunken track with an inset of 2 px, the chosen one raised on the surface; 40 px high from `md`, 44 px below. It
+// on a sunken track with an inset of 2 px, the chosen one raised on the surface; 40 px high from `md`, and below `md`
+// each button itself a touch target of 44 px (06-web.md section 12.1; the track then 48 px). It
 // is as wide as its labels and never stretched to its container, also on a phone and inside a grid or a flex row
 // (`fill` is the one exception, the board's column chooser). `Segmented` of `ui/calm` is this switch.
 import type { ReactNode } from 'react';
@@ -15,7 +16,7 @@ import type { ReactNode } from 'react';
 const TRACK = 'inline-flex w-max max-w-full shrink-0 grow-0 self-start rounded bg-gray-100 p-0.5';
 /** A button of the segmented control; the chosen one stands raised on the surface. */
 const SEGMENT =
-  'inline-flex min-h-10 min-w-[88px] items-center justify-center whitespace-nowrap rounded-[6px] px-4 text-sm ' +
+  'inline-flex min-h-11 min-w-[88px] items-center justify-center whitespace-nowrap rounded-[6px] px-4 text-sm ' +
   'font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-9';
 
 export function ToggleGroup<T extends string>({

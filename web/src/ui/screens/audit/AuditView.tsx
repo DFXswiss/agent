@@ -504,7 +504,7 @@ export function agentActorText(t: T, agent: AgentActor, label: string | null, pe
 /** A value of the audit that is an ID: shortened to its first characters in the monospace, the whole ID on hover and
  *  copied on a click (`ShortId`); never a raw UUID in the text of a row. */
 function IdValue({ id }: { readonly id: string }) {
-  return <ShortId id={id} testId="audit.row.id" />;
+  return <ShortId id={id} testId="audit.row.id" dense />;
 }
 
 /** The details of a row as `name=value` pairs; `short`: an ID among the values shortened to its first eight characters
@@ -656,11 +656,14 @@ function useAuditColumns(org: string, now: () => number): readonly Column<AuditI
                 <span className="inline-flex min-w-0 flex-nowrap items-center gap-x-2" data-testid="audit.row.target">
                   {item.target ?? (
                     <>
-                      <span>{row.target_kind}</span>
+                      {/* the kind gives way in a narrow cell, so the ID's copy control keeps its whole width */}
+                      <span className="min-w-0 truncate">{row.target_kind}</span>
                       {row.target_id !== null && (
                         <>
                           {' '}
-                          <IdValue id={row.target_id} />
+                          <span className="shrink-0">
+                            <IdValue id={row.target_id} />
+                          </span>
                         </>
                       )}
                     </>
@@ -669,7 +672,8 @@ function useAuditColumns(org: string, now: () => number): readonly Column<AuditI
               )}
               {task !== null && (
                 <Link
-                  className="min-w-0 hover:underline"
+                  // a target of at least 24 px beside the ID's copy control (WCAG 2.5.8; its line keeps 20 px)
+                  className="-my-0.5 inline-block min-w-0 py-0.5 hover:underline"
                   to={`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}`}
                   data-testid="audit.row.task"
                 >

@@ -90,7 +90,8 @@ test('a question waits under "Waiting for an answer" and is answered from the pa
   await expect(page.getByTestId('shell.badge.attention')).toHaveCount(0);
   await visit(page, `/o/${user.org}/t/${task}`);
   await openChat(page); // the plain link opens "Details" (ADR-105 addendum of 2026-12-02); the prompts are in the chat
-  await expect(page.getByTestId('chat.prompt.text').last()).toHaveText('Version 2.4');
+  // the chat shows its newest item first (the DFX Work design)
+  await expect(page.getByTestId('chat.prompt.text').first()).toHaveText('Version 2.4');
 });
 
 test('an approval is given with a comment and starts with exactly "Approved."', async ({ page, baseURL }) => {
@@ -109,7 +110,7 @@ test('an approval is given with a comment and starts with exactly "Approved."', 
   await expect(page.getByTestId('attention.group.situation:answer').getByTestId('attention.item')).toHaveCount(0);
   await visit(page, `/o/${user.org}/t/${task}`);
   await openChat(page); // the plain link opens "Details" (ADR-105 addendum of 2026-12-02); the prompts are in the chat
-  await expect(page.getByTestId('chat.prompt.text').last()).toHaveText(/^Approved\.\s+Only after 18:00$/);
+  await expect(page.getByTestId('chat.prompt.text').first()).toHaveText(/^Approved\.\s+Only after 18:00$/);
 });
 
 test('a missing connection, a refused action and a failed session show under their tiles with the next step', async ({

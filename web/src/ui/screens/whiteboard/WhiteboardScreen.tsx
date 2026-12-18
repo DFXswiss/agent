@@ -55,7 +55,7 @@ export function WhiteboardScreen() {
             key={level.id}
             to={level.to}
             end
-            className="inline-flex min-h-10 shrink-0 items-center justify-center whitespace-nowrap rounded-[6px] px-4 text-sm font-medium text-gray-600 hover:text-gray-900 aria-[current=page]:bg-white aria-[current=page]:text-gray-900 aria-[current=page]:shadow-sm md:min-h-9"
+            className="inline-flex min-h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-[6px] px-4 text-sm font-medium text-gray-600 hover:text-gray-900 aria-[current=page]:bg-white aria-[current=page]:text-gray-900 aria-[current=page]:shadow-sm md:min-h-9"
             data-testid="whiteboard.level"
             data-level={level.id}
           >

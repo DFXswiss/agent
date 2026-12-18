@@ -130,6 +130,10 @@ describe('audit view', () => {
     expect(first.getByTestId('audit.row.actor')).toHaveTextContent('Ada');
     expect(first.getByTestId('audit.row.result')).toHaveTextContent('Passed');
     expect(first.getByTestId('audit.row.target')).toHaveTextContent('event e1');
+    // in a narrow cell the kind gives way, and the ID's copy control is a 24 px target inside its row from md
+    expect(first.getByTestId('audit.row.target').firstElementChild).toHaveClass('min-w-0', 'truncate');
+    expect(first.getByTestId('audit.row.id')).toHaveClass('md:my-0', 'md:min-h-6');
+    expect(first.getByTestId('audit.row.task')).toHaveClass('inline-block', 'py-0.5');
     expect(first.getByTestId('audit.row.wg')).toHaveTextContent(/^Default$/);
     expect(first.getByTestId('audit.row.task')).toHaveTextContent('Fix the build');
     // the details and the referenced event in the row's dialog (the design: no column of code)

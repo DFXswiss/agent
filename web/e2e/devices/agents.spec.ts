@@ -15,9 +15,9 @@ import { automaticName } from '../../src/core/agents/name';
 import { test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
 import { openDetail, openSituations } from '../helpers/home.ts';
-import { layoutProblems, MIN_TARGET } from '../helpers/layout-checks.ts';
+import { layoutProblems, MIN_TARGET, touchViewport } from '../helpers/layout-checks.ts';
 import { operation } from '../helpers/operations.ts';
-import { freshUser, openChat, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
+import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 import { navigateInApp, visit } from '../helpers/whiteboard.ts';
 
@@ -50,8 +50,10 @@ async function subagent(session: string, purpose: string): Promise<string> {
 
 const agentRow = (page: Page, task: string) => page.locator(`[data-testid="agents.item"][data-task="${task}"]`);
 
-/** The height of each visible element of `testIds` is at least `MIN_TARGET`. */
+/** The height of each visible element of `testIds` is at least `MIN_TARGET` below `md` (from `md` the design's sizes
+ *  apply, 06-web.md section 12.3a). */
 async function targetsFit(page: Page, testIds: readonly string[]): Promise<void> {
+  if (!touchViewport(page)) return;
   for (const id of testIds) {
     const box = await page.getByTestId(id).first().boundingBox();
     expect(box, id).not.toBeNull();
@@ -170,7 +172,8 @@ test('renames an agent, keeps the name across a reload and names the agents as a
   await expect(page.getByTestId('task.agent.rename.input')).toHaveCount(0);
   // the hub stores the sealed event: the name comes back after a reload (the task row names the event)
   await visit(page, `/o/${user.org}/t/${task}`);
-  await openChat(page); // the task's header is on every tab but "Claude Code"; the chat shows the agent's name too
+  // the agent's name stands in the card "Agent" of the tab "Details" (the DFX Work design)
+  await page.getByTestId('task.tabs.details').click();
   await expect(page.getByTestId('task.agent.name')).toHaveText('Report writer');
   // back to the automatic name and to a given one again
   await page.getByTestId('task.agent.rename').click();
@@ -205,7 +208,9 @@ test('renames an agent, keeps the name across a reload and names the agents as a
   // the filter "On behalf of" goes into the URL and the hub's query
   const requested: string[] = [];
   page.on('request', (request) => requested.push(request.url()));
-  await page.getByTestId('audit.filter.more').locator('summary').click();
+  // "More filters" stands open while one of its filters is set (here the task of the address)
+  const more = page.getByTestId('audit.filter.more');
+  if ((await more.getAttribute('open')) === null) await more.locator('summary').click();
   await page.getByTestId('audit.filter.on_behalf_of').selectOption(api.userId);
   await expect(page).toHaveURL(new RegExp(`on_behalf_of=${api.userId}`));
   await expect
