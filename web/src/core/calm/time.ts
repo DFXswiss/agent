@@ -63,6 +63,43 @@ export function relativeTime(epochMs: number, { locale, timeZone, now }: TimeOpt
   return format.format(sign * Math.floor(count / 365), 'year');
 }
 
+const clockFormats = new Map<string, Intl.DateTimeFormat>();
+const weekdayFormats = new Map<string, Intl.DateTimeFormat>();
+
+/**
+ * A time of day as the design's clock writes it (the prototype's `quotaClock`): `14:05` today, the next day's word in
+ * front tomorrow ("Tomorrow 14:05", "Morgen 14:05", by `Intl.RelativeTimeFormat`), the short weekday within the week
+ * around today ("Mon 14:05", "Mo. 14:05"), the date beyond it (`08.12.2026 14:05`); the zone and the clock from the
+ * caller.
+ */
+export function dayClock(epochMs: number, { locale, timeZone, now }: TimeOptions): string {
+  const key = `${locale} ${timeZone}`;
+  const time = cached(
+    clockFormats,
+    key,
+    () => new Intl.DateTimeFormat(locale, { timeZone, hourCycle: 'h23', hour: '2-digit', minute: '2-digit' }),
+  ).format(epochMs);
+  const days = dayNumber(epochMs, timeZone) - dayNumber(now, timeZone);
+  if (days === 0) return time;
+  if (days === 1) {
+    const word = cached(
+      relativeFormats,
+      locale,
+      () => new Intl.RelativeTimeFormat(locale, { numeric: 'auto', style: 'short' }),
+    ).format(1, 'day');
+    return `${word.charAt(0).toLocaleUpperCase(locale)}${word.slice(1)} ${time}`;
+  }
+  if (Math.abs(days) < 7) {
+    const weekday = cached(
+      weekdayFormats,
+      key,
+      () => new Intl.DateTimeFormat(locale, { timeZone, weekday: 'short' }),
+    ).format(epochMs);
+    return `${weekday} ${time}`;
+  }
+  return `${exactDate(epochMs, { locale, timeZone })} ${time}`;
+}
+
 /** The exact local date and time of a relative label, to the minute (`08.12.2026, 14:05`). */
 export function exactTime(epochMs: number, { locale, timeZone }: Pick<TimeOptions, 'locale' | 'timeZone'>): string {
   return cached(

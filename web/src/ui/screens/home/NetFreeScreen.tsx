@@ -34,7 +34,8 @@ import { startDevicesOn } from '../../../core/monitoring/start-switch';
 import { overviewCounts } from '../../../core/subscriptions/overview-view';
 import { DEFAULT_HISTORY_RANGE } from '../../../core/subscriptions/summary';
 import { Overview } from '../../calm/Overview';
-import { formatClock, localTimeZone } from '../../../core/i18n';
+import { dayClock } from '../../../core/calm/time';
+import { localTimeZone } from '../../../core/i18n';
 import { useChartCode } from '../../charts/Chart';
 import { newTaskTarget } from '../../../core/tasks/send';
 import { useDirectory, useOrgView } from '../tasks/hooks';
@@ -149,14 +150,15 @@ export function HomeNetFreeScreen() {
             {t('subscriptions.availability')}
           </h2>
           {/* the time the figures stand for beside the title (the prototype's `quotaClock(0)`): the hub's clock the
-              summary was computed at (`Summary.at`), as a time of day in the reader's zone */}
+              summary was computed at (`Summary.at`), as the design's clock in the reader's zone (`dayClock`: the time
+              today, "Tomorrow" or the weekday in front otherwise) */}
           {computedAt !== null && (
             <time
               className="font-mono text-xs text-gray-500"
               dateTime={new Date(computedAt).toISOString()}
               data-testid="home.netfree.availability.at"
             >
-              {formatClock(computedAt, { locale, timeZone: localTimeZone(), now: state.now })}
+              {dayClock(computedAt, { locale, timeZone: localTimeZone(), now: state.now })}
             </time>
           )}
           <span className="ml-auto flex items-center gap-2">{subscriptionsLink}</span>
