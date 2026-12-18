@@ -1,5 +1,5 @@
-"""`telegram status|connect|link|unlink|disconnect`: the user's own Telegram bot of the hosted orchestrator (ADR-706;
-twin of `web/src/core/credentials/telegram.ts`, settings section "Telegram").
+"""`telegram status|connect|link|unlink|disconnect|test`: the user's own Telegram bot of the hosted orchestrator
+(ADR-706; twin of `web/src/core/credentials/telegram.ts`, settings section "Telegram").
 
 The bot is the credential record `telegram_bot` (`contracts/credentials/telegram_bot.json`), sealed under the user's
 `CK` like every record (`credentials.put_record`/`read_record`, the body check `credentials.valid_telegram_bot`); the
@@ -40,6 +40,11 @@ user as well (none is in `relay.SESSION_REFUSED`).
   again, so a concurrent link is never lost. The write names the stored bot again, so a bot another account's claim
   holds meanwhile is `bot_in_use`, as for `connect`.
 - `telegram disconnect`: `DELETE /v1/me/credentials/telegram_bot` (a missing record counts as done).
+- `telegram test`: `POST /v1/me/telegram/test` (ADR-1495 section 4): the hub orders one test message
+  `Testnachricht: Monitor-Meldungen kommen an.`, which the user's hosted orchestrator passes on to the linked chats as
+  the monitors' dead-man alert goes (the hub places its session again when it has ended); answers `{message_id,
+  ordered}` (`ordered` false while a test message is still open); `no_device` with reason `no_orchestrator` without a
+  hosted orchestrator.
 """
 
 from __future__ import annotations
@@ -301,6 +306,24 @@ def disconnect(account: Account, _args: Any, _context: Context) -> dict[str, Any
     return {"status": "disconnected"}
 
 
+TEST_PATH = "/v1/me/telegram/test"
+
+
+def test(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
+    """`telegram test` (module docstring): `POST /v1/me/telegram/test`; the hub's `409 conflict` with reason
+    `no_orchestrator` is `no_device` with that reason (as `telegram link` without an orchestrator)."""
+    try:
+        answer = account.call("POST", TEST_PATH, {})
+    except PlatformError as error:
+        if error.fields.get("hub_error") == "conflict" and error.detail.get("reason") == "no_orchestrator":
+            raise PlatformError("no_device", reason="no_orchestrator") from None
+        raise
+    message, ordered = answer.get("message_id"), answer.get("ordered")
+    if not isinstance(message, str) or not isinstance(ordered, bool):
+        raise PlatformError("hub_refused", reason="response_invalid")
+    return {"message_id": message, "ordered": ordered}
+
+
 # --- linking an account ---
 
 
@@ -434,4 +457,14 @@ def register(tree: Tree) -> None:
         writes=True,
         example="agent-platform telegram disconnect",
         words="telegram trennen löschen bot disconnect delete remove",
+    )
+    tree.command(
+        group,
+        "test",
+        test,
+        "send one test message of the monitors' alerts to the linked Telegram chats (at most one open at a time)",
+        writes=True,
+        example="agent-platform telegram test",
+        words="telegram test testnachricht monitor meldung alarm probe test message alert",
+        then="agent-platform telegram status",
     )

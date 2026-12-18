@@ -40,6 +40,12 @@ the owner's only channel, and nothing piles up for an orchestrator that may neve
   superseded). An owner whose orchestrator session is not live gets nothing yet: the notice waits (it is never
   dropped, rule E-66). A repeat of the report changes nothing. The device finds a notice at its next fetch; the
   report of a turn's end and the sweep also tell it at once (`devices_of`, the hint `notice_now`).
+- **The dead-man messages** (ADR-1495 section 2; `agent_hub.monitorops.messages`, channel `orchestrator`): the owner's
+  open messages are listed with the owner's notices, in the same order by their time, and reported with them (their
+  IDs in `covers`; the key of the prompt is the newest listed item, notice or message). They live in their own table:
+  a notice never supersedes a message and a message never supersedes a notice, so a `turn_end` never swallows a
+  `down` and the reverse; every listed message is set `delivered` with the report (`delivered`). While the owner's
+  orchestrator session is not live, the monitor sweep places it again (`agent_hub.monitorops.orchestrator`).
 
 Every function runs in the caller's transaction.
 """
@@ -59,13 +65,14 @@ from agent_hub.audit.chain import ACTING_AGENT, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
+from agent_hub.monitorops import messages
 from agent_hub.sessions.derive import FINAL
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit, audit_row
 
 Connection = psycopg.Connection[Any]
 TURN_END = "turn_end"
 EVENTS = ("degraded", "stale", "wake_cap", "cost_cap", "recovered", TURN_END)
-LIVE = ("sandbox_ready", "agent_starting", "prompt_delivering", "working", "idle", "suspended", "resuming")
+LIVE = messages.LIVE
 """The states of the orchestrator's main session in which its device can take a notice (as `monitor.store`)."""
 LIST_MAX = 100
 ACTIVE = (
@@ -257,17 +264,30 @@ _ON_DEVICE = (
 the states as a literal list, so the read probes the partial index `session_device_live` (hub migration
 `20261215221915_session_device_live`) instead of every session the device ever ran."""
 _NEWEST_PER_TASK = (
-    "SELECT n.id, n.task_id, t.number, n.event FROM (SELECT DISTINCT ON (task_id) id, task_id, event, ordered_at"
-    " FROM hub.monitor_notice WHERE owner_id = %s AND delivered_at IS NULL"
+    "SELECT n.id, n.task_id, t.number, n.event, n.ordered_at FROM (SELECT DISTINCT ON (task_id) id, task_id, event,"
+    " ordered_at FROM hub.monitor_notice WHERE owner_id = %s AND delivered_at IS NULL"
     " ORDER BY task_id, ordered_at DESC, id DESC) n JOIN hub.task t ON t.id = n.task_id"
     " ORDER BY n.ordered_at, n.id LIMIT %s"
 )
 """The newest undelivered notice of each of the owner's tasks, oldest first (it supersedes the older ones)."""
 
 
+def _item(session: UUID, row: tuple[Any, ...], text: str | None = None) -> tuple[Any, ...]:
+    """`(ordered_at, id, item)` of a listed notice or, with its `text`, a listed dead-man message."""
+    key, task, number, event, ordered_at = row
+    item = {
+        "notice_id": str(key),
+        "task_id": None if task is None else str(task),
+        "task_number": number,
+        "event": event,
+        "session_id": str(session),
+    }
+    return ordered_at, key, item if text is None else {**item, "text": text}
+
+
 def listed(connection: Connection, device: UUID) -> list[dict[str, Any]]:
-    """The notices this device is to hand to an owner's hosted orchestrator, one prompt per session (module
-    docstring)."""
+    """The notices and dead-man messages this device is to hand to an owner's hosted orchestrator, one prompt per
+    session, oldest first (module docstring)."""
     owners = connection.execute(_ON_DEVICE, (device,)).fetchall()
     found: list[dict[str, Any]] = []
     for (owner,) in owners:
@@ -275,24 +295,26 @@ def listed(connection: Connection, device: UUID) -> list[dict[str, Any]]:
         if session is None or session[1] != device:
             continue
         rows = connection.execute(_NEWEST_PER_TASK, (owner, LIST_MAX)).fetchall()
-        found += [
-            {
-                "notice_id": str(notice),
-                "task_id": str(task),
-                "task_number": number,
-                "event": event,
-                "session_id": str(session[0]),
-            }
-            for notice, task, number, event in rows
-        ]
+        items = [_item(session[0], row) for row in rows]
+        for message, task, number, event, text, ordered_at in messages.orchestrator_open(connection, owner, LIST_MAX):
+            items.append(_item(session[0], (message, task, number, event, ordered_at), text))
+        found += [item for _at, _key, item in sorted(items, key=lambda entry: (entry[0], entry[1]))[:LIST_MAX]]
     return found[:LIST_MAX]
 
 
 def serving_of(connection: Connection, notice: UUID) -> tuple[UUID, UUID] | None:
-    """The hosted orchestrator's live main session and its device that are to take the notice now (None while the
-    owner's orchestrator is not live, or for an unknown notice)."""
+    """The hosted orchestrator's live main session and its device that are to take the notice or dead-man message now
+    (None while the owner's orchestrator is not live, or for an unknown ID)."""
     found = connection.execute("SELECT owner_id FROM hub.monitor_notice WHERE id = %s", (notice,)).fetchone()
-    return None if found is None else _serving(connection, found[0])
+    owner = found[0] if found is not None else messages.orchestrator_owner(connection, notice)
+    return None if owner is None else _serving(connection, owner)
+
+
+def owner_devices(connection: Connection, owner: UUID) -> list[UUID]:
+    """The device that is to hand the owner's notices and dead-man messages now (none while the owner's orchestrator
+    is not live)."""
+    serving = _serving(connection, owner)
+    return [] if serving is None else [serving[1]]
 
 
 def devices_of(connection: Connection, notice: UUID) -> list[UUID]:
@@ -313,12 +335,13 @@ def _serving(connection: Connection, owner: UUID) -> tuple[UUID, UUID] | None:
 
 
 def delivered(connection: Connection, key: UUID, listed_ids: list[UUID], device: UUID, now: datetime) -> None:
-    """The device that serves the owner's hosted orchestrator delivered the listed notices `listed_ids` of one owner as
-    one prompt; `key` is the newest of them (the path of the report). Each one is delivered with the older undelivered
-    notices of its task it superseded (module docstring). The caller checked that the key's owner's live orchestrator
-    session is the device's (`agent_hub.notices.monitor.outcome`, `serving_of`). `404 not_found` for an unknown notice,
-    notices of several owners or a key outside the list; a repeat changes nothing; audited `monitor.notice` per listed
-    notice."""
+    """The device that serves the owner's hosted orchestrator delivered the listed notices and dead-man messages
+    `listed_ids` of one owner as one prompt; `key` is the newest of them (the path of the report). Each notice is
+    delivered with the older undelivered notices of its task it superseded, each message on its own (module
+    docstring). The caller checked that the key's owner's live orchestrator session is the device's
+    (`agent_hub.notices.monitor.outcome`, `serving_of`). `404 not_found` for an unknown ID, items of several owners or a
+    key outside the list; a repeat changes nothing; audited `monitor.notice` per listed notice and `monitor.message`
+    per listed message."""
     ids = sorted(set(listed_ids))
     found = connection.execute(
         "SELECT n.id, n.owner_id, n.delivered_at, n.event, n.ordered_at, t.id, t.org_id, t.wg_id, t.owner_id, t.state,"
@@ -326,20 +349,26 @@ def delivered(connection: Connection, key: UUID, listed_ids: list[UUID], device:
         " ORDER BY n.ordered_at, n.id FOR UPDATE OF n",
         (ids,),
     ).fetchall()
-    owners = {row[1] for row in found}
-    if key not in ids or len(found) != len(ids) or len(owners) != 1:
+    held = messages.orchestrator_rows(connection, ids)
+    owners = {row[1] for row in found} | {row[1] for row in held}
+    if key not in ids or len(found) + len(held) != len(ids) or len(owners) != 1:
         raise HubError("not_found")
     listed = [row for row in found if row[2] is None]
-    if not listed:
+    open_messages = [row[0] for row in held if row[2] is None]
+    if not listed and not open_messages:
         unchanged()
         return
-    values = ([row[0] for row in listed], [row[5] for row in listed], [row[4] for row in listed], listed[0][1])
-    taken = Counter(row[0] for row in connection.execute(_DELIVER, (*values, now, device)).fetchall())
-    actor = Actor("device", device)
     rows = []
-    for notice, _owner, _delivered_at, event, _ordered_at, *task_row in listed:
-        detail = {"notice_id": str(notice), "event": event, "delivery_id": str(key), "superseded": taken[notice] - 1}
-        rows.append(audit_row(actor, "monitor.notice", TaskRow(*task_row), now, detail=detail, device_id=device))
+    if listed:
+        values = ([row[0] for row in listed], [row[5] for row in listed], [row[4] for row in listed], listed[0][1])
+        taken = Counter(row[0] for row in connection.execute(_DELIVER, (*values, now, device)).fetchall())
+        actor = Actor("device", device)
+        for notice, _owner, _delivered_at, event, _ordered_at, *task_row in listed:
+            superseded = taken[notice] - 1
+            detail = {"notice_id": str(notice), "event": event, "delivery_id": str(key), "superseded": superseded}
+            rows.append(audit_row(actor, "monitor.notice", TaskRow(*task_row), now, detail=detail, device_id=device))
+    if open_messages:
+        rows += messages.orchestrator_delivered(connection, open_messages, device, key, now)
     append_audits(connection, rows)  # one lock and one insert for every row (ADR-1191, ADR-1316 P4)
 
 

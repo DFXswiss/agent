@@ -76,19 +76,22 @@ def devices(
 
 
 NOTICES = (
-    f"SELECT DISTINCT h.task_id FROM {HOSTED_ROWS} h WHERE h.task_id = ANY(%s::uuid[]) AND EXISTS"
+    f"SELECT DISTINCT h.task_id FROM {HOSTED_ROWS} h WHERE h.task_id = ANY(%s::uuid[]) AND (EXISTS"
     " (SELECT 1 FROM hub.monitor_notice n WHERE n.owner_id = h.user_id AND n.delivered_at IS NULL)"
+    " OR EXISTS (SELECT 1 FROM hub.monitor_message m WHERE m.owner_id = h.user_id AND m.channel = 'orchestrator'"
+    " AND m.outcome IS NULL))"
 )
-"""The tasks of hosted orchestrators whose owner has a notice not yet delivered (`monitor_work`; the index
-`monitor_notice_open`)."""
+"""The tasks of hosted orchestrators whose owner has a notice not yet delivered or an open orchestrator message of
+ADR-1495 (`monitor_work`; the indexes `monitor_notice_open` and `monitor_message_orchestrator_open`)."""
 
 
 def monitor_work(connection: Connection, task_ids: Sequence[UUID], now: datetime) -> set[UUID]:
     """Those of `task_ids` whose monitor holds work for the task's main session (ADR-940): a wake not yet delivered,
     or a run that is due (`agent_hub.monitorops.placement.due`), only while the monitor's mode is on and the task
-    open; or, for the task of an owner's hosted orchestrator, a notice of the owner's monitors not yet delivered
-    (`agent_hub.monitorops.notices.listed`). A device below the minimum gets none of them (`agent_hub.monitor.store`,
-    `agent_hub.monitor.device_state`, `agent_hub.notices.routes`), so such work counts like a pending prompt."""
+    open; or, for the task of an owner's hosted orchestrator, a notice of the owner's monitors not yet delivered or an
+    open orchestrator message (`agent_hub.monitorops.notices.listed`, `NOTICES`). A device below the minimum gets
+    none of them (`agent_hub.monitor.store`, `agent_hub.monitor.device_state`, `agent_hub.notices.routes`), so such
+    work counts like a pending prompt."""
     if not task_ids:
         return set()
     wanted = [str(task) for task in task_ids]
