@@ -434,14 +434,9 @@ def _steady(keys: Keys, writer: Actor, task: str, sessions: list[str]) -> dict[s
 
 
 def _bound(figures: dict[str, tuple[list[float], float, float]], report: str) -> None:
-    """The calls that hold the bound on the base's own code hold it (the others do not there either: the pull request
-    text names the figures)."""
-    bound_calls = {
-        name: times
-        for name, (times, _rows, _audits) in figures.items()
-        if name.startswith(("PUT /v1/tasks/{task}/fields", "POST /v1/tasks", "placement"))
-    }
-    assert all(max(times) < BOUND_MS for times in bound_calls.values()), report
+    """Every measured call holds the bound, every single request of it (ADR-1191 section 2): the decisions of many
+    live sessions run their reads once per pass (`agent_hub.models.access.Pass.shared`), so no call is left out."""
+    assert all(max(times) < BOUND_MS for times, _rows, _audits in figures.values()), report
 
 
 @pytest.mark.usefixtures("bound")

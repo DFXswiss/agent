@@ -1,6 +1,6 @@
 """Merge requests, merge grants and the merge freeze in the agent tool (ADR-1660 of the hub-only merge series, the
 client side in contracts/changes/HUB-MERGE-REQUESTS.md; the twin of the web client's merge views): `merge target|
-request|list|show|cancel` and `merge grants|grant-set|grant-revoke|freeze`.
+request|list|show|cancel`, `merge grants|grant-set|grant-revoke|freeze` and `merge managers|manager-set|manager-end`.
 
 The hub alone decides and carries out every merge (ADR-1433, ADR-1660). A person asks it to merge exactly one head of
 one pull request; the tool never calls GitHub, never merges and computes no state, reason or right: it prints what the
@@ -17,12 +17,18 @@ hub answered (KONZEPT E-58).
 - **Replays.** Every request carries an `idempotency_key` (`--key`, else a new one): the same person with the same key
   and the same target gets the first request back, so a repeated command never asks twice.
 - **Refusals of the hub.** A `409 conflict` names its `reason` (`stale_head`, `base_mismatch`, `not_open`, `frozen`,
-  `duplicate`, `idempotency_mismatch`), a `403 forbidden` its `reason` (`no_grant`) when the hub names one; every
+  `duplicate`, `idempotency_mismatch`), a `403 forbidden` its `reason` (`no_grant`, `not_merge_manager`) when the hub
+  names one; every
   other refusal comes as it is (`mode_needs_instruction`, `not_found`, `request_invalid`).
 - **Live progress.** `merge show --follow` reads the request again every `FOLLOW_SECONDS` until it ended or `--timeout`
   seconds passed; it reads the hub only, never GitHub.
-- **Grants and freeze.** Who may set a grant or freeze merges is the hub's decision (ADR-1660: an admin of the
-  organization, never a session); the tool refuses nothing on its own. The freeze holds no text.
+- **Grants, freeze and managers.** Who may set a grant or freeze merges is the hub's decision: a merge manager of the
+  organization, a dedicated right (the owner's decision of 2026-12-18, amending ADR-1660), never a session; an admin
+  appoints and ends merge managers (`merge managers|manager-set|manager-end`). The hub says with `can_manage` whether
+  the caller manages; the tool refuses nothing on its own and shows `not_merge_manager` as the hub's refusal. The
+  freeze holds no text.
+- **History.** `merge show` reads the decision history from the organization's audit, filtered by the hub to the
+  request itself (`target`), from its creation on.
 - **Forms.** The fields the tool reads are checked; fields it does not know are kept as they came, so a later field
   of the hub breaks no client (the hub's contract: contracts/changes/ADR-1660.md).
 """
@@ -110,7 +116,7 @@ def refusal(error: PlatformError) -> PlatformError:
     reason = detail.get("reason")
     if code == "conflict" and reason in CONFLICT_REASONS:
         return PlatformError("hub_refused", hub_error=code, status=status, reason=reason)
-    if code == "forbidden" and reason == "no_grant":
+    if code == "forbidden" and reason in ("no_grant", "not_merge_manager"):
         return PlatformError("hub_refused", hub_error=code, status=status, reason=reason)
     return error
 
@@ -250,7 +256,37 @@ def freeze_of(answer: object) -> dict[str, Any]:
     get = answer.get
     if not (get("set_by") is None or _is_id(get("set_by"))) or not (get("set_at") is None or _is_time(get("set_at"))):
         raise unverified("response_invalid")
-    return dict(answer)
+    return {**answer, **_can_manage(answer)}
+
+
+def _can_manage(answer: dict[str, Any]) -> dict[str, bool]:
+    """The hub's `can_manage` of an answer (the caller is a live merge manager of the organization), or nothing for a
+    hub before the merge-manager right; `response_invalid` for another value."""
+    if "can_manage" not in answer:
+        return {}
+    if not isinstance(answer["can_manage"], bool):
+        raise unverified("response_invalid")
+    return {"can_manage": answer["can_manage"]}
+
+
+def manager_of(answer: object) -> dict[str, Any]:
+    """A merge manager of an organization (the owner's decision of 2026-12-18, amending ADR-1660), else
+    `response_invalid`: the person, who appointed them and when, and when they were ended (never deleted)."""
+    if not isinstance(answer, dict):
+        raise unverified("response_invalid")
+    get = answer.get
+    ok = (
+        _is_id(get("id"))
+        and _is_id(get("person_id"))
+        and _is_id(get("set_by"))
+        and _is_time(get("set_at"))
+        and (get("ended_by") is None or _is_id(get("ended_by")))
+        and (get("ended_at") is None or _is_time(get("ended_at")))
+        and (get("ended_by") is None or get("ended_at") is not None)
+    )
+    if not ok:
+        raise unverified("response_invalid")
+    return {**answer, "ended_by": get("ended_by"), "ended_at": get("ended_at")}
 
 
 def _list_of(answer: dict[str, Any], key: str, item: Callable[[object], dict[str, Any]]) -> list[dict[str, Any]]:
@@ -359,7 +395,13 @@ def _history(account: Account, wg: str, request: dict[str, Any]) -> dict[str, An
     rows: list[Any] = []
     before: str | None = None
     for _page in range(HISTORY_PAGES):
-        query = {"action": AUDIT_ACTION, "wg": wg, "from": request["created_at"], "limit": HISTORY_ROWS}
+        query = {
+            "action": AUDIT_ACTION,
+            "wg": wg,
+            "target": request["id"],
+            "from": request["created_at"],
+            "limit": HISTORY_ROWS,
+        }
         if before is not None:
             query["before"] = before
         try:
@@ -428,7 +470,8 @@ def _grants(wg: str) -> str:
 def merge_grants(account: Account, wg: str) -> dict[str, Any]:
     """The workgroup's merge grants: every live one and the newest revoked ones."""
     answer = call(account, "GET", _grants(wg))
-    return {"wg_id": wg, "grants": _list_of(answer, "grants", grant_of), "cut": answer["cut"]}
+    found = {"wg_id": wg, "grants": _list_of(answer, "grants", grant_of), "cut": answer["cut"]}
+    return {**found, **_can_manage(answer)}
 
 
 def merge_grant_set(
@@ -468,6 +511,36 @@ def merge_freeze(account: Account, org: str, *, frozen: bool | None) -> dict[str
     if frozen is None:
         return {"org_id": org, "freeze": freeze_of(call(account, "GET", path))}
     return {"org_id": org, "freeze": freeze_of(call(account, "PUT", path, {"frozen": frozen}))}
+
+
+def _managers(org: str) -> str:
+    if not is_uuid7(org):
+        raise PlatformError("invalid_argument", reason="org")
+    return f"/v1/orgs/{segment(org)}/merge-managers"
+
+
+def merge_managers(account: Account, org: str) -> dict[str, Any]:
+    """The merge managers of an organization: the people who set grants and the freeze (the owner's decision of
+    2026-12-18: a dedicated right), every live one and the newest ended ones, and `can_manage` of the caller."""
+    answer = call(account, "GET", _managers(org))
+    found = {"org_id": org, "managers": _list_of(answer, "managers", manager_of), "cut": answer["cut"]}
+    return {**found, **_can_manage(answer)}
+
+
+def merge_manager_set(account: Account, org: str, *, person: str) -> dict[str, Any]:
+    """Make one person a merge manager of the organization (as the hub allows: an admin, never a session)."""
+    if not is_uuid7(person):
+        raise PlatformError("invalid_argument", reason="person")
+    answer = call(account, "POST", _managers(org), {"person_id": person})
+    return {"org_id": org, "manager": manager_of(answer.get("manager", answer))}
+
+
+def merge_manager_end(account: Account, org: str, manager: str) -> dict[str, Any]:
+    """End a merge manager's right; it is ended, never deleted (rule E-66)."""
+    if not is_uuid7(manager):
+        raise PlatformError("invalid_argument", reason="manager")
+    answer = call(account, "POST", f"{_managers(org)}/{segment(manager)}/end", {})
+    return {"org_id": org, "manager": manager_of(answer.get("manager", answer))}
 
 
 # --- the commands ---
@@ -518,6 +591,18 @@ def _grant_revoke(account: Account, args: Any, context: Context) -> dict[str, An
 def _freeze(account: Account, args: Any, context: Context) -> dict[str, Any]:
     frozen = True if args.on else False if args.off else None
     return merge_freeze(account, args.org, frozen=frozen)
+
+
+def _managers_cmd(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return merge_managers(account, args.org)
+
+
+def _manager_set(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return merge_manager_set(account, args.org, person=args.person)
+
+
+def _manager_end(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    return merge_manager_end(account, args.org, args.manager)
 
 
 HEAD_HELP = "the full head you confirm (as `merge target` shows it); the hub merges exactly this head or nothing"
@@ -602,8 +687,8 @@ def register(tree: Tree) -> None:
         group,
         "grant-set",
         command(_grant_set),
-        "grant one person merge requests of one repository into one base (as the hub allows: an admin, never a"
-        " session); a release base needs --release",
+        "grant one person merge requests of one repository into one base (as the hub allows: a merge manager, never"
+        " a session); a release base needs --release",
         writes=True,
         example="agent-platform merge grant-set --wg <wg_id> --person <user_id> --repo <owner>/<name> --base develop",
         words="mergerecht erteilen berechtigen merge grant set",
@@ -631,7 +716,8 @@ def register(tree: Tree) -> None:
         group,
         "freeze",
         command(_freeze),
-        "the organization's merge freeze: shown, or with --on/--off set (as the hub allows: an admin, never a session)",
+        "the organization's merge freeze: shown, or with --on/--off set (as the hub allows: a merge manager, never a"
+        " session)",
         writes=True,
         example="agent-platform merge freeze --org <org_id>",
         words="mergestopp einfrieren notfall merge freeze emergency stop",
@@ -641,3 +727,37 @@ def register(tree: Tree) -> None:
     switch = sub.add_mutually_exclusive_group()
     switch.add_argument("--on", action="store_true", help="freeze every merge of the organization at once")
     switch.add_argument("--off", action="store_true", help="thaw: queued requests go on")
+    sub = tree.command(
+        group,
+        "managers",
+        command(_managers_cmd),
+        "the merge managers of an organization: who may set merge grants and the freeze",
+        example="agent-platform merge managers --org <org_id>",
+        words="mergeverwalter verwalter mergerechte verwalten merge managers manage",
+        then="agent-platform merge manager-set --org <org_id> --person <user_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub = tree.command(
+        group,
+        "manager-set",
+        command(_manager_set),
+        "make one person a merge manager of the organization (as the hub allows: an admin, never a session)",
+        writes=True,
+        example="agent-platform merge manager-set --org <org_id> --person <user_id>",
+        words="mergeverwalter ernennen merge manager set appoint",
+        then="agent-platform merge managers --org <org_id>",
+    )
+    sub.add_argument("--org", required=True)
+    sub.add_argument("--person", required=True)
+    sub = tree.command(
+        group,
+        "manager-end",
+        command(_manager_end),
+        "end a merge manager's right (never deleted)",
+        writes=True,
+        example="agent-platform merge manager-end <manager_id> --org <org_id>",
+        words="mergeverwalter beenden entziehen merge manager end remove",
+        then="agent-platform merge managers --org <org_id>",
+    )
+    sub.add_argument("manager")
+    sub.add_argument("--org", required=True)
