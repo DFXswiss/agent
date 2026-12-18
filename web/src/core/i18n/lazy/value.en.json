@@ -1,6 +1,5 @@
 {
   "title": "AI value",
-  "intro": "What the tokens of this organization are worth: valued with the subscriptions it pays for, and at API list prices.",
   "note": "Both are comparison values: nothing is charged.",
   "back": "Back to the AI value",
   "view.label": "View",
@@ -128,7 +127,6 @@
   "save.failed": "Could not be saved: {reason}",
   "subscriptions.link": "The counted subscriptions and their tiers",
   "subscriptions.title": "Counted subscriptions",
-  "subscriptions.intro": "Every subscription the organization counts in the period. Choose the tier of each: the choice is saved at once and applies to the whole period.",
   "subscriptions.search": "Search by owner",
   "subscriptions.none": "The organization counts no subscription in this period.",
   "subscriptions.admin-only": "The single subscriptions are shown to an organization admin only. The sums per tier are on the assumptions page.",

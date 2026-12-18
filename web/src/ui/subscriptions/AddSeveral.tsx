@@ -107,7 +107,7 @@ function Started({
       className="flex flex-col gap-2 rounded-lg border border-gray-300 p-4"
       data-testid={`subbatch.row.${started.subscriptionId}`}
     >
-      <h5 className="font-semibold">{entry.record.name}</h5>
+      <h4 className="font-semibold">{entry.record.name}</h4>
       {error !== null && (
         <>
           <p role="alert" data-testid="subbatch.start-failed" data-code={error}>
@@ -188,7 +188,7 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
   };
   return (
     <section className="flex flex-col gap-4 rounded-lg border border-gray-300 p-4" data-testid="subbatch">
-      <h4 className="font-semibold">{t('subscription-login.batch')}</h4>
+      <h3 className="font-semibold">{t('subscription-login.batch')}</h3>
       <p>{t('subscription-login.batch.intro')}</p>
       {phase.kind === 'form' && (
         <form className="flex flex-col gap-4" onSubmit={(event) => void start(event)} data-testid="subbatch.form">
@@ -276,7 +276,7 @@ export function AddSeveral({ onAdded, onClose }: { readonly onAdded: () => void;
       )}
       {phase.kind === 'started' && (
         <>
-          <h5 className="font-semibold">{t('subscription-login.batch.progress')}</h5>
+          <h4 className="font-semibold">{t('subscription-login.batch.progress')}</h4>
           <ul className="flex flex-col gap-2" data-testid="subbatch.progress">
             {startedRows.map((started, index) => (
               <Started

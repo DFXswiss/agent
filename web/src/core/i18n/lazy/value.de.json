@@ -1,6 +1,5 @@
 {
   "title": "KI-Gegenwert",
-  "intro": "Was die Tokens dieser Organisation wert sind: bewertet mit den Abos, die sie bezahlt, und zu API-Listenpreisen.",
   "note": "Beides sind Vergleichswerte: Es wird nichts verrechnet.",
   "back": "Zurück zum KI-Gegenwert",
   "view.label": "Ansicht",
@@ -128,7 +127,6 @@
   "save.failed": "Konnte nicht gespeichert werden: {reason}",
   "subscriptions.link": "Die gezählten Abos und ihre Stufen",
   "subscriptions.title": "Gezählte Abos",
-  "subscriptions.intro": "Jedes Abo, das die Organisation im Zeitraum zählt. Wähle die Stufe jedes Abos: Die Wahl wird sofort gespeichert und gilt für den ganzen Zeitraum.",
   "subscriptions.search": "Nach Inhaber suchen",
   "subscriptions.none": "Die Organisation zählt in diesem Zeitraum kein Abo.",
   "subscriptions.admin-only": "Die einzelnen Abos sieht nur ein Admin der Organisation. Die Summen pro Stufe stehen auf der Seite der Annahmen.",

@@ -39,14 +39,14 @@ import {
   useMilestoneList,
   useMilestoneName,
 } from './parts';
-import { PAGE } from '../../calm/Page';
+import { PAGE, PageHead } from '../../calm/Page';
 
 /** The open milestones the overview shows: one read of ten (C3). */
 export const OVERVIEW_READ = 10;
 
 const MAIN = PAGE;
 const LINK = 'inline-flex min-h-11 min-w-0 items-center font-medium text-blue-800 underline [overflow-wrap:anywhere]';
-const PRIMARY_LINK = 'inline-flex min-h-11 items-center self-start rounded bg-blue-700 px-4 text-white';
+const PRIMARY_LINK = 'inline-flex min-h-11 items-center rounded bg-blue-700 px-4 text-sm font-medium text-white';
 
 /** A milestone of a list with what its row needs from the page. */
 interface Row {
@@ -128,15 +128,19 @@ export function MilestonesScreen() {
   if (read.code !== null) return <LoadError code={read.code} testId="milestones.error" retry={read.reload} />;
   return (
     <main className={MAIN} data-testid="milestones.screen">
-      <header className="flex flex-col gap-1">
-        <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('milestone.title')}</h1>
-        <p className="text-sm text-gray-700">{t('milestone.intro')}</p>
-      </header>
-      {page.ready && page.creatable.length > 0 && (
-        <Link className={PRIMARY_LINK} to={milestonePath(org, undefined, 'new')} data-testid="milestones.create">
-          {t('milestone.create')}
-        </Link>
-      )}
+      {/* the design's head: the heading and its one primary action, no sentence below it */}
+      <PageHead
+        title={t('milestone.title')}
+        {...(page.ready &&
+          page.creatable.length > 0 && {
+            tools: (
+              <Link className={PRIMARY_LINK} to={milestonePath(org, undefined, 'new')} data-testid="milestones.create">
+                {t('milestone.create')}
+              </Link>
+            ),
+          })}
+        testId="milestones.head"
+      />
       {read.value === null && <Loading testId="milestones.loading" />}
       {read.value !== null && (
         <Overview

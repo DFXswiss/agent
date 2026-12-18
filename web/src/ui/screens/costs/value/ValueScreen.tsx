@@ -63,7 +63,6 @@ export function ValueScreen() {
           <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="value.title">
             {t('value.title')}
           </h1>
-          <p className="text-sm text-gray-700">{t('value.intro')}</p>
           <NotCharged />
         </header>
         <PeriodBar state={period} bucket={answer?.bucket ?? null} refused={read.refused} />

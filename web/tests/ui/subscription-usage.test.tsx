@@ -532,7 +532,6 @@ describe('who used how much: the landing page', () => {
     open(t, '/subscriptions/usage', 'de');
     await waitFor(() => expect(persons()).toHaveLength(1));
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Wer hat wie viel genutzt');
-    expect(screen.getByText(/Wie viel Kontingent jede Person verbraucht hat/)).toBeVisible();
     expect(screen.getByTestId('subusage.unit')).toHaveTextContent('Verbrauch in % eines Abo-Kontingents');
     expect(within(persons()[0]!).getByRole('meter')).toHaveAttribute('aria-valuetext', '23,5\u00a0%');
     expect(within(persons()[0]!).getByTestId('subusage.people.name')).toHaveTextContent(/^du$/);
@@ -1080,9 +1079,9 @@ describe('the pages of "Who used how much"', () => {
     t.client.on('GET /v1/me/subscriptions', () => list());
     open(t);
     expect(await screen.findByTestId('subscriptions.loading')).toHaveTextContent('Loading the subscriptions…');
-    // the heading and the explanation stand at once
+    // the heading stands at once, no sentence below it (the DFX Work design)
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Who used how much');
-    expect(screen.getByText(/How much of the quota each person consumed/)).toBeVisible();
+    expect(screen.queryByText(/How much of the quota each person consumed/)).toBeNull();
     expect(screen.queryByTestId('subusage.section')).toBeNull();
     cleanup();
     list = () => {

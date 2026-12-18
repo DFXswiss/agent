@@ -137,7 +137,6 @@ export function ValueSubscriptionsScreen() {
         intro={
           <>
             <NotCharged />
-            <p className="text-sm text-gray-700">{t('value.subscriptions.intro')}</p>
             <PeriodBar state={period} bucket={answer?.bucket ?? null} refused={read.refused} />
             <StaleFailure read={read} area="value" />
             {admin && <ReadState read={stored} asked area="value.settings" />}
