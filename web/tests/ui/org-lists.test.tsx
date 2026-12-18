@@ -107,7 +107,7 @@ describe('organization lists at volume', () => {
     expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ kind: 'ungrant', wg: wgs.at(-1) }));
   });
 
-  it("shows the hub's waiting tasks per member: the design's states waiting and merge", () => {
+  it("shows the hub's waiting tasks per member as it counts them, nothing added up", () => {
     const rows = ids('u', 2).map(member);
     const states = (waiting: number, merge: number) => ({ merge, waiting, working: 0, noagent: 0, done: 0 });
     const people = {
@@ -116,12 +116,23 @@ describe('organization lists at volume', () => {
       complete: true,
     };
     show(<MemberList rows={rows} admin={false} directory={directory} onOpen={vi.fn()} people={people} />);
+    // `by_work_state.waiting` alone (the merge state is not added); open and running are the hub's `open` and `active`
     expect(screen.getAllByTestId('members.item.waiting').map((cell) => cell.textContent)).toEqual([
       '0 waiting',
-      '3 waiting',
+      '2 waiting',
     ]);
-    const heads = screen.getAllByTestId('members.list.sort').map((button) => button.dataset.column);
-    expect(heads.indexOf('waiting')).toBe(heads.indexOf('open') + 1);
+    expect(screen.getAllByTestId('members.item.open').map((cell) => cell.textContent)).toEqual(['0 open', '5 open']);
+    expect(screen.getAllByTestId('members.item.running').map((cell) => cell.textContent)).toEqual([
+      '0 running',
+      '1 running',
+    ]);
+    // the prototype's order and words: Open tasks, Waiting, Running agents
+    const heads = screen.getAllByTestId('members.list.sort');
+    const named = (column: string) => heads.find((button) => button.dataset.column === column)!;
+    expect(heads.map((button) => button.dataset.column).slice(2, 5)).toEqual(['open', 'waiting', 'running']);
+    expect(named('open')).toHaveTextContent('Open tasks');
+    expect(named('waiting')).toHaveTextContent('Waiting');
+    expect(named('running')).toHaveTextContent('Running agents');
   });
 
   it("shows the hub's open tasks and running agents per member, sortable, a member without tasks with 0", () => {
