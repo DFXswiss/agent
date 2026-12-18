@@ -82,7 +82,12 @@ export const VIEW_PATTERNS = {
     '/o/:org/settings/pull-overview',
   ],
   'platform-invites': ['/platform/invites'],
-  'platform-fleet': ['/platform/fleet', '/platform/fleet/all', '/platform/fleet/:device'],
+  'platform-fleet': [
+    '/platform/fleet',
+    '/platform/fleet/all',
+    '/platform/fleet/work-starts',
+    '/platform/fleet/:device',
+  ],
   security: ['/security'],
   invite: ['/invite'],
   login: ['/login'],
