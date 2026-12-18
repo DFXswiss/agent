@@ -152,9 +152,7 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
                 {...(sorted !== null && { 'aria-sort': ARIA_SORT[sorted] })}
                 className={`border-b border-gray-200 px-3 py-2 text-xs ${
                   framed ? 'bg-gray-100 font-semibold text-gray-700 md:px-4 md:py-3' : 'font-medium text-gray-600'
-                } ${
-                  column.align === 'end' ? 'text-right' : 'text-left'
-                } ${HEAD[column.priority ?? 1]}`}
+                } ${column.align === 'end' ? 'text-right' : 'text-left'} ${HEAD[column.priority ?? 1]}`}
                 data-column={column.id}
               >
                 {column.sortable === true && onSort !== undefined ? (
@@ -200,9 +198,7 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
                   role="cell"
                   className={`min-w-0 align-middle [overflow-wrap:anywhere] md:border-b md:border-gray-100 ${
                     framed ? 'md:px-4 md:py-0' : 'md:px-3 md:py-2'
-                  } ${
-                    column.align === 'end' ? 'md:text-right' : ''
-                  } ${CELL[column.priority ?? 1]}`}
+                  } ${column.align === 'end' ? 'md:text-right' : ''} ${CELL[column.priority ?? 1]}`}
                   data-testid={`${testId}.cell`}
                   data-column={column.id}
                   data-label={column.header}

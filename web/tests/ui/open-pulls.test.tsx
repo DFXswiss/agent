@@ -150,39 +150,44 @@ describe('the page "Open pull requests"', () => {
   it.each([
     ['answer', true],
     ['failure', false],
-  ] as const)('coalesces live frames during a pending read into one follow-up after its %s', async (_kind, succeeds) => {
-    const t = await taskWorld();
-    let release: (() => void) | null = null;
-    let calls = 0;
-    t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
-      calls += 1;
-      if (calls === 1) {
-        // the first read waits while the live frames come
-        return new Promise((resolve, reject) => {
-          release = () =>
-            succeeds
-              ? resolve({ repos: [{ repo: 'example-org/old', open: 1 }], total: 1, uncounted: 0 })
-              : reject(new HubError('unavailable', 503));
-        });
-      }
-      return { repos: [{ repo: 'example-org/new', open: 2 }], total: 2, uncounted: 0 };
-    });
-    mount(t, PAGES, `/o/${t.org}/open-pulls`);
-    await waitFor(() => expect(release).not.toBeNull());
-    // frames faster than the answer start no second read beside the running one
-    act(() => frames.pulls(t.store, { org_id: t.org }));
-    act(() => frames.pulls(t.store, { org_id: t.org }));
-    expect(calls).toBe(1);
-    await act(async () => {
-      release!();
-      await Promise.resolve();
-    });
-    // exactly one follow-up read, whose answer the page shows
-    await waitFor(() =>
-      expect(screen.getAllByTestId('open-pulls.table.row').map((row) => row.dataset.repo)).toEqual(['example-org/new']),
-    );
-    expect(calls).toBe(2);
-  });
+  ] as const)(
+    'coalesces live frames during a pending read into one follow-up after its %s',
+    async (_kind, succeeds) => {
+      const t = await taskWorld();
+      let release: (() => void) | null = null;
+      let calls = 0;
+      t.client.on(`GET /v1/orgs/${t.org}/pulls/open-counts`, () => {
+        calls += 1;
+        if (calls === 1) {
+          // the first read waits while the live frames come
+          return new Promise((resolve, reject) => {
+            release = () =>
+              succeeds
+                ? resolve({ repos: [{ repo: 'example-org/old', open: 1 }], total: 1, uncounted: 0 })
+                : reject(new HubError('unavailable', 503));
+          });
+        }
+        return { repos: [{ repo: 'example-org/new', open: 2 }], total: 2, uncounted: 0 };
+      });
+      mount(t, PAGES, `/o/${t.org}/open-pulls`);
+      await waitFor(() => expect(release).not.toBeNull());
+      // frames faster than the answer start no second read beside the running one
+      act(() => frames.pulls(t.store, { org_id: t.org }));
+      act(() => frames.pulls(t.store, { org_id: t.org }));
+      expect(calls).toBe(1);
+      await act(async () => {
+        release!();
+        await Promise.resolve();
+      });
+      // exactly one follow-up read, whose answer the page shows
+      await waitFor(() =>
+        expect(screen.getAllByTestId('open-pulls.table.row').map((row) => row.dataset.repo)).toEqual([
+          'example-org/new',
+        ]),
+      );
+      expect(calls).toBe(2);
+    },
+  );
 
   it('names the org in the heading from the verified directory, and only "Open PRs" without a name', async () => {
     const t = await taskWorld();
