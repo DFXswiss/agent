@@ -80,6 +80,7 @@
   "grants.cut": "Older revoked grants are not shown.",
   "grants.add": "Grant merges",
   "grants.person": "Person",
+  "grants.person.search": "Search persons",
   "grants.repo": "Repository (owner/name)",
   "grants.base": "Base",
   "grants.until.label": "Until (optional)",

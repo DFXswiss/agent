@@ -80,6 +80,7 @@
   "grants.cut": "Ältere widerrufene Berechtigungen sind nicht gezeigt.",
   "grants.add": "Merges erlauben",
   "grants.person": "Person",
+  "grants.person.search": "Personen suchen",
   "grants.repo": "Repository (owner/name)",
   "grants.base": "Basis",
   "grants.until.label": "Bis (optional)",
