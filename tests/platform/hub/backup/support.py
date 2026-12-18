@@ -833,6 +833,26 @@ class Estate:
                 (new_id(), org, wg, writer.id, now + timedelta(days=1), writer.id, now, writer.id, now),
             ),
             (
+                # a revoked merge grant, every column filled (ADR-1660, migration 20261218170000_merge_requests)
+                "INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, until, set_by, set_at,"
+                " revoked_by, revoked_at) VALUES (%s, %s, %s, %s, 'dfxswiss/agent', 'develop', false, %s, %s, %s, %s,"
+                " %s)",
+                (new_id(), org, wg, writer.id, now + timedelta(days=1), writer.id, now, writer.id, now),
+            ),
+            (
+                # a merged merge request of a person (ADR-1660)
+                "INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id,"
+                " origin, grant_id, policy_version, idempotency_key, state, attempts, merge_sha, created_at,"
+                " updated_at, ended_at) VALUES (%s, %s, %s, 'dfxswiss/agent', 7, 'develop', %s, 'user', %s, 'api',"
+                " %s, 'policy-v1', 'backup-key-1', 'merged', 0, %s, %s, %s, %s)",
+                (new_id(), org, wg, "a" * 40, writer.id, new_id(), "c" * 40, now, now, now),
+            ),
+            (
+                # the merge freeze of the organization (ADR-1660 section 6)
+                "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, true, %s, %s)",
+                (org, writer.id, now),
+            ),
+            (
                 # the organization's role models and preselected handling (ADR-1012 section 4)
                 "INSERT INTO hub.org_task_handling (org_id, orchestrator_model, executor_model, session_model,"
                 " default_handling, set_by, set_at) VALUES (%s, 'claude-fable-5-2', 'claude-opus-5-5',"

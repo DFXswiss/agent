@@ -314,7 +314,7 @@ describe('merge through the hub', () => {
 
   it('lets the requester cancel, says a refused cancel, and shows the reason of a waiting request', async () => {
     const t = await taskWorld();
-    let state = request(t, { reason: 'executor_unavailable' });
+    let state = request(t, { reason: 'lease_expired' });
     let refuse = true;
     t.client.on(pullPath(t), () => row());
     t.client.on(`GET ${requestsPath(t)}`, () => ({ requests: [state], cut: false }));
@@ -325,7 +325,7 @@ describe('merge through the hub', () => {
       return state;
     });
     renderSection(t);
-    expect(await screen.findByTestId('merge.request.reason')).toHaveTextContent('not switched on yet');
+    expect(await screen.findByTestId('merge.request.reason')).toHaveTextContent('waits for its next attempt');
     // a live request: no second request is offered
     expect(screen.queryByTestId('merge.form')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Cancel request' }));
@@ -495,7 +495,7 @@ describe('merge grants', () => {
   const renderGrants = (t: TaskWorld, manage: boolean) =>
     inProviders(t, <MergeGrantsSection org={t.org} wg={t.wg} manage={manage} candidates={[t.me.id]} />);
 
-  const thawed = { frozen: false, reason: null, set_by: null, set_at: null };
+  const thawed = { frozen: false, set_by: null, set_at: null };
 
   it('lists the grants, grants a release with its end only as a release, and revokes', async () => {
     const t = await taskWorld();
@@ -540,7 +540,6 @@ describe('merge grants', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [], cut: false }));
     t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => ({
       frozen: true,
-      reason: 'incident',
       set_by: t.me.id,
       set_at: TIME,
     }));
@@ -549,7 +548,7 @@ describe('merge grants', () => {
     expect(screen.getByTestId('merge.grants.read_only')).toBeVisible();
     expect(screen.queryByTestId('merge.grants.form')).toBeNull();
     // the freeze is said to every reader
-    expect(await screen.findByTestId('merge.freeze.reason')).toHaveTextContent('incident');
+    expect(await screen.findByTestId('merge.freeze')).toHaveAttribute('data-frozen', 'true');
     expect(screen.queryByTestId('merge.freeze.toggle')).toBeNull();
     unmount();
     t.client.on(`PUT /v1/orgs/${t.org}/merge-freeze`, () => {
@@ -591,7 +590,7 @@ describe('merge grants', () => {
     expect(screen.getByTestId('merge.grants.action_failed')).toHaveAttribute('data-code', 'forbidden');
   });
 
-  it('freezes and thaws with a reason', async () => {
+  it('freezes and thaws, and sends no text with the freeze', async () => {
     const t = await taskWorld();
     t.client.on(`GET /v1/workgroups/${t.wg}/merge-grants`, () => ({ grants: [], cut: false }));
     t.client.on(`GET /v1/orgs/${t.org}/merge-freeze`, () => thawed);
@@ -602,12 +601,10 @@ describe('merge grants', () => {
       set_at: TIME,
     }));
     renderGrants(t, true);
-    fireEvent.change(await screen.findByLabelText('Reason (shown to the members)'), {
-      target: { value: 'incident' },
-    });
-    fireEvent.click(screen.getByTestId('merge.freeze.toggle'));
+    fireEvent.click(await screen.findByTestId('merge.freeze.toggle'));
     await waitFor(() => expect(screen.getByTestId('merge.freeze')).toHaveAttribute('data-frozen', 'true'));
-    expect(t.client.of(`PUT /v1/orgs/${t.org}/merge-freeze`)[0]!.body).toEqual({ frozen: true, reason: 'incident' });
+    expect(t.client.of(`PUT /v1/orgs/${t.org}/merge-freeze`)[0]!.body).toEqual({ frozen: true });
+    expect(screen.queryByLabelText('Reason (shown to the members)')).toBeNull();
     fireEvent.click(screen.getByTestId('merge.freeze.toggle'));
     await waitFor(() => expect(screen.getByTestId('merge.freeze')).toHaveAttribute('data-frozen', 'false'));
   });

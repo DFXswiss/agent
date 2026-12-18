@@ -17,15 +17,14 @@ hub answered (KONZEPT E-58).
 - **Replays.** Every request carries an `idempotency_key` (`--key`, else a new one): the same person with the same key
   and the same target gets the first request back, so a repeated command never asks twice.
 - **Refusals of the hub.** A `409 conflict` names its `reason` (`stale_head`, `base_mismatch`, `not_open`, `frozen`,
-  `duplicate` with the live request's `request_id`, `idempotency_mismatch`), a `403 forbidden` its `reason` (`no_grant`)
-  when the hub names one; every other refusal comes as it is (`mode_needs_instruction`, `not_found`,
-  `request_invalid`).
+  `duplicate`, `idempotency_mismatch`), a `403 forbidden` its `reason` (`no_grant`) when the hub names one; every
+  other refusal comes as it is (`mode_needs_instruction`, `not_found`, `request_invalid`).
 - **Live progress.** `merge show --follow` reads the request again every `FOLLOW_SECONDS` until it ended or `--timeout`
   seconds passed; it reads the hub only, never GitHub.
 - **Grants and freeze.** Who may set a grant or freeze merges is the hub's decision (ADR-1660: an admin of the
-  organization, never a session); the tool refuses nothing on its own.
-- **Forms.** The fields the tool reads are checked; fields it does not know are kept as they came, because the hub's
-  schemas of ADR-1660 are not final yet (contracts/changes/HUB-MERGE-REQUESTS.md).
+  organization, never a session); the tool refuses nothing on its own. The freeze holds no text.
+- **Forms.** The fields the tool reads are checked; fields it does not know are kept as they came, so a later field
+  of the hub breaks no client (the hub's contract: contracts/changes/ADR-1660.md).
 """
 
 from __future__ import annotations
@@ -49,6 +48,13 @@ CONFIG = "/v1/config"
 SWITCHED_OFF = "merge_requests_off"
 RELEASE_BASES = frozenset({"staging", "main"})
 """The release bases of ADR-1660 section 1: a request into one needs `--release`, a grant for one `--release`."""
+
+
+def is_release(base: object) -> bool:
+    """`base` is a release base, compared in lower case as the hub compares it (`agent_hub.merging.is_release`)."""
+    return isinstance(base, str) and base.lower() in RELEASE_BASES
+
+
 LIVE = ("queued", "running")
 ENDED = ("merged", "refused", "failed", "cancelled")
 STATES = (*LIVE, *ENDED)
@@ -63,8 +69,6 @@ KEY = re.compile(r"[A-Za-z0-9_-]{8,64}")
 REPO = re.compile(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}")
 BRANCH = re.compile(r"[A-Za-z0-9._/-]{1,255}")
 TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
-FREEZE_REASON_MAX = 200
-"""The longest reason of a freeze (`merge_freeze.reason` of ADR-1660 section 6)."""
 AUDIT_ACTION = "pr.merge_request"
 HISTORY_ROWS = 200
 """The audit rows of one page of a history: the hub's most (`q_limit_list`)."""
@@ -105,11 +109,7 @@ def refusal(error: PlatformError) -> PlatformError:
     code, detail, status = error.fields.get("hub_error"), error.detail, error.fields.get("status")
     reason = detail.get("reason")
     if code == "conflict" and reason in CONFLICT_REASONS:
-        facts: dict[str, object] = {}
-        found = detail.get("request_id")
-        if reason == "duplicate" and isinstance(found, str) and is_uuid7(found):
-            facts["request_id"] = found
-        return PlatformError("hub_refused", hub_error=code, status=status, reason=reason, **facts)
+        return PlatformError("hub_refused", hub_error=code, status=status, reason=reason)
     if code == "forbidden" and reason == "no_grant":
         return PlatformError("hub_refused", hub_error=code, status=status, reason=reason)
     return error
@@ -230,7 +230,7 @@ def grant_of(answer: object) -> dict[str, Any]:
         and _text(base, BRANCH)
         and isinstance(release, bool)
         # a release grant names only a release base, and a release base needs a release grant
-        and release == (base in RELEASE_BASES)
+        and release == is_release(base)
         and (get("until") is None or _is_time(get("until")))
         and _is_id(get("set_by"))
         and _is_time(get("set_at"))
@@ -248,9 +248,6 @@ def freeze_of(answer: object) -> dict[str, Any]:
     if not isinstance(answer, dict) or not isinstance(answer.get("frozen"), bool):
         raise unverified("response_invalid")
     get = answer.get
-    reason = get("reason")
-    if not (reason is None or (isinstance(reason, str) and 1 <= len(reason) <= FREEZE_REASON_MAX)):
-        raise unverified("response_invalid")
     if not (get("set_by") is None or _is_id(get("set_by"))) or not (get("set_at") is None or _is_time(get("set_at"))):
         raise unverified("response_invalid")
     return dict(answer)
@@ -294,7 +291,7 @@ def merge_target(account: Account, wg: str, ref: str) -> dict[str, Any]:
         "state": row["state"],
         "draft": row["draft"],
         "read_at": read_at,
-        "release": base in RELEASE_BASES,
+        "release": is_release(base),
     }
 
 
@@ -308,7 +305,7 @@ def merge_request(
         raise PlatformError("invalid_argument", reason="head")
     if key is not None and KEY.fullmatch(key) is None:
         raise PlatformError("invalid_argument", reason="key")
-    if (base in RELEASE_BASES) != release:
+    if is_release(base) != release:
         raise PlatformError("invalid_argument", reason="release_unconfirmed" if not release else "release_mismatch")
     target = merge_target(account, wg, ref)
     if target["base"] != base:
@@ -444,7 +441,7 @@ def merge_grant_set(
         raise PlatformError("invalid_argument", reason="repo")
     if BRANCH.fullmatch(base) is None:
         raise PlatformError("invalid_argument", reason="base")
-    if (base in RELEASE_BASES) != release:
+    if is_release(base) != release:
         raise PlatformError("invalid_argument", reason="release_unconfirmed" if not release else "release_mismatch")
     if until is not None and TIME.fullmatch(until) is None:
         raise PlatformError("invalid_argument", reason="until")
@@ -463,19 +460,14 @@ def merge_grant_revoke(account: Account, wg: str, grant: str) -> dict[str, Any]:
     return {"wg_id": wg, "grant": grant_of(answer.get("grant", answer))}
 
 
-def merge_freeze(account: Account, org: str, *, frozen: bool | None, reason: str | None) -> dict[str, Any]:
-    """The organization's merge freeze: shown, or set with `frozen` (ADR-1660 section 6)."""
+def merge_freeze(account: Account, org: str, *, frozen: bool | None) -> dict[str, Any]:
+    """The organization's merge freeze: shown, or set with `frozen` (ADR-1660 section 6); it holds no text."""
     if not is_uuid7(org):
         raise PlatformError("invalid_argument", reason="org")
-    if reason is not None and (frozen is None or not 1 <= len(reason) <= FREEZE_REASON_MAX):
-        raise PlatformError("invalid_argument", reason="freeze_reason")
     path = f"/v1/orgs/{segment(org)}/merge-freeze"
     if frozen is None:
         return {"org_id": org, "freeze": freeze_of(call(account, "GET", path))}
-    body: dict[str, Any] = {"frozen": frozen}
-    if reason is not None:
-        body["reason"] = reason
-    return {"org_id": org, "freeze": freeze_of(call(account, "PUT", path, body))}
+    return {"org_id": org, "freeze": freeze_of(call(account, "PUT", path, {"frozen": frozen}))}
 
 
 # --- the commands ---
@@ -525,7 +517,7 @@ def _grant_revoke(account: Account, args: Any, context: Context) -> dict[str, An
 
 def _freeze(account: Account, args: Any, context: Context) -> dict[str, Any]:
     frozen = True if args.on else False if args.off else None
-    return merge_freeze(account, args.org, frozen=frozen, reason=args.reason)
+    return merge_freeze(account, args.org, frozen=frozen)
 
 
 HEAD_HELP = "the full head you confirm (as `merge target` shows it); the hub merges exactly this head or nothing"
@@ -649,6 +641,3 @@ def register(tree: Tree) -> None:
     switch = sub.add_mutually_exclusive_group()
     switch.add_argument("--on", action="store_true", help="freeze every merge of the organization at once")
     switch.add_argument("--off", action="store_true", help="thaw: queued requests go on")
-    sub.add_argument(
-        "--reason", help=f"with --on or --off: why, shown to the members (at most {FREEZE_REASON_MAX} characters)"
-    )

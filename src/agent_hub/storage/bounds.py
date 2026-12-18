@@ -523,6 +523,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "auto_merge_release": ("entity", "one per workgroup with an auto-merge switch (ADR-695)"),
         "auto_merge_order": ("entity", "the merge orders a person set for a workgroup, at most 50 open (ADR-1433)"),
+        "merge_grant": ("entity", "the merge grants an admin set for a workgroup, at most 200 open (ADR-1660)"),
+        "merge_request": (
+            "entity",
+            "one per merge a person or the hub asked for, at most one live per pull request (ADR-1660)",
+        ),
+        "merge_freeze": ("latest", "one per organization: its merge freeze (ADR-1660)"),
         "pr_involvement": (
             "entity",
             "one per succeeded operation that touched a pull request, or per request of a person",

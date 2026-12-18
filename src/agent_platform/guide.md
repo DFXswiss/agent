@@ -1277,7 +1277,7 @@ agent-platform merge cancel <request_id> --wg <wg_id>               # the reques
 agent-platform merge grants --wg <wg_id>                            # who may ask merges of which repository into which base
 agent-platform merge grant-set --wg <wg_id> --person <user_id> --repo <owner>/<name> --base develop   # --release for staging or main, --until <time>
 agent-platform merge grant-revoke <grant_id> --wg <wg_id>           # revoked, never deleted; a queued request it covered is refused
-agent-platform merge freeze --org <org_id>                          # shown; --on/--off with --reason freezes or thaws every merge of the organization
+agent-platform merge freeze --org <org_id>                          # shown; --on/--off freezes or thaws every merge of the organization
 ```
 
 **Repositories** (ADR-1035 section 8 as ADR-1137 sections 7 and 9 replace its read): the state of the

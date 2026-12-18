@@ -164,7 +164,10 @@ The job of step 2 runs outside every request, each pull request in a statement o
 ### The next stages, each a pull request of its own
 
 - Step 3, now that #1658 is on `develop`: an assessor that adapts `agent_hub.mergepolicy.assess` to `plan.Assessment`; the shadow then records the whole plan, and part 1's comparison reads both.
-- Step 4, after #1660 is on `develop`: a recorded `merge_request` enters the executor's queue with `enqueue_automatic` (origin `coordinator`), still in the shadow while the executor's switch `merge_executor` is off.
+- Step 4, now that #1660 is on `develop`: a recorded `merge_request` enters the executor's queue with `agent_hub.merging.requests.enqueue_automatic` (origin `coordinator`, the intent's key as the idempotency key), still in the shadow while the executor's switch `merge_executor` is off.
+- The queue takes a workgroup, which a core pull request has only through its linked task: an unlinked pull request is never enqueued automatically and stays with a person's request.
+- The queue refuses a release base, so a merge request with `needs_person` never enters it automatically; it stays a person's request through the Agent.
+- The executor revalidates every request with its own assessor, which stays `Unassessed` (every request refused `assessment_unavailable`) until the decision engine of ADR-1658 is wired into it.
 - Live writes of the other intents wait for the hub's own write credential (ADR-1316 D-1, the owner's decision) and for the parity of section 6.
 
 ## Consequences

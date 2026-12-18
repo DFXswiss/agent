@@ -289,11 +289,10 @@ def test_refusals_of_the_hub_in_the_tools_words(tool: Tool, hub: HubFake, wg: st
         serve(hub, "POST", path, 409, conflict(reason))
         found = tool.run(*argv)[1]
         assert (found["error"], found["hub_error"], found["reason"]) == ("hub_refused", "conflict", reason)
-    live = uuid7()
-    serve(hub, "POST", path, 409, conflict("duplicate", request_id=live))
-    assert tool.run(*argv)[1]["request_id"] == live
-    serve(hub, "POST", path, 409, conflict("duplicate", request_id="x"))
-    assert "request_id" not in tool.run(*argv)[1]
+    serve(hub, "POST", path, 409, conflict("duplicate"))
+    found = tool.run(*argv)[1]
+    assert (found["error"], found["reason"]) == ("hub_refused", "duplicate")
+    assert "request_id" not in found  # the hub names no live request (ADR-1660 section 2)
     # no grant, or a grant revoked between the read and the write
     serve(hub, "POST", path, 403, {"error": "forbidden", "detail": {"reason": "no_grant"}})
     found = tool.run(*argv)[1]
@@ -532,6 +531,12 @@ def test_grants_are_listed_set_and_revoked(tool: Tool, hub: HubFake, account: Us
     ]
     serve(hub, "POST", f"{path}/{given['id']}/revoke", 200, {"grant": revoked})
     assert tool.run("merge", "grant-revoke", given["id"], "--wg", wg)[1]["grant"] == revoked
+    # a release base in another case is a release base, as the hub compares it
+    cased = grant(base="Main", release=True)
+    serve(hub, "POST", path, 201, {"grant": cased})
+    assert tool.run(*argv, "--base", "Main", "--release")[1]["grant"] == cased
+    assert bodies(hub, "POST", "/merge-grants")[-1]["release"] is True
+    assert tool.run(*argv, "--base", "Main")[1]["reason"] == "release_unconfirmed"
 
 
 def test_grant_refusals(tool: Tool, hub: HubFake, wg: str) -> None:
@@ -573,25 +578,21 @@ def test_grant_refusals(tool: Tool, hub: HubFake, wg: str) -> None:
 def test_freeze_is_shown_and_set(tool: Tool, hub: HubFake, account: User, wg: str) -> None:
     org = private_org(hub, account)
     path = f"/v1/orgs/{org}/merge-freeze"
-    thawed = {"frozen": False, "reason": None, "set_by": None, "set_at": None}
-    frozen = {"frozen": True, "reason": "incident", "set_by": account.id, "set_at": TIME}
+    thawed = {"frozen": False, "set_by": None, "set_at": None}
+    frozen = {"frozen": True, "set_by": account.id, "set_at": TIME}
     serve(hub, "GET", path, 200, thawed)
     assert tool.run("merge", "freeze", "--org", org)[1]["freeze"] == thawed
     serve(hub, "PUT", path, 200, frozen)
-    assert tool.run("merge", "freeze", "--org", org, "--on", "--reason", "incident")[1]["freeze"] == frozen
-    assert bodies(hub, "PUT", "/merge-freeze") == [{"frozen": True, "reason": "incident"}]
-    assert tool.run("merge", "freeze", "--org", org, "--reason", "why")[1]["error"] == "invalid_argument"
-    assert tool.run("merge", "freeze", "--org", org, "--on", "--reason", "x" * 201)[1]["error"] == "invalid_argument"
+    assert tool.run("merge", "freeze", "--org", org, "--on")[1]["freeze"] == frozen
+    assert bodies(hub, "PUT", "/merge-freeze") == [{"frozen": True}]  # the freeze holds no text
     serve(hub, "PUT", path, 200, thawed)
     assert tool.run("merge", "freeze", "--org", org, "--off")[1]["freeze"] == thawed
     assert bodies(hub, "PUT", "/merge-freeze")[-1] == {"frozen": False}
     assert tool.run("merge", "freeze", "--org", "x")[1]["reason"] == "org"
     for bad in (
         {"frozen": "yes"},
-        {"frozen": True, "reason": "", "set_by": None, "set_at": None},
-        {"frozen": True, "reason": "x" * 201, "set_by": None, "set_at": None},
-        {"frozen": True, "reason": None, "set_by": "x", "set_at": None},
-        {"frozen": True, "reason": None, "set_by": None, "set_at": "now"},
+        {"frozen": True, "set_by": "x", "set_at": None},
+        {"frozen": True, "set_by": None, "set_at": "now"},
     ):
         serve(hub, "GET", path, 200, bad)
         assert tool.run("merge", "freeze", "--org", org)[1]["reason"] == "response_invalid", bad

@@ -123,12 +123,16 @@ AUDIT_ACTIONS = frozenset(
         "workgroup.auto_merge",
         "workgroup.merge_order",  # ADR-1433
         "workgroup.merge_order_end",  # ADR-1433
+        "workgroup.merge_grant",  # ADR-1660
+        "workgroup.merge_grant_revoke",  # ADR-1660
+        "org.merge_freeze",  # ADR-1660
         "mac_booking.book",
         "mac_booking.assign",
         "mac_booking.end",
         "workgroup.agent_default",
         "pr.auto_merge_setting",
         "pr.auto_merge",
+        "pr.merge_request",  # ADR-1660
         "pr.auto_fix_setting",  # ADR-1088 section 7
         "pr.auto_fix",  # ADR-1088 section 10
         "task.github_identity",
@@ -486,6 +490,9 @@ AUDIT_ACTIONS = frozenset(
         "read.workgroup.logs",
         "read.workgroup.auto_merge",
         "read.workgroup.merge_orders",  # ADR-1433
+        "read.workgroup.merge_grants",  # ADR-1660
+        "read.workgroup.merge_requests",  # ADR-1660
+        "read.org.merge_freeze",  # ADR-1660
         "read.workgroup.mac_booking",
         "read.workgroup.pr_link",
         "read.workgroup.pr_involvement",
