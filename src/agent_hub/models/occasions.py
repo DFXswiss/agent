@@ -140,14 +140,17 @@ def task_sessions(connection: Connection, task_id: UUID) -> list[UUID]:
     return _sessions(connection, _OF_TASK, task_id)
 
 
-def _renewed(connection: Connection, owner: UUID, now: datetime, family: str | None = None) -> None:
-    """The owner's own subscription was stored again - the first program's, or with `family` that further program's
-    record: the blocks of its key end (`limits.renewed`), and each live session that kept its order through the
+def _renewed(
+    connection: Connection, owner: UUID, now: datetime, family: str | None = None, stored: datetime | None = None
+) -> None:
+    """The owner's own subscription was stored again at `stored` - the first program's, or with `family` that further
+    program's record: the blocks of its key the hub kept by then end (`limits.renewed`; a block made after the store
+    holds, also when the decision is made again later), and each live session that kept its order through the
     block gets the row `renewed` (module docstring; `access._holds` keeps such a session of either program). The
     caller holds the task rows of all the owner's live sessions already (`credential_sessions`): the first row written
     here takes the lock of the audit chain, and no task row may be locked after it - `lock_task` only reads a row
     this transaction holds."""
-    blocked = limits.renewed(connection, owner, now, family)
+    blocked = limits.renewed(connection, owner, now, family, stored=stored)
     for session, task_id, device, model in connection.execute(_RENEWED, (blocked, owner)).fetchall():
         row = lock_task(connection, task_id)
         assert row is not None  # a session names its task
@@ -164,8 +167,10 @@ def credential_sessions(
     config: HubConfig,
     record: UUID | None = None,
     removed: bool = False,
+    stored: datetime,
 ) -> list[UUID]:
-    """A record of the owner's model access was stored, or `removed` (module docstring): `record` names a further
+    """A record of the owner's model access was stored at `stored` (the time of the request), or
+    `removed` (module docstring): `record` names a further
     subscription, None the owner's own (primary) record of `kind`. The sessions to decide again (with the trigger
     `access.STORED`, for a further subscription `access.RELEASE`, `agent_hub.models.pending`); `kind` is one of
     `KINDS` - `pending.credential` leaves no row for any other kind. A stored own subscription ends the blocks of its
@@ -185,7 +190,7 @@ def credential_sessions(
         # the second program's own record ends the blocks of its family's key alone (`limits.own_key`), and a pinned
         # session that kept its order through such a block (`access._holds`) gets the row `renewed`, as the first
         # program's
-        _renewed(connection, owner, now, None if family == SUBSCRIPTION else family)
+        _renewed(connection, owner, now, None if family == SUBSCRIPTION else family, stored)
     return asked
 
 

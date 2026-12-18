@@ -489,7 +489,12 @@ def _after_only(keys: Keys, codex: str, own: str, now: datetime) -> dict[str, li
     def stored() -> None:
         with keys.hub.pool.connection() as connection, connection.transaction():
             occasions.credential_sessions(
-                connection, UUID(writer), f"{FAMILY}_subscription", now, config=keys.hub.config
+                connection,
+                UUID(writer),
+                f"{FAMILY}_subscription",
+                now,
+                config=keys.hub.config,
+                stored=keys.hub.clock(),
             )
 
     figures["occasions.credential_sessions (openai_subscription stored)"] = _slowest_prepared(

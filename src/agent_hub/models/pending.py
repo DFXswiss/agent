@@ -258,6 +258,8 @@ def asked(connection: Connection, row: Pending, now: datetime, config: Any, veri
         config=config,
         record=row.record_id,
         removed=row.removed,
+        # only the blocks kept by the store end, also when this decision is made again later
+        stored=row.requested_at,
     )
 
 

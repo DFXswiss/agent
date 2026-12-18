@@ -159,6 +159,33 @@ def test_a_failure_is_logged_served_and_tried_again(
     assert pending.retry_at(_now(keys), 30) == _now(keys) + timedelta(seconds=pending.RETRY_MAX_SECONDS)
 
 
+def test_a_retried_store_keeps_a_block_made_after_it(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stored own subscription ends the blocks the hub kept by its store; when its decision is made again later (a
+    retry), a block a refusal of the new record made after the store holds."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, SUBSCRIPTION)
+    session, _order = _placed(keys)
+    _mark(keys, OWN(writer), "blocked", session)  # before the store: the store ends it
+    stored = _now(keys)
+
+    def refused(*_args: Any, **_options: Any) -> list[UUID]:
+        raise RuntimeError("the hub's own state")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(access, "decide_again", refused)
+        left(
+            keys,
+            lambda connection, effects: pending.credential(connection, effects, UUID(writer), SUBSCRIPTION, stored),
+        )
+    open_blocks = "SELECT count(*) FROM hub.access_limit WHERE access_key = %s AND ended_at IS NULL"
+    assert keys.rows(open_blocks, OWN(writer)) == [(0,)]
+    keys.hub.clock.advance(5)
+    _mark(keys, OWN(writer), "blocked", session)  # a refusal of the new record, after the store
+    keys.hub.clock.advance(pending.RETRY_SECONDS)
+    assert drained(keys) == [session]
+    assert keys.rows(open_blocks, OWN(writer)) == [(1,)]
+
+
 def test_a_device_report_and_a_reading_are_served_to_the_person_they_concern(keys: Keys) -> None:
     """The rows of a device's push name the person whose live sessions they concern: the owner of the session it
     reported on, the owner of an own subscription and of a further subscription's record; a token file of the
