@@ -117,6 +117,10 @@ jobs:
       - run: npm ci --prefix contracts
       - name: PostgreSQL binaries for the ephemeral test clusters
         run: find /usr/lib/postgresql -mindepth 2 -maxdepth 2 -name bin | sort -V | tail -1 >> "$GITHUB_PATH"
+      # Observability only, no durability option: the service records its I/O and WAL flush times, lock waits and
+      # statements of 50 ms or more (scripts/ci_postgres_observe.sql); its log is printed at the end of the job.
+      - name: Observe the test database's I/O
+        run: psql "$AGENT_HUB_TEST_POSTGRES" -v ON_ERROR_STOP=1 -f scripts/ci_postgres_observe.sql
       - run: pip install -e ".[platform,platform-test,login]"
       # The repository's own OPAQUE binding (native/opaque, 04-crypto.md section 1). Each shard builds it itself, so no
       # job waits for another: the wheel is cached under the hash of native/opaque (sources, Cargo.lock, maturin pin);
@@ -218,6 +222,10 @@ jobs:
       - run: npm ci --prefix contracts
       - name: PostgreSQL binaries for the ephemeral test clusters
         run: find /usr/lib/postgresql -mindepth 2 -maxdepth 2 -name bin | sort -V | tail -1 >> "$GITHUB_PATH"
+      # Observability only, as in the shards: a failing timing test prints the WAL and I/O figures of its measurement
+      # (tests/platform/hub/io_figures.py), which these options make carry their flush times.
+      - name: Observe the test database's I/O
+        run: psql "$AGENT_HUB_TEST_POSTGRES" -v ON_ERROR_STOP=1 -f scripts/ci_postgres_observe.sql
       - run: pip install -e ".[platform,platform-test,login]"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
