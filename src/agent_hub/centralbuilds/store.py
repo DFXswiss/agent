@@ -58,7 +58,8 @@ that does not fit the build's state changes nothing. Every row the hub appends w
 **Locks** (E-87, violation V22 of the hub call inventory): the rows of one build are appended one after the other, each
 decided from the one before. A report takes the lock of its own build (`lock_build`, from before it reads the build to
 its commit) and nothing else of the builds, so it never waits for a pass or for a report of another build. A pass takes
-`LOCK` (one pass at a time) and changes a build it read only while it gets that build's lock at once and the build is
+`LOCK` when it is free (one pass at a time; a pass of a second hub process that finds it held writes nothing and never
+waits) and changes a build it read only while it gets that build's lock at once and the build is
 still the row it read (`Changes.claim`, a try that never waits); a build a report holds or changed meanwhile is left to
 the next pass, which decides it from its newest row. A pass keeps its audit rows and appends them together last
 (`agent_hub.audit.chain.held`), so it takes the audit lock only at its end; the one lock it may take earlier is the
@@ -300,10 +301,11 @@ def to_read(connection: Connection) -> list[RuleView]:
     return [view for view in views(connection).values() if not view.removed]
 
 
-def lock(connection: Connection) -> None:
-    """The transaction lock of the loop's passes (`LOCK`): one pass at a time; no report takes it (module docstring,
-    **Locks**)."""
-    connection.execute("SELECT pg_advisory_xact_lock(%s)", (LOCK,))
+def lock(connection: Connection) -> bool:
+    """The transaction lock of the loop's passes (`LOCK`), taken only when free: one pass at a time; no report takes it
+    (module docstring, **Locks**). False while another pass holds it."""
+    found = connection.execute("SELECT pg_try_advisory_xact_lock(%s)", (LOCK,)).fetchone()
+    return found is not None and bool(found[0])
 
 
 def last_reads(connection: Connection, rule_ids: Iterable[str]) -> dict[str, tuple[Any, ...]]:
@@ -533,8 +535,11 @@ def decide(
 ) -> Changes:
     """One pass of the loop over what the job read (module docstring). Its audit rows are kept and appended together
     last (`agent_hub.audit.chain.held`), so the pass takes the audit lock only at its end (module docstring,
-    **Locks**)."""
-    lock(connection)
+    **Locks**). While another pass runs (a second hub process) it writes nothing and leaves the builds to that pass and
+    the job's next one: both decide from the same rows, so it never waits for it."""
+    if not lock(connection):
+        LOG.info("centralbuilds.loop pass left to the pass that runs")
+        return Changes()
     with audit_kept(connection):
         changes = _pass(connection, root_key, heads, now, online_seconds)
     if not changes.rows:

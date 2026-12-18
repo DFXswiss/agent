@@ -673,9 +673,23 @@ def test_two_builds_placed_in_one_pass_count_against_the_room_of_a_device(
 
 def test_the_passes_take_one_lock(desk: Desk, migrated_db: HubDatabase) -> None:
     with desk.hub.pool.connection() as connection, connection.transaction():
-        store.lock(connection)
+        assert store.lock(connection)
         with migrated_db.admin() as other:
             assert other.execute("SELECT pg_try_advisory_lock(%s)", (store.LOCK,)).fetchone() == (False,)
+
+
+def test_a_pass_leaves_the_builds_to_the_pass_that_runs(
+    desk: Desk, executor: Actor, wired: list[dict[str, Any]], records: Any, migrated_db: HubDatabase
+) -> None:
+    """A pass of a second hub process never waits for the pass that runs: it writes nothing, and the next pass decides
+    from the same rows (module docstring of the store, **Locks**)."""
+    with records(executor, *BOTH) as connection, migrated_db.admin(autocommit=False) as other:
+        connection.execute("SET LOCAL lock_timeout = '2s'")  # a wait for the lock of the passes would fail the pass
+        other.execute("SELECT pg_advisory_xact_lock(%s)", (store.LOCK,))  # another pass runs
+        changes = _decide(desk, connection, {RULE_ID: store.Read(HEAD)})
+        assert (changes.rows, changes.told, _rows(connection)) == (0, set(), [])
+        other.rollback()
+        assert _decide(desk, connection, {RULE_ID: store.Read(HEAD)}).rows == 2  # the next pass judges the head
 
 
 def _first_build(connection: psycopg.Connection[Any]) -> str:
