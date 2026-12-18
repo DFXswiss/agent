@@ -292,10 +292,10 @@ person)`).
   The device carries them.
 - Plaintext at the hub, classified in [04-crypto.md](../spec/04-crypto.md) §7: the interval and the bounds, states,
   times, counters, digests, fingerprints, severities, the size of a check and the SHA-256 of its sealed version, error
-  codes, the number of operations and hits of a run, the cost figures of §6, and the key epoch in the plain head of
-  each sealed part (`agent_hub.monitor.keys`: the session of an active monitor is placed and kept only on a device
-  that holds the epochs of its check and newest state while an online device does, after monitor #1635 ended every
-  run `key_missing` on a newly assigned device on 2026-12-18).
+  codes, the number of operations and hits of a run, the cost figures of §6.
+  The hub also reads the key epoch in the plain head of each sealed part (`agent_hub.monitor.keys`).
+  It places and keeps the session of an active monitor only on a device that holds the epochs of its check and newest state, while an online device does.
+  The reason: monitor #1635 ended every run `key_missing` on a newly assigned device on 2026-12-18.
 
 ### 6. Brakes
 
