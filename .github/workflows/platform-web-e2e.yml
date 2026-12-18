@@ -38,7 +38,7 @@ jobs:
           persist-credentials: false
       # Throwaway test server; the password is a constant of this container only. In the host network, listening on
       # 127.0.0.1:55432 only: a service container's published port is served by Docker's userland proxy, which copies
-      # every round trip of the seven hubs, their device doubles and the volume seed on the runner's four cores (a lone
+      # every round trip of the lanes' hubs, their device doubles and the volume seed on the runner's four cores (a lone
       # volume seed on four shared cores took 560 s through the proxy and 376 s without it, #1625).
       - name: Start PostgreSQL 16
         working-directory: .
