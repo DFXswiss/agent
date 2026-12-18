@@ -675,9 +675,9 @@ describe('the start page of net free as the owner tidied it up (2026-12-15)', ()
     expect(screen.getByTestId('home.netfree.chart')).toHaveClass('gap-2');
     expect(screen.getByTestId('home.netfree.chart')).not.toHaveClass('gap-4');
     for (const radio of within(head).getAllByRole('radio')) expect(radio).toHaveClass('min-h-11');
-    // "My subscriptions" keeps its summary and its rows as they are
+    // "My subscriptions" shows its summary in the card "Model availability", side by side as well
     await act(() => router.navigate('/subscriptions'));
-    expect(await screen.findByTestId('subscriptions.overview.figures')).toHaveClass('grid');
+    expect(await screen.findByTestId('subscriptions.overview.figures')).toHaveClass('flex');
     expect(screen.getByTestId('subscriptions.charts')).toHaveClass('gap-4');
     expect(screen.queryByTestId('subscriptions.charts.head')).toBeNull();
   });

@@ -177,7 +177,7 @@ describe('My subscriptions: the landing page', () => {
     // calm figures: open as the owner decided (2026-12-11), under a heading of its own, with its lock
     expect(section).toHaveAttribute('data-open', 'true');
     expect(section).toHaveAttribute('data-attention', 'false');
-    expect(screen.getByRole('heading', { level: 2, name: 'Net free over time and token use per hour' })).toBeVisible();
+    expect(screen.getByRole('heading', { level: 3, name: 'Net free over time and token use per hour' })).toBeVisible();
     fireEvent.click(screen.getByTestId('subscriptions.charts.section.toggle'));
     expect(section).toHaveAttribute('data-open', 'false');
     expect(screen.queryByTestId('subscriptions.history')).toBeNull();
@@ -210,10 +210,15 @@ describe('My subscriptions: the landing page', () => {
     const { router } = mount(t, PAGES, '/subscriptions');
     const figures = await screen.findByTestId('subscriptions.overview.figures');
     expect(figures.children).toHaveLength(6);
-    // "Fable" stands in the head of the page, on the row of "Who used how much" (owner, 2026-12-11)
+    // "Fable" stands in the head of the page; "Who used how much" is the tool of the card "Model availability"
     const usage = screen.getByTestId('subscriptions.usage.link');
-    expect(screen.getByTestId('subscriptions.fable').closest('header')).toBe(usage.closest('header'));
-    expect(usage.parentElement).toContainElement(screen.getByTestId('subscriptions.fable'));
+    expect(screen.getByTestId('subscriptions.head')).toContainElement(screen.getByTestId('subscriptions.fable'));
+    expect(screen.getByTestId('subscriptions.availability')).toContainElement(usage);
+    expect(screen.getAllByTestId('subscriptions.usage.link')).toHaveLength(1);
+    // the card: its summary, one row per category of the hub's summary, the charts
+    const availability = screen.getByTestId('subscriptions.availability');
+    expect(availability).toContainElement(figures);
+    expect(within(availability).getByTestId('subscriptions.sections')).toBeInTheDocument();
     // the charts open at once, without a click and without a parameter (owner, 2026-12-11)
     const charts = screen.getByTestId('subscriptions.charts');
     expect(screen.getByRole('region', { name: 'Net free over time and token use per hour' })).toBe(charts);
@@ -309,8 +314,10 @@ describe('My subscriptions: the landing page', () => {
     expect(shared.getByRole('button', { name: 'Copy the ID of Shared subscription' })).toBeInTheDocument();
     expect(shared.getByTestId('subscriptions.row.free')).toHaveTextContent('net 23.5% free');
     expect(screen.getByTestId('subscriptions.page').textContent).not.toMatch(UUID);
-    // the three levels, the categories and the orders are the full list
-    expect(screen.queryByTestId('subscriptions.sections')).toBeNull();
+    // the categories stand in the card "Model availability" (one row each, closed); the orders are the full list's
+    expect(
+      within(screen.getByTestId('subscriptions.availability')).getByTestId('subscriptions.sections'),
+    ).toBeVisible();
     expect(screen.queryByTestId('subscriptions.all.sort')).toBeNull();
     expect(screen.queryByTestId('subscriptions.details')).toBeNull();
     const all = screen.getByTestId('subscriptions.overview.show-all');

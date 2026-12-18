@@ -52,9 +52,10 @@
 // subscription" leads to the page "Manage subscriptions", the one place of its form (ADR-642). "Who used how much"
 // (ADR-103) is the page `/subscriptions/usage`, linked below the heading; these pages do not read that overview
 // (`GET /v1/me/subscriptions/usage`), only the hub's hourly sums of the bar chart (`HoursChart`).
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
-import { formatNumber } from '../../../core/i18n';
+import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
+import { Card } from '../../calm/Card';
 import {
   countsNeedAttention,
   leastFreeFirst,
@@ -280,7 +281,56 @@ function Figures({
     },
     { id: 'view', label: t('subscriptions.figure.view'), value: count(counts.view) },
   ];
-  return <Overview figures={figures} testId="subscriptions.overview" />;
+  // the summary of the card "Model availability" (the prototype's `quota-summary`): the figures side by side
+  return <Overview figures={figures} inline testId="subscriptions.overview" />;
+}
+
+/** The card "Model availability" of the DFX Work design (the prototype's `modelAvailability`) with the hub's figures as
+ *  the hub organises them: the summary (the figures of the page), the holds of the pause by urgency, one row per
+ *  category of the hub's summary (`SectionList`: "DFX Workspace", "View only", each with its total, opening to its
+ *  providers, their subscriptions and the five-hour and weekly windows of each), then the course of net free with its
+ *  range, its preview and the milestones of the next seven days, and the token use per hour. The time in the head is
+ *  the time of the hub's figures; "Who used how much" is the card's tool. */
+function Availability({
+  state,
+  variant,
+  found,
+  asking,
+  children,
+}: {
+  readonly state: PageState;
+  readonly variant: Variant;
+  readonly found: ReadonlyMap<string, Entry>;
+  readonly asking: readonly string[] | null;
+  readonly children: ReactNode;
+}) {
+  const { t, locale } = useTexts();
+  const { now, fable, onLogin } = state;
+  const at = state.read.summary?.at ?? null;
+  const shown = useMemo(
+    () => ({ entries: found, order: 'name' as SortOrder, orders: variant.orders, query: '', asking }),
+    [found, variant, asking],
+  );
+  return (
+    <Card
+      title={t('subscriptions.availability')}
+      count={at === null ? null : formatEventTime(at, { locale, timeZone: localTimeZone(), now })}
+      tools={
+        <Link className={LINK} to="/subscriptions/usage" data-testid="subscriptions.usage.link">
+          {t('subscriptions.usage.link')}
+        </Link>
+      }
+      testId="subscriptions.availability"
+    >
+      <div className="flex min-w-0 flex-col gap-4 px-4 pb-4">
+        <Figures state={state} variant={variant} found={found} asking={asking} />
+        {/* how many tasks the pause by urgency holds now, per organization, and its thresholds (ADR-1148 7.3) */}
+        <UrgencyHoldsLine holds={state.read.summary?.urgencyHolds ?? null} />
+        <SectionList sections={variant.sections} shown={shown} now={now} fable={fable} onLogin={onLogin} />
+        {children}
+      </div>
+    </Card>
+  );
 }
 
 /** The subscriptions of the landing page below the charts (owner, 2026-12-11: "irgendwelche Listen, die kannst du
@@ -449,7 +499,7 @@ function Charts({
     // warning in red of the figures (`countsNeedAttention`) after the person closed it
     <Disclosure
       summary={label}
-      heading={2}
+      heading={3}
       attention={attention}
       lockId="subscriptions.charts"
       defaultOpen
@@ -502,13 +552,16 @@ export function SubscriptionsScreen() {
     <main className={MAIN} data-testid="subscriptions.page">
       {/* the design's head: the heading alone, "Who used how much" (its one link on the page) and, once there is
           something to switch, "Fable" as its tools (owner, 2026-12-11) - no sentence below the heading */}
+      {/* "Who used how much" is the tool of the card "Model availability"; while the page shows no card, of the head */}
       <PageHead
         title={t('subscriptions.title')}
         tools={
           <>
-            <Link className={LINK} to="/subscriptions/usage" data-testid="subscriptions.usage.link">
-              {t('subscriptions.usage.link')}
-            </Link>
+            {!(page !== null && page.entries.size > 0) && (
+              <Link className={LINK} to="/subscriptions/usage" data-testid="subscriptions.usage.link">
+                {t('subscriptions.usage.link')}
+              </Link>
+            )}
             {state.listed && <FableSwitch state={state} />}
           </>
         }
@@ -520,6 +573,7 @@ export function SubscriptionsScreen() {
           <p className="text-gray-700" data-testid="subscriptions.empty">
             {t('subscriptions.empty')}
           </p>
+          <UrgencyHoldsLine holds={state.read.summary?.urgencyHolds ?? null} />
           {/* the page lists no subscription (no course): the token use per hour of other people's subscriptions, with
               the range switch of its own (SUB-HOURS), open like the charts of a page with subscriptions; the page's
               only chart, so no section of its own around it */}
@@ -543,25 +597,23 @@ export function SubscriptionsScreen() {
         // owner, 2026-12-11 (amends ADR-796 C6 for this page): the figures, then the charts open at the top, then only
         // the subscriptions that need an action; the list itself is closed (`?charts=1` of older links is ignored)
         <>
-          <Figures state={state} variant={page.variant} found={page.entries} asking={page.asking} />
-          <Charts
-            state={state}
-            variant={page.variant}
-            rangeId={rangeId}
-            onRange={setRangeId}
-            use={use}
-            foresee={foresee}
-            onForesee={setForesee}
-            attention={countsNeedAttention(overviewCounts(page.entries, page.variant, page.asking))}
-          />
+          <Availability state={state} variant={page.variant} found={page.entries} asking={page.asking}>
+            <Charts
+              state={state}
+              variant={page.variant}
+              rangeId={rangeId}
+              onRange={setRangeId}
+              use={use}
+              foresee={foresee}
+              onForesee={setForesee}
+              attention={countsNeedAttention(overviewCounts(page.entries, page.variant, page.asking))}
+            />
+          </Availability>
           <Rows state={state} variant={page.variant} found={page.entries} asking={page.asking} />
         </>
       )}
       {/* with subscriptions listed, "Add subscription" stands on the row of the closed list (`Rows`) */}
       {rows !== null && (page === null || page.entries.size === 0) && <AddLink />}
-      {/* how many tasks the pause by urgency holds now, per organization (ADR-1148 section 7.3): a quiet line at the
-          foot of the page, not a paragraph under its heading */}
-      <UrgencyHoldsLine holds={state.read.summary?.urgencyHolds ?? null} />
     </main>
   );
 }
