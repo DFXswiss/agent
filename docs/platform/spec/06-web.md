@@ -849,7 +849,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
   The navigation entry Home (sidebar,
   icon rail, phone bottom bar) carries as its red count the hub's number of Home's card "Waiting for you" (the user's
   tasks in the states "Waiting" and "Waiting for merge", `mine` with the overview `waiting`), so the two never differ.
-  While the feature `start_net_free` is on, the navigation entry "Tasks" carries the count of decisions on the user's own tasks (`needs_decision_mine`) instead, never both (§5.1a, ADR-1189 §6).
+  Home shows that card in both states of the feature `start_net_free`, so the badge stays on Home in both; while the feature is on, the navigation entry "Tasks" also carries the count of decisions on the user's own tasks (`needs_decision_mine`, §5.1a, ADR-1189 §6).
 - **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the composer the
   link "Go to your AI subscriptions" to the page `/subscriptions`, the one place of the subscriptions in the app
   ([E-61](../KONZEPT.md#e-61), [ADR-642](../adr/642-every-view-in-one-place.md); until then a card here repeated its
@@ -1731,7 +1731,7 @@ older links keep working.
 
 **While the feature `start_net_free` is on** ([ADR-1189](../adr/1189-start-page-net-free.md) §5 and §6), whose start page lists no task, the landing page also holds what only the start page offered:
 
-- the badge of the tasks that wait for a decision of the user (`needs_decision_mine`, `shell.badge.attention`) on the navigation entry "Tasks" in the sidebar, on the icon rail and in the phone's bottom bar, and none on "Home";
+- the badge of the tasks that wait for a decision of the user (`needs_decision_mine`, `shell.badge.attention`) on the navigation entry "Tasks" in the sidebar, on the icon rail and in the phone's bottom bar; "Home" keeps the red count of its card "Waiting for you";
 - below the list, `tasks.start-views`, which shows no situation: the numbers of the situations and the links to their sub-pages have their one place on the start page (§4.0, rule E-61);
 - the link "By person" (`tasks.people`) to the sub-page `/o/:org/people`;
 - for a user who may write a workgroup, the closed control "Process analysis" (`tasks.org-analysis`) with one sentence of what it is and "Optimize processes" of scope `org` (§4.0b);
@@ -5113,7 +5113,7 @@ The long-task monitor
   "Account", reached from the one account entry of the header (an icon named "Account and settings", on every width);
   the header holds no other navigation ([ADR-765](../adr/765-header-without-navigation.md)); the tree with every page
   is ADR-642 §2.
-  The entry Home carries the number of Home's card "Waiting for you"; while the feature `start_net_free` is on, the entry Tasks carries the badge of the decisions on the user's own tasks (`needs_decision_mine`) instead (§4.0, §5.1a, ADR-1189 §6).
+  The entry Home carries the number of Home's card "Waiting for you" in both states of the feature `start_net_free`; while the feature is on, the entry Tasks also carries the badge of the decisions on the user's own tasks (`needs_decision_mine`, §4.0, §5.1a, ADR-1189 §6).
   The sub-pages `/o/:org/situation` and `/o/:org/people` belong to the entry Home, which is their current item in both states of that feature (the fixed list `also` of `screens/home/nav.ts`; `isCurrent` reads no switch of the hub).
   While it is on, the sub-page of a situation leads back to Home, and the one of every person leads back to "Tasks" (open decision D-1189-4 of ADR-1189).
   Pages outside the tree are reached from the page they belong to, each named with how it is reached in the list of

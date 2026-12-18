@@ -174,8 +174,8 @@ describe('the switch', () => {
   });
 });
 
-describe('the badge of the decisions waiting for the user', () => {
-  it('stands on Home while the switch is off and on "Tasks" while it is on, in the sidebar and the bottom bar', async () => {
+describe('the red counts of Home and Tasks', () => {
+  it('Home keeps the number of its card in both states; "Tasks" adds the decisions while the switch is on', async () => {
     const t = await world(false);
     setActiveOrg(t.store, t.org);
     render(
@@ -195,11 +195,13 @@ describe('the badge of the decisions waiting for the user', () => {
     expect(badgeIn('shell.nav.work.badges')).toBeNull();
     expect(badgeIn('shell.bottom.tasks')).toBeNull();
     act(() => switchTo(t, true));
-    expect(badgeIn('shell.nav.home.badges')).toBeNull();
-    expect(badgeIn('shell.bottom.home')).toBeNull();
+    // Home shows its card "Waiting for you" with the switch on as well: its badge stays (the shots of the seeded hub,
+    // whose switch is on, showed Home without it)
+    expect(badgeIn('shell.nav.home.badges')).toHaveAttribute('data-count', '4');
+    expect(badgeIn('shell.bottom.home')).toHaveTextContent('44 waiting for you');
     expect(badgeIn('shell.nav.work.badges')).toHaveAttribute('data-count', '3');
     expect(badgeIn('shell.bottom.tasks')).toHaveTextContent('33 waiting for your decision');
-    expect(screen.getAllByTestId('shell.badge.attention')).toHaveLength(2);
+    expect(screen.getAllByTestId('shell.badge.attention')).toHaveLength(4);
     // the description of the link names it, as on Home
     expect(screen.getByTestId('shell.nav.work')).toHaveAccessibleDescription('3 waiting for your decision');
   });

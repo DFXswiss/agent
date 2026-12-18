@@ -55,6 +55,8 @@ export function useTaskCounts(
   picked: readonly PickedWorkgroup[],
   wgs: readonly string[],
   excluded: readonly string[] = [],
+  /** A text whose change reads the counters again (a caller's own reason, e.g. a change of the organization's log). */
+  refresh = '',
 ): Loaded {
   const { app } = useAppEnv();
   const key = orgs.join(',');
@@ -89,7 +91,7 @@ export function useTaskCounts(
     return () => {
       current = false;
     };
-  }, [app, key, excludedKey, pickedKey, filter, signature, attention, round]);
+  }, [app, key, excludedKey, pickedKey, filter, signature, attention, round, refresh]);
   return countsPending(
     orgs,
     excluded,

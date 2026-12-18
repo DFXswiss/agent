@@ -32,7 +32,7 @@ import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { putOperations } from '../../src/core/store/slices/operations';
 import { orgEntry, setLog } from '../../src/core/store/slices/orgs';
 import { setActiveOrg } from '../../src/core/store/slices/session';
-import { putSession, type SessionRow } from '../../src/core/store/slices/tasks';
+import { putSession, putTasks, type SessionRow } from '../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../src/ui/i18n';
 import { BottomNav } from '../../src/ui/responsive/BottomNav';
 import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
@@ -1930,6 +1930,42 @@ describe('badge and notifications', () => {
     // the log arrives: the count is read at once, without a reload
     act(() => setLog(t.store, t.org, log));
     await waitFor(() => expect(screen.getByTestId('shell.badge.attention')).toHaveAttribute('data-count', '2'));
+  });
+
+  it('follows an organization joined after the page loaded and the changes of its tasks, without a reload', async () => {
+    const t = await taskWorld();
+    const log = orgEntry(t.store.getState().orgs, t.org).log!;
+    // the page loads before the user joined: no active organization, its log not there
+    act(() =>
+      t.store.update('orgs', (orgs) => ({
+        ...orgs,
+        byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: null } },
+      })),
+    );
+    let waiting = 2;
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => waitingCounts(waiting));
+    render(
+      wrap(
+        t,
+        <MemoryRouter>
+          <Nav entries={nav} />
+          <BottomNav entries={nav} />
+        </MemoryRouter>,
+      ),
+    );
+    expect(screen.queryByTestId('shell.badge.attention')).toBeNull();
+    // the join: the organization becomes active, then its log is verified
+    act(() => setActiveOrg(t.store, t.org));
+    act(() => setLog(t.store, t.org, log));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('shell.badge.attention').map((badge) => badge.dataset.count)).toEqual(['2', '2']),
+    );
+    // later in the session a task of the organization changes (a row from any list of the app): read again
+    waiting = 3;
+    act(() => putTasks(t.store, [taskRow(t, { task_id: 'joined', main_session_id: null, state: 'waiting' })]));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('shell.badge.attention').map((badge) => badge.dataset.count)).toEqual(['3', '3']),
+    );
   });
 
   it('reads a count that failed again after a while instead of showing nothing until a reload', async () => {
