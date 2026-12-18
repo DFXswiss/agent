@@ -70,5 +70,7 @@
   "company.status.connected": "Connected",
   "company.status.unverifiable": "Not verifiable",
   "company.app.key.open": "New key",
-  "company.close": "Close"
+  "company.close": "Close",
+  "company.copy-command": "Copy command",
+  "company.copied": "Copied"
 }

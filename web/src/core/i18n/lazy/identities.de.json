@@ -70,5 +70,7 @@
   "company.status.connected": "Verbunden",
   "company.status.unverifiable": "Nicht prüfbar",
   "company.app.key.open": "Neuer Schlüssel",
-  "company.close": "Schliessen"
+  "company.close": "Schliessen",
+  "company.copy-command": "Befehl kopieren",
+  "company.copied": "Kopiert"
 }

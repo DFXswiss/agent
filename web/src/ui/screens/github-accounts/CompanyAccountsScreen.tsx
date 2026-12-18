@@ -33,6 +33,7 @@ import { useDirectory, useOrgView } from '../tasks/hooks';
 import { ChangeFailed } from './Outdated';
 import '../../../core/i18n/lazy/identities';
 import { Card, CARD_BODY } from '../../calm/Card';
+import { CopyButton } from '../../calm/CopyButton';
 import { Page, PageHead } from '../../calm/Page';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
 import { RowMenu, type RowMenuItem } from '../../calm/RowMenu';
@@ -267,7 +268,8 @@ export function CompanyAccountsScreen() {
         <p data-testid="company-github.loading">{t('identities.loading')}</p>
       )}
       {(state.status === 'loaded' || accounts.length > 0) && (
-        <Card count={accounts.length} testId="company-github.card">
+        // the prototype's card "Company GitHub accounts" with its number, also around the empty state
+        <Card title={t('identities.company.title')} count={accounts.length} testId="company-github.card">
           {accounts.length === 0 ? (
             <p className="px-4 pb-4 text-sm text-gray-600" data-testid="company-github.empty">
               {t('identities.company.none')}
@@ -283,21 +285,27 @@ export function CompanyAccountsScreen() {
       {admin && (
         <Card title={t('identities.company.register.title')} testId="company-github.register">
           <div className={CARD_BODY}>
-            <code
-              className="break-all rounded-[10px] border border-gray-200 p-2 font-mono text-xs text-gray-600"
-              data-testid="company-github.register.command"
-            >
+            {/* the command as plain monospace text, "Copy command" below it (the prototype's pair code) */}
+            <code className="break-all font-mono text-sm text-gray-900" data-testid="company-github.register.command">
               {t('identities.company.register.command', { org })}
             </code>
-            <a
-              className="self-start text-sm text-blue-800 hover:underline"
-              href={SETUP_GUIDE}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="company-github.register.guide"
-            >
-              {t('identities.company.register.guide')}
-            </a>
+            <div className="flex flex-wrap items-center gap-2">
+              <CopyButton
+                text={t('identities.company.register.command', { org })}
+                label={t('identities.company.copy-command')}
+                copiedLabel={t('identities.company.copied')}
+                testId="company-github.register.copy"
+              />
+              <a
+                className="inline-flex min-h-11 items-center text-sm text-blue-800 hover:underline md:min-h-8"
+                href={SETUP_GUIDE}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="company-github.register.guide"
+              >
+                {t('identities.company.register.guide')}
+              </a>
+            </div>
           </div>
         </Card>
       )}
@@ -362,12 +370,15 @@ export function CompanyAccountsScreen() {
         >
           <p className="text-sm">{t('identities.company.app.key')}</p>
           {/* the command names the IDs the agent tool needs; it is no message of the catalog (rule E-19) */}
-          <code
-            className="break-all rounded-[10px] border border-gray-200 p-2 font-mono text-xs text-gray-600"
-            data-testid="company-github.app-key.command"
-          >
+          <code className="break-all font-mono text-sm text-gray-900" data-testid="company-github.app-key.command">
             {appKeyCommand(org, open.identity.app.appId, open.identity.id, t('identities.company.app.key.file'))}
           </code>
+          <CopyButton
+            text={appKeyCommand(org, open.identity.app.appId, open.identity.id, t('identities.company.app.key.file'))}
+            label={t('identities.company.copy-command')}
+            copiedLabel={t('identities.company.copied')}
+            testId="company-github.app-key.copy"
+          />
         </Dialog>
       )}
       {open?.kind === 'remove' && (
