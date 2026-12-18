@@ -36,6 +36,11 @@ describe('actions', () => {
     // conflict auto-fix (ADR-1088 section 10): its order events and the setting; the first version's recheck is gone
     expect(AUDIT_ACTIONS).toEqual(expect.arrayContaining(['pr.auto_fix', 'pr.auto_fix_setting']));
     expect(AUDIT_ACTIONS).not.toContain('pr.recheck');
+    // the merge managers of an organization (ADR-1660, #1687): appointed, ended and read, filterable under their groups
+    expect(AUDIT_ACTIONS).toEqual(
+      expect.arrayContaining(['org.merge_manager', 'org.merge_manager_end', 'read.org.merge_managers']),
+    );
+    expect(ACTION_GROUPS).toContain('org');
     expect(ACTION_GROUPS).toContain('log');
     expect(ACTION_GROUPS).toContain('read');
     expect([...ACTION_GROUPS]).toEqual([...ACTION_GROUPS].sort());
