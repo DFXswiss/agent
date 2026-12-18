@@ -7,7 +7,7 @@ It weakens no condition of [ADR-695](695-auto-merge-per-task-and-pull-request.md
 - [KONZEPT](../KONZEPT.md): [E-60](../KONZEPT.md#e-60), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
 - Summary: The hub's merge executor takes its decision from the merge assessment of ADR-1658 through the executor's seam `Assessor`, instead of the fail-closed placeholder that passed nothing.
-  The hub's reader keeps, beside auto-merge's facts of a head, the trusted profile of the repository and the state of every check the rulesets of the base require, such as `release gate` of `main`, so a release waits until its gate passed.
+  The hub's reader keeps, beside auto-merge's facts of a head, the trusted profile of the repository and the state of the release gate the hub declares for the base, such as `release gate` of `main`, and of every check its rulesets require, so a release waits until its gate passed.
   The writer stays fail-closed until the owner decides the hub's write credential (ADR-1316 D-1), so nothing is merged by this change alone.
 
 (Numbered after its pull request, `adr/README.md`.)
