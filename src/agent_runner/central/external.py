@@ -272,14 +272,17 @@ def _check_mount(spec: str, stages: set[str]) -> None:
             _check_source(value.strip(), stages)
 
 
-def _directives(text: str, prefix: str) -> list[tuple[str, str]]:
+def _directives(text: str, prefix: str, *, parse: bool = False) -> list[tuple[str, str]]:
     """The directives BuildKit's `DirectiveParser.ParseAll` reads with the comment `prefix`: lines split as Go's
     `bufio.ScanLines` does (at `\n`, a trailing `\r` dropped); each line must start with exactly the prefix, then Go's
     space is trimmed and `DIRECTIVE_RE` must match a known key (`DIRECTIVES`, any case); the first other line ends them,
-    and a key seen before ends them too (BuildKit's error, whose directives so far count)."""
+    and a key seen before ends them too (BuildKit's error, whose directives so far count). With `parse`, each line as
+    `parser.Parse` hands it to `possibleParserDirective` (v0.29.0, `processLine`): every trailing `\\r` dropped
+    (`trimNewline`), then the line's leading Go space (`trimLeadingWhitespace`), so ` # escape=` is a directive
+    there."""
     found: list[tuple[str, str]] = []
     for raw_line in text.split("\n"):
-        line = raw_line.removesuffix("\r")
+        line = raw_line.rstrip("\r").lstrip(GO_SPACE) if parse else raw_line.removesuffix("\r")
         if not line.startswith(prefix):
             break
         match = DIRECTIVE_RE.fullmatch(line.removeprefix(prefix).lstrip(GO_SPACE))
@@ -323,13 +326,17 @@ def _check_escape(text: str) -> None:
     """A Dockerfile whose `escape` directive names another character than `\\` is no recipe (`build_conf_invalid`):
     BuildKit then continues lines with that character (`#` directives of `parser.Parse`, v0.29.0), and `instructions`
     joins lines at `\\` only, so an instruction split with it would escape the checks. Looked for wherever BuildKit
-    reads directives (`_directives`, both prefixes, with and without a first `#!` line), so fail closed."""
+    reads directives (`_directives`, both prefixes, with and without a first `#!` line), each line as it is
+    (`DetectSyntax`) and without its leading space (`Parse`, which sets the escape: Review 2 at d73d54d5), so fail
+    closed."""
     first, _newline, rest = text.partition("\n")
     bodies = (text, rest) if first.startswith("#!") else (text,)
     for body in bodies:
         for prefix in DIRECTIVE_PREFIXES:
-            if any(key == "escape" and value != "\\" for key, value in _directives(body, prefix)):
-                raise Refused(CONF_INVALID)
+            for parse in (False, True):
+                found = _directives(body, prefix, parse=parse)
+                if any(key == "escape" and value != "\\" for key, value in found):
+                    raise Refused(CONF_INVALID)
 
 
 def check_dockerfile(raw: bytes) -> None:

@@ -544,6 +544,13 @@ def test_a_pinned_frontend_passes_and_a_dockerfile_needs_a_from() -> None:
         f"// escape=`\nFROM rust{PIN}\n",
         f"#!/usr/bin/env buildctl\n# escape=`\nFROM rust{PIN}\n",
         f"#escape=\\\\\nFROM rust{PIN}\n",  # two backslashes: no escape BuildKit takes
+        # Review 2 at d73d54d5: `parser.Parse` drops a line's leading space before it reads the escape directive
+        # (`processLine` -> `trimLeadingWhitespace` -> `possibleParserDirective`), so each of these joins an unpinned
+        # image into the instruction for BuildKit v0.29.0
+        f" # escape=`\nFROM rust{PIN}\nCOPY `\n  --from=busybox /a /b\n",
+        f"\t# escape=`\nFROM rust{PIN}\nRUN `\n  --mount=type=bind,from=alpine,target=/s true\n",
+        f"﻿  # escape=`\nFROM rust{PIN}\nCOPY `\n  --from=busybox /a /b\n",  # a BOM, then blanks
+        f"# syntax=docker/dockerfile:1{PIN}\n　# escape=`\nFROM rust{PIN}\n",  # Go's unicode space, second line
     ],
 )
 def test_an_escape_other_than_backslash_is_no_recipe(text: str) -> None:
@@ -670,6 +677,8 @@ def test_the_default_escape_and_a_comment_like_it_pass() -> None:
     external.check_dockerfile(f"# escape=\\\nFROM rust{PIN}\nCOPY \\\n    --from=0 /x /y\n".encode())
     external.check_dockerfile(f"FROM rust{PIN}\n# escape=`\n".encode())  # no directive after the first instruction
     external.check_dockerfile(f"# a comment\n# escape=`\nFROM rust{PIN}\n".encode())  # directives end at a comment
+    external.check_dockerfile(f"  # escape=\\\nFROM rust{PIN}\n".encode())  # the default escape after blanks
+    external.check_dockerfile(f"\n # escape=`\nFROM rust{PIN}\n".encode())  # directives end at an empty line
 
 
 def test_an_index_is_no_image_of_a_from_even_after_a_stage() -> None:
