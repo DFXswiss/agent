@@ -439,6 +439,47 @@ describe('situation view', () => {
     expect(router.state.location.search).toBe('');
   });
 
+  /** The org's counters of an earlier visit in the store, and the hub's counters of this visit held back until
+   *  `release` is called (the page opens before the hub answers). */
+  async function revisit(now: typeof SUMMARY) {
+    const t = await world();
+    putSummary(t.store, t.org, { ...SUMMARY, done_since: 0, open_total: 0 });
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    t.client.on(`GET /v1/orgs/${t.org}/attention/summary`, async () => {
+      await gate;
+      return now;
+    });
+    t.client.on('GET /v1/me/attention/summary', async () => {
+      await gate;
+      return { total: now, orgs: [{ org_id: t.org, summary: now }] };
+    });
+    mount(t);
+    return { t, release };
+  }
+
+  it('does not open "New task" on counters of an earlier visit that count no task yet', async () => {
+    // the store still holds the counters of before the org's first task; the hub counts the task now
+    const { t, release } = await revisit(SUMMARY);
+    // the page opens closed: a stale "none" would open it and the hub's answer would close it again under the user
+    expect(await screen.findByTestId('home.new')).toHaveAttribute('data-open', 'false');
+    expect(screen.queryByTestId('attention.compose')).toBeNull();
+    release();
+    // the answer of this visit counts the task: it stays closed
+    await waitFor(() => expect(t.store.getState().attention.summaries[t.org]?.open_total).toBe(SUMMARY.open_total));
+    expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'false');
+    expect(screen.queryByTestId('attention.compose')).toBeNull();
+  });
+
+  it('opens "New task" once the counters of this visit count no task either', async () => {
+    const none = { ...SUMMARY, done_since: 0, open_total: 0 };
+    const { release } = await revisit(none);
+    expect(await screen.findByTestId('home.new')).toHaveAttribute('data-open', 'false');
+    release();
+    await waitFor(() => expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'true'));
+    expect(screen.getByTestId('composer.chips')).toBeInTheDocument();
+  });
+
   it('puts a subscription that needs its owner first into "Needs a decision" and counts it in its tile', async () => {
     const SUB = '0190f000-0000-7000-8000-0000000006a1';
     const at = '2026-11-21T00:00:00.000Z';
