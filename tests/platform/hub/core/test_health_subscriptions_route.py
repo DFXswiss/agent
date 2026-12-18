@@ -182,7 +182,7 @@ def test_route_takes_no_parameter(org_hub: HubHarness, states: StateStore) -> No
 def test_route_answers_within_100_ms_without_a_statement(
     org_hub: HubHarness, states: StateStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Rule E-87 (ADR-1191 section 2), M45 of hub-call-inventory.md: every request, answered or refused, as the hub
+    """Rule E-87 (ADR-1191 section 2), M46 of hub-call-inventory.md: every request, answered or refused, as the hub
     records it itself, stays under 100 ms and owns no database statement - it reads only the job's stored state, here
     one of 1000 waiting subscriptions (12 of each within the anonymous rate limit)."""
     since = FIXED_NOW - timedelta(hours=1)
