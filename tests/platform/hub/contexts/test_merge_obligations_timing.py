@@ -27,7 +27,7 @@ statements are inside that time, so none of them exceeds it either. Each test se
 measured and whose answer it checks: the first page of a report, one read of each list, one completing page of 50
 tasks; every request after it is measured exactly once. The seeded tables are quieted before the warm-up
 (`tests/platform/hub/quiet.py`, CONTRIBUTING): without it the server's checkpoints and autovacuum of the millions of
-seeded rows fell into the measured pages (staging 88ec29f4, run 50208265573: a page that took 45 to 92 ms took 197 ms).
+seeded rows fell into the measured pages (develop ad2afe52 on 4 cores: among pages of 45 to 92 ms, one took 197 ms).
 Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
