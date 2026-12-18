@@ -1326,7 +1326,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: policy-check, admit
-  - Where: `src/agent_runner/workvm/public_ci.py` `decide` (231), `visibility` (217), `is_a38_run` (183), `concerned` (168); `op_prechecks.py` `run_check` (19); `manager.py` `WorkVms._public_a38` (3441), `WorkVms._test_vm_only` (4200)
+  - Where: `src/agent_runner/workvm/public_ci.py` `decide` (231), `visibility` (217), `is_a38_run` (183), `concerned` (168); `op_prechecks.py` `run_check` (19); `manager.py` `WorkVms._public_a38` (4182), `WorkVms._test_vm_only` (4201)
   - Decides: refuses `test.run` (`repo_not_allowed`) and `workvm_exec` of `agent a38 run` for a public repository.
     Since ADR-1594 the same answer also lets a `workvm_exec` of a test program the hub's `test_rule` names run in the development VM for a public repository, which `test.run` refuses (one decision, two uses; it moves with this item).
   - Package: WP-19
@@ -1334,7 +1334,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: policy-check, admit
-  - Where: `src/agent_runner/workvm/full_suite.py` `refusal` (125), `reviewed` (85), `bundle_heads` (70), `targets` (110), `is_full_suite` (65); `op_prechecks.py` `run_check` (26); `manager.py` `WorkVms._public_a38` (3455)
+  - Where: `src/agent_runner/workvm/full_suite.py` `refusal` (125), `reviewed` (85), `bundle_heads` (70), `targets` (110), `is_full_suite` (65); `op_prechecks.py` `run_check` (26); `manager.py` `WorkVms._public_a38` (4182)
   - Decides: refuses `agent a38 run` / `agent a38 job` until a defect-free Review 1 comment of the bundle's head was posted "in any task of this runner".
   - Package: WP-19
 - ID: WV-40
@@ -1754,7 +1754,8 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: schedule, threshold, admit, local-state
-  - Where: `src/agent_runner/pings/wake.py` `FREE` (58), `WINDOW_S` (59), `_CANDIDATES` (84), `expect` (123), `_due` (136), `hand_over` (156), `run_once` (187); `src/agent_runner/prompts/wake.py` `instruction_waits` (26), `wake_vm` (39); `src/agent_runner/pings/note.py` `noted` (41)
+  - Where: `src/agent_runner/pings/wake.py` `FREE` (58), `WINDOW_S` (59), `_CANDIDATES` (84), `expect` (123), `_due` (136), `hand_over` (156), `run_once` (187); `src/agent_runner/prompts/wake.py` `instruction_waits` (28), `wake_vm` (41); `src/agent_runner/pings/note.py` `noted` (41)
+  - Lines: refer to bfd6583, except those of `src/agent_runner/prompts/wake.py` (`instruction_waits`, `wake_vm`), which refer to 4dbe432 of #1495 (ADR-1495 section 7 moved them by five lines); the other lines of ED-01 are the same there.
   - Decides: that a stored `subagent.finished` or `operation.finished` ping wakes its session only while it is younger than 3600 s, only for an `idle` or `suspended` main session, never for an operation of the class `ask` or one a working mode's driver wakes for itself; that a waiting instruction of a person, a credit or model pause or a VM that cannot take it defers the wake;
     and that the answers of `get_operation` and `get_subagent_result` carry the wake note only where such a wake follows.
   - Package: WP-12

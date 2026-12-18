@@ -25,8 +25,10 @@ the worker thread, every statement, the JSON answer; the client's contract check
 hub), and every single one must hold the bound - no percentile and no second round (ADR-1191 section 2). The
 statements are inside that time, so none of them exceeds it either. Each test sends one warm-up first, which is not
 measured and whose answer it checks: the first page of a report, one read of each list, one completing page of 50
-tasks; every request after it is measured exactly once. Marked `timing`: CI runs it without coverage tracing
-(CONTRIBUTING, "Tests marked `timing`")."""
+tasks; every request after it is measured exactly once. The seeded tables are quieted before the warm-up
+(`tests/platform/hub/quiet.py`, CONTRIBUTING): without it the server's checkpoints and autovacuum of the millions of
+seeded rows fell into the measured pages (develop ad2afe52 on 4 cores: among pages of 45 to 92 ms, one took 197 ms).
+Marked `timing`: CI runs it without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
@@ -39,7 +41,9 @@ import psycopg
 import pytest
 
 from agent_hub.tasks import completion
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints
+from tests.platform.hub.quiet import quiet
 
 BOUND_MS = 100.0
 LINKS = 6000
@@ -118,6 +122,18 @@ SELECT wg_id, 1, substr(md5(i::text), 1, 42) || 'w', 1, now(), 'ok', 'clean' FRO
 ANALYZE hub.task, hub.pr_link, hub.core_repo, hub.core_pull, hub.merge_obligation, hub.merge_obligation_step,
   hub.merge_review;
 """
+SEEDED = (
+    "hub.task",
+    "hub.session",
+    "hub.pr_link",
+    "hub.core_repo",
+    "hub.core_pull",
+    "hub.merge_obligation",
+    "hub.merge_obligation_step",
+    "hub.merge_review",
+)
+"""The tables `seed`, the report's tasks and sessions (`checkpoints.outbox.session`) and its own links fill, quieted
+before the warm-up (`tests/platform/hub/quiet.py`)."""
 
 
 def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any], own: list[str]) -> None:
@@ -190,6 +206,21 @@ FROM volume_task t CROSS JOIN generate_series(1, {AUDITS_PER_TASK}) k
 so every statement of a completing report reads tables of that volume. The events continue the workgroup's scope (its
 `scope_head` moves past them) and the audit rows continue the chain's sequence, so what the request appends follows
 them as it would in production."""
+VOLUME_SEEDED = (
+    "hub.task",
+    "hub.task_attention",
+    "hub.task_transition",
+    "hub.session",
+    "hub.session_transition",
+    "hub.operation",
+    "hub.event",
+    "hub.scope_head",
+    "hub.audit",
+    "hub.pr_link",
+    "hub.merge_review",
+)
+"""The tables `VOLUME`, `OWN`, the pages' tasks and sessions (`checkpoints.outbox.session`), their links and, for the
+watched merges, `WATCHED` fill, quieted before the warm-up (`tests/platform/hub/quiet.py`)."""
 OWN = f"""
 INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at,
   decided_at, finished_at)
@@ -238,7 +269,8 @@ def heads(owner: psycopg.Connection[Any], wg: str) -> dict[str, int]:
 
 
 def seed_volume(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> None:
-    """`VOLUME` beside the workgroup's own rows, analyzed as the owner of the tables."""
+    """`VOLUME` beside the workgroup's own rows, written as the owner of the tables; the test analyzes them with
+    `quiet` (`VOLUME_SEEDED`)."""
     scene = checkpoints.scene
     params = {
         "org": scene.org,
@@ -290,7 +322,7 @@ def tag(number: int) -> str:
 
 @pytest.mark.timing
 def test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_100_ms(
-    checkpoints: Checkpoints, owner: psycopg.Connection[Any]
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     scene = checkpoints.scene
     per_task = completion.MAX_ITEMS // REPORT_TASKS
@@ -309,7 +341,7 @@ def test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_1
             [own[number // per_task][1] for number in numbers],
         ),
     )
-    owner.execute("ANALYZE hub.task, hub.session, hub.pr_link")
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the warm-up
     client = checkpoints.client()
     pages = [
         {
@@ -353,10 +385,11 @@ def test_a_page_of_merged_pull_requests_with_their_review_facts_answers_within_1
 
 @pytest.mark.timing
 def test_every_page_of_the_pull_requests_with_their_obligations_answers_within_100_ms(
-    checkpoints: Checkpoints, owner: psycopg.Connection[Any]
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     scene = checkpoints.scene
     seed(checkpoints, owner, [])
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the warm-up
     path = f"/v1/workgroups/{scene.wg}/pr-links"
 
     def read(query: dict[str, str]) -> tuple[list[dict[str, Any]], float]:
@@ -399,7 +432,7 @@ COMPLETING_PAGES = 4
 
 @pytest.mark.timing
 def test_a_page_whose_tasks_complete_answers_within_100_ms(
-    checkpoints: Checkpoints, owner: psycopg.Connection[Any]
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """A page of `MAX_ITEMS` merged items whose every task the system books as completed (HOT-53): the reviews clean
     at the merged head (`reviews` ok and clean, no obligation) or an older runner without `reviews`. Each task is
@@ -429,10 +462,7 @@ def test_a_page_whose_tasks_complete_answers_within_100_ms(
         " FROM unnest(%s::text[], %s::uuid[], %s::uuid[]) AS u(t, k, s)",
         (scene.wg, [link[1] for link in links], [link[2] for link in links], [link[0] for link in links]),
     )
-    owner.execute(
-        "ANALYZE hub.task, hub.session, hub.session_transition, hub.operation, hub.event, hub.audit,"
-        " hub.task_attention, hub.task_transition, hub.pr_link, hub.scope_head"
-    )
+    quiet(migrated_db, *VOLUME_SEEDED)  # the seed's checkpoints and autovacuum before the warm-up
     client = checkpoints.client()
 
     def body(page: list[tuple[str, str, str]], reviews: bool) -> dict[str, Any]:
@@ -475,7 +505,7 @@ SELECT %(wg)s::uuid, 1, t, 1, now(), NULL, NULL FROM unnest(%(tags)s::text[]) t
 
 @pytest.mark.timing
 def test_a_page_that_brings_githubs_time_of_watched_merges_answers_within_100_ms(
-    checkpoints: Checkpoints, owner: psycopg.Connection[Any]
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """A page of `MAX_ITEMS` merged items whose every merge the hub booked from the watch before (`WATCHED`): each item
     replaces the hub's time with GitHub's (`completion._record`), brings the review facts of a base without A38 reviews
@@ -507,10 +537,7 @@ def test_a_page_that_brings_githubs_time_of_watched_merges_answers_within_100_ms
     for statement in WATCHED.split(";\n"):
         if statement.strip():
             owner.execute(statement, params)
-    owner.execute(
-        "ANALYZE hub.task, hub.session, hub.session_transition, hub.operation, hub.event, hub.audit,"
-        " hub.task_attention, hub.task_transition, hub.pr_link, hub.scope_head, hub.merge_review"
-    )
+    quiet(migrated_db, *VOLUME_SEEDED)  # the seed's checkpoints and autovacuum before the warm-up
     client = checkpoints.client()
 
     def post(page: list[tuple[str, str, str]]) -> float:

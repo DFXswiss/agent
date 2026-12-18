@@ -51,6 +51,7 @@ Owner expects one core sufficient for ~90% after offloading tests (hypothesis, n
 
 - `WorkVms` checks every `workvm_exec` before any VM is used or started, after the A38 checks and before the resource declaration is read (`agent_runner.workvm.test_rule`, `WorkVms._test_vm_only`).
 - It reads the command as the shell splits it, with the tokenizer of the resource declarations: quotes, operators, sub-shells, redirections, comments, here-documents, `bash -c` and command and process substitutions; the prefixes the declarations drop (`VAR=value`, `sudo`, `env`, `timeout`, `npx`, `uv run` and others) are dropped.
+  Backtick substitutions and `$(...)` inside double quotes, which the tokenizer keeps as text, are found by `test_rule.hidden`, outside single quotes, escapes, comments and here-documents.
   No text is searched, so a quoted argument of another command (`grep -rn "pytest" docs`) is no command.
 - A command the rule names is the tool error `params_invalid` with a sentence that names `test.run`, the cwd and `workvm_sync` `from_vm` for files changed only in the work VM.
   Nothing runs in its place: no silent run in the development VM, no run on another tree.
@@ -81,7 +82,8 @@ Owner expects one core sufficient for ~90% after offloading tests (hypothesis, n
   - a test runner inside a container (`docker compose run app pytest`) and inline code (`python -c "import pytest; pytest.main()"`);
   - an option with a value the rule does not know before the subcommand (`npm --loglevel warn test`);
   - a command built at run time (`eval "$CMD"`);
-  - a command substitution inside double quotes (`echo "$(pytest)"`), which the tokenizer of the declarations keeps as text.
+  - a substitution in the text of a here-document with an unquoted delimiter, which the shell runs but the reader skips with every here-document text;
+  - a backtick substitution nested in another one with escaped backticks (`` echo `echo \`pytest\`` ``), whose inner part the reader keeps as text.
 - Such a command still runs in the development VM; the harness rules tell the session to run every test with `test.run`.
   The platform does not restrict the shell beyond the rule, by decision: an arbitrary shell command cannot be classified reliably, and the development VM keeps building, formatting and lint.
 - A refusal can also hit a command that only resembles a test run and is not exempt (`pytest --fixtures`); the sentence names `test.run`, which runs it as well.
@@ -98,6 +100,6 @@ Owner expects one core sufficient for ~90% after offloading tests (hypothesis, n
 
 ## Tests
 
-- `tests/platform/runner/workvm/test_test_rule.py`: the rule from the device state, every program of the hub's rule, prefixes, `bash -c`, substitutions, quoted arguments, exempt words, valued options, the refusal of `workvm_exec` before any VM, the public repository, the call without a rule.
+- `tests/platform/runner/workvm/test_test_rule.py`: the rule from the device state, every program of the hub's rule, prefixes, `bash -c`, substitutions (also backticks and inside double quotes), quoted arguments (no false positive for single-quoted or escaped text), exempt words, valued options, the refusal of `workvm_exec` before any VM, the public repository, the call without a rule.
 - `tests/platform/hub/sessions/test_test_rule.py`: the rule while the switch is on, null while it is off, and the rule validates against the contract of the device state.
 - `tests/platform/images/test_harness_rules.py`: the new statements of the rules and the removed examples.

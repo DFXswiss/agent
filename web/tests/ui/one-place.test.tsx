@@ -115,6 +115,11 @@ const VIEWS: Readonly<Record<string, string>> = {
   RetireDialog: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
   RetireError: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
   RetiredNotice: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+  // WORK-DISK: the central work starts that wait for the devices (`WorkStarts.tsx`), scheduling apart from the host
+  // values, at two levels of one presentation (§12.3b): the section of the landing page with its sub-page
+  // `/platform/fleet/work-starts` (its rows), and the block of the page of one device (its detail)
+  WorkStartsSection: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+  DeviceWorkStarts: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
   TreeList: 'src/ui/screens/monitoring/UnassignedScreen.tsx',
   GithubRelease: 'src/ui/settings/sections/github/index.tsx',
   // the agent vault (ADR-904 S1e): an item with its metadata and actions, only in the section "Agent vault"
@@ -666,6 +671,11 @@ const SUB_PAGES: Readonly<
     module: 'src/ui/screens/messages/ConversationScreen.tsx',
   },
   '/platform/fleet/all': {
+    landing: '/platform/fleet',
+    module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+  },
+  // every device with central work starts (WORK-DISK): the section "Scheduling" of the landing page shows the first ten
+  '/platform/fleet/work-starts': {
     landing: '/platform/fleet',
     module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
   },

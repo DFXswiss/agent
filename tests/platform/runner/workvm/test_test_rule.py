@@ -1,8 +1,8 @@
 """Agent tests run in a test VM of `test.run`, never in the development VM (ADR-1594, `workvm.test_rule`): the runner
 applies the rule the hub names in the device state (`test_rule`) and refuses a `workvm_exec` of a test program with
-`params_invalid` before any VM is used or started; a public repository's command, every other command, a call on the
-dedicated Mac and a device state without the rule are untouched. Against a migrated store, a fake Lima, a fake job
-helper and a fake guest (`kit.py`)."""
+`params_invalid` before any VM is used or started; a public repository's command, every other command and a device
+state without the rule are untouched, and a malformed rule is a visible failure. Against a migrated store, a fake
+Lima, a fake job helper and a fake guest (`kit.py`)."""
 
 from __future__ import annotations
 
@@ -122,6 +122,20 @@ def test_a_malformed_rule_is_a_visible_failure(value: object) -> None:
         ("find tests -name 'test_*.py' | xargs pytest -q", "pytest"),
         ("ls | xargs -n 1 -P 4 go test", "go test"),
         ("echo result: $(pytest -q)", "pytest"),
+        # Review 2 of #1594: backtick substitutions and `$(...)` inside double quotes run as well
+        ("echo `pytest -q`", "pytest"),
+        ("x=`npm test`", "npm test"),
+        ('echo "result: `go test ./...`"', "go test"),
+        ('echo "result: $(pytest -q)"', "pytest"),
+        ('echo "$(cd web && (npm test))"', "npm test"),
+        ("echo 'text' \"$(make test)\" # done", "make test"),
+        # a single quote inside double quotes is text and does not hide the substitution after it
+        ('echo "it\'s `pytest`"', "pytest"),
+        # Review 1 of #1606: a here-string and arithmetic are no here-document, so nothing after them is skipped
+        ('cat <<< "`pytest`"', "pytest"),
+        ("cat <<< `pytest`", "pytest"),
+        ('jq . <<< "$json"\necho `pytest`', "pytest"),
+        ("echo $((1<<2))\necho `npm test`", "npm test"),
         ("diff <(npm test) expected.txt", "npm test"),
     ],
 )
@@ -166,8 +180,18 @@ def test_a_command_that_runs_a_test_program(command: str, program: str) -> None:
         "make ci",
         "docker compose run app pytest",
         "npm --loglevel warn test",
-        # a substitution inside double quotes is text to the tokenizer of the declarations (ADR-1594, "Limits")
-        'echo "result: $(pytest -q)"',
+        # the shell runs no substitution in single quotes, after a backslash, in a comment or in a here-document's text
+        "echo '`pytest`'",
+        "echo '$(pytest)'",
+        "echo \\`pytest\\`",
+        'echo "\\`npm test\\`"',
+        'echo "\\$(pytest)"',
+        "make build # `pytest` later",
+        "cat <<'EOF' > notes.md\nrun `pytest` and $(npm test)\nEOF",
+        # arithmetic and a here-string are no command
+        'echo "$((1 + 2))"',
+        "echo $((1<<2))",
+        'jq . <<< "$json"',
         # a command the shell refuses itself
         "pytest 'unclosed",
     ],

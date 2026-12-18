@@ -1,0 +1,18 @@
+{
+  "type": "heartbeat",
+  "capacity": {
+    "vm_memory_budget_mib": 28672,
+    "vm_memory_used_mib": 16853,
+    "vm_slots_total": 3,
+    "vm_slots_free": 1,
+    "pool_ready": 1,
+    "cpus": 12,
+    "memory_total_mib": 32768,
+    "memory_free_mib": 11818,
+    "workvm_disk_room_mib": 69632,
+    "workvm_disk_reclaim_mib": 0,
+    "workvm_disk_max_mib": 192512
+  },
+  "sessions": [],
+  "vms": []
+}
