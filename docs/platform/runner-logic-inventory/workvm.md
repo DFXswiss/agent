@@ -454,8 +454,8 @@
 - where: `src/agent_runner/workvm/browser.py` `Browsers._run` (470), `Browsers._ensure` (653), `Browsers._start_vm` (617), `Browsers._lose` (674), `Browsers.sweep` (769); `browser_live.py` `LiveStreams._stream` (171)
 - names: `agent_runner.workvm.browser:Browsers._run`, `agent_runner.workvm.browser:Browsers._ensure`, `agent_runner.workvm.browser:Browsers._start_vm`, `agent_runner.workvm.browser:Browsers._lose`, `agent_runner.workvm.browser:Browsers.sweep`, `agent_runner.workvm.browser:CALL_TIMEOUT`, `agent_runner.workvm.browser:PROBE_TIMEOUT`, `agent_runner.workvm.browser:START_PROBE_TIMEOUT`
 - kind: fallback, retry-policy, threshold
-- decides: a helper that fails its probe (10 s) or answers outside the schema loses its VM with all cookies and sign-ins; the next call starts a fresh VM by itself; a start is probed twice at 45 s.
-- inputs: helper answers, constants.
+- decides: a helper that fails its probe (10 s) or answers outside the schema loses its VM with all cookies and sign-ins, and so does a call the linger bound refused (WV-48) of a VM whose silence alarm is raised (`WorkVms.alerted`, WV-44); the next call starts a fresh VM by itself; a start is probed twice at 45 s.
+- inputs: helper answers, the silence alarm of the health pass (`WorkVms.alerted`), constants.
 - hub knows today: the outcome (a sealed `browser.state` `restarted`, the meter).
 - two devices differ: a loaded device throws signed-in browsers away that a faster one keeps.
 - verdict: moves
@@ -616,7 +616,7 @@
 - where: `src/agent_runner/workvm/manager.py` `WorkVms.unheard` (2904), `WorkVms.health_pass` (2922), `WorkVms._measured` (1376), `WorkVms._slow_start` (1379)
 - names: `agent_runner.workvm.manager:UNRESPONSIVE_SECONDS`, `agent_runner.workvm.manager:HEALTH_TIMEOUT`, `agent_runner.workvm.manager:SLOW_QUEUE_SECONDS`, `agent_runner.workvm.manager:WorkVms.unheard`, `agent_runner.workvm.manager:WorkVms._slow_start`
 - kind: threshold, measure-decide
-- decides: when a silent VM (120 s) or a waiting start (60 s) becomes an alarm, and skips asking an alarmed VM at teardown.
+- decides: when a silent VM (120 s) or a waiting start (60 s) becomes an alarm, and skips asking an alarmed VM at teardown; the browser loses an alarmed VM on a call the linger bound refused (`browser.py` `Browsers._run`, WV-32, WV-48).
 - inputs: probes, queue times.
 - hub knows today: the audit rows; it decides the same 60 s itself as `WORK_WAIT_SECONDS` in `src/agent_hub/scheduler/core.py` from the queue sample.
 - two devices differ: other alarm points per version.

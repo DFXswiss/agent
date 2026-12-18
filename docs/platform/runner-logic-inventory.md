@@ -2834,7 +2834,7 @@ covers that.
   - Verdict: moves
   - Kind: fallback, retry-policy, threshold
   - Where: `src/agent_runner/workvm/browser.py` `Browsers._run` (470), `Browsers._ensure` (653), `Browsers._start_vm` (617), `Browsers._lose` (674), `Browsers.sweep` (769); `browser_live.py` `LiveStreams._stream` (171)
-  - Decides: a helper that fails its probe (10 s) or answers outside the schema loses its VM with all cookies and sign-ins; the next call starts a fresh VM by itself; a start is probed twice at 45 s.
+  - Decides: a helper that fails its probe (10 s) or answers outside the schema loses its VM with all cookies and sign-ins, and so does a call the linger bound refused (WV-48) of a VM whose silence alarm is raised (`WorkVms.alerted`, WV-44); the next call starts a fresh VM by itself; a start is probed twice at 45 s.
   - Package: WP-04
 - ID: WV-33
   - Risk: medium
@@ -3759,7 +3759,7 @@ covers that.
   - Verdict: moves
   - Kind: threshold, measure-decide
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms.unheard` (2904), `WorkVms.health_pass` (2922), `WorkVms._measured` (1376), `WorkVms._slow_start` (1379)
-  - Decides: when a silent VM (120 s) or a waiting start (60 s) becomes an alarm, and skips asking an alarmed VM at teardown.
+  - Decides: when a silent VM (120 s) or a waiting start (60 s) becomes an alarm, and skips asking an alarmed VM at teardown; the browser loses an alarmed VM on a call the linger bound refused (`browser.py` `Browsers._run`, WV-32, WV-48).
   - Package: WP-03
 - ID: CR-09
   - Risk: low
