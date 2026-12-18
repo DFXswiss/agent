@@ -75,6 +75,7 @@ from typing import Any
 import pytest
 
 from agent_hub.http import timing
+from agent_runner.bulkio import GrowingPool
 
 MARK = "hub.statement "
 """The start of the message `statement_done` writes."""
@@ -490,13 +491,18 @@ def settle() -> list[str]:
     """Wait up to `GRACE_SECONDS` in all for the threads started during the run, daemon threads included: a plain or
     daemon thread until it ends, the workers of an executor until every job submitted before has finished (`drained`);
     the names of those still running after it: a slow statement they make later would be seen only at the process's
-    exit, which an xdist controller does not read, and a daemon thread may not even reach that exit."""
+    exit, which an xdist controller does not read, and a daemon thread may not even reach that exit. The threads of a
+    process-wide `GrowingPool` (the runner's pool for file work keeps an idle thread for `bulkio.IDLE_S`, longer than
+    the grace time) are waited for until each is idle, waiting for a step that only a thread already waited for could
+    submit (`busy_pools`)."""
     deadline = time.monotonic() + GRACE_SECONDS
     alive: list[str] = []
     executors: dict[ThreadPoolExecutor, list[threading.Thread]] = {}
     plain: list[threading.Thread] = []
+    pools = growing_pools()
+    pooled = {thread for found in pools for thread in list(found.threads)}
     for thread in threading.enumerate():
-        if thread is threading.current_thread() or thread in _BASELINE:
+        if thread is threading.current_thread() or thread in _BASELINE or thread in pooled:
             continue
         executor = executor_of(thread)
         if executor is not None:
@@ -528,7 +534,37 @@ def settle() -> list[str]:
             thread.join(max(0.0, deadline - time.monotonic()))
             if thread.is_alive():
                 alive.append(thread.name)
+    for found in busy_pools(pools, deadline):
+        alive.extend(sorted(thread.name for thread in list(found.threads) if thread not in _BASELINE))
     return alive
+
+
+def growing_pools() -> list[GrowingPool]:
+    """The `GrowingPool`s that module attributes hold (`bulkio._pool`), found as `tests/platform/threadcheck.py`
+    finds them."""
+    found: list[GrowingPool] = []
+    for module in list(sys.modules.values()):
+        for value in list(getattr(module, "__dict__", {}).values()):
+            if isinstance(value, GrowingPool) and value not in found:
+                found.append(value)
+    return found
+
+
+def idle(found: GrowingPool) -> bool:
+    """Every live thread of the pool waits for a step: none runs one."""
+    with found.lock:
+        return len(found.waiting) >= len(found.threads)
+
+
+def busy_pools(pools: list[GrowingPool], deadline: float) -> list[GrowingPool]:
+    """The pools of which a thread still runs a step at `deadline`."""
+    busy = list(pools)
+    while busy:
+        busy = [found for found in busy if not idle(found)]
+        if not busy or time.monotonic() >= deadline:
+            break
+        time.sleep(0.01)
+    return busy
 
 
 def at_exit() -> None:
@@ -587,16 +623,32 @@ def end(item: pytest.Item) -> None:
     fail_on(collector, attached=attached)
 
 
+STILL_RUNS = "thread "
+UNSEEN = "a slow statement it makes would go unseen by the run"
+
+
+def report_outside(lines: Iterable[str]) -> str:
+    """The text of the run's end (`finish`): the slow statements under `report`'s header, the threads still running
+    under their own."""
+    found = list(lines)
+    threads = [line for line in found if line.startswith(STILL_RUNS) and line.endswith(UNSEEN)]
+    statements = [line for line in found if line not in threads]
+    parts = [report(statements)] if statements else []
+    if threads:
+        parts.append(
+            f"{len(threads)} thread(s) of the run still running after the last test (priority 1, CONTRIBUTING.md"
+            ' "Priority 1 owner rules"):\n' + "\n".join(f"  {line}" for line in threads)
+        )
+    return "\n".join(parts)
+
+
 def finish(config: pytest.Config) -> list[str]:
     """At the end of the run (`pytest_sessionfinish`): the slow statements made outside any window after the last
     test, as failure lines. An xdist worker hands them to the controller in `config.workeroutput`; a run without
     workers keeps them on the config. The caller fails the run on any. First it waits for the threads started during
     the run (`settle`); one still alive after that fails the run too, named."""
     alive = settle()
-    lines = ROUTER.drain() + [
-        f"thread {name!r} still runs after the last test: a slow statement it makes would go unseen by the run"
-        for name in alive
-    ]
+    lines = ROUTER.drain() + [f"{STILL_RUNS}{name!r} still runs after the last test: {UNSEEN}" for name in alive]
     if lines:
         found = [*getattr(config, OUTSIDE_TESTS, []), *lines]
         setattr(config, OUTSIDE_TESTS, found)
@@ -710,4 +762,4 @@ class Plugin:
         found = getattr(terminalreporter.config, OUTSIDE_TESTS, [])
         if found:
             terminalreporter.section("hub statements over the budget outside any test (priority 1)", red=True)
-            terminalreporter.write_line(report(found))
+            terminalreporter.write_line(report_outside(found))

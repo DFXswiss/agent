@@ -18,6 +18,7 @@ import subprocess
 import sys
 import threading
 import time
+import types
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -29,6 +30,7 @@ import pytest
 
 from agent_hub.http import timing
 from agent_hub.platform import invites
+from agent_runner.bulkio import GrowingPool
 from tests.platform import conftest as platform_conftest
 from tests.platform.hub import statement_budget
 
@@ -544,6 +546,40 @@ def test_the_end_of_the_run_waits_for_daemon_threads_too(monkeypatch: pytest.Mon
     assert WRITTEN in lines
     assert "thread 'stuck daemon' still runs after the last test" in "\n".join(lines)
     assert "late daemon" not in "\n".join(lines)
+
+
+def test_the_end_of_the_run_waits_for_a_process_wide_growing_pool_until_it_is_idle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The runner's pool for file work (`bulkio._pool`) keeps an idle thread for longer than the grace time: an idle
+    thread of such a pool runs nothing and is not named, one still running a step at the deadline is."""
+    monkeypatch.setattr(statement_budget, "ROUTER", statement_budget.Router())
+    monkeypatch.setattr(statement_budget, "GRACE_SECONDS", 0.5)
+    holder = types.ModuleType("statement_budget_probe_pool")
+    pool = GrowingPool("probe pool", idle_s=60)
+    holder.pool = pool  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, holder.__name__, holder)
+    release = threading.Event()
+    try:
+        pool.submit(int).result()  # its one thread is idle now, for longer than the grace time
+        assert statement_budget.growing_pools().count(pool) == 1
+        assert "probe pool_0" not in "\n".join(statement_budget.finish(SimpleNamespace()))  # type: ignore[arg-type]
+        pool.submit(release.wait)
+        lines = statement_budget.finish(SimpleNamespace())  # type: ignore[arg-type]
+        assert f"thread 'probe pool_0' still runs after the last test: {statement_budget.UNSEEN}" in lines
+    finally:
+        release.set()
+        pool.shutdown(wait=True)
+    assert statement_budget.busy_pools([], time.monotonic()) == []
+
+
+def test_the_end_of_the_run_reports_statements_and_threads_under_their_own_headers() -> None:
+    thread = f"thread 'x' still runs after the last test: {statement_budget.UNSEEN}"
+    assert statement_budget.report_outside([WRITTEN]) == statement_budget.report([WRITTEN])
+    both = statement_budget.report_outside([WRITTEN, thread])
+    assert both.startswith(statement_budget.report([WRITTEN]) + "\n1 thread(s) of the run still running after the")
+    assert both.endswith(f"\n  {thread}")
+    assert statement_budget.report_outside([thread]).startswith("1 thread(s) of the run still running")
 
 
 def test_the_end_of_the_run_waits_for_a_busy_executor_and_names_one_still_busy(monkeypatch: pytest.MonkeyPatch) -> None:
