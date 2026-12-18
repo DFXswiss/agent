@@ -17,6 +17,14 @@ query; rule E-58: the hub applies it, the clients only send it). Rows are return
 verification. Outside the rows, `actors` names the agent of every `main_agent`/`subagent` actor of the page with its
 handles (`agent_hub.audit.agents.actors`).
 
+**Target window.** A target can carry millions of rows (every read of an org route names the org as its target), so a
+list with `target` reads at most `TARGET_SCAN` rows of the target per request, newest first below the cursor, and
+applies every other filter to that window only (`_target_window`, ADR-1191; Review 2 of #1687). When the window was
+full and the page is not, `next_before` names the oldest row of the window, so the next page goes on where this one
+stopped: a page may then hold fewer rows than `limit`, even none, and `next_before` null still means the end. An
+`action` filter that names one action with no dotted children (`_leaf`) narrows the window itself through the index
+`audit_org_target_action`, so such a page is full when the target has enough rows of that action.
+
 **Account.** `GET /v1/me/audit` (KOR-24) returns the caller's account audit in the same form and paging: the rows the
 user wrote outside any org (`actor_id` = the user and no `org_id`: sign-in, passkeys, recovery, agents) and every row
 written by a request of one of the user's agents (`agent_id`), in an org or not; the time window applies as for the
@@ -52,6 +60,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit import agents, period
+from agent_hub.audit.actions import AUDIT_ACTIONS
 from agent_hub.audit.anchor import anchor_json, anchor_valid, read_anchor, verify_anchored
 from agent_hub.audit.chain import AuditRow, read_audit, row_json
 from agent_hub.audit.checkpoint import AuditCheckpoint, checkpoint_valid, newest_checkpoint
@@ -76,6 +85,8 @@ _FILTER_COLUMNS = {
 _ACTION_RE = re.compile(r"[a-z_]+(?:\.[a-z_]+)*")
 _TARGET_RE = re.compile(r"[ -~]{1,128}")
 """A `target` filter: a `target_id` as the chain admits it (`agent_hub.audit.chain`), printable ASCII, 1 to 128."""
+TARGET_SCAN = 2000
+"""At most this many rows of a target one list with `target` reads (module docstring, "Target window")."""
 COLUMNS = (
     "seq, at, actor_id, actor_kind, action, result, org_id, wg_id, task_id, session_id, device_id, target_kind,"
     " target_id, detail, event_id, agent_id, on_behalf_of"
@@ -221,16 +232,68 @@ def list_audit(
             clauses.append(f"{_FILTER_COLUMNS[name]} = %s")
             params.append(value)
     window.apply(clauses, params)
-    found = connection.execute(
+    if "target" in filters:
+        found, full_window_low = _target_window(
+            connection, org, filters=filters, cursor=cursor, clauses=clauses, params=params, limit=limit
+        )
+    else:
+        found, full_window_low = _plain(connection, clauses, params, limit), None
+    rows = [row(record) for record in found[:limit]]
+    if len(found) > limit:
+        next_before: str | None = encode_before(rows[-1]["seq"])
+    else:
+        next_before = None if full_window_low is None else encode_before(full_window_low)
+    return {"rows": rows, "next_before": next_before, "actors": agents.actors(connection, rows)}
+
+
+def _plain(connection: Connection, clauses: list[str], params: list[Any], limit: int) -> list[tuple[Any, ...]]:
+    return connection.execute(
         f"SELECT {COLUMNS} FROM hub.audit WHERE {' AND '.join(clauses)} ORDER BY seq DESC LIMIT %s",
         (*params, limit + 1),
     ).fetchall()
-    rows = [row(record) for record in found[:limit]]
-    return {
-        "rows": rows,
-        "next_before": encode_before(rows[-1]["seq"]) if len(found) > limit else None,
-        "actors": agents.actors(connection, rows),
-    }
+
+
+def _leaf(action: str) -> bool:
+    """`action` names one action of the hub and no action of the hub lies below it, so the filter's dotted group is
+    that action alone: every audit row's action is one of `AUDIT_ACTIONS` (`agent_hub.audit.chain`)."""
+    return action in AUDIT_ACTIONS and not any(known.startswith(action + ".") for known in AUDIT_ACTIONS)
+
+
+def _target_window(
+    connection: Connection,
+    org: UUID,
+    *,
+    filters: Mapping[str, Any],
+    cursor: int | None,
+    clauses: list[str],
+    params: list[Any],
+    limit: int,
+) -> tuple[list[tuple[Any, ...]], int | None]:
+    """The page of a list with `target` (module docstring, "Target window"): the rows of the newest `TARGET_SCAN` rows
+    of the target below the cursor that pass every clause, and the `seq` of the window's oldest row when the window was
+    full (the next page's cursor when the page is not full), else None. One statement: the window's rows through
+    `audit_org_target` (or `audit_org_target_action` for a leaf action), materialized, and the page filtered from
+    them."""
+    scan, scan_params = ["org_id = %s", "target_id = %s"], list[Any]([org, filters["target"]])
+    action = filters.get("action")
+    if action is not None and _leaf(action):
+        scan.append("action = %s")
+        scan_params.append(action)
+    if cursor is not None:
+        scan.append("seq < %s")
+        scan_params.append(cursor)
+    # the window is materialized with its rows, and the page reads only the window: no plan walks past it
+    records = connection.execute(
+        f"WITH scanned AS MATERIALIZED (SELECT {COLUMNS} FROM hub.audit WHERE {' AND '.join(scan)}"
+        " ORDER BY seq DESC LIMIT %s),"
+        " stats AS (SELECT count(*) AS n, min(seq) AS low FROM scanned),"
+        f" page AS (SELECT {COLUMNS} FROM scanned WHERE {' AND '.join(clauses)} ORDER BY seq DESC LIMIT %s)"
+        " SELECT stats.n, stats.low, page.* FROM stats LEFT JOIN page ON true ORDER BY page.seq DESC",
+        (*scan_params, TARGET_SCAN, *params, limit + 1),
+    ).fetchall()
+    scanned, low = int(records[0][0]), records[0][1]
+    found = [tuple(record[2:]) for record in records if record[2] is not None]
+    return found, int(low) if scanned >= TARGET_SCAN else None
 
 
 ACCOUNT_ROWS = (

@@ -983,9 +983,16 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - `POST /v1/orgs/{org}/merge-managers`: a new manager with its audit row 7.8 / 7.0 / 4.5; the same live manager again 5.5 / 5.4 / 4.0.
 - `POST /v1/orgs/{org}/merge-managers/{manager}/end` (with its audit row): 49.9 / 10.5 / 3.3, the slowest a single outlier.
 - `GET /v1/orgs/{org}/audit?target=` (400 rows of the target among 1,000,000 rows of the organization, pages of 50 and 200): admin 4.8 / 4.7 / 3.1; with `action` and `wg` 4.9 / 4.2 / 3.1; a member 5.2 / 5.2 / 3.4.
-- The plan reads the target's own rows through `audit_org_target`, so the time does not grow with the organization's audit; a target with very many rows combined with a rare `action` keeps the open point [A8](#a8).
-- Volume: 21,099 merge managers (20,000 of other organizations) and 1,000,000 audit rows of the measured organization over 50,001 targets.
 - Measured: 2026-12-18 by #1687 at the hub, from the request handed to the application to the last byte, in the test `tests/platform/hub/merging/test_merge_managers_timing.py` on a work VM with 2 cores and PostgreSQL 16.
+- Review 2 of #1687 measured 197 to 206 ms for the target filter combined with another filter (`?target=<org>&action=org.merge_freeze`, 1,000,000 rows of one target among 9,000,000): the read walked every row of the target through `audit_org_target`.
+- Since #1709 a list with `target` reads at most `agent_hub.audit.query.TARGET_SCAN` (2,000) of the target's newest rows per request and filters only them, a leaf action through `audit_org_target_action`; a page the window does not fill names where the next one goes on.
+- #1709's figures, 200 requests each after 20 warm ones, slowest / p99 / median in ms, and the slowest of 20 runs of the window's one statement; 0 calls and 0 statements over 100 ms.
+- Volume of the run: 4,000,000 audit rows of the organization, 2,000,000 of them the organization's own target (every read of an org route writes one), 200 of them `org.merge_freeze`, none of a workgroup; 400 rows of a merge request's target; the rest over 50,000 targets.
+- The organization's target with `action` `org.merge_freeze` 4.7 / 4.4 / 3.4 (statement 1.1), with the group `org` 4.0 / 3.9 / 3.4 (1.5), with `wg` 3.8 / 3.7 / 3.2 (1.4), with `actor`, `task`, `session` or `on_behalf_of` at most 5.7 (1.7), with `from`/`to` of a day without rows 3.7 / 3.7 / 3.2 (1.8).
+- The organization's target alone 5.6 / 5.4 / 4.3 (1.7), for a member 3.9 / 3.8 / 3.3; the merge request's target 5.0 / 5.0 / 4.0 (3.7), with `action` and `wg` 5.2 / 5.2 / 3.9 (1.3).
+- The merge-manager routes in the same run: at most 7.4 ms.
+- The same test at 2,000,000 rows (1,000,000 of the organization's target) gave at most 8.1 ms per call and 3.7 ms per statement: the time does not grow with the target's rows or the organization's audit.
+- Measured: 2026-12-18 by #1709 at the hub, from the request handed to the application to the last byte, in `tests/platform/hub/merging/test_merge_managers_timing.py` (its `AUDIT_ROWS` raised to 4,000,000 for the run; the committed test seeds 2,000,000) on a work VM with 4 cores and PostgreSQL 16; the 2,000,000-row run on 2 cores.
 
 ## Partly measured
 
