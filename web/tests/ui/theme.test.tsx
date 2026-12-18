@@ -259,7 +259,9 @@ describe('the app on a hub with work management switched on', () => {
     await preferences(ON);
     const appearance = screen.getByTestId('settings.appearance');
     expect(appearance).toBeVisible();
-    expect(screen.getByRole('heading', { level: 2, name: 'Appearance' })).toHaveAttribute('id', 'settings-appearance');
+    // the theme and the language share the card "Interface" (the DFX Work design); the anchor names the theme's part
+    expect(screen.getByRole('heading', { level: 2, name: 'Interface' })).toBeInTheDocument();
+    expect(document.getElementById('settings-appearance')).toBe(appearance);
     const group = screen.getByRole('group', { name: 'Theme of the interface' });
     expect([...group.querySelectorAll('button')].map((button) => button.textContent)).toEqual([
       'Like the device',
@@ -290,7 +292,7 @@ describe('the app on a hub with work management switched on', () => {
     fireEvent.change(screen.getByTestId('settings.language.select'), { target: { value: 'de' } });
     expect(await screen.findByTestId('settings.language.saved')).toBeVisible();
     expect([...harness.hub.users.values()][0]!.settings).toMatchObject({ locale: 'de', theme: 'dark' });
-    expect(screen.getByRole('heading', { level: 2, name: 'Darstellung' })).toBeVisible();
+    expect(screen.getByRole('heading', { level: 2, name: 'Oberfläche' })).toBeVisible();
     expect(screen.getByTestId('settings.appearance.theme.system')).toHaveTextContent('Wie das Gerät');
   });
 

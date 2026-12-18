@@ -73,7 +73,8 @@ describe('settings section "Push notifications"', () => {
     const t = world({}, 'default');
     mount(t.env, t.hub);
     const toggle = screen.getByTestId('push.device');
-    expect(screen.getByText(/also while the page is closed/)).toBeInTheDocument();
+    // no sentence explains the section (the DFX Work design)
+    expect(screen.queryByText(/also while the page is closed/)).toBeNull();
     await waitFor(() => expect(toggle).toBeEnabled());
     expect(toggle).toHaveAttribute('role', 'switch');
     expect(toggle).toHaveAttribute('aria-checked', 'false');

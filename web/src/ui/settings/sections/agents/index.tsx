@@ -16,7 +16,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { loadAgents } from '../../../../core/agents/list';
 import { revokeAgent, revokeAllAgents } from '../../../../core/agents/revoke';
-import { formatEventTime } from '../../../../core/i18n';
+import { formatClock } from '../../../../core/i18n';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { activeOrchestrators, type AgentEntry, LIVE_STATES } from '../../../../core/store/slices/agents';
 import { useNow } from '../../../countdown/useNow';
@@ -47,7 +47,7 @@ function useTime(): (at: string) => string {
   const { locale } = useI18n();
   const now = useNow(false);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return (at) => formatEventTime(Date.parse(at), { locale, timeZone, now });
+  return (at) => formatClock(Date.parse(at), { locale, timeZone, now });
 }
 
 /** Where an agent runs: `platform` for an orchestrator in a session on DFX hardware, else `local`. */
@@ -362,10 +362,18 @@ export function AgentsSection() {
   );
 }
 
+/** The number of connected orchestrators beside the card's title (nothing before the list is read). */
+export function AgentsCount() {
+  const { app } = useAppEnv();
+  const entries = useStore((state) => state.agents.entries, app.store);
+  return entries === null ? null : <>{activeOrchestrators(entries).length}</>;
+}
+
 export const section: SettingsSection = {
   id: 'agents',
   page: 'account',
   order: 20,
   titleKey: 'agents.title',
   Component: AgentsSection,
+  Count: AgentsCount,
 };

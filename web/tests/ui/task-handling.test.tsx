@@ -1171,7 +1171,8 @@ describe('the page "Task handling"', () => {
     );
     expect(screen.getByTestId('task-handling.defaultHandling.default')).toHaveTextContent('Default: One session');
     expect(screen.getByTestId('task-handling.defaultHandling.choice')).toHaveAttribute('data-value', 'session');
-    expect(screen.getByRole('group', { name: 'Preselected handling' })).toBe(
+    // the preselection is a select of the three handlings, named by its label
+    expect(screen.getByRole('combobox', { name: 'Preselected handling' })).toBe(
       screen.getByTestId('task-handling.defaultHandling.choice'),
     );
     // the models of the hub, in its order
@@ -1181,7 +1182,7 @@ describe('the page "Task handling"', () => {
         .map((node) => node.getAttribute('value')),
     ).toEqual(MODELS.models.map((item) => item.model_id));
     fireEvent.change(select('orchestratorModel'), { target: { value: 'claude-opus-5-5' } });
-    fireEvent.click(screen.getByTestId('task-handling.defaultHandling.choice.orchestrator'));
+    fireEvent.change(screen.getByTestId('task-handling.defaultHandling.choice'), { target: { value: 'orchestrator' } });
     fireEvent.click(screen.getByTestId('task-handling.save'));
     await screen.findByTestId('task-handling.saved');
     expect(t.client.of(`PUT /v1/orgs/${t.org}/task-handling`)[0]!.body).toEqual({
@@ -1248,7 +1249,7 @@ describe('the page "Task handling"', () => {
     expect(screen.queryByTestId('task-handling.save')).toBeNull();
     expect(screen.queryByTestId('task-handling.reset')).toBeNull();
     expect(select('orchestratorModel')).toBeDisabled();
-    expect(screen.getByTestId('task-handling.defaultHandling.choice.todo')).toBeDisabled();
+    expect(screen.getByTestId('task-handling.defaultHandling.choice')).toBeDisabled();
     expect(t.client.of(`PUT /v1/orgs/${t.org}/task-handling`)).toHaveLength(0);
   });
 

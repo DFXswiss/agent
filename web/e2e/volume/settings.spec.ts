@@ -11,7 +11,7 @@ import { measureHere, openView } from './views.ts';
 /** Every section of `src/ui/settings/sections/` and the control that shows it loaded. */
 const SECTIONS: Readonly<Record<string, (page: Page) => Locator>> = {
   account: (page) => page.getByTestId('settings.account.copy'),
-  passkeys: (page) => page.getByTestId('passkeys.add.this-device'),
+  passkeys: (page) => page.getByTestId('passkeys.add.open'),
   billing: (page) => page.getByTestId('settings.billing'),
   agents: (page) => page.locator('[data-testid="settings.agents"]:not(:has([data-testid="agents.loading"]))'),
   credentials: (page) => page.getByTestId('credentials.section'),

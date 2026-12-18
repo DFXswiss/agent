@@ -21,7 +21,7 @@ import { useAppEnv } from '../shell/context';
 import { formerTarget, PAGE_TITLES, sectionAnchor, type SettingsPage } from './pages';
 import { useHashScroll } from './useHashScroll';
 import { PAGE, PageHead } from '../calm/Page';
-import { CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, QUIET } from '../screens/task/look';
+import { CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, COUNT, QUIET, TOOLS } from '../screens/task/look';
 
 export function SettingsScreen({
   page = 'account',
@@ -75,32 +75,79 @@ export function SettingsScreen({
           {t('settings.no-org')}
         </p>
       )}
-      {shown.map(({ id, titleKey, Component }) =>
-        alone ? (
-          <section
-            key={id}
-            id={sectionAnchor(id)}
-            className="flex min-w-0 flex-col gap-4"
-            aria-label={title}
-            data-testid={`settings.${id}`}
-          >
-            <Component />
-          </section>
-        ) : (
+      {cardsOf(shown).map((group) => {
+        const first = group[0]!;
+        if (alone) {
+          const { id, Component } = first;
+          return (
+            <section
+              key={id}
+              id={sectionAnchor(id)}
+              className="flex min-w-0 flex-col gap-4"
+              aria-label={title}
+              data-testid={`settings.${id}`}
+            >
+              <Component />
+            </section>
+          );
+        }
+        if (first.card !== undefined) {
+          // one card for the sections that share it: its heading, then each section with its own field label
+          const cardId = `settings-card-${first.card.replace(/\W+/g, '-')}`;
+          return (
+            <section key={cardId} className={CARD} aria-labelledby={cardId} data-testid={`settings.card.${first.id}`}>
+              <div className={CARD_HEAD}>
+                <h2 id={cardId} className={CARD_TITLE}>
+                  {t(first.card)}
+                </h2>
+              </div>
+              <div className={`${CARD_BODY} gap-6`}>
+                {group.map(({ id, Component }) => (
+                  <div key={id} id={sectionAnchor(id)} className="flex min-w-0 flex-col" data-testid={`settings.${id}`}>
+                    <Component />
+                  </div>
+                ))}
+              </div>
+            </section>
+          );
+        }
+        const { id, titleKey, Component, Count, Tools } = first;
+        return (
           <section key={id} className={CARD} aria-labelledby={sectionAnchor(id)} data-testid={`settings.${id}`}>
             <div className={CARD_HEAD}>
               <h2 id={sectionAnchor(id)} className={CARD_TITLE}>
                 {t(titleKey)}
               </h2>
+              {Count !== undefined && (
+                <span className={COUNT} data-testid={`settings.${id}.count`}>
+                  <Count />
+                </span>
+              )}
+              {Tools !== undefined && (
+                <div className={TOOLS}>
+                  <Tools />
+                </div>
+              )}
             </div>
             <div className={CARD_BODY}>
               <Component />
             </div>
           </section>
-        ),
-      )}
+        );
+      })}
     </main>
   );
+}
+
+/** The sections in their order, those that share a card (`card`) and stand side by side as one group. */
+function cardsOf(sections: readonly SettingsSection[]): SettingsSection[][] {
+  const groups: SettingsSection[][] = [];
+  for (const section of sections) {
+    const last = groups.at(-1);
+    if (section.card !== undefined && last !== undefined && last[0]!.card === section.card) last.push(section);
+    else groups.push([section]);
+  }
+  return groups;
 }
 
 /** The page "Account and security" (`/settings`); the export the lazy routes load. */

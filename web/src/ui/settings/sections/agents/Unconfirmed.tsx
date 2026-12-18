@@ -107,7 +107,6 @@ export function Unconfirmed() {
   return (
     <section className="flex flex-col gap-2" data-testid="agents.unconfirmed">
       <h3 className="text-sm font-semibold text-gray-900">{t('agents.unconfirmed.title')}</h3>
-      <p className="text-xs text-gray-500">{t('agents.unconfirmed.about')}</p>
       <ul className="flex flex-col divide-y divide-gray-200">
         {list.map((org) => (
           <Org key={org} org={org} />

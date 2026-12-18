@@ -15,7 +15,7 @@
 import '../../../core/i18n/lazy/starts';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
+import { formatClock, formatNumber, localTimeZone } from '../../../core/i18n';
 import { parseTime } from '../../../core/encoding/time';
 import { indentLevel, INDENT_LEVELS } from '../../../core/sessions/tree';
 import { RELOAD_MS } from '../../../core/store/slices/monitoring';
@@ -160,7 +160,7 @@ function StartTime({ at }: { readonly at: string }) {
   const { locale } = useI18n();
   return (
     <span className="whitespace-nowrap font-mono text-xs text-gray-500" data-testid="starts.time">
-      {formatEventTime(parseTime(at), { locale, timeZone: localTimeZone(), now: app.tasks.now() })}
+      {formatClock(parseTime(at), { locale, timeZone: localTimeZone(), now: app.tasks.now() })}
     </span>
   );
 }
@@ -479,7 +479,7 @@ export function StartsScreen() {
           >
             <span data-testid="starts.as-of">
               {t('starts.as-of', {
-                time: formatEventTime(parseTime(starts.generatedAt), {
+                time: formatClock(parseTime(starts.generatedAt), {
                   locale,
                   timeZone: localTimeZone(),
                   now: app.tasks.now(),

@@ -89,10 +89,9 @@ describe('settings', () => {
     }
     // the anchor names the section's heading on its new page
     await act(async () => harness.router.navigate('/settings#language'));
-    expect(await screen.findByRole('heading', { level: 2, name: 'Language' })).toHaveAttribute(
-      'id',
-      'settings-language',
-    );
+    // the language is a part of the card "Interface" (the DFX Work design); the anchor names that part
+    expect(await screen.findByRole('heading', { level: 2, name: 'Interface' })).toBeInTheDocument();
+    expect(document.getElementById('settings-language')).toBe(screen.getByTestId('settings.language'));
   });
 
   it('leads the former address of the credit to the page of the active organization', () => {

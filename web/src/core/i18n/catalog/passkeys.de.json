@@ -75,5 +75,8 @@
   "account-code.title": "Ihre Kontokennung",
   "account-code.explain": "Mit dieser Kennung kann Sie ein Administrator direkt in seine Organisation aufnehmen – ohne dass Sie etwas bestätigen müssen. Geben Sie sie nur Personen, von denen Sie aufgenommen werden möchten.",
   "account-code.copy": "Kennung kopieren",
-  "account-code.copied": "Kopiert"
+  "account-code.copied": "Kopiert",
+  "recover": "Konto wiederherstellen",
+  "add.open": "Passkey hinzufügen",
+  "add.close": "Schliessen"
 }

@@ -13,7 +13,7 @@ import '../../../core/i18n/lazy/support';
 import { type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { CHAT_KINDS, selectTimeline } from '../../../core/chat/timeline';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
+import { formatClock, localTimeZone } from '../../../core/i18n';
 import { actionErrorCode, refuse } from '../../../core/org/batch';
 import {
   accessOf,
@@ -136,7 +136,7 @@ function ReleaseRow({ item: release }: RowProps<SupportRelease>) {
   useEffect(() => {
     pullSupport(app.tasks, org, wg, { kinds: [INFO_KIND] }).catch(() => 0);
   }, [app, org, wg]);
-  const since = formatEventTime(Date.parse(release.granted_at), {
+  const since = formatClock(Date.parse(release.granted_at), {
     locale,
     timeZone: localTimeZone(),
     now: app.tasks.now(),

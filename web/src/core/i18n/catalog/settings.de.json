@@ -32,5 +32,7 @@
   "rules.remove-failed": "Entfernen fehlgeschlagen: {reason}",
   "rules.version": "Version {version}",
   "skills.title": "Skills der Organisation",
-  "telegram.title": "Telegram"
+  "telegram.title": "Telegram",
+  "interface.title": "Oberfläche",
+  "appearance.theme": "Design"
 }

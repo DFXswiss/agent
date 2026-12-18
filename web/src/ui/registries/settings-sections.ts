@@ -12,6 +12,14 @@ export interface SettingsSection extends Ordered {
   /** The feature of the hub the section belongs to (`core/work/features.ts`, ADR-906 section 11): its page shows it
    *  only while the hub has that feature switched on. Absent: always shown. */
   readonly feature?: string;
+  /** The count beside the title in the head of the section's card (the DFX Work design: "Passkeys 2"); renders
+   *  nothing while there is none. */
+  readonly Count?: ComponentType;
+  /** The quiet tools at the right of the head of the section's card ("Add a passkey"). */
+  readonly Tools?: ComponentType;
+  /** Sections of one page with the same card share one card with this heading (the catalog key): the design's card
+   *  "Interface" holds the theme and the language; each section then brings its own field label. */
+  readonly card?: string;
 }
 
 const sectionModules: ModuleMap = import.meta.glob('../settings/sections/*/index.tsx', { eager: true });

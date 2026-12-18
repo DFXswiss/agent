@@ -78,7 +78,7 @@ test('the page "Task handling" shows the defaults, saves a preselection and goes
   await expect(page.getByTestId('task-handling.defaultHandling.choice')).toHaveAttribute('data-value', 'session');
   // an admin saves another single-session model and "To-do only" as the preselection
   await page.getByTestId('task-handling.sessionModel.select').selectOption('claude-sonnet-5-5');
-  await page.getByTestId('task-handling.defaultHandling.choice.todo').check();
+  await page.getByTestId('task-handling.defaultHandling.choice').selectOption('todo');
   const saved = page.waitForRequest(isSave);
   await page.getByTestId('task-handling.save').click();
   expect((await saved).postDataJSON()).toEqual({

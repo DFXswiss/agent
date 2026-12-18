@@ -36,7 +36,7 @@ import {
   startHosted,
   stopOf,
 } from '../../../core/agents/hosted';
-import { formatClock, formatEventTime, localTimeZone } from '../../../core/i18n/format';
+import { formatClock, localTimeZone } from '../../../core/i18n/format';
 import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -115,7 +115,7 @@ function StatusLines({ status }: { readonly status: HostedStatus }) {
         </p>
       )}
       <p className="text-sm text-gray-700" data-testid="hosted.since">
-        {t('hosted.since', { time: formatEventTime(status.since, options) })}
+        {t('hosted.since', { time: formatClock(status.since, options) })}
       </p>
       {status.until !== null && (
         <p className="text-sm text-gray-700" data-testid="hosted.until">
@@ -312,9 +312,6 @@ export function OrchestratorScreen() {
           <p className="flex min-h-11 min-w-0 items-center gap-2 rounded-lg px-2" data-testid="hosted.summary">
             <b className="min-w-0 flex-1 truncate font-semibold">{t('hosted.task.title')}</b>
             {label('hosted.summary.state')}
-          </p>
-          <p className="px-2 text-xs text-gray-500" data-testid="hosted.about">
-            {t('hosted.about')}
           </p>
         </div>
       </section>

@@ -93,7 +93,7 @@ test('the menu entry always opens the same hosted orchestrator, created on first
   // opening the menu entry creates it in the background: only the progress, no dialog, no list
   await openFromMenu(page);
   await expect(page.getByTestId('hosted.progress')).toBeVisible();
-  await expect(page.getByTestId('hosted.about')).toContainText('There is exactly one');
+  await expect(page.getByTestId('hosted.about')).toHaveCount(0);
   await expect(page.getByTestId('hosted.new')).toHaveCount(0);
   const found = await withSession(user);
   expect(found.org_id).toBe(ada.org);

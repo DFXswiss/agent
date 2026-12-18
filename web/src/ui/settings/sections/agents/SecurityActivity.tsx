@@ -6,7 +6,7 @@
 // at most `MAX_ROWS` rendered), memoized; the agent names of all rows come from one selector of the list.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { loadAccountAudit } from '../../../../core/agents/activity';
-import { formatEventTime, localTimeZone } from '../../../../core/i18n';
+import { formatClock, localTimeZone } from '../../../../core/i18n';
 import { agentMarker, type AuditRow } from '../../../../core/monitoring/audit';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { useStore } from '../../../hooks/useStore';
@@ -48,7 +48,7 @@ function Row({ item }: RowProps<Item>) {
   return (
     <>
       <time className="font-mono text-xs text-gray-500" dateTime={row.at}>
-        {formatEventTime(Date.parse(row.at), { locale, timeZone: localTimeZone(), now: app.tasks.now() })}
+        {formatClock(Date.parse(row.at), { locale, timeZone: localTimeZone(), now: app.tasks.now() })}
       </time>
       <code className="font-mono text-xs text-gray-700">{row.action}</code>
       <span data-testid="agents.activity.row.result">{t(`audit.result.${row.result}`)}</span>

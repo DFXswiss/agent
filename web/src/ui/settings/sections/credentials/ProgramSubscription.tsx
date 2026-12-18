@@ -42,7 +42,6 @@ export function ProgramSubscription({ stored, onSaved }: { readonly stored: bool
   return (
     <div className="flex flex-col gap-2" data-testid={TEST_ID}>
       <h3 className="font-semibold">{t('credentials.program-subscription.title')}</h3>
-      <p className="text-sm text-gray-600">{t('credentials.program-subscription.intro')}</p>
       <ProgramLogin stored={stored} onDone={onSaved} />
       <form className="flex flex-col gap-2" onSubmit={(event) => void save(event)}>
         <label htmlFor={`${TEST_ID}-input`}>

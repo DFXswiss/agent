@@ -95,7 +95,6 @@ export function PersonalRulesSection() {
   };
   return (
     <div className="flex flex-col gap-2" data-testid="rules.section" data-status={loaded.status}>
-      <p className="text-sm text-gray-600">{t('settings.rules.intro')}</p>
       {loaded.status === 'unverifiable' && (
         <p role="alert" className="text-sm text-red-800" data-testid="rules.unverifiable" data-code={loaded.code}>
           {unverifiable(loaded.code)}

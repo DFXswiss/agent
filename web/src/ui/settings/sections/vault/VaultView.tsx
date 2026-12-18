@@ -202,7 +202,6 @@ export function VaultSection() {
       data-collection={current.scope}
       data-state={state.kind}
     >
-      <p className="text-sm text-gray-600">{t('vault-view.intro')}</p>
       <label className="flex flex-col gap-1">
         <span>{t('vault-view.collection')}</span>
         <select

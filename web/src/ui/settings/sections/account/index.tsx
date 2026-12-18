@@ -33,7 +33,6 @@ export function AccountSection() {
             testId="settings.account.copy"
           />
         </span>
-        <span className="text-xs text-gray-500">{t('account.user-id.help')}</span>
         {copy !== 'idle' && (
           <span role="status" className="text-sm text-gray-700" data-testid={`settings.account.${copy}`}>
             {t(copy === 'copied' ? 'account.copied' : 'account.copy-failed')}

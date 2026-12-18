@@ -7,7 +7,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { type CredentialKind, deleteCredential, type Summary } from '../../../../core/credentials/records';
-import { formatEventTime } from '../../../../core/i18n';
+import { formatClock } from '../../../../core/i18n';
 import { requestErrorCode } from '../../../../core/requests/client';
 import type { CredentialEntry } from '../../../../core/store/slices/credentials';
 import { useI18n } from '../../../i18n';
@@ -78,7 +78,7 @@ function ProgramExpiry({
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const expires = Date.parse(summary.expiresAt);
   const expired = expires <= now;
-  const time = formatEventTime(expires, { locale, timeZone, now });
+  const time = formatClock(expires, { locale, timeZone, now });
   return (
     <span
       className={expired ? 'font-semibold text-red-800' : 'text-sm text-gray-700'}
@@ -119,7 +119,7 @@ function SubscriptionOrigin({
               data-testid="credentials.item.claude_subscription.expiry"
               data-expired
             >
-              {t('credentials.list.expired', { time: formatEventTime(expires, { locale, timeZone, now }) })}
+              {t('credentials.list.expired', { time: formatClock(expires, { locale, timeZone, now }) })}
             </span>
             <span className="text-sm text-gray-700" data-testid="credentials.item.claude_subscription.why">
               {t(`credentials.list.renew.why.${summary.origin}`)}
@@ -131,7 +131,7 @@ function SubscriptionOrigin({
             data-testid="credentials.item.claude_subscription.expiry"
             data-expired={false}
           >
-            {t('credentials.list.expires', { time: formatEventTime(expires, { locale, timeZone, now }) })}
+            {t('credentials.list.expires', { time: formatClock(expires, { locale, timeZone, now }) })}
           </span>
         ))}
     </>
@@ -210,7 +210,7 @@ export function CredentialList({
                 <span className="text-sm text-gray-600" data-testid={`credentials.item.${entry.kind}.version`}>
                   {t('credentials.list.version', {
                     version: entry.version,
-                    time: formatEventTime(Date.parse(entry.updatedAt), { locale, timeZone, now }),
+                    time: formatClock(Date.parse(entry.updatedAt), { locale, timeZone, now }),
                   })}
                 </span>
               </div>

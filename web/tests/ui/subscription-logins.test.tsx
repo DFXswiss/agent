@@ -463,7 +463,8 @@ describe('settings section', () => {
     expect(section).toMatchObject({ id: 'subscription-logins', titleKey: 'subscription-login.title' });
     mount(t, [{ path: '/s', element: <SubscriptionLoginsSection /> }], '/s');
     expect(await screen.findByTestId('submanage.empty')).toBeVisible();
-    expect(screen.getByTestId('subscription-logins.section')).toHaveTextContent('platform device');
+    // no sentence explains the section (the DFX Work design)
+    expect(screen.getByTestId('subscription-logins.section')).not.toHaveTextContent('platform device');
   });
 });
 

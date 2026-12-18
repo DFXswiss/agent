@@ -5,7 +5,7 @@
 // entry is shown.
 import { useCallback, useEffect, useState } from 'react';
 import type { DeviceInfo, DeviceKeys } from '../../../../core/persist/device-key';
-import { formatEventTime } from '../../../../core/i18n';
+import { formatClock } from '../../../../core/i18n';
 import { useStore } from '../../../hooks/useStore';
 import { useNow } from '../../../countdown/useNow';
 import { useI18n } from '../../../i18n';
@@ -74,7 +74,7 @@ export function ThisBrowser({ keys = deviceKeys }: { readonly keys?: () => Promi
         <>
           <p data-testid="passkeys.browser.remembered">
             {t('passkeys.browser.remembered', {
-              time: formatEventTime(state.info.createdAt, {
+              time: formatClock(state.info.createdAt, {
                 locale,
                 timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
                 now,

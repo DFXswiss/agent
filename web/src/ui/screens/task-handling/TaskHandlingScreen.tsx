@@ -258,6 +258,7 @@ export function TaskHandlingScreen() {
       ))}
       <div className="flex min-w-0 flex-col gap-1" data-testid="task-handling.defaultHandling">
         <HandlingChoice
+          select
           value={values.defaultHandling}
           onChange={(defaultHandling) => set({ defaultHandling })}
           disabled={off}

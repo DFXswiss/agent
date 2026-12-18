@@ -75,5 +75,8 @@
   "account-code.title": "Your account code",
   "account-code.explain": "With this code an admin can add you to their organization directly – you do not have to confirm anything. Only give it to people who should add you.",
   "account-code.copy": "Copy code",
-  "account-code.copied": "Copied"
+  "account-code.copied": "Copied",
+  "recover": "Recover account",
+  "add.open": "Add a passkey",
+  "add.close": "Close"
 }

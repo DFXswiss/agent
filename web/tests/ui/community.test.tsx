@@ -715,8 +715,10 @@ describe('muted users', () => {
 
 describe('community navigation', () => {
   function shell(w: World, entries: NavEntry[]) {
+    // the sidebar's profile row names the signed-in person: the stand-in carries the user ID
+    const app = appStandIn({ ...w.app, userId: ME });
     return render(
-      <AppEnvProvider value={{ app: appStandIn(w.app), credentials: {} as never, origin: 'https://hub.example' }}>
+      <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
         <I18nProvider value={createI18n('en')}>
           <MemoryRouter>
             <Nav entries={entries} />

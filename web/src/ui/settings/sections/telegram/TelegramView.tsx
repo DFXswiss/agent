@@ -27,7 +27,7 @@ import {
   type TelegramState,
   type TelegramStatus,
 } from '../../../../core/credentials/telegram';
-import { catalogs, formatEventTime, type Locale, translate } from '../../../../core/i18n';
+import { catalogs, formatClock, type Locale, translate } from '../../../../core/i18n';
 import { requestErrorCode } from '../../../../core/requests/client';
 import { useNow } from '../../../countdown/useNow';
 import { useI18n } from '../../../i18n';
@@ -86,7 +86,7 @@ function useTime(): (ms: number) => string {
   const { locale } = useI18n();
   const now = useNow(false);
   const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  return (ms) => formatEventTime(ms, { locale, timeZone, now });
+  return (ms) => formatClock(ms, { locale, timeZone, now });
 }
 
 /** The notice, its confirmation and the token form (module comment); `username` prefills the bot's username of the
@@ -501,7 +501,6 @@ export function TelegramView() {
   const status: Status | null = shown?.status ?? null;
   return (
     <section className="flex flex-col gap-4" data-testid="telegram.section">
-      <p className="text-sm text-gray-600">{t('telegram-bot.intro')}</p>
       {state.kind === 'loading' && state.previous === null && (
         <p aria-live="polite" data-testid="telegram.reading">
           {t('telegram-bot.loading')}

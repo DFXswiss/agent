@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { type PasskeyRow, passkeysOf, removePasskey } from '../../../../core/account/passkeys';
-import { formatEventTime } from '../../../../core/i18n';
+import { formatClock } from '../../../../core/i18n';
 import { useStore } from '../../../hooks/useStore';
 import { useNow } from '../../../countdown/useNow';
 import { useI18n } from '../../../i18n';
@@ -29,7 +29,7 @@ export function PasskeyList() {
   const [notice, setNotice] = useState<string | null>(null);
   const now = useNow(false);
   const when = (ms: number) =>
-    formatEventTime(ms, { locale, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, now });
+    formatClock(ms, { locale, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, now });
 
   const remove = async (row: PasskeyRow) => {
     setBusy(true);

@@ -185,7 +185,8 @@ describe('OrchestratorScreen', () => {
     // while it starts, no organization's channel is switched
     expect(mocks.show).not.toHaveBeenCalled();
     // no list, no second one: the page names the one orchestrator in the singular
-    expect(screen.getByTestId('hosted.about')).toHaveTextContent('genau einen');
+    // no sentence explains the page (the DFX Work design): the one orchestrator is the card's summary
+    expect(screen.queryByTestId('hosted.about')).toBeNull();
     expect(screen.queryByTestId('hosted.new')).toBeNull();
     expect(screen.queryByTestId('hosted.list')).toBeNull();
     // the card "Orchestrators" names the one orchestrator as a summary: nothing to choose, no link
@@ -274,7 +275,8 @@ describe('OrchestratorScreen', () => {
       return new Promise(() => undefined);
     });
     await show('en');
-    expect(screen.getByTestId('hosted.about')).toHaveTextContent('There is exactly one');
+    // no sentence explains the page (the DFX Work design): the one orchestrator is the card's summary
+    expect(screen.queryByTestId('hosted.about')).toBeNull();
     await waitFor(() =>
       expect(screen.getByTestId('hosted.step')).toHaveTextContent(
         'Creating your orchestrator in your private organization',

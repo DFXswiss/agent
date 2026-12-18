@@ -77,7 +77,6 @@ export function RecoveryCode() {
       <h3 className="text-sm font-semibold text-gray-900">{t('passkeys.recovery.title')}</h3>
       {flow.step === 'idle' ? (
         <>
-          <p>{t('passkeys.recovery.explain')}</p>
           {status === 'none' && (
             <p className="text-sm text-gray-700" data-testid="passkeys.recovery.none">
               {t('passkeys.recovery.none')}

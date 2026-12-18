@@ -26,7 +26,9 @@ export function LanguageSection() {
   };
   return (
     <div className="flex flex-col gap-2">
-      <label htmlFor="settings-language">{t('settings.language.label')}</label>
+      <label htmlFor="settings-language" className="text-xs text-gray-500">
+        {t('settings.language.title')}
+      </label>
       <select
         id="settings-language"
         className="min-h-11 w-full max-w-[560px] self-start rounded-[10px] border border-gray-300 bg-white px-4 text-sm"
@@ -42,12 +44,12 @@ export function LanguageSection() {
         ))}
       </select>
       {status === 'saved' && (
-        <p role="status" data-testid="settings.language.saved">
+        <p role="status" className="text-sm text-gray-700" data-testid="settings.language.saved">
           {t('settings.language.saved')}
         </p>
       )}
       {typeof status === 'object' && (
-        <p role="alert" data-testid="settings.language.error">
+        <p role="alert" className="text-sm text-red-800" data-testid="settings.language.error">
           {error(status.code).title}
         </p>
       )}
@@ -60,5 +62,6 @@ export const section: SettingsSection = {
   page: 'preferences',
   order: 24,
   titleKey: 'settings.language.title',
+  card: 'settings.interface.title',
   Component: LanguageSection,
 };

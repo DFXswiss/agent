@@ -239,7 +239,7 @@ describe('who started whom', () => {
     expect(badge.textContent).toBe('Fable 5.2');
     expect(badge.className).toContain(FAMILY.fable.badge);
     expect(main.className).toContain(FAMILY.fable.edge);
-    expect(within(main).getByTestId('starts.time').textContent).toMatch(/^\d\d:00:01\.000$/);
+    expect(within(main).getByTestId('starts.time').textContent).toMatch(/^\d\d:00$/);
     expect(within(main).getByTestId('starts.started').dataset.count).toBe('2');
     expect(within(main).getByTestId('starts.task').textContent).toBe('Review the login flow');
     const titles = screen.getAllByTestId('starts.task').map((item) => item.textContent);

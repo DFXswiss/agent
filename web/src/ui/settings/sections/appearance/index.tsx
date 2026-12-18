@@ -1,4 +1,4 @@
-// Settings section "Appearance" (06-web.md section 12.3a; ADR-906 section 10, work package WM-04): the theme of the
+// Settings section "Appearance" (in the card "Interface" with the language) (06-web.md section 12.3a; ADR-906 section 10, work package WM-04): the theme of the
 // interface - follow the device, light or dark -, saved in the person's settings at the hub (`PUT /v1/me/settings`,
 // `theme`), so it follows the person to every browser. The section belongs to work management (`feature`): on a hub
 // that has it switched off the page "Preferences" does not show it. The chosen button is the hub's stored value, not
@@ -32,6 +32,9 @@ export function AppearanceSection() {
   };
   return (
     <div className="flex flex-col gap-2">
+      <span className="text-xs text-gray-500" aria-hidden="true">
+        {t('settings.appearance.theme')}
+      </span>
       <ToggleGroup
         value={stored ?? 'system'}
         values={THEMES}
@@ -41,14 +44,13 @@ export function AppearanceSection() {
         testId="settings.appearance.theme"
         data={{ 'data-saving': String(status === 'saving') }}
       />
-      <p className="text-sm text-gray-600">{t('settings.appearance.hint')}</p>
       {status === 'saved' && (
-        <p role="status" data-testid="settings.appearance.saved">
+        <p role="status" className="text-sm text-gray-700" data-testid="settings.appearance.saved">
           {t('settings.appearance.saved')}
         </p>
       )}
       {typeof status === 'object' && (
-        <p role="alert" data-testid="settings.appearance.error">
+        <p role="alert" className="text-sm text-red-800" data-testid="settings.appearance.error">
           {error(status.code).title}
         </p>
       )}
@@ -61,6 +63,7 @@ export const section: SettingsSection = {
   page: 'preferences',
   order: 22,
   titleKey: 'settings.appearance.title',
+  card: 'settings.interface.title',
   feature: WORK_MANAGEMENT,
   Component: AppearanceSection,
 };

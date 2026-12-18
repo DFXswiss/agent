@@ -172,7 +172,6 @@ export function ModelQuotasSection() {
   useFreshReload(app.store, load, SUBSCRIPTIONS_REFRESH_MS);
   return (
     <div className="flex flex-col gap-4" data-testid="model-quotas.section">
-      <p className="text-sm text-gray-600">{t('model.org.intro')}</p>
       <ActiveOrg testId="model-quotas.org" />
       {loadError !== null && (
         <p role="alert" data-testid="model-quotas.load-failed" data-code={loadError}>

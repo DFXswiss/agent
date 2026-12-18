@@ -7,7 +7,7 @@
 // selector of the list, never one per row.
 import { useEffect, useMemo, useState } from 'react';
 import { parseTime } from '../../../core/encoding/time';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
+import { formatClock, localTimeZone } from '../../../core/i18n';
 import { loadNotifications, readAll } from '../../../core/notifications/actions';
 import { type Names } from '../../../core/notifications/text';
 import { type NotificationRow, sortedRows } from '../../../core/store/slices/notifications';
@@ -73,7 +73,7 @@ function Row({ item }: RowProps<Item>) {
           dateTime={new Date(at).toISOString()}
           data-testid="notifications.item.time"
         >
-          {formatEventTime(at, { locale, timeZone: localTimeZone(), now: app.tasks.now() })}
+          {formatClock(at, { locale, timeZone: localTimeZone(), now: app.tasks.now() })}
         </time>
       )}
     </button>

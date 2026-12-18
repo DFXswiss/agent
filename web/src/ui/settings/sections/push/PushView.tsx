@@ -122,7 +122,6 @@ export function PushView({ env: given }: { readonly env?: PushEnv | undefined })
 
   return (
     <div className="flex flex-col gap-4" data-testid="push.section">
-      <p className="text-sm text-gray-600">{t('pushview.intro')}</p>
       {support === 'unsupported' && <p data-testid="push.unsupported">{t('pushview.unsupported')}</p>}
       {support === 'denied' && <p data-testid="push.denied">{t('pushview.denied')}</p>}
       {iosHint && <p data-testid="push.ios-hint">{t('pushview.ios-hint')}</p>}

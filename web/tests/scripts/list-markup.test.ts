@@ -42,7 +42,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 2,
     reason: 'the three consents of a new account and the organisations the user belongs to (a handful)',
   },
-  'src/ui/settings/SettingsScreen.tsx': { count: 1, reason: 'settings sections of the registry (a handful)' },
+  'src/ui/settings/SettingsScreen.tsx': {
+    count: 2,
+    reason: 'settings sections of the registry (a handful), and the sections that share one card (two)',
+  },
   'src/ui/settings/sections/org-skills/index.tsx': {
     count: 3,
     reason:
@@ -205,8 +208,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   // how a task is handled (ADR-1012)
   'src/ui/composer/HandlingChoice.tsx': {
-    count: 1,
-    reason: 'the three ways a task is handled (to-do, one session, orchestrator session: a closed list)',
+    count: 2,
+    reason:
+      'the three ways a task is handled (to-do, one session, orchestrator session: a closed list), as options or ' +
+      'as the options of the select',
   },
   'src/ui/screens/tasks/HandlingFilter.tsx': {
     count: 1,
