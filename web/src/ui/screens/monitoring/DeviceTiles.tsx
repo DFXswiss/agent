@@ -1,16 +1,16 @@
 // The card "Devices" of the monitoring page in the layout of the prototype's page "Monitoring" (the DFX Work design,
-// `pages/ops.js`): tiles of the devices by presence - online, limited, offline, each with the ring of its word
-// (`deviceRing`: ok, wait, bad) - beside the running sessions and the tasks without a device, then the card table of
-// the devices. A presence tile shows only the devices in it (a second click or "Clear" shows all again); the tile of
-// the tasks without a device leads to their sub-page. Every figure is the hub's overview the page already reads
-// (`useOverview`): the presence from the hub's `online` and `capacity_low`, the hub's memory share of the VM budget as
-// the capacity meter, the busy CPU of the newest sample, its memory in use, the VMs and sessions the overview lists on
-// the device, and the time of that sample. The rows are the devices the overview lists, the first ten (calm pages,
-// ADR-796), with the way to the page "Devices" for all of them.
+// `pages/ops.js`): tiles of the hub's figures - the devices short of capacity, the VMs with a memory alarm, the
+// sessions and the tasks without a device -, then the card table of the devices. Every figure is the hub's overview
+// the page already reads (`useOverview`): the tiles show the counts of its `summary` and its `sessions_total` (a tile
+// whose figure the hub does not send is left out; the client counts nothing of its own, KONZEPT E-58), the tile of the
+// tasks without a device leads to their sub-page. Each row shows its device's presence from the hub's `online` and
+// `capacity_low`, the hub's memory share of the VM budget as the capacity meter, the busy CPU of the newest sample,
+// its memory in use and the time of that sample. The rows are the devices the overview lists, the first ten (calm
+// pages, ADR-796), with the way to the page "Devices" for all of them.
 import '../../../core/i18n/lazy/monitoring';
 import '../../../core/i18n/lazy/devices';
 import '../../../core/i18n/lazy/calm';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import type { MonitoredDevice, Overview } from '../../../core/monitoring/overview';
@@ -37,13 +37,11 @@ export const presenceOf = (device: MonitoredDevice): Presence =>
 
 const PRESENCE_TONE: Readonly<Record<Presence, Tone>> = { online: 'good', limited: 'warn', offline: 'bad' };
 
-/** A row of the table: the device and what the overview lists on it. */
+/** A row of the table: the device with its name and presence. */
 interface DeviceItem {
   readonly device: MonitoredDevice;
   readonly name: string;
   readonly presence: Presence;
-  readonly vms: number;
-  readonly sessions: number;
 }
 
 const TILE =
@@ -52,9 +50,6 @@ const TILE =
 const PRESSABLE =
   'hover:border-gray-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 ' +
   'aria-pressed:border-blue-700 aria-pressed:bg-blue-50';
-const QUIET =
-  'inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-gray-700 hover:bg-gray-100 ' +
-  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-8';
 
 /** The label and the number of a tile, as the tiles of the start page show them. */
 function TileText({ ring, label, value }: { readonly ring: Tone; readonly label: string; readonly value: number }) {
@@ -161,24 +156,6 @@ function useColumns(): Column<DeviceItem>[] {
         sortValue: (item) => item.device.latest?.mem_used_bytes ?? null,
       },
       {
-        id: 'vms',
-        header: t('monitoring.devices.col.vms'),
-        kind: 'extra',
-        numeric: true,
-        sortable: true,
-        cell: (item) => <span className="font-mono text-xs text-gray-500">{formatNumber(item.vms, locale)}</span>,
-        sortValue: (item) => item.vms,
-      },
-      {
-        id: 'sessions',
-        header: t('monitoring.devices.col.sessions'),
-        kind: 'extra',
-        numeric: true,
-        sortable: true,
-        cell: (item) => <span className="font-mono text-xs text-gray-500">{formatNumber(item.sessions, locale)}</span>,
-        sortValue: (item) => item.sessions,
-      },
-      {
         id: 'seen',
         header: t('monitoring.devices.col.seen'),
         kind: 'time',
@@ -201,70 +178,44 @@ const gib = (mib: number): number => Math.round((mib / 1024) * 10) / 10;
 export function DeviceTiles({ org, overview }: { readonly org: string; readonly overview: Overview }) {
   const { t, locale } = useI18n();
   const name = useDeviceNames([org]);
-  const [shown, setShown] = useState<Presence | null>(null);
-  const items = useMemo(() => {
-    const vmDevice = new Map(overview.vms.map((vm) => [vm.vm_id, vm.device_id]));
-    return overview.devices.map((device): DeviceItem => ({
-      device,
-      name: name(device.device_id),
-      presence: presenceOf(device),
-      vms: overview.vms.filter((vm) => vm.device_id === device.device_id).length,
-      sessions:
-        overview.sessions.filter(
-          (session) => session.vm_id !== null && vmDevice.get(session.vm_id) === device.device_id,
-        ).length + overview.workvms.filter((workvm) => workvm.device_id === device.device_id).length,
-    }));
-  }, [overview, name]);
-  const count = (presence: Presence) => items.filter((item) => item.presence === presence).length;
-  const rows = shown === null ? items : items.filter((item) => item.presence === shown);
+  const rows = useMemo(
+    () =>
+      overview.devices.map((device): DeviceItem => ({
+        device,
+        name: name(device.device_id),
+        presence: presenceOf(device),
+      })),
+    [overview, name],
+  );
   const columns = useColumns();
   const sorted = useTableSort(columns, rows, { locale });
   const devices = `/o/${encodeURIComponent(org)}/devices`;
-  const running = overview.sessions_total ?? overview.sessions.length;
+  const { summary, sessions_total: sessions } = overview;
   return (
-    <Card
-      title={t('monitoring.devices.title')}
-      count={rows.length}
-      tools={
-        shown === null ? undefined : (
-          <button type="button" className={QUIET} onClick={() => setShown(null)} data-testid="monitoring.devices.clear">
-            {t('monitoring.devices.clear')}
-          </button>
-        )
-      }
-      testId="monitoring.devices"
-    >
+    <Card title={t('monitoring.devices.title')} count={rows.length} testId="monitoring.devices">
       <div
         role="group"
         aria-label={t('monitoring.devices.tiles')}
         className="grid min-w-0 auto-rows-fr grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-2 px-4 pb-4 md:grid-cols-[repeat(auto-fit,minmax(180px,1fr))] md:gap-4"
         data-testid="monitoring.devices.tiles"
       >
-        {PRESENCES.map((presence) => (
-          <button
-            key={presence}
-            type="button"
-            className={`${TILE} ${PRESSABLE}`}
-            aria-pressed={shown === presence}
-            onClick={() => setShown(shown === presence ? null : presence)}
-            data-testid={`monitoring.devices.tile.${presence}`}
-          >
-            <TileText
-              ring={PRESENCE_TONE[presence]}
-              label={t(`devices.presence.${presence}`)}
-              value={count(presence)}
-            />
-          </button>
-        ))}
-        <div className={TILE} data-testid="monitoring.devices.tile.sessions">
-          <TileText ring="busy" label={t('monitoring.devices.sessions')} value={running} />
+        <div className={TILE} data-testid="monitoring.devices.tile.capacity-low">
+          <TileText ring="warn" label={t('monitoring.devices.capacity-low')} value={summary.capacity_low} />
         </div>
+        <div className={TILE} data-testid="monitoring.devices.tile.memory-alarms">
+          <TileText ring="bad" label={t('monitoring.devices.memory-alarms')} value={summary.memory_alarms} />
+        </div>
+        {sessions !== undefined && (
+          <div className={TILE} data-testid="monitoring.devices.tile.sessions">
+            <TileText ring="busy" label={t('monitoring.devices.sessions')} value={sessions} />
+          </div>
+        )}
         <Link
           className={`${TILE} ${PRESSABLE}`}
           to={`/o/${encodeURIComponent(org)}/monitoring/unassigned`}
           data-testid="monitoring.devices.tile.unassigned"
         >
-          <TileText ring="neutral" label={t('monitoring.devices.unassigned')} value={overview.summary.unassigned} />
+          <TileText ring="neutral" label={t('monitoring.devices.unassigned')} value={summary.unassigned} />
         </Link>
       </div>
       <div className="border-t border-gray-200">

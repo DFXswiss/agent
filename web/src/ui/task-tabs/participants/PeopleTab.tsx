@@ -1,9 +1,10 @@
 // Tab "People" of a task (the DFX Work design, the prototype's `pages/task.js` `peopleTab`): the people who take part in
 // the task, from what the page holds already - who created it (the signed author of its title, `useOwner`), its
 // person (the ticket's assignee) and who started its sessions (each session's `triggered_by`, ADR-083) - one row per
-// person with their name, their roles and the number of sessions their instructions started. The tab reads
-// nothing of its own: the task row and its sessions are in the store (the task page loads them), the names come from
-// the member directory (`usePeople`, "you" for oneself). The consumption per person is the tab "Costs" (rule E-61).
+// person with their name and their roles. It counts nothing of its own (rule E-58: the hub sends no sessions per
+// person, and the store may hold only some of them). The tab reads nothing of its own: the task row and its sessions
+// are in the store (the task page loads them), the names come from the member directory (`usePeople`, "you" for
+// oneself). The consumption per person is the tab "Costs" (rule E-61).
 import { useMemo } from 'react';
 import { formatNumber } from '../../../core/i18n';
 import { taskAssignee } from '../../../core/tasks/tickets';
@@ -20,34 +21,27 @@ import { selectTaskSessions } from '../sessions/SessionsTab';
 type Role = 'owner' | 'person' | 'starter';
 const ROLES: readonly Role[] = ['owner', 'person', 'starter'];
 
-/** One person of the task with their roles and the sessions their instructions started. */
+/** One person of the task with their roles. */
 export interface Participant {
   readonly user: string;
   readonly roles: ReadonlySet<Role>;
-  readonly sessions: number;
 }
 
-/** The people of a task (module comment), the owner first, then the person, then the starters by their sessions. */
+/** The people of a task (module comment), the owner first, then the person, then the starters, each by user ID. */
 export function participants(
   owner: string | null,
   person: string | null,
   starters: readonly (string | null | undefined)[],
 ): Participant[] {
-  const found = new Map<string, { roles: Set<Role>; sessions: number }>();
-  const add = (user: string, role: Role) => {
-    const known = found.get(user) ?? { roles: new Set<Role>(), sessions: 0 };
-    known.roles.add(role);
-    if (role === 'starter') known.sessions += 1;
-    found.set(user, known);
-  };
+  const found = new Map<string, Set<Role>>();
+  const add = (user: string, role: Role) => found.set(user, (found.get(user) ?? new Set<Role>()).add(role));
   if (owner !== null) add(owner, 'owner');
   if (person !== null) add(person, 'person');
   for (const user of starters) if (typeof user === 'string') add(user, 'starter');
-  const rank = (entry: { roles: Set<Role> }) => ROLES.findIndex((role) => entry.roles.has(role));
+  const rank = (roles: ReadonlySet<Role>) => ROLES.findIndex((role) => roles.has(role));
   return [...found.entries()]
-    .map(([user, entry]) => ({ user, roles: entry.roles, sessions: entry.sessions, rank: rank(entry) }))
-    .sort((a, b) => a.rank - b.rank || b.sessions - a.sessions || (a.user < b.user ? -1 : 1))
-    .map(({ user, roles, sessions }) => ({ user, roles, sessions }));
+    .map(([user, roles]) => ({ user, roles }))
+    .sort((a, b) => rank(a.roles) - rank(b.roles) || (a.user < b.user ? -1 : a.user > b.user ? 1 : 0));
 }
 
 export function PeopleTab({ orgId, taskId }: TaskTabProps) {
@@ -93,12 +87,6 @@ export function PeopleTab({ orgId, taskId }: TaskTabProps) {
             .join(', ')}
         </span>
       ),
-    },
-    {
-      id: 'sessions',
-      header: t('task.people.col.sessions'),
-      kind: 'num',
-      cell: (item) => <span data-testid="task.people.sessions">{formatNumber(item.sessions, locale)}</span>,
     },
   ];
   return (

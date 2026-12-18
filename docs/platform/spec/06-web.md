@@ -2517,8 +2517,8 @@ The task list links here
   task" and the dialog "Labels" on this tab (`?open=fields`, `?open=labels`, which the tab forgets once it opened them),
   "Link a pull request" opens the tab "Pull requests" with its form, and "Close task" while the hub offers it.
 - **People** (tab `people`, `ui/task-tabs/participants/`): the people of the task from what the page holds - who
-  created it, its person and who started its sessions - one row each with Name, Role and the sessions their
-  instructions started; the consumption per person is the tab "Costs".
+  created it, its person and who started its sessions - one row each with Name and Role, without a count of sessions
+  per person (rule E-58: the hub sends none); the consumption per person is the tab "Costs".
 - **Model** (`task.model`, [ADR-641](../adr/641-choose-the-model-of-every-task.md) §§1, 3, 7): the model chosen for the
   task (`task_row.model_id`; when none is chosen the default entry of §4.1 - with `task_handling` on "Default"; the
   picker names below its default entry what it runs on, never a sentence under the card's value: for a to-do the organization's model of its handling, which its first agent takes, for a task whose agent has
@@ -3867,17 +3867,15 @@ The landing page and the full list are device lists: they show no guest memory a
 **A calm page with two sub-pages** ([ADR-796](../adr/796-calm-pages.md), §12.3c); what the two points below list is
 all still shown, in these places:
 
-- **The landing page** `/platform/fleet`: five figures – devices, online, active sessions, VMs (the hub's `summary`)
-  and devices with low capacity (the listed devices the hub flags `capacity_low`) – and at most ten devices as one row each: name with the copy control of its ID (or "Device
+- **The landing page** `/platform/fleet`: the tiles of the hub's `summary` – devices (`devices`), online (`online`), "Paused" (`paused`, absent while an older hub sends none) and VMs (`vms`) – and at most ten devices as one row each: name with the copy control of its ID (or "Device
   without a readable name"), the state in words (online or offline, and a certification state other than active),
   the number of its VMs (the sum of the hub's `group_counts` over its six groups, the counts the device page shows
   per group; a row value, not a summary figure), a notice of the host (unreachable, the capacity-low badge) and CPU and memory as bars
   of the hub's shares.
   The hub's `summary.memory_alarms` is no figure, banner or sentence of this page (`08-monitoring.md` §1.2).
   Set-aside VMs appear in a row only in the neutral words of its groups ("2 set aside"), never as a notice, a warning or in red.
-  Below the figure online stands the hub's `summary.paused` as "n paused for new sessions".
-  The figure active sessions is the hub's `summary.active_sessions`, with `summary.active_vms` below it as "n active VMs" (agent VMs with a session and running work VMs, which run no session of their own).
-  The figure VMs reads "VMs in total" with "with reserve, stopped and set aside" below it: the hub's `summary.vms`, the whole inventory.
+  The page counts no listed device itself (rule E-58): no tile counts the rows by presence, since the hub sends no such figure and the list may be cut.
+  The select "State" of the filter card shows only the listed devices online, limited or offline, without a number.
   Beside online or offline a row says "Paused" for a device with a `pause`.
   Each row also shows its active work, the hub's `active` as "n sessions" and "n active VMs", and a dash where the hub sent none.
   Below the number of its VMs a row names the groups that hold any in words, for example "1 agent VM · 4 reserve VMs · 2 stopped".

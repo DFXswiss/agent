@@ -688,48 +688,24 @@ const PRESENCE_TONE: Readonly<Record<Presence, Tone>> = { online: 'good', limite
 export const presenceOf = (device: FleetDevice): Presence =>
   !device.online ? 'offline' : device.capacity_low ? 'limited' : 'online';
 
+const PRESENCES: readonly Presence[] = ['online', 'limited', 'offline'];
+
 const TILE =
   'grid min-h-11 min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-lg border border-gray-200 ' +
   'bg-white px-4 py-2 text-left md:min-h-24 md:grid-cols-1 md:grid-rows-[auto_1fr] md:items-stretch md:p-4';
-const PRESSABLE =
-  'hover:border-gray-400 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 ' +
-  'aria-pressed:border-blue-700 aria-pressed:bg-blue-50';
 const FIELD = 'min-h-11 w-full min-w-0 rounded-[10px] border border-gray-300 px-3 text-sm md:min-h-10';
 const FIELD_LABEL = 'flex min-w-0 flex-col gap-1 text-xs font-medium text-gray-600';
 
-/** A tile of the fleet card: its word and its number; a tile of a presence filters the table (`aria-pressed`). */
-function Tile(props: {
-  readonly id: string;
-  readonly label: string;
-  readonly value: number;
-  readonly pressed?: boolean;
-  readonly onPress?: () => void;
-}) {
+/** A tile of the fleet card: its word and a figure of the hub's `summary` (rule E-58: no count of the listed rows). */
+function Tile(props: { readonly id: string; readonly label: string; readonly value: number }) {
   const units = useUnits();
-  const content = (
-    <>
+  return (
+    <div className={TILE} data-testid={`platform-fleet.tile.${props.id}`}>
       <span className="min-w-0 text-xs leading-4 text-gray-600">{props.label}</span>
       <span className="text-xl font-bold tabular-nums tracking-tight md:self-end md:text-[32px] md:leading-none">
         {units.number(props.value)}
       </span>
-    </>
-  );
-  if (props.onPress === undefined)
-    return (
-      <div className={TILE} data-testid={`platform-fleet.tile.${props.id}`}>
-        {content}
-      </div>
-    );
-  return (
-    <button
-      type="button"
-      className={`${TILE} ${PRESSABLE}`}
-      aria-pressed={props.pressed === true}
-      onClick={props.onPress}
-      data-testid={`platform-fleet.tile.${props.id}`}
-    >
-      {content}
-    </button>
+    </div>
   );
 }
 
@@ -766,15 +742,16 @@ function useTotalFooter(total: HardwareTotal | null): TableFooter | undefined {
   };
 }
 
-/** The landing page in the prototype's layout: the card of tiles (devices, online, limited, offline, VMs), the filter
- *  card (search, sort, kind, needs attention - each applies on change to the rows the page has), the card table of the
- *  devices (name, state, capacity, CPU, VMs, last seen) with the hub's total, and the work starts. */
+/** The landing page in the prototype's layout: the card of tiles with the hub's figures of the whole platform (devices,
+ *  online, paused while the hub sends it, VMs), the filter card (search, sort, state, kind, needs attention - each
+ *  applies on change to the rows the page has, without a count of them), the card table of the devices (name, state,
+ *  capacity, CPU, VMs, last seen) with the hub's total, and the work starts. */
 function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: KnownNames }) {
   const { t, locale } = useI18n();
   const units = useUnits();
   const items = useDeviceItems(fleet, names);
   const footer = useTotalFooter(fleet.hardware_total);
-  const ids = { search: useId(), sort: useId(), kind: useId(), attention: useId() };
+  const ids = { search: useId(), sort: useId(), presence: useId(), kind: useId(), attention: useId() };
   const namedDevices = useMemo(
     () => items.map((item) => ({ device: item.device, name: item.name, path: devicePath(item.device) })),
     [items],
@@ -800,7 +777,6 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
     const turn = sort.direction === 'asc' ? 1 : -1;
     return [...kept].sort((a, b) => turn * compare(a.device, b.device));
   }, [items, presence, kind, attention, search, sort, locale]);
-  const count = (wanted: Presence) => items.filter((item) => presenceOf(item.device) === wanted).length;
   const counts = fleetCounts(fleet);
   const columns: Column<DeviceItem>[] = [
     {
@@ -924,34 +900,10 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
       <Truncated fleet={fleet} />
       <Card title={t('platform-fleet.devices')} testId="platform-fleet.tiles">
         <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(140px,1fr))] gap-4 px-4 pb-4 md:grid-cols-[repeat(auto-fit,minmax(180px,1fr))]">
-          <Tile
-            id="devices"
-            label={t('platform-fleet.figure.devices')}
-            value={counts.devices}
-            pressed={presence === null}
-            onPress={() => setPresence(null)}
-          />
-          <Tile
-            id="online"
-            label={t('platform-fleet.presence.online')}
-            value={count('online')}
-            pressed={presence === 'online'}
-            onPress={() => setPresence(presence === 'online' ? null : 'online')}
-          />
-          <Tile
-            id="limited"
-            label={t('platform-fleet.presence.limited')}
-            value={count('limited')}
-            pressed={presence === 'limited'}
-            onPress={() => setPresence(presence === 'limited' ? null : 'limited')}
-          />
-          <Tile
-            id="offline"
-            label={t('platform-fleet.presence.offline')}
-            value={count('offline')}
-            pressed={presence === 'offline'}
-            onPress={() => setPresence(presence === 'offline' ? null : 'offline')}
-          />
+          <Tile id="devices" label={t('platform-fleet.figure.devices')} value={counts.devices} />
+          <Tile id="online" label={t('platform-fleet.presence.online')} value={counts.online} />
+          {/* a paused device may well be online, it only takes no new sessions; an older hub sends no figure */}
+          {counts.paused !== null && <Tile id="paused" label={t('platform-fleet.paused')} value={counts.paused} />}
           <Tile id="vms" label={t('platform-fleet.col.vms.short')} value={counts.vms} />
         </div>
       </Card>
@@ -986,6 +938,26 @@ function Landing({ fleet, names }: { readonly fleet: Fleet; readonly names: Know
               <option value="cpu">{t('platform-fleet.landing.sort.cpu')}</option>
               <option value="vms">{t('platform-fleet.landing.sort.vms')}</option>
               <option value="active">{t('platform-fleet.landing.sort.active')}</option>
+            </select>
+          </label>
+          <label htmlFor={ids.presence} className={`${FIELD_LABEL} min-w-40 max-w-72 grow basis-44`}>
+            {t('platform-fleet.col.state')}
+            <select
+              id={ids.presence}
+              className={FIELD}
+              value={presence ?? ''}
+              onChange={(event) => {
+                const value = event.target.value;
+                setPresence(PRESENCES.find((shown) => shown === value) ?? null);
+              }}
+              data-testid="platform-fleet.filter.presence"
+            >
+              <option value="">{t('platform-fleet.filter.all')}</option>
+              {PRESENCES.map((shown) => (
+                <option key={shown} value={shown}>
+                  {t(`platform-fleet.presence.${shown}`)}
+                </option>
+              ))}
             </select>
           </label>
           <label htmlFor={ids.kind} className={`${FIELD_LABEL} min-w-40 max-w-72 grow basis-44`}>

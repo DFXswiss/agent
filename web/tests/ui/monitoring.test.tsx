@@ -260,32 +260,52 @@ describe('monitoring screen', () => {
     await waitFor(() => expect(titleReads()).toBeGreaterThan(0));
   });
 
-  it('shows the devices as the prototype: tiles by presence that filter the card table, sessions and unassigned', async () => {
-    await setup();
+  it('shows the devices as the prototype: tiles of the hub figures and the card table with each presence', async () => {
+    await setup({
+      body: (w) => ({
+        ...overview(w, Date.now()),
+        summary: { capacity_low: 4, memory_alarms: 2, unassigned: 3 },
+        sessions_total: 7,
+      }),
+    });
     const card = await screen.findByTestId('monitoring.devices');
-    // one device online but short of capacity (limited), one offline
-    expect(within(card).getByTestId('monitoring.devices.tile.online')).toHaveTextContent('Online0');
-    expect(within(card).getByTestId('monitoring.devices.tile.limited')).toHaveTextContent('Limited1');
-    expect(within(card).getByTestId('monitoring.devices.tile.offline')).toHaveTextContent('Offline1');
+    // the tiles carry the hub's figures, not counts of the two listed devices
+    expect(within(card).getByTestId('monitoring.devices.tile.capacity-low')).toHaveTextContent(
+      'Devices short of capacity4',
+    );
+    expect(within(card).getByTestId('monitoring.devices.tile.memory-alarms')).toHaveTextContent(
+      'VMs with a memory alarm2',
+    );
+    expect(within(card).getByTestId('monitoring.devices.tile.sessions')).toHaveTextContent('Sessions running7');
+    expect(within(card).getByTestId('monitoring.devices.tile.unassigned')).toHaveTextContent('Tasks not assigned3');
     expect(within(card).getByTestId('monitoring.devices.tile.unassigned')).toHaveAttribute(
       'href',
       expect.stringContaining('/monitoring/unassigned'),
     );
-    const presences = () =>
+    // no figure the client would count itself: no tile per presence, no VMs or sessions per device
+    for (const counted of ['online', 'limited', 'offline']) {
+      expect(within(card).queryByTestId(`monitoring.devices.tile.${counted}`)).toBeNull();
+    }
+    expect(within(card).queryByRole('columnheader', { name: /^VMs/ })).toBeNull();
+    expect(within(card).queryByRole('columnheader', { name: /^Sessions/ })).toBeNull();
+    // one device online but short of capacity (limited), one offline: the state of each row is its own presence
+    expect(
       within(card)
         .getAllByTestId('monitoring.devices.table.row')
-        .map((row) => row.dataset.presence);
-    expect(presences()).toEqual(['limited', 'offline']);
+        .map((row) => row.dataset.presence),
+    ).toEqual(['limited', 'offline']);
     expect(
       within(card)
         .getAllByTestId('monitoring.devices.state')
         .map((state) => state.textContent),
     ).toEqual(['Limited', 'Offline']);
-    fireEvent.click(within(card).getByTestId('monitoring.devices.tile.offline'));
-    expect(within(card).getByTestId('monitoring.devices.tile.offline')).toHaveAttribute('aria-pressed', 'true');
-    expect(presences()).toEqual(['offline']);
-    fireEvent.click(within(card).getByTestId('monitoring.devices.clear'));
-    expect(presences()).toEqual(['limited', 'offline']);
+  });
+
+  it('leaves the tile of the running sessions out while the hub sends no total', async () => {
+    await setup();
+    const card = await screen.findByTestId('monitoring.devices');
+    expect(within(card).getByTestId('monitoring.devices.tile.capacity-low')).toBeInTheDocument();
+    expect(within(card).queryByTestId('monitoring.devices.tile.sessions')).toBeNull();
   });
 
   it('says that nothing needs attention while the hub counts no warning', async () => {

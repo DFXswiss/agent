@@ -342,10 +342,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       "the contract's 10 000 (the org's membership, complete by design like GET /v1/orgs/{org})",
   },
   'src/ui/settings/sections/language/index.tsx': { count: 1, reason: 'the supported locales (closed list)' },
-  'src/ui/screens/monitoring/DeviceTiles.tsx': {
-    count: 1,
-    reason: 'the three presence tiles of the devices: online, limited, offline (closed list)',
-  },
   'src/ui/chat-items/operation/Card.tsx': {
     count: 4,
     reason:
@@ -396,9 +392,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'real table (header cells, rows, cells)',
   },
   'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx': {
-    count: 3,
+    count: 4,
     reason:
-      "the admin's own orgs whose names are read (GET /v1/me, a handful, they render nothing), the six fixed VM " +
+      "the admin's own orgs whose names are read (GET /v1/me, a handful, they render nothing), the three presences " +
+      'of the filter "State" (online, limited, offline; closed list), the six fixed VM ' +
       'groups of one device and the orgs one platform device serves (administrative assignments); the devices are ' +
       'a ResponsiveTable of at most 10 rows and a WindowedList on their sub-page, the VMs of a group a WindowedList',
   },

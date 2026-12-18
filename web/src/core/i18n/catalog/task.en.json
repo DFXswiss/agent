@@ -8,7 +8,6 @@
   "people.label": "People of this task",
   "people.col.name": "Name",
   "people.col.role": "Role",
-  "people.col.sessions": "Sessions",
   "people.role.owner": "Created the task",
   "people.role.person": "Person",
   "people.role.starter": "Started sessions",

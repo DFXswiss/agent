@@ -241,13 +241,13 @@ describe('platform overview: the landing page', () => {
     await waitFor(() => expect(devices()).toHaveLength(2));
     // no intro and no "live" line: the prototype's head alone
     expect(screen.queryByTestId('platform-fleet.live')).toBeNull();
-    // the tiles: the hub's devices and VMs, the listed devices by presence (online, limited, offline)
+    // the tiles: the hub's figures (devices, online, paused, VMs), no count of the listed devices by presence
     expect(tile('devices')).toHaveTextContent('Devices2');
-    expect(tile('devices')).toHaveAttribute('aria-pressed', 'true');
     expect(tile('online')).toHaveTextContent('Online1');
-    expect(tile('limited')).toHaveTextContent('Limited0');
-    expect(tile('offline')).toHaveTextContent('Offline1');
+    expect(tile('paused')).toHaveTextContent('Paused1');
     expect(tile('vms')).toHaveTextContent('VMs5');
+    expect(screen.queryByTestId('platform-fleet.tile.limited')).toBeNull();
+    expect(screen.queryByTestId('platform-fleet.tile.offline')).toBeNull();
     // a healthy host with an alarming guest: no banner, no sentence about VM alarms on the device list
     expect(screen.queryByTestId('platform-fleet.memory-warning')).toBeNull();
     expect(screen.getByTestId('platform-fleet.screen').textContent).not.toMatch(/need attention|memory pressure/);
@@ -362,10 +362,10 @@ describe('platform overview: the landing page', () => {
     fireEvent.change(screen.getByTestId('platform-fleet.filter.kind'), { target: { value: 'org' } });
     expect(screen.getByTestId('platform-fleet.devices.empty')).toHaveTextContent('No device matches the filters.');
     fireEvent.click(screen.getByTestId('platform-fleet.filter.reset'));
-    // a tile of a presence shows only its devices; "Devices" shows all again
-    fireEvent.click(screen.getByTestId('platform-fleet.tile.offline'));
+    // the state of the filter card shows only the listed devices of a presence, without a count of them
+    fireEvent.change(screen.getByTestId('platform-fleet.filter.presence'), { target: { value: 'offline' } });
     expect(screen.queryAllByTestId('platform-fleet.device')).toHaveLength(0);
-    fireEvent.click(screen.getByTestId('platform-fleet.tile.devices'));
+    fireEvent.click(screen.getByTestId('platform-fleet.filter.reset'));
     expect(order()).toHaveLength(2);
   });
 
@@ -391,10 +391,13 @@ describe('platform overview: the landing page', () => {
     }));
     const { router } = mount(w, at, '/platform/fleet');
     await waitFor(() => expect(devices()).toHaveLength(10));
-    // the hub counts the devices and VMs of the whole platform; the presence tiles count the listed devices
+    // the hub counts the devices, the online ones and the VMs of the whole platform, not the ten listed rows; an older
+    // hub without `paused` gets no tile of it
     expect(tile('devices')).toHaveTextContent('Devices12,000');
-    expect(tile('offline')).toHaveTextContent('Offline1');
+    expect(tile('online')).toHaveTextContent('Online11,000');
     expect(tile('vms')).toHaveTextContent('VMs30,000');
+    expect(screen.queryByTestId('platform-fleet.tile.paused')).toBeNull();
+    expect(screen.queryByTestId('platform-fleet.tile.offline')).toBeNull();
     // the hub counts 2 VMs with a memory alarm: VM monitoring, not said on the device list
     expect(screen.queryByTestId('platform-fleet.memory-warning')).toBeNull();
     expect(screen.getByTestId('platform-fleet.devices-truncated')).toHaveTextContent('newest 12 devices');
@@ -1523,7 +1526,12 @@ describe('platform overview: devices of one model and their work', () => {
         .getAllByRole('columnheader')
         .map((header) => header.textContent),
     ).toEqual(['Gerät', 'Zustand', 'Kapazität', 'CPU', 'VMs', 'Zuletzt gesehen', 'Aktionen']);
-    expect(tile('limited')).toHaveTextContent('Eingeschränkt');
+    expect(tile('paused')).toHaveTextContent('Pausiert');
+    expect(
+      within(screen.getByTestId('platform-fleet.filter.presence'))
+        .getAllByRole('option')
+        .map((option) => option.textContent),
+    ).toEqual(['Alle', 'Online', 'Eingeschränkt', 'Offline']);
     cleanup();
     // the full list keeps the active work and the groups of the VMs in German
     const all = await adminWorld();
@@ -1945,7 +1953,7 @@ describe('platform overview: device monitoring judges the physical host only (08
     // the healthy host is online, the host under pressure limited: the rings say so, nothing about its guests
     expect(within(rowOf(DEVICE)).getByTestId('platform-fleet.device.online')).toHaveTextContent(/^Online$/);
     expect(within(rowOf(OTHER_DEVICE)).getByTestId('platform-fleet.device.online')).toHaveTextContent(/^Limited$/);
-    expect(tile('limited')).toHaveTextContent('Limited1');
+    expect(screen.queryByTestId('platform-fleet.tile.limited')).toBeNull();
     expect(within(rowOf(DEVICE)).getByTestId('platform-fleet.device.vms')).toHaveAttribute('data-total', '2');
     expect(within(rowOf(DEVICE)).getByTestId('platform-fleet.device.link')).toHaveAttribute(
       'href',
