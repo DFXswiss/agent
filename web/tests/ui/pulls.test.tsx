@@ -370,7 +370,7 @@ describe('Pull requests screen', () => {
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
     const { router } = mount(t, SCREEN, `/o/${t.org}/pulls`);
     const all = `/o/${t.org}/w/${t.wg}/pulls/all`;
-    expect(await screen.findByTestId('pulls.filters.head')).toHaveTextContent('Filters');
+    expect(await screen.findByRole('search', { name: 'Filters' })).toBeInTheDocument();
     fireEvent.change(screen.getByTestId('pulls.filter.state'), { target: { value: 'conflict' } });
     await waitFor(() => expect(router.state.location.pathname).toBe(all));
     expect(router.state.location.search).toBe('?state=conflict');

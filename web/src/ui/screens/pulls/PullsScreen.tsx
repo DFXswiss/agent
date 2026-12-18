@@ -118,13 +118,14 @@ function Filters({ all }: { readonly all: string }) {
     if (value !== '') navigate(`${all}?${new URLSearchParams({ [key]: value }).toString()}`);
   };
   return (
-    <Card title={t('pulls.filters')} testId="pulls.filters">
+    <Card testId="pulls.filters">
       <form
         role="search"
-        className="grid min-w-0 grid-cols-1 gap-4 px-4 pb-4 md:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)]"
+        aria-label={t('pulls.filters')}
+        className="flex min-w-0 flex-wrap items-end gap-4 p-4"
         onSubmit={search}
       >
-        <label className={FIELD_LABEL}>
+        <label className={`${FIELD_LABEL} basis-80 grow-[2]`}>
           {t('pulls.all.search')}
           <input
             type="search"
@@ -134,7 +135,7 @@ function Filters({ all }: { readonly all: string }) {
             data-testid="pulls.filter.search"
           />
         </label>
-        <label className={FIELD_LABEL}>
+        <label className={`${FIELD_LABEL} basis-40 grow`}>
           {t('pulls.filter.state')}
           <select
             className={FIELD}
@@ -150,7 +151,7 @@ function Filters({ all }: { readonly all: string }) {
             <option value={STATE_FILTERS[4]}>{t(`pulls.filter.state.${STATE_FILTERS[4]}`)}</option>
           </select>
         </label>
-        <label className={FIELD_LABEL}>
+        <label className={`${FIELD_LABEL} basis-40 grow`}>
           {t('pulls.filter.sort')}
           <select
             className={FIELD}
