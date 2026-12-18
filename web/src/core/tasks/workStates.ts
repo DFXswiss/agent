@@ -2,10 +2,12 @@
 // for merge" (`merge`), "Waiting" (`waiting`), "Running" (`working`), "No agent" (`noagent`) and "Finished" (`done`;
 // Home shows "Finished today"). The hub derives the state of every task (`work_state` of its attention record) and
 // counts them (`by_work_state` and `done_today` of `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts`,
-// rule E-58); this module reads both and derives and adds up nothing.
+// rule E-58); this module reads both and derives and adds up nothing. A list of one state is the hub's filter
+// `work_state` (list key `work_state`, `withWorkState`), so its rows are exactly the tasks the counters count for it.
 import { isRecord } from '../registry';
 import { WORK_STATES, type WorkState } from '../store/slices/attention';
 import type { StoreState } from '../store/store';
+import { filterKey, parseFilter } from './filters';
 
 export { WORK_STATES, type WorkState };
 
@@ -29,6 +31,20 @@ export function readWorkStateCounts(body: Readonly<Record<string, unknown>>): Wo
   if (!isRecord(counts) || !WORK_STATES.every((state) => isCount(counts[state])) || !isCount(today)) return undefined;
   const byWorkState = Object.fromEntries(WORK_STATES.map((state) => [state, counts[state] as number]));
   return { byWorkState: byWorkState as Record<WorkState, number>, doneToday: today };
+}
+
+/** Whether a text is one of the five states (a value of the hub's query `work_state`). */
+export const isWorkState = (value: unknown): value is WorkState => WORK_STATES.includes(value as WorkState);
+
+/** The list key `key` filtered by the task state `state` (the hub's query `work_state`), or without that filter for
+ *  null: the Home tiles and the status select of the task list set it, and the counters of the key take it too. */
+export const withWorkState = (key: string | null, state: WorkState | null): string | null =>
+  filterKey({ ...parseFilter(key), work_state: state });
+
+/** The task state a list key filters by, null when it filters by none (or by a value that is no state). */
+export function workStateOf(key: string | null): WorkState | null {
+  const value = parseFilter(key).work_state;
+  return isWorkState(value) ? value : null;
 }
 
 /** The state of a task as the hub names it on its attention record; null while no record (or no state) is known. */

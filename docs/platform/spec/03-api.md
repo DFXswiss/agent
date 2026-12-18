@@ -1163,6 +1163,8 @@ The counts also answer `by_work_state {merge,waiting,working,noagent,done}`, the
 Every task with an attention record lies in exactly one of them (`agent_hub.attention.derive.work_state_of`): `merge` is the situation `merge`, `waiting` and `working` the rest of their overview, `noagent` the overview `no_agent` and `done` a closed task.
 `done_today` is the part of `done` closed at or after the start of the reader's day in the request's `tz` (UTC without one, `agent_hub.tasks.days`).
 Each `attention_row` names its state as `work_state`.
+The list and both counts take `work_state=merge|waiting|working|noagent|done` and keep, or count, only the tasks of that state (`agent_hub.attention.read.work_state_clause`), so a list of one state holds exactly the tasks `by_work_state` counts for it.
+`by_overview`, `by_situation` and `by_work_state` ignore the filter, as they ignore `overview` and `situation`; another value is `400 request_invalid` `/work_state`.
 
 **My tasks (contracts/changes/MY-TASKS.md).**
 `GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and

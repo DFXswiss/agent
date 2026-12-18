@@ -4,7 +4,8 @@
 // the state alone for a state filter (the key of before), else the query of the set filters in a fixed order. Changed
 // rows are placed into the loaded lists whose filter they match (`matchesFilter`). "My tasks" (`mine=1`) is a hub
 // filter too: the hub applies it for the reader of the request, completely, and counts the same set. "Only open tasks"
-// (`open`) is the hub's query of the open statuses (`OPEN_QUERY`). No runtime imports: the store slice uses it.
+// (`open`) is the hub's query of the open statuses (`OPEN_QUERY`). One task state of the design DFX Work (`work_state`,
+// DFX-WORK-STATES) is the hub's query `work_state`. No runtime imports: the store slice uses it.
 import type { TaskRow } from '../store/slices/tasks';
 
 /** The filters the hub applies; null or absent: not filtered. `order` is the list's order (ADR-108 section 2;
@@ -24,10 +25,25 @@ export interface HubFilter {
   /** Only the open tasks (`OPEN`: status `todo` or `inProgress`; the hub's query `OPEN_QUERY`, 06-web.md section 5.1a,
    * only while the hub has `work_management` on). */
   readonly open?: string | null;
+  /** One of the five task states of the design DFX Work (`WORK_STATES` of `./workStates`: `merge`, `waiting`,
+   * `working`, `noagent`, `done`; DFX-WORK-STATES): the hub's query `work_state`, read from the tasks' attention
+   * records, so the list holds exactly the tasks `by_work_state` counts for it. */
+  readonly work_state?: string | null;
   readonly order?: string | null;
 }
 
-const NAMES = ['state', 'status', 'urgency', 'assignee', 'topic', 'overview', 'mine', 'open', 'order'] as const;
+const NAMES = [
+  'state',
+  'status',
+  'urgency',
+  'assignee',
+  'topic',
+  'overview',
+  'mine',
+  'open',
+  'work_state',
+  'order',
+] as const;
 
 /** The value of `mine` in a filter ("My tasks" is on). */
 export const MINE = '1';
@@ -64,15 +80,15 @@ export type Overview = (typeof OVERVIEWS)[number];
 export const COARSE = ['waiting', 'no_agent'] as const;
 
 /**
- * Whether only the hub knows which rows the list of `key` holds: a list filtered by the overview - a row does not
- * carry its attention record -, or "My tasks", whose tasks the hub chooses for the reader of the request (the owner or
+ * Whether only the hub knows which rows the list of `key` holds: a list filtered by the overview or the task state -
+ * a row does not carry its attention record -, or "My tasks", whose tasks the hub chooses for the reader of the request (the owner or
  * the person is the reader or an agent account of the reader); the client never works that out from a row (KONZEPT
  * E-58). A changed row is not moved into such a list here: it keeps the rows it holds, takes no new one from a frame
  * and loads again instead (`TaskTable`).
  */
 export const hubDecides = (key: string | null): boolean => {
   const filter = parseFilter(key);
-  return filter.overview != null || filter.mine != null;
+  return filter.overview != null || filter.mine != null || filter.work_state != null;
 };
 
 /** The consumption figures a task list orders by, the largest first (ADR-477 sections 4 and 7): a row of such a list

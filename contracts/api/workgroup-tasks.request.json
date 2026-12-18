@@ -86,6 +86,17 @@
       ],
       "description": "only the open tasks of one situation of the start page, read from their attention record (agent_hub.attention.derive.SITUATIONS, HOT-53)"
     },
+    "work_state": {
+      "type": "string",
+      "enum": [
+        "merge",
+        "waiting",
+        "working",
+        "noagent",
+        "done"
+      ],
+      "description": "contracts/changes/DFX-WORK-STATES.md: only the tasks of one task state of the design DFX Work, read from their attention record (agent_hub.attention.derive.work_state_of): the same tasks by_work_state of the counters counts"
+    },
     "mine": {
       "type": "string",
       "enum": [

@@ -47,7 +47,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 from agent_hub.agents import combinations, pinning
 from agent_hub.agents.identity import actor
 from agent_hub.agents.store import acting_user
-from agent_hub.attention.derive import OVERVIEW, SITUATIONS
+from agent_hub.attention.derive import OVERVIEW, SITUATIONS, WORK_STATES
 from agent_hub.attention.read import readable_workgroups
 from agent_hub.auth.fields import ModelId
 from agent_hub.consumption import read as consumption
@@ -446,6 +446,7 @@ async def list_tasks(
     topic: str | None = None,
     overview: str | None = None,
     situation: str | None = None,
+    work_state: str | None = None,
     mine: str | None = None,
     query: str | None = None,
     tz: str | None = None,
@@ -472,7 +473,9 @@ async def list_tasks(
         "limit": count,
         "order": order or "created",
         "now": context.clock(),
-        "ticket": _ticket_filter(status, urgency, assignee, topic, overview=overview, situation=situation),
+        "ticket": _ticket_filter(
+            status, urgency, assignee, topic, overview=overview, situation=situation, work_state=work_state
+        ),
     }
     return await asyncio.to_thread(work, context, user, path_id(wg), asked, **options)
 
@@ -485,9 +488,10 @@ def _ticket_filter(
     *,
     overview: str | None,
     situation: str | None = None,
+    work_state: str | None = None,
 ) -> read.TicketFilter:
-    """The ticket filters of a query and the overview or situation of the open tasks (`400 request_invalid` with the
-    pointer for a value outside its form)."""
+    """The ticket filters of a query, the overview or situation of the open tasks and the task state of the design
+    DFX Work (`400 request_invalid` with the pointer for a value outside its form)."""
     if status is not None:
         fields.check_code(status, fields.STATUSES, "/status")
     if urgency is not None:
@@ -496,6 +500,8 @@ def _ticket_filter(
         fields.check_code(overview, tuple(OVERVIEW), "/overview")
     if situation is not None:
         fields.check_code(situation, tuple(SITUATIONS), "/situation")
+    if work_state is not None:
+        fields.check_code(work_state, WORK_STATES, "/work_state")
     return read.TicketFilter(
         status=status,
         urgency=urgency,
@@ -503,6 +509,7 @@ def _ticket_filter(
         topic=_filter_id(topic, "/topic"),
         overview=overview,
         situation=situation,
+        work_state=work_state,
     )
 
 
@@ -564,6 +571,7 @@ async def task_counts(
     topic: str | None = None,
     overview: str | None = None,
     situation: str | None = None,
+    work_state: str | None = None,
     mine: str | None = None,
     query: str | None = None,
     tz: str | None = None,
@@ -577,7 +585,9 @@ async def task_counts(
     (`agent_hub.tasks.people`)."""
     if state is not None and state not in TASK_STATES:
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
-    ticket = _ticket_filter(status, urgency, assignee, topic, overview=overview, situation=situation)
+    ticket = _ticket_filter(
+        status, urgency, assignee, topic, overview=overview, situation=situation, work_state=work_state
+    )
     chosen = None if wg is None else body_id(wg, "/wg")
     user = cast(UUID, principal.principal_id)
     asked = _counting(_asked(query, tz, group))
@@ -665,6 +675,7 @@ async def task_counts_across(
     topic: str | None = None,
     overview: str | None = None,
     situation: str | None = None,
+    work_state: str | None = None,
     mine: str | None = None,
     query: str | None = None,
     tz: str | None = None,
@@ -679,7 +690,9 @@ async def task_counts_across(
     chosen = _chosen(wg, excluded)
     if state is not None and state not in TASK_STATES:
         raise HubError("request_invalid", detail={"pointers": ["/state"]})
-    ticket = _ticket_filter(status, urgency, assignee, topic, overview=overview, situation=situation)
+    ticket = _ticket_filter(
+        status, urgency, assignee, topic, overview=overview, situation=situation, work_state=work_state
+    )
     user = cast(UUID, principal.principal_id)
     asked = _counting(_asked(query, tz, group))
     by_person = _people(people)

@@ -60,7 +60,7 @@ from agent_hub.attention.derive import (
     situation_of,
     work_state_of,
 )
-from agent_hub.attention.read import situation_clause
+from agent_hub.attention.read import situation_clause, work_state_clause
 from agent_hub.attention.store import row_json as attention_row_json
 from agent_hub.attention.store import with_attention
 from agent_hub.consumption import read as consumption
@@ -116,9 +116,10 @@ row."""
 class TicketFilter:
     """The ticket filters of a list (ADR-107 section 5): a status, an urgency, a person and a topic (an ID, or `none`
     for tasks without one), the overview of the open tasks (`working`, `waiting`, `no_agent`; ADR-108) and their
-    situation (`agent_hub.attention.derive.SITUATIONS`, HOT-53), and `mine`, the user whose own tasks are kept (the
-    caller, whom the route resolves from the authenticated request - never an ID of the query; `MINE_SQL`); None
-    filters nothing."""
+    situation (`agent_hub.attention.derive.SITUATIONS`, HOT-53), the task state of the design DFX Work (`work_state`,
+    `agent_hub.attention.derive.WORK_STATES`: the same tasks `by_work_state` counts), and `mine`, the user whose own
+    tasks are kept (the caller, whom the route resolves from the authenticated request - never an ID of the query;
+    `MINE_SQL`); None filters nothing."""
 
     status: str | None = None
     urgency: str | None = None
@@ -127,6 +128,7 @@ class TicketFilter:
     overview: str | None = None
     situation: str | None = None
     mine: UUID | None = None
+    work_state: str | None = None
 
     def clauses(self) -> tuple[list[str], list[Any]]:
         """The SQL conditions over `hub.task t` and their parameters."""
@@ -140,6 +142,10 @@ class TicketFilter:
             params.extend([list(OVERVIEW[self.overview]), DONE, CLOSED])
         if self.situation is not None:
             condition, values = situation_clause(self.situation)
+            clauses.append(f"EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id AND {condition})")
+            params.extend(values)
+        if self.work_state is not None:
+            condition, values = work_state_clause(self.work_state)
             clauses.append(f"EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id AND {condition})")
             params.extend(values)
         given: tuple[tuple[str, UUID | str | None], ...] = (
@@ -427,13 +433,13 @@ def count_tasks(
     """The counters of the task dashboard (ADR-108 section 1) over the workgroups `wgs` (the caller checked that
     it reads each): per status the tasks that match every filter but the status, per urgency those that match every
     filter but the urgency, per overview and per situation of the open tasks (`overview_of` and `situation_of` of the
-    attention record) those that match every filter but the overview and the situation, per task state of the design
-    DFX Work (`work_state_of`; the closed tasks under `done`) the same tasks, `done_today` the part of `done` closed at
-    or after `today` (the start of the reader's day, `agent_hub.tasks.days.start_of`; a closed task's `since` is its
-    close), and `total` the tasks that match all of them - so a click on a counter gives that many. `where` is the
-    condition of a query's hub part (`agent_hub.tasks.query`): one more filter of every counter. With `group`, a hub
-    field of the query language, the answer also holds `groups`: the tasks `total` counts, per value of that field
-    (`_counted`)."""
+    attention record) those that match every filter but the overview, the situation and the task state, per task state
+    of the design DFX Work (`work_state_of`; the closed tasks under `done`, filter `work_state`) the same tasks,
+    `done_today` the part of `done` closed at or after `today` (the start of the reader's day,
+    `agent_hub.tasks.days.start_of`; a closed task's `since` is its close), and `total`
+    the tasks that match all of them - so a click on a counter gives that many. `where` is the condition of a query's
+    hub part (`agent_hub.tasks.query`): one more filter of every counter. With `group`, a hub field of the query
+    language, the answer also holds `groups`: the tasks `total` counts, per value of that field (`_counted`)."""
     clauses = ["t.wg_id = ANY(%s)", *where[0]]
     params: list[Any] = [wgs, *where[1]]
     if state is not None:
@@ -455,9 +461,12 @@ def count_tasks(
         work = None if category is None else work_state_of(category, reason)
         status_ok = ticket.status is None or status == ticket.status
         urgency_ok = ticket.urgency is None or urgency == ticket.urgency
-        # the overview and the situation are one choice of the open tasks: their counters ignore both
-        open_ok = (ticket.overview is None or overview == ticket.overview) and (
-            ticket.situation is None or situation == ticket.situation
+        # the overview, the situation and the task state are one choice of the tasks' records: their counters ignore
+        # all three
+        open_ok = (
+            (ticket.overview is None or overview == ticket.overview)
+            and (ticket.situation is None or situation == ticket.situation)
+            and (ticket.work_state is None or work == ticket.work_state)
         )
         by_status[status] += count if urgency_ok and open_ok else 0
         by_urgency[urgency] += count if status_ok and open_ok else 0

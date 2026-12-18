@@ -5,8 +5,16 @@ import { describe, expect, it } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { createStore } from '../../../src/core/store';
 import { type AttentionRow, isAttentionRow, putAttentionRows } from '../../../src/core/store/slices/attention';
-import { loadCounts } from '../../../src/core/tasks/counts';
-import { readWorkStateCounts, selectWorkState, WORK_STATES } from '../../../src/core/tasks/workStates';
+import { countsTarget, loadCounts } from '../../../src/core/tasks/counts';
+import { filterParams, hubDecides } from '../../../src/core/tasks/filters';
+import {
+  isWorkState,
+  readWorkStateCounts,
+  selectWorkState,
+  WORK_STATES,
+  withWorkState,
+  workStateOf,
+} from '../../../src/core/tasks/workStates';
 
 const ANSWER = {
   by_status: { todo: 2, inProgress: 1, completed: 1 },
@@ -76,6 +84,31 @@ describe('task states of DFX Work', () => {
     expect(selectWorkState('t1')(store.getState())).toBe('merge');
     // a record of an older hub names no state: the client shows none rather than computing it from the situation
     expect(selectWorkState('t2')(store.getState())).toBeNull();
+  });
+
+  it('filters a list and its counters by one state through the hub (query work_state)', async () => {
+    const key = withWorkState('status=todo&order=urgency', 'waiting');
+    expect(key).toBe('status=todo&work_state=waiting&order=urgency');
+    expect(workStateOf(key)).toBe('waiting');
+    expect(withWorkState(key, null)).toBe('status=todo&order=urgency');
+    expect(withWorkState(null, 'done')).toBe('work_state=done');
+    expect(workStateOf('work_state=no_agent')).toBeNull();
+    expect(workStateOf(null)).toBeNull();
+    expect(isWorkState('noagent')).toBe(true);
+    expect(isWorkState('no_agent')).toBe(false);
+    // the list asks the hub, which alone knows the rows of a state: a changed row does not move into such a list
+    const params = new URLSearchParams();
+    filterParams(key, params);
+    expect(params.toString()).toBe('status=todo&work_state=waiting&order=urgency');
+    expect(hubDecides(key)).toBe(true);
+    expect(hubDecides('status=todo')).toBe(false);
+    // the counters take the same filter, on one organization's route and across organizations
+    expect(countsTarget(['o'], key)).toBe('/v1/orgs/o/tasks/counts?status=todo&work_state=waiting');
+    expect(countsTarget(['a', 'b'], 'work_state=merge')).toBe('/v1/me/tasks/counts?work_state=merge');
+    const asked: string[] = [];
+    const context = { client: { request: async (_method: string, target: string) => (asked.push(target), ANSWER) } };
+    await loadCounts(context as never, ['o'], withWorkState(null, 'merge'), ['w']);
+    expect(asked).toEqual(['/v1/orgs/o/tasks/counts?work_state=merge&wg=w']);
   });
 
   it('checks the state a record names', () => {

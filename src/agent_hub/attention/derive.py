@@ -317,9 +317,10 @@ situation `merge`: an idle task whose own pull request waits for its merge), `wa
 overview `waiting`: a person must answer, approve or decide), `working` (the overview `working`: an agent works or its
 start waits for a place), `noagent` (the overview `no_agent`: no agent works and nobody is asked, the task is not
 closed) and `done` (`done/closed`). Every record lies in exactly one of them (`work_state_of`)."""
-_WORK_OF_OVERVIEW: Mapping[str, str] = MappingProxyType(
+WORK_OF_OVERVIEW: Mapping[str, str] = MappingProxyType(
     {OVERVIEW_WAITING: WORK_WAITING, OVERVIEW_WORKING: WORK_WORKING, OVERVIEW_NO_AGENT: WORK_NO_AGENT}
 )
+"""The task state of each overview's records outside the situation `merge` (`work_state_of`)."""
 
 
 AGENT_STATES: Mapping[str, Mapping[str, str]] = MappingProxyType(
@@ -492,7 +493,7 @@ def work_state_of(category: str, reason: str) -> str | None:
     if situation_of(category, reason) == SITUATION_MERGE:
         return WORK_MERGE
     overview = overview_of(category, reason)
-    return None if overview is None else _WORK_OF_OVERVIEW[overview]
+    return None if overview is None else WORK_OF_OVERVIEW[overview]
 
 
 @dataclass(frozen=True)
