@@ -10,7 +10,8 @@ import { badgeText } from '../../../core/attention/view';
 import { startNetFreeOn } from '../../../core/work/features';
 import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
-import { useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { OrgState } from '../../../core/log/state';
 import { readableWorkgroups } from '../../../core/tasks/overview';
 import { useOrgView } from '../tasks/hooks';
 import { useTaskCounts } from '../tasks/TaskCounters';
@@ -42,15 +43,38 @@ function DecisionCount({ org }: { readonly org: string }) {
   return <RedCount count={count} phrase={t('attention.badge', { count })} />;
 }
 
-/** The hub's number of Home's card "Waiting for you" (module comment). */
+/** The hub's number of Home's card "Waiting for you" (module comment), read once the organization's log is verified -
+ *  as the card is - and with the card's workgroups, so it is read with the page and again whenever a row of them
+ *  changes; a read before the log is there could be refused or answered before the organization is known, and nothing
+ *  would read it again. */
 function WaitingCount({ org }: { readonly org: string }) {
-  const { t } = useI18n();
   const { state, userId } = useOrgView(org);
-  const wgs = useMemo(
-    () => (state === null || userId === null ? [] : readableWorkgroups(state, userId)),
-    [state, userId],
-  );
-  const count = useTaskCounts([org], WAITING_KEY, [], wgs).counts?.total ?? 0;
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((value) => value + 1), []);
+  if (state === null || userId === null) return null;
+  // a read that failed is tried again after `RETRY_MS` (a new figure reads anew), never left at nothing until a reload
+  return <WaitingFigure key={attempt} org={org} state={state} userId={userId} onFailed={retry} />;
+}
+
+/** How long the red count of Home waits before it reads a failed count again. */
+export const RETRY_MS = 5_000;
+
+function WaitingFigure(props: {
+  readonly org: string;
+  readonly state: OrgState;
+  readonly userId: string;
+  readonly onFailed: () => void;
+}) {
+  const { org, state, userId, onFailed } = props;
+  const { t } = useI18n();
+  const wgs = useMemo(() => readableWorkgroups(state, userId), [state, userId]);
+  const loaded = useTaskCounts([org], WAITING_KEY, [], wgs);
+  useEffect(() => {
+    if (!loaded.failed) return undefined;
+    const timer = setTimeout(onFailed, RETRY_MS);
+    return () => clearTimeout(timer);
+  }, [loaded.failed, onFailed]);
+  const count = loaded.counts?.total ?? 0;
   return <RedCount count={count} phrase={t('attention.badge.waiting', { count })} />;
 }
 

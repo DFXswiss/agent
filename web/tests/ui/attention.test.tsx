@@ -30,7 +30,7 @@ import {
 } from '../../src/core/store/slices/attention';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { putOperations } from '../../src/core/store/slices/operations';
-import { setLog } from '../../src/core/store/slices/orgs';
+import { orgEntry, setLog } from '../../src/core/store/slices/orgs';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { putSession, type SessionRow } from '../../src/core/store/slices/tasks';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -38,7 +38,7 @@ import { BottomNav } from '../../src/ui/responsive/BottomNav';
 import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
 import { arrange } from '../../src/ui/screens/home/AttentionGroup';
 import { AttentionItem } from '../../src/ui/screens/home/AttentionItem';
-import { AttentionBadge } from '../../src/ui/screens/home/Badge';
+import { AttentionBadge, RETRY_MS } from '../../src/ui/screens/home/Badge';
 import { HomeScreen, HomeSituationScreen, REQUESTS_LIMIT, shownTile } from '../../src/ui/screens/home/HomeScreen';
 import { nav } from '../../src/ui/screens/home/nav';
 import { OTHER_ORGS_MS } from '../../src/ui/screens/home/Overview';
@@ -1908,6 +1908,53 @@ describe('badge and notifications', () => {
     waiting = 120;
     act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
     await waitFor(() => expect(screen.getAllByTestId('shell.badge.attention')[0]).toHaveTextContent('99+'));
+  });
+
+  it("reads its count with the page once the organization is verified, as Home's card does", async () => {
+    const t = await taskWorld();
+    const log = orgEntry(t.store.getState().orgs, t.org).log!;
+    // the first load: the organization is known, its log not verified yet
+    act(() =>
+      t.store.update('orgs', (orgs) => ({
+        ...orgs,
+        byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: null } },
+      })),
+    );
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => waitingCounts(2));
+    render(wrap(t, <AttentionBadge org={t.org} />));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`)).toHaveLength(0);
+    expect(screen.queryByTestId('shell.badge.attention')).toBeNull();
+    // the log arrives: the count is read at once, without a reload
+    act(() => setLog(t.store, t.org, log));
+    await waitFor(() => expect(screen.getByTestId('shell.badge.attention')).toHaveAttribute('data-count', '2'));
+  });
+
+  it('reads a count that failed again after a while instead of showing nothing until a reload', async () => {
+    const t = await taskWorld();
+    let fail = true;
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return waitingCounts(5);
+    });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      render(wrap(t, <AttentionBadge org={t.org} />));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10);
+      });
+      expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`)).toHaveLength(1);
+      expect(screen.queryByTestId('shell.badge.attention')).toBeNull();
+      fail = false;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(RETRY_MS);
+      });
+      expect(screen.getByTestId('shell.badge.attention')).toHaveAttribute('data-count', '5');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('reads the counters of the badge again after a reconnect', async () => {
