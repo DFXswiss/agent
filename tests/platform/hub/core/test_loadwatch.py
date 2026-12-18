@@ -122,7 +122,7 @@ def test_a_quiet_hub_writes_its_heartbeat_at_the_start_and_then_every_five_minut
     assert level == logging.INFO
     assert line == (
         'hub.load reason=heartbeat in_flight=0 oldest_ms=0.0 oldest="" threads_busy=0 threads_queued=0 threads=0'
-        " pool=none http_connections=none loop_lag_ms=0.0"
+        " device_threads_busy=0 device_threads_queued=0 pool=none http_connections=none loop_lag_ms=0.0"
     )
     loop.run()
     for now in (100.5, 110.0, 110.5, 399.0, 400.5):  # snapshots at 110 and 399, no heartbeat due

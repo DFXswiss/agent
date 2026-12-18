@@ -8,8 +8,8 @@ This file is the inventory that ADR-1191 section 7 requires: every known violati
 It states no duty: which calls are open and what a pull request that touches a call must show is stated in ADR-1191 section 6 alone, and the calls whose nature does not fit a 100 ms answer are named in ADR-1191 section 5 and stay open in [KONZEPT part D](KONZEPT.md#d-offen) until the owner decides.
 The places of ADR-1191 section 9 (bounds, waits, locks, timeouts, alarms and tests that do not fit the rule) are listed there and in part D, not here.
 
-All figures here are local measurements of the pull requests named with them, on work VMs with copies of a seeded scene; none is from production.
-This platform has no login configured for the production log store, so the hub's own figures of production (`agent_hub.http.timing`, [08-monitoring.md section 3.1](spec/08-monitoring.md#31-durations-of-hub-requests-and-statements), [hub-operation.md section 7](runbooks/hub-operation.md#7-durations-of-requests-and-statements-the-100-ms-rule)) are not part of this inventory yet.
+All figures here are local measurements of the pull requests named with them, on work VMs with copies of a seeded scene, except the production lines an entry names as such (M41: lines of the hub's log handed to the pull request by the owner).
+This platform has no login configured for the production log store, so the hub's own figures of production (`agent_hub.http.timing`, [08-monitoring.md section 3.1](spec/08-monitoring.md#31-durations-of-hub-requests-and-statements), [hub-operation.md section 7](runbooks/hub-operation.md#7-durations-of-requests-and-statements-the-100-ms-rule)) are not part of this inventory otherwise.
 Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`, `agent-hub-open-call-over-budget` and `agent-hub-statement-over-budget` and the dashboard `agent-platform-hub` show such a call in production; a call they show belongs here with its figures.
 
 ## How it is kept
@@ -32,6 +32,7 @@ Since #1379 (merged 2026-12-16) the alarm rules `agent-hub-request-over-budget`,
 - These counts are the rows of the section [Routes](#routes) by their state, recounted by #1495 after its merge of `develop` 6eb2d9b (#1507, #1524, #1527, #1535, #1393, #1516 and #1536 had counted them before, #1393 with 534 rows; earlier, several blocks of counts written by different pull requests stood here side by side).
 - #1568 recounted them from the route table with its nine rows; #1595 removed a second, stale block of the partly and not measured counts its last merge had left and recounted them on `develop` ad2afe5.
 - How these counts came about: since #1382 P3 became M8 and M6 became the violation V12 on run 9 of its volume test, since #1437 the violation V15 of #1415 became M32, since #1433 three merge-order routes hold, since #1447 M7 became the violation [V16](#v16), since #1499 six routes are the violation [V17](#v17), since #1508 two routes hold.
+- Since #1697: `GET /v1/orgs/{org}/pulls/open-counts` ([M41](#m41)) records its production overrun under device load with the figures before and after its repair; it holds alone and, with #1697, under that load.
 - Since #1395: `GET /v1/me/github-identities` holds as [M25](#m25).
 - Since #1433: the three merge-order routes `/v1/workgroups/{wg}/merge-orders` hold as [M34](#m34) to [M36](#m36).
 - Since #1660: the eight routes of merge grants, merge requests and the merge freeze hold as [M49](#m49).
@@ -484,18 +485,6 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Repair: none yet (a pull request of its own, ADR-1191 section 6).
 - Measured: 2026-12-17 by #1393, with the method of [M27](#m27).
 
-### V22
-
-- Call: `GET /v1/orgs/{org}/pulls/open-counts` while device calls hold the hub's worker threads and connections; alone it holds ([M41](#m41)).
-- Production, 2026-12-18 (`hub.request` and `hub.slow` lines): 533.2 ms with 33.9 ms of statements, `thread_wait_ms` 176.6 to 199.3 ms in earlier lines, 1481.6 ms with 418.7 ms of statements.
-- In the same minutes `hub.load` showed `threads_busy=8 threads_queued=23 pool_available=0 pool_waiting=7`, and three minutes had 475 slow `POST /v1/device/outbox`, 223 `GET /v1/device/pull` and 220 `GET /v1/device/github-events`.
-- The cause: every database step of a request runs on the loop's one set of worker threads and borrows from the one pool of 10 connections; the device calls held both, so a browser read queued behind device work at each step.
-- Measured with `tests/platform/hub/pulls/routes/test_open_counts_device_load_timing.py`: the served executor of a 4-core host (8 threads) and the served pool, device work that holds a connection for 0.5 s with every device thread busy and as much again waiting, 100 reads of a member at the volume of M41.
-- Before, develop 5775d4e3: median 4539.7 ms, p95 5067.3 ms, slowest 5553.1 ms, 100 of 100 over 100 ms.
-- After, #1697 (device calls on their own threads and their own 10 connections, every other borrower on its own threads and a general pool of at most 10 connections): median 4.1 ms, p95 4.7 ms, slowest 11.1 ms, 0 of 100 over 100 ms, the device threads full during 100 of 100 reads.
-- Repair: #1697; the audit-lock wait of the same call's read log is repaired by #1653.
-- Measured: 2026-12-18 by #1697 in a work VM with 4 cores and PostgreSQL 16.
-
 ## Held
 
 A call held is a call measured per request whose current code had no request over 100 ms in any cell of the measurements its entry rests on.
@@ -870,6 +859,14 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 ### M41
 
 - Call: `GET /v1/orgs/{org}/pulls/open-counts` (ADR-1516), with the summary figures `total` and `uncounted` since #1587: 200 requests, p95 5.6 ms, slowest 9.2 ms; 0 of 200 over 100 ms.
+- Production, under device load, 2026-12-18 (`hub.request` and `hub.slow` lines): 533.2 ms with 33.9 ms of statements, `thread_wait_ms` 176.6 to 199.3 ms in earlier lines, 1481.6 ms with 418.7 ms of statements.
+- In the same minutes `hub.load` showed `threads_busy=8 threads_queued=23 pool_available=0 pool_waiting=7`, and three minutes had 475 slow `POST /v1/device/outbox`, 223 `GET /v1/device/pull` and 220 `GET /v1/device/github-events`.
+- The cause: every database step of a request runs on the loop's one set of worker threads and borrows from the one pool of 10 connections; the device calls held both, so a browser read queued behind device work at each step.
+- Repair of that wait: #1697 (device calls on their own worker threads and connections); the audit-lock wait of the same call is repaired by #1653.
+- Measured with `tests/platform/hub/pulls/routes/test_open_counts_device_load_timing.py`: the served executor of a 4-core host (8 threads), the served pool and read log, and at least 100 reads of a member, for at least 3 s, at the volume of M41.
+- The device load: work that holds a connection for 0.5 s on every device thread with as much again waiting, and 4 more device borrowers, so every connection the device work can use is held and more of it waits.
+- Before, develop 5775d4e3: median 5043.0 ms, p95 5575.9 ms, slowest 6064.5 ms, 100 of 100 over 100 ms; the device work 16.6 per second alone (with one set of threads and one pool, the reads themselves took device threads' places, so the threads were full during 52 of the reads).
+- After, #1697 (device calls on their own threads and their own 10 connections, every other borrower on its own threads and a general pool of at most 10 connections): median 4.0 ms, p95 4.6 ms, slowest 10.2 ms, 0 of 732 over 100 ms, the device threads and connections full during 729 reads; the device work 18.7 per second alone and 18.0 beside the reads (at most 20).
 - Volume and measurement: 50 repositories with 1,000 pull requests each (900 open), the setting at its 50 entries, more than production's 8 core repositories with about 280 open pull requests; each request whole through the hub's application (signature, rights, audit, statement, encoding), `tests/platform/hub/pulls/routes/test_pull_overview_timing.py`.
 - Measured: 2026-12-18 by #1587 at its head `ed553a4` in a work VM with 4 cores and PostgreSQL 16 (before: 2026-12-17 by #1516, p95 9.2 ms, slowest 10.7 ms, on the answer without the two figures).
 
@@ -1592,7 +1589,7 @@ Its figures with that change are [V19](#v19) (until #1507 the held entry M30).
 | GET | `/v1/orgs/{org}/pulls/ignores` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/pulls/ignores` | browser | plain | not measured |
 | POST | `/v1/orgs/{org}/pulls/ignores/{id}/remove` | browser | plain | not measured |
-| GET | `/v1/orgs/{org}/pulls/open-counts` | browser | plain | violation [V22](#v22) |
+| GET | `/v1/orgs/{org}/pulls/open-counts` | browser | plain | holds [M41](#m41) |
 | GET | `/v1/orgs/{org}/pulls/summary` | browser | plain | partly measured [P2](#p2) |
 | GET | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}` | browser | plain | not measured |
 | PUT | `/v1/orgs/{org}/pulls/{owner}/{name}/{number}/auto-fix` | browser | plain | violation [V17](#v17) |

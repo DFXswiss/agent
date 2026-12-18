@@ -65,10 +65,11 @@ class HubPool(ConnectionPool[psycopg.Connection[Any]]):
             pool_waited(time.perf_counter() - begun)
 
     def putconn(self, conn: psycopg.Connection[Any]) -> None:
-        general = self.general
+        # by the lender alone: also a general connection given back while or after `close` runs reaches its own pool,
+        # which closes it when it is closed (psycopg_pool's own behaviour)
         lender: object = getattr(conn, "_pool", None)
-        if general is not None and lender is general:
-            general.putconn(conn)
+        if isinstance(lender, HubPool) and lender is not self:
+            lender.putconn(conn)
             return
         super().putconn(conn)
 

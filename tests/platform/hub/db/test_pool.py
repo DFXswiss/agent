@@ -114,14 +114,32 @@ def test_a_general_connection_goes_back_to_the_general_pool(migrated_db: HubData
             timing.CURRENT.reset(token)
         with timing.attributed("test.job"), transaction(pool) as connection:  # a job borrows from the general pool
             assert getattr(connection, "_pool", None) is general
-        assert general.get_stats().get("pool_available") == 1  # given back to the general pool
+        with general.connection(timeout=0.5):  # given back to the general pool: its one connection lends again
+            pass
         pool.putconn(held)
-        assert pool.get_stats().get("pool_available") == 1
+        token = timing.CURRENT.set(device)
+        try:
+            with pool.connection(timeout=0.5) as connection:  # and the device connection to the device pool
+                assert getattr(connection, "_pool", None) is pool
+        finally:
+            timing.CURRENT.reset(token)
     finally:
         pool.close()
     assert pool.closed
     assert general.closed
     assert pool.general is None
+
+
+def test_a_general_connection_given_back_after_the_close_is_closed(migrated_db: HubDatabase) -> None:
+    """Work still running at the hub's stop gives its general connection back after `close` began: it reaches the
+    general pool that lent it, which closes it, as a pool without lanes does - no error hides the work's result."""
+    pool = open_pool(parse_connection_string(migrated_db.writer_url), max_size=1, general_size=1, timeout=0.5)
+    assert isinstance(pool, HubPool)
+    with timing.attributed("test.job"):
+        late = pool.getconn()
+    pool.close()
+    pool.putconn(late)
+    assert late.closed
 
 
 def test_a_pool_without_a_general_pool_lends_to_everyone(migrated_db: HubDatabase) -> None:

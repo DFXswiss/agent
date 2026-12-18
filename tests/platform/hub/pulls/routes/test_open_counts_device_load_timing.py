@@ -4,11 +4,13 @@ calls hold every worker thread and every connection they can get, as on 2026-12-
 held the hub's 8 threads and 10 connections, and the counts of a member answered in 533 ms with 34 ms of statements).
 
 The hub runs as served: its loop's default executor is the hub's `TimedExecutor` with the 8 threads of a 4-core host
-(`default_workers`), and its pool is the served hub's (`open_pool` with the general pool where the code has one,
-`agent_hub.db.pool.GENERAL_POOL_MAX`). Device work - each piece a device request's work on its own connection for
-`HOLD_SECONDS`, `DEVICE_WORK` pieces, so the device threads are busy and more device work waits - runs throughout,
-handed over in a device request's context as `asyncio.to_thread` hands it over. Meanwhile a member reads the counts
-`CALLS` times through the hub app (signature, rights, read log, statement, encoding) at the volume of
+(`default_workers`), and its pool and read log are the served hub's (`open_pool` with the general pool where the code
+has one, `agent_hub.db.pool.GENERAL_POOL_MAX`; the read log on that pool). Device work runs throughout: `DEVICE_WORK`
+pieces, each a device request's work on its own connection for `HOLD_SECONDS`, handed over in a device request's
+context as `asyncio.to_thread` hands it over, so every thread it can use is busy and more waits; and `HOLDERS` more
+device borrowers outside the worker threads (as a device request's late work), so the connections the device work can
+use are all held and more device work waits for one (`pool_available=0`, `pool_waiting` above 0). Meanwhile a member
+reads the counts `CALLS` times through the hub app (signature, rights, read log, statement, encoding) at the volume of
 `test_pull_overview_timing.py`; every single request is measured and must answer within 100 ms."""
 
 from __future__ import annotations
@@ -28,6 +30,7 @@ import pytest
 from agent_core.record.connection import parse_connection_string
 from agent_hub.db import pool as pool_module
 from agent_hub.http import limits, timing
+from agent_hub.http.readlog import ReadLog
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.test_pull_overview_timing import PULLS, REPOS, SEED, SEEDED, SETTING
@@ -42,6 +45,11 @@ DEVICE_WORK = 3 * THREADS
 """Device work handed over at a time: every device thread busy and as much again waiting (`threads_queued`)."""
 HOLD_SECONDS = 0.5
 """How long a piece of device work holds its connection: an outbox push that waits for a lock (`db_lock_waits`)."""
+HOLDERS = 4
+"""Device borrowers outside the worker threads: with the 8 device threads more than the 10 connections of a pool."""
+POOL = 10
+"""The connections of the served hub's pool (`open_pool`'s default), of the device calls' pool where the code has
+lanes."""
 DEVICE_SECONDS = 3.0
 """How long the device work's own rate is measured before the reads."""
 DEVICE = timing.Owner("POST", "/v1/device/outbox")
@@ -51,24 +59,57 @@ def served_pool(database: HubDatabase) -> Any:
     """The pool of the served hub: 10 connections, and the general pool where this code has one."""
     general = getattr(pool_module, "GENERAL_POOL_MAX", 0)
     options: dict[str, Any] = {"general_size": general} if general else {}
-    return pool_module.open_pool(parse_connection_string(database.writer_url), max_size=10, **options)
+    return pool_module.open_pool(parse_connection_string(database.writer_url), max_size=POOL, **options)
 
 
 class DeviceLoad:
-    """Device work that keeps the device threads busy and waiting until `stop`."""
+    """Device work that keeps the device threads and connections busy and waiting until `running` is cleared."""
 
     def __init__(self, executor: timing.TimedExecutor, pool: Any) -> None:
         self.executor, self.pool = executor, pool
         self.running = threading.Event()
-        self.held = 0
+        self.holding = 0
+        """The connections the device work holds now."""
         self.done = 0
+        self._count = threading.Lock()
         self._futures: list[Future[None]] = []
+        self._holders: list[threading.Thread] = []
 
     def _work(self) -> None:
         with self.pool.connection() as connection:
-            self.held += 1
-            connection.execute("SELECT pg_catalog.pg_sleep(%s)", (HOLD_SECONDS,))
-        self.done += 1
+            with self._count:
+                self.holding += 1
+            try:
+                connection.execute("SELECT pg_catalog.pg_sleep(%s)", (HOLD_SECONDS,))
+            finally:
+                with self._count:
+                    self.holding -= 1
+        with self._count:
+            self.done += 1
+
+    def _hold(self) -> None:
+        """A device borrower outside the worker threads: device work again and again in a device request's context."""
+        token = timing.CURRENT.set(DEVICE)
+        try:
+            while self.running.is_set():
+                self._work()
+        finally:
+            timing.CURRENT.reset(token)
+
+    def start(self) -> threading.Thread:
+        self.running.set()
+        self._holders = [threading.Thread(target=self._hold, name=f"device-holder-{n}") for n in range(HOLDERS)]
+        for holder in self._holders:
+            holder.start()
+        keeper = threading.Thread(target=self.keep, name="device-load")
+        keeper.start()
+        return keeper
+
+    def stop(self, keeper: threading.Thread) -> None:
+        self.running.clear()
+        keeper.join(60)
+        for holder in self._holders:
+            holder.join(60)
 
     def _hand_over(self) -> Future[None]:
         token = timing.CURRENT.set(DEVICE)
@@ -109,12 +150,12 @@ def report(durations: list[float], saturated: int, alone: float, beside: float) 
     p50 = statistics.median(durations) * 1000
     p95 = statistics.quantiles(durations, n=100)[94] * 1000
     slowest = max(durations) * 1000
-    over = sum(value > BOUND_SECONDS for value in durations)
+    over, reads = sum(value > BOUND_SECONDS for value in durations), len(durations)
     figures = f"open-counts under device load: median {p50:.1f} ms, p95 {p95:.1f} ms, slowest {slowest:.1f} ms"
-    print(f"{figures}, {over} of {CALLS} over 100 ms; device threads full during {saturated} of {CALLS} reads")
-    print(f"device work per second: {alone:.1f} alone, {beside:.1f} beside the reads (bound {THREADS / HOLD_SECONDS})")
-    job_summary(f"`routes/test_open_counts_device_load_timing.py`: {figures}, {over} of {CALLS} over 100 ms")
-    assert saturated >= CALLS * 0.9, f"the device load held its threads during {saturated} of {CALLS} reads only"
+    print(f"{figures}, {over} of {reads} over 100 ms; device threads and connections full during {saturated} reads")
+    print(f"device work per second: {alone:.1f} alone, {beside:.1f} beside the reads (bound {POOL / HOLD_SECONDS})")
+    job_summary(f"`routes/test_open_counts_device_load_timing.py`: {figures}, {over} of {reads} over 100 ms")
+    assert saturated >= reads * 0.9, f"the device load held the hub during {saturated} of {reads} reads only"
     assert beside >= 0.9 * alone, f"the reads slowed the device work: {beside:.1f} of {alone:.1f} per second"
     assert over == 0, figures
 
@@ -135,37 +176,40 @@ def test_the_counts_answer_within_100_ms_while_device_calls_hold_their_threads_a
         asyncio.get_running_loop().set_default_executor(found)
 
     desk.hub.base.portal.call(serve_with, executor)  # type: ignore[union-attr]
-    state.hub = replace(original, pool=pool)
+    state.hub = replace(original, pool=pool, read_log=ReadLog(pool, clock=original.clock))
     load = DeviceLoad(executor, pool)
-    load.running.set()
-    keeper = threading.Thread(target=load.keep, name="device-load")
-    keeper.start()
+    keeper = load.start()
     durations: list[float] = []
     try:
         deadline = time.monotonic() + 10
-        while load.held < 10 and time.monotonic() < deadline:  # the device work holds the connections it can get
+        while not full(executor, pool, load) and time.monotonic() < deadline:
             time.sleep(0.01)
-        assert load.held >= 10, "the device load never held its connections"
+        assert full(executor, pool, load), "the device load never held the hub's threads and connections"
         saturated = 0
         # the device calls are no slower: the device work that ends in a fixed time without and with the reads
         done, began = load.done, time.perf_counter()
         time.sleep(DEVICE_SECONDS)
         alone = (load.done - done) / (time.perf_counter() - began)
         done, began = load.done, time.perf_counter()
-        for _ in range(CALLS):
-            # every thread the device work can use is busy and more device work waits (the device lane where the
-            # executor has one, else its one lane)
-            busy = getattr(executor, "device_busy", executor.busy)
-            waiting = getattr(executor, "device_queued", executor.queued)
-            saturated += busy >= THREADS and waiting > 0
+        # at least `CALLS` reads, and reads for as long as the device rate was measured alone
+        while len(durations) < CALLS or time.perf_counter() - began < DEVICE_SECONDS:
+            saturated += full(executor, pool, load)
             started = time.perf_counter()
             response = reader.get(counts)
             durations.append(time.perf_counter() - started)
             assert response.status_code == 200, response.text
         beside = (load.done - done) / (time.perf_counter() - began)
     finally:
-        load.running.clear()
-        keeper.join(60)
+        load.stop(keeper)
         state.hub = original
         pool.close()
     report(durations, saturated, alone, beside)
+
+
+def full(executor: timing.TimedExecutor, pool: Any, load: DeviceLoad) -> bool:
+    """Every thread the device work can use is busy and more waits (the device lane where the executor has one, else
+    its one lane), and the device work holds every connection of the pool it borrows from while more of it waits."""
+    busy = getattr(executor, "device_busy", executor.busy)
+    waiting = getattr(executor, "device_queued", executor.queued)
+    lent = load.holding >= POOL and pool.get_stats().get("requests_waiting", 0) > 0
+    return busy >= THREADS and waiting > 0 and lent
