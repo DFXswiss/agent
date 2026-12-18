@@ -63,6 +63,7 @@ from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
 from agent_guest import contentfree
+from agent_hub import vm_size
 from agent_hub.agents.store import acting_user
 from agent_hub.community import crypto as community_format
 from agent_hub.community import distribution as community_keys
@@ -359,14 +360,25 @@ append platform-log entries that wait for every active device's feature (ADR-060
 
 def insert_org_device(connection: Connection, actor: Actor, org: str, at: datetime) -> None:
     """An org device principal with its own keys (enrolled, waiting for its `accept`), running a current runner: its
-    features and the hub's minimum runner version (`agent_hub.device.runner_version.MINIMUM`, stored through the hub's
-    `record` as the live channel stores it, KONZEPT E-89), so no device list of the data set shows it as outdated."""
+    features, the hub's minimum runner version (`agent_hub.device.runner_version.MINIMUM`, stored through the hub's
+    `record` as the live channel stores it, KONZEPT E-89), so no device list of the data set shows it as outdated, and
+    the device class sold (`agent_hub.vm_size.SOLD`, ADR-1085 D15), like every device of the double."""
     connection.execute("INSERT INTO hub.principal (id, kind, created_at) VALUES (%s, 'device', %s)", (actor.id, at))
     connection.execute(
         "INSERT INTO hub.device (id, kind, kem_pub, sig_pub, owner_org, state, enrolled_at, agent_version, os, arch,"
-        " capacity, updated_at, features)"
-        " VALUES (%s, 'org', %s, %s, %s, 'active', %s, '0.1.0', 'linux', 'x86_64', %s, %s, %s)",
-        (actor.id, actor.identity.kem_public(), actor.identity.sig_public(), org, at, Jsonb({}), at, list(FEATURES)),
+        " capacity, updated_at, features, vm_class)"
+        " VALUES (%s, 'org', %s, %s, %s, 'active', %s, '0.1.0', 'linux', 'x86_64', %s, %s, %s, %s)",
+        (
+            actor.id,
+            actor.identity.kem_public(),
+            actor.identity.sig_public(),
+            org,
+            at,
+            Jsonb({}),
+            at,
+            list(FEATURES),
+            vm_size.SOLD,
+        ),
     )
     runner_version.record(connection, actor.id, runner_version.Reported(runner_version.MINIMUM))
 
