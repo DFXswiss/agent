@@ -4,8 +4,17 @@
 // `DialogActions`: Cancel first, then the primary action, left-aligned; there is no Close link. Labelled by its title,
 // keyboard operable, focus trapped inside while open, Escape closes it unless it is busy; focus moves to the first
 // control on open and back to the opener on close.
+//
+// A dialog that only shows something (an explanation, details, a read-only list) is the same sheet with `dismiss`: its
+// body, then the dialog's actions with the one button that closes it (the design's read-only dialog, which has no
+// primary action).
 import { type ReactNode, useId, useRef } from 'react';
 import { trapKey, useInitialFocus } from '../a11y/focus';
+
+/** The quiet button of a dialog's actions (Cancel, the close button of a read-only dialog). */
+export const DIALOG_BUTTON =
+  'min-h-11 rounded border border-gray-300 px-4 text-sm font-semibold text-gray-900 hover:bg-gray-100 ' +
+  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
 
 export interface SheetProps {
   readonly title: string;
@@ -13,10 +22,14 @@ export interface SheetProps {
   /** Closing (Escape) is ignored while busy. */
   readonly busy?: boolean;
   readonly onClose: () => void;
+  /** A read-only dialog: the label of the one button at its end that closes it (`<testId>.dismiss`). */
+  readonly dismiss?: string;
+  /** The test id of that button, where a caller keeps its own (default `<testId>.dismiss`). */
+  readonly dismissTestId?: string;
   readonly children: ReactNode;
 }
 
-export function Sheet({ title, testId, busy = false, onClose, children }: SheetProps) {
+export function Sheet({ title, testId, busy = false, onClose, dismiss, dismissTestId, children }: SheetProps) {
   const titleId = useId();
   const box = useRef<HTMLDivElement>(null);
   useInitialFocus(box);
@@ -36,7 +49,23 @@ export function Sheet({ title, testId, busy = false, onClose, children }: SheetP
             {title}
           </h2>
         </div>
-        <div className="flex flex-col gap-6 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">{children}</div>
+        <div className="flex flex-col gap-6 p-4 pb-[calc(1rem+env(safe-area-inset-bottom))] md:p-6">
+          {children}
+          {dismiss !== undefined && (
+            <DialogActions>
+              <button
+                type="button"
+                className={DIALOG_BUTTON}
+                onClick={() => {
+                  if (!busy) onClose();
+                }}
+                data-testid={dismissTestId ?? `${testId}.dismiss`}
+              >
+                {dismiss}
+              </button>
+            </DialogActions>
+          )}
+        </div>
       </div>
     </div>
   );

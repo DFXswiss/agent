@@ -25,6 +25,8 @@
   "copy-id.failed": "The ID could not be copied.",
   "table.sort": "Sort by {column}",
   "actions.more": "More actions",
+  "row.actions": "Actions for {name}",
+  "copy-id.full": "Copy the ID {id}",
   "lock.label": "Lock “{name}”",
   "lock.label.plain": "Lock this section",
   "lock.free": "Lock to keep this section open or closed as it is now",

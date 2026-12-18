@@ -1,0 +1,446 @@
+// The kit of the DFX Work design for the pages (06-web.md section 12.3a): the card table with its kinds and its order,
+// the row menu, the segmented control, the line chart, the read-only dialog, the short ID and the page container.
+import { act, fireEvent, renderHook, screen, within } from '@testing-library/react';
+import { useState } from 'react';
+import { describe, expect, it, vi } from 'vitest';
+import { LineChart, chartMax, linePoints, plainNumber, pointCount, shownLabels } from '../../../src/ui/calm/LineChart';
+import { PAGE, Page, PageHead } from '../../../src/ui/calm/Page';
+import { type Column, ResponsiveTable, ROW_HIT } from '../../../src/ui/calm/ResponsiveTable';
+import { RowMenu } from '../../../src/ui/calm/RowMenu';
+import { Segmented } from '../../../src/ui/calm/Segmented';
+import { ShortId } from '../../../src/ui/calm/ShortId';
+import { firstDirection, nextSort, sortRows, useTableSort } from '../../../src/ui/calm/useTableSort';
+import { Sheet } from '../../../src/ui/responsive/Sheet';
+import { mount } from './harness';
+
+interface Device {
+  readonly id: string;
+  readonly name: string;
+  readonly state: string;
+  readonly slots: number | null;
+  readonly seen: string;
+}
+
+const DEVICES: readonly Device[] = [
+  { id: 'a', name: 'Studio desk', state: 'Online', slots: 18, seen: '2 min ago' },
+  { id: 'b', name: 'build runner', state: 'Limited', slots: 58, seen: 'just now' },
+  { id: 'c', name: 'Office Mini', state: 'Offline', slots: null, seen: '3 days ago' },
+  { id: 'd', name: 'Runner 10', state: 'Online', slots: 4, seen: '1 hour ago' },
+  { id: 'e', name: 'Runner 9', state: 'Online', slots: 22, seen: '5 min ago' },
+];
+
+const remove = vi.fn();
+const COLUMNS: readonly Column<Device>[] = [
+  {
+    id: 'name',
+    header: 'Name',
+    kind: 'title',
+    sortable: true,
+    sortValue: (row) => row.name,
+    cell: (row) => (
+      <a className={ROW_HIT} href={`#${row.id}`}>
+        {row.name}
+      </a>
+    ),
+  },
+  {
+    id: 'state',
+    header: 'State',
+    kind: 'status',
+    sortable: true,
+    sortValue: (row) => row.state,
+    cell: (row) => row.state,
+  },
+  {
+    id: 'slots',
+    header: 'Slots',
+    kind: 'num',
+    sortable: true,
+    sortValue: (row) => row.slots,
+    cell: (row) => row.slots,
+  },
+  { id: 'seen', header: 'Last seen', kind: 'time', cell: (row) => row.seen },
+  { id: 'id', header: 'ID', kind: 'extra', cell: (row) => row.id },
+  {
+    id: 'menu',
+    header: 'Actions',
+    kind: 'menu',
+    cell: (row) => (
+      <RowMenu
+        name={row.name}
+        items={[
+          { id: 'open', label: 'Open', onSelect: () => undefined },
+          { id: 'remove', label: 'Remove', onSelect: () => remove(row.id), danger: true },
+        ]}
+      />
+    ),
+  },
+];
+
+function Devices({ rows = DEVICES }: { readonly rows?: readonly Device[] }) {
+  const sorted = useTableSort(COLUMNS, rows);
+  return (
+    <ResponsiveTable
+      label="Devices"
+      columns={COLUMNS}
+      rows={sorted.rows}
+      getKey={(row) => row.id}
+      sort={sorted.sort}
+      onSort={sorted.onSort}
+      card
+      empty="No device yet."
+    />
+  );
+}
+
+const names = () => screen.getAllByTestId('calm.table.row').map((row) => within(row).getByRole('link').textContent);
+const cell = (row: HTMLElement, column: string) => row.querySelector<HTMLElement>(`[data-column="${column}"]`)!;
+
+describe('the card table', () => {
+  it('is the design table in a card once a column names its kind: head on the surface, two lines on a phone', () => {
+    mount(<Devices />);
+    const table = screen.getByRole('table', { name: 'Devices' });
+    expect(table).toHaveAttribute('data-layout', 'card');
+    const card = screen.getByTestId('calm.table.card');
+    expect(card.className).toContain('rounded-lg');
+    expect(card.className).toContain('border-gray-200');
+    expect(card.className).toContain('bg-white');
+    // the head: xs secondary text on the card's surface with a line below it, never a tinted row
+    const headers = screen.getAllByRole('columnheader');
+    for (const header of headers) {
+      expect(header.className).toContain('text-xs');
+      expect(header.className).toContain('text-gray-600');
+      expect(header.className).toContain('border-b');
+      expect(header.className).not.toMatch(/\bbg-/);
+    }
+    // the menu column has no visible header, only its name for a screen reader
+    const menuHead = headers.find((header) => header.getAttribute('data-column') === 'menu')!;
+    expect(within(menuHead).getByText('Actions')).toHaveClass('sr-only');
+    const row = screen.getAllByTestId('calm.table.row')[0]!;
+    expect(row.className).toContain('flex-wrap');
+    expect(row.className).toContain('relative');
+    expect(row.className).toContain('md:table-row');
+    // the title: the first line beside the menu; the menu at its top right; status and time on the second line
+    expect(cell(row, 'name').className).toContain('order-1');
+    expect(cell(row, 'name').className).toContain('basis-[calc(100%-44px-8px)]');
+    expect(cell(row, 'menu').className).toContain('order-2');
+    expect(cell(row, 'menu').className).toContain('ml-auto');
+    expect(cell(row, 'state').className).toContain('order-3');
+    expect(cell(row, 'state').className).toContain('mr-auto');
+    // times and counts in the monospace, quiet; numbers at the end of their column
+    expect(cell(row, 'seen').className).toContain('font-mono');
+    expect(cell(row, 'slots').className).toContain('font-mono');
+    expect(cell(row, 'slots').className).toContain('md:text-right');
+    // the kind extra is left out on a phone, never a column by its place
+    expect(cell(row, 'id').className).toContain('hidden md:table-cell');
+    expect(row.querySelector('a')!.className).toContain('after:inset-0');
+  });
+
+  it('keeps the stacked cards of a table without kinds', () => {
+    mount(
+      <ResponsiveTable
+        label="Plain"
+        columns={[{ id: 'name', header: 'Name', cell: (row: Device) => row.name }]}
+        rows={DEVICES}
+        getKey={(row) => row.id}
+      />,
+    );
+    expect(screen.getByRole('table')).toHaveAttribute('data-layout', 'stacked');
+    expect(screen.queryByTestId('calm.table.card')).toBeNull();
+    expect(screen.getAllByTestId('calm.table.row')[0]!.className).toContain('rounded-lg');
+  });
+
+  it('orders by a header: text columns ascending first, number columns descending, missing values last', () => {
+    mount(<Devices />);
+    expect(names()).toEqual(['Studio desk', 'build runner', 'Office Mini', 'Runner 10', 'Runner 9']);
+    const sort = (column: string) =>
+      fireEvent.click(screen.getAllByTestId('calm.table.sort').find((b) => b.dataset.column === column)!);
+    sort('name');
+    // the locale's order, without case, numbers in a name read as numbers
+    expect(names()).toEqual(['build runner', 'Office Mini', 'Runner 9', 'Runner 10', 'Studio desk']);
+    const nameHead = screen.getAllByRole('columnheader')[0]!;
+    expect(nameHead).toHaveAttribute('aria-sort', 'ascending');
+    sort('name');
+    expect(nameHead).toHaveAttribute('aria-sort', 'descending');
+    expect(names()[0]).toBe('Studio desk');
+    sort('slots');
+    expect(names()).toEqual(['build runner', 'Runner 9', 'Studio desk', 'Runner 10', 'Office Mini']);
+    expect(screen.getAllByRole('columnheader')[2]).toHaveAttribute('aria-sort', 'descending');
+    sort('slots');
+    // ascending, the row without a value still last
+    expect(names()).toEqual(['Runner 10', 'Studio desk', 'Runner 9', 'build runner', 'Office Mini']);
+    // a column without a header button: the time and the menu
+    expect(screen.getAllByTestId('calm.table.sort').map((b) => b.dataset.column)).toEqual(['name', 'state', 'slots']);
+    // on a phone the head keeps only the sort buttons, above the rows
+    const head = screen.getAllByRole('columnheader')[0]!.closest('thead')!;
+    expect(head.className).toContain('block');
+    expect(screen.getAllByRole('columnheader')[3]!.className).toContain('max-md:hidden');
+  });
+
+  it('says so in one sentence when there is no row', () => {
+    mount(<Devices rows={[]} />);
+    expect(screen.getByTestId('calm.table.empty')).toHaveTextContent('No device yet.');
+    expect(screen.queryAllByTestId('calm.table.row')).toHaveLength(0);
+  });
+
+  it('orders through its pure helpers as the hook does', () => {
+    expect(firstDirection({ kind: 'num' })).toBe('desc');
+    expect(firstDirection({ numeric: true })).toBe('desc');
+    expect(firstDirection({ kind: 'title' })).toBe('asc');
+    expect(nextSort(COLUMNS, undefined, 'slots')).toEqual({ column: 'slots', direction: 'desc' });
+    expect(nextSort(COLUMNS, { column: 'slots', direction: 'desc' }, 'slots')).toEqual({
+      column: 'slots',
+      direction: 'asc',
+    });
+    expect(nextSort(COLUMNS, { column: 'slots', direction: 'desc' }, 'name')).toEqual({
+      column: 'name',
+      direction: 'asc',
+    });
+    expect(nextSort(COLUMNS, undefined, 'gone')).toEqual({ column: 'gone', direction: 'asc' });
+    // no order, or a column without a value to order by: the rows as given
+    expect(sortRows(DEVICES, COLUMNS, undefined)).toBe(DEVICES);
+    expect(sortRows(DEVICES, COLUMNS, { column: 'seen', direction: 'asc' })).toBe(DEVICES);
+    // equal values keep their order
+    const twice = sortRows(DEVICES, COLUMNS, { column: 'state', direction: 'asc' });
+    expect(twice.map((row) => row.id)).toEqual(['b', 'c', 'a', 'd', 'e']);
+    const { result } = renderHook(() =>
+      useTableSort(COLUMNS, DEVICES, { initial: { column: 'slots', direction: 'asc' } }),
+    );
+    expect(result.current.rows[0]!.id).toBe('d');
+    act(() => result.current.onSort('slots'));
+    expect(result.current.sort).toEqual({ column: 'slots', direction: 'desc' });
+  });
+});
+
+describe('RowMenu', () => {
+  it('is the 16 px three-dot button named for its row, 32 px from md and 44 px below, with a danger item', () => {
+    remove.mockClear();
+    mount(<Devices />);
+    const button = screen.getByRole('button', { name: 'Actions for Studio desk' });
+    expect(button).toHaveAttribute('data-look', 'row');
+    expect(button.className).toContain('h-11 w-11');
+    expect(button.className).toContain('md:h-8 md:w-8');
+    expect(button.className).not.toContain('border');
+    expect(button.querySelector('svg')!.getAttribute('class')).toContain('h-4 w-4');
+    fireEvent.click(button);
+    const menu = screen.getByRole('menu', { name: 'Actions for Studio desk' });
+    // the design's menu: radius 12, a line, no shadow
+    expect(menu.className).toContain('rounded-lg');
+    expect(menu.className).not.toContain('shadow');
+    const danger = within(menu).getByRole('menuitem', { name: 'Remove' });
+    expect(danger).toHaveAttribute('data-destructive', 'true');
+    expect(danger.className).toContain('text-red-800');
+    fireEvent.click(danger);
+    expect(remove).toHaveBeenCalledWith('a');
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('says it in German and renders nothing without an action', () => {
+    mount(
+      <>
+        <RowMenu name="Bürogerät" items={[{ id: 'open', label: 'Öffnen', onSelect: () => undefined }]} />
+        <RowMenu name="Leer" items={[]} testId="empty" />
+      </>,
+      'de',
+    );
+    expect(screen.getByRole('button', { name: 'Aktionen für Bürogerät' })).toBeInTheDocument();
+    expect(screen.queryByTestId('empty.more')).toBeNull();
+  });
+});
+
+describe('Segmented', () => {
+  function Switch() {
+    const [value, setValue] = useState<'list' | 'board'>('list');
+    return (
+      <Segmented
+        value={value}
+        values={['list', 'board'] as const}
+        label="View"
+        text={(item) => (item === 'list' ? 'List' : 'Board')}
+        onChange={setValue}
+        testId="view"
+      />
+    );
+  }
+
+  it('is as wide as its labels, never stretched, the chosen segment raised on the surface', () => {
+    mount(<Switch />);
+    const group = screen.getByRole('group', { name: 'View' });
+    expect(group.className).toContain('inline-flex');
+    expect(group.className).toContain('w-max');
+    expect(group.className).toContain('grow-0');
+    expect(group.className.split(' ')).not.toContain('w-full');
+    expect(group.className).toContain('bg-gray-100');
+    const list = screen.getByTestId('view.list');
+    expect(list).toHaveAttribute('aria-pressed', 'true');
+    expect(list.className).toContain('bg-white');
+    // 40 px from md, 44 px below (with the track's inset)
+    expect(list.className).toContain('min-h-10');
+    expect(list.className).toContain('md:min-h-9');
+    fireEvent.click(screen.getByTestId('view.board'));
+    expect(screen.getByTestId('view.board')).toHaveAttribute('aria-pressed', 'true');
+    expect(list.className).not.toContain('bg-white');
+  });
+});
+
+describe('LineChart', () => {
+  it('computes its scale, points and labels', () => {
+    expect(chartMax([{ label: 'a', values: [0, 0] }])).toBe(1);
+    expect(
+      chartMax([
+        { label: 'a', values: [3, 12] },
+        { label: 'b', values: [20] },
+      ]),
+    ).toBe(20);
+    expect(pointCount([{ label: 'a', values: [1, 2, 3] }], ['x'])).toBe(3);
+    expect(pointCount([], [])).toBe(1);
+    expect(linePoints([0, 10], 2, 10)).toBe('0.00,100.00 100.00,0.00');
+    expect(linePoints([5], 1, 10)).toBe('0.00,50.00');
+    expect(shownLabels(0)).toEqual([]);
+    expect(shownLabels(1)).toEqual([0]);
+    expect(shownLabels(2)).toEqual([0, 1]);
+    expect(shownLabels(30)).toEqual([0, 14, 29]);
+    expect(plainNumber(12)).toBe('12');
+    expect(plainNumber(12.345)).toBe('12.3');
+  });
+
+  it('draws one line in the primary colour with three gridlines, a dot on its last point and no end label', () => {
+    mount(
+      <LineChart
+        title="Cost"
+        series={[{ label: 'This month', values: [12, 18, 15, 22] }]}
+        xLabels={['1', '8', '15', '22']}
+        yUnit="CHF"
+      />,
+    );
+    const chart = screen.getByRole('img', { name: 'Cost' });
+    // 220 px, 180 px below md
+    expect(chart.className).toContain('h-[180px] md:h-[220px]');
+    const plot = screen.getByTestId('calm.chart.plot');
+    expect(plot.querySelectorAll('line')).toHaveLength(3);
+    const lines = plot.querySelectorAll('polyline');
+    expect(lines).toHaveLength(1);
+    expect(lines[0]!.getAttribute('class')).toContain('stroke-theme-accent-border-strong');
+    expect(lines[0]).toHaveAttribute('stroke-width', '2');
+    expect(plot.querySelector('path, polygon')).toBeNull();
+    expect(screen.getAllByTestId('calm.chart.dot')).toHaveLength(1);
+    expect(screen.queryByTestId('calm.chart.end')).toBeNull();
+    // the y axis: the largest value with its unit and 0; the x axis: first, middle and last
+    expect(screen.getByTestId('calm.chart.y')).toHaveTextContent(/^22 CHF0$/);
+    expect(screen.getByTestId('calm.chart.y').className).toContain('font-mono text-[11px]');
+    expect([...screen.getByTestId('calm.chart.x').children].map((label) => label.textContent)).toEqual([
+      '1',
+      '8',
+      '22',
+    ]);
+  });
+
+  it('names two lines at their ends, the second in the tertiary colour, at a height of its own', () => {
+    mount(
+      <LineChart
+        title="Tokens"
+        series={[
+          { label: 'Large', values: [1, 4, 9] },
+          { label: 'Fast', values: [2, 2, 1] },
+          { label: 'Third', values: [5] },
+        ]}
+        xLabels={['a', 'b', 'c']}
+        height={160}
+        format={(value) => `${value}k`}
+      />,
+    );
+    const chart = screen.getByRole('img', { name: 'Tokens' });
+    expect(chart).toHaveStyle({ height: '160px' });
+    const lines = screen.getByTestId('calm.chart.plot').querySelectorAll('polyline');
+    expect(lines).toHaveLength(2);
+    expect(lines[1]!.getAttribute('class')).toContain('stroke-theme-text-subtle');
+    const ends = screen.getAllByTestId('calm.chart.end');
+    expect(ends.map((end) => end.textContent)).toEqual(['Large', 'Fast']);
+    // the last points lie in the right half: the labels stand to their left
+    expect(ends[0]!.className).toContain('-translate-x-full');
+    // the first line ends at the top: its label below the point, out of the edge
+    expect(ends[0]!.className).toContain('pt-1');
+    expect(ends[1]!.className).toContain('-translate-y-full');
+    expect(screen.getByTestId('calm.chart.y')).toHaveTextContent(/^9k0$/);
+  });
+});
+
+describe('Sheet', () => {
+  it('is the one dialog also for a read-only content: its body and the one button that closes it', () => {
+    const onClose = vi.fn();
+    mount(
+      <Sheet title="Details" testId="details" onClose={onClose} dismiss="Close">
+        <p>Read only</p>
+      </Sheet>,
+    );
+    const dialog = screen.getByRole('dialog', { name: 'Details' });
+    const button = within(dialog).getByRole('button', { name: 'Close' });
+    expect(button).toBe(screen.getByTestId('details.dismiss'));
+    expect(button.parentElement!.className).toContain('justify-start');
+    fireEvent.click(button);
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the dismissal while busy and takes the test id of its caller', () => {
+    const onClose = vi.fn();
+    mount(
+      <Sheet title="Busy" testId="busy" busy onClose={onClose} dismiss="Close" dismissTestId="mine.close">
+        <p>Working</p>
+      </Sheet>,
+    );
+    fireEvent.click(screen.getByTestId('mine.close'));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe('ShortId', () => {
+  it('shows eight characters in the monospace, the whole ID in the tooltip, and copies the whole ID', async () => {
+    const copy = vi.fn(async () => undefined);
+    const id = '0190f000-0000-7000-8000-0000000000dd';
+    mount(<ShortId id={id} copy={copy} />);
+    const button = screen.getByRole('button', { name: `Copy the ID ${id}` });
+    expect(button).toHaveTextContent(/^0190f000$/);
+    expect(button).toHaveAttribute('title', id);
+    expect(button.className).toContain('font-mono');
+    expect(button.className).toContain('text-gray-600');
+    await act(async () => fireEvent.click(button));
+    expect(copy).toHaveBeenCalledWith(id);
+    expect(screen.getByTestId('calm.id.status')).toHaveTextContent('ID copied');
+  });
+});
+
+describe('Page', () => {
+  it('takes the whole content column with the inset of each width and no maximum width', () => {
+    mount(
+      <Page
+        head={<PageHead title="Devices" tools={<button type="button">Add</button>} />}
+        testId="page"
+        data={{ 'data-x': '1' }}
+      >
+        <p>Body</p>
+      </Page>,
+    );
+    const page = screen.getByTestId('page');
+    expect(page.tagName).toBe('MAIN');
+    expect(page).toHaveAttribute('data-x', '1');
+    expect(PAGE).toContain('w-full');
+    expect(PAGE).toContain('p-4');
+    expect(PAGE).toContain('md:p-6');
+    expect(PAGE).toContain('lg:px-8');
+    expect(PAGE).not.toMatch(/max-w-|mx-auto/);
+    const heading = screen.getByRole('heading', { level: 1, name: 'Devices' });
+    expect(heading.className).toContain('text-[26px]');
+    expect(heading.className).toContain('font-bold');
+    expect(screen.getByTestId('calm.page.head.tools')).toContainElement(screen.getByRole('button', { name: 'Add' }));
+  });
+
+  it('adds the classes of its caller and leaves the tools out when there are none', () => {
+    mount(
+      <Page className="min-h-full" head={<PageHead title="Plain" />}>
+        <p>Body</p>
+      </Page>,
+    );
+    expect(screen.getByRole('main').className).toBe(`${PAGE} min-h-full`);
+    expect(screen.queryByTestId('calm.page.head.tools')).toBeNull();
+  });
+});

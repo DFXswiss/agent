@@ -5,7 +5,6 @@
 // neither page loads the other's catalog.
 import { type ReactNode, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { BUTTON } from '../settings/sections/credentials/DevicePicker';
 import { Sheet } from './Sheet';
 
 /** The (i) button named `label` and, opened, its sheet titled `title` with `children`. The sheet is rendered into the
@@ -54,18 +53,16 @@ export function Explain({
       </button>
       {open &&
         createPortal(
-          <Sheet title={title} testId={`${testId}.sheet`} onClose={() => setOpen(false)}>
+          <Sheet
+            title={title}
+            testId={`${testId}.sheet`}
+            onClose={() => setOpen(false)}
+            dismiss={closeLabel}
+            dismissTestId={`${testId}.close`}
+          >
             <div className="flex flex-col gap-2 text-sm" data-testid={`${testId}.text`}>
               {children}
             </div>
-            <button
-              type="button"
-              className={`${BUTTON} self-start`}
-              onClick={() => setOpen(false)}
-              data-testid={`${testId}.close`}
-            >
-              {closeLabel}
-            </button>
           </Sheet>,
           document.body,
         )}

@@ -10,6 +10,15 @@
 // A table of many columns may ask to scroll sideways (`scroll`): from `md` it then takes the width its cells need and
 // scrolls inside its own frame, which is marked `data-scroll-ok` on purpose (06-web.md section 12.3c C12) and can be
 // scrolled by keyboard; the page itself never scrolls sideways, and below `md` the rows stay stacked cards.
+//
+// The card table of the DFX Work design (06-web.md section 12.3a, "Tables"): once a column names its `kind`, the
+// table is laid out as the design's table. `card` gives it the card's frame (radius 12, a 1 px line, the surface); the
+// head is the card's surface with a 1 px line below it, never a tinted row. Below `md` each row is two lines instead of
+// "label: value" lines: the `title` on the first line (with the row's `menu` at its top right), then the `status`, the
+// `time` and the further cells on the second line; a column of kind `extra` is left out on a phone, never a column by
+// its place. `time` and `num` are the monospace of times and counts. A sortable table keeps its header buttons above
+// the rows on a phone too. `useTableSort` (`useTableSort.ts`) holds the order: a `num` column starts descending, every
+// other one ascending. `ROW_HIT` makes a link of the title cover its whole row.
 import '../../core/i18n/lazy/calm';
 import type { ReactNode } from 'react';
 import { useI18n } from '../i18n';
@@ -18,9 +27,12 @@ import { OVERVIEW_LIMIT } from './Overview';
 
 export type Priority = 1 | 2 | 3;
 
+/** The kind of a column of the card table (module comment): its place in a phone's two lines and its type. */
+export type ColumnKind = 'title' | 'status' | 'time' | 'num' | 'extra' | 'menu';
+
 export interface Column<T> {
   readonly id: string;
-  /** The header, also the label of the cell in a stacked card. */
+  /** The header, also the label of the cell in a stacked card (of the column `menu` read by screen readers only). */
   readonly header: string;
   readonly cell: (row: T) => ReactNode;
   /** 1 (default): always shown, 2: from `md`, 3: from `lg`. */
@@ -29,6 +41,12 @@ export interface Column<T> {
   readonly align?: 'start' | 'end';
   /** The header orders the rows (with `onSort`). */
   readonly sortable?: boolean;
+  /** The kind of the column: the table is the design's card table once a column names one (module comment). */
+  readonly kind?: ColumnKind;
+  /** A column of numbers that is no `num` column (a meter): its first order is descending as well. */
+  readonly numeric?: boolean;
+  /** The value the column is ordered by (`useTableSort`); absent: the column cannot be ordered there. */
+  readonly sortValue?: (row: T) => string | number | null;
 }
 
 export interface TableSort {
@@ -55,16 +73,25 @@ export interface ResponsiveTableProps<T> {
   readonly getKey: (row: T) => string;
   readonly limit?: number;
   /** The current order and the request to order by a column (the caller orders the rows and flips the direction). */
-  readonly sort?: TableSort;
+  readonly sort?: TableSort | undefined;
   readonly onSort?: (column: string) => void;
   readonly rowAttributes?: (row: T) => RowAttributes;
   /** From `md` the table takes the width of its cells and scrolls sideways inside its frame `<testId>.frame`. */
   readonly scroll?: boolean;
   /** The last row, after every row whatever their order (`TableFooter`). */
   readonly footer?: TableFooter;
+  /** The card's frame around the table (`<testId>.card`): radius 12, a 1 px line, the surface. */
+  readonly card?: boolean;
+  /** The one short sentence in place of the rows when there is none (`<testId>.empty`). */
+  readonly empty?: ReactNode;
   /** The test id of the table; its rows are `<testId>.row`, cells `<testId>.cell`, sort buttons `<testId>.sort`. */
   readonly testId?: string;
 }
+
+/** The classes of a link in a `title` cell that makes the whole row its target (the row is its positioned box). */
+export const ROW_HIT =
+  'font-semibold text-gray-900 hover:underline focus-visible:outline focus-visible:outline-2 ' +
+  'focus-visible:outline-blue-700 after:absolute after:inset-0';
 
 /** A cell per priority: a "label: value" line of the card below `md` (the label left, from `data-label`, the value
  *  right; a line of text is 32 px high, a control in it brings its own touch target), a table cell from its breakpoint. A cell without any content (its column
@@ -79,6 +106,22 @@ const CELL: Readonly<Record<Priority, string>> = {
   3: 'hidden lg:table-cell',
 };
 const HEAD: Readonly<Record<Priority, string>> = { 1: '', 2: '', 3: 'hidden lg:table-cell' };
+
+/** A cell of the card table by its kind: its place in a phone's two lines (module comment), a table cell from `md`. */
+const KIND_CELL: Readonly<Record<ColumnKind | 'plain', string>> = {
+  title: 'order-1 min-w-0 basis-full font-semibold md:table-cell',
+  status: 'order-3 mr-auto md:mr-0 md:table-cell',
+  time: 'order-3 font-mono text-xs text-gray-500 md:table-cell',
+  num: 'order-3 font-mono text-xs text-gray-500 md:table-cell',
+  extra: 'hidden md:table-cell',
+  menu: 'order-2 ml-auto shrink-0 self-start md:table-cell md:w-[1%] md:text-right',
+  plain: 'order-3 min-w-0 md:table-cell',
+};
+/** The title beside the row's menu on a phone: the rest of the first line, the 44 px menu at its end. */
+const TITLE_BESIDE_MENU = 'basis-[calc(100%-44px-8px)] flex-1';
+/** A header of the card table on a phone: only the sort buttons stay, in one line above the rows. */
+const KIND_HEAD_PHONE = 'max-md:p-0 max-md:border-0';
+
 /** A cell of the footer row: below `md` a filled one is a line of its card (as a cell of priority 1) and an empty one is
  *  no line (as a cell of priority 2); from its breakpoint each stays in its column, a column of priority 3 from `lg`. */
 const footCell = (priority: Priority, filled: boolean): string =>
@@ -148,36 +191,71 @@ function Footer<T>(props: {
   );
 }
 
+/** The classes of a header cell; `phoneHead`: the card table's head stays on a phone with its sort buttons only. */
+function headClass<T>(column: Column<T>, kit: boolean, phoneHead: boolean, button: boolean): string {
+  const align = column.align === 'end' || column.kind === 'num' ? 'text-right' : 'text-left';
+  const menu = column.kind === 'menu' ? ' md:w-[1%]' : '';
+  const extra = kit && column.kind === 'extra' ? ' max-md:hidden' : '';
+  const phone = phoneHead ? (button ? ` ${KIND_HEAD_PHONE}` : ' max-md:hidden') : '';
+  return `border-b border-gray-200 px-4 py-2 text-xs font-medium text-gray-600 ${align}${menu}${extra} ${
+    HEAD[column.priority ?? 1]
+  }${phone}`;
+}
+
+/** The classes of a body cell: the card table's by kind, else the stacked card's by priority. */
+function cellClass<T>(column: Column<T>, kit: boolean, menu: boolean): string {
+  const align = column.align === 'end' || column.kind === 'num' ? 'md:text-right' : '';
+  const base = `min-w-0 align-middle [overflow-wrap:anywhere] md:px-4 md:py-2 ${align}`;
+  if (!kit) return `${base} md:border-b md:border-gray-200 ${CELL[column.priority ?? 1]}`;
+  const kind = KIND_CELL[column.kind ?? 'plain'];
+  const beside = column.kind === 'title' && menu ? ` ${TITLE_BESIDE_MENU}` : '';
+  const wide = column.priority === 3 && column.kind !== 'menu' ? ' hidden lg:table-cell' : '';
+  return `${base} md:border-b md:border-gray-200 md:group-last:border-b-0 ${kind}${beside}${wide}`;
+}
+
 export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
   const { label, columns, rows, getKey, limit = OVERVIEW_LIMIT, sort, onSort, scroll = false } = props;
-  const { testId = 'calm.table', footer } = props;
+  const { testId = 'calm.table', footer, card = false } = props;
   const { t } = useI18n();
+  const kit = columns.some((column) => column.kind !== undefined);
+  const menu = columns.some((column) => column.kind === 'menu');
+  const sorting = onSort !== undefined && columns.some((column) => column.sortable === true);
+  const shown = rows.slice(0, limit);
   const table = (
     <table
       role="table"
       aria-label={label}
       className={`block w-full min-w-0 text-sm md:table${scroll ? ' md:w-max md:min-w-full' : ''}`}
       data-testid={testId}
+      data-layout={kit ? 'card' : 'stacked'}
     >
-      <thead role="rowgroup" className="hidden md:table-header-group">
-        <tr role="row">
+      <thead
+        role="rowgroup"
+        className={
+          kit && sorting
+            ? 'block overflow-x-auto border-b border-gray-200 md:table-header-group md:overflow-visible md:border-0'
+            : 'hidden md:table-header-group'
+        }
+      >
+        <tr role="row" className={kit && sorting ? 'flex w-max min-w-full gap-2 px-4 md:table-row md:p-0' : undefined}>
           {columns.map((column) => {
             const sorted = sort?.column === column.id ? sort.direction : null;
+            const button = column.sortable === true && onSort !== undefined && column.kind !== 'menu';
             return (
               <th
                 key={column.id}
                 role="columnheader"
                 scope="col"
                 {...(sorted !== null && { 'aria-sort': ARIA_SORT[sorted] })}
-                className={`border-b border-gray-200 px-4 py-2 text-xs font-medium text-gray-600 ${
-                  column.align === 'end' ? 'text-right' : 'text-left'
-                } ${HEAD[column.priority ?? 1]}`}
+                className={headClass(column, kit, kit && sorting, button)}
                 data-column={column.id}
               >
-                {column.sortable === true && onSort !== undefined ? (
+                {button ? (
                   <button
                     type="button"
-                    className="-my-2 inline-flex min-h-11 min-w-11 items-center gap-1 rounded font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
+                    className={`-my-2 inline-flex min-h-11 min-w-11 items-center gap-1 whitespace-nowrap rounded font-medium hover:text-gray-900 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700${
+                      sorted === null ? '' : ' text-gray-900'
+                    }`}
                     aria-label={t('calm.table.sort', { column: column.header })}
                     onClick={() => onSort(column.id)}
                     data-testid={`${testId}.sort`}
@@ -186,6 +264,8 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
                     {column.header}
                     <SortArrow direction={sorted} />
                   </button>
+                ) : column.kind === 'menu' ? (
+                  <span className="sr-only">{column.header}</span>
                 ) : (
                   column.header
                 )}
@@ -194,14 +274,29 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
           })}
         </tr>
       </thead>
-      <tbody role="rowgroup" className="flex min-w-0 flex-col gap-2 md:table-row-group" data-calm-list="">
-        {rows.slice(0, limit).map((row) => {
+      <tbody
+        role="rowgroup"
+        className={kit ? 'flex min-w-0 flex-col md:table-row-group' : 'flex min-w-0 flex-col gap-2 md:table-row-group'}
+        data-calm-list=""
+      >
+        {shown.length === 0 && props.empty !== undefined && (
+          <tr role="row" className="flex px-4 py-2 md:table-row md:p-0" data-testid={`${testId}.empty`}>
+            <td role="cell" colSpan={columns.length} className="text-sm text-gray-600 md:px-4 md:py-2">
+              {props.empty}
+            </td>
+          </tr>
+        )}
+        {shown.map((row) => {
           const { className = '', ...data } = props.rowAttributes?.(row) ?? {};
           return (
             <tr
               key={getKey(row)}
               role="row"
-              className={`flex min-w-0 flex-col rounded-lg border border-gray-200 bg-white px-4 py-2 md:table-row md:rounded-none md:border-0 md:p-0 ${className}`}
+              className={
+                kit
+                  ? `group relative flex min-w-0 flex-wrap items-center gap-2 border-b border-gray-200 px-4 py-2 last:border-b-0 hover:bg-gray-50 md:table-row md:border-0 md:p-0 ${className}`
+                  : `flex min-w-0 flex-col rounded-lg border border-gray-200 bg-white px-4 py-2 md:table-row md:rounded-none md:border-0 md:p-0 ${className}`
+              }
               data-calm-item=""
               data-testid={`${testId}.row`}
               {...data}
@@ -210,14 +305,17 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
                 <td
                   key={column.id}
                   role="cell"
-                  className={`min-w-0 align-middle [overflow-wrap:anywhere] md:border-b md:border-gray-100 md:px-4 md:py-2 ${
-                    column.align === 'end' ? 'md:text-right' : ''
-                  } ${CELL[column.priority ?? 1]}`}
+                  className={cellClass(column, kit, menu)}
                   data-testid={`${testId}.cell`}
                   data-column={column.id}
                   data-label={column.header}
+                  {...(column.kind !== undefined && { 'data-kind': column.kind })}
                 >
-                  {column.cell(row)}
+                  {column.kind === 'menu' ? (
+                    <span className="relative z-[1]">{column.cell(row)}</span>
+                  ) : (
+                    column.cell(row)
+                  )}
                 </td>
               ))}
             </tr>
@@ -227,8 +325,7 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
       {footer !== undefined && <Footer footer={footer} columns={columns} testId={testId} />}
     </table>
   );
-  if (!scroll) return table;
-  return (
+  const framed = scroll ? (
     // a keyboard reaches the frame to scroll it; its name is the table's
     <div
       role="region"
@@ -239,6 +336,14 @@ export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {
       data-testid={`${testId}.frame`}
     >
       {table}
+    </div>
+  ) : (
+    table
+  );
+  if (!card) return framed;
+  return (
+    <div className="min-w-0 overflow-hidden rounded-lg border border-gray-200 bg-white" data-testid={`${testId}.card`}>
+      {framed}
     </div>
   );
 }

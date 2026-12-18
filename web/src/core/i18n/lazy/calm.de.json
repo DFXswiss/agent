@@ -25,6 +25,8 @@
   "copy-id.failed": "Die ID liess sich nicht kopieren.",
   "table.sort": "Nach {column} sortieren",
   "actions.more": "Weitere Aktionen",
+  "row.actions": "Aktionen für {name}",
+  "copy-id.full": "Die ID {id} kopieren",
   "lock.label": "„{name}“ sperren",
   "lock.label.plain": "Diesen Bereich sperren",
   "lock.free": "Sperren, damit dieser Bereich offen oder zu bleibt, wie er jetzt ist",
