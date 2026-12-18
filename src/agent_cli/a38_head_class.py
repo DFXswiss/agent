@@ -210,8 +210,8 @@ class Scope:
     ``removed``): named with its size, not repeated, because the base's own pull requests reviewed it."""
     resolutions: dict[str, str] | None = field(default_factory=dict)
     """The own content of each merge (``git show --remerge-diff``): the merge against git's automatic merge of its
-    parents, empty for a merge without a resolution; None when git cannot show it, and the diff falls back to all
-    that the merges changed in the files."""
+    parents, empty for a merge without a resolution; None when git cannot show it or the size of what a merge brought,
+    and the diff falls back to all that the merges changed in the files."""
 
 
 def _first_parent_line(repo: Path, reviewed: str, head: str) -> list[tuple[str, tuple[str, ...]]]:
@@ -330,23 +330,29 @@ def scope_of(repo: Path, *, reviewed: str, head: str, base: str) -> Scope:
     scope.text_files = sorted(text_files)
     paths = [*scope.files, *scope.dependencies]
     for merge in scope.merges:
-        if paths:
-            scope.brought += _numstat(repo, merge["branch"], merge["merge"], paths)
+        brought = _numstat(repo, merge["branch"], merge["merge"], paths)
         resolution = _resolution(repo, merge["merge"])
-        if resolution is None or scope.resolutions is None:
+        if brought is None or resolution is None or scope.resolutions is None:
+            # one unreadable fact of one merge: the start text carries the complete diff instead (fail complete)
             scope.resolutions = None
         else:
+            scope.brought += brought
             scope.resolutions[merge["merge"]] = resolution
     return scope
 
 
-def _numstat(repo: Path, branch: str, merge: str, paths: list[str]) -> list[dict[str, str]]:
-    """Added and removed lines per path from ``branch`` to ``merge`` (``-`` for a binary file)."""
+def _numstat(repo: Path, branch: str, merge: str, paths: list[str]) -> list[dict[str, str]] | None:
+    """Added and removed lines per path from ``branch`` to ``merge`` (``-`` for a binary file); none without paths,
+    None when git fails."""
+    if not paths:
+        return []
     done = _git(
         repo, "-c", "core.quotePath=false", "diff", "--numstat", "-z", "--no-renames", branch, merge, "--", *paths
     )
+    if done.returncode != 0:
+        return None
     found: list[dict[str, str]] = []
-    for entry in done.stdout.split("\0") if done.returncode == 0 else []:
+    for entry in done.stdout.split("\0"):
         parts = entry.split("\t", 2)
         if len(parts) == 3 and parts[2]:
             found.append({"merge": merge, "path": parts[2], "added": parts[0], "removed": parts[1]})
