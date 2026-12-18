@@ -124,7 +124,7 @@ export function Layout() {
   const docked = unlocked && keyboard === 0;
   return (
     <div
-      className={`grid min-h-screen grid-cols-[minmax(0,1fr)] grid-rows-[4rem_auto_minmax(0,1fr)] bg-gray-50 ${
+      className={`grid min-h-screen grid-cols-[minmax(0,1fr)] grid-rows-[4rem_auto_minmax(0,1fr)] bg-gray-50 md:[&:has([data-fill])]:h-[100dvh] ${
         unlocked ? 'md:grid-cols-[4.5rem_minmax(0,1fr)] lg:grid-cols-[15rem_minmax(0,1fr)]' : ''
       } ${docked ? 'pb-[calc(4rem+env(safe-area-inset-bottom))] md:pb-0' : ''}`}
       style={keyboard > 0 ? { paddingBottom: keyboard } : undefined}
@@ -145,11 +145,12 @@ export function Layout() {
         {unlocked && <RemoteAgentBanner />}
         <RenewalNotice />
         {/* a page marked `data-fill` (the community's chat, which fills the window to its bottom) makes the column a
-            flex column it takes the rest of; every other page keeps the block layout */}
+            flex column it takes the rest of, and from `md` the shell exactly the window's height, so only the page's
+            own list scrolls; every other page keeps the block layout */}
         <div
           id={CONTENT_ID}
           tabIndex={-1}
-          className="min-w-0 flex-1 focus:outline-none [&:has(>[data-fill])]:flex [&:has(>[data-fill])]:flex-col"
+          className="min-w-0 flex-1 focus:outline-none [&:has(>[data-fill])]:flex [&:has(>[data-fill])]:min-h-0 [&:has(>[data-fill])]:flex-col"
         >
           {unlocked && block === null && <CategoryNav />}
           {block === null ? <Outlet /> : <BlockedOrg block={block} />}

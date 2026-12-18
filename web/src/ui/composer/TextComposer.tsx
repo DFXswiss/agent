@@ -88,7 +88,7 @@ export function TextComposer(props: TextComposerProps) {
   return (
     <form
       ref={form}
-      className="flex flex-col gap-2 border-t border-gray-200 pt-4"
+      className="flex flex-col gap-2"
       onSubmit={(event) => {
         event.preventDefault();
         void send();

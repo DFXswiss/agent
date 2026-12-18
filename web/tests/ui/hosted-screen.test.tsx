@@ -68,6 +68,13 @@ vi.mock('../../src/ui/screens/task/TaskScreen', async () => {
   };
 });
 
+// the conversation is the task's chat tab, tested with the task's tabs; here: which task it shows
+vi.mock('../../src/ui/task-tabs/chat/ChatTab', () => ({
+  ChatTab: ({ orgId, taskId }: { orgId: string; taskId: string }) => (
+    <div data-testid="hosted.chat" data-org={orgId} data-task={taskId} />
+  ),
+}));
+
 const ORG = '01a20964-2442-7c23-b94c-42cbc7f9d1fe';
 const TASK = '01a23640-0acc-7a10-bd28-7c9c4c0abcfb';
 const OTHER = '01a23640-0acc-7aaa-bd28-7c9c4c0abcfb';
@@ -198,16 +205,24 @@ describe('OrchestratorScreen', () => {
     expect(screen.getByTestId('hosted.reason')).toHaveTextContent('Wartet auf ein freies Gerät: Kein Ausführungsgerät');
     expect(screen.getByTestId('hosted.since')).toHaveTextContent('Seit');
     await act(async () => finish({ orgId: ORG, taskId: TASK, sessionId: 's' }));
-    // the running orchestrator's task is shown at the page's own address, never below its organization
-    await waitFor(() => expect(screen.getByTestId('hosted.task')).toHaveAttribute('data-task', TASK));
+    // the running orchestrator at the page's own address, never below its organization (the DFX Work design): the
+    // card "Orchestrators" with its one orchestrator, then its conversation, the task's chat
+    await waitFor(() => expect(screen.getByTestId('hosted.chat')).toHaveAttribute('data-task', TASK));
+    expect(screen.getByTestId('hosted.chat')).toHaveAttribute('data-org', ORG);
+    expect(screen.getByTestId('hosted.state')).toHaveTextContent('Läuft');
+    expect(screen.getByTestId('hosted.summary')).toBeVisible();
     expect(router.state.location.pathname).toBe('/orchestrator');
-    expect(router.state.location.search).toBe('?tab=terminal');
-    expect(screen.queryByTestId('task.page')).toBeNull();
-    // "Back" leads to the way into the app while no org is selected in this tab
-    expect(screen.getByTestId('hosted.task')).toHaveAttribute('data-back', '/app');
+    expect(router.state.location.search).toBe('');
+    expect(screen.queryByTestId('hosted.task')).toBeNull();
     // its organization's channel runs while the page shows it, without making it the active one
     expect(mocks.show).toHaveBeenCalledTimes(1);
     expect(mocks.show).toHaveBeenCalledWith(ORG);
+    // "Claude Code" opens the task page on its tab "Claude Code" at the same address
+    fireEvent.click(screen.getByTestId('hosted.terminal'));
+    await waitFor(() => expect(router.state.location.search).toBe('?tab=terminal'));
+    expect(screen.getByTestId('hosted.task')).toHaveAttribute('data-task', TASK);
+    // "Back" leads to the way into the app while no org is selected in this tab
+    expect(screen.getByTestId('hosted.task')).toHaveAttribute('data-back', '/app');
     // a tab of the page changes neither the start nor the shown organization
     await act(async () => {
       await router.navigate('/orchestrator?tab=chat');
@@ -222,7 +237,8 @@ describe('OrchestratorScreen', () => {
 
   it("keeps a click on a link to the orchestrator's own task on the page, and leads back to the selected org", async () => {
     mocks.startHosted.mockResolvedValue({ orgId: ORG, taskId: TASK, sessionId: 's' });
-    const { router, store } = await show('en');
+    // the task page of a tab of the orchestrator's task
+    const { router, store } = await show('en', '/orchestrator?tab=chat');
     // the org selected in this tab (DFX): "Back" leads to its start page
     act(() => setActiveOrg(store, DFX));
     await waitFor(() => expect(screen.getByTestId('hosted.task')).toHaveAttribute('data-back', `/o/${DFX}`));

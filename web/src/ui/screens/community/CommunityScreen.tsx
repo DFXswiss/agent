@@ -103,38 +103,40 @@ function Ready({ engine }: { readonly engine: Community }) {
   const firstPost = !state.posted; // the hub's `posted`
   return (
     <>
-      {notice !== null && (
-        <p role="status" className="text-sm text-gray-700" data-testid="community.status">
-          {notice}
-        </p>
-      )}
-      {state.older && <Older engine={engine} />}
-      {state.loaded && state.messages.length === 0 && (
-        <p className="py-8 text-center text-sm text-gray-600" data-testid="community.empty">
-          {t('community.empty')}
-        </p>
-      )}
-      <Messages messages={state.messages} me={state.me} engine={engine} onNotice={setNotice} />
-      {(state.key === 'none' || state.key === 'waiting') && <Waiting since={state.waitingSince} />}
-      {state.key === 'failed' && (
-        <div role="alert" className="flex flex-col gap-2 text-sm text-red-800" data-testid="community.key-failed">
-          <p className="font-semibold">{t('community.key-failed')}</p>
-          <p>{error(state.keyCode!).body}</p>
-        </div>
-      )}
-      {/* the composer stands at the bottom edge of the card */}
-      <div className="mt-auto flex min-w-0 flex-col">
+      {/* the head of the card (the DFX Work design): the composer on top, then what the key or a moderation says */}
+      <div className="flex min-w-0 flex-none flex-col gap-4 border-b border-gray-200 pb-4" data-testid="community.top">
         {state.muted ? (
-          <p
-            role="status"
-            className="border-t border-gray-200 pt-4 text-sm text-gray-700"
-            data-testid="community.muted"
-          >
+          <p role="status" className="text-sm text-gray-700" data-testid="community.muted">
             {t('community.muted')}
           </p>
         ) : (
           state.key === 'ready' && <Composer engine={engine} firstPost={firstPost} />
         )}
+        {(state.key === 'none' || state.key === 'waiting') && <Waiting since={state.waitingSince} />}
+        {state.key === 'failed' && (
+          <div role="alert" className="flex flex-col gap-2 text-sm text-red-800" data-testid="community.key-failed">
+            <p className="font-semibold">{t('community.key-failed')}</p>
+            <p>{error(state.keyCode!).body}</p>
+          </div>
+        )}
+        {notice !== null && (
+          <p role="status" className="text-sm text-gray-700" data-testid="community.status">
+            {notice}
+          </p>
+        )}
+      </div>
+      {/* the conversation newest first; from `md` only this list scrolls, inside the card (a phone scrolls the page) */}
+      <div
+        className="flex min-h-0 min-w-0 flex-1 flex-col gap-4 md:-mr-4 md:overflow-y-auto md:overscroll-contain md:pr-4"
+        data-testid="community.feed"
+      >
+        {state.loaded && state.messages.length === 0 && (
+          <p className="py-8 text-center text-sm text-gray-600" data-testid="community.empty">
+            {t('community.empty')}
+          </p>
+        )}
+        <Messages messages={state.messages} me={state.me} engine={engine} onNotice={setNotice} />
+        {state.older && <Older engine={engine} />}
       </div>
     </>
   );
@@ -226,7 +228,7 @@ export function CommunityScreen() {
     // bottom navigation), and the card takes what the head leaves; a longer conversation lets the page scroll, so the
     // conversation keeps following its newest message
     <main
-      className={`${PAGE} flex-1`}
+      className={`${PAGE} min-h-0 flex-1`}
       data-fill=""
       data-testid="community.screen"
       data-phase={phase}
@@ -255,7 +257,7 @@ export function CommunityScreen() {
         <Failure code={failed} onRetry={visit.retry} testId="community.read-error" retryId="community.read-retry" />
       )}
       {phase === 'ready' && (
-        <section className={`${CARD} min-h-0 flex-1 gap-4 p-4 md:p-6`} data-testid="community.card">
+        <section className={`${CARD} min-h-0 flex-1 gap-4 p-4 md:overflow-hidden md:p-6`} data-testid="community.card">
           <Ready engine={engine} />
         </section>
       )}

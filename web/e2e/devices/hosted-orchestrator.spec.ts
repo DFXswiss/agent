@@ -69,6 +69,17 @@ async function openFromMenu(page: Page): Promise<void> {
 /** The orchestrator's own address, on its tab "Claude Code": it belongs to no organization (owner's order 2026-12-16). */
 const HOSTED_URL = /\/orchestrator\?tab=terminal$/;
 
+/** The running orchestrator's page (the DFX Work design: its card and its conversation at `/orchestrator`), then its
+ *  tab "Claude Code" opened from the page's head. */
+async function openClaudeCode(page: Page, timeout?: number): Promise<void> {
+  // an address that names the tab already (a reload of it) shows the task page there
+  if (HOSTED_URL.test(page.url())) return;
+  await expect(page.getByTestId('hosted.conversation')).toBeVisible(timeout === undefined ? {} : { timeout });
+  await expect(page).toHaveURL(/\/orchestrator$/);
+  await page.getByTestId('hosted.terminal').click();
+  await expect(page).toHaveURL(HOSTED_URL);
+}
+
 /** Sends `text` from the orchestrator's "Claude Code" input and waits until its protocol shows it. */
 async function prompt(page: Page, text: string): Promise<void> {
   const field = page.getByTestId('chat.composer.prompt');
@@ -102,7 +113,7 @@ test('the menu entry always opens the same hosted orchestrator, created on first
   await expect(page.getByTestId('hosted.state.step')).toHaveAttribute('data-step', 'requested');
   await walk(found.session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
   const agent = await approve(origin, user, found.session.session_id);
-  await expect(page).toHaveURL(HOSTED_URL);
+  await openClaudeCode(page);
   // starting an agent opens its tab "Claude Code" (ADR-105 addendum "The plain link opens the task"), in the page
   // frame with the app's header and navigation; the whole window only on request (pull request #1014)
   await expect(page.getByTestId('task.tabs.terminal')).toHaveAttribute('aria-current', 'page');
@@ -152,7 +163,7 @@ test('the menu entry always opens the same hosted orchestrator, created on first
   // the menu entry opens the same orchestrator again, directly
   await navigateInApp(page, `/o/${ada.org}`);
   await openFromMenu(page);
-  await expect(page).toHaveURL(HOSTED_URL);
+  await openClaudeCode(page);
   expect(await named(user)).toMatchObject({ task_id: found.task_id, agent: { agent_id: agent.id, state: 'active' } });
 
   // closing its task ends its session; the next opening reopens the same task with a new main session
@@ -164,7 +175,7 @@ test('the menu entry always opens the same hosted orchestrator, created on first
   expect(reopened.task_id).toBe(found.task_id);
   await walk(reopened.session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
   await approve(origin, user, reopened.session.session_id);
-  await expect(page).toHaveURL(HOSTED_URL);
+  await openClaudeCode(page);
   expect((await named(user))?.task_id).toBe(found.task_id);
 });
 
@@ -179,7 +190,7 @@ test('a paused orchestrator is never shown as starting: the page says why and go
   const found = await withSession(user);
   await walk(found.session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
   await approve(origin, user, found.session.session_id);
-  await expect(page).toHaveURL(HOSTED_URL);
+  await openClaudeCode(page);
 
   // paused because the organization's credit ran out: only new credit ends it, so no "Continue now"
   await walk(found.session.session_id, ['idle', 'suspended'], { reason: 'credit_exhausted' });
@@ -192,7 +203,7 @@ test('a paused orchestrator is never shown as starting: the page says why and go
   await expect(page.getByTestId('hosted.resume')).toHaveCount(0);
   // the pause ends (the device resumes it): the held page follows live and opens the orchestrator by itself
   await walk(found.session.session_id, ['resuming', 'working']);
-  await expect(page).toHaveURL(HOSTED_URL, { timeout: 30_000 });
+  await openClaudeCode(page, 30_000);
 });
 
 test('the orchestrator belongs to no organization: opening and using it keeps the selected one', async ({
@@ -224,7 +235,7 @@ test('the orchestrator belongs to no organization: opening and using it keeps th
   expect(found.org_id).toBe(ada.org);
   await walk(found.session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
   await approve(origin, user, found.session.session_id);
-  await expect(page).toHaveURL(HOSTED_URL);
+  await openClaudeCode(page);
   await expect(page.getByTestId('task.tabs.terminal')).toHaveAttribute('aria-current', 'page');
   await expect(switcher).toHaveText('Acme AG');
   await expect.poll(() => streams.at(-1)).toBe(ada.org);
@@ -262,7 +273,7 @@ test('the orchestrator belongs to no organization: opening and using it keeps th
   await page.getByTestId('org-switcher.item').filter({ hasText: own }).click();
   await expect(switcher).toHaveText(own);
   await openFromMenu(page);
-  await expect(page).toHaveURL(HOSTED_URL);
+  await openClaudeCode(page);
   await expect(switcher).toHaveText(own);
   await prompt(page, 'Hello from the private org');
   await expect(switcher).toHaveText(own);
@@ -285,5 +296,5 @@ test('a failed read says so; "Try again" then starts the one orchestrator', asyn
   const found = await withSession(user);
   await walk(found.session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
   await approve(origin, user, found.session.session_id);
-  await expect(page).toHaveURL(HOSTED_URL);
+  await openClaudeCode(page);
 });

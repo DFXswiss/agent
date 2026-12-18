@@ -406,11 +406,13 @@ export function StartsScreen() {
     [app, reload],
   );
   const tree = useMemo(() => (starts === null ? [] : flattenStarts(startTree(starts))), [starts]);
-  // the rows whose subtree the person hid with the disclosure (every subtree is shown at first)
-  const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
+  // as the prototype: a creator's card starts open, what a session started (its subagents) starts closed; the person's
+  // disclosures flip that (`flipped`, by the node's key)
+  const [flipped, setFlipped] = useState<ReadonlySet<string>>(() => new Set());
+  const isOpen = useCallback((row: StartRow) => (row.depth === 0) !== flipped.has(row.node.key), [flipped]);
   const onToggle = useCallback(
     (nodeKey: string) =>
-      setClosed((last) => {
+      setFlipped((last) => {
         const next = new Set(last);
         if (!next.delete(nodeKey)) next.add(nodeKey);
         return next;
@@ -422,11 +424,11 @@ export function StartsScreen() {
     let hiddenBelow: number | null = null;
     for (const row of tree) {
       if (hiddenBelow !== null && row.depth > hiddenBelow) continue;
-      hiddenBelow = closed.has(row.node.key) ? row.depth : null;
+      hiddenBelow = isOpen(row) ? null : row.depth;
       rows.push(row);
     }
     return rows;
-  }, [tree, closed]);
+  }, [tree, isOpen]);
   const items = useMemo(() => {
     if (starts === null) return [];
     const listed = new Set(starts.tasks.map((item) => item.task.task_id));
@@ -455,11 +457,11 @@ export function StartsScreen() {
         onPin,
         first: row.depth === 0,
         last: index === shown.length - 1 || shown[index + 1]!.depth === 0,
-        open: !closed.has(node.key),
+        open: isOpen(row),
         onToggle,
       };
     });
-  }, [starts, shown, closed, onToggle, info, org, t, directory, pinning.task, onPin, labelOf]);
+  }, [starts, shown, isOpen, onToggle, info, org, t, directory, pinning.task, onPin, labelOf]);
   return (
     <main className={PAGE_FRAME} data-testid="starts.screen">
       {/* the design's head: the heading and "Reload", below the heading the quiet line of the data's time and the

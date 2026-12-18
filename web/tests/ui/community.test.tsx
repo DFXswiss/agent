@@ -311,18 +311,21 @@ describe('community messages', () => {
       ],
     });
     mount(w);
+    // newest first (the DFX Work design): each day's label stands above its newest message
     const days = screen.getAllByTestId('community.day');
     expect(days.map((day) => day.textContent)).toEqual([
-      new Intl.DateTimeFormat('en', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(
-        NOON.getTime() - 5 * DAY,
-      ),
-      'Yesterday',
       'Today',
       // the message without a time is a day of its own
       expect.any(String),
       'Today',
+      'Yesterday',
+      new Intl.DateTimeFormat('en', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).format(
+        NOON.getTime() - 5 * DAY,
+      ),
     ]);
-    const items = screen.getAllByTestId('community.message');
+    // the rows in the order of the hub's sequence, oldest first, for the checks below
+    const items = screen.getAllByTestId('community.message').reverse();
+    expect(items.map((item) => Number(item.dataset.seq))).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(items.map((item) => item.dataset.status)).toEqual([
       'verified',
       'verified',
@@ -416,24 +419,24 @@ describe('community messages', () => {
     await waitFor(() => expect(w.spies.markRead).toHaveBeenCalledWith(5));
   });
 
-  it('follows new messages at the bottom of the page, and own ones always', () => {
+  it('keeps the reader where they are for new messages of others and shows the top after an own post', () => {
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
     try {
       const w = world();
       ready(w.store, { messages: [message(1)] });
       mount(w);
-      expect(scroll).toHaveBeenCalledTimes(1);
-      // scrolled up: a message of another user does not move the page, an own one does
-      vi.spyOn(document.documentElement, 'scrollHeight', 'get').mockReturnValue(5000);
-      act(() => window.dispatchEvent(new Event('scroll')));
+      // the newest message is at the top, where the list opens: nothing to scroll
+      expect(scroll).not.toHaveBeenCalled();
       act(() => patchCommunity(w.store, { messages: [message(1), message(2)] }));
-      expect(scroll).toHaveBeenCalledTimes(1);
+      expect(scroll).not.toHaveBeenCalled();
+      expect(screen.getAllByTestId('community.message').map((item) => Number(item.dataset.seq))).toEqual([2, 1]);
+      // an own post: the list shows its top, where the post is
       act(() => patchCommunity(w.store, { messages: [message(1), message(2), message(3, { author: ME })] }));
-      expect(scroll).toHaveBeenCalledTimes(2);
+      expect(scroll).toHaveBeenCalledTimes(1);
       // a re-render without a new message does not scroll
       act(() => patchCommunity(w.store, { lastRead: 3 }));
-      expect(scroll).toHaveBeenCalledTimes(2);
+      expect(scroll).toHaveBeenCalledTimes(1);
     } finally {
       delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
     }
@@ -571,7 +574,8 @@ describe('community message menu', () => {
     const w = world();
     ready(w.store, { messages: [message(1, { author: ME, name: 'Ada', actions: ['delete'] }), message(2)] });
     mount(w);
-    const [own, other] = screen.getAllByTestId('community.message');
+    // newest first: the rows reversed into the hub's order
+    const [own, other] = screen.getAllByTestId('community.message').reverse();
     expect(within(other!).queryByTestId('community.message.menu')).toBeNull();
     const menu = within(own!).getByTestId('community.message.menu');
     expect(menu).toHaveAttribute('aria-label', 'Actions for the message of Ada');
@@ -606,7 +610,7 @@ describe('community message menu', () => {
       ],
     });
     mount(w);
-    const [bob, mia, removed] = screen.getAllByTestId('community.message');
+    const [bob, mia, removed] = screen.getAllByTestId('community.message').reverse();
     expect(within(removed!).queryByTestId('community.message.menu')).toBeNull();
     fireEvent.click(within(mia!).getByTestId('community.message.menu'));
     expect(screen.queryByTestId('community.actions.mute')).toBeNull();
@@ -644,7 +648,7 @@ describe('community message menu', () => {
       messages: rows.map((row) => message(row.seq, { id: row.id, author: row.author, actions: row.actions })),
     });
     mount(w);
-    const items = screen.getAllByTestId('community.message');
+    const items = screen.getAllByTestId('community.message').reverse();
     const offered = items.map((item) => {
       const menu = within(item).queryByTestId('community.message.menu');
       if (menu === null) return [];

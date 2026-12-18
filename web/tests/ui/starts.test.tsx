@@ -201,6 +201,13 @@ function otherBrowser(t: TaskWorld, hub: Hub): { store: Store; context: TaskWorl
 }
 
 const nodes = () => screen.getAllByTestId('starts.node');
+/** Opens every closed disclosure (what a session started starts closed, as the prototype), then the rows. */
+function opened(): HTMLElement[] {
+  for (let toggle = closedToggle(); toggle !== undefined; toggle = closedToggle()) fireEvent.click(toggle);
+  return nodes();
+}
+const closedToggle = () =>
+  screen.queryAllByTestId('starts.toggle').find((toggle) => toggle.getAttribute('aria-expanded') === 'false');
 const keyOf = (element: HTMLElement) => [element.dataset.key, Number(element.dataset.depth)];
 const starts = (client: FakeClient, t: TaskWorld) => client.of(`GET /v1/orgs/${t.org}/session-starts`);
 
@@ -208,8 +215,8 @@ describe('who started whom', () => {
   it('shows the whole tree from one request with its header', async () => {
     const { t } = await setup();
     mount(t);
-    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
-    expect(nodes().map(keyOf)).toEqual([
+    await waitFor(() => expect(opened().length).toBeGreaterThan(0));
+    expect(opened().map(keyOf)).toEqual([
       [`user:${t.me.id}`, 0],
       [sid(1), 1],
       [sid(2), 2],
@@ -272,7 +279,7 @@ describe('who started whom', () => {
   it('stores a pin at the hub: the task moves to the top, also in another browser of the person', async () => {
     const { t, hub } = await setup();
     const first = mount(t);
-    await waitFor(() => expect(screen.getAllByTestId('starts.row.more')).toHaveLength(3));
+    await waitFor(() => expect(opened().filter((row) => within(row).queryByTestId('starts.row.more'))).toHaveLength(3));
     // the pin is the action of the row's menu; the row says whether its task is pinned
     const row = () => screen.getAllByTestId('starts.node').find((item) => item.dataset.key === sid(30))!;
     const pin = () => {
@@ -284,13 +291,13 @@ describe('who started whom', () => {
     fireEvent.click(within(row()).getByTestId('starts.pin'));
     await waitFor(() => expect(row().dataset.pinned).toBe('true'));
     expect(hub.pins.has(T3)).toBe(true);
-    expect(nodes()[0]!.dataset.key).toBe(`agent:${AGENT}`);
+    expect(opened()[0]!.dataset.key).toBe(`agent:${AGENT}`);
     first.unmount();
     // another browser: its own store, the same person and hub
     const other = otherBrowser(t, hub);
     mount(t, '', other.store, other.context);
-    await waitFor(() => expect(screen.getAllByTestId('starts.row.more')).toHaveLength(3));
-    expect(nodes()[0]!.dataset.key).toBe(`agent:${AGENT}`);
+    await waitFor(() => expect(opened().filter((row) => within(row).queryByTestId('starts.row.more'))).toHaveLength(3));
+    expect(opened()[0]!.dataset.key).toBe(`agent:${AGENT}`);
     expect(row().dataset.pinned).toBe('true');
     expect(pin().textContent).toBe('Remove the pin');
     fireEvent.click(within(row()).getByTestId('starts.pin'));
@@ -299,26 +306,26 @@ describe('who started whom', () => {
     expect(other.client.of(`DELETE /v1/tasks/${T3}/pin`)).toHaveLength(1);
   });
 
-  it('hides and shows what a row started with its disclosure', async () => {
+  it("starts with the creators' cards open and what a session started closed, and flips both", async () => {
     const { t } = await setup();
     mount(t);
-    await waitFor(() => expect(nodes()).toHaveLength(9));
-    const toggle = within(nodes().find((item) => item.dataset.key === sid(1))!).getByTestId('starts.toggle');
-    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
+    // the prototype: the tasks below their creator, their subagents closed
+    expect(nodes().map((item) => item.dataset.key)).toEqual([`user:${t.me.id}`, sid(1), `agent:${AGENT}`, sid(30)]);
+    const toggle = within(nodes()[1]!).getByTestId('starts.toggle');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(toggle);
-    // the subagents of the task's main session are hidden, the creators and the other tasks stay
     expect(nodes().map((item) => item.dataset.key)).toEqual([
       `user:${t.me.id}`,
       sid(1),
+      sid(2),
+      sid(5),
       `agent:${AGENT}`,
       sid(30),
-      sid(20),
     ]);
-    fireEvent.click(within(nodes()[1]!).getByTestId('starts.toggle'));
-    expect(nodes()).toHaveLength(9);
     // a creator's card closes as a whole
     fireEvent.click(within(nodes()[0]!).getByTestId('starts.toggle'));
-    expect(nodes().map((item) => item.dataset.key)).toEqual([`user:${t.me.id}`, `agent:${AGENT}`, sid(30), sid(20)]);
+    expect(nodes().map((item) => item.dataset.key)).toEqual([`user:${t.me.id}`, `agent:${AGENT}`, sid(30)]);
   });
 
   it('says when a pin could not be stored', async () => {
@@ -327,7 +334,7 @@ describe('who started whom', () => {
       throw new HubError('forbidden', 403);
     });
     mount(t);
-    await waitFor(() => expect(screen.getAllByTestId('starts.row.more')).toHaveLength(3));
+    await waitFor(() => expect(opened().filter((row) => within(row).queryByTestId('starts.row.more'))).toHaveLength(3));
     fireEvent.click(screen.getAllByTestId('starts.row.more')[0]!);
     fireEvent.click(screen.getByTestId('starts.pin'));
     await waitFor(() => expect(screen.getByTestId('starts.pin.error')).toBeTruthy());
@@ -337,7 +344,7 @@ describe('who started whom', () => {
   it('updates live by one new read of the hub: a session of a listed task, a new task, a changed model', async () => {
     const { t, hub } = await setup();
     mount(t);
-    await waitFor(() => expect(nodes()).toHaveLength(9));
+    await waitFor(() => expect(opened()).toHaveLength(9));
     const row = (n: number, task: string, parent: number | null, extra: Partial<SessionRow> = {}) =>
       sessionRow(t, {
         session_id: sid(n),
@@ -353,10 +360,10 @@ describe('who started whom', () => {
     hub.sessions.push(node(240, T1, 4, FABLE));
     t.clock.now += RELOAD_MS;
     act(() => putSession(t.store, row(240, T1, 4), [], t.clock.now));
-    expect(nodes().map((item) => item.dataset.key)).not.toContain(sid(240));
+    expect(opened().map((item) => item.dataset.key)).not.toContain(sid(240));
     expect(screen.getByTestId('starts.as-of').textContent).toMatch(/· 7 sessions$/);
     await waitFor(() => expect(starts(t.client, t)).toHaveLength(2), { timeout: 4000 });
-    await waitFor(() => expect(nodes().map(keyOf)).toContainEqual([sid(240), 5]));
+    await waitFor(() => expect(opened().map(keyOf)).toContainEqual([sid(240), 5]));
     expect(screen.getByText('Level 5')).toBeTruthy();
     expect(screen.getByTestId('starts.as-of').textContent).toMatch(/· 8 sessions$/);
     // a session of a task the read did not list (created after it): one new read brings the task
@@ -366,8 +373,8 @@ describe('who started whom', () => {
     t.clock.now += RELOAD_MS;
     act(() => putSession(t.store, row(250, T4, null), [], t.clock.now));
     await waitFor(() => expect(starts(t.client, t)).toHaveLength(3), { timeout: 4000 });
-    await waitFor(() => expect(nodes().map((item) => item.dataset.key)).toContain(sid(250)));
-    expect(nodes().map((item) => item.dataset.key)).toContain('unknown');
+    await waitFor(() => expect(opened().map((item) => item.dataset.key)).toContain(sid(250)));
+    expect(opened().map((item) => item.dataset.key)).toContain('unknown');
     expect(screen.getAllByTestId('starts.origin').at(-1)!.textContent).toContain('Creator not recorded');
   });
 
@@ -376,7 +383,7 @@ describe('who started whom', () => {
     hub.cut = true;
     hub.uncounted = 3;
     mount(t);
-    await waitFor(() => expect(nodes()).toHaveLength(9));
+    await waitFor(() => expect(opened()).toHaveLength(9));
     // 9 nodes, 7 sessions listed, the hub counts 10: the page shows the hub's figure, never a count of its nodes
     expect(screen.getByTestId('starts.as-of').textContent).toMatch(/· 10 sessions$/);
   });
@@ -384,7 +391,7 @@ describe('who started whom', () => {
   it('reads again for new tasks at most once per window of the monitoring overview', async () => {
     const { t } = await setup();
     mount(t);
-    await waitFor(() => expect(nodes()).toHaveLength(9));
+    await waitFor(() => expect(opened()).toHaveLength(9));
     const unlisted = (n: number, task: string) =>
       sessionRow(t, { session_id: sid(n), task_id: task, created_at: at(n) }) as unknown as SessionRow;
     // the window has passed since the first read; the session below is in the store when the next read is sent: once
@@ -401,7 +408,7 @@ describe('who started whom', () => {
   it('asks again after a read that failed or that a new task outran', async () => {
     const { t, hub } = await setup();
     mount(t);
-    await waitFor(() => expect(nodes()).toHaveLength(9));
+    await waitFor(() => expect(opened()).toHaveLength(9));
     // a window passes per read; the sessions below are of tasks no answer lists (beyond the hub's limit, say)
     hub.tick = RELOAD_MS;
     hub.failNext = new HubError('unavailable', 503);
@@ -432,8 +439,8 @@ describe('who started whom', () => {
     const { t, hub } = await setup();
     hub.tasks = hub.tasks.filter((item) => item.task.task_id === T2);
     mount(t);
-    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
-    expect(nodes().map(keyOf)).toEqual([
+    await waitFor(() => expect(opened().length).toBeGreaterThan(0));
+    expect(opened().map(keyOf)).toEqual([
       [`session:${sid(30)}`, 0],
       [sid(20), 1],
     ]);
@@ -450,8 +457,8 @@ describe('who started whom', () => {
       { task: taskRow(t, { task_id: T2 }), creator: { kind: 'user', id: t.me.id, session: node(30, T3, null) } },
     ];
     mount(t);
-    await waitFor(() => expect(nodes().length).toBeGreaterThan(0));
-    expect(nodes().map(keyOf)).toEqual([
+    await waitFor(() => expect(opened().length).toBeGreaterThan(0));
+    expect(opened().map(keyOf)).toEqual([
       [`session:${sid(30)}`, 0],
       [sid(20), 1],
     ]);
@@ -478,14 +485,14 @@ describe('who started whom', () => {
     ];
     hub.sessions = [node(1, T1, null), node(20, T2, null, FABLE)];
     mount(t);
-    await waitFor(() => expect(nodes()).toHaveLength(3));
+    await waitFor(() => expect(opened()).toHaveLength(3));
     const top = screen.getByTestId('starts.origin');
     expect(top.dataset.origin).toBe('session');
     expect(top.textContent).toContain('Orchestrator');
     expect(within(top).getByTestId('starts.model').textContent).toBe('Fable 5.2');
     expect(top.className).toContain(FAMILY.fable.edge);
     expect(within(top).getByTestId('starts.started').dataset.count).toBe('1');
-    expect(nodes().map(keyOf)).toEqual([
+    expect(opened().map(keyOf)).toEqual([
       [`session:${sid(20)}`, 0],
       [sid(1), 1],
       [sid(20), 2],
@@ -512,11 +519,11 @@ describe('who started whom', () => {
     expect(screen.queryByTestId('starts.loading')).toBeNull();
     hub.failure = null;
     fireEvent.click(screen.getByTestId('starts.reload'));
-    await waitFor(() => expect(nodes()).toHaveLength(9));
+    await waitFor(() => expect(opened()).toHaveLength(9));
     hub.failure = new HubError('forbidden', 403);
     fireEvent.click(screen.getByTestId('starts.reload'));
     await waitFor(() => expect(screen.getByTestId('starts.error').dataset.code).toBe('forbidden'));
-    expect(nodes()).toHaveLength(9);
+    expect(opened()).toHaveLength(9);
   });
 
   it('shows the loading state until the answer arrives', async () => {

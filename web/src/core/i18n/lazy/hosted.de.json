@@ -52,5 +52,7 @@
   "list": "Orchestratoren",
   "state.starting": "Startet",
   "state.waiting": "Wartet",
-  "state.failed": "Fehlgeschlagen"
+  "state.failed": "Fehlgeschlagen",
+  "state.running": "Läuft",
+  "terminal": "Claude Code"
 }

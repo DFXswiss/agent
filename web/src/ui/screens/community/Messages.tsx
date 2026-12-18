@@ -1,12 +1,14 @@
-// The messages of the community (14-community.md section 6): oldest at the top, newest at the bottom, grouped by day;
+// The messages of the community (14-community.md section 6): newest at the top (the DFX Work design: the composer
+// above them), grouped by day - the day's label stands above its newest message;
 // each with the sender's initials, the display name, the sender mark, the word "Moderator" for moderators and the
 // receive time; an own message has a quiet circle and bubble (the DFX Work design's message). A removed message shows "Message removed", one that failed a check "Message could not be verified",
 // one not opened yet (no key) a waiting note – never content. The message menu offers the actions the viewer has
-// (`MessageActions`). The page follows new messages while it is at the bottom (and always after an own post).
+// (`MessageActions`). New messages arrive at the top, where the reader already is; after an own post the list shows
+// its top again.
 //
-// The messages are a `WindowedList` in follow mode at the end (ADR-086 section 1): `WINDOW` rows at first, earlier
-// loaded ones `PAGE` at a time, at most `MAX_ROWS` rendered; the first message of a day carries the day label.
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+// The messages are a `WindowedList` newest first (ADR-086 section 1): `WINDOW` rows at first, earlier loaded ones
+// `PAGE` at a time below, at most `MAX_ROWS` rendered; the newest message of a day carries the day label.
+import { useLayoutEffect, useMemo, useRef } from 'react';
 import type { Community } from '../../../core/community/engine';
 import type { CommunityMessage } from '../../../core/store/slices/community';
 import { useNow } from '../../countdown/useNow';
@@ -20,13 +22,6 @@ import { dayKey, dayLabel, Mark, MessageText, Received } from './parts';
 export const WINDOW = 100;
 export const PAGE = 50;
 export const MAX_ROWS = 200;
-
-/** The page counts as "at the bottom" within this many CSS pixels. */
-export const BOTTOM_SLACK = 120;
-
-function atBottom(): boolean {
-  return window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - BOTTOM_SLACK;
-}
 
 function Body({ message }: { readonly message: CommunityMessage }) {
   const { t } = useI18n();
@@ -140,44 +135,37 @@ export function Messages({
   readonly onNotice: (text: string) => void;
 }) {
   const { t } = useI18n();
-  const end = useRef<HTMLDivElement>(null);
+  const top = useRef<HTMLDivElement>(null);
   const newest = messages[messages.length - 1];
-  const follow = useRef(true);
   const shown = useRef<number | null>(null);
-  // whether the page was at the bottom before the newest message arrived
-  useEffect(() => {
-    const update = () => {
-      follow.current = atBottom();
-    };
-    window.addEventListener('scroll', update, { passive: true });
-    return () => window.removeEventListener('scroll', update);
-  }, []);
+  // after an own post the list shows its top, where the post is (new messages of others never move the reader)
   useLayoutEffect(() => {
     if (newest === undefined || newest.seq === shown.current) return;
     const first = shown.current === null;
     shown.current = newest.seq;
-    if (first || follow.current || newest.author === me) end.current?.scrollIntoView?.({ block: 'end' });
+    if (!first && newest.author === me) top.current?.scrollIntoView?.({ block: 'nearest' });
   }, [newest, me]);
-  const items = useMemo(
-    () =>
-      messages.map((message, index): Item => ({
-        message,
-        firstOfDay: index === 0 || dayKey(messages[index - 1]!.at) !== dayKey(message.at),
-        me,
-        engine,
-        onNotice,
-      })),
-    [messages, me, engine, onNotice],
-  );
+  const items = useMemo(() => {
+    // newest first; a message opens its day when the one above it (newer) is of another day
+    const ordered = [...messages].reverse();
+    return ordered.map((message, index): Item => ({
+      message,
+      firstOfDay: index === 0 || dayKey(ordered[index - 1]!.at) !== dayKey(message.at),
+      me,
+      engine,
+      onNotice,
+    }));
+  }, [messages, me, engine, onNotice]);
   return (
     <section aria-label={t('community.list.label')} className="flex flex-col gap-4" data-testid="community.messages">
+      <div ref={top} />
       <WindowedList
         listId="community.messages"
         items={items}
         getKey={itemKey}
         Row={Message}
         same={sameItem}
-        newest="end"
+        newest="start"
         size={WINDOW}
         page={PAGE}
         maxRows={MAX_ROWS}
@@ -185,7 +173,6 @@ export function Messages({
         rowAttributes={attributes}
         testId="community.list"
       />
-      <div ref={end} />
     </section>
   );
 }

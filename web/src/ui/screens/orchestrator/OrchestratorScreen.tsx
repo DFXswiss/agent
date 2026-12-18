@@ -1,8 +1,9 @@
 // The page behind the menu entry "Orchestrator" (ADR-320 sections 1 and 1a, ADR-763): the user's one hosted
 // orchestrator, always the same one. Opening the page starts it (`startHosted`): it finds it, or creates it on first
 // use, continues a paused, ended or closed one, waits for its session and approves it in the background (no dialog, no
-// further passkey gesture: the unlocked identity of this browser session is the approval), then shows the task page of
-// the orchestrator here, on its tab "Claude Code" (`?tab=terminal`, ADR-105: starting an agent opens it). The page
+// further passkey gesture: the unlocked identity of this browser session is the approval), then shows the orchestrator
+// as the DFX Work design draws it: the card "Orchestrators" with the one orchestrator, then its conversation (the
+// task's chat); "Claude Code" opens the task page on that tab (`?tab=terminal`), as does every address naming a tab. The page
 // belongs to no organization (the owner's order of 2026-12-16): the orchestrator's task lies in the user's private
 // organization, but opening and using it never makes that organization the active one - its live channel runs while
 // the page shows it (`AppSession.show`), the org switcher stays where the user had it, "Back" leads to the start page of
@@ -23,8 +24,8 @@
 // accepted the confirmation did not end in time) says exactly that, never "the platform is not reachable". The tabs of
 // this browser start one at a time (`navigator.locks`): a second tab says that another tab starts the orchestrator.
 // The route needs the unlocked identity (`shell/guard.ts`): an expired sign-in signs in again and comes back here.
-import { type MouseEvent, useCallback, useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
+import { type MouseEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   type Held,
   type HostedLocks,
@@ -49,7 +50,8 @@ import '../../../core/i18n/lazy/hosted';
 import { PAGE, PAGE_TITLE } from '../../calm/Page';
 import type { RingKind } from '../../calm/ring';
 import { StateLabel } from '../../calm/StateLabel';
-import { CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, COUNT, PRIMARY } from '../task/look';
+import { CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, COUNT, PRIMARY, QUIET } from '../task/look';
+import { ChatTab } from '../../task-tabs/chat/ChatTab';
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 /** The page's Web Locks (absent in a browser without them: each tab starts on its own). */
@@ -126,8 +128,12 @@ function StatusLines({ status }: { readonly status: HostedStatus }) {
   );
 }
 
+/** The state of the page: the start, or the running orchestrator. */
+type PageState = 'starting' | 'waiting' | 'failed' | 'running';
+
 /** The ring of the page's state word. */
-const STATE_RING: Readonly<Record<'starting' | 'waiting' | 'failed', RingKind>> = {
+const STATE_RING: Readonly<Record<PageState, RingKind>> = {
+  running: 'ok',
   starting: 'work',
   waiting: 'wait',
   failed: 'bad',
@@ -154,11 +160,6 @@ export function OrchestratorScreen() {
   const { t, error } = useI18n();
   const navigate = useNavigate();
   const location = useLocation();
-  // the address's search when a start ends (the start itself does not restart on a change of the tab)
-  const search = useRef(location.search);
-  useEffect(() => {
-    search.current = location.search;
-  }, [location.search]);
   const [start, setStart] = useState<Start>(FIRST);
   // counts the starts: a start is current until it ends, the page is left or a newer one begins
   const generation = useRef(0);
@@ -191,15 +192,14 @@ export function OrchestratorScreen() {
           setStart((last) => ({ ...last, held: outcome }));
           return;
         }
-        // the orchestrator's session runs: its task opens here, at the address of no organization, on "Claude Code"
-        // unless the address names a tab (an old link to the task, `shell/layout.tsx`)
+        // the orchestrator's session runs: the page shows it with its conversation, at the address of no organization
+        // (an address that names a tab of its task, as an old link to the task, shows the task page there)
         setStart((last) => ({ ...last, ready: { orgId: outcome.orgId, taskId: outcome.taskId } }));
-        if (!new URLSearchParams(search.current).has('tab')) navigate({ search: '?tab=terminal' }, { replace: true });
       },
       (caught: unknown) =>
         current() && setStart((last) => ({ ...last, failed: errorCode(caught), stopped: stopOf(caught) })),
     );
-  }, [app, navigate, t]);
+  }, [app, t]);
   // a further start ("Try again", "Continue now", a held start that goes on) begins from the first step
   const begin = useCallback(() => {
     setStart(FIRST);
@@ -252,6 +252,43 @@ export function OrchestratorScreen() {
   const active = useStore((state) => state.session.activeOrg, app.store);
   const back = active === null ? APP_START : startTarget(active);
 
+  // the design's orchestrator page (the prototype): the head with the state and its action, the card "Orchestrators"
+  // with the one orchestrator as a summary (no list to choose from), then the conversation - or, while it starts, the
+  // card of its start
+  const frame = (state: PageState, action: ReactNode, below: ReactNode) => {
+    const label = (testId: string) => (
+      <StateLabel label={t(`hosted.state.${state}`)} ring={STATE_RING[state]} code={state} testId={testId} />
+    );
+    return (
+      <main className={PAGE} data-testid="hosted.screen" data-state={state}>
+        <header className="flex min-w-0 flex-wrap items-center gap-4 md:-mb-2" data-testid="hosted.head">
+          <h1 className={`${PAGE_TITLE} mr-auto`} data-testid="hosted.title">
+            {t('hosted.title')}
+          </h1>
+          <div className="flex min-w-0 flex-wrap items-center gap-4">
+            {label('hosted.state')}
+            {action}
+          </div>
+        </header>
+        <section className={CARD} aria-labelledby="hosted-list" data-testid="hosted.orchestrators">
+          <div className={CARD_HEAD}>
+            <h2 id="hosted-list" className={CARD_TITLE}>
+              {t('hosted.list')}
+            </h2>
+            <span className={COUNT}>1</span>
+          </div>
+          <div className="flex min-w-0 flex-col gap-2 px-2 pb-4">
+            <p className="flex min-h-11 min-w-0 items-center gap-2 rounded-lg px-2" data-testid="hosted.summary">
+              <b className="min-w-0 flex-1 truncate font-semibold">{t('hosted.task.title')}</b>
+              {label('hosted.summary.state')}
+            </p>
+          </div>
+        </section>
+        {below}
+      </main>
+    );
+  };
+
   if (start.ready !== null) {
     const { orgId, taskId } = start.ready;
     // a plain click on a link to the orchestrator's own task (an operation, a tab, a figure of its page) stays here:
@@ -265,95 +302,84 @@ export function OrchestratorScreen() {
       event.preventDefault();
       navigate(to);
     };
+    // an address that names a tab of the task ("Claude Code", an operation, an old link to the task) shows the task
+    // page there; the page itself is the design's: the orchestrator and its conversation (the task's chat)
+    const tabbed = new URLSearchParams(location.search).has('tab');
     return (
       <div className="contents" onClickCapture={stay} data-testid="hosted.task-frame">
-        <TaskScreen taskId={taskId} back={back} />
+        {tabbed ? (
+          <TaskScreen taskId={taskId} back={back} />
+        ) : (
+          frame(
+            'running',
+            <Link className={QUIET} to={{ search: '?tab=terminal' }} data-testid="hosted.terminal">
+              {t('hosted.terminal')}
+            </Link>,
+            <div className="min-w-0" data-testid="hosted.conversation">
+              <ChatTab orgId={orgId} taskId={taskId} />
+            </div>,
+          )
+        )}
       </div>
     );
   }
   const shown = start.held?.held ?? start.status;
   // the state of the page in one word with its ring (the design's head): starting, waiting for the person or the
   // platform, or failed
-  const state = start.failed !== null ? 'failed' : start.held !== null ? 'waiting' : 'starting';
-  const label = (testId: string) => (
-    <StateLabel label={t(`hosted.state.${state}`)} ring={STATE_RING[state]} code={state} testId={testId} />
-  );
-  return (
-    // the design's orchestrator page: the head with the state and its one action, the card "Orchestrators" with the
-    // one orchestrator as a summary (no list to choose from), then the card of its start in place of the conversation
-    <main className={PAGE} data-testid="hosted.screen">
-      <header className="flex min-w-0 flex-wrap items-center gap-4 md:-mb-2" data-testid="hosted.head">
-        <h1 className={`${PAGE_TITLE} mr-auto`} data-testid="hosted.title">
-          {t('hosted.title')}
-        </h1>
-        <div className="flex min-w-0 flex-wrap items-center gap-4">
-          {label('hosted.state')}
-          {start.failed !== null ? (
-            <button type="button" className={PRIMARY} onClick={begin} data-testid="hosted.retry">
-              {t('hosted.retry')}
-            </button>
-          ) : (
-            start.held?.held.resumable === true && (
-              <button type="button" className={PRIMARY} onClick={begin} data-testid="hosted.resume">
-                {t('hosted.resume')}
-              </button>
-            )
-          )}
-        </div>
-      </header>
-      <section className={CARD} aria-labelledby="hosted-list" data-testid="hosted.orchestrators">
-        <div className={CARD_HEAD}>
-          <h2 id="hosted-list" className={CARD_TITLE}>
-            {t('hosted.list')}
-          </h2>
-          <span className={COUNT}>1</span>
-        </div>
-        <div className="flex min-w-0 flex-col gap-2 px-2 pb-4">
-          <p className="flex min-h-11 min-w-0 items-center gap-2 rounded-lg px-2" data-testid="hosted.summary">
-            <b className="min-w-0 flex-1 truncate font-semibold">{t('hosted.task.title')}</b>
-            {label('hosted.summary.state')}
-          </p>
-        </div>
-      </section>
-      <section className={CARD} aria-labelledby="hosted-start" data-testid="hosted.start">
-        <div className={CARD_HEAD}>
-          <h2 id="hosted-start" className={CARD_TITLE}>
-            {t('hosted.label')}
-          </h2>
-        </div>
-        <div className={CARD_BODY}>
-          {start.failed === null ? (
-            <div
-              role="status"
-              className="flex flex-col gap-1"
-              data-testid={start.held === null ? 'hosted.progress' : 'hosted.held'}
-              data-step={start.step}
-            >
-              {start.held === null && (
-                <p className="text-sm text-gray-700" data-testid="hosted.step">
-                  {t(`hosted.step.${start.step}`)}
-                </p>
-              )}
-              {shown !== null && <StatusLines status={shown} />}
-            </div>
-          ) : (
-            <div
-              role={start.stopped === null ? 'alert' : 'status'}
-              className="flex flex-col gap-2 text-sm"
-              data-testid="hosted.error"
-              data-code={start.failed}
-              data-stop={start.stopped ?? undefined}
-            >
-              <p className="font-semibold">
-                {start.stopped === null ? error(start.failed).title : t(`hosted.stop.${start.stopped}.title`)}
+  const state: PageState = start.failed !== null ? 'failed' : start.held !== null ? 'waiting' : 'starting';
+  const action =
+    start.failed !== null ? (
+      <button type="button" className={PRIMARY} onClick={begin} data-testid="hosted.retry">
+        {t('hosted.retry')}
+      </button>
+    ) : (
+      start.held?.held.resumable === true && (
+        <button type="button" className={PRIMARY} onClick={begin} data-testid="hosted.resume">
+          {t('hosted.resume')}
+        </button>
+      )
+    );
+  return frame(
+    state,
+    action,
+    <section className={CARD} aria-labelledby="hosted-start" data-testid="hosted.start">
+      <div className={CARD_HEAD}>
+        <h2 id="hosted-start" className={CARD_TITLE}>
+          {t('hosted.label')}
+        </h2>
+      </div>
+      <div className={CARD_BODY}>
+        {start.failed === null ? (
+          <div
+            role="status"
+            className="flex flex-col gap-1"
+            data-testid={start.held === null ? 'hosted.progress' : 'hosted.held'}
+            data-step={start.step}
+          >
+            {start.held === null && (
+              <p className="text-sm text-gray-700" data-testid="hosted.step">
+                {t(`hosted.step.${start.step}`)}
               </p>
-              <p className="text-gray-700">
-                {start.stopped === null ? error(start.failed).body : t(`hosted.stop.${start.stopped}.body`)}
-              </p>
-            </div>
-          )}
-        </div>
-      </section>
-    </main>
+            )}
+            {shown !== null && <StatusLines status={shown} />}
+          </div>
+        ) : (
+          <div
+            role={start.stopped === null ? 'alert' : 'status'}
+            className="flex flex-col gap-2 text-sm"
+            data-testid="hosted.error"
+            data-code={start.failed}
+            data-stop={start.stopped ?? undefined}
+          >
+            <p className="font-semibold">
+              {start.stopped === null ? error(start.failed).title : t(`hosted.stop.${start.stopped}.title`)}
+            </p>
+            <p className="text-gray-700">
+              {start.stopped === null ? error(start.failed).body : t(`hosted.stop.${start.stopped}.body`)}
+            </p>
+          </div>
+        )}
+      </div>
+    </section>,
   );
 }
