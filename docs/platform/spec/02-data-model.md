@@ -1656,8 +1656,7 @@ Indexes `row_history_table` (`table_name`,`changed_at`), `row_history_sel` (`sel
 row of a credential record, through which a cascade child finds the record's owner).
 Each table of `HISTORY` has an
 AFTER trigger `<table>_history` (`UPDATE OR DELETE`; `device_presence` only `UPDATE`, as `0095_device_presence_kept`
-keeps the row itself; `task` and `work_start` only `UPDATE`, as the hub deletes neither; `session` an `UPDATE` trigger
-`session_history` and a `DELETE` trigger `session_history_delete`; `credential` BEFORE `UPDATE OR DELETE`, so its history row exists before the cascade removes
+keeps the row itself; `credential` BEFORE `UPDATE OR DELETE`, so its history row exists before the cascade removes
 its children) that runs `hub.keep_row()` with six comma-separated arguments, and an optional seventh: 0 the selection kinds (a kind,
 `=<column>` for the kind in that column with `cred` → the owner (`org` or `user`) and `platform` → `hub`, `owner` for
 `org` when the ID is an organization's, else `user`, or `credential` for the owner of the credential record the ID
@@ -1668,6 +1667,7 @@ row only when one of them changed; empty: every column), 5 the digested columns,
 `20261212095639_row_history_bumps`) the bump columns: a time the writer sets anew with every write - an update whose
 changed kept columns are all bump columns writes no row, any other change keeps the bump columns' old values with the
 rest.
+The triggers of `task` and `work_start` fire only on `UPDATE`, as the hub deletes neither a task nor a work VM start.
 Only `dfx_issuer` (`announced_at`) and `personal_rules_use` (`set_at`) pass it.
 `vm.state_at` is no bump column
 (its version keeps the time a VM entered its state), and neither is `set_at` of `subscription_use` and `mailbox_use`
@@ -1681,6 +1681,8 @@ Tables with two triggers: `credential`
 (`credential_history_rules` for `personal_rules`, kept whole and sealed; `credential_history` for every other kind,
 without `ct`) and `device` (`device_history`; `device_history_platform` for a platform device,
 whose `kem_pub`, `sig_pub`, `state` and `certified_seq` are not watched because the platform log keeps them).
+`session` has two triggers as well: `session_history` on `UPDATE` and `session_history_delete` on `DELETE`.
+`task` has one trigger per group of watched columns: `task_history`, `task_history_workflow`, `task_history_tree`, `task_history_rank`, `task_history_time`, `task_history_sprint` and `task_history_dates`.
 `scope_epoch` is kept for `scope = 'cred'` only.
 
 The tables of `HISTORY`, with excluded (–), watched (w) and digested (#) columns where there are any: `quota_snapshot`
