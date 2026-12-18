@@ -20,7 +20,6 @@ from agent_hub import features
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import executor
 from agent_hub.prflow import jobs, store
-from agent_hub.prflow.assessors import Unassessed
 from agent_hub.prflow.plan import Assessment, intent_key
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import HEAD, pull, repo_id, set_pull
@@ -46,9 +45,10 @@ class Clean:
 @pytest.fixture(autouse=True)
 def _shadow() -> Iterator[None]:
     jobs._after[0] = store.FIRST
+    shipped = jobs.ASSESSOR[0]
     jobs.ASSESSOR[0] = Clean()
     yield
-    jobs.ASSESSOR[0] = Unassessed()
+    jobs.ASSESSOR[0] = shipped
 
 
 def _sweep(checkpoints: Checkpoints, switches: features.Switches = BOTH) -> dict[str, int]:

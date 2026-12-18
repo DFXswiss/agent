@@ -23,6 +23,10 @@ pass goes on with the next one. Off, the job reads and writes nothing.
 While the switch `hub_pr_merge_handoff` is on as well (step 4 of ADR-1661), the merge requests a decision has just
 recorded enter the hub's merge queue of ADR-1660 (`handoff`), in the same transaction; the pass counts each outcome as
 `handoff:<outcome>`. The queue's executor revalidates every request and merges nothing while it is off.
+
+While the switch `hub_pr_live` is on and the hub holds its writer (`live.WRITER`, step 5 of ADR-1661), the intents are
+recorded in the mode `live`, and the job `prflow.live` carries out their GitHub writes; otherwise in the mode `shadow`,
+which nothing carries out.
 """
 
 from __future__ import annotations
@@ -33,7 +37,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
-from agent_hub.features import HUB_PR_MERGE_HANDOFF, HUB_PR_ORCHESTRATION
+from agent_hub.features import HUB_PR_LIVE, HUB_PR_MERGE_HANDOFF, HUB_PR_ORCHESTRATION
 from agent_hub.jobs import Job
 from agent_hub.pulls import core_repos
 
@@ -85,10 +89,11 @@ def decide(
     budget: int,
     assessor: Assessor,
     handed: list[str] | None = None,
+    mode: str = store.SHADOW,
 ) -> tuple[str, int, int]:
-    """One pull request (module docstring, steps 1 to 4): its outcome, the intents recorded and the writes planned.
-    With `handed` (step 4 of ADR-1661, the switch `hub_pr_merge_handoff`), the merge requests just recorded go to the
-    merge queue (`handoff.hand_over`) and their outcomes are appended to it."""
+    """One pull request (module docstring, steps 1 to 4): its outcome, the intents recorded in `mode` and the writes
+    planned. With `handed` (step 4 of ADR-1661, the switch `hub_pr_merge_handoff`), the merge requests just recorded go
+    to the merge queue (`handoff.hand_over`) and their outcomes are appended to it."""
     pull = store.read_pull(connection, repo_id, number)
     if pull is None:
         return "gone", 0, 0
@@ -107,7 +112,7 @@ def decide(
         assessment, outcome = None, "stale_assessment"
     done = store.read_done(connection, pull)
     planned = plan.plan(pull.view, assessment, chain, done, now=now, budget=budget)
-    added = store.record_new(connection, pull, planned.intents, now)
+    added = store.record_new(connection, pull, planned.intents, now, mode)
     if handed is not None:
         handed.extend(handoff.hand_over(connection, pull, added, now))
     writes = sum(1 for intent in planned.intents if intent.kind in plan.WRITES)
@@ -127,6 +132,8 @@ def sweep(context: Any) -> dict[str, int]:
     counted: dict[str, int] = {}
     budget = WRITE_BUDGET
     handing = context.config.features.enabled(HUB_PR_MERGE_HANDOFF)
+    writing = context.config.features.enabled(HUB_PR_LIVE) and live.WRITER[0].available()
+    mode = store.LIVE if writing else store.SHADOW
     for repo_id, number in [*opened, *ended]:
         handed: list[str] | None = [] if handing else None
         try:
@@ -140,6 +147,7 @@ def sweep(context: Any) -> dict[str, int]:
                     budget=budget,
                     assessor=ASSESSOR[0],
                     handed=handed,
+                    mode=mode,
                 )
         except Exception:  # one pull request's failure is logged and never stops the others' decisions
             LOG.exception("prflow.shadow repo=%s number=%d failed", repo_id, number)

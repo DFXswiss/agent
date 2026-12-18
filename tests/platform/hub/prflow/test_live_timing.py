@@ -40,7 +40,7 @@ def test_the_pending_read_of_the_live_job_stays_within_100_ms(
     owner.execute(
         "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
         " SELECT gen_random_uuid(), %s, %s, 1 + n %% 3000, lpad(to_hex(n), 40, '0'), 'status',"
-        " encode(sha256(('i' || n)::bytea), 'hex'), 'shadow', '{}',"
+        " encode(sha256(('i' || n)::bytea), 'hex'), 'live', '{}',"
         " CASE WHEN n <= %s THEN %s::timestamptz ELSE %s::timestamptz END"
         " FROM generate_series(1, %s::integer) AS n",
         (ORG, repo, OLD, now - timedelta(days=3), now - timedelta(minutes=10), OLD + RUN + PENDING),

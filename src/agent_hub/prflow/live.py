@@ -2,13 +2,18 @@
 
 Every `LIVE_INTERVAL_SECONDS` while the switches `hub_pr_orchestration` and `hub_pr_live` are on and the hub's writer
 is available (`WRITER`), one pass takes at most `LIVE_LIMIT` recorded intents that are a GitHub write of the hub
-(`plan.WRITES`: `status`, `ready`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`), recorded within
-`LIVE_WINDOW` and not yet run (`hub.core_pull_intent_run`), oldest first. Each one, in a transaction of its own:
+(`plan.WRITES`: `status`, `ready`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`), recorded in
+the mode `live` within `LIVE_WINDOW` and not yet run (`hub.core_pull_intent_run`), oldest first. An intent recorded in
+the mode `shadow` is never carried out: the shadow job records `live` only while `hub_pr_live` is on and the writer is
+available (`jobs.sweep`), so a head planned before keeps its shadow record and is written from its next change. Each
+one, in a transaction of its own:
 
-1. takes the hub's advisory lock of its key without waiting (another hub process that holds it carries it out);
-2. revalidates it against the reader's newest row of the pull request: an intent of another head than the current one,
-   or of a pull request that is no longer open, is `stale` - except `ci_cancel`, which is made for exactly a head the
-   pull request left or a closed pull request;
+1. takes the hub's advisory lock of its key without waiting (another hub process that holds it carries it out) and,
+   holding it, skips the intent when another process recorded its run since the pending read;
+2. revalidates it against the reader's newest row of the pull request, in a repository still listed and coordinated:
+   an intent of another head than the current one, or of a pull request that is no longer open, is `stale`; a
+   `ci_cancel`, made for exactly a head the pull request left or a closed pull request, is `stale` the other way round,
+   once the pull request is open at that head again;
 3. hands it to the writer and records the outcome once: `done`, `refused:<code>` (`WriteRefused`) or `failed` (any
    other error, logged with the key). A recorded outcome is never run again; the next head is planned and recorded
    anew.
@@ -52,14 +57,15 @@ FAILURE_MARKS = ("held:", "defects", "failed", "refused", "not_a_route", "back_m
 
 _PENDING = (
     "SELECT i.org_id, i.repo_id, i.number, i.head_sha, i.kind, i.key, i.detail FROM hub.core_pull_intent i"
-    " WHERE i.recorded_at > %s AND i.kind = ANY(%s)"
+    " WHERE i.recorded_at > %s AND i.kind = ANY(%s) AND i.mode = 'live'"
     " AND NOT EXISTS (SELECT 1 FROM hub.core_pull_intent_run r WHERE r.org_id = i.org_id AND r.key = i.key)"
     " ORDER BY i.recorded_at, i.id LIMIT %s"
 )
 _PULL = (
     "SELECT r.full_name, p.state, p.head_sha, p.head FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
-    " WHERE p.repo_id = %s AND p.number = %s"
+    " WHERE p.repo_id = %s AND p.number = %s AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
 )
+_RAN = "SELECT 1 FROM hub.core_pull_intent_run WHERE org_id = %s AND key = %s"
 _RUN = (
     "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, %s)"
     " ON CONFLICT (org_id, key) DO NOTHING"
@@ -130,7 +136,8 @@ _DRAFT = "mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: 
 class GitHubWriter:
     """The writer over the hub's write installation (module docstring). `light` names the light workflow files of each
     repository (`owner/name` in lower case) that a dispatch starts with the inputs `head` and `pr`, as the CI gate of
-    ADR-902 dispatches them; a repository it does not name refuses a dispatch (`no_light_workflows`)."""
+    ADR-902 dispatches them, and the only runs a re-run starts again; a repository it does not name refuses both
+    (`no_light_workflows`)."""
 
     def __init__(self, call: Call, light: Mapping[str, Sequence[str]]) -> None:
         self._call = call
@@ -188,35 +195,56 @@ class GitHubWriter:
             if run.get("status") in _ACTIVE:
                 self._ok("POST", f"/repos/{write.repo}/actions/runs/{run.get('id')}/cancel")
 
-    def _rerun(self, write: Write) -> None:
-        for run in self._runs(write):
-            if run.get("status") == "completed" and run.get("conclusion") in _RERUN:
-                self._ok("POST", f"/repos/{write.repo}/actions/runs/{run.get('id')}/rerun-failed-jobs")
-
-    def _dispatch(self, write: Write) -> None:
+    def _files(self, write: Write) -> tuple[str, ...]:
         files = self._light.get(write.repo.lower())
         if not files:
             raise WriteRefused("no_light_workflows")
+        return files
+
+    def _rerun(self, write: Write) -> None:
+        # only the light checks: a heavy suite, the guard or a release workflow starts only by hand (ADR-902)
+        paths = {f".github/workflows/{name}" for name in self._files(write)}
+        for run in self._runs(write):
+            light = run.get("path") in paths
+            if light and run.get("status") == "completed" and run.get("conclusion") in _RERUN:
+                self._ok("POST", f"/repos/{write.repo}/actions/runs/{run.get('id')}/rerun-failed-jobs")
+
+    def _dispatch(self, write: Write) -> None:
+        files = self._files(write)
         body: dict[str, Any] = {"ref": write.head_ref, "inputs": {"head": write.head_sha, "pr": str(write.number)}}
         for name in files:
             self._ok("POST", f"/repos/{write.repo}/actions/workflows/{name}/dispatches", body)
 
 
+def _revalidated(connection: Any, row: Sequence[Any]) -> Write | None:
+    """The write of a pending row against the reader's newest row (module docstring, step 2); None when it is stale."""
+    _, repo_id, number, head_sha, kind, _, detail = row
+    pull = connection.execute(_PULL, (repo_id, number)).fetchone()
+    if pull is None:
+        return None
+    full_name, state, current, head_ref = pull
+    at_head = state == "open" and current == head_sha
+    # a cancellation is for a head the pull request left or a closed one: stale once it is open at that head again
+    if at_head == (kind == "ci_cancel"):
+        return None
+    return Write(str(full_name), int(number), str(head_ref), str(head_sha), str(kind), dict(detail))
+
+
 def _outcome(connection: Any, row: Sequence[Any], writer: Writer) -> str | None:
     """Revalidate and carry out one recorded intent (module docstring, steps 1 to 3); None when another process holds
     its lock."""
-    org, repo_id, number, head_sha, kind, key, detail = row
+    org, key = row[0], row[5]
     locked = connection.execute("SELECT pg_try_advisory_xact_lock(%s, hashtext(%s))", (LOCK, key)).fetchone()
     if not locked or not locked[0]:
         return None
-    pull = connection.execute(_PULL, (repo_id, number)).fetchone()
-    if pull is None:
-        return "stale"
-    full_name, state, current, head_ref = pull
-    if kind != "ci_cancel" and (state != "open" or current != head_sha):
+    # another process may have carried it out and committed between the pending read and this lock
+    if connection.execute(_RAN, (org, key)).fetchone() is not None:
+        return None
+    write = _revalidated(connection, row)
+    if write is None:
         return "stale"
     try:
-        writer.write(Write(str(full_name), int(number), str(head_ref), str(head_sha), str(kind), dict(detail)))
+        writer.write(write)
     except WriteRefused as refused:
         return f"refused:{refused.code}"
     except Exception:  # an error the writer did not name is recorded as `failed` and never stops the pass

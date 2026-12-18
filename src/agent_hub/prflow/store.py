@@ -8,12 +8,16 @@
   never `tied`. `conflict` is GitHub's `conflict` for exactly the current head and base (`mergeable_current`). `fork`
   comes from the hub's own facts of the head (`hub.core_pull_facts`, ADR-1316 P5); without facts of exactly this head
   it is unknown and counts as a fork, so nothing is dispatched or cancelled on a guess. `previous_head` is the head of
-  the newest intent recorded for another head of the pull request.
-- `read_done`: what the hub recorded for the view's head (`plan.Done`). In the shadow a recorded intent counts as
-  carried out when it was recorded, since nothing carries it out: `dispatched_at` and `rerun_at` are the times of the
-  newest `ci_dispatch`/`ci_recover` and `ci_rerun`. `light_seen` is the reader's CI state of the head (any run).
-- `record`: the planned intents, once per key and organization (`INSERT ... ON CONFLICT DO NOTHING`); the number of new
-  rows.
+  the newest intent recorded for another head while it was current - every intent but a `ci_cancel`, which a pass
+  records for the head it left at the same instant as the new head's intents, so their order would be a guess.
+- `read_done`: what the hub recorded for the view's head (`plan.Done`). An intent of the mode `shadow` counts as
+  carried out when it was recorded, since nothing carries it out; one of the mode `live` (ADR-1661 step 5) only once
+  `prflow.live` recorded its run `done`, at the time of that run. `dispatched_at` and `rerun_at` are those times of the
+  newest `ci_dispatch`/`ci_recover` and `ci_rerun`; the transitions and statuses count as recorded, so a write that
+  failed is not planned again for the same head. `light_seen`: the reader keeps a check run of the head
+  (`hub.core_check`); a commit status - the hub's own `agent/hub` among them - is no run.
+- `record`: the planned intents in a mode (`SHADOW` or `LIVE`), once per key and organization
+  (`INSERT ... ON CONFLICT DO NOTHING`); the number of new rows.
 
 Every statement reads or writes one pull request through an index, or at most `limit` candidates; none takes a lock
 a request waits for (ADR-1191 section 3). The rows hold metadata only (the migration `20261218175158_pr_flow_intent`).
@@ -41,7 +45,10 @@ ENDED_WINDOW = timedelta(hours=1)
 """How long after its close a pull request is still planned, so its runs are cancelled once."""
 KEYS_LIMIT = 500
 """The most keys `read_done` reads for one pull request: a head gets a few dozen intents at most."""
-MODE = "shadow"
+SHADOW = "shadow"
+"""The mode of an intent that stays a record (ADR-1661 step 2)."""
+LIVE = "live"
+"""The mode of an intent `prflow.live` carries out (ADR-1661 step 5)."""
 
 _OPEN = (
     "SELECT p.repo_id, p.number FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
@@ -58,18 +65,22 @@ _ENDED = (
 _PULL = (
     "SELECT p.org_id, r.full_name, r.alias, p.head_sha, p.base, p.head, p.state, p.draft, p.labels, p.updated_at,"
     " p.mergeable = 'conflict' AND p.mergeable_current AND p.mergeable_head_sha = p.head_sha,"
-    " p.ci <> 'none',"
+    " EXISTS (SELECT 1 FROM hub.core_check c WHERE c.repo_id = p.repo_id AND c.head_sha = p.head_sha"
+    "   AND c.kind = 'check_run'),"
     " (SELECT (f.facts->>'fork')::boolean FROM hub.core_pull_facts f"
     "   WHERE f.repo_id = p.repo_id AND f.number = p.number AND f.head_sha = p.head_sha),"
     " (SELECT i.head_sha FROM hub.core_pull_intent i WHERE i.repo_id = p.repo_id AND i.number = p.number"
-    "   AND i.head_sha <> p.head_sha ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1)"
+    "   AND i.head_sha <> p.head_sha AND i.kind <> 'ci_cancel' ORDER BY i.recorded_at DESC, i.id DESC LIMIT 1)"
     " FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
     " WHERE p.repo_id = %s AND p.number = %s AND r.unlisted_at IS NULL AND r.coordinated AND r.full_name IS NOT NULL"
 )
 _DONE = (
-    "SELECT key, kind, head_sha, detail, recorded_at FROM hub.core_pull_intent"
-    " WHERE repo_id = %s AND number = %s AND head_sha = ANY(%s) AND org_id = %s"
-    " ORDER BY recorded_at, id LIMIT %s"
+    "SELECT i.key, i.kind, i.head_sha, i.detail,"
+    " CASE WHEN i.mode = 'shadow' THEN i.recorded_at WHEN r.outcome = 'done' THEN r.ran_at END"
+    " FROM hub.core_pull_intent i"
+    " LEFT JOIN hub.core_pull_intent_run r ON r.org_id = i.org_id AND r.key = i.key"
+    " WHERE i.repo_id = %s AND i.number = %s AND i.head_sha = ANY(%s) AND i.org_id = %s"
+    " ORDER BY i.recorded_at, i.id LIMIT %s"
 )
 _RECORD = (
     "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail, recorded_at)"
@@ -135,8 +146,8 @@ def read_done(connection: Connection[Any], pull: Pull) -> Done:
     rows = connection.execute(_DONE, (pull.repo_id, view.number, heads, pull.org_id, KEYS_LIMIT)).fetchall()
     keys = frozenset(str(row[0]) for row in rows)
     own = [row for row in rows if row[2] == view.head_sha]
-    dispatched = [row[4] for row in own if row[1] in ("ci_dispatch", "ci_recover")]
-    reruns = [row[4] for row in own if row[1] == "ci_rerun"]
+    dispatched = sorted(row[4] for row in own if row[1] in ("ci_dispatch", "ci_recover") and row[4] is not None)
+    reruns = sorted(row[4] for row in own if row[1] == "ci_rerun" and row[4] is not None)
     transitions = [row[1] for row in own if row[1] in ("ready", "draft_hold")]
     statuses = [row[3] for row in own if row[1] == "status"]
     status = statuses[-1].get("description") if statuses else None
@@ -154,13 +165,17 @@ def read_done(connection: Connection[Any], pull: Pull) -> Done:
     )
 
 
-def record(connection: Connection[Any], pull: Pull, intents: Sequence[Intent], now: datetime) -> int:
+def record(
+    connection: Connection[Any], pull: Pull, intents: Sequence[Intent], now: datetime, mode: str = SHADOW
+) -> int:
     """The intents, each once per key (module docstring); the number of new rows."""
-    return len(record_new(connection, pull, intents, now))
+    return len(record_new(connection, pull, intents, now, mode))
 
 
-def record_new(connection: Connection[Any], pull: Pull, intents: Sequence[Intent], now: datetime) -> list[Intent]:
-    """The intents, each once per key (module docstring); those that were new, in their order."""
+def record_new(
+    connection: Connection[Any], pull: Pull, intents: Sequence[Intent], now: datetime, mode: str = SHADOW
+) -> list[Intent]:
+    """The intents in `mode`, each once per key (module docstring); those that were new, in their order."""
     added: list[Intent] = []
     for intent in intents:
         cursor = connection.execute(
@@ -173,7 +188,7 @@ def record_new(connection: Connection[Any], pull: Pull, intents: Sequence[Intent
                 intent.head_sha,
                 intent.kind,
                 intent.key,
-                MODE,
+                mode,
                 json.dumps(dict(intent.detail), sort_keys=True),
                 now,
             ),

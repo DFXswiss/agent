@@ -35,14 +35,28 @@ def test_a_draft_that_meets_every_condition_may_become_ready() -> None:
 
 def test_the_reviews_checks_and_holds_map_to_the_planner_s_words() -> None:
     found = facts.assessment_of(
-        replace(CLASSED, review1="defects", review2="n_a", checks="pending", draft_hold="person"), NOW
+        replace(CLASSED, review1="defects", review2="n_a", checks="pending", draft_hold="held"), NOW
     )
     assert (found.review1, found.review2, found.light) == ("defects", "missing", "pending")
-    assert found.holds == ("draft_hold:person",)
+    assert found.holds == ("draft_hold:held",)
     assert not found.merge_allowed
-    assert facts.assessment_of(replace(CLASSED, checks="failure"), NOW).light == "failed"
-    assert facts.assessment_of(replace(CLASSED, checks="none"), NOW).light == "missing"
     assert facts.assessment_of(replace(CLASSED, review1="missing"), NOW).review1 == "missing"
+
+
+def test_light_follows_the_gate_s_facts_not_every_check() -> None:
+    red = replace(CLASSED, checks="failure", red_checks=True)
+    assert facts.assessment_of(red, NOW).light == "failed"
+    # a required workflow without a run makes `checks` pending; the light checks are missing, so they are dispatched
+    assert facts.assessment_of(replace(CLASSED, checks="pending", light_missing=True), NOW).light == "missing"
+    # only the verdict on A38 is red: no light check failed, so nothing is re-run
+    assert facts.assessment_of(replace(CLASSED, checks="failure", red_checks=False), NOW).light == "pending"
+    assert facts.assessment_of(replace(CLASSED, checks="none"), NOW).light == "pending"
+
+
+def test_an_unread_timeline_is_no_hold_and_sends_nothing_back_to_draft() -> None:
+    for state in ("unavailable", "pending"):
+        found = facts.assessment_of(replace(CLASSED, draft_hold=state), NOW)
+        assert (found.holds, found.merge_allowed) == ((), False)
 
 
 def test_a_head_in_no_class_is_not_merged_unattended() -> None:

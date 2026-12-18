@@ -23,7 +23,7 @@ from psycopg_pool import ConnectionPool
 
 from agent_hub import features
 from agent_hub.crypto.ids import uuid7
-from agent_hub.prflow import jobs, store
+from agent_hub.prflow import jobs, live, store
 from agent_hub.prflow.assessors import Unassessed
 from agent_hub.prflow.plan import Assessment
 from agent_hub.prflow.routes import Chain
@@ -45,9 +45,10 @@ def _fresh(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Every test starts a cycle with the default assessor and the invented chains."""
     jobs._after[0] = store.FIRST
     monkeypatch.setattr(jobs, "chains", lambda entries=None: CHAINS)
+    shipped = jobs.ASSESSOR[0]
     jobs.ASSESSOR[0] = Unassessed()
     yield
-    jobs.ASSESSOR[0] = Unassessed()
+    jobs.ASSESSOR[0] = shipped
 
 
 def _context(pool: Pool, clock: FixedClock, switches: features.Switches = ON) -> Any:
@@ -179,6 +180,29 @@ def test_a_moved_head_cancels_the_head_it_left_once(
     assert kinds == [("status", HEAD), ("ci_cancel", HEAD), ("status", NEXT)]
 
 
+def test_a_second_move_cancels_the_head_just_left_whatever_the_order_of_ids(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """A pass records the cancellation of the left head and the new head's intents at the same instant; the previous
+    head is never taken from that cancellation, so the second move still cancels the head it left."""
+    repo = _repo(owner)
+    third = "c" * 40
+    _pull(owner, repo, 7, head=NEXT)
+    for kind, head, ident in (("status", NEXT, UUID(int=1)), ("ci_cancel", HEAD, UUID(int=2))):
+        owner.execute(
+            "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
+            " recorded_at) VALUES (%s, %s, %s, 7, %s, %s, %s, 'shadow', '{}', %s)",
+            (ident, ORG, repo, head, kind, f"{ident.int:064x}", FIXED),
+        )
+    _move(owner, repo, 7, third, FIXED + timedelta(minutes=1))
+    _facts(owner, repo, 7, third, fork=False)
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    assert pull.view.previous_head == NEXT
+    jobs.sweep(_context(hub_pool, clock))
+    assert ("ci_cancel", NEXT) in [(kind, head) for kind, head, _ in _intents(owner)]
+
+
 def test_an_unknown_fork_state_cancels_nothing(
     hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
 ) -> None:
@@ -225,6 +249,86 @@ def test_review_orders_follow_the_assessment(hub_pool: Pool, owner: psycopg.Conn
     assert [kind for kind, _, _ in _intents(owner)] == ["review_1", "status", "ci_dispatch", "status"]
 
 
+class Available:
+    """A writer the hub holds (`live.Writer`); the shadow job only asks whether it is there."""
+
+    def available(self) -> bool:
+        return True
+
+    def write(self, write: Any) -> None:
+        raise AssertionError("the shadow job never writes")
+
+
+def _modes(owner: psycopg.Connection[Any]) -> list[tuple[str, str]]:
+    rows = owner.execute("SELECT kind, mode FROM hub.core_pull_intent ORDER BY recorded_at, kind").fetchall()
+    return [(str(row[0]), str(row[1])) for row in rows]
+
+
+def test_intents_are_live_only_while_the_switch_is_on_and_the_writer_is_there(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1661 step 5: `prflow.live` carries out only `live` intents, so a pass records them only when it may."""
+    live_on = features.Switches("dev", frozenset({features.HUB_PR_ORCHESTRATION, features.HUB_PR_LIVE}))
+    _pull(owner, _repo(owner), 7)
+    jobs.ASSESSOR[0] = Fixed(review2="missing", light="missing")
+    jobs.sweep(_context(hub_pool, clock, live_on))
+    assert {mode for _, mode in _modes(owner)} == {"shadow"}
+    monkeypatch.setattr(live, "WRITER", [Available()])
+    _pull(owner, _repo(owner, OTHER), 8)
+    jobs.sweep(_context(hub_pool, clock, live_on))
+    rows = owner.execute("SELECT number, mode FROM hub.core_pull_intent").fetchall()
+    assert {(int(row[0]), str(row[1])) for row in rows} == {(7, "shadow"), (8, "live")}
+
+
+def test_a_live_dispatch_counts_from_its_run_not_from_its_record(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """A `live` intent is carried out once `prflow.live` ran it `done`, at that time; a `shadow` one when recorded."""
+    repo = _repo(owner)
+    _pull(owner, repo, 7)
+    jobs.ASSESSOR[0] = Fixed(review2="missing", light="missing")
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    with hub_pool.connection() as connection:
+        decided = jobs.decide(
+            connection, repo, 7, now=clock(), known=CHAINS, budget=10, assessor=jobs.ASSESSOR[0], mode=store.LIVE
+        )
+    assert decided[1] == 2
+    assert store.read_done(owner, pull).dispatched_at is None
+    key = owner.execute("SELECT key FROM hub.core_pull_intent WHERE kind = 'ci_dispatch'").fetchone()
+    assert key is not None
+    ran = FIXED + timedelta(seconds=30)
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, 'done', %s)",
+        (uuid7(), ORG, key[0], ran),
+    )
+    assert store.read_done(owner, pull).dispatched_at == ran
+
+
+def test_only_a_check_run_of_the_head_is_a_seen_light_check(owner: psycopg.Connection[Any]) -> None:
+    """The hub's own status `agent/hub` (or any status) never counts as a run, so a lost dispatch is still recovered."""
+    repo = _repo(owner)
+    _pull(owner, repo, 7)
+
+    def check(kind: str, name: str) -> None:
+        owner.execute(
+            "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, name, status, conclusion, github_id,"
+            " read_at) VALUES (%s, %s, %s, %s, %s, %s, 'completed', 'failure', 1, now())",
+            (uuid7(), ORG, repo, HEAD, kind, name),
+        )
+
+    def seen() -> bool:
+        pull = store.read_pull(owner, repo, 7)
+        assert pull is not None
+        return pull.light_seen
+
+    assert not seen()
+    check("status", "agent/hub")
+    assert not seen()
+    check("check_run", "check")
+    assert seen()
+
+
 def test_a_stale_assessment_is_dropped(hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock) -> None:
     _pull(owner, _repo(owner), 7)
     stale = Fixed()
@@ -262,8 +366,8 @@ def test_a_failing_decision_rolls_back_and_the_pass_goes_on(
     _pull(owner, repo, 8)
     recorded = store.record_new
 
-    def flaky(connection: Any, pull: store.Pull, intents: Any, now: datetime) -> list[Any]:
-        added = recorded(connection, pull, intents, now)
+    def flaky(connection: Any, pull: store.Pull, intents: Any, now: datetime, mode: str) -> list[Any]:
+        added = recorded(connection, pull, intents, now, mode)
         if pull.view.number == 7:
             raise RuntimeError("the write failed after the insert")
         return added
@@ -285,9 +389,11 @@ def test_unlisted_and_unchained_repositories_are_skipped(
     opened, _ = store.candidates(owner, 10, clock())
     owner.execute("UPDATE hub.core_repo SET unlisted_at = now() WHERE id = %s", (gone,))
     with hub_pool.connection() as connection:
-        assert jobs.decide(
-            connection, gone, 9, now=clock(), known=CHAINS, budget=10, assessor=jobs.ASSESSOR[0]
-        ) == ("gone", 0, 0)
+        assert jobs.decide(connection, gone, 9, now=clock(), known=CHAINS, budget=10, assessor=jobs.ASSESSOR[0]) == (
+            "gone",
+            0,
+            0,
+        )
     assert (gone, 9) in opened
 
 
@@ -305,7 +411,7 @@ def test_the_writer_may_only_read_and_insert(writer: psycopg.Connection[Any], ow
 
 @pytest.mark.parametrize(
     ("column", "value"),
-    [("kind", "merge"), ("key", "x" * 64), ("mode", "live"), ("head_sha", "A" * 40), ("detail", '"text"')],
+    [("kind", "merge"), ("key", "x" * 64), ("mode", "act"), ("head_sha", "A" * 40), ("detail", '"text"')],
 )
 def test_the_table_refuses_rows_out_of_form(owner: psycopg.Connection[Any], column: str, value: str) -> None:
     repo = _repo(owner)

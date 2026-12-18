@@ -178,15 +178,21 @@ The job of step 2 runs outside every request, each pull request in a statement o
 
 - The job's assessor is `agent_hub.prflow.facts.FactsAssessor`: the facts the hub's reader built for exactly the current head (`hub.core_pull_facts`, ADR-1316 P5), decided by the functions auto-merge decides with (`conditions.first_missing`, `conditions.ready_wanted`).
 - The facts count only while auto-merge itself may decide on them (`hubfacts.fresh`); otherwise there is no assessment and the job plans only what needs none.
-- The merge is allowed exactly when auto-merge would order it, so the orchestration never acts on facts the hub would not merge by; a head in no class and without a person's merge order stays a person's request through the Agent.
+- The merge is allowed when `first_missing` names nothing under the link's default conditions, with the switch and the merge account taken as given; a head in no class stays a person's request through the Agent.
+- A person's merge order, the link's own conditions, the workgroup's switch and the merge account are not read by the assessor: the executor of ADR-1660 revalidates every request against them before it merges.
+- `light` follows the facts the CI gate of ADR-902 decides by (`red_checks`, `light_missing`, `checks`), and only a person's hold (`draft_hold` `held`) is a hold; an unread timeline never sends a pull request back to draft.
+- The hub's own status `agent/hub` is no check of the head (`hubfacts.HUB_STATUS`), so the explanation never counts against the head it explains.
 - The decision engine of ADR-1658 keeps its own shadow comparison with these decisions; it replaces this assessor only after that comparison shows parity.
 
 ### Step 5: the hub carries out its recorded writes
 
 - The job `prflow.live` (`agent_hub.prflow.live`) runs while the switches `hub_pr_orchestration` and `hub_pr_live` are on (set in `src/agent_hub/features.json`) and the hub's writer is available.
-- It takes the recorded writes of the last hour without a run (`status`, `ready`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`), oldest first, each in a transaction of its own under the hub's advisory lock of its key.
-- It revalidates each against the reader's newest row: a write for another head or for a pull request no longer open is `stale`, except a cancellation, which is made for exactly such a head.
+- The shadow job records its intents in the mode `live` only while `hub_pr_live` is on and the writer is available; a `shadow` intent is never carried out, so a head planned before is written from its next change.
+- It takes the recorded `live` writes of the last hour without a run (`status`, `ready`, `draft_hold`, `ci_dispatch`, `ci_recover`, `ci_rerun`, `ci_cancel`), oldest first, each in a transaction of its own under the hub's advisory lock of its key, and skips one whose run another process recorded meanwhile.
+- It revalidates each against the reader's newest row in a repository still listed and coordinated: a write for another head or for a pull request no longer open is `stale`; a cancellation is `stale` the other way round, once the pull request is open at its head again.
 - It records each outcome once in `hub.core_pull_intent_run` (`done`, `stale`, `refused:<code>`, `failed`); a recorded write is never run again.
+- A `live` dispatch or re-run counts as carried out for the planner only from its `done` run, at the time of that run; a `shadow` one from its record.
+- A re-run starts only the red runs of the repository's light workflows again; a heavy suite, the guard or a release workflow starts only by hand (ADR-902).
 - The writer is the hub's own GitHub write installation; `GitHubWriter` carries a write out over one authenticated call of it and never holds a token, and the light workflows a dispatch starts are named with it per repository.
 - Until the owner provides that installation the writer is `Unconfigured`: the job reads and writes nothing.
 - A merge is never written by this job: a merge request goes to the single merge executor of ADR-1660 (step 4).

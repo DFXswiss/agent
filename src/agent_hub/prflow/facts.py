@@ -10,11 +10,16 @@ answer is None and the job plans only what needs no assessment.
 The mapping:
 
 - `review1`, `review2`: the facts' `clean` and `defects` as they are; anything else (`missing`, unknown) is `missing`.
-- `light`: the checks of the head - `success` passed, `failure` failed, `pending` pending, anything else missing.
-- `holds`: a person's hold (`draft_hold` other than `none`); every other unmet condition only keeps the merge from being
-  allowed.
+- `light`: the facts the CI gate of ADR-902 decides by - a check that failed but the verdicts on A38 (`red_checks`
+  exactly true) failed, a required workflow without any run of the head (`light_missing` exactly true) missing, every
+  check passed (`checks` `success`) passed, anything else pending. The hub's own status `agent/hub` is no check
+  (`hubfacts.HUB_STATUS`), so the orchestration's explanation never counts against the head it explains.
+- `holds`: a person's hold (`draft_hold` `held`) only; a timeline the reader could not read yet (`unavailable`,
+  `pending`) keeps the merge and Ready from being allowed but never sends a pull request back to draft.
 - `ready_allowed`, `merge_allowed`: `conditions.ready_wanted` and `conditions.first_missing` with the link's default
-  conditions (no extra approvals, checks or quiet time); a person's merge order or a class decides as in auto-merge.
+  conditions (no extra approvals, checks or quiet time), the switch and the merge account taken as given. A person's
+  merge order, the link's own conditions, the workgroup's switch and the merge account are not read here: the merge
+  queue's executor (ADR-1660) revalidates every request against them before it merges, and refuses what they refuse.
 
 The comparison with the decision engine of ADR-1658 (`agent_hub.mergepolicy`) stays the engine's shadow; this assessor
 reads only what auto-merge reads, so the orchestration never acts on facts the hub would not merge by.
@@ -37,23 +42,30 @@ _FACTS = (
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %s AND p.number = %s"
 )
-_LIGHT: dict[str, LightState] = {"success": "passed", "failure": "failed", "pending": "pending"}
 
 
 def _review(value: object) -> ReviewState:
     return "clean" if value == "clean" else "defects" if value == "defects" else "missing"
 
 
+def _light(facts: conditions.Facts) -> LightState:
+    if facts.red_checks is True:
+        return "failed"
+    if facts.light_missing is True:
+        return "missing"
+    return "passed" if facts.checks == "success" else "pending"
+
+
 def assessment_of(facts: conditions.Facts, now: datetime) -> Assessment:
     """The assessment of `facts` (module docstring, "The mapping")."""
     defaults = conditions.Conditions()
     missing = conditions.first_missing(facts, defaults, now, enabled=True, account=True)
-    holds = () if facts.draft_hold == "none" else (f"draft_hold:{facts.draft_hold}",)
+    holds = ("draft_hold:held",) if facts.draft_hold == "held" else ()
     return Assessment(
         head_sha=str(facts.head_sha),
         review1=_review(facts.review1),
         review2=_review(facts.review2),
-        light=_LIGHT.get(str(facts.checks), "missing"),
+        light=_light(facts),
         ready_allowed=conditions.ready_wanted(facts, defaults, now, missing),
         merge_allowed=missing is None,
         holds=holds,

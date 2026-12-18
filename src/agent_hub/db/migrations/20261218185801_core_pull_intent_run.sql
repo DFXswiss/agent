@@ -9,12 +9,19 @@
 --
 -- Metadata only (KONZEPT E-67): the key and a code, never a text of a person or of GitHub. The writer may only read
 -- and insert; the row is never changed or deleted (E-66), and `hub.keep_row()` keeps any change the owner makes.
+--
+-- `hub.core_pull_intent` gets the mode `live`: an intent the job `prflow.shadow` records while the switch
+-- `hub_pr_live` is on and the hub holds its writer. Only such an intent is carried out; a `shadow` intent stays a
+-- record and is never carried out.
+
+ALTER TABLE hub.core_pull_intent DROP CONSTRAINT core_pull_intent_mode_check;
+ALTER TABLE hub.core_pull_intent ADD CONSTRAINT core_pull_intent_mode_check CHECK (mode IN ('shadow', 'live'));
 
 CREATE TABLE hub.core_pull_intent_run (
   id       uuid        PRIMARY KEY,
   org_id   uuid        NOT NULL,
   key      text        NOT NULL CHECK (key ~ '^[0-9a-f]{{64}}$'),
-  outcome  text        NOT NULL CHECK (outcome ~ '^(done|stale|failed|refused:[a-z_]{{1,40}})$'),
+  outcome  text        NOT NULL CHECK (outcome ~ '^(done|stale|failed|refused:[a-z0-9_]{{1,40}})$'),
   ran_at   timestamptz NOT NULL
 );
 

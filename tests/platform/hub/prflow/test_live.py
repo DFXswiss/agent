@@ -108,22 +108,29 @@ def test_cancel_and_rerun_touch_only_the_runs_they_mean() -> None:
         "workflow_runs": [
             {"id": 1, "status": "in_progress"},
             {"id": 2, "status": "queued"},
-            {"id": 3, "status": "completed", "conclusion": "failure"},
-            {"id": 4, "status": "completed", "conclusion": "success"},
+            {"id": 3, "status": "completed", "conclusion": "failure", "path": ".github/workflows/pr-check.yml"},
+            {"id": 4, "status": "completed", "conclusion": "success", "path": ".github/workflows/pr-check.yml"},
+            {"id": 5, "status": "completed", "conclusion": "failure", "path": ".github/workflows/heavy-suite.yml"},
+            {"id": 6, "status": "completed", "conclusion": "timed_out", "path": ".github/workflows/static.yml"},
             "not a run",
         ]
     }
+    light = {REPO: ["pr-check.yml", "static.yml"]}
     fake = Fake({("GET", RUNS): (200, runs)})
     GitHubWriter(fake, {}).write(_write("ci_cancel"))
     assert [path for method, path, _ in fake.calls if method == "POST"] == [
         f"/repos/{REPO}/actions/runs/1/cancel",
         f"/repos/{REPO}/actions/runs/2/cancel",
     ]
+    # a re-run starts only the red light runs again, never a heavy suite (ADR-902)
     fake = Fake({("GET", RUNS): (200, runs)})
-    GitHubWriter(fake, {}).write(_write("ci_rerun"))
+    GitHubWriter(fake, light).write(_write("ci_rerun"))
     assert [path for method, path, _ in fake.calls if method == "POST"] == [
-        f"/repos/{REPO}/actions/runs/3/rerun-failed-jobs"
+        f"/repos/{REPO}/actions/runs/3/rerun-failed-jobs",
+        f"/repos/{REPO}/actions/runs/6/rerun-failed-jobs",
     ]
+    with pytest.raises(WriteRefused, match="no_light_workflows"):
+        GitHubWriter(Fake({("GET", RUNS): (200, runs)}), {}).write(_write("ci_rerun"))
     nothing = Fake({("GET", RUNS): (200, [])})
     GitHubWriter(nothing, {}).write(_write("ci_cancel"))
     assert len(nothing.calls) == 1
@@ -195,12 +202,14 @@ def _seed(owner: psycopg.Connection[Any], *, state: str = "open", head: str = HE
     return repo
 
 
-def _intent(owner: psycopg.Connection[Any], repo: UUID, kind: str, at: datetime, *, head: str = HEAD) -> str:
+def _intent(
+    owner: psycopg.Connection[Any], repo: UUID, kind: str, at: datetime, *, head: str = HEAD, mode: str = "live"
+) -> str:
     key = UUID(str(uuid7())).hex * 2
     owner.execute(
         "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
-        " recorded_at) VALUES (%s, %s, %s, 7, %s, %s, %s, 'shadow', %s, %s)",
-        (uuid7(), ORG, repo, head, kind, key, json.dumps({"description": "review1_missing"}), at),
+        " recorded_at) VALUES (%s, %s, %s, 7, %s, %s, %s, %s, %s, %s)",
+        (uuid7(), ORG, repo, head, kind, key, mode, json.dumps({"description": "review1_missing"}), at),
     )
     return key
 
@@ -215,12 +224,14 @@ def test_a_pass_carries_out_each_write_once(hub_pool: Pool, owner: psycopg.Conne
     ready = _intent(owner, repo, "ready", clock())
     review = _intent(owner, repo, "review_1", clock())
     old = _intent(owner, repo, "status", clock() - live.LIVE_WINDOW - timedelta(minutes=1))
+    shadow = _intent(owner, repo, "status", clock(), mode="shadow")
     writer = Recording()
     assert live.run_pass(hub_pool, clock(), writer) == {"done": 2}
     assert sorted(write.kind for write in writer.writes) == ["ready", "status"]
     assert _runs(owner) == {status: "done", ready: "done"}
     assert review not in _runs(owner)
     assert old not in _runs(owner)
+    assert shadow not in _runs(owner)
     assert live.run_pass(hub_pool, clock(), writer) == {}
     assert len(writer.writes) == 2
 
@@ -238,6 +249,64 @@ def test_a_moved_or_closed_pull_request_makes_its_writes_stale_but_cancels_its_o
     ready = _intent(owner, closed, "ready", clock())
     assert live.run_pass(hub_pool, clock(), writer) == {"stale": 1}
     assert _runs(owner)[ready] == "stale"
+
+
+def test_a_cancellation_of_the_head_the_open_pull_request_is_at_is_stale(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    """A `ci_cancel` made for a head the pull request left never cancels the runs once the branch is back at it."""
+    repo = _seed(owner)
+    cancel = _intent(owner, repo, "ci_cancel", clock())
+    writer = Recording()
+    assert live.run_pass(hub_pool, clock(), writer) == {"stale": 1}
+    assert (_runs(owner), writer.writes) == ({cancel: "stale"}, [])
+
+
+def test_a_write_of_a_repository_no_longer_listed_or_coordinated_is_stale(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    unlisted = _seed(owner)
+    owner.execute("UPDATE hub.core_repo SET unlisted_at = now() WHERE id = %s", (unlisted,))
+    first = _intent(owner, unlisted, "status", clock())
+    uncoordinated = _seed(owner, name="invented-org/uncoordinated")
+    owner.execute("UPDATE hub.core_repo SET coordinated = false WHERE id = %s", (uncoordinated,))
+    second = _intent(owner, uncoordinated, "status", clock())
+    writer = Recording()
+    assert live.run_pass(hub_pool, clock(), writer) == {"stale": 2}
+    assert (_runs(owner), writer.writes) == ({first: "stale", second: "stale"}, [])
+
+
+def test_a_write_another_process_carried_out_after_the_pending_read_is_not_written_again(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo = _seed(owner)
+    key = _intent(owner, repo, "status", clock())
+    taken = live._outcome
+
+    def other_process_first(connection: Any, row: Any, writer: Any) -> str | None:
+        owner.execute(
+            "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at)"
+            " VALUES (%s, %s, %s, 'done', now())",
+            (uuid7(), ORG, key),
+        )
+        return taken(connection, row, writer)
+
+    monkeypatch.setattr(live, "_outcome", other_process_first)
+    writer = Recording()
+    assert live.run_pass(hub_pool, clock(), writer) == {"locked": 1}
+    assert (_runs(owner), writer.writes) == ({key: "done"}, [])
+
+
+def test_a_refusal_of_github_is_recorded_once_with_its_status(
+    hub_pool: Pool, owner: psycopg.Connection[Any], clock: FixedClock
+) -> None:
+    repo = _seed(owner)
+    key = _intent(owner, repo, "status", clock())
+    refusing = Fake({("POST", f"/repos/{REPO}/statuses/{HEAD}"): (403, {})})
+    assert live.run_pass(hub_pool, clock(), GitHubWriter(refusing, {})) == {"refused:github_403": 1}
+    assert _runs(owner) == {key: "refused:github_403"}
+    assert live.run_pass(hub_pool, clock(), GitHubWriter(refusing, {})) == {}
+    assert len(refusing.calls) == 1
 
 
 def test_a_refusal_and_an_error_are_recorded_and_the_pass_goes_on(
@@ -311,6 +380,10 @@ def test_nothing_runs_without_a_writer_or_with_a_switch_off(
 
 
 def test_the_run_table_refuses_rows_out_of_form(owner: psycopg.Connection[Any]) -> None:
+    owner.execute(
+        "INSERT INTO hub.core_pull_intent_run (id, org_id, key, outcome, ran_at) VALUES (%s, %s, %s, %s, now())",
+        (uuid7(), ORG, "d" * 64, "refused:github_422"),
+    )
     for key, outcome in (("x" * 64, "done"), ("c" * 64, "refused:Not-Now"), ("c" * 64, "maybe")):
         with pytest.raises(psycopg.errors.CheckViolation):
             owner.execute(
