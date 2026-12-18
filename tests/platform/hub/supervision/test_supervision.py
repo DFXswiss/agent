@@ -231,6 +231,15 @@ def _notices(ops: Ops, device: Any = None) -> list[dict[str, Any]]:
     return [item for item in answer.json()["notices"] if item["kind"] == "supervision"]
 
 
+WAITS_FOR_HOLDER = (
+    "SELECT count(*) FROM pg_locks w JOIN pg_locks h ON h.pid = %s AND h.granted AND h.locktype = 'advisory'"
+    " AND (w.database, w.classid, w.objid, w.objsubid) = (h.database, h.classid, h.objid, h.objsubid)"
+    " WHERE NOT w.granted"
+)
+"""The waits for an advisory lock the backend of the parameter holds: of this test's own lock only, never one of
+another test's database on the same server."""
+
+
 def _post(ops: Ops, key: str, session: str, *, outcome: str = "delivered", covers: list[str] | None = None) -> Any:
     body = {"kind": "supervision", "outcome": outcome, "session_id": session, "covers": covers or [key]}
     return ops.fleet.client(ops.device).post(f"/v1/device/notices/{key}", json=body)
@@ -484,8 +493,8 @@ def test_a_held_audit_lock_answers_the_delivery_busy_and_writes_nothing(ops: Ops
         with ops.hub.pool.connection() as probe:
             while (
                 probe.execute(
-                    "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted"
-                    " AND waitstart < clock_timestamp() - interval '60 milliseconds'"
+                    WAITS_FOR_HOLDER + " AND w.waitstart < clock_timestamp() - interval '60 milliseconds'",
+                    (holder.info.backend_pid,),
                 ).fetchone()
                 or (0,)
             )[0] == 0:
