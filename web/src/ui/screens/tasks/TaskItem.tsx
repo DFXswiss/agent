@@ -146,25 +146,28 @@ export function TaskTitle({
   overview,
   row,
   oneLine = false,
+  withKey = true,
 }: {
   readonly title: Title;
   readonly overview: boolean;
   readonly row: TaskRow;
-  /** One line, cut with an ellipsis, the whole title on hover (the rows of the card table, the prototype's title
-   *  cell). */
+  /** One line, cut with an ellipsis, the whole title on hover, in the weight of the row's control (the rows of the
+   *  card table, the prototype's title cell: `.row-hit`, semibold). */
   readonly oneLine?: boolean;
+  /** The task's key before the title (absent: shown while work management is on). */
+  readonly withKey?: boolean;
 }) {
   const { t } = useI18n();
   return (
     <span
-      className={`${overview ? 'text-blue-800' : ''} min-w-0 font-medium ${
-        oneLine ? 'block truncate' : '[overflow-wrap:anywhere]'
+      className={`${overview ? 'text-blue-800' : ''} min-w-0 ${
+        oneLine ? 'block truncate' : 'font-medium [overflow-wrap:anywhere]'
       }`}
       {...(oneLine && title.status === 'verified' && { title: title.text })}
       data-testid="tasks.row.title"
       data-status={title.status}
     >
-      <TaskKey row={row} testId="tasks.row.key" />
+      {withKey && <TaskKey row={row} testId="tasks.row.key" />}
       {title.status === 'verified' && title.text}
       {title.status === 'missing' && <span className="text-gray-500">{t('tasks.title.loading')}</span>}
       {title.status === 'unverifiable' && (

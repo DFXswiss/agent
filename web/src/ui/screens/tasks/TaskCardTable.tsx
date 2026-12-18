@@ -37,6 +37,11 @@ export interface TaskCardTableProps {
   /** The time column as "Since" (Home's "Waiting for you"): since when the task waits, the hub's `since` of its
    *  attention record (its last activity where it has none), instead of the last activity. */
   readonly since?: boolean;
+  /** From `md` at most 480 px high, the rows scrolling under the head (the kit's capped table, the prototype's
+   *  `scroll: true`). */
+  readonly capped?: boolean;
+  /** The task's key before its title (`#n`, work management on); absent: shown. Home's cards leave it out. */
+  readonly taskKeys?: boolean;
   readonly testId?: string;
 }
 
@@ -61,6 +66,8 @@ export function TaskCardTable({
   selected = null,
   onSelect,
   since = false,
+  capped = false,
+  taskKeys = true,
   testId = 'tasks.card-table',
 }: TaskCardTableProps) {
   const { t } = useI18n();
@@ -81,7 +88,7 @@ export function TaskCardTable({
             to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(item.row.task_id)}?tab=details`}
             data-testid="tasks.row.open"
           >
-            <TaskTitle title={item.title} overview={false} row={item.row} oneLine />
+            <TaskTitle title={item.title} overview={false} row={item.row} oneLine withKey={taskKeys} />
           </Link>
         ) : (
           <button
@@ -95,7 +102,7 @@ export function TaskCardTable({
             onClick={() => onSelect(item.row.task_id)}
             data-testid="tasks.row.select"
           >
-            <TaskTitle title={item.title} overview={false} row={item.row} oneLine />
+            <TaskTitle title={item.title} overview={false} row={item.row} oneLine withKey={taskKeys} />
           </button>
         ),
     };
@@ -176,7 +183,7 @@ export function TaskCardTable({
       ...(figured ? [consumption] : []),
       activity,
     ];
-  }, [t, showWorkgroup, owner, onSelect, selected, figured, since]);
+  }, [t, showWorkgroup, owner, onSelect, selected, figured, since, taskKeys]);
   const sorted = useTableSort(columns, items);
   const rowAttributes = (item: TaskItemData): RowAttributes => ({
     'data-testid': 'tasks.row',
@@ -198,6 +205,7 @@ export function TaskCardTable({
       onSort={sorted.onSort}
       rowAttributes={rowAttributes}
       card={card}
+      capped={capped}
       {...(empty !== undefined && { empty })}
       testId={testId}
     />

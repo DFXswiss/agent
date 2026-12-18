@@ -24,29 +24,34 @@ import { useTexts } from '../../subscriptions/texts';
 
 /** The range of the trend: the last 24 hours (`HISTORY_RANGES`). */
 const TREND_RANGE = '24h';
+/** Its length, also the length of the preview beside it. */
+const TREND_MS = 24 * 3_600_000;
 
 /** A quiet link among the tools of a card's head (the prototype's "AI subscriptions"). */
 const CARD_TOOL =
   'inline-flex min-h-11 items-center rounded px-2 text-sm font-medium text-gray-700 hover:bg-gray-100 ' +
   'focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-8';
 
-/** The SVG path of one line of the trend in a box of 100 × 100 (0 % at the bottom, 100 % at the top), each gap of the
- *  course (a step without a figure) a break in the line; null for a line without any figure. */
-export function trendPath(values: readonly (number | null)[]): string | null {
-  const last = values.length - 1;
+/**
+ * The SVG path of the past of one line in a box of 100 high (0 % at the bottom, 100 % at the top) from its left edge
+ * to `right` (100, or 50 beside the preview), "Now" at `right`: each step of the course its share of the width, a
+ * value standing until the next measured step and the newest one until now - the hub keeps a sample only where a
+ * reading was, so a step without a figure continues the value before it. A line is drawn from its first measured step
+ * on, so one reading is a line already; null for a line without any figure.
+ */
+export function trendPath(values: readonly (number | null)[], right = 100): string | null {
+  const width = right / Math.max(values.length, 1);
   let path = '';
-  let open = false;
+  let level: number | null = null;
   values.forEach((value, index) => {
-    if (value === null) {
-      open = false;
-      return;
-    }
-    const x = last === 0 ? 100 : (index * 100) / last;
-    const y = 100 - Math.min(100, Math.max(0, value));
-    path += `${open ? 'L' : 'M'}${round(x)} ${round(y)} `;
-    open = true;
+    const next = value === null ? level : round(100 - Math.min(100, Math.max(0, value)));
+    if (next === null) return;
+    const end = round((index + 1) * width);
+    if (path === '') path = `M${round(index * width)} ${next} H${end}`;
+    else path += `${next === level ? '' : ` V${next}`} H${end}`;
+    level = next;
   });
-  return path === '' ? null : path.trim();
+  return path === '' ? null : path;
 }
 
 const round = (value: number): number => Math.round(value * 100) / 100;
@@ -66,15 +71,12 @@ export function aheadPath(
   const level = (value: number) => round(100 - Math.min(100, Math.max(0, value)));
   let path = '';
   values.forEach((value, index) => {
-    if (value === null) return;
+    // a point after the end of the box is not drawn (the preview of 7 days cut to the 24 hours shown)
+    if (value === null || x[index]! > to) return;
     path += path === '' ? `M${at(x[index]!)} ${level(value)}` : ` H${at(x[index]!)} V${level(value)}`;
   });
   return path === '' ? null : `${path} H100`;
 }
-
-/** A path of the whole box drawn into its left half (the past beside the preview). */
-const squeeze = (path: string): string =>
-  path.replace(/([ML])(-?[\d.]+) /g, (_match, command: string, x: string) => `${command}${round(Number(x) / 2)} `);
 
 /** The lines of "DFX Workspace" in the course (one per provider). */
 const workspaceLines = (history: ChartData | null) =>
@@ -101,20 +103,25 @@ export function ModelAvailability({
   const lines = workspaceLines(history);
   // with the hub's preview the past takes the left half of the box and the preview the right half, "Now" in the
   // middle (the prototype's `quotaCourse(…, preview)`); without it the past takes the whole width
-  const ahead = page !== null && state.read.range === TREND_RANGE ? page.variant.ahead : null;
+  // the preview of the range the hub sends with the course (`ahead`), else the first 24 hours of the preview of 7 days
+  // every summary carries (`preview`: a hub or a fresh workspace without a course of the range still has it)
+  const ranged = page !== null && state.read.range === TREND_RANGE ? page.variant.ahead : null;
+  const ahead = ranged ?? page?.variant.preview ?? null;
+  const aheadEnd = ahead === null ? 0 : ranged !== null ? ahead.to : ahead.from + TREND_MS;
   const aheadPaths =
     ahead === null
       ? []
       : [...ahead.lines.entries()]
           .filter(([key]) => lineParts(key).category === 'workspace')
-          .map(([, values]) => aheadPath(ahead.x, values, ahead.from, ahead.to))
+          .map(([, values]) => aheadPath(ahead.x, values, ahead.from, aheadEnd))
           .filter((path): path is string => path !== null);
   const half = aheadPaths.length > 0;
   const paths = lines
-    .map((series) => trendPath(series.values))
-    .filter((path): path is string => path !== null)
-    .map((path) => (half ? squeeze(path) : path));
+    .map((series) => trendPath(series.values, half ? 50 : 100))
+    .filter((path): path is string => path !== null);
   const first = history?.x[0] ?? null;
+  // the trend stands with any line of the past or of the preview (a fresh workspace may have the preview alone)
+  const drawn = paths.length > 0 || aheadPaths.length > 0;
   const clock = (unixMs: number) => dayClock(unixMs, { locale, timeZone, now });
   return (
     <section className={`${CARD} flex flex-col`} aria-labelledby={titleId} data-testid={testId}>
@@ -179,7 +186,7 @@ export function ModelAvailability({
                 </span>
               )}
             </div>
-            {paths.length > 0 && first !== null && (
+            {drawn && (
               // the trend of the last 24 hours and, with the hub's preview, of the next 24 hours dashed: the
               // prototype's `quota-course` with its `quota-axis`
               <figure
@@ -211,16 +218,18 @@ export function ModelAvailability({
                   />
                   {/* every provider's line of the past as one path (each line its own subpath, `M`), and every line
                       of the preview as one dashed path: a drawing, no list of rows */}
-                  <path
-                    d={paths.join(' ')}
-                    className="text-blue-700"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    vectorEffect="non-scaling-stroke"
-                    fill="none"
-                    data-testid={`${testId}.trend.line`}
-                    data-lines={paths.length}
-                  />
+                  {paths.length > 0 && (
+                    <path
+                      d={paths.join(' ')}
+                      className="text-blue-700"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      vectorEffect="non-scaling-stroke"
+                      fill="none"
+                      data-testid={`${testId}.trend.line`}
+                      data-lines={paths.length}
+                    />
+                  )}
                   {aheadPaths.length > 0 && (
                     <path
                       d={aheadPaths.join(' ')}
@@ -239,7 +248,8 @@ export function ModelAvailability({
                   className="col-start-2 flex justify-between font-mono text-[10px] text-gray-500"
                   aria-hidden="true"
                 >
-                  <span>{clock(first * 1000)}</span>
+                  {/* the start of the range: the course's first step, else 24 hours before the hub's now */}
+                  <span>{clock(first === null ? (at ?? now) - TREND_MS : first * 1000)}</span>
                   <span>{t('subscriptions.preview.now')}</span>
                   {half && <span>{t('home.availability.ahead')}</span>}
                 </figcaption>

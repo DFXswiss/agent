@@ -144,6 +144,8 @@ export function OrgCard({ org, state, userId, directory }: OrgCardProps) {
               state={tileFilter(shown)}
               showWorkgroup
               owner
+              // the titles alone, as the prototype's Home (no key `#n` before them)
+              taskKeys={false}
               layout="list"
               card={false}
               empty={<p className="px-4 pb-4 text-sm text-gray-600">{t('home.org.empty')}</p>}

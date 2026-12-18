@@ -191,6 +191,12 @@ describe('task dashboard', () => {
       'Ops',
       'Default',
     ]);
+    // the tasks of two organizations: the preview names the organization of the chosen one
+    fireEvent.click(within(screen.getAllByTestId('tasks.row')[1]!).getByTestId('tasks.row.select'));
+    const facts = within(screen.getByTestId('tasks.preview-dialog')).getByTestId('tasks.preview.facts');
+    expect(within(facts).getAllByRole('term')[0]).toHaveTextContent(/^Organization$/);
+    expect(within(facts).getAllByRole('definition')[0]).toHaveTextContent(/^Beta$/);
+    fireEvent.click(screen.getByTestId('tasks.preview-dialog.cancel'));
     await waitFor(() => expect(count('status.todo')).toBe('2'));
     // every organization shown: one answer of the hub over every membership, without a list of organizations, and no
     // answer per organization added up here

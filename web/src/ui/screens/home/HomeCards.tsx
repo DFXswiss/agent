@@ -160,6 +160,8 @@ function TaskCard({
           layout="list"
           card={false}
           since={since}
+          // the titles alone, as the prototype's Home (no key `#n` before them)
+          taskKeys={false}
           empty={<p className="px-4 py-4 text-sm text-gray-600">{empty}</p>}
         />
       </div>

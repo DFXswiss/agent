@@ -125,6 +125,8 @@ export interface TaskTableProps {
   readonly preview?: boolean;
   /** The card table's time column as "Since" (Home's "Waiting for you", `TaskCardTable`). */
   readonly since?: boolean;
+  /** The task's key before its title (`#n`, work management on); Home's cards leave it out, as the prototype. */
+  readonly taskKeys?: boolean;
 }
 
 /** The width from which the Tasks page shows its preview beside the table (06-web.md section 12.1: `lg`). */
@@ -421,6 +423,7 @@ export function TaskTable({
   owner = false,
   preview = false,
   since = false,
+  taskKeys = true,
 }: TaskTableProps) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -481,6 +484,8 @@ export function TaskTable({
   // the consumption figures show only in a list ordered by one of them (ADR-477 section 4; the store keeps them): the
   // row names that one, the others on request
   const figures = (FIGURE_ORDERS as readonly string[]).includes(filter.order ?? '') ? (filter.order as Figure) : null;
+  // the organization is a fact of the preview only while the loaded tasks belong to several organizations
+  const spanning = several && new Set(rows.map((row) => row.org_id)).size > 1;
   const items = useMemo(
     () =>
       rows.map((row): TaskItemData => {
@@ -499,7 +504,7 @@ export function TaskTable({
           // the workgroup's name alone (the prototype's column); the organization of a list of several stands in the
           // preview
           workgroup: showWorkgroup ? wgName : null,
-          organization: showWorkgroup && several ? orgName : null,
+          organization: showWorkgroup && spanning ? orgName : null,
           now,
           attention: attention[row.task_id],
           assignee: assignee === null ? null : personName(t, directory, assignee),
@@ -514,7 +519,7 @@ export function TaskTable({
       attention,
       directories,
       showWorkgroup,
-      several,
+      spanning,
       unnamed,
       unnamedOrg,
       now,
@@ -593,6 +598,7 @@ export function TaskTable({
             owner={owner}
             card={card}
             since={since}
+            taskKeys={taskKeys}
             testId="tasks.list"
           />
         ) : (
@@ -672,6 +678,9 @@ export function TaskTable({
                 showWorkgroup={showWorkgroup}
                 owner={owner}
                 card={card}
+                // at most 480 px high from `md`, the rows scrolling under the head (the prototype's `scroll: true`)
+                capped
+                taskKeys={taskKeys}
                 testId="tasks.card-table"
                 {...(withPreview && { selected: current?.row.task_id ?? null, onSelect: setChosen })}
                 {...(inDialog && { onSelect: setDialogTask })}

@@ -477,6 +477,9 @@ describe('task overview', () => {
     // the title on one line, cut with an ellipsis, the whole title on hover; its cell takes the room the others leave
     const title = screen.getAllByTestId('tasks.row.title').find((node) => node.textContent === 'Working task')!;
     expect(title).toHaveClass('block', 'truncate');
+    // in the weight of the row's control (the prototype's `.row-hit`, semibold), not a weight of its own
+    expect(title).not.toHaveClass('font-medium');
+    expect(title.parentElement).toHaveClass('font-semibold');
     expect(title).toHaveAttribute('title', 'Working task');
     expect(title.closest('td')).toHaveClass('md:w-full', 'md:max-w-0');
     // the state in the five words of the design with its ring: the hub's, nothing where the hub names none
@@ -603,6 +606,8 @@ describe('task overview', () => {
       'bg-white',
     );
     expect(screen.getByTestId('tasks.card-table')).toHaveAttribute('data-layout', 'card');
+    // at most 480 px high from `md`, the rows scrolling under the head (the prototype's capped table)
+    expect(screen.getByTestId('tasks.card-table').closest('[data-capped]')).toHaveClass('md:max-h-[480px]');
     const firstRow = screen.getAllByTestId('tasks.row')[0]!;
     // a phone shows the row in two lines (the title, then the state and the time), from `md` a table row; the title's
     // control covers the whole row (`ROW_HIT`), and the last activity is a control of its own above it; below 1100 px
