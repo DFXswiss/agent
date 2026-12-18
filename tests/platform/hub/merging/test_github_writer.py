@@ -207,7 +207,7 @@ LIMIT = {"errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded
         ([pull(), ERROR, pull("MQE_1")], "enqueued", None),  # the mutation erred, GitHub's read shows it queued
         ([pull(), ERROR, pull()], "refused", "queue_refused"),
         ([pull(ident=None)], "refused", "queue_pull_unknown"),
-        ([pull(), LIMIT], "unclear", "rate_limited"),
+        ([pull(), LIMIT], "enqueued", "unclear"),  # sent: GitHub may hold it, so it is looked at as enqueued
     ],
 )
 def test_the_queue_answers(answers: list[dict[str, Any]], outcome: str, code: str | None) -> None:
@@ -220,14 +220,21 @@ def test_the_queue_answers(answers: list[dict[str, Any]], outcome: str, code: st
 
 @pytest.mark.parametrize(
     ("failure", "code"),
-    [(httpx.Response(502), "http_502"), (httpx.ReadTimeout("slow"), "timeout"), (httpx.ConnectError("x"), "unreachable")],
+    [
+        (httpx.Response(502), "http_502"),
+        (httpx.ReadTimeout("slow"), "timeout"),
+        (httpx.ConnectError("x"), "unreachable"),
+    ],
 )
 def test_a_failed_enqueue_is_unclear(failure: httpx.Response | Exception, code: str) -> None:
     github = GitHub()
     github.on("PUT", MERGE, httpx.Response(405, json=QUEUE))
-    github.on("POST", "/graphql", failure)
+    github.on("POST", "/graphql", failure)  # before the mutation: nothing was sent
     found = writer(github).merge(REQUEST, "squash")
     assert (found.outcome, found.code) == ("unclear", code)
+    github.on("POST", "/graphql", httpx.Response(200, json=pull()), failure)  # the mutation's answer was lost
+    found = writer(github).merge(REQUEST, "squash")
+    assert (found.outcome, found.code) == ("enqueued", "unclear")
 
 
 def test_a_403_of_the_rate_limit_is_no_refusal() -> None:
@@ -280,10 +287,9 @@ def test_a_dequeue_github_does_not_answer_is_not_known_to_be_out() -> None:
 
 def test_a_401_retry_keeps_the_callers_headers() -> None:
     github = GitHub()
-    text = json.dumps({"schema": "pr-guard/v1", "a38": {"enforce": ["develop"], "exclude": [], "default": "exclude"}})
-    github.on("GET", CONFIG, httpx.Response(401), httpx.Response(200, text=text))
-    writer(github).trusted_config("dfxswiss/agent", "develop")
-    reads = [request for request in github.seen if request.url.path == CONFIG]
+    github.on("GET", PULL, httpx.Response(401), httpx.Response(200, json={}))
+    writer(github)._call("GET", PULL, headers={"Accept": "application/vnd.github.raw"})
+    reads = [request for request in github.seen if request.url.path == PULL]
     assert [request.headers["Accept"] for request in reads] == ["application/vnd.github.raw"] * 2
 
 
@@ -320,29 +326,6 @@ def test_a_failed_read_raises(answer: httpx.Response | Exception, code: str) -> 
     github.on("GET", PULL, answer)
     with pytest.raises(WriterError, match=code):
         writer(github).merged_at(REQUEST)
-
-
-CONFIG = "/repos/dfxswiss/agent/contents/.github/pr-guard.json"
-
-
-def test_the_trusted_configuration_reads_through_the_merge_app() -> None:
-    github = GitHub()
-    text = json.dumps({"schema": "pr-guard/v1", "a38": {"enforce": ["develop"], "exclude": [], "default": "exclude"}})
-    github.on("GET", CONFIG, httpx.Response(200, text=text))
-    found = writer(github).trusted_config("dfxswiss/agent", "develop")
-    assert found["schema"] == "pr-guard/v1"
-    assert github.seen[-1].url.params["ref"] == "develop"
-    assert github.seen[-1].headers["Accept"] == "application/vnd.github.raw"
-    github.on("GET", CONFIG, httpx.Response(404))
-    assert writer(github).trusted_config("dfxswiss/agent", "develop") == {}
-    for answer, code in (
-        (httpx.Response(500), "http_500"),
-        (httpx.ReadTimeout("slow"), "timeout"),
-        (httpx.ConnectError("x"), "unreachable"),
-    ):
-        github.on("GET", CONFIG, answer)
-        with pytest.raises(WriterError, match=code):
-            writer(github).trusted_config("dfxswiss/agent", "develop")
 
 
 def _pem() -> str:

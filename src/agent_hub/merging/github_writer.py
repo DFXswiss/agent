@@ -12,17 +12,17 @@ write of the merge executor, with the hub's own GitHub App that merges (`AGENT_H
   merge commit is `merged`; a refusal (`403`, `404`, `405`, `409`, `422`) is `refused` with `http_<status>`; a timeout,
   a transport error, a `5xx` or a `403` of GitHub's rate limit (`RATE_LIMITED`) is `unclear`, which the executor never
   writes again blindly. The token is taken before the write: a failed exchange raises `WriterError`, nothing was
-  written, and the lease returns the request.
+  written, and the executor puts the request back without an attempt.
 - **A base with a merge queue** (ADR-1471): GitHub refuses the direct merge (`405` naming the merge queue); the writer
   then enqueues the pull request with its pinned head (GraphQL `enqueuePullRequest`, `expectedHeadOid`), which is
   `enqueued`; an error of the mutation is `enqueued` too when GitHub's own read then shows the pull request in the
-  queue (`queued`), `unclear` for GitHub's rate limit and `refused` (`queue_refused`) else. `queued` reads whether the
-  pull request waits in its base's queue, `dequeue` takes it out (`dequeuePullRequest`) - the executor does that before
-  it ends an enqueued request in any way but `merged` (`executor`), so a cancel, a revoke or a freeze holds.
-- **The reads.** `merged_at` answers the merge commit when GitHub says the pull request is merged at the pinned head,
-  else None; `trusted_config` reads `.github/pr-guard.json` at the tip of the default branch for the assessor
-  (`{}` without the file) and loads it with the guard's own schema (`automerge.rules.guard_config`). A failed read
-  raises `WriterError`, which leaves the request to its lease (`executor.run_pass`).
+  queue (`queued`), and `refused` (`queue_refused`) when it shows it is not there. Once the mutation was sent, an answer
+  that did not come (a timeout, a `5xx`, the rate limit, a read that failed) is `enqueued` with the code `unclear`:
+  GitHub may hold it, so the executor looks at it as at every enqueued request. `queued` reads whether the pull request
+  waits in its base's queue, `dequeue` takes it out (`dequeuePullRequest`) - the executor does that before it ends an
+  enqueued request in any way but `merged` (`executor`), so a cancel, a revoke or a freeze holds.
+- **The read.** `merged_at` answers the merge commit when GitHub says the pull request is merged at the pinned head,
+  else None. A failed read raises `WriterError`, which leaves the request to its lease (`executor.run_pass`).
 
 Every call is bounded by `TIMEOUT_SECONDS`, well inside `policy.ANSWER_SECONDS`; no redirect is followed.
 """
@@ -37,7 +37,6 @@ from typing import Any
 
 import httpx
 
-from agent_hub.automerge.rules.guard_config import CONFIG_PATH, load_pr_guard_config
 from agent_hub.merging.policy import ANSWER_SECONDS, Pinned, Written
 from agent_hub.pulls.github_app import API_URL, API_VERSION, AppCredentials, app_jwt
 
@@ -171,26 +170,6 @@ class AppWriter:
             return sha
         return None
 
-    def trusted_config(self, repo: str, default_branch: str) -> dict[str, Any]:
-        """The normalized trusted `.github/pr-guard.json` at the tip of `default_branch`, `{}` without the file; a
-        file that does not load raises the guard's own error (the assessor fails closed on it)."""
-        try:
-            answer = self._call(
-                "GET",
-                f"/repos/{repo}/contents/{CONFIG_PATH}",
-                params={"ref": default_branch},
-                headers={"Accept": "application/vnd.github.raw"},
-            )
-        except httpx.TimeoutException:
-            raise WriterError("timeout") from None
-        except httpx.TransportError:
-            raise WriterError("unreachable") from None
-        if answer.status_code == 404:
-            return {}
-        if answer.status_code != 200:
-            raise WriterError(f"http_{answer.status_code}")
-        return load_pr_guard_config(answer.text)
-
     def _graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
         try:
             answer = self._call("POST", "/graphql", json={"query": query, "variables": variables})
@@ -202,7 +181,9 @@ class AppWriter:
             raise WriterError(f"http_{answer.status_code}")
         found = _json(answer)
         errors = found.get("errors")
-        if isinstance(errors, list) and any(isinstance(item, dict) and item.get("type") == RATE_LIMITED for item in errors):
+        if isinstance(errors, list) and any(
+            isinstance(item, dict) and item.get("type") == RATE_LIMITED for item in errors
+        ):
             raise WriterError("rate_limited")
         return found
 
@@ -264,16 +245,19 @@ class AppWriter:
     def _enqueue(self, request: Pinned) -> Written:
         try:
             pull = self._pull(request)
-            if pull is None:
-                return Written("refused", code="queue_pull_unknown")
-            if pull[1] is not None:
-                return Written("enqueued")
-            done = self._graphql(_ENQUEUE, {"id": pull[0], "head": request.head_sha})
-            if not done.get("errors"):
-                return Written("enqueued")
-            again = self._pull(request)
         except WriterError as error:
-            return Written("unclear", code=error.code)
+            return Written("unclear", code=error.code)  # nothing was sent yet
+        if pull is None:
+            return Written("refused", code="queue_pull_unknown")
+        return Written("enqueued") if pull[1] is not None else self._send(request, pull[0])
+
+    def _send(self, request: Pinned, ident: str) -> Written:
+        """The enqueue mutation of a pull request that is not in the queue yet (`_enqueue`)."""
+        try:
+            done = self._graphql(_ENQUEUE, {"id": ident, "head": request.head_sha})
+            again = self._pull(request) if done.get("errors") else (ident, "sent")
+        except WriterError:
+            return Written("enqueued", code="unclear")  # sent: GitHub may hold it (module docstring)
         if again is not None and again[1] is not None:
             return Written("enqueued")
         return Written("refused", code="queue_refused")

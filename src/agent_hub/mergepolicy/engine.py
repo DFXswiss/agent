@@ -15,8 +15,10 @@
   (`origin` `merge_order`) lifts the class as ADR-1433 says. The method is the one the facts allow
   (`conditions.method_of`). Everything else is refused with the first failing rule as the reason.
 - `install`: the hub's start puts the assessor in place (`agent_hub.app`) when it runs its jobs and the switch
-  `merge_executor` is on; the writer stays as it is (`policy.Unconfigured` until ADR-1316 D-1), so nothing is written
-  before the owner's decision of the write credential.
+  `merge_executor` is on; the writer stays as it is - the executor's job sets the hub's merge App writer
+  (`agent_hub.merging.jobs.wire`, ADR-1316 D-1 as the owner decided it on 2026-12-18, ADR-1660 section 7).
+- ADR-1316 D-7: while the owner's switch `merge_criteria_hub` is off, every request fails on `merge_criteria`, of every
+  stage: the workgroup's merge criteria live in the device-held workgroup settings, which the hub cannot read.
 """
 
 from __future__ import annotations
@@ -31,7 +33,7 @@ from uuid import UUID
 from agent_hub.automerge import hubfacts
 from agent_hub.automerge.conditions import Conditions
 from agent_hub.automerge.rules import policy as approval
-from agent_hub.features import MERGE_EXECUTOR
+from agent_hub.features import MERGE_CRITERIA_HUB, MERGE_EXECUTOR
 from agent_hub.mergepolicy import contract
 from agent_hub.mergepolicy.assess import Inputs, assess
 from agent_hub.mergepolicy.inputs import KEY
@@ -43,6 +45,8 @@ ENGINE = "1"
 PERSON = "api"
 """The origin of a person's own request (`agent_hub.merging.requests.create`)."""
 ORDER = "merge_order"
+CRITERIA = "merge_criteria"
+"""The reason of every request while the owner's switch `merge_criteria_hub` is off (`HubAssessor.assess`)."""
 
 
 def _version() -> str:
@@ -117,14 +121,20 @@ def inputs_of(row: tuple[Any, ...], request: Pinned, now: datetime) -> tuple[Inp
 class HubAssessor:
     """The merge assessment as the executor's `Assessor` (module docstring)."""
 
-    def __init__(self, pool: Any, clock: Callable[[], datetime]) -> None:
+    def __init__(self, pool: Any, clock: Callable[[], datetime], *, criteria_on_hub: bool = False) -> None:
         self.pool = pool
         self.clock = clock
+        self.criteria_on_hub = criteria_on_hub
 
     def version(self, connection: Any, repo: str, base: str) -> str | None:
         return VERSION
 
     def assess(self, request: Pinned) -> Assessment:
+        if not self.criteria_on_hub:
+            # ADR-1316 D-7: the workgroup's merge criteria, protected branches and separate duties live in the
+            # device-held workgroup settings, which the hub cannot read; until the owner switched
+            # `merge_criteria_hub` on, no request of any stage passes (ADR-1660 section 5)
+            return Assessment(False, "", VERSION, None, (CRITERIA,))
         with self.pool.connection() as connection:
             row = connection.execute(_ROW, (request.id,)).fetchone()
         if row is None:
@@ -139,9 +149,11 @@ class HubAssessor:
 
 def install(context: Any) -> bool:
     """Put the assessor in place for the hub's merge executor (module docstring); whether it did."""
-    if not context.config.features.enabled(MERGE_EXECUTOR):
+    features = context.config.features
+    if not features.enabled(MERGE_EXECUTOR):
         return False
-    policy.configure(assessor=HubAssessor(context.pool, context.clock), writer_=policy.writer())
+    assessor = HubAssessor(context.pool, context.clock, criteria_on_hub=features.enabled(MERGE_CRITERIA_HUB))
+    policy.configure(assessor=assessor, writer_=policy.writer())
     return True
 
 

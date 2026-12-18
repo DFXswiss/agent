@@ -35,6 +35,7 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
+from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import ENDED_SHOWN, MERGE_REPOS, freeze, grants, is_release, policy
 from agent_hub.orgs import rights
 
@@ -47,7 +48,7 @@ LIVE_SHOWN = 500
 COLUMNS = (
     "id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id, order_id,"
     " policy_version, idempotency_key, state, reason, cancel_requested, attempts, lease_until, merge_sha, created_at,"
-    " updated_at, ended_at, claim_id, enqueued_at"
+    " updated_at, ended_at, claim_id, enqueued_at, looked_at"
 )
 _LIST = (
     f"(SELECT {COLUMNS} FROM hub.merge_request WHERE wg_id = %(wg)s AND state IN ('queued', 'running')"
@@ -112,6 +113,7 @@ def view(row: tuple[Any, ...]) -> dict[str, Any]:
         ended,
         _claim,
         _enqueued,
+        _looked,
     ) = row
     return {
         "id": str(ident),
@@ -234,7 +236,8 @@ def _insert(
             origin,
             grant,
             order,
-            policy.pin(connection, str(org), repo, base),
+            # the version of the hub's assessor (ADR-1688), also before the executor runs or while it is off
+            policy.current().version(connection, repo, base) or merge_engine.VERSION,
             key,
             now,
             now,
@@ -385,7 +388,7 @@ def cancel(
     if row[8] != user and not rights.can(connection, user, rights.ORG_ADMIN, org_id=row[1]):
         raise HubError("forbidden")
     state, marked, enqueued = row[14], row[16], row[24] is not None
-    if state not in ("queued", "running") or marked:
+    if state not in ("queued", "running") or (marked and (state == "running" or enqueued)):
         unchanged()
         return view(row)
     if state == "queued" and not enqueued:

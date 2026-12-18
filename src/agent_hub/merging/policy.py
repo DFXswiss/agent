@@ -2,8 +2,9 @@
 
 - `Assessor`: whether exactly one pull request at exactly one head may merge now, with the trusted policy version and
   the merge method. `version` names the trusted policy version a new request is pinned to without any read (it runs
-  inside a request, ADR-1191). The hub's assessor is `agent_hub.merging.assessor.PolicyAssessor`, the decision engine of
-  ADR-1658 (`agent_hub.mergepolicy`).
+  inside a request, ADR-1191). The hub's assessor is `agent_hub.mergepolicy.engine.HubAssessor` (ADR-1688), the merge
+  assessment of ADR-1658; a request recorded before it is in place is pinned to its `VERSION` all the same
+  (`requests._insert`).
 - `Writer`: the single write of a merge, with the pinned head as GitHub's expected head SHA, and the read whether a pull
   request is already merged at a head. The hub's writer is `agent_hub.merging.github_writer.AppWriter`, which merges
   with the hub's own GitHub App (ADR-1316 D-1); its key stays in the hub's process, no token reaches a device, a
@@ -18,13 +19,8 @@ merge App (the owner's decision D-1 of ADR-1316).
 
 from __future__ import annotations
 
-import hashlib
-import json
 from dataclasses import dataclass
 from typing import Any, Protocol
-
-from agent_hub.automerge.rules import policy as approval
-from agent_hub.mergepolicy.contract import SCHEMA
 
 ANSWER_SECONDS = 30
 """The longest an assessment or a write may take: an implementation bounds its own calls by it, so each fits well
@@ -37,7 +33,6 @@ class Pinned:
     person under a grant, else the hub's own path of `origin`) and its attempts so far."""
 
     id: str
-    org: str
     repo: str
     number: int
     base: str
@@ -46,6 +41,7 @@ class Pinned:
     attempts: int
     origin: str = "api"
     person: bool = True
+    org: str = ""
 
 
 @dataclass(frozen=True)
@@ -71,7 +67,7 @@ class Written:
 
 
 class Assessor(Protocol):
-    def version(self, connection: Any, org: str, repo: str, base: str) -> str | None: ...
+    def version(self, connection: Any, repo: str, base: str) -> str | None: ...
 
     def assess(self, request: Pinned) -> Assessment: ...
 
@@ -92,7 +88,7 @@ class Unassessed:
     """No decision engine: no version, so the executor refuses every request (`assessment_unavailable`) before it
     would assess it, and an assessment never passes."""
 
-    def version(self, connection: Any, org: str, repo: str, base: str) -> str | None:
+    def version(self, connection: Any, repo: str, base: str) -> str | None:
         return None
 
     def assess(self, request: Pinned) -> Assessment:
@@ -128,26 +124,6 @@ class _InUse:
 def current() -> Assessor:
     """The assessor in use."""
     return _InUse.assessor
-
-
-def pin(connection: Any, org: str, repo: str, base: str) -> str | None:
-    """The policy version a new request is pinned to: the assessor's in use, else - before the executor is wired, or
-    while it is off - the version of the rules the hub's assessor decides with (`assessor.rules_version`, without a
-    read), so a request recorded early is decided under exactly those rules once the executor runs."""
-    found = current().version(connection, org, repo, base)
-    return rules_version() if found is None else found
-
-
-MAPPING = "merging-assessor/v1"
-"""The hub assessor's own mapping of verdicts (`assessor`, module docstring); part of the version."""
-
-
-def rules_version() -> str:
-    """The version of the rules the hub's assessor decides with (`agent_hub.merging.assessor`): the assessment's
-    contract, the shipped approval policy and `MAPPING`, computed without a read (ADR-1191)."""
-    shipped = json.dumps(approval.SHIPPED, sort_keys=True, separators=(",", ":"))
-    digest = hashlib.sha256(f"{SCHEMA}\n{MAPPING}\n{shipped}".encode()).hexdigest()
-    return f"{SCHEMA}+{digest[:16]}"
 
 
 def writer() -> Writer:

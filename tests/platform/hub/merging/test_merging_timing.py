@@ -27,7 +27,8 @@ import pytest
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.http import limits
-from agent_hub.merging import assessor, executor
+from agent_hub.mergepolicy import engine as merge_engine
+from agent_hub.merging import executor
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, SEEDED_PULLS, Bench, Timer, figures, ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import Checkpoints
@@ -216,9 +217,14 @@ def test_every_route_of_merge_requests_stays_below_100_ms(
 
 JOB_VOLUME = f"""
 INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id,
-  policy_version, idempotency_key, state, reason, created_at, updated_at, enqueued_at)
+  policy_version, idempotency_key, state, reason, created_at, updated_at, enqueued_at, looked_at)
 SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/wallet-api', n, 'b-' || (n %% 50), repeat('a', 40), 'user', %(admin)s, 'api',
-  {V7}, 'v1', 'queue-key-' || n, 'queued', 'enqueued', %(now)s, %(now)s, %(now)s FROM generate_series(1, 500) n;
+  {V7}, 'v1', 'queue-key-' || n, 'queued', 'enqueued', %(now)s, %(now)s, %(now)s, %(now)s
+  FROM generate_series(1, 500) n;
+INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id,
+  policy_version, idempotency_key, state, created_at, updated_at)
+VALUES (%(measured)s, %(org)s, %(wg)s, 'dfxswiss/agent', 500, 'develop', repeat('b', 40), 'user', %(admin)s, 'api',
+  %(measured)s, 'v1', 'measured-key', 'queued', %(now)s, %(now)s);
 INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,
   source_read_at, merge_sha)
 SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, '{{"open": true}}'::jsonb, true, %(now)s, %(now)s,
@@ -233,8 +239,10 @@ ANALYZE hub.merge_request;
 ANALYZE hub.core_pull_facts;
 ANALYZE hub.core_check
 """
-"""The job's own volume on top of `VOLUME`: 500 requests waiting in 50 merge queues of `dfxswiss/wallet-api`, the hub's
-facts of the 1,000 pull requests of `dfxswiss/agent` and 20,000 check runs (60 of the measured head)."""
+"""The job's own volume on top of `VOLUME`: 500 requests waiting in 50 merge queues of `dfxswiss/wallet-api`, the
+request the assessor's read is measured on, the hub's facts of the 1,000 pull requests of `dfxswiss/agent` and 20,000
+check runs (60 of the measured head)."""
+MEASURED_REQUEST = "01a28a0c-0000-7000-8000-0000000005aa"
 JOB_CALLS = 50
 
 
@@ -243,11 +251,12 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """ADR-1191 section 6 for the job `merging.execute` (outside every request, held to the same bound): the expired
-    leases, the bases of a pass, the next request of a base under its lock and the assessor's facts of a pull request,
+    leases, the bases of a pass, the next request of a base under its lock and the assessor's read (ADR-1688),
     each of `JOB_CALLS` calls below 100 ms on the volume of `VOLUME` and `JOB_VOLUME`."""
     prepare(checkpoints, owner, monkeypatch)
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     values = {"org": str(scene_.org), "wg": str(scene_.wg), "admin": scene_.admin.id, "now": hub.clock()}
+    values["measured"] = MEASURED_REQUEST
     for statement in JOB_VOLUME.split(";"):
         owner.execute(statement, values if "%(" in statement else None)
     quiet(migrated_db, *SEEDED, "hub.core_pull_facts", "hub.core_check")
@@ -265,7 +274,7 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
             executor._OLDEST,
             {"org": org, "repo": "dfxswiss/wallet-api", "base": "b-7", "recheck": now},
         ),
-        "assessor._FACTS": (assessor._FACTS, {"org": org, "repo": "dfxswiss/agent", "number": 500}),
+        "mergepolicy.engine._ROW": (merge_engine._ROW, (MEASURED_REQUEST,)),
     }
     measured: dict[str, list[float]] = {}
     with hub.pool.connection() as connection:
@@ -278,15 +287,10 @@ def test_every_statement_of_the_executors_job_stays_below_100_ms(
                     durations.append(time.perf_counter() - started)
             measured[name] = durations
             print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
-    found = assessor_facts(hub, org)
-    assert found is not None  # the measured statement found the pull request it is measured on
+    with hub.pool.connection() as connection:  # the measured read found the request it is measured on
+        assert connection.execute(merge_engine._ROW, (MEASURED_REQUEST,)).fetchone() is not None
     over = {
         name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
         for name, durations in measured.items()
     }
     assert not any(over.values()), {name: found for name, found in over.items() if found}
-
-
-def assessor_facts(hub: Any, org: UUID) -> Any:
-    with hub.pool.connection() as connection:
-        return connection.execute(assessor._FACTS, {"org": org, "repo": "dfxswiss/agent", "number": 500}).fetchone()

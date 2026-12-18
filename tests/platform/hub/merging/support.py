@@ -178,7 +178,7 @@ class Engine:
     during: Callable[[], None] | None = None
     seen: list[Pinned] = field(default_factory=list)
 
-    def version(self, connection: Any, org: str, repo: str, base: str) -> str | None:
+    def version(self, connection: Any, repo: str, base: str) -> str | None:
         return self.version_now
 
     def assess(self, request: Pinned) -> Assessment:

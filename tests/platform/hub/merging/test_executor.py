@@ -20,9 +20,9 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.features import MERGE_EXECUTOR, Switches
+from agent_hub.mergepolicy import engine as merge_engine
 from agent_hub.merging import executor, jobs, policy, requests
-from agent_hub.merging.assessor import PolicyAssessor, rules_version
-from agent_hub.merging.github_writer import AppWriter
+from agent_hub.merging.github_writer import AppWriter, WriterError
 from agent_hub.pulls.github_app import AppCredentials
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import (
@@ -664,17 +664,19 @@ def enqueued(checkpoints: Checkpoints, number: int, engine: Engine, writer: Writ
 
 
 def test_a_request_recorded_before_the_executor_is_wired_is_pinned_to_the_hubs_rules(checkpoints: Checkpoints) -> None:
-    """The version needs no read and no App (`policy.pin`): a request recorded while the executor is off, or before its
-    first pass, is decided under exactly the rules the wired assessor names - never refused `policy_changed`."""
+    """The version needs no read (`merge_engine.VERSION`): a request recorded while the executor is off, or before the
+    hub's start put its assessor in place, is decided under exactly those rules - never refused `policy_changed`."""
     policy.configure()
     person = checkpoints.scene.writer
     pull(checkpoints, 79)
     assert grant(checkpoints, person.id)[0] == 200
     status, body = ask(checkpoints, person, 79)
     assert status == 200, body
-    [(version,)] = checkpoints.outbox.desk.rows("SELECT policy_version FROM hub.merge_request WHERE id = %s", body["id"])
-    assert version == rules_version()
-    engine, writer = Engine(version_now=rules_version()), Writer()
+    [(version,)] = checkpoints.outbox.desk.rows(
+        "SELECT policy_version FROM hub.merge_request WHERE id = %s", body["id"]
+    )
+    assert version == merge_engine.VERSION
+    engine, writer = Engine(version_now=merge_engine.VERSION), Writer()
     run(checkpoints, engine, writer)
     assert state(checkpoints, str(body["id"]))[0] == "merged"
 
@@ -729,9 +731,64 @@ def test_a_request_github_dropped_from_the_queue_is_assessed_and_written_again(c
     ident = enqueued(checkpoints, 88, engine, writer)
     writer.in_queue, writer.answer = False, "merged"
     run(checkpoints, engine, writer)
-    assert state(checkpoints, ident) == ("merged", None, 0, "c" * 40)
+    assert state(checkpoints, ident) == ("merged", None, 1, "c" * 40)  # the drop counted an attempt
     assert len(writer.calls) == 2
     assert engine.assessed.count(ident) == 2
+
+
+def test_a_request_github_keeps_dropping_from_the_queue_ends_after_its_attempts(checkpoints: Checkpoints) -> None:
+    engine, writer = Engine(), Writer()
+    ident = enqueued(checkpoints, 89, engine, writer)
+    writer.in_queue = False  # every enqueue is dropped again (its queue check fails on the merge result)
+    for _ in range(executor.MAX_ATTEMPTS):
+        run(checkpoints, engine, writer)
+        checkpoints.outbox.hub.clock.advance(executor.RECHECK_SECONDS + 1)
+    assert state(checkpoints, ident)[:3] == ("failed", "attempts_exhausted", executor.MAX_ATTEMPTS)
+    assert len(writer.calls) == executor.MAX_ATTEMPTS
+
+
+def test_a_cancel_of_a_request_back_in_the_queue_during_a_freeze_ends_it_at_once(checkpoints: Checkpoints) -> None:
+    """A running request marked `cancel_requested`, put back `frozen`, is no running and no enqueued one: the next
+    cancel ends it at once, also while the freeze keeps the executor from taking it."""
+    ident = queued(checkpoints, 90)
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.merge_request SET cancel_requested = true, reason = 'frozen' WHERE id = %s", ident)
+    path = f"{requests_path(checkpoints)}/{ident}/cancel"
+    status, body = error(checkpoints.scene.writer.browser.post(path, json={}))
+    assert (status, body["state"]) == (200, "cancelled")
+
+
+def test_a_writer_without_its_token_costs_no_attempt(checkpoints: Checkpoints) -> None:
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 91, engine)
+
+    def down(request: Any, method: str) -> Any:
+        raise WriterError("unreachable")
+
+    writer.merge = down  # type: ignore[method-assign]
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:3] == ("queued", executor.UNWRITTEN, 0)
+
+
+def test_a_look_whose_request_changed_meanwhile_writes_nothing(checkpoints: Checkpoints) -> None:
+    """A look holds no claim: a request another worker settled, or whose base another request runs meanwhile, is left
+    as it is (`lost`)."""
+    hub, desk = checkpoints.outbox.hub, checkpoints.outbox.desk
+    engine, writer = Engine(), Writer()
+    ident = enqueued(checkpoints, 92, engine, writer)
+    org = UUID(str(desk.org))
+    looked = executor._claim(hub.pool, hub.clock(), org, "dfxswiss/agent", "develop")
+    assert looked is not None
+    assert looked[executor.STATE] == "queued"  # looked at, not claimed
+    desk.execute("UPDATE hub.merge_request SET state = 'cancelled', ended_at = now() WHERE id = %s", ident)
+    assert executor._run(hub.pool, hub.clock, looked, engine, writer) == "lost"
+    other = enqueued(checkpoints, 93, engine, writer)
+    looked = executor._claim(hub.pool, hub.clock(), org, "dfxswiss/agent", "develop")
+    assert looked is not None
+    desk.execute("UPDATE hub.merge_request SET cancel_requested = true WHERE id = %s", other)
+    running(checkpoints, queued(checkpoints, 94, engine), timedelta(seconds=60))  # the base runs another one
+    assert executor._run(hub.pool, hub.clock, looked, engine, writer) == "lost"
+    assert state(checkpoints, other)[:2] == ("queued", "enqueued")
 
 
 def test_the_assessor_learns_who_asked_and_through_which_path(checkpoints: Checkpoints) -> None:
@@ -750,19 +807,22 @@ def test_the_assessor_learns_who_asked_and_through_which_path(checkpoints: Check
 def test_the_job_wires_the_merge_app_once_and_stays_fail_closed_without_it(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The writer only: the assessor the hub's start put in place (ADR-1688) stays."""
     hub = checkpoints.outbox.hub
+    engine = Engine()
+    policy.configure(assessor=engine)
     features = Switches("local", frozenset({MERGE_EXECUTOR}))
     bare = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=features, merge_app=None))
     assert jobs.wire(bare) is False
-    assert isinstance(policy.current(), policy.Unassessed)
+    assert isinstance(policy.writer(), policy.Unconfigured)
     app = AppCredentials(
         app_id=5, installation_id=6, key=rsa.generate_private_key(public_exponent=65537, key_size=2048)
     )
     context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=features, merge_app=app))
     monkeypatch.setattr(executor, "run_pass", lambda pool, clock: 0)
     assert jobs.execute(context) == 0
-    assert isinstance(policy.current(), PolicyAssessor)
+    assert policy.current() is engine
     assert isinstance(policy.writer(), AppWriter)
     policy.configure()
     jobs.execute(context)  # wired once per process
-    assert isinstance(policy.current(), policy.Unassessed)
+    assert isinstance(policy.writer(), policy.Unconfigured)
