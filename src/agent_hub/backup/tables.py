@@ -415,6 +415,10 @@ RULES: tuple[TableRule, ...] = (
     TableRule("auto_merge_release", "wg_id = ANY(%(wgs)s)"),
     # the merge orders of a person a workgroup keeps (ADR-1433)
     TableRule("auto_merge_order", "wg_id = ANY(%(wgs)s)"),
+    # merge grants, merge requests and the merge freeze (ADR-1660)
+    TableRule("merge_grant", "wg_id = ANY(%(wgs)s)"),
+    TableRule("merge_request", "wg_id = ANY(%(wgs)s)"),
+    TableRule("merge_freeze", "org_id = %(org)s"),
     TableRule("log_query", WG_ROWS),
     # the laptop bridge (ADR-904 stage S4a): the switch of the org's users, the releases to its workgroups and the
     # requests of its workgroups' sessions (their sealed answers, which only the workgroup's key holders open)

@@ -76,13 +76,14 @@ CREATE UNIQUE INDEX merge_request_key_user ON hub.merge_request (wg_id, actor_id
   WHERE actor_kind = 'user';
 CREATE UNIQUE INDEX merge_request_key_hub ON hub.merge_request (wg_id, origin, idempotency_key) WHERE actor_kind = 'hub';
 CREATE INDEX merge_request_wg ON hub.merge_request (wg_id, created_at DESC, id DESC);
+CREATE INDEX merge_request_wg_live ON hub.merge_request (wg_id, created_at DESC, id DESC)
+  WHERE state IN ('queued', 'running');
 CREATE INDEX merge_request_queued ON hub.merge_request (repo, base, created_at, id) WHERE state = 'queued';
 CREATE INDEX merge_request_leased ON hub.merge_request (lease_until) WHERE state = 'running';
 
 CREATE TABLE hub.merge_freeze (
   org_id  uuid        PRIMARY KEY,
   frozen  boolean     NOT NULL,
-  reason  text        CHECK (char_length(reason) BETWEEN 1 AND 200),
   set_by  uuid        NOT NULL,
   set_at  timestamptz NOT NULL
 );

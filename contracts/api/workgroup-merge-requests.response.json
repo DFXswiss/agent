@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/workgroup-merge-requests.response.json",
   "title": "GET /v1/workgroups/{wg}/merge-requests response",
-  "description": "Body of a successful response to GET /v1/workgroups/{wg}/merge-requests (ADR-1660 section 2): every live (queued or running) merge request of the workgroup and its newest 100 ended ones, newest first; cut is true when older ended ones were left out.",
+  "description": "Body of a successful response to GET /v1/workgroups/{wg}/merge-requests (ADR-1660 section 2): the newest 500 live (queued or running) merge requests of the workgroup and its newest 100 ended ones, newest first; cut is true when older live or ended ones were left out.",
   "type": "object",
   "properties": {
     "requests": {
@@ -10,7 +10,7 @@
       "items": {
         "$ref": "objects.json#/$defs/merge_request"
       },
-      "maxItems": 10000
+      "maxItems": 600
     },
     "cut": {
       "type": "boolean"

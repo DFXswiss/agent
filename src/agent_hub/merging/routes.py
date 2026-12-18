@@ -144,7 +144,6 @@ def _put_freeze(context: HubContext, principal: Principal, org: UUID, body: Free
             cast(UUID, principal.principal_id),
             org,
             frozen_=body.frozen,
-            reason=body.reason,
             now=context.clock(),
             session=session_agent(connection, principal),
         )

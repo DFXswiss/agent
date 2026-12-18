@@ -1,7 +1,8 @@
 # ADR-1660: Merge requests, merge grants and one merge executor per base
 
 Status: Proposed (2026-12-18), on the owner's mandate "DFX Hub alone coordinates and executes all normal PR merges, including releases"; staged behind a switch that stays off.
-Extends [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (merge orders, sessions never merge) and [ADR-695](695-auto-merge-per-task-and-pull-request.md) (auto-merge); it weakens no condition of [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), [ADR-1298](1298-no-ready-before-review-1-and-review-2.md) or [ADR-1065](1065-a38-test-and-review-protocol.md).
+Extends [ADR-1433](1433-merging-is-the-hubs-work-merge-orders-of-a-person.md) (merge orders, sessions never merge) and [ADR-695](695-auto-merge-per-task-and-pull-request.md) (auto-merge).
+It weakens no condition of [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md), [ADR-1298](1298-no-ready-before-review-1-and-review-2.md) or [ADR-1065](1065-a38-test-and-review-protocol.md).
 Follows [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (rule E-88: coordination runs on the hub only) and keeps its open decision D-1 open: this decision builds no GitHub write credential.
 Every route answers within 100 ms at the hub ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)); the executor's external work runs outside every request.
 
@@ -61,7 +62,7 @@ What existed before this decision:
 - `idempotency_key` (8 to 64 characters of `[A-Za-z0-9_-]`) makes a repetition safe: the same person with the same key and the same pinned fields answers the first request unchanged; the same key with other fields is `conflict` reason `idempotency_mismatch`.
 - At most one live request (`queued` or `running`) exists per pull request: a second one is `conflict` reason `duplicate` with the live request's ID, whoever asks.
 - `POST /v1/workgroups/{wg}/merge-requests/{request}/cancel` (`wg:write`): the requesting person or an admin cancels a queued request at once; a running one is marked `cancel_requested`, and the executor honours that before its write.
-- `GET /v1/workgroups/{wg}/merge-requests` (`wg:read`): every live request of the workgroup and its newest 100 ended ones, newest first, with `cut`.
+- `GET /v1/workgroups/{wg}/merge-requests` (`wg:read`): the newest 500 live requests of the workgroup and its newest 100 ended ones, newest first, with `cut`.
 
 ### 3. Automatic paths enter the same queue
 
@@ -95,7 +96,8 @@ What existed before this decision:
 
 ### 6. Emergency freeze
 
-- `PUT /v1/orgs/{org}/merge-freeze` (`org:admin`, never a session) with `{frozen, reason?}` freezes or thaws every merge of the organization at once; `GET /v1/orgs/{org}/merge-freeze` (`org:member`) shows it.
+- `PUT /v1/orgs/{org}/merge-freeze` (`org:admin`, never a session) with `{frozen}` freezes or thaws every merge of the organization at once; `GET /v1/orgs/{org}/merge-freeze` (`org:member`) shows it with who set it and when.
+- The freeze holds no free text: the hub keeps no text a person typed in the clear, so why it was frozen is said where people talk.
 - While frozen, the executor claims nothing, new requests are refused `conflict` reason `frozen`, and queued requests wait; a running request checks the freeze right before its write.
 - Freezing and thawing are audited (`org.merge_freeze`); the workgroup switch of ADR-695 stays the emergency stop of auto-merge as well.
 

@@ -11285,18 +11285,6 @@
         "frozen": {
           "type": "boolean"
         },
-        "reason": {
-          "anyOf": [
-            {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 200
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
         "set_by": {
           "anyOf": [
             {
@@ -11320,7 +11308,6 @@
       },
       "required": [
         "frozen",
-        "reason",
         "set_by",
         "set_at"
       ],

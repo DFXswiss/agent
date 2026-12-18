@@ -3,7 +3,7 @@
 While frozen the executor claims nothing, a new merge request is refused `409 conflict` with the reason `frozen`, and
 queued requests wait; a running request checks the freeze right before its write. An admin of the organization freezes
 and thaws, never a session (`403 mode_needs_instruction`); both are audited (`AUDIT`). The row is updated, never
-deleted (rule E-66).
+deleted (rule E-66). It holds no text: why it was frozen is said where people talk, not in a plaintext column.
 """
 
 from __future__ import annotations
@@ -22,14 +22,14 @@ from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
 AUDIT = "org.merge_freeze"
-_COLUMNS = "frozen, reason, set_by, set_at"
+_COLUMNS = "frozen, set_by, set_at"
 
 
 def _view(row: tuple[Any, ...] | None) -> dict[str, Any]:
     if row is None:
-        return {"frozen": False, "reason": None, "set_by": None, "set_at": None}
-    frozen_, reason, set_by, set_at = row
-    return {"frozen": bool(frozen_), "reason": reason, "set_by": str(set_by), "set_at": format_time(set_at)}
+        return {"frozen": False, "set_by": None, "set_at": None}
+    frozen_, set_by, set_at = row
+    return {"frozen": bool(frozen_), "set_by": str(set_by), "set_at": format_time(set_at)}
 
 
 def frozen(connection: Connection, org: UUID) -> bool:
@@ -46,28 +46,21 @@ def get(connection: Connection, user: UUID, org: UUID) -> dict[str, Any]:
 
 
 def put(
-    connection: Connection,
-    user: UUID,
-    org: UUID,
-    *,
-    frozen_: bool,
-    reason: str | None,
-    now: datetime,
-    session: bool = False,
+    connection: Connection, user: UUID, org: UUID, *, frozen_: bool, now: datetime, session: bool = False
 ) -> dict[str, Any]:
     """`PUT /v1/orgs/{org}/merge-freeze` (`org:admin`, never a session); the same state again changes nothing."""
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
     if session:
         raise HubError("mode_needs_instruction")
     row = connection.execute(f"SELECT {_COLUMNS} FROM hub.merge_freeze WHERE org_id = %s FOR UPDATE", (org,)).fetchone()
-    if (row is None and not frozen_) or (row is not None and bool(row[0]) == frozen_ and row[1] == reason):
+    if (row is None and not frozen_) or (row is not None and bool(row[0]) == frozen_):
         unchanged()
         return _view(row)
     written = connection.execute(
-        "INSERT INTO hub.merge_freeze (org_id, frozen, reason, set_by, set_at) VALUES (%s, %s, %s, %s, %s)"
-        " ON CONFLICT (org_id) DO UPDATE SET frozen = EXCLUDED.frozen, reason = EXCLUDED.reason,"
-        f" set_by = EXCLUDED.set_by, set_at = EXCLUDED.set_at RETURNING {_COLUMNS}",
-        (org, frozen_, reason, user, now),
+        "INSERT INTO hub.merge_freeze (org_id, frozen, set_by, set_at) VALUES (%s, %s, %s, %s)"
+        " ON CONFLICT (org_id) DO UPDATE SET frozen = EXCLUDED.frozen, set_by = EXCLUDED.set_by,"
+        f" set_at = EXCLUDED.set_at RETURNING {_COLUMNS}",
+        (org, frozen_, user, now),
     ).fetchone()
     append_audit(
         connection,

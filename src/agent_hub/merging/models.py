@@ -12,7 +12,6 @@ from agent_hub.automerge.models import Branch, Repo, Time
 
 Sha = Annotated[str, StringConstraints(pattern=r"^([0-9a-f]{40}|[0-9a-f]{64})$")]
 Key = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{8,64}$")]
-Reason = Annotated[str, StringConstraints(pattern=r"^[ -~]{1,200}$")]
 
 
 class GrantRequest(BaseModel):
@@ -42,4 +41,3 @@ class FreezeRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid", strict=True)
     frozen: bool
-    reason: Reason | None = None

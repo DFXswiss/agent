@@ -41,13 +41,16 @@ Connection = psycopg.Connection[Any]
 AUDIT = "pr.merge_request"
 READ_AUDIT = "read.workgroup.merge_requests"
 AUTOMATIC = frozenset({"auto_merge", "merge_order", "coordinator"})
+LIVE_SHOWN = 500
+"""The newest live requests `list_requests` answers; `cut` says when older live ones were left out."""
 COLUMNS = (
     "id, org_id, wg_id, repo, number, base, head_sha, actor_kind, actor_id, origin, grant_id, order_id,"
     " policy_version, idempotency_key, state, reason, cancel_requested, attempts, lease_until, merge_sha, created_at,"
     " updated_at, ended_at"
 )
 _LIST = (
-    f"(SELECT {COLUMNS} FROM hub.merge_request WHERE wg_id = %(wg)s AND state IN ('queued', 'running'))"
+    f"(SELECT {COLUMNS} FROM hub.merge_request WHERE wg_id = %(wg)s AND state IN ('queued', 'running')"
+    " ORDER BY created_at DESC, id DESC LIMIT %(live)s)"
     f" UNION ALL (SELECT {COLUMNS} FROM hub.merge_request WHERE wg_id = %(wg)s"
     " AND state IN ('merged', 'refused', 'cancelled', 'failed') ORDER BY created_at DESC, id DESC LIMIT %(ended)s)"
     " ORDER BY created_at DESC, id DESC"
@@ -166,13 +169,14 @@ def audit(
 
 
 def list_requests(connection: Connection, user: UUID, wg: UUID) -> dict[str, Any]:
-    """`GET /v1/workgroups/{wg}/merge-requests` (`wg:read`): every live request and the newest ended ones."""
+    """`GET /v1/workgroups/{wg}/merge-requests` (`wg:read`): the newest `LIVE_SHOWN` live requests and the newest
+    `ENDED_SHOWN` ended ones, newest first; `cut` when either list left older ones out."""
     rights.require(connection, user, rights.WG_READ, wg_id=wg)
-    rows = connection.execute(_LIST, {"wg": wg, "ended": ENDED_SHOWN + 1}).fetchall()
+    rows = connection.execute(_LIST, {"wg": wg, "live": LIVE_SHOWN + 1, "ended": ENDED_SHOWN + 1}).fetchall()
+    live = [row for row in rows if row[14] in ("queued", "running")]
     ended = [row for row in rows if row[14] not in ("queued", "running")]
-    cut = len(ended) > ENDED_SHOWN
-    dropped = ended[-1] if cut else None
-    return {"requests": [view(row) for row in rows if row is not dropped], "cut": cut}
+    dropped = {id(found[-1]) for found, shown in ((live, LIVE_SHOWN), (ended, ENDED_SHOWN)) if len(found) > shown}
+    return {"requests": [view(row) for row in rows if id(row) not in dropped], "cut": bool(dropped)}
 
 
 def _same(row: tuple[Any, ...], repo: str, number: int, base: str, head: str) -> bool:
