@@ -5403,10 +5403,9 @@ When reduced motion is requested, the loader is paused on its first frame.
 This start loader is not the
 VM or session start indicator prohibited by principle 5.
 
-**Theme: light and dark** (work package WM-04, [ADR-906](../adr/906-work-management.md) §10; only on a hub that has
-the feature `work_management` switched on, ADR-906 §11).
-Everything above is the **light theme**, and it is the one
-look of the client on a hub with the feature off.
+**Theme: light and dark** (work package WM-04, [ADR-906](../adr/906-work-management.md) §10; on every hub, whatever
+its feature `work_management` says – only storing the person's choice belongs to that feature).
+Everything above is the **light theme**.
 
 - **Tokens.**
   Every colour of an app page that differs between the themes is a semantic token with a light and a dark
@@ -5489,8 +5488,8 @@ look of the client on a hub with the feature off.
   set answers to, with `color-scheme` for the browser's own parts (form controls, scroll bars; a text field stands on
   `surface`) and the browser's `theme-color` (the token `surface`).
   Before the hub's configuration is read – the
-  start loader, the blocking error page, the unsupported-browser page – the client cannot know the switch and
-  applies nothing: these pages are light.
+  start loader, the blocking error page, the unsupported-browser page – the client applies nothing: these pages are
+  light.
   On a page that keeps its own look nothing is applied either (above).
   The header's logo has light letters in the dark theme.
   A chart draws on a
@@ -5499,9 +5498,9 @@ look of the client on a hub with the feature off.
 - **Contrast** (§12.3) holds in both themes: the token test computes WCAG AA for every pair of a text token and the
   surfaces it stands on (4.5:1) and for the focus ring, the strong lines and the drawn marks (3:1), in the light and
   in the dark set, and `web/e2e/theme.spec.ts` runs axe-core on the dark pages on the desktop and both phones.
-- **With the feature off** (and on a hub from before it) the client sets no `data-theme`, shows no section
-  "Appearance" and sends no `theme`: the page is the light theme whatever the device asks for and whatever is
-  stored.
+- **With the feature off** (and on a hub from before it) the hub names no choice, so the client sets `data-theme` by
+  the device (`prefers-color-scheme`, also when it changes); it shows no section "Appearance" and sends no `theme`.
+  `web/tests/ui/theme.test.tsx` fails if the look is tied to the feature again.
 
 **The shared parts of work management** (work package WM-06, [ADR-906](../adr/906-work-management.md) §10, §2 and
 §12; only on a hub that has `work_management` switched on).

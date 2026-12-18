@@ -1,8 +1,9 @@
 // The theme on the page (06-web.md section 12.3a; ADR-906 section 10, work package WM-04): the look of the person's
 // choice (`core/theme/theme.ts`) is the attribute `data-theme` of the document's root, which the stylesheet's dark
-// set of tokens answers to, and the browser's `theme-color`. While the hub has work management switched off there is
-// no look to apply: the attribute is absent and the page is the one of before, whatever the device asks for. The
-// same holds while a page that keeps its own look is shown (`ownLook.tsx`: the landing page, and the dark page of a
+// set of tokens answers to, and the browser's `theme-color`. The look applies on every hub, whatever its switch
+// `work_management` says (owner decision of 2026-12-18): with the switch off the hub names no choice
+// (`core/theme/theme.ts`), so the look follows the device. No look is applied while a page that keeps its own look is
+// shown (`ownLook.tsx`: the landing page, and the dark page of a
 // task's text protocol only while it is in full screen; in the page frame the frame keeps the theme and only the
 // protocol box is dark, since pull request #1014 of 2026-12-12): no look is applied to the document, so its canvas,
 // the scheme of its scroll bar and the browser's `theme-color` are those of before as well.
@@ -11,7 +12,6 @@ import { useEffect, useSyncExternalStore } from 'react';
 import type { PlatformConfig } from '../../core/config/check';
 import type { Store } from '../../core/store';
 import { type Look, lookOf, THEME_COLOR } from '../../core/theme/theme';
-import { featureOn, WORK_MANAGEMENT } from '../../core/work/features';
 import { useStore } from '../hooks/useStore';
 import { useOwnLookShown } from './ownLook';
 
@@ -32,14 +32,13 @@ export function useDeviceDark(): boolean {
   return useSyncExternalStore(watchDevice, () => device()?.matches === true);
 }
 
-/** The look to apply on the hub of `config`: null while that hub has work management switched off, and while a page
- *  that keeps its own look is shown. */
+/** The look to apply once the hub's configuration `config` is read, on every hub whatever its feature switches; null
+ *  before that and while a page that keeps its own look is shown. */
 export function useLook(config: PlatformConfig | null, store: Store): Look | null {
-  const on = featureOn(config, WORK_MANAGEMENT);
   const choice = useStore((state) => state.session.theme, store);
   const dark = useDeviceDark();
   const own = useOwnLookShown();
-  return on && !own ? lookOf(choice, dark) : null;
+  return config !== null && !own ? lookOf(choice, dark) : null;
 }
 
 /** Puts `look` on the document: `data-theme` of its root (absent for null) and the browser's `theme-color`. */

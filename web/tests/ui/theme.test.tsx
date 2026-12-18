@@ -1,8 +1,9 @@
 // U-WEB-ui-theme (06-web.md section 12.3a; ADR-906 section 10, work package WM-04): the look of the person's theme on
-// the page. On a hub with work management switched on the document's root carries `data-theme` – the person's choice,
-// the device's wish until the hub named one – and the browser's theme colour follows; the section "Appearance" of the
-// preferences saves the choice at the hub and shows the hub's answer. On a hub with the switch off (or from before it)
-// nothing is applied and the section is not there: the page is the one of before.
+// the page. On every hub, whatever its switch `work_management` says (owner decision of 2026-12-18), the document's
+// root carries `data-theme` – the person's choice, the device's wish until the hub named one – and the browser's theme
+// colour follows. On a hub with work management switched on the section "Appearance" of the preferences saves the
+// choice at the hub and shows the hub's answer; on a hub with the switch off (or from before it) the section is not
+// there and the look follows the device.
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { signIn } from '../../src/core/account/login';
@@ -105,7 +106,7 @@ describe('the look of the device', () => {
 });
 
 describe('the look to apply', () => {
-  it('is the choice, the device until the hub named one, and none while the switch is off', () => {
+  it('is the choice, the device until the hub named one, and none before the configuration is read', () => {
     const store = createStore();
     const view = renderHook(({ config }: { config: PlatformConfig | null }) => useLook(config, store), {
       initialProps: { config: ON as PlatformConfig | null },
@@ -120,11 +121,28 @@ describe('the look to apply', () => {
     act(() => device.turn(false));
     act(() => setTheme(store, 'dark'));
     expect(view.result.current).toBe('dark');
-    // the hub is the switch: off, an older hub and no configuration apply nothing, whatever is chosen
-    for (const config of [OFF, CONFIG, null]) {
-      view.rerender({ config });
-      expect(view.result.current).toBeNull();
-    }
+    // before the hub's configuration is read nothing is applied
+    view.rerender({ config: null });
+    expect(view.result.current).toBeNull();
+  });
+
+  // owner decision of 2026-12-18: the theme is no part of the switch `work_management`; this fails if it is gated again
+  it.each([
+    ['switched off', OFF],
+    ['from before the switch', CONFIG],
+  ])('follows the choice and the device on a hub with work management %s', (_name, config) => {
+    const store = createStore();
+    const view = renderHook(() => useLook(config, store));
+    expect(view.result.current).toBe('light');
+    act(() => device.turn(true));
+    expect(view.result.current).toBe('dark');
+    act(() => setTheme(store, 'light'));
+    expect(view.result.current).toBe('light');
+    act(() => setTheme(store, 'dark'));
+    act(() => device.turn(false));
+    expect(view.result.current).toBe('dark');
+    act(() => setTheme(store, 'system'));
+    expect(view.result.current).toBe('light');
   });
 
   it('puts the look on the root and into the browser theme colour, and takes it away again', () => {
@@ -152,8 +170,10 @@ describe('the look to apply', () => {
     expect(root().dataset.theme).toBe('light');
     act(() => setTheme(store, 'dark'));
     expect(root().dataset.theme).toBe('dark');
+    // the switch of work management changes nothing of the look
     view.rerender({ config: OFF });
-    expect(root().hasAttribute('data-theme')).toBe(false);
+    expect(root().dataset.theme).toBe('dark');
+    expect(meta.content).toBe('#111b2e');
   });
 
   it('tells a part that draws with colours of the stylesheet when the look of the root changes', async () => {
@@ -341,12 +361,16 @@ describe('the app on a hub with work management switched off', () => {
   it.each([
     ['switched off', OFF],
     ['from before the switch', CONFIG],
-  ])('applies no theme and shows no section on a hub %s', async (_name, config) => {
+  ])('applies the theme but shows no section on a hub %s', async (_name, config) => {
     device.dark = true;
-    const harness = await preferences(config, 'dark');
-    // even a stored choice and a device that asks for a dark page change nothing: the page is the one of before
-    expect(root().hasAttribute('data-theme')).toBe(false);
+    const harness = await preferences(config);
+    // the theme applies on every hub (owner decision of 2026-12-18): the device asks for a dark page, so it is dark
+    expect(root().dataset.theme).toBe('dark');
+    expect(meta.content).toBe('#111b2e');
+    act(() => device.turn(false));
+    expect(root().dataset.theme).toBe('light');
     expect(meta.content).toBe('#ffffff');
+    // the choice is stored at the hub only with work management: its section stays behind the switch
     expect(screen.queryByTestId('settings.appearance')).toBeNull();
     expect(screen.getByTestId('settings.language')).toBeVisible();
     expect(harness.hub.log.some((entry) => entry.target === '/v1/me/settings')).toBe(false);
