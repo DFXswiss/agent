@@ -337,12 +337,16 @@ export function WgSettingsScreen() {
         <MergeGrantsSection
           org={org}
           wg={wg}
-          manage={state.isAdmin(userId)}
+          admin={state.isAdmin(userId)}
           candidates={[...state.principals.values()]
             .filter(
               (principal) =>
                 principal.kind === USER && state.member(principal.id) !== null && state.canWriteWg(principal.id, wg),
             )
+            .map((principal) => principal.id)
+            .sort()}
+          members={[...state.principals.values()]
+            .filter((principal) => principal.kind === USER && state.member(principal.id) !== null)
             .map((principal) => principal.id)
             .sort()}
         />
