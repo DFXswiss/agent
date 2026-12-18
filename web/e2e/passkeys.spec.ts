@@ -4,6 +4,7 @@
 // the list is stale: `last_passkey`), removing the passkey of this session signs out. Every addition is first confirmed
 // with a passkey the account has (`get()` restricted to the listed passkeys, 04-crypto.md section 5.6). The refused
 // user verification runs last (07-testing.md section 1).
+import type { Page } from '@playwright/test';
 import { expect, test } from './fixtures/test.ts';
 import { addAuthenticator, type VirtualAuthenticator } from './helpers/authenticator.ts';
 import { onboard } from './helpers/onboard.ts';
@@ -11,6 +12,16 @@ import { PageUser } from './helpers/user.ts';
 
 /** The notice that ends an addition: this browser now continues with the session of the new passkey. */
 const ADDED = 'The passkey was added. It signs you in and opens your data.';
+
+/** Opens "Add passkey", the dialog of the card's tool "Add a passkey", unless it is open. */
+async function openAdd(page: Page): Promise<void> {
+  if (!(await page.getByTestId('passkeys.add.dialog').isVisible())) await page.getByTestId('passkeys.add.open').click();
+}
+
+/** Closes that dialog when it is open, so the card's rows can be reached. */
+async function closeAdd(page: Page): Promise<void> {
+  if (await page.getByTestId('passkeys.add.dialog').isVisible()) await page.getByTestId('passkeys.add.close').click();
+}
 
 async function remove(authenticator: VirtualAuthenticator): Promise<void> {
   await authenticator.cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId: authenticator.id });
@@ -34,6 +45,7 @@ test('a second passkey on another device unlocks the same identity, the first is
     roaming.authenticator = await addAuthenticator(page, { transport: 'usb' });
     await route.continue();
   });
+  await openAdd(page);
   await page.getByTestId('passkeys.add.other-device').click();
   await expect(page.getByTestId('passkeys.add')).toHaveAttribute('data-step', 'confirm');
   await page.unroute('**/v1/passkeys/register/begin');
@@ -51,10 +63,12 @@ test('a second passkey on another device unlocks the same identity, the first is
   const usbId = await current.getAttribute('data-credential');
   // the first passkey is removed (after a confirmation that can be cancelled)
   const first = items.filter({ hasNot: page.getByTestId('passkeys.item.current') });
+  await closeAdd(page);
   await first.getByTestId('passkeys.row.more').click();
   await first.getByTestId('passkeys.remove').click();
   await page.getByTestId('passkeys.remove.cancel').click();
   await expect(page.getByTestId('passkeys.remove-dialog')).toHaveCount(0);
+  await closeAdd(page);
   await first.getByTestId('passkeys.row.more').click();
   await first.getByTestId('passkeys.remove').click();
   await expect(page.getByTestId('passkeys.remove-dialog')).toContainText('Your other passkeys still sign you in');
@@ -85,6 +99,7 @@ test('the hub refuses the last passkey when the list is stale, and removing this
     roaming.authenticator = await addAuthenticator(page, { transport: 'usb' });
     await route.continue();
   });
+  await openAdd(page);
   await page.getByTestId('passkeys.add.other-device').click();
   await page.getByTestId('passkeys.add.confirm').click();
   // the list shows the new passkey before this browser has switched to its session: wait for the end of the addition
@@ -93,6 +108,7 @@ test('the hub refuses the last passkey when the list is stale, and removing this
   const usb = roaming.authenticator!;
   await expect(page.getByTestId('passkeys.item')).toHaveCount(2);
   // the roaming authenticator already holds a passkey of the account
+  await openAdd(page);
   await page.getByTestId('passkeys.add.other-device').click();
   await expect(page.getByTestId('passkeys.add.notice')).toHaveText(
     'This authenticator already holds a passkey of your account. Use another one.',
@@ -103,6 +119,7 @@ test('the hub refuses the last passkey when the list is stale, and removing this
   const user = await PageUser.open(page, done.recoveryCode);
   await user.request('DELETE', `/v1/passkeys/${staleId}`);
   const current = page.getByTestId('passkeys.item').filter({ has: page.getByTestId('passkeys.item.current') });
+  await closeAdd(page);
   await current.getByTestId('passkeys.row.more').click();
   await current.getByTestId('passkeys.remove').click();
   await expect(page.getByTestId('passkeys.remove-dialog')).toContainText('This passkey signed in this browser.');
@@ -118,6 +135,7 @@ test('the hub refuses the last passkey when the list is stale, and removing this
     spare.authenticator = await addAuthenticator(page, { transport: 'usb' });
     await route.continue();
   });
+  await openAdd(page);
   await page.getByTestId('passkeys.add.other-device').click();
   await page.getByTestId('passkeys.add.confirm').click();
   // only once the addition ended is the new passkey the one of this session (the one marked current)
@@ -126,6 +144,7 @@ test('the hub refuses the last passkey when the list is stale, and removing this
   await expect(page.getByTestId('passkeys.item')).toHaveCount(2);
   expect(await spare.authenticator!.credentials()).toHaveLength(1);
   const now = page.getByTestId('passkeys.item').filter({ has: page.getByTestId('passkeys.item.current') });
+  await closeAdd(page);
   await now.getByTestId('passkeys.row.more').click();
   await now.getByTestId('passkeys.remove').click();
   await page.getByTestId('passkeys.remove.confirm').click();
@@ -146,6 +165,7 @@ test('adding a passkey reports a refused user verification', async ({ page, base
     refusing.authenticator = await addAuthenticator(page, { transport: 'usb', isUserVerified: false });
     await route.continue();
   });
+  await openAdd(page);
   await page.getByTestId('passkeys.add.other-device').click();
   await expect(page.getByTestId('passkeys.add.notice')).toHaveText('The passkey ceremony was cancelled – try again.');
   await page.unroute('**/v1/passkeys/register/begin');
