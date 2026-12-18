@@ -460,6 +460,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "session": ("entity", "one per session of a task"),
         "vm": ("entity", "one per VM, removed when deleted"),
+        "work_start": (
+            "record",
+            "one per work VM start a runner asked the hub to admit for a session (ticket, caller and kind), closed and"
+            " never deleted; its overwritten grants are kept in row_history (WORK-START, E-66)",
+        ),
         "mac_booking": (
             "entity",
             "one per booking of a dedicated Mac by a workgroup, at most one live per workgroup; ended and void ones"
@@ -580,6 +585,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per archive channel address a central executor reported (once per change of its setting and daemon"
             " start), never deleted (ADR-538 section 4b)",
+        ),
+        "central_build": (
+            "record",
+            "one per state of a central image build, at most four placements and five retries per head of a build"
+            " rule's branch, appended and never changed or deleted (ADR-538 section 4c, 20261216134418_central_builds)",
+        ),
+        "central_build_read": (
+            "record",
+            "one per read of a build rule's branch whose result differs from the rule's newest row, appended and never"
+            " changed or deleted (ADR-538 section 4c, 20261216134418_central_builds)",
         ),
         "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
         "token_usage": ("record", "tokens per session, person, access kind and five-minute slot (ADR-896 section 8)"),
