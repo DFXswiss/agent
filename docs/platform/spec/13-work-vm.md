@@ -1300,9 +1300,11 @@ never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   VM is neither started nor enlarged for it, and nothing runs anywhere else in its place.
   The session requests `test.run` with the command.
 - The command is read with the tokenizer of the resource declarations (§2.1): quotes, operators, sub-shells,
-  redirections, comments, here-documents, `bash -c` (also `bash -o pipefail -c`) and substitutions outside double
-  quotes; prefixes such as `VAR=value`, `sudo`, `env`, `timeout`, `npx`, `uv run` and `xargs` are dropped.
-  A quoted argument of another command is no command.
+  redirections, comments, here-documents, `bash -c` (also `bash -o pipefail -c`) and substitutions; prefixes such as
+  `VAR=value`, `sudo`, `env`, `timeout`, `npx`, `uv run` and `xargs` are dropped.
+  A backtick substitution and a `$(...)` inside double quotes, which the tokenizer keeps as text, are found by
+  `test_rule.hidden`, outside single quotes, escapes, comments and here-documents.
+  A quoted argument of another command is no command, and nothing inside single quotes or after a backslash counts.
   Words of the rule's `exempt` (`--version`, `--help`, `--collect-only` and the like) make a command no test run.
 - A command of a public repository stays allowed (the rule of §12.1 "Public repositories" answers a refusal for it):
   `test.run` refuses that repository, and a targeted test of it may still be debugged in the work VM (ADR-552).
