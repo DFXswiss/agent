@@ -144,7 +144,10 @@ def _admit(
         # a session moved a moment ago stays until its cooldown ends (ADR-631), one whose release the device answered
         # `busy` a moment ago is not asked again yet (`BUSY_HOLD`); then it may move again, and the backstop bounds it
         return stay()
-    found = load.inputs(db, task.wg_id, now, online, owner=task.owner_id, task=task.id)
+    # the workgroup's devices are read once: the plan of a move (`room.plan`) takes the same rows, read in this
+    # transaction with nothing written since (ADR-1191: each read of them costs a statement over every device)
+    read = load.candidates(db, task.wg_id, now, online)
+    found = load.inputs(db, task.wg_id, now, online, owner=task.owner_id, task=task.id, read=read)
     candidates = load.with_model(db, found.candidates, load.task_model(db, task.id))
     allowed = _offering(db, [item.device_id for item in candidates if item.device_id != caller], req.cpus, now)
     available = [
@@ -171,6 +174,7 @@ def _admit(
         need=need,
         online=online,
         effects=effects,
+        read=read,
     ):
         return "moving", MOVING
     if local_disk == disk.NEVER and not _ever_elsewhere(db, caller, candidates, req.cpus, disk_need):
@@ -190,9 +194,11 @@ def _move(
     need: int,
     online: int,
     effects: Effects,
+    read: list[Candidate],
 ) -> bool:
     """Whether the task's release to a target of `eligible` was asked; `stays`: the caller's own device holds the
-    start's disk now, so it comes first where it ranks.
+    start's disk now, so it comes first where it ranks; `read`: the workgroup's candidates `_admit` read, which the
+    plan of the move takes instead of reading them again.
 
     ADR-1452: the order `judge` returns (the smallest occupancy first, the load score only between equal devices).
     A target without room by its reported RAM is passed in memory. The bookings of a device are read only once it is
@@ -207,7 +213,7 @@ def _move(
                 return False  # the caller's own device comes first: the start stays there
             continue  # its disk does not fit there now: the devices after it are weighed as targets as well
         if plan is None:
-            plan = room.for_moves(db, room.plan(db, task, source, now, online))
+            plan = room.for_moves(db, room.plan(db, task, source, now, online, read=read))
         if not plan.candidates:
             return False  # no device may take a move of this task (`capacity.move`, room): it starts where it is
         matches = [(p, c) for p, c in zip(plan.candidates, plan.judged, strict=True) if p.device_id == item.device_id]

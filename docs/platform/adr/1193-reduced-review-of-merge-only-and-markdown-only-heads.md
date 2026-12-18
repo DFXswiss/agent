@@ -89,3 +89,11 @@ For a task in the working mode `coordinator`, "Review 2 names exactly the merged
 Such a record carries Review 1 and Review 2 over a `merge` head whose own diff did not change, so the reduced review of section 2 is not needed for it.
 A `merge` head whose conflict resolution changed the own diff has another patch-id: the hub does not carry it, and it keeps the reduced review of this ADR.
 Where the record counts today and where not yet is ADR-1468 sections 3 and 6.
+
+## Addendum (2026-12-18): the merge diff of the start text is the resolution
+
+On 2026-12-17 the start text of the `merge` head `4494a8e` of DFXswiss/agent#1480 was 98,744 bytes: about 97 KB of it was the base's own changes in the 14 files of the pull request, which their own pull requests had reviewed, while the merge resolved 8 hunks in 4 files itself; the reviewer ran a full review instead.
+Section 3's diff for `merge` is therefore now only what each merge resolved itself, `git show --remerge-diff <merge>` (the merge against git's automatic merge of its parents), plus the text of the Markdown-only commits.
+The start text names each file the base changed in the files of section 3 with its added and removed lines and the command to read it, so the reviewer still reads it where the pull request's code or the resolution depends on it.
+A git without `--remerge-diff` (before 2.36) keeps the earlier, complete diff.
+The class, the guard and what counts as a review do not change.
