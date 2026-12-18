@@ -30,14 +30,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/shell/Header.tsx': { count: 1, reason: 'header items of the registry (a handful)' },
   'src/ui/shell/header/org-switcher.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
   'src/ui/subscriptions/UseEditor.tsx': { count: 1, reason: 'organisations the user belongs to (a handful)' },
-  'src/ui/merges/MergeGrantsSection.tsx': {
-    count: 1,
-    reason: "the members with write access as the options of the grant's person select (a handful)",
-  },
   'src/ui/screens/github-pull/PullDeepLinkScreen.tsx': {
     count: 2,
     reason:
-      'the responsible part of each organisation the user belongs to that names the pull request, and the merge request section of each workgroup that links it (a handful each)',
+      'the responsible part of each organisation the user belongs to that names the pull request, and its section ' +
+      '"Merge through the hub" per organisation and workgroup that links it (a handful each, ADR-1660)',
   },
   'src/ui/subscriptions/AddSeveral.tsx': {
     count: 2,

@@ -139,7 +139,9 @@ def handle(connection: Connection, task_id: UUID, now: datetime, online_seconds:
     placement = outdated.decision(connection, task, source, now, online_seconds)
     # without an online device that holds the epochs the scheduler judges every candidate as before: such a choice
     # would not help, so the session stays (module docstring)
-    if not isinstance(placement, Placement) or keys.lacking(connection, task.wg_id, [placement.device_id], found.epochs):
+    if not isinstance(placement, Placement):
+        return False
+    if keys.lacking(connection, task.wg_id, [placement.device_id], found.epochs):
         return False
     for session in there:
         failed.end(connection, task, session, now, effects)

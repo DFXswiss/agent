@@ -12,7 +12,7 @@
 // the kit's card table (person, repository and base, until, the state as ring and word, Revoke in the row's menu), the
 // design's form below it (fields one under the other, at most 560 px, the primary button left below them) and the
 // freeze as one row with its state as ring and word and its action.
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useState } from 'react';
 import { type GrantList, listGrants, loadFreeze, revokeGrant, setFreeze, setGrant } from '../../core/merges/api';
 import { isBranch, isReleaseBase, type MergeFreeze, type MergeGrant } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
@@ -24,6 +24,8 @@ import { type Column, ResponsiveTable } from '../calm/ResponsiveTable';
 import { RowMenu } from '../calm/RowMenu';
 import { StateLabel } from '../calm/StateLabel';
 import { TimeLabel } from '../calm/TimeLabel';
+import { Picker } from '../lists/Picker';
+import type { RowProps } from '../lists/WindowedList';
 import { useI18n } from '../i18n';
 import { knownPersonName } from '../names/names';
 import { BUTTON as KIT_BUTTON, PRIMARY } from '../screens/members/ActionDialog';
@@ -194,6 +196,34 @@ function GrantTable({ items }: { readonly items: readonly GrantItem[] }) {
   );
 }
 
+/** One person a grant may name, as a choice of the form's searchable picker (ADR-086: the members grow with the
+ *  organization). */
+interface PersonChoice {
+  readonly id: string;
+  readonly name: string;
+  readonly group: string;
+  readonly chosen: boolean;
+  readonly choose: (id: string) => void;
+}
+
+const choiceKey = (item: PersonChoice): string => item.id;
+const choiceText = (item: PersonChoice): string => item.name;
+
+function PersonRow({ item }: RowProps<PersonChoice>) {
+  return (
+    <label className="flex min-h-11 items-center gap-2 text-sm">
+      <input
+        type="radio"
+        name={item.group}
+        checked={item.chosen}
+        onChange={() => item.choose(item.id)}
+        data-testid="merge.grants.person.choice"
+      />
+      {item.name}
+    </label>
+  );
+}
+
 function GrantForm({
   candidates,
   org,
@@ -207,6 +237,7 @@ function GrantForm({
 }) {
   const { t } = useI18n();
   const directory = useDirectory(org, true);
+  const id = useId();
   const [person, setPerson] = useState(candidates[0] ?? '');
   const [repo, setRepo] = useState('');
   const [base, setBase] = useState('develop');
@@ -215,6 +246,17 @@ function GrantForm({
   const untilAt = until === '' ? null : new Date(until);
   const untilValid = untilAt === null || !Number.isNaN(untilAt.getTime());
   const valid = candidates.includes(person) && REPO.test(repo) && isBranch(base) && untilValid;
+  const choices = useMemo(
+    () =>
+      candidates.map((candidate) => ({
+        id: candidate,
+        name: knownPersonName(t, directory, candidate) ?? t('merge.person.unknown'),
+        group: `${id}-person`,
+        chosen: candidate === person,
+        choose: setPerson,
+      })),
+    [candidates, t, directory, id, person],
+  );
   return (
     <form
       className={CARD_FORM}
@@ -225,21 +267,26 @@ function GrantForm({
         if (valid && !busy) onGrant(person, repo, base, untilAt === null ? null : untilAt.toISOString());
       }}
     >
-      <label className={FORM_LABEL}>
-        {t('merge.grants.person')}
-        <select
-          className={FORM_FIELD}
-          value={person}
-          onChange={(event) => setPerson(event.target.value)}
-          data-testid="merge.grants.person"
-        >
-          {candidates.map((candidate) => (
-            <option key={candidate} value={candidate}>
-              {knownPersonName(t, directory, candidate) ?? t('merge.person.unknown')}
-            </option>
-          ))}
-        </select>
-      </label>
+      {/* Enter in the picker's search field narrows the list, never submits the grant form (implicit submission) */}
+      <fieldset
+        className="flex min-w-0 max-w-[560px] flex-col gap-1"
+        data-testid="merge.grants.person"
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' && event.target instanceof HTMLInputElement && event.target.type === 'search') {
+            event.preventDefault();
+          }
+        }}
+      >
+        <legend className="text-xs text-gray-600">{t('merge.grants.person')}</legend>
+        <Picker
+          items={choices}
+          getKey={choiceKey}
+          text={choiceText}
+          Row={PersonRow}
+          testId="merge.grants.person"
+          label={t('merge.grants.person.search')}
+        />
+      </fieldset>
       <label className={FORM_LABEL}>
         {t('merge.grants.repo')}
         <input
