@@ -372,7 +372,8 @@ def test_cursors(text: str) -> None:
         decode_before(text)
     assert raised.value.code == "request_invalid"
     assert decode_before(encode_before(17)) == 17
-    assert decode_before(encode_before(SEQ_MAX)) == SEQ_MAX  # the largest bigint is still a cursor
+    # the largest cursor decode_before admits (2^53 - 1) is still a cursor
+    assert decode_before(encode_before(SEQ_MAX)) == SEQ_MAX
 
 
 def test_rows_are_logged_as_reads(watch: Watch) -> None:
