@@ -974,6 +974,7 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Consent: base 8.7, 10.5 and 10.9, 14.0 / 9.5, 11.2 and 11.4, 13.6; head 11.0, 13.2 and 11.2, 14.0 / 11.2, 14.1 and 11.0, 13.3 (one session; the request now writes the open row).
 - `GET /v1/me` with `access_decisions` (head only): 4.7, 5.3 and 4.8, 5.9 / 4.6, 5.6 and 4.7, 6.0.
 - The worker after them: about 430 statements per settings change or credential store of 15 sessions, 150 per task model change of 5, 510 per outbox reading of 15 held sessions; 0 of every statement of the worker over 100 ms, the longest 3.5 ms (`agent_hub.http.timing`, owner `signal notifications`).
+- A third head run after the review fixes (a failed decision stays open for its retry; every row names the person it concerns): requests at most 20.0 ms, the worker's longest statement 68.4 ms once and 0 over 100 ms.
 - The tests bind every measured request and every statement of the worker after it to 100 ms (`_writes` and `_bound` of `tests/platform/hub/urgency/test_timing.py`), the reading that changes every order as well since #1673.
 - Measured: 2026-12-18 by #1673 with the client as the tests measure (an upper bound of ADR-1191 section 2), on one work VM with 4 cores (aarch64) and PostgreSQL 16.
 - The ID is M51 since #1678: #1663 had written this entry under M49, which #1660 had taken first, and #1668 takes M50.
