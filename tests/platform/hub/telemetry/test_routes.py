@@ -1,12 +1,13 @@
 """U-HUB-telemetry: the anonymous UI health report `POST /v1/telemetry/ui` and its read by platform operators
 `GET /v1/platform/ui-health` (ADR-086 section 5, 03-api.md section 4.11, 08-monitoring.md section 6.1): daily counters
 per version and view type only, clamped values, unknown view types and versions the hub does not serve as `other`,
-a lock per day, every day kept (rule E-66) and 90 days read, closed bodies, the anonymous rate limit and the right
-`platform:inviter`."""
+one upsert per report and no lock of the day (ADR-1191), every day kept (rule E-66) and 90 days read, closed bodies,
+the anonymous rate limit and the right `platform:inviter`."""
 
 from __future__ import annotations
 
 import json
+import logging
 import threading
 from datetime import timedelta
 from typing import Any
@@ -14,11 +15,13 @@ from typing import Any
 import pytest
 
 from agent_hub import __version__
+from agent_hub.http import limits, timing
 from agent_hub.http.limits import ANONYMOUS_PER_MINUTE
 from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.telemetry import store
 from agent_hub.telemetry.views import LIMITS
 from tests.platform.contracts.harness import CONTRACTS
+from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, Timer, figures
 from tests.platform.hub.conftest import HubHarness, SignedClient
 from tests.platform.hub.platform.conftest import Platform
 
@@ -87,19 +90,88 @@ def test_only_the_served_version_is_kept_by_name(hub: HubHarness) -> None:
     assert [(row[1], row[3]) for row in stored(hub)] == [(__version__, 2), ("other", 3)]
 
 
-def test_the_reports_of_a_day_wait_for_its_lock(hub: HubHarness) -> None:
-    """The count-then-insert of a day runs under a transaction-scoped advisory lock of that day."""
+FORMER_DAY_LOCK = 0x75695F68
+"""The first key of the advisory lock of a day the hub took before #1668 (`ui_h`, second key the day's ordinal): every
+report of a day waited there for the one before it, 502.8 ms behind a held lock in #1656."""
+HELD_S = 5
+"""How long `test_a_report_waits_for_no_lock_of_its_day` holds the former lock of the day while the report runs."""
+REPORTERS, EACH = 8, 10
+"""Clients that report at once, and reports per client (`test_reports_of_a_day_at_once_lose_nothing_within_100_ms`)."""
+
+
+@pytest.fixture
+def timer(hub: HubHarness, monkeypatch: pytest.MonkeyPatch) -> Timer:
+    """The hub's whole ASGI stack timed per request (ADR-1191 section 2), the anonymous rate limit lifted: these tests
+    measure the route, not the limit of one source."""
+    monkeypatch.setitem(limits.PER_MINUTE, "anonymous", 10_000_000)
+    found = Timer(hub.app.middleware_stack or hub.app.build_middleware_stack())
+    monkeypatch.setattr(hub.app, "middleware_stack", found)
+    return found
+
+
+def slow_statements(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """The hub's lines of statements over the budget (`agent_hub.http.timing`, `hub.statement`)."""
+    return [record.getMessage() for record in caplog.records if record.getMessage().startswith("hub.statement ")]
+
+
+def test_a_report_waits_for_no_lock_of_its_day(hub: HubHarness, timer: Timer, caplog: pytest.LogCaptureFixture) -> None:
+    """ADR-1191: a session that holds the former lock of the day (`FORMER_DAY_LOCK`) - before #1668 every report of
+    the day waited for it, 502.8 ms in #1656 - holds no report back: the report answers below 100 ms at the hub and is
+    counted while the lock is still held. A report that waited for the lock fails after `HELD_S` instead of hanging."""
+    caplog.set_level(logging.WARNING, logger=timing.LOGGER)
     day = hub.clock().date()
+    statuses: list[int] = []
+    sent = threading.Thread(target=lambda: statuses.append(send(hub, report(home=(1, 300, 1))).status_code))
     with hub.pool.connection() as holder:
-        holder.execute("SELECT pg_advisory_lock(%s, %s)", (store.LOCK_ID, day.toordinal()))
-        sent = threading.Thread(target=lambda: send(hub, report(home=(1, 300, 1))))
-        sent.start()
-        sent.join(0.5)
-        assert sent.is_alive()  # waits for the day's lock
-        assert stored(hub) == []
-        holder.execute("SELECT pg_advisory_unlock(%s, %s)", (store.LOCK_ID, day.toordinal()))
-    sent.join(10)
-    assert [row[3] for row in stored(hub)] == [1]
+        holder.execute("SELECT pg_advisory_lock(%s, %s)", (FORMER_DAY_LOCK, day.toordinal()))
+        try:
+            sent.start()
+            sent.join(HELD_S)
+            assert not sent.is_alive(), "the report waits for the lock of its day"
+            assert [row[3] for row in stored(hub)] == [1]
+        finally:
+            holder.execute("SELECT pg_advisory_unlock(%s, %s)", (FORMER_DAY_LOCK, day.toordinal()))
+            sent.join(10)
+    assert statuses == [200]
+    assert len(timer.seen) == 1
+    print("ms POST /v1/telemetry/ui beside the former lock of the day", round(timer.seen[0] * 1000, 1))
+    assert timer.seen[0] < BOUND_SECONDS, round(timer.seen[0] * 1000, 1)
+    assert slow_statements(caplog) == []
+
+
+def test_reports_of_a_day_at_once_lose_nothing_within_100_ms(
+    hub: HubHarness, timer: Timer, caplog: pytest.LogCaptureFixture
+) -> None:
+    """ADR-1191: `REPORTERS` clients report the same views of one day at once, half of them naming the views in the
+    reverse order: every request answers below 100 ms at the hub, no statement passes the budget, no report fails
+    (no deadlock: the upsert takes the rows in the sorted order of the views) and every count is added."""
+    caplog.set_level(logging.WARNING, logger=timing.LOGGER)
+    views = {"home": (1, 300, 1), "task.chat": (2, 500, 2), "monitoring": (1, 250, 0)}
+    backwards = dict(reversed(views.items()))
+    statuses: list[int] = []
+    start = threading.Barrier(REPORTERS)
+
+    def reporter(index: int) -> None:
+        body = report(**(views if index % 2 else backwards))
+        start.wait()
+        statuses.extend(send(hub, body).status_code for _ in range(EACH))
+
+    threads = [threading.Thread(target=reporter, args=(index,)) for index in range(REPORTERS)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(60)
+    total = REPORTERS * EACH
+    assert statuses == [200] * total
+    assert [(row[2], row[3], row[4], row[5]) for row in stored(hub)] == [
+        ("home", total, total, 300 * total),
+        ("monitoring", total, total, 250 * total),
+        ("task.chat", total, 2 * total, 500 * total),
+    ]
+    assert len(timer.seen) == total
+    print("ms max/p99/median POST /v1/telemetry/ui at once", [round(value, 1) for value in figures(timer.seen)])
+    assert [round(value * 1000, 1) for value in timer.seen if value >= BOUND_SECONDS] == []
+    assert slow_statements(caplog) == []
 
 
 def test_counters_older_than_90_days_are_kept(hub: HubHarness) -> None:
