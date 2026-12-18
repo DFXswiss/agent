@@ -97,7 +97,7 @@ packages that add them.
 - Code: `build_conf_invalid`
   - Where: step of a central image build (`POST /v1/device/central-builds/steps`, reason of `error`, or of `failed` for a check of the built image)
   - Class: `technical`
-  - Why it is needed: the recipe's `build.conf` is not exactly `REPO`, `TAG`, `COMMIT` (40 hex), `REVISION`, `IMAGE` in their form, or its Dockerfile is no text of a recipe (too large, no UTF-8, a JSON document, no `FROM`) (ADR-538 §4c point 11)
+  - Why it is needed: the recipe's `build.conf` is not exactly `REPO`, `TAG`, `COMMIT` (40 hex), `REVISION`, `IMAGE` in their form, or its Dockerfile is no text of a recipe (too large, no UTF-8, a JSON document, no `FROM`, an `escape` directive other than `\`) (ADR-538 §4c point 11)
   - Handling: the step the platform starts (E-05): the recipe's owner corrects `build.conf` or the Dockerfile; the next head is built
   - Started by: operator
 - Code: `cargo_unlocked`

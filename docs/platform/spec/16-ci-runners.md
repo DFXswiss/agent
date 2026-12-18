@@ -2903,8 +2903,9 @@ GitHub Actions stays off (D-2 (e)); the DEV and STG hosts of a product repositor
      Its `credentials` name the secrets socket of the executor's own device and the names of the registry token, the registry account, the signing key and the build App's key there.
    - Its credentials come only from that socket (`BUILD_CREDENTIALS_SOCKET`, `agent_runner.central.credsocket`), read once per step into memory, never from a central secret of the hub, the Vault or a GitHub secret.
      A socket that is unset, missing, of another owner or mode or does not answer, or a value missing, twice or out of form, refuses the step before anything is read, built or written (`credential_socket_unavailable`, `credential_missing`, `credential_socket_invalid`).
+   - The hub needs no record for it: it starts `judge` on an executor that announces `central.builds.socket` (its socket set up and safe), else the build waits with the reason `no_socket_executor`; a branch rule still needs an executor that holds its records.
    - Before it builds, the executor checks `REPO` against the signed `sources`, `IMAGE` against the rule's image, that `TAG` resolves peeled to `COMMIT` on the source remote, that every image of `FROM`, `COPY --from`, `ADD --from`, `RUN --mount` and the frontend BuildKit v0.29.0 detects is pinned by digest or an earlier stage, and every cargo build `--locked`.
-     A Dockerfile without `FROM` or that is a JSON document is refused as well.
+     A Dockerfile without `FROM`, that is a JSON document, or whose `escape` directive is not `\` is refused as well.
      It fetches the source at `COMMIT` anonymously and checks the checked-out commit (`agent_runner.central.external`).
    - The build VM runs `agent_runner.ci.build.external_command`: `--file recipe/Dockerfile` on the context `source`, `--platform linux/arm64`, the labels `org.opencontainers.image.source`, `.version` and `.revision` (`REPO`, `TAG`, `COMMIT`), then an SPDX SBOM with `syft` and a scan of it with `grype`, both pinned by version and SHA-256.
      Put into the OCI archive as blobs named by the index's annotations; the VM gets no credential.

@@ -999,6 +999,9 @@ Until then they stay with the CI controller on the pool device, which takes no b
   - `credential_socket_invalid`: the answer is out of form, names a value twice, or a value is out of its form;
   - `credential_missing`: a named value is missing or empty.
 - It never falls back to a central secret: no value of an external rule is ever held by the hub (not even sealed), the Vault or a GitHub secret, and the executor's central records refuse an external rule.
+- The hub needs no record for it either: an external rule's `app` and `registry` name the App's slug and the registry host, no central secret.
+  An executor announces `central.builds.socket` next to `central.builds` only while its socket is set and passes the checks above (`buildrun.socket_ready`); that announcement is the hub's one signal to start an external rule's `judge` there, while a branch rule still needs an executor that holds its two records.
+  Without such an executor the build waits with the reason `no_socket_executor`, shown once (`agent_hub.centralbuilds.store.executor_for`).
 - **Gap** (2026-12-18): the central executor's device, the hub host (D-538-2), has no entry `secrets/devices/<device>` in DFXServer/dfxcore (no attested YubiKey recipient), no age ciphertexts of these four values and no secrets socket or daemon.
   So nothing of an external rule can be built or published until an admin enrolls it (central-executor.md section 9a).
 - `build.conf` holds `REPO`, `TAG`, `COMMIT` (40 hex), `REVISION` and `IMAGE`, read as text and never sourced.
@@ -1007,6 +1010,7 @@ Until then they stay with the CI controller on the pool device, which takes no b
 - The images a Dockerfile builds on or copies from are those of `FROM`, `COPY --from`, `ADD --from`, `RUN --mount=...,from=` and the frontend BuildKit runs; any of them unpinned is `from_unpinned`.
 - The frontend is found as BuildKit v0.29.0 finds it (`parser.DetectSyntax`): after a leading BOM and a first `#!` line, a `syntax` directive with the prefix `#`, else `//`, else the `syntax` of a JSON object document.
 - A Dockerfile that is a JSON object, or has no `FROM`, is no recipe (`build_conf_invalid`).
+- Nor is one whose `escape` directive names another character than `\`, found wherever BuildKit reads directives (`#` or `//`, after a first `#!` line too): BuildKit would continue lines with it, and the checks join lines at `\` only.
 - The build VM, without any credential, builds `--file recipe/Dockerfile` on the source with `--platform linux/arm64` and the labels source, version and revision (`REPO`, `TAG`, `COMMIT`), and writes an SPDX SBOM (`syft`) and a vulnerability scan of it (`grype`), both pinned by version and SHA-256, into the OCI archive (`agent_runner.ci.build.external_command`).
 - The executor refuses, all fail closed: a configuration user that is empty, `root` or `0`; another architecture (`publish.check_archive`); a revision, version or source label other than the values; a missing SBOM or scan; a finding of `fail_on` or above.
 - It pushes by digest, signs the digest with the socket's signing key (an ECDSA P-256 key, the simple signing form `cosign verify --key` checks, `agent_runner.ci.signing`), reads the signature and the digest back and verifies them, and only then writes the revision tag `<TAG>-<sha8>-r<REVISION>`, never `latest` and never again with another digest (`revision_tag_bound`).

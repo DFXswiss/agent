@@ -355,6 +355,7 @@ agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <la
 ```
 
 - The rule's `credentials` name the secrets socket of the executor's device as the only source and the names of the four values there (defaults in brackets); `--app` and `--registry` name the App's slug and the registry host, not a central secret.
+- The hub needs no record for the rule: it starts the build's `judge` on an executor that announces `central.builds.socket` (section 9a), and while none does the build waits with the reason `no_socket_executor`.
 
 - `--tag` is refused: the image's tags are the immutable revision tags `<TAG>-<sha8 of COMMIT>-r<REVISION>`, written once and never again with another digest, never `latest`.
 - A new image of the recipe needs a new `REVISION` (or a new `TAG` and `COMMIT`) in `build.conf`: a head whose revision tag exists already is `unchanged` and builds nothing.
@@ -404,7 +405,8 @@ So every step of an external rule is refused (`credential_socket_unavailable`) a
 6. The executor's setting: `BUILD_CREDENTIALS_SOCKET=<that socket's absolute path>` in the runner configuration of the hub host, then a restart of the runner.
 
 - Check (read-only, names only): in the hub host's VM, as the runner's user, `python3 -c 'import socket; s=socket.socket(socket.AF_UNIX); s.connect("<path>"); d=b"".join(iter(lambda: s.recv(65536), b"")); print(sorted(l.split(b"=",1)[0].decode() for l in d.splitlines()))'` prints the four names (and no value); `stat -c '%a %U' <path>` prints `600 <runner user>`.
-- Check: the next `judge` of an external rule no longer reports `credential_socket_unavailable`.
+- Check: the executor announces the scheduling signal `central.builds.socket` (`SELECT features FROM hub.device WHERE id = '<executor id>'` names it next to `central.builds`; the runner checks the socket at every connection and heartbeat).
+- Check: a waiting build of an external rule leaves the reason `no_socket_executor` and goes to `judge` (`SELECT state, reason FROM hub.central_build WHERE label = '<label>' ORDER BY n DESC LIMIT 1`), and `judge` reports no `credential_socket_unavailable`.
 - Way back: the setting removed and the runner restarted; every step of an external rule is refused again, nothing else changes.
 - A value is replaced with `add-secret --replace` and needs no restart: the socket decrypts at each connection.
 - A lost or broken YubiKey: [`secrets/README.md` § Ein Empfänger je Gerät](https://github.com/DFXServer/dfxcore/blob/develop/secrets/README.md#ein-empfänger-je-gerät): a new key, new values issued at the registry, at GitHub and a new signing key, the old ones revoked.
