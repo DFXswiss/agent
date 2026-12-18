@@ -161,6 +161,11 @@ test.describe('on a phone', () => {
     await bob.page.getByTestId('shell.bottom.notifications').click();
     await expect(bob.page.getByTestId('notifications.item')).toHaveCount(1);
     expect(bob.page.viewportSize()!.width).toBeLessThan(500);
-    await expect(bob.page.getByTestId('bell.link')).toBeInViewport();
+    // below md the bell's place is the bottom bar's Notifications (the design's shell): in view, current on the center,
+    // and the header's bell is not shown
+    const bottom = bob.page.getByTestId('shell.bottom.notifications');
+    await expect(bottom).toBeInViewport();
+    await expect(bottom).toHaveAttribute('aria-current', 'page');
+    await expect(bob.page.getByTestId('bell.link')).toBeHidden();
   });
 });
