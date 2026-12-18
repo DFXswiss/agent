@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import replace
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -20,6 +21,7 @@ from agent_hub.stream import publish
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import Seed
+from tests.platform.hub.test_volume_cache import Director, script
 
 Json = dict[str, Any]
 SETTING = ["Example-Org/App", "example-org/backend", "example-org/agent", "example-org/docs"]
@@ -321,6 +323,22 @@ def test_a_repository_read_only_for_the_overview_stays_out_of_every_existing_vie
         "total": 4,
         "uncounted": 0,
     }
+
+
+@pytest.mark.parametrize(("count", "stored"), [(0, None), (3, 3), (overview.MAX_REPOS + 5, overview.MAX_REPOS)])
+def test_the_volume_seed_writes_the_setting_within_its_bound(desk: Desk, count: int, stored: int | None) -> None:
+    """`Seeder.pull_overview` of `scripts/hub_test_volume.py` (Review 1 of #1587): a shrunken data set of 0 writes no
+    row, and more than the setting holds is held to `MAX_REPOS`; the page then answers every repository."""
+    volume: Any = script("hub_test_volume")
+    seeder = volume.Seeder(Director(desk.hub.pool))
+    founder = SimpleNamespace(id=str(desk.scene.admin.id))
+    seeder.pull_overview(SimpleNamespace(id=str(desk.scene.org)), founder, count)
+    rows = desk.fleet.rows("SELECT cardinality(repos) FROM hub.core_pull_overview WHERE org_id = %s", desk.scene.org)
+    assert rows == ([] if stored is None else [(stored,)])
+    answer = get(desk, counts_path(desk))
+    assert (len(answer["repos"]), answer["total"], answer["uncounted"]) == (stored or 0, None, stored or 0)
+    if stored:
+        assert answer["repos"][0]["repo"] == "DFXswiss/agent"
 
 
 def test_another_organizations_setting_lists_nothing_for_the_reader(desk: Desk, seed: Seed) -> None:

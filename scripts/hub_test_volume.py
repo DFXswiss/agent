@@ -85,6 +85,7 @@ from agent_hub.events.store import StoredEvent, append_events
 from agent_hub.log.entries import entry_hash, sign_log_entry
 from agent_hub.orgs.append import Appender, AppendResult, append_batch
 from agent_hub.orgs.genesis import create_org
+from agent_hub.pulls import overview
 from agent_hub.stream.publish import Audience, publish
 from agent_hub.subscriptions import store as subscription_store
 from agent_hub.subscriptions.outbox import UPSERT as USAGE_UPSERT
@@ -1455,7 +1456,11 @@ class Seeder:
     def pull_overview(self, org: Org, founder: Actor, count: int) -> None:
         """The org's setting of the open pull request overview with `count` repositories (ADR-1516 section 1), the core
         repository of `core_pulls` first, as an admin's `PUT` stores it - one row, inserted directly like the core pull
-        requests themselves (the reader's list is the core organization's only, so nothing else follows)."""
+        requests themselves (the reader's list is the core organization's only, so nothing else follows). A shrunken
+        data set of 0 writes no row; more than `MAX_REPOS` is held to it, as the table's bound is."""
+        count = min(count, overview.MAX_REPOS)
+        if count <= 0:
+            return
         repos = ["DFXswiss/agent", *(f"volume-org/volume-repo-{index}" for index in range(1, count))]
         with self.pool.connection() as connection, connection.transaction():
             connection.execute(
