@@ -213,18 +213,36 @@ def test_an_explanation_that_returns_is_written_again() -> None:
 def test_hold_clear_hold_on_one_head() -> None:
     """Ready, held back to draft, released, held again: every transition is a new intent of the same head."""
     keys: set[str] = set()
+    last: Any = None
     steps = [
-        (view(), assessment(), 0, "ready"),
-        (view(draft=False), assessment(holds=("hard_fail",)), 1, "draft_hold"),
-        (view(), assessment(), 2, "ready"),
-        (view(draft=False), assessment(holds=("hard_fail",)), 3, "draft_hold"),
+        (view(), assessment(), "ready"),
+        (view(draft=False), assessment(holds=("hard_fail",)), "draft_hold"),
+        (view(), assessment(), "ready"),
+        (view(draft=False), assessment(holds=("hard_fail",)), "draft_hold"),
     ]
-    for current, verdict, transitions, kind in steps:
-        result = plan(current, verdict, FULL, Done(keys=frozenset(keys), transitions=transitions), now=NOW, budget=10)
+    for transitions, (current, verdict, kind) in enumerate(steps):
+        done = Done(keys=frozenset(keys), transitions=transitions, last_transition=last)
+        result = plan(current, verdict, FULL, done, now=NOW, budget=10)
         assert kind in [intent.kind for intent in result.intents]
         keys |= {intent.key for intent in result.intents}
-    again = plan(view(), assessment(), FULL, Done(keys=frozenset(keys), transitions=2), now=NOW, budget=10)
-    assert "ready" not in [intent.kind for intent in again.intents]
+        last = kind
+
+
+@pytest.mark.parametrize(
+    ("current", "verdict", "kind"),
+    [
+        (view(), assessment(), "ready"),
+        (view(draft=False), assessment(holds=("hard_fail",)), "draft_hold"),
+    ],
+)
+def test_a_view_that_has_not_caught_up_gets_no_second_transition(current: View, verdict: Assessment, kind: Any) -> None:
+    """The transition was recorded, the view still shows the state before it: no further intent on any pass."""
+    first = plan(current, verdict, FULL, Done(), now=NOW, budget=10)
+    keys = frozenset(intent.key for intent in first.intents)
+    for _ in range(3):
+        done = Done(keys=keys, transitions=1, last_transition=kind, status=first.explanation, status_writes=1)
+        again = plan(current, verdict, FULL, done, now=NOW, budget=10)
+        assert again.intents == ()
 
 
 def test_keys_name_pull_request_head_kind_and_attempt() -> None:

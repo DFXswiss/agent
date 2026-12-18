@@ -24,6 +24,8 @@ installation writes only the one ref this check allowed, as a fast-forward to ex
 - `base_invalid`: a draft targets another base than the chain's integration branch.
 - `stale_head`: an update whose expected head is not the branch's current head, or a draft whose branch exists.
 - `not_fast_forward`: the new head does not contain the current one.
+- `compare_incomplete`: the hub's read of the change is cut (fewer commits than GitHub's total, or a file list GitHub
+  shortened); a commit or path the next checks judge could be missing, so it fails closed.
 - `unsigned_commit`: a commit GitHub does not show as verified.
 - `protected_path`: a change of `.github/`, a workflow, an action, the owners file or the trusted pipeline and policy
   files (`PROTECTED_PATHS`); such a change needs a person's reviewed path, not an employee's scoped write. A path
@@ -130,6 +132,12 @@ class Compare:
     """The commits of the compare, oldest first, each with GitHub's verification."""
     paths: tuple[str, ...]
     """The paths the compare changes, as names only; a rename names both its old and its new path."""
+    total_commits: int
+    """GitHub's `total_commits` of the compare: another number than `commits` holds means the list was cut (GitHub's
+    compare lists at most 250 commits; the hub pages the commits beyond)."""
+    files_complete: bool
+    """The file list is complete: GitHub's compare lists at most 300 files and drops the rest without an error, so the
+    hub sets this only when it read every changed path (for example with the tree diff of the two commits)."""
 
 
 @dataclass(frozen=True)
@@ -212,6 +220,7 @@ def check(
         ("base_invalid", lambda: creating and request.base != chain.integration),
         ("stale_head", lambda: _stale(request, branch, creating=creating)),
         ("not_fast_forward", lambda: not branch.fast_forward),
+        ("compare_incomplete", lambda: _incomplete(compare)),
         ("unsigned_commit", lambda: not compare.commits or not all(commit.verified for commit in compare.commits)),
         ("stale_head", lambda: compare.commits[-1].sha != request.new_sha),
         ("protected_path", lambda: any(protected_path(path) for path in compare.paths)),
@@ -220,6 +229,11 @@ def check(
         if refused():
             return _denied(code)
     return Decision(True, "allowed", f"refs/heads/{request.branch}", draft=creating)
+
+
+def _incomplete(compare: Compare) -> bool:
+    """GitHub cut the compare: a commit or a path the checks below would judge may be missing, so it fails closed."""
+    return not compare.files_complete or compare.total_commits != len(compare.commits)
 
 
 def _stale(request: WriteRequest, branch: Branch, *, creating: bool) -> bool:

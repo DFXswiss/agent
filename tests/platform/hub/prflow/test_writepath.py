@@ -54,7 +54,13 @@ def request(**changes: Any) -> WriteRequest:
 
 
 def compare(**changes: Any) -> Compare:
-    base = Compare(head_repo=REPO, commits=(Commit(NEW, verified=True),), paths=("src/module.py",))
+    base = Compare(
+        head_repo=REPO,
+        commits=(Commit(NEW, verified=True),),
+        paths=("src/module.py",),
+        total_commits=1,
+        files_complete=True,
+    )
     return replace(base, **changes)
 
 
@@ -190,10 +196,16 @@ def test_a_moved_branch_refuses_the_update() -> None:
     assert decide(request(), branch=Branch(head_sha=CURRENT, fast_forward=False)) == "not_fast_forward"
 
 
+def test_a_cut_compare_fails_closed() -> None:
+    """GitHub's compare drops commits beyond 250 and files beyond 300 without an error."""
+    assert decide(request(), read=compare(total_commits=251)) == "compare_incomplete"
+    assert decide(request(), read=compare(files_complete=False)) == "compare_incomplete"
+
+
 def test_every_commit_must_be_verified_and_end_at_the_new_head() -> None:
-    unsigned = compare(commits=(Commit("c" * 40, verified=False), Commit(NEW, verified=True)))
-    assert decide(request(), read=unsigned) == "unsigned_commit"
-    assert decide(request(), read=compare(commits=())) == "unsigned_commit"
+    commits = (Commit("c" * 40, verified=False), Commit(NEW, verified=True))
+    assert decide(request(), read=compare(commits=commits, total_commits=2)) == "unsigned_commit"
+    assert decide(request(), read=compare(commits=(), total_commits=0)) == "unsigned_commit"
     assert decide(request(), read=compare(commits=(Commit("c" * 40, verified=True),))) == "stale_head"
 
 

@@ -102,7 +102,8 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 
 - `ci_cancel` cancels the runs of a head the pull request left, and of a closed or merged pull request; never the push runs of a chain branch.
 - `draft_hold` returns a Ready pull request with a hold to draft.
-- `status` writes the explanation on the context `agent/hub`, once per head and explanation.
+- `status` writes the explanation on the context `agent/hub` whenever it differs from the one the head shows, so an explanation that comes back is written again.
+- `ready` and `draft_hold` never follow a transition of the same kind on the same head, so a view that has not caught up with a recorded transition gets no second one, while a hold that clears makes the pull request Ready again.
 - `review_1`, `review_2` and `fix_review` order the review runs and their fixes, as the coordinator's jobs do today.
 - `ci_dispatch` starts the light checks of the head once, after a clean Review 1 (ADR-902), never for a fork's head and never for a chain branch.
 - `ci_recover` dispatches once more when no light run appeared `CI_WAIT_SECONDS` (600 s) after the dispatch; the next wait asks a person (`ci_lost`).
@@ -135,6 +136,7 @@ The job of step 2 runs outside every request, each pull request in a statement o
 - Every commit must be verified by GitHub.
 - The employee's Agent session creates the commit as objects through the installation with GitHub's Git data API, which moves no ref, signed with the employee's own key.
 - The request names only the wanted change; the branch's head, the fast-forward, the source repository, the commits with their verification and the changed paths the hub reads itself from GitHub right before the check, never from the request.
+- A read GitHub cut (its compare lists at most 250 commits and 300 files without an error) is refused (`compare_incomplete`), so no commit or path escapes the checks.
 - A change of `.github/`, a workflow, an action, the owners file or the trusted pipeline files is refused: it needs a person's reviewed path.
 - A fork's head is never pushed into a branch of the repository, where its workflow files would run with the repository's secrets; the planner gives a fork's head no CI either.
 - A path that is no plain repository path (absolute, with a `.` or `..` segment, a backslash or a control character) fails closed like a protected one.

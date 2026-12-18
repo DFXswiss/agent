@@ -102,6 +102,9 @@ class Done:
     transitions: int = 0
     """How many `ready` and `draft_hold` intents the view's head got: the attempt of the next one, so a pull request
     held back to draft and released again on the same head is marked Ready again."""
+    last_transition: Literal["ready", "draft_hold"] | None = None
+    """The kind of the newest of those intents: the planner never plans the same kind twice in a row, so a view that
+    has not caught up with a recorded transition yet gets no second one."""
     status: str | None = None
     """The explanation the newest `status` intent of the view's head carried."""
     status_writes: int = 0
@@ -190,7 +193,7 @@ def _transitions(
 ) -> None:
     """The intents of an open pull request on a route whose assessment names its head."""
     if assessment.holds:
-        if not view.draft:
+        if not view.draft and done.last_transition != "draft_hold":
             want("draft_hold", attempt=str(done.transitions), reason=",".join(sorted(assessment.holds)))
         return
     if step.kind == "ordinary":
@@ -200,7 +203,7 @@ def _transitions(
     if assessment.light not in {"passed", "not_required"}:
         return
     if view.draft:
-        if assessment.ready_allowed:
+        if assessment.ready_allowed and done.last_transition != "ready":
             want("ready", attempt=str(done.transitions))
     elif assessment.merge_allowed:
         want("merge_request", needs_person=str(step.needs_person).lower(), route=step.explanation)
