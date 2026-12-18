@@ -4,8 +4,9 @@
 // choice of its own - nothing in a build or in the browser's storage (KONZEPT E-50) - so the look follows the device
 // until the hub's answer names the choice.
 //
-// The look applies on every hub (`ui/theme/useTheme.ts`). Storing the choice is part of work management at the hub: a
-// hub that has the feature switched off (or is from before it) sends no `theme`, and the look then follows the device.
+// The look applies, and the choice is shown, sent and stored, on every hub whatever its switch `work_management` says
+// (owner decisions of 2026-12-18, `ui/theme/useTheme.ts`); a hub from before the theme sends no `theme`, and the look
+// then follows the device.
 import { isRecord } from '../registry';
 
 export const THEMES = ['system', 'light', 'dark'] as const;

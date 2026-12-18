@@ -1,8 +1,8 @@
 // The theme on the page (06-web.md section 12.3a; ADR-906 section 10, work package WM-04): the look of the person's
 // choice (`core/theme/theme.ts`) is the attribute `data-theme` of the document's root, which the stylesheet's dark
 // set of tokens answers to, and the browser's `theme-color`. The look applies on every hub, whatever its switch
-// `work_management` says (owner decision of 2026-12-18): with the switch off the hub names no choice
-// (`core/theme/theme.ts`), so the look follows the device. No look is applied while a page that keeps its own look is
+// `work_management` says (owner decisions of 2026-12-18): the person's choice, or the device until the hub names one
+// (`core/theme/theme.ts`). No look is applied while a page that keeps its own look is
 // shown (`ownLook.tsx`: the landing page, and the dark page of a
 // task's text protocol only while it is in full screen; in the page frame the frame keeps the theme and only the
 // protocol box is dark, since pull request #1014 of 2026-12-12): no look is applied to the document, so its canvas,

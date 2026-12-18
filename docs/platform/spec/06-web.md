@@ -327,7 +327,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
   - Screen: account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section)
   - Right: user
 - Route: `/settings/preferences`
-  - Screen: personal rules, push notifications, language, and on a hub with work management switched on the appearance – the theme (§2.5, §8.2a, §10.6, §12.3a)
+  - Screen: personal rules, push notifications, language, and the appearance – the theme (§2.5, §8.2a, §10.6, §12.3a)
   - Right: user
 - Route: `/settings/connections`
   - Screen: GitHub, mailboxes (§8.1), Telegram (§8.4), agent vault (§8.5)
@@ -5395,7 +5395,7 @@ This start loader is not the
 VM or session start indicator prohibited by principle 5.
 
 **Theme: light and dark** (work package WM-04, [ADR-906](../adr/906-work-management.md) §10; on every hub, whatever
-its feature `work_management` says – only storing the person's choice belongs to that feature).
+its feature `work_management` says: the look, the section "Appearance" and the stored choice).
 Everything above is the **light theme**.
 
 - **Tokens.**
@@ -5489,9 +5489,9 @@ Everything above is the **light theme**.
 - **Contrast** (§12.3) holds in both themes: the token test computes WCAG AA for every pair of a text token and the
   surfaces it stands on (4.5:1) and for the focus ring, the strong lines and the drawn marks (3:1), in the light and
   in the dark set, and `web/e2e/theme.spec.ts` runs axe-core on the dark pages on the desktop and both phones.
-- **With the feature off** (and on a hub from before it) the hub names no choice, so the client sets `data-theme` by
-  the device (`prefers-color-scheme`, also when it changes); it shows no section "Appearance" and sends no `theme`.
-  `web/tests/ui/theme.test.tsx` fails if the look is tied to the feature again.
+- **With the feature off** the theme is the same: the section "Appearance" is shown, a choice is sent as `theme` and
+  stored, and the look follows it; only a hub from before the theme names no choice, and the look then follows the
+  device. `web/tests/ui/theme.test.tsx` fails if the theme is tied to the feature again.
 
 **The shared parts of work management** (work package WM-06, [ADR-906](../adr/906-work-management.md) §10, §2 and
 §12; only on a hub that has `work_management` switched on).

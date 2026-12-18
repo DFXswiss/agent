@@ -1,11 +1,10 @@
 // Settings section "Appearance" (in the card "Interface" with the language) (06-web.md section 12.3a; ADR-906 section 10, work package WM-04): the theme of the
 // interface - follow the device, light or dark -, saved in the person's settings at the hub (`PUT /v1/me/settings`,
-// `theme`), so it follows the person to every browser. The section belongs to work management (`feature`): on a hub
-// that has it switched off the page "Preferences" does not show it. The chosen button is the hub's stored value, not
-// the click: while the hub has not answered, and when it refuses, the choice stays what it was.
+// `theme`), so it follows the person to every browser. It is shown on every hub, whatever its switch `work_management`
+// says (owner decision of 2026-12-18). The chosen button is the hub's stored value, not the click: while the hub has
+// not answered, and when it refuses, the choice stays what it was.
 import { useState } from 'react';
 import type { ThemeChoice } from '../../../../core/theme/theme';
-import { WORK_MANAGEMENT } from '../../../../core/work/features';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import type { SettingsSection } from '../../../registries/settings-sections';
@@ -67,6 +66,5 @@ export const section: SettingsSection = {
   order: 22,
   titleKey: 'settings.appearance.title',
   card: 'settings.interface.title',
-  feature: WORK_MANAGEMENT,
   Component: AppearanceSection,
 };

@@ -1,9 +1,8 @@
 // U-WEB-ui-theme (06-web.md section 12.3a; ADR-906 section 10, work package WM-04): the look of the person's theme on
 // the page. On every hub, whatever its switch `work_management` says (owner decision of 2026-12-18), the document's
 // root carries `data-theme` – the person's choice, the device's wish until the hub named one – and the browser's theme
-// colour follows. On a hub with work management switched on the section "Appearance" of the preferences saves the
-// choice at the hub and shows the hub's answer; on a hub with the switch off (or from before it) the section is not
-// there and the look follows the device.
+// colour follows; the section "Appearance" of the preferences saves the choice at the hub and shows the hub's answer,
+// also with the switch off (owner decisions of 2026-12-18).
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { signIn } from '../../src/core/account/login';
@@ -268,13 +267,14 @@ describe('the app on a hub with work management switched on', () => {
     expect(screen.getByTestId('settings.appearance.theme.system')).toHaveAttribute('aria-pressed', 'false');
   });
 
-  it('registers the section "Appearance" on the preferences, as a part of work management', async () => {
+  it('registers the section "Appearance" on the preferences, on every hub', async () => {
     expect(section).toMatchObject({
       id: 'appearance',
       page: 'preferences',
       titleKey: 'settings.appearance.title',
-      feature: 'work_management',
     });
+    // no feature switch: the theme is no part of work management (owner decision of 2026-12-18)
+    expect(section.feature).toBeUndefined();
     expect(settingsSections().map((found) => found.id)).toContain('appearance');
     await preferences(ON);
     const appearance = screen.getByTestId('settings.appearance');
@@ -358,22 +358,38 @@ describe('the app on a hub with work management switched on', () => {
 });
 
 describe('the app on a hub with work management switched off', () => {
+  // owner decisions of 2026-12-18 (theme choices A and B): this fails if the theme is tied to the switch again
   it.each([
     ['switched off', OFF],
     ['from before the switch', CONFIG],
-  ])('applies the theme but shows no section on a hub %s', async (_name, config) => {
-    device.dark = true;
+  ])('shows the section, saves the choice and applies it on a hub %s', async (_name, config) => {
+    device.dark = false;
     const harness = await preferences(config);
-    // the theme applies on every hub (owner decision of 2026-12-18): the device asks for a dark page, so it is dark
+    expect(root().dataset.theme).toBe('light');
+    const appearance = screen.getByTestId('settings.appearance');
+    expect(appearance).toBeVisible();
+    expect(screen.getByTestId('settings.language')).toBeVisible();
+    fireEvent.click(screen.getByTestId('settings.appearance.theme.dark'));
+    expect(await screen.findByTestId('settings.appearance.saved')).toHaveTextContent('Saved');
+    // the request carried the theme, the hub stored it, and the page is dark although the device asks for light
+    const put = harness.hub.log.filter((entry) => entry.target === '/v1/me/settings');
+    expect(put).toHaveLength(1);
+    expect([...harness.hub.users.values()][0]!.settings.theme).toBe('dark');
+    expect(screen.getByTestId('settings.appearance.theme.dark')).toHaveAttribute('aria-pressed', 'true');
     expect(root().dataset.theme).toBe('dark');
     expect(meta.content).toBe('#111b2e');
-    act(() => device.turn(false));
-    expect(root().dataset.theme).toBe('light');
-    expect(meta.content).toBe('#ffffff');
-    // the choice is stored at the hub only with work management: its section stays behind the switch
-    expect(screen.queryByTestId('settings.appearance')).toBeNull();
-    expect(screen.getByTestId('settings.language')).toBeVisible();
-    expect(harness.hub.log.some((entry) => entry.target === '/v1/me/settings')).toBe(false);
+  });
+
+  it.each([
+    ['switched off', OFF],
+    ['from before the switch', CONFIG],
+  ])('applies a stored choice whatever the device asks for on a hub %s', async (_name, config) => {
+    device.dark = false;
+    await preferences(config, 'dark');
+    expect(root().dataset.theme).toBe('dark');
+    expect(screen.getByTestId('settings.appearance.theme.dark')).toHaveAttribute('aria-pressed', 'true');
+    act(() => device.turn(true));
+    expect(root().dataset.theme).toBe('dark');
   });
 
   it('lists the sections of a page for the features of the hub', () => {
