@@ -12,6 +12,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
@@ -297,3 +299,29 @@ def test_the_keys_of_the_issuer_and_the_spend(tmp_path: Path, monkeypatch: pytes
         assert not keys.central(value)
     monkeypatch.setattr(gateways, "running_service", lambda context: None)
     assert keys._desired(device) is None
+
+
+def test_the_image_signing_key_of_the_external_rules(kem: X25519PrivateKey) -> None:
+    """ADR-538 section 4c, amendment of #1632: the executor opens the `image_signing` record the operator sealed, holds
+    a removed one as removed, and refuses a body that is no P-256 key in PKCS#8 form."""
+
+    IDS["image_signing"] = "01a269d0-0000-7000-8000-0000000000a7"
+    pem = (
+        ec.generate_private_key(ec.SECP256R1())
+        .private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+        .decode()
+        .strip()
+    )
+    lines: list[str] = []
+    found = held(kem, lines)
+    found.take([item(kem, "image_signing", pem, name="images")])
+    opened = found.image_signing("images")
+    assert opened is not None
+    assert opened.value == pem
+    assert pem not in repr(opened)
+    assert found.image_signing("other") is None
+    found.take([item(kem, "image_signing", None, name="images", version=2)])
+    assert found.image_signing("images") is None
+    found.take([item(kem, "image_signing", "not a key", name="bad", version=3)])
+    assert found.image_signing("bad") is None
+    assert any("reason=body_invalid" in line for line in lines)

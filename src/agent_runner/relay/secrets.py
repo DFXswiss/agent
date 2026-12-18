@@ -21,7 +21,9 @@ here for the credential steps of the builds the hub orders:
 
 - `registry_token` - the token of a registry with its account and the host of its token service, by the registry host
   (`registry_token`);
-- `github_app` - the private key of a GitHub App with the App's numeric ID, by the App's slug (`github_app`).
+- `github_app` - the private key of a GitHub App with the App's numeric ID, by the App's slug (`github_app`);
+- `image_signing` - the ECDSA P-256 key the executor signs the digest of an external rule's image with, by the name
+  the rule's `signing` gives (`image_signing`; ADR-538 section 4c, amendment of #1632).
 
 A body of either kind that does not fit is refused when it is opened (`secretformat.body_refusal`, the operator's own
 check, with its code as the reason). The build rules are no central secrets: they are root-signed records at the hub
@@ -55,9 +57,16 @@ TARGET = "/v1/device/central-secrets"
 LABEL = b"central-secret\x00"
 LABEL_SIG = b"central-secret-sig\x00"
 MODEL_KEY, MANAGEMENT_KEY, SUBSCRIPTION = "platform_model_key", "platform_management_key", "operator_subscription"
-REGISTRY, APP = secretformat.REGISTRY_TOKEN, secretformat.GITHUB_APP
-KINDS = {MODEL_KEY: "platform", MANAGEMENT_KEY: "management", SUBSCRIPTION: None, REGISTRY: None, APP: None}
-BUILD_KINDS = frozenset({REGISTRY, APP})
+REGISTRY, APP, SIGNING = secretformat.REGISTRY_TOKEN, secretformat.GITHUB_APP, secretformat.IMAGE_SIGNING
+KINDS = {
+    MODEL_KEY: "platform",
+    MANAGEMENT_KEY: "management",
+    SUBSCRIPTION: None,
+    REGISTRY: None,
+    APP: None,
+    SIGNING: None,
+}
+BUILD_KINDS = frozenset({REGISTRY, APP, SIGNING})
 NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z$")
 TOKEN_RE = re.compile(r"^[!-~]{1,4096}$")
@@ -133,6 +142,8 @@ def _build_body(fields: Mapping[str, Any], body: object) -> Opened:
         return opened
     if kind == APP:
         return replace(opened, value=secret, app_id=body["app_id"])
+    if kind == SIGNING:
+        return replace(opened, value=secret)
     return replace(opened, value=secret, username=body["username"], token_host=body["token_host"])
 
 
@@ -269,6 +280,10 @@ class CentralSecrets:
     def github_app(self, slug: str) -> Opened | None:
         """The private key and the ID of the GitHub App `slug` (module docstring), None without one."""
         return self._present(APP, slug)
+
+    def image_signing(self, name: str) -> Opened | None:
+        """The image signing key `name` of the external image rules (module docstring), None without one."""
+        return self._present(SIGNING, name)
 
     async def import_pool(self, store: Store) -> int:
         """Write every pool secret whose version this daemon has not written yet into the further subscription of

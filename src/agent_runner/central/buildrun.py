@@ -3,9 +3,12 @@
 
 - **The setting** `CENTRAL_BUILDS` (`RunnerConfig.central_builds`) and the archive channel (`seams.channel_ready`,
   ADR-538 section 4b point 3): the executor announces `central.builds` only while both are there (`configured`,
-  `agent_runner.sync.ws.features`), so the hub orders no step of an executor that cannot carry it out. The channel's
-  transport is not built, so no executor announces it yet. Way back: the setting removed; the executor stops
-  announcing it and the hub orders nothing any more.
+  `agent_runner.sync.ws.features`), so the hub orders no step of an executor that cannot carry it out. The channel is
+  there only with `ARCHIVE_URL`, `ARCHIVE_LISTEN` and `ARCHIVE_TLS` set and its TLS material loading. Way back: the
+  setting removed; the executor stops announcing it and the hub orders nothing any more.
+- **The channel** (`serve`, `agent_runner.central.archive`): the pass starts the channel's server on `ARCHIVE_LISTEN`
+  once per daemon with the executor's own keys and hands it the orders of every newer desired state, so it serves the
+  head archive only to the device of a build's current placement and takes the image archive only from it.
 - **The pass** (`builds_step`, reconcile step 74): while this installation acts as a central executor
   (`agent_runner.central.role.acting`), every order of `central.builds` that names a step is carried out once per
   attempt the hub names (`attempt`) and reported to `POST /v1/device/central-builds/steps`; a step whose image archive
@@ -15,6 +18,10 @@
   GitHub to the rule's repository and the permission Contents read (`agent_runner.github.app.mint`), kept in memory for
   one step only; the branch's head, GitHub's comparison and the head's tarball.
 - **The registry** (`registry_of`): `agent_runner.ci.publish.Publisher` with the rule's `registry_token` record.
+- **External image rules** (amendment of #1632): the recipe's files at the head (`AppReads.contents`), the source
+  remotes (`agent_runner.central.external.Git`, anonymous `https`) and the signing key of the rule's `image_signing`
+  record (`seams.signing_key`); the report of `published` names the signed digest and the revision tag
+  (`builds.Steps.images`).
 
 The verification of a rule against the platform root, its content check and the `registry_token` and `github_app`
 records come through `seams` (`agent_runner.central.buildseams`).
@@ -23,6 +30,7 @@ records come through `seams` (`agent_runner.central.buildseams`).
 from __future__ import annotations
 
 import asyncio
+import base64
 import functools
 import os
 import time
@@ -34,7 +42,8 @@ from urllib.parse import quote
 
 import httpx
 
-from agent_runner.central import builds, buildseams, role
+from agent_runner.central import archive, builds, buildseams, external, role
+from agent_runner.central.operations import device_keys
 from agent_runner.ci import publish
 from agent_runner.credentials import cache
 from agent_runner.github.app import mint
@@ -107,6 +116,16 @@ class AppReads:
         status = data.get("status") if isinstance(data, dict) else None
         return status if isinstance(status, str) else None
 
+    async def contents(self, repo: str, sha: str, path: str) -> bytes | None:
+        """The file `path` at `sha` (GitHub's contents API, base64), None when it is no file there."""
+        data = await self._get(repo, f"/repos/{repo}/contents/{quote(path)}?ref={sha}")
+        if not isinstance(data, dict) or data.get("type") != "file" or data.get("encoding") != "base64":
+            return None
+        try:
+            return base64.b64decode("".join(str(data.get("content", "")).split()), validate=True)
+        except ValueError:
+            return None
+
     async def tarball(self, repo: str, sha: str, target: Path, limit: int) -> int:
         descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
         try:
@@ -141,6 +160,10 @@ class State:
 
     rules: builds.Rules
     reported: set[tuple[str, str, int]] = field(default_factory=set)
+    images: dict[str, tuple[str, str]] = field(default_factory=dict)
+    """Build ID -> the digest and the revision tag an external build published, until its report reached the hub."""
+    channel: archive.Channel | None = None
+    server: archive.Server | None = None
 
 
 _state: dict[int, State] = {}
@@ -182,7 +205,46 @@ def steps_of(context: Any, kept: State, build: str) -> builds.Steps:
         host = str(rule["registry"])
         return registry_of(buildseams.record(context, "registry_token", host, build), host)
 
-    return builds.Steps(rules=kept.rules, spool=builds.Spool(root), reads=reads, registry=registry)
+    return builds.Steps(
+        rules=kept.rules,
+        spool=builds.Spool(root),
+        reads=reads,
+        registry=registry,
+        git=external.Git(),
+        signer=lambda rule: buildseams.signing_key(context, rule, build),
+        images=kept.images,
+    )
+
+
+def serve(context: Any, kept: State, orders: list[Mapping[str, Any]]) -> None:
+    """The archive channel of this executor (module docstring, **The channel**): started once, then handed the orders
+    of every pass."""
+    config = context.config
+    if kept.channel is None:
+        if getattr(config, "archive_listen", None) is None or getattr(config, "archive_tls", None) is None:
+            return  # no channel set up: `configured` announced nothing, so the hub ordered nothing to carry
+        identity = context.identity
+        devices = device_keys(context)
+
+        def keys(device: str) -> archive.Keys | None:
+            found = devices(device)
+            return None if found is None else archive.Keys(found.kem, found.sig)
+
+        channel = archive.Channel(
+            executor=identity.device.device_id,
+            signing=identity.keys.signing_key(),
+            kem=identity.keys.kem_key(),
+            devices=keys,
+            spool=builds.Spool(spool_of(context)),
+            verify_rule=functools.partial(buildseams.verify, context),
+        )
+        host, port = config.archive_listen
+        server = archive.Server(channel, host, port, archive.tls_context(Path(config.archive_tls)))
+        server.start()
+        kept.channel, kept.server = channel, server
+        context.log.write(f"runner.central archive_listening port={server.port}\n")
+        context.log.flush()
+    kept.channel.update(orders)
 
 
 async def builds_step(run: Run) -> None:
@@ -194,6 +256,7 @@ async def builds_step(run: Run) -> None:
     orders = list(section.get("builds", []))
     kept = state_of(context)
     kept.rules.listing(section.get("build_rules", []))
+    serve(context, kept, orders)
     for order in orders:
         key = (str(order["build_id"]), str(order["step"]), int(order["attempt"]))
         if order.get("step") is None or key in kept.reported:
@@ -202,11 +265,15 @@ async def builds_step(run: Run) -> None:
         if outcome == builds.WAITING:
             continue
         body = {"build_id": key[0], "step": key[1], "outcome": outcome, "reason": reason}
+        published = kept.images.get(key[0]) if outcome == "published" else None
+        if published is not None:  # an external rule's image: the digest a consumer pins and its revision tag
+            body.update({"digest": published[0], "tag": published[1]})
         try:
             await cache._sync(context).client.request("POST", TARGET, body)
         except (HubRefusal, HubTransportError):
             continue  # reported again at the next pass
         kept.reported.add(key)
+        kept.images.pop(key[0], None)
     ordered = [str(order["build_id"]) for order in orders]
     builds.Spool(spool_of(context)).keep(ordered)
     buildseams.keep(context, ordered)

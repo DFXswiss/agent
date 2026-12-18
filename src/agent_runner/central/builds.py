@@ -27,6 +27,17 @@ outcome the executor reports (`POST /v1/device/central-builds/steps`):
   no commit of the branch.
 - **Failures**: a GitHub or registry call that did not answer (`unreachable`, a server error) is reported
   `unreachable`, which the hub orders again; every other refusal is `error` with its code.
+- **External image rules** (`kind` `external`, ADR-538 section 4c, amendment of #1632; the checks:
+  `agent_runner.central.external`): `judge` reads the recipe at the head (`Reads.contents`), checks it and the source
+  tag on its remote (`Steps.git`) and holds the signing record (`Steps.signer`), then answers `unchanged` when the
+  registry names the revision tag already (an immutable tag is never built or written again) and `build` otherwise;
+  `fetch` assembles the head archive of the source at the verified `COMMIT` and the recipe; `publish` runs
+  `publish.check_archive` and `external.check_image`, then pushes by digest (`Registry.publish_digest`), signs the
+  digest and writes the signature (`agent_runner.ci.signing.push`), reads the signature and the digest back and
+  verifies them, and only then writes the revision tag (`Registry.bind`) and reads it back. Without the signing record
+  nothing is published (`signing_key_missing`); a revision tag that names another digest is `revision_tag_bound`; a
+  digest the registry does not name back is `digest_mismatch`. The published digest and tag are kept in `Steps.images`
+  for the report to the hub. An external rule writes no channel tag and no commit tag.
 
 The spool (`Spool`) holds at most one head archive and one image archive per build; both are removed once the build is
 no longer ordered (`Spool.keep`). It is the executor's own directory `<home>/central-builds` (`buildrun.SPOOL`); a
@@ -36,6 +47,7 @@ runner device that builds keeps its files apart in `<home>/central-device-builds
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import os
 from collections.abc import Callable, Iterable, Mapping
@@ -45,6 +57,7 @@ from typing import Any, Protocol
 
 from agent_runner.central import handover
 from agent_runner.ci import publish
+from agent_runner.ci.publish import Image as CheckedImage
 
 FEATURE = "central.builds"
 HEAD_BYTES = 512 * 1024 * 1024
@@ -55,6 +68,12 @@ RULE_STALE = "rule_stale"
 15-prerequisites.md, whose check reads constants of this form only)."""
 RULE_INVALID = "rule_invalid"
 """The refusal of an order whose rule the platform root did not sign (module docstring, **The rule**)."""
+EXTERNAL = "external"
+"""The `kind` of an external image rule (module docstring, **External image rules**)."""
+SIGNING_MISSING = "signing_key_missing"
+"""The refusal of an external rule's step while the executor holds no record of its signing key."""
+DIGEST_MISMATCH = "digest_mismatch"
+"""The refusal of an external image whose digest the registry does not name back after the push."""
 WAITING = "waiting"
 """No outcome yet: the image archive is not complete; nothing is reported."""
 CONTAINED = frozenset({"identical", "behind"})
@@ -85,9 +104,14 @@ class Reads(Protocol):
     async def tarball(self, repo: str, sha: str, target: Path, limit: int) -> int:
         """The head's tarball into `target`, at most `limit` bytes; the bytes written."""
 
+    async def contents(self, repo: str, sha: str, path: str) -> bytes | None:
+        """The content of the file `path` at the commit `sha`; None when it is no file there (an external rule's
+        recipe, module docstring)."""
+
 
 class Registry(Protocol):
-    """The registry calls of a rule (`publish.Publisher` with the rule's `registry_token` record)."""
+    """The registry calls of a rule (`publish.Publisher` with the rule's `registry_token` record); the last seven only
+    for an external rule (module docstring)."""
 
     def state(self, image: str, sha: str, tag: str) -> str: ...
 
@@ -98,6 +122,20 @@ class Registry(Protocol):
     ) -> None: ...
 
     def revision(self, image: str, tag: str) -> str | None: ...
+
+    def digest_of(self, image: str, reference: str) -> str | None: ...
+
+    def publish_digest(self, image: str, archive: Path, checked: CheckedImage) -> None: ...
+
+    def bind(self, image: str, digest: str, tag: str) -> None: ...
+
+    def put_blob(self, image: str, data: bytes) -> str: ...
+
+    def put_manifest(self, image: str, reference: str, media: str, body: bytes) -> str: ...
+
+    def manifest(self, image: str, reference: str) -> tuple[bytes, str, str] | None: ...
+
+    def blob(self, image: str, digest: str, limit: int = ...) -> bytes | None: ...
 
 
 def _no_refusal(*args: Any) -> str | None:
@@ -226,6 +264,12 @@ class Steps:
     spool: Spool
     reads: Callable[[Mapping[str, Any]], Reads]
     registry: Callable[[Mapping[str, Any]], Registry]
+    git: Any = None
+    """The source remotes of the external rules (`agent_runner.central.external.Git`)."""
+    signer: Callable[[Mapping[str, Any]], Any] | None = None
+    """The signing key of an external rule's `signing` record; `Refused(signing_key_missing)` without it."""
+    images: dict[str, tuple[str, str]] = field(default_factory=dict)
+    """Build ID -> the digest and the revision tag an external rule's build published (module docstring)."""
 
     async def run(self, order: Mapping[str, Any]) -> tuple[str, str | None]:  # noqa: PLR0911 - one per outcome
         """Carry out the step of `order` (`central.builds[]`); `(outcome, reason)` for the report."""
@@ -233,10 +277,11 @@ class Steps:
             verified = self.rules.check(order["rule"])
             rule = verified["rule"]
             step = order["step"]
+            external = rule.get("kind") == EXTERNAL
             if step == "judge":
-                return await self._judge(rule, order)
+                return await (self._judge_external if external else self._judge)(rule, order)
             if step == "fetch":
-                return await self._fetch(rule, order)
+                return await (self._fetch_external if external else self._fetch)(rule, order)
             return await self._publish(rule, order)
         except Refused as refused:
             if refused.code == HEAD_MOVED:
@@ -308,11 +353,96 @@ class Steps:
             )
         except publish.ArchiveRefused as refused:
             return "failed", refused.reason
+        if rule.get("kind") == EXTERNAL:
+            return await self._publish_external(rule, order, archive, checked)
         head, image, tag = str(order["head"]), str(rule["image"]), str(rule["tag"])
         moves = await self.may_move(rule, head)
         registry = self.registry(rule)
         await asyncio.to_thread(lambda: registry.publish(image, archive, checked, head, tag, channel=moves))
         return ("published", None) if moves else (HEAD_MOVED, None)
+
+    # -- the external image rules (module docstring) --------------------------------------------------------------
+
+    def _signing_key(self, rule: Mapping[str, Any]) -> Any:
+        if self.signer is None:
+            raise Refused(SIGNING_MISSING)
+        return self.signer(rule)
+
+    async def _recipe(self, reads: Reads, rule: Mapping[str, Any], head: str) -> Any:
+        """The checked values of the recipe at `head` (`external.check_recipe`)."""
+        from agent_runner.central import external  # noqa: PLC0415 - the external rules import this module's refusal
+
+        repo, base = str(rule["repo"]), str(rule["path"])
+        conf = await reads.contents(repo, head, f"{base}/{external.CONF}")
+        dockerfile = await reads.contents(repo, head, f"{base}/{external.DOCKERFILE}")
+        return external.check_recipe(conf, dockerfile, rule)
+
+    async def _judge_external(self, rule: Mapping[str, Any], order: Mapping[str, Any]) -> tuple[str, str | None]:
+        from agent_runner.central import external  # noqa: PLC0415 - the external rules import this module's refusal
+
+        head = str(order["head"])
+        reads = await self._current(rule, head)
+        conf = await self._recipe(reads, rule, head)
+        await asyncio.to_thread(external.verify_tag, self.git, conf)
+        self._signing_key(rule)  # nothing is built that could not be published signed
+        bound = await asyncio.to_thread(self.registry(rule).digest_of, str(rule["image"]), external.revision_tag(conf))
+        return ("unchanged", None) if bound is not None else ("build", None)
+
+    async def _fetch_external(self, rule: Mapping[str, Any], order: Mapping[str, Any]) -> tuple[str, str | None]:
+        from agent_runner.central import external  # noqa: PLC0415 - the external rules import this module's refusal
+
+        head, build_id = str(order["head"]), str(order["build_id"])
+        reads = await self._current(rule, head)
+        target, tarball = self.spool.head(build_id), self.spool.root / f"{build_id}.recipe"
+        try:
+            await reads.tarball(str(rule["repo"]), head, tarball, HEAD_BYTES)
+            work = self.spool.root / f"{build_id}.work"
+            await asyncio.to_thread(
+                functools.partial(external.assemble, work=work, target=target, limit=HEAD_BYTES),
+                self.git,
+                tarball,
+                rule,
+            )
+        except Refused:
+            target.unlink(missing_ok=True)
+            raise
+        finally:
+            tarball.unlink(missing_ok=True)
+        return "fetched", None
+
+    async def _publish_external(
+        self, rule: Mapping[str, Any], order: Mapping[str, Any], archive: Path, checked: publish.Image
+    ) -> tuple[str, str | None]:
+        from agent_runner.central import external  # noqa: PLC0415 - the external rules import this module's refusal
+        from agent_runner.ci import signing  # noqa: PLC0415 - only the external rules sign
+
+        conf = await self._recipe(self.reads(rule), rule, str(order["head"]))
+        try:
+            await asyncio.to_thread(external.check_image, archive, checked, conf, str(rule["fail_on"]))
+        except Refused as refused:
+            return "failed", refused.code
+        key = self._signing_key(rule)
+        registry, image, tag = self.registry(rule), str(rule["image"]), external.revision_tag(conf)
+        bound = await asyncio.to_thread(registry.digest_of, image, tag)
+        external.check_bound(bound, checked.digest)
+        await asyncio.to_thread(registry.publish_digest, image, archive, checked)
+        await asyncio.to_thread(signing.push, registry, str(rule["registry"]), image, checked.digest, key)
+        try:
+            await asyncio.to_thread(signing.verify, registry, image, checked.digest, key.public_key())
+        except signing.SignatureInvalid:
+            raise Refused(signing.SIGNATURE_INVALID) from None
+        if await asyncio.to_thread(registry.digest_of, image, checked.digest) != checked.digest:
+            raise Refused(DIGEST_MISMATCH)
+        try:
+            await asyncio.to_thread(registry.bind, image, checked.digest, tag)
+        except publish.PublishError as failed:
+            if failed.reason == "bound":  # another publication bound it since the read above
+                raise Refused(external.TAG_BOUND) from None
+            raise
+        if await asyncio.to_thread(registry.digest_of, image, tag) != checked.digest:
+            raise Refused(DIGEST_MISMATCH)
+        self.images[str(order["build_id"])] = (checked.digest, tag)
+        return "published", None
 
 
 def build_header(*, kind: str, build_id: str, device: str, size: int, parts: int, sha256: str) -> dict[str, object]:

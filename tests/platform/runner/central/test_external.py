@@ -1,0 +1,419 @@
+"""The external image rules at the central executor (ADR-538 section 4c, amendment of #1632;
+`agent_runner.central.external`): build.conf, the Dockerfile's pins, the source tag, the recipe, the head archive and
+the checks of the built image - each refusal fails closed with its code."""
+
+from __future__ import annotations
+
+import gzip
+import io
+import json
+import subprocess
+import tarfile
+from collections.abc import Sequence
+from pathlib import Path, PurePosixPath
+from typing import Any
+
+import pytest
+
+from agent_runner.central import external
+from agent_runner.central.builds import Refused
+from agent_runner.ci import publish
+from agent_runner.ci.build import REVISION_LABEL, SBOM_ANNOTATION, SCAN_ANNOTATION, SOURCE_LABEL, VERSION_LABEL
+
+from ..ci.oci import CONFIG_TYPE, LAYER_TYPE, descriptor, digest, encode, facts, write_tar
+
+SOURCE = "https://github.com/example-vendor/example-sdk.git"
+COMMIT = "a273276885f94cdc52366b9c85993648cd1d7445"
+IMAGE = "example-org/example-lnurl"
+RULE: dict[str, Any] = {"sources": [SOURCE], "image": IMAGE, "path": "images/lnurl", "fail_on": "critical"}
+CONF = f"# the source\nREPO={SOURCE}\nTAG=0.28.3\nCOMMIT={COMMIT}\nREVISION=1\nIMAGE={IMAGE}\n".encode()
+PIN = "@sha256:" + "d" * 64
+DOCKERFILE = f"""# a recipe
+FROM rust:1.95.0-slim{PIN} AS builder
+RUN apt-get update \\
+    && cargo build --locked --release -p lnurl
+FROM --platform=linux/arm64 debian:bookworm-slim{PIN}
+COPY --from=builder /x /x
+USER 10001:10001
+""".encode()
+
+
+def conf(**over: str) -> bytes:
+    values = {"REPO": SOURCE, "TAG": "0.28.3", "COMMIT": COMMIT, "REVISION": "1", "IMAGE": IMAGE, **over}
+    return "".join(f"{key}={value}\n" for key, value in values.items() if value != "-").encode()
+
+
+# -- build.conf and the Dockerfile -----------------------------------------------------------------------------------
+
+
+def test_build_conf_is_read_as_text_and_checked() -> None:
+    found = external.parse_conf(CONF)
+    assert found == external.Conf(SOURCE, "0.28.3", COMMIT, 1, IMAGE)
+    assert external.revision_tag(found) == "0.28.3-a2732768-r1"
+    external.check_conf(found, RULE)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        conf(COMMIT="a2732768"),  # a short SHA
+        conf(COMMIT=COMMIT.upper()),
+        conf(REVISION="0"),
+        conf(REVISION="-"),  # a key missing
+        conf(REPO="http://github.com/example-vendor/example-sdk.git"),
+        conf(REPO="https://user:pw@github.com/example-vendor/example-sdk.git"),
+        conf(TAG="$(id)"),
+        conf(IMAGE="example-org/example-lnurl:0.28.3"),
+        CONF + b"TAG=again\n",  # a key twice
+        CONF + b"EXTRA=1\n",
+        CONF + b"no separator\n",
+        b"REPO= " + SOURCE.encode() + b"\n",
+        "TAG=0.28.3é\n".encode(),
+        b"x" * (external.CONF_BYTES + 1),
+    ],
+)
+def test_build_conf_out_of_form_is_refused(raw: bytes) -> None:
+    with pytest.raises(Refused, match=external.CONF_INVALID):
+        external.parse_conf(raw)
+
+
+def test_the_source_must_be_allowed_and_the_image_the_rules() -> None:
+    other = external.parse_conf(conf(REPO="https://github.com/someone-else/fork.git"))
+    with pytest.raises(Refused, match=external.SOURCE_NOT_ALLOWED):
+        external.check_conf(other, RULE)
+    with pytest.raises(Refused, match=external.CONF_IMAGE):
+        external.check_conf(external.parse_conf(conf(IMAGE="example-org/other")), RULE)
+
+
+def test_the_dockerfile_pins_every_base_and_locks_cargo() -> None:
+    external.check_dockerfile(DOCKERFILE)
+    external.check_dockerfile(b"FROM scratch" + PIN.encode() + b"\nRUN cargo install --frozen x\n")
+    assert list(external.instructions("RUN a \\\n  b \\")) == [("RUN", "a    b")]
+
+
+@pytest.mark.parametrize(
+    ("text", "code"),
+    [
+        ("FROM rust:1.95.0-slim\n", external.FROM_UNPINNED),
+        ("FROM rust:latest@sha256:abc\n", external.FROM_UNPINNED),
+        ("ARG BASE\nFROM ${BASE}\n", external.FROM_UNPINNED),
+        (f"FROM rust{PIN} AS builder\nFROM other\n", external.FROM_UNPINNED),
+        (f"FROM rust{PIN} builder\n", external.FROM_UNPINNED),
+        ("FROM --platform=linux/arm64\n", external.FROM_UNPINNED),
+        (f"FROM rust{PIN}\nRUN cargo build --release\n", external.CARGO_UNLOCKED),
+        (f"FROM rust{PIN}\nRUN cargo build --locked -p a && cargo install b\n", external.CARGO_UNLOCKED),
+        (f"FROM rust{PIN}\nRUN echo --locked; cargo b\n", external.CARGO_UNLOCKED),
+    ],
+)
+def test_an_unpinned_base_or_an_unlocked_cargo_build_is_refused(text: str, code: str) -> None:
+    with pytest.raises(Refused, match=code):
+        external.check_dockerfile(text.encode())
+
+
+def test_a_dockerfile_out_of_form_is_refused() -> None:
+    for raw in (b"\xff\xfe", b"#" * (external.DOCKERFILE_BYTES + 1)):
+        with pytest.raises(Refused, match=external.CONF_INVALID):
+            external.check_dockerfile(raw)
+
+
+def test_the_recipe_at_the_head() -> None:
+    assert external.check_recipe(CONF, DOCKERFILE, RULE).commit == COMMIT
+    for conf_raw, dockerfile_raw in ((None, DOCKERFILE), (CONF, None)):
+        with pytest.raises(Refused, match=external.RECIPE_MISSING):
+            external.check_recipe(conf_raw, dockerfile_raw, RULE)
+
+
+# -- the source ------------------------------------------------------------------------------------------------------
+
+
+def test_the_tag_resolves_peeled() -> None:
+    annotated = f"{'b' * 40}\trefs/tags/0.28.3\n{COMMIT}\trefs/tags/0.28.3^{{}}\n"
+    assert external.peeled(annotated, "0.28.3") == COMMIT
+    assert external.peeled(f"{COMMIT}\trefs/tags/0.28.3\n", "0.28.3") == COMMIT
+    assert external.peeled("", "0.28.3") is None
+
+
+class Remote:
+    """A source remote behind the git runner: the tag's listing and the commit a fetch checks out."""
+
+    def __init__(self, listing: str = f"{COMMIT}\trefs/tags/0.28.3\n", head: str = COMMIT) -> None:
+        self.listing, self.head = listing, head
+        self.calls: list[tuple[tuple[str, ...], Path | None]] = []
+
+    def __call__(self, argv: Sequence[str], cwd: Path | None) -> str:
+        self.calls.append((tuple(argv), cwd))
+        if argv[0] == "ls-remote":
+            return self.listing
+        if argv[0] == "checkout" or "checkout" in argv:
+            assert cwd is not None
+            (cwd / "Cargo.lock").write_text("lock")
+            (cwd / ".git").mkdir(exist_ok=True)
+            (cwd / ".git" / "HEAD").write_text("ref")
+        if argv[0] == "rev-parse":
+            return self.head + "\n"
+        return ""
+
+
+def test_the_tag_must_name_the_commit() -> None:
+    found = external.parse_conf(CONF)
+    external.verify_tag(external.Git(Remote()), found)
+    with pytest.raises(Refused, match=external.TAG_MOVED):
+        external.verify_tag(external.Git(Remote(f"{'b' * 40}\trefs/tags/0.28.3\n")), found)
+    with pytest.raises(Refused, match=external.TAG_MISSING):
+        external.verify_tag(external.Git(Remote("")), found)
+
+
+def test_the_fetch_checks_out_exactly_the_commit(tmp_path: Path) -> None:
+    remote = Remote()
+    external.Git(remote).fetch(SOURCE, COMMIT, tmp_path / "source")
+    assert ("fetch", "-q", "--depth", "1", SOURCE, COMMIT) in [call for call, _ in remote.calls]
+    with pytest.raises(Refused, match=external.COMMIT_MISMATCH):
+        external.Git(Remote(head="c" * 40)).fetch(SOURCE, COMMIT, tmp_path / "other")
+
+
+def test_git_runs_anonymously_over_https_only(tmp_path: Path) -> None:
+    with pytest.raises(Refused, match="unreachable"):
+        external.run_git(["ls-remote", "file:///nonexistent"], None)
+    assert external.run_git(["init", "-q"], tmp_path) == ""
+    assert (tmp_path / ".git").is_dir()
+
+
+def test_a_git_that_does_not_run_is_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*args: Any, **kwargs: Any) -> Any:
+        raise OSError("no git")
+
+    monkeypatch.setattr(subprocess, "run", broken)
+    with pytest.raises(Refused, match="unreachable"):
+        external.run_git(["version"], None)
+
+
+# -- the recipe and the head archive ---------------------------------------------------------------------------------
+
+
+def github_tarball(path: Path, files: dict[str, bytes], *, links: Sequence[str] = ()) -> None:
+    """A tarball as GitHub's API sends it: one top directory."""
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+        top = tarfile.TarInfo("example-org-recipes-abc1234")
+        top.type = tarfile.DIRTYPE
+        archive.addfile(top)
+        for name, data in files.items():
+            info = tarfile.TarInfo(f"example-org-recipes-abc1234/{name}")
+            info.size = len(data)
+            archive.addfile(info, io.BytesIO(data))
+        for name in links:
+            info = tarfile.TarInfo(f"example-org-recipes-abc1234/{name}")
+            info.type, info.linkname = tarfile.SYMTYPE, "/etc/passwd"
+            archive.addfile(info)
+    path.write_bytes(buffer.getvalue())
+
+
+RECIPE = {
+    "images/lnurl/Dockerfile": DOCKERFILE,
+    "images/lnurl/build.conf": CONF,
+    "images/lnurl/patches/one.patch": b"patch",
+    "images/other/Dockerfile": b"FROM elsewhere\n",
+    "README.md": b"readme",
+}
+
+
+def test_the_recipe_directory_is_extracted(tmp_path: Path) -> None:
+    github_tarball(tmp_path / "t.tar.gz", RECIPE)
+    files = external.extract_recipe(tmp_path / "t.tar.gz", "images/lnurl", tmp_path / "recipe")
+    assert sorted(files) == ["Dockerfile", "build.conf", "patches/one.patch"]
+    assert (tmp_path / "recipe" / "patches" / "one.patch").read_bytes() == b"patch"
+
+
+@pytest.mark.parametrize(
+    ("files", "links", "code"),
+    [
+        ({"images/lnurl/Dockerfile": DOCKERFILE}, (), external.RECIPE_MISSING),
+        (RECIPE, ("images/lnurl/evil",), external.RECIPE_MISSING),
+        ({**RECIPE, "images/lnurl/big": b"x" * (external.RECIPE_BYTES + 1)}, (), external.OVERSIZED),
+    ],
+)
+def test_a_recipe_out_of_bounds_is_refused(
+    tmp_path: Path, files: dict[str, bytes], links: Sequence[str], code: str
+) -> None:
+    github_tarball(tmp_path / "t.tar.gz", files, links=links)
+    with pytest.raises(Refused, match=code):
+        external.extract_recipe(tmp_path / "t.tar.gz", "images/lnurl", tmp_path / "recipe")
+
+
+def test_a_name_that_leaves_the_tarball_is_never_taken() -> None:
+    prefix = PurePosixPath("images/lnurl")
+    assert external._inside("top/../images/lnurl/x", prefix) is None
+    assert external._inside("top", prefix) is None
+    assert external._inside("/abs/images/lnurl/x", prefix) is None
+
+
+def tree(root: Path) -> None:
+    (root / "source" / ".git").mkdir(parents=True)
+    (root / "source" / ".git" / "config").write_text("secret-free but never shipped")
+    (root / "source" / "Cargo.lock").write_text("lock")
+    (root / "source" / "link").symlink_to("Cargo.lock")
+    (root / "recipe").mkdir()
+    (root / "recipe" / "Dockerfile").write_bytes(DOCKERFILE)
+
+
+def test_the_head_archive_holds_the_source_and_the_recipe(tmp_path: Path) -> None:
+    tree(tmp_path)
+    size = external.head_archive(tmp_path / "source", tmp_path / "recipe", tmp_path / "h.tar.gz", 1024**2)
+    assert size == (tmp_path / "h.tar.gz").stat().st_size
+    with tarfile.open(tmp_path / "h.tar.gz") as archive:
+        names = set(archive.getnames())
+    assert {"build/source/Cargo.lock", "build/source/link", "build/recipe/Dockerfile"} <= names
+    assert not any(".git" in name for name in names)
+
+
+def test_a_head_archive_above_its_bound_is_refused_and_removed(tmp_path: Path) -> None:
+    tree(tmp_path)
+    (tmp_path / "source" / "big").write_bytes(bytes(range(256)) * 4096)
+    with pytest.raises(Refused, match=external.OVERSIZED):
+        external.head_archive(tmp_path / "source", tmp_path / "recipe", tmp_path / "h.tar.gz", 1024)
+    assert not (tmp_path / "h.tar.gz").exists()
+
+
+def test_assemble_checks_everything_before_the_archive(tmp_path: Path) -> None:
+    github_tarball(tmp_path / "t.tar.gz", RECIPE)
+    found, size = external.assemble(
+        external.Git(Remote()),
+        tmp_path / "t.tar.gz",
+        {**RULE, "path": "images/lnurl"},
+        work=tmp_path / "work",
+        target=tmp_path / "head.tar.gz",
+        limit=1024**2,
+    )
+    assert (found.commit, size) == (COMMIT, (tmp_path / "head.tar.gz").stat().st_size)
+    assert not (tmp_path / "work").exists()
+    with gzip.open(tmp_path / "head.tar.gz") as zipped, tarfile.open(fileobj=zipped) as archive:
+        assert "build/recipe/build.conf" in archive.getnames()
+    with pytest.raises(Refused, match=external.TAG_MOVED):
+        external.assemble(
+            external.Git(Remote(f"{'b' * 40}\trefs/tags/0.28.3\n")),
+            tmp_path / "t.tar.gz",
+            RULE,
+            work=tmp_path / "work",
+            target=tmp_path / "head2.tar.gz",
+            limit=1024**2,
+        )
+    assert not (tmp_path / "work").exists()
+
+
+# -- the image -------------------------------------------------------------------------------------------------------
+
+SBOM = encode({"spdxVersion": "SPDX-2.3", "packages": [{"name": "lnurl"}]})
+
+
+def scan(*severities: str) -> bytes:
+    return encode({"matches": [{"vulnerability": {"id": f"CVE-{i}", "severity": s}} for i, s in enumerate(severities)]})
+
+
+def archive(
+    path: Path,
+    *,
+    user: str | None = "10001:10001",
+    labels: dict[str, str] | None = None,
+    sbom: bytes | None = SBOM,
+    found_scan: bytes | None = None,
+    annotate: bool = True,
+) -> publish.Image:
+    """An image archive of an external build with its SBOM and scan blobs, checked as the executor checks it."""
+    inner: dict[str, Any] = {
+        "Labels": labels
+        if labels is not None
+        else {REVISION_LABEL: COMMIT, VERSION_LABEL: "0.28.3", SOURCE_LABEL: SOURCE}
+    }
+    if user is not None:
+        inner["User"] = user
+    config = encode({"os": "linux", "architecture": "arm64", "config": inner, "rootfs": {"type": "layers"}})
+    layer = b"layer"
+    manifest = encode(
+        {
+            "schemaVersion": 2,
+            "mediaType": publish.OCI_MANIFEST,
+            "config": descriptor(CONFIG_TYPE, config),
+            "layers": [descriptor(LAYER_TYPE, layer)],
+        }
+    )
+    extra = [blob for blob in (sbom, found_scan if found_scan is not None else scan()) if blob is not None]
+    index: dict[str, Any] = {"schemaVersion": 2, "manifests": [descriptor(publish.OCI_MANIFEST, manifest)]}
+    if annotate:
+        notes = {}
+        if sbom is not None:
+            notes[SBOM_ANNOTATION] = digest(sbom)
+        if found_scan is not None or sbom is not None:
+            notes[SCAN_ANNOTATION] = digest(found_scan if found_scan is not None else scan())
+        index["annotations"] = notes
+    blobs = [config, layer, manifest, *extra]
+    entries: list[tuple[str, bytes | None]] = [("blobs", None), ("blobs/sha256", None)]
+    entries += [(f"blobs/sha256/{digest(blob)[7:]}", blob) for blob in dict.fromkeys(blobs)]
+    entries += [("oci-layout", b'{"imageLayoutVersion": "1.0.0"}'), ("index.json", json.dumps(index).encode())]
+    write_tar(path, entries)
+    size, sha = facts(path)
+    return publish.check_archive(path, size=size, sha256=sha)
+
+
+FOUND = external.Conf(SOURCE, "0.28.3", COMMIT, 1, IMAGE)
+
+
+def test_a_clean_image_passes(tmp_path: Path) -> None:
+    checked = archive(tmp_path / "i.tar", found_scan=scan("High", "medium", "Negligible", "Unknown"))
+    external.check_image(tmp_path / "i.tar", checked, FOUND, "critical")
+
+
+@pytest.mark.parametrize(
+    ("changes", "fail_on", "code"),
+    [
+        ({"user": None}, "critical", external.USER_ROOT),
+        ({"user": "root"}, "critical", external.USER_ROOT),
+        ({"user": "0:0"}, "critical", external.USER_ROOT),
+        ({"user": "ROOT:wheel"}, "critical", external.USER_ROOT),
+        (
+            {"labels": {REVISION_LABEL: "b" * 40, VERSION_LABEL: "0.28.3", SOURCE_LABEL: SOURCE}},
+            "critical",
+            external.LABEL_MISMATCH,
+        ),
+        ({"labels": {}}, "critical", external.LABEL_MISMATCH),
+        ({"sbom": None}, "critical", external.SBOM_MISSING),
+        ({"sbom": encode({"spdxVersion": "SPDX-2.3", "packages": []})}, "critical", external.SBOM_MISSING),
+        ({"sbom": encode({"bomFormat": "CycloneDX", "components": []})}, "critical", external.SBOM_MISSING),
+        ({"sbom": b"not json"}, "critical", external.SBOM_MISSING),
+        ({"annotate": False}, "critical", external.SBOM_MISSING),
+        ({"found_scan": encode({"no": "matches"})}, "critical", external.SCAN_MISSING),
+        ({"found_scan": scan("bogus")}, "critical", external.SCAN_MISSING),
+        ({"found_scan": encode({"matches": [{"vulnerability": None}]})}, "critical", external.SCAN_MISSING),
+        ({"found_scan": scan("Critical")}, "critical", external.SCAN_FINDING),
+        ({"found_scan": scan("High")}, "high", external.SCAN_FINDING),
+        ({"found_scan": scan("low")}, "low", external.SCAN_FINDING),
+    ],
+)
+def test_an_image_that_fails_a_check_is_refused(
+    tmp_path: Path, changes: dict[str, Any], fail_on: str, code: str
+) -> None:
+    checked = archive(tmp_path / "i.tar", **changes)
+    with pytest.raises(Refused, match=code):
+        external.check_image(tmp_path / "i.tar", checked, FOUND, fail_on)
+
+
+def test_a_cyclonedx_sbom_counts(tmp_path: Path) -> None:
+    sbom = encode({"bomFormat": "CycloneDX", "components": [{"name": "lnurl"}]})
+    checked = archive(tmp_path / "i.tar", sbom=sbom)
+    external.check_image(tmp_path / "i.tar", checked, FOUND, "critical")
+
+
+def test_the_small_readers() -> None:
+    assert list(external.instructions("\n\nFROM x\n")) == [("FROM", "x")]
+    assert external._sbom({"neither": "format"}) is False
+    assert external._Bounded(io.BytesIO(), 1).writable()
+
+
+def test_a_config_out_of_form_names_no_user(tmp_path: Path) -> None:
+    checked = archive(tmp_path / "i.tar")
+    assert external._json(None) is None
+    assert external.findings(None) is None
+    with pytest.raises(Refused, match=external.USER_ROOT):
+        external.check_image(
+            tmp_path / "i.tar", publish.Image(b"", "", "", (publish.Blob("sha256:" + "0" * 64, 1),)), FOUND, "critical"
+        )
+    assert checked.blobs

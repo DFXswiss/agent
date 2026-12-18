@@ -48,6 +48,7 @@
    "MAX_TOKEN_CHARS": "size"
   },
   "src/agent_hub/centralbuilds/store.py": {
+   "PUBLISHED_LIMIT": "page",
    "limit": "external"
   },
   "src/agent_hub/pulls/github_app.py": {
@@ -714,7 +715,8 @@
   "src/agent_hub/platform/cli.py": {
    "MAX_ATTEMPTS": "retry",
    "MAX_KEY_BYTES": "size",
-   "MAX_SECRET_BYTES": "size"
+   "MAX_SECRET_BYTES": "size",
+   "MAX_SIGNING_KEY_BYTES": "size"
   },
   "src/agent_hub/platform/enrollments.py": {
    "MAX_ENROLLMENTS": "open"
@@ -1896,6 +1898,9 @@
   "src/agent_runner/ci/publish.py": {
    "MANIFEST_MAX": "size"
   },
+  "src/agent_runner/ci/signing.py": {
+   "MAX_PAYLOAD": "size"
+  },
   "src/agent_runner/vaultuse/ssh.py": {
    "MAX_BINDS": "answer",
    "MAX_HOSTS": "answer",
@@ -2123,12 +2128,14 @@
    "MAX_BYTES_DEFAULT": "setting",
    "MAX_BYTES_RANGE": "setting",
    "MAX_IMAGE": "external",
+   "MAX_SOURCES": "answer",
    "MAX_VERSION": "integer"
   },
   "src/agent_runner/crypto/centralsecrets/buildrule.py": {
    "MAX_BYTES_DEFAULT": "setting",
    "MAX_BYTES_RANGE": "setting",
    "MAX_IMAGE": "external",
+   "MAX_SOURCES": "answer",
    "MAX_VERSION": "integer"
   },
   "src/agent_runner/relay/book.py": {
@@ -4377,13 +4384,18 @@
    "/properties/secrets/maxItems": "answer"
   },
   "contracts/api/platform-build-rules-get.response.json": {
+   "/properties/published/maxItems": "page",
    "/properties/rules/maxItems": "answer"
   },
   "contracts/api/platform-build-rules-post.request.json": {
+   "/$defs/branch_rule/properties/cpus/maximum": "integer",
+   "/$defs/branch_rule/properties/max_bytes/maximum": "setting",
+   "/$defs/branch_rule/properties/timeout_seconds/maximum": "time",
    "/$defs/build_rule/properties/version/maximum": "integer",
-   "/$defs/rule/properties/cpus/maximum": "integer",
-   "/$defs/rule/properties/max_bytes/maximum": "setting",
-   "/$defs/rule/properties/timeout_seconds/maximum": "time"
+   "/$defs/external_rule/properties/cpus/maximum": "integer",
+   "/$defs/external_rule/properties/max_bytes/maximum": "setting",
+   "/$defs/external_rule/properties/sources/maxItems": "answer",
+   "/$defs/external_rule/properties/timeout_seconds/maximum": "time"
   },
   "contracts/api/platform-build-rules-post.response.json": {
    "/properties/version/maximum": "integer"

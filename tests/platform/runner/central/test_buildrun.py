@@ -14,12 +14,12 @@ from typing import Any, cast
 import httpx
 import pytest
 from cryptography.hazmat.primitives import serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_runner import config
-from agent_runner.central import buildrun, builds, buildseams, role
+from agent_runner.central import archive, buildrun, builds, buildseams, operations, role
 from agent_runner.credentials import cache
 from agent_runner.crypto.centralsecrets import buildrule
 from agent_runner.crypto.encoding import b64u_encode
@@ -29,6 +29,8 @@ from agent_runner.reconcile.engine import Run
 from agent_runner.relay import secrets, tasks
 from agent_runner.sync import ws
 from agent_runner.sync.http import HubTransportError
+
+from .test_archive import tls_material
 
 REPO, HEAD = "example-org/api", "a" * 40
 RULE = {"repo": REPO, "branch": "release/1", "image": "example-org/api", "tag": "beta", "app": "example-builds"}
@@ -124,8 +126,57 @@ def test_the_records_come_from_the_executors_central_secrets(monkeypatch: pytest
     buildseams.keep(None, [])
 
 
-def test_the_archive_channel_is_not_built() -> None:
+def test_the_archive_channel_is_ready_only_when_provisioned(tmp_path: Path) -> None:
+    """Fail closed until the operator provisions it (D-538-6): the address, the listen address and TLS that loads."""
+
     assert buildseams.channel_ready(None) is False
+    ready = {"archive_url": "https://archive.example", "archive_listen": ("127.0.0.1", 0), "archive_tls": tmp_path}
+    assert buildseams.channel_ready(SimpleNamespace(config=SimpleNamespace(**ready))) is False  # no TLS material
+    tls_material(tmp_path)
+    assert buildseams.channel_ready(SimpleNamespace(config=SimpleNamespace(**ready))) is True
+    for missing in ("archive_url", "archive_listen"):
+        assert buildseams.channel_ready(SimpleNamespace(config=SimpleNamespace(**{**ready, missing: None}))) is False
+
+
+def test_the_channel_settings() -> None:
+    def raw(**values: str) -> Any:
+        return lambda name: values.get(name, "")
+
+    assert config._archive_channel(raw(), "platform") == {"archive_listen": None, "archive_tls": None}
+    found = config._archive_channel(
+        raw(ARCHIVE_URL="https://a.example", ARCHIVE_LISTEN="127.0.0.1:8443", ARCHIVE_TLS="/etc/archive"), "platform"
+    )
+    assert found == {"archive_listen": ("127.0.0.1", 8443), "archive_tls": Path("/etc/archive")}
+    for values, kind in (
+        ({"ARCHIVE_LISTEN": "127.0.0.1:8443"}, "platform"),
+        ({"ARCHIVE_LISTEN": "127.0.0.1:8443", "ARCHIVE_TLS": "/etc/archive"}, "platform"),
+        ({"ARCHIVE_URL": "https://a.example", "ARCHIVE_LISTEN": "x", "ARCHIVE_TLS": "/etc/archive"}, "platform"),
+        ({"ARCHIVE_URL": "https://a.example", "ARCHIVE_LISTEN": "h:99999", "ARCHIVE_TLS": "/etc/archive"}, None),
+        ({"ARCHIVE_URL": "https://a.example", "ARCHIVE_LISTEN": "h:1", "ARCHIVE_TLS": "/etc/archive"}, "org"),
+    ):
+        with pytest.raises(RunnerError, match="ARCHIVE_LISTEN"):
+            config._archive_channel(raw(**values), kind)
+    with pytest.raises(RunnerError, match="ARCHIVE_TLS"):
+        config._archive_channel(raw(ARCHIVE_URL="https://a.example", ARCHIVE_LISTEN="h:1", ARCHIVE_TLS="rel"), None)
+
+
+def test_the_signing_record_of_an_external_rule(monkeypatch: pytest.MonkeyPatch) -> None:
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    pem = key.private_bytes(
+        serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
+    ).decode()
+    held = secrets.CentralSecrets(root_public=b"r" * 32, device="d", kem=X25519PrivateKey.generate())
+    held.held[(secrets.SIGNING, "images")] = secrets.Opened("i4", secrets.SIGNING, "images", 1, pem)
+    monkeypatch.setattr(tasks, "central_secrets", lambda context: held)
+    assert buildseams.record(None, secrets.SIGNING, "images", "b1") == {"secret": pem}
+    found = buildseams.signing_key(None, {"signing": "images"}, "b1")
+    assert found.public_key().public_numbers() == key.public_key().public_numbers()
+    with pytest.raises(builds.Refused, match=builds.UNREACHABLE):  # not settled yet
+        buildseams.signing_key(None, {"signing": "other"}, "b1")
+    held.take([])
+    with pytest.raises(builds.Refused, match=builds.SIGNING_MISSING):
+        buildseams.signing_key(None, {"signing": "other"}, "b1")
 
 
 def test_the_setting() -> None:
@@ -206,6 +257,19 @@ def test_the_failures_of_the_reads(tmp_path: Path) -> None:
         asyncio.run(fresh.compare(REPO, HEAD, "b" * 40))
 
 
+def test_the_reads_of_a_recipe_file() -> None:
+    github = GitHub()
+    path = f"/repos/{REPO}/contents/images/lnurl/build.conf"
+    github.answers[path] = httpx.Response(200, json={"type": "file", "encoding": "base64", "content": "UkVQTz0x\n"})
+    reads = buildrun.AppReads(app_id=12345, key=KEY, transport=httpx.MockTransport(github.handle))
+    assert asyncio.run(reads.contents(REPO, HEAD, "images/lnurl/build.conf")) == b"REPO=1"
+    github.answers[path] = httpx.Response(200, json={"type": "dir"})
+    assert asyncio.run(reads.contents(REPO, HEAD, "images/lnurl/build.conf")) is None
+    github.answers[path] = httpx.Response(200, json={"type": "file", "encoding": "base64", "content": "!"})
+    assert asyncio.run(reads.contents(REPO, HEAD, "images/lnurl/build.conf")) is None
+    assert asyncio.run(reads.contents(REPO, HEAD, "images/lnurl/Dockerfile")) is None  # not found
+
+
 def test_the_registry_of_a_rule() -> None:
     record = {"secret": "dckr_pat_example", "username": "example-org", "token_host": "auth.docker.io"}
     found = buildrun.registry_of(record, "registry-1.docker.io")
@@ -266,6 +330,64 @@ def test_the_pass_reports_each_attempt_once(tmp_path: Path, monkeypatch: pytest.
     _step(context, {"central": {"builds": [retry]}})
     assert hub.posted[-1] == {"build_id": "b1", "step": "judge", "outcome": "unreachable", "reason": None}
     assert len(hub.posted) == 2  # the waiting step reported nothing
+
+
+def test_the_report_of_an_external_image_names_its_digest_and_tag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hub = Hub()
+    context = _context(tmp_path, monkeypatch, hub)
+    digest = "sha256:" + "d" * 64
+
+    async def run(self: builds.Steps, order: Mapping[str, Any]) -> tuple[str, str | None]:
+        self.images[str(order["build_id"])] = (digest, "0.28.3-a2732768-r1")
+        return "published", None
+
+    monkeypatch.setattr(builds.Steps, "run", run)
+    monkeypatch.setattr(buildseams, "signing_key", lambda *args: None)
+    _step(context, {"central": {"builds": [{"build_id": "b1", "step": "publish", "attempt": 0}]}})
+    assert hub.posted == [
+        {
+            "build_id": "b1",
+            "step": "publish",
+            "outcome": "published",
+            "reason": None,
+            "digest": digest,
+            "tag": "0.28.3-a2732768-r1",
+        }
+    ]
+    assert buildrun.state_of(context).images == {}
+
+
+def test_the_pass_serves_the_channel_with_its_orders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+
+    tls_material(tmp_path / "tls")
+    hub = Hub()
+    context = _context(tmp_path, monkeypatch, hub)
+    context.config.archive_listen, context.config.archive_tls = ("127.0.0.1", 0), tmp_path / "tls"
+    context.config.platform_root_key = _root_context().config.platform_root_key
+    device = SimpleNamespace(device_id="01a27e33-0000-7000-8000-0000000000e1")
+    keys = SimpleNamespace(signing_key=Ed25519PrivateKey.generate, kem_key=X25519PrivateKey.generate)
+    context.identity = SimpleNamespace(device=device, keys=keys)
+    lines: list[str] = []
+    context.log = SimpleNamespace(write=lines.append, flush=lambda: None)
+    known = operations.DeviceKeys(b"k" * 32, b"s" * 32)
+    monkeypatch.setattr(buildrun, "device_keys", lambda found: lambda name: known if name == "dev" else None)
+    order = {"build_id": "b1", "step": None, "attempt": 0, "placement": 1}
+    _step(context, {"central": {"builds": [order]}})
+    kept = buildrun.state_of(context)
+    try:
+        assert isinstance(kept.channel, archive.Channel)
+        assert kept.channel.orders == [order]
+        assert kept.channel.devices("dev") == archive.Keys(b"k" * 32, b"s" * 32)
+        assert kept.channel.devices("other") is None
+        assert lines == [f"runner.central archive_listening port={kept.server.port}\n"]  # type: ignore[union-attr]
+        _step(context, {"central": {"builds": []}})
+        assert kept.channel.orders == []
+        assert len(lines) == 1
+    finally:
+        assert kept.server is not None
+        kept.server.stop()
 
 
 def test_the_pass_needs_a_desired_state_the_setting_and_the_role(
@@ -373,3 +495,16 @@ def test_a_record_stored_just_before_the_order_is_taken(tmp_path: Path, monkeypa
     monkeypatch.setattr(buildrun.AppReads, "head", head)
     _step(context, {"central": {"builds": [_judge("b1", 1)]}})
     assert _reported(hub)[-1] == (builds.HEAD_MOVED, None)  # the record was taken and the head read with it
+
+
+def test_a_device_with_a_ci_area_builds_central_images(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-538 section 4c point 3: the device announces `ci.central_build` with its CI area (its end of the archive
+    channel is built, D-538-6); the hub places a build only for a root-signed rule and a provisioned executor."""
+    context = SimpleNamespace(config=SimpleNamespace(home=tmp_path))
+    monkeypatch.setattr(ws, "_ci_area", lambda home: False)
+    assert ws.CENTRAL_BUILD not in ws.features(context)
+    monkeypatch.setattr(ws, "_ci_area", lambda home: True)
+    found = ws.features(context)
+    assert ws.CI_CHECKS in found
+    assert ws.CENTRAL_BUILD in found
+    assert builds.FEATURE not in found  # the executor's feature needs the setting and the channel

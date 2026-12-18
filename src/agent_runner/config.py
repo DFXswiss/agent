@@ -160,6 +160,9 @@ NAMES = (
     "RELAY_LISTEN",
     # The address of a central executor's archive channel (ADR-538 section 4b point 3)
     "ARCHIVE_URL",
+    # The archive channel's own TLS front (D-538-6, ADR-538 section 4c point 4)
+    "ARCHIVE_LISTEN",
+    "ARCHIVE_TLS",
     # The image builds of a central executor (ADR-538 section 4c)
     "CENTRAL_BUILDS",
     # DFX model access on own hardware (ADR-081 section 7)
@@ -317,6 +320,12 @@ class Config:
     archive_url: str | None = None
     """`ARCHIVE_URL`: the `https` URL of this central executor's archive channel (ADR-538 section 4b point 3), which it
     reports to the hub (`agent_runner.central.channel`). Unset: it reports none."""
+    archive_listen: tuple[str, int] | None = None
+    """`ARCHIVE_LISTEN`: `host:port` the archive channel listens on with its own TLS front (D-538-6; ADR-538 section 4c
+    point 4, `agent_runner.central.archive.Server`). Unset: the channel serves nothing."""
+    archive_tls: Path | None = None
+    """`ARCHIVE_TLS`: the directory with the certificate chain `cert.pem` and the private key `key.pem` of the archive
+    channel's TLS front for the name of `ARCHIVE_URL` (`agent_runner.central.archive.tls_context`)."""
     central_builds: bool = False
     """`CENTRAL_BUILDS=on`: this central executor carries out the image builds the hub orders (ADR-538 section 4c,
     `agent_runner.central.buildrun`); it announces `central.builds` only while its archive channel is set up too."""
@@ -625,6 +634,7 @@ def load_config(
         guest_operator_root_set=raw("GUEST_OPERATOR_ROOT") != "",
         **_relay(raw, device_kind, test_mode),
         archive_url=_archive_url(raw("ARCHIVE_URL"), device_kind),
+        **_archive_channel(raw, device_kind),
         central_builds=_central_builds(raw, device_kind),
     )
 
@@ -642,6 +652,27 @@ def _archive_url(value: str, device_kind: str | None) -> str | None:
     if device_kind == "org" or len(value) > ARCHIVE_URL_CHARS or not all("!" <= char <= "~" for char in value):
         raise RunnerError("config_invalid", "ARCHIVE_URL")
     return _url(value, "ARCHIVE_URL", False)
+
+
+class _ArchiveSettings(TypedDict):
+    archive_listen: tuple[str, int] | None
+    archive_tls: Path | None
+
+
+def _archive_channel(raw: Callable[[str], str], device_kind: str | None) -> _ArchiveSettings:
+    """`ARCHIVE_LISTEN` and `ARCHIVE_TLS` (D-538-6): both or neither, only next to `ARCHIVE_URL`, never on a device of
+    an organization; the listen address `host:port`, the TLS directory an absolute path. Whether its files are there
+    and load is checked when the channel is asked for (`agent_runner.central.archive.tls_ready`): until then the
+    executor announces no `central.builds`."""
+    listen, tls = raw("ARCHIVE_LISTEN"), raw("ARCHIVE_TLS")
+    if not listen and not tls:
+        return {"archive_listen": None, "archive_tls": None}
+    if not listen or not tls or not raw("ARCHIVE_URL") or device_kind == "org":
+        raise RunnerError("config_invalid", "ARCHIVE_LISTEN")
+    host, _, port = listen.rpartition(":")
+    if not host or not port.isdigit() or not 1 <= int(port) <= 65535:
+        raise RunnerError("config_invalid", "ARCHIVE_LISTEN")
+    return {"archive_listen": (host, int(port)), "archive_tls": _absolute(tls, "ARCHIVE_TLS")}
 
 
 def _central_builds(raw: Callable[[str], str], device_kind: str | None) -> bool:
@@ -813,6 +844,10 @@ def environment(config: Config) -> dict[str, str]:
         "RELAY_URL": config.relay_url,
         "RELAY_LISTEN": None if config.relay_listen is None else f"{config.relay_listen[0]}:{config.relay_listen[1]}",
         "ARCHIVE_URL": config.archive_url,
+        "ARCHIVE_LISTEN": None
+        if config.archive_listen is None
+        else f"{config.archive_listen[0]}:{config.archive_listen[1]}",
+        "ARCHIVE_TLS": None if config.archive_tls is None else str(config.archive_tls),
         "CENTRAL_BUILDS": "on" if config.central_builds else None,
     }
     for name, value in optional_text.items():
