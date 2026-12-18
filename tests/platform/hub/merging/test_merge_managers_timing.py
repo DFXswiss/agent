@@ -15,9 +15,14 @@ million rows on 2026-12-14, ADR-1191) with `AGENT_HUB_AUDIT_TIMING_VOLUME=produc
 Beside it 20,000 rows of `hub.merge_manager` of other organizations, and in the measured organization 97 live managers
 (the admin and the timed person bring it to 99, one below `managers.MAX_LIVE`) and 1,000 ended ones.
 
-Plans: for every combination the test asserts `EXPLAIN` of the real statement with its real parameters, as a forced
-custom and as a forced generic plan: the window reads `audit_org_target_newest` (or `audit_org_target_action_newest`
-for a leaf action) and never `audit_pkey`. With `AGENT_HUB_AUDIT_TIMING_BASE=1` the test first measures the base's
+Statements (`cases`): every combination as an admin's first page, the pages behind a cursor deep in the organization's
+dense target (alone, with the group `org` and with the leaf `org.merge_freeze`), and a member's statements with the
+member clause of `list_audit` (the organization's target, the merge request's target with `wg`, and the group behind
+the deep cursor). For each the test asserts `EXPLAIN EXECUTE` of the real statement with its real parameters, as a
+forced custom and as a forced generic plan: the window reads `audit_org_target_newest` (or
+`audit_org_target_action_newest` for a leaf action) and never `audit_pkey`. Calls: the same combinations as an admin,
+two as a member, and the next pages (`before` the deep cursor) as an admin (alone, group, leaf) and as a member
+(group). With `AGENT_HUB_AUDIT_TIMING_BASE=1` the test first measures the base's
 statement of the same lists (before Review 2 of #1687: `target` as a plain filter, ordered by `seq DESC`, over
 `audit_org_target`, which it builds for that and drops again), printed only, for the report "before" (hub-call
 inventory M52).
@@ -107,11 +112,16 @@ def audit_rows() -> int:
     return PRODUCTION_AUDIT_ROWS if production else CI_AUDIT_ROWS
 
 
-def _audit(owner: psycopg.Connection[Any], org: str, wg: str) -> None:
-    """`audit_rows()` stand-in rows after the head (module docstring)."""
+def _audit(owner: psycopg.Connection[Any], org: str, wg: str) -> int:
+    """`audit_rows()` stand-in rows after the head (module docstring); the `seq` of a row of the organization's own
+    target in the middle of its rows, the cursor of a page deep in the dense target (`deep`)."""
     found = owner.execute("SELECT seq, hash, at FROM hub.audit ORDER BY seq DESC LIMIT 1").fetchone()
     assert found is not None
     count = audit_rows()
+    mine = count - count // NEWEST_SHARE
+    deep = mine // 2
+    while deep % 4 != 1:  # an odd row of the measured organization: its own target (`_AUDIT`)
+        deep += 1
     values = {
         "head": int(found[0]),
         "hash": str(found[1]),
@@ -120,7 +130,7 @@ def _audit(owner: psycopg.Connection[Any], org: str, wg: str) -> None:
         "wg": wg,
         "newest": str(uuid7()),
         "third": str(uuid7()),
-        "mine": count - count // NEWEST_SHARE,
+        "mine": mine,
         "target": TARGET,
         "every": count // TARGET_ROWS,
         "freeze": FREEZE_EVERY,
@@ -128,6 +138,11 @@ def _audit(owner: psycopg.Connection[Any], org: str, wg: str) -> None:
     }
     owner.execute(_AUDIT, values)
     owner.execute("ANALYZE hub.audit")
+    seq = int(found[0]) + deep
+    row = owner.execute("SELECT target_id FROM hub.audit WHERE seq = %s", (seq,)).fetchone()
+    assert row is not None
+    assert row[0] == org, row
+    return seq
 
 
 def combinations(org: str, wg: str, admin: str) -> dict[str, dict[str, str]]:
@@ -151,15 +166,18 @@ def combinations(org: str, wg: str, admin: str) -> dict[str, dict[str, str]]:
     }
 
 
-def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch) -> Bench:
-    """Seed the volume and put the timer around the app (module docstring)."""
+def prepare(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> tuple[Bench, int]:
+    """Seed the volume and put the timer around the app (module docstring); the bench and the deep cursor's `seq`."""
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     hub, scene_ = checkpoints.outbox.hub, checkpoints.scene
     org, wg, now = str(scene_.org), str(scene_.wg), hub.clock()
     for statement in VOLUME.split(";"):
         owner.execute(statement, {"org": org, "admin": scene_.admin.id, "now": now} if "%(" in statement else None)
-    _audit(owner, org, wg)
+    deep = _audit(owner, org, wg)
+    before = query.encode_before(deep)
     admin, reader = scene_.admin.browser, scene_.reader.browser
     path = f"/v1/orgs/{org}/merge-managers"
     audit = f"/v1/orgs/{org}/audit"
@@ -227,18 +245,59 @@ def prepare(checkpoints: Checkpoints, owner: psycopg.Connection[Any], monkeypatc
         bench.routes[f"GET /v1/orgs/{{org}}/audit?{name} (admin)"] = listed(admin, filters)
     bench.routes["GET /v1/orgs/{org}/audit?target&wg (member)"] = listed(reader, {"target": TARGET, "wg": wg})
     bench.routes["GET /v1/orgs/{org}/audit?org target (member)"] = listed(reader, {"target": org})
+    # next pages: a cursor deep in the organization's dense target, as an admin and as a member
+    bench.routes["GET /v1/orgs/{org}/audit?org target&before (admin)"] = listed(
+        admin, {"target": org, "before": before}
+    )
+    for kind, action in (("group", "org"), ("leaf", "org.merge_freeze")):
+        bench.routes[f"GET /v1/orgs/{{org}}/audit?org target&action {kind}&before (admin)"] = listed(
+            admin, {"target": org, "action": action, "before": before}
+        )
+    bench.routes["GET /v1/orgs/{org}/audit?org target&action group&before (member)"] = listed(
+        reader, {"target": org, "action": "org", "before": before}
+    )
     bench.resets = {
         "POST /v1/orgs/{org}/merge-managers (new)": end_timed,
         "POST /v1/orgs/{org}/merge-managers/{manager}/end": ended_fresh,
     }
-    return bench
+    return bench, deep
 
 
-def _clauses(org: str, raw: dict[str, str]) -> tuple[dict[str, Any], list[str], list[Any]]:
-    """The filters, the clauses and the parameters `list_audit` builds for an admin's first page of `raw`."""
+Case = tuple[dict[str, str], str | None, int | None]
+"""The query filters of a list, the member who asks it (None: an admin) and its cursor's `seq` (None: the first
+page)."""
+
+
+def cases(org: str, wg: str, admin: str, member: str, deep: int) -> dict[str, Case]:
+    """Every statement the test asserts and times: each combination as an admin's first page, pages behind a cursor deep
+    in the organization's dense target (alone, with a group and with a leaf action), and the member's statements, whose
+    clause names the member's workgroups and own rows (`list_audit`)."""
+    found: dict[str, Case] = {name: (raw, None, None) for name, raw in combinations(org, wg, admin).items()}
+    found["org target, deep cursor"] = ({"target": org}, None, deep)
+    found["org target&action group, deep cursor"] = ({"target": org, "action": "org"}, None, deep)
+    found["org target&action leaf, deep cursor"] = ({"target": org, "action": "org.merge_freeze"}, None, deep)
+    found["member: org target"] = ({"target": org}, member, None)
+    found["member: target&wg"] = ({"target": TARGET, "wg": wg}, member, None)
+    found["member: org target&action group, deep cursor"] = ({"target": org, "action": "org"}, member, deep)
+    return found
+
+
+def _clauses(
+    org: str, raw: dict[str, str], member: str | None, cursor: int | None
+) -> tuple[dict[str, Any], list[str], list[Any]]:
+    """The filters, the clauses and the parameters `list_audit` builds for the page of `raw` (`Case`)."""
     filters = query.parse_filters(raw)
     window = query.parse_window(raw.get("from"), raw.get("to"))
     clauses, params = ["org_id = %s", query.HIDDEN], list[Any]([UUID(org)])
+    if member is not None:
+        clauses.append(
+            "(actor_id = %s OR wg_id IN (SELECT a.wg_id FROM hub.wg_access a JOIN hub.wg w ON w.id = a.wg_id"
+            " WHERE w.org_id = %s AND a.user_id = %s AND a.revoked_seq IS NULL))"
+        )
+        params.extend([UUID(member), UUID(org), UUID(member)])
+    if cursor is not None:
+        clauses.append("seq < %s")
+        params.append(cursor)
     for key, value in filters.items():
         if key == "action":
             clauses.append("(action = %s OR left(action, %s) = %s)")
@@ -250,12 +309,12 @@ def _clauses(org: str, raw: dict[str, str]) -> tuple[dict[str, Any], list[str], 
     return filters, clauses, params
 
 
-def statements(org: str, wg: str, admin: str, *, base: bool = False) -> dict[str, tuple[str, list[Any]]]:
-    """The statement and parameters per combination: the window of `target_window_statement`, or with `base` the
-    base's plain statement (`target` as a filter, ordered by `seq DESC`, limit 201)."""
+def statements(org: str, all_cases: dict[str, Case], *, base: bool = False) -> dict[str, tuple[str, list[Any]]]:
+    """The statement and parameters per case: the window of `target_window_statement`, or with `base` the base's plain
+    statement (`target` as a filter, ordered by `seq DESC`, limit 201)."""
     found: dict[str, tuple[str, list[Any]]] = {}
-    for name, raw in combinations(org, wg, admin).items():
-        filters, clauses, params = _clauses(org, raw)
+    for name, (raw, member, cursor) in all_cases.items():
+        filters, clauses, params = _clauses(org, raw, member, cursor)
         if base:
             found[name] = (
                 f"SELECT {query.COLUMNS} FROM hub.audit WHERE {' AND '.join(clauses)} ORDER BY seq DESC LIMIT %s",
@@ -263,7 +322,7 @@ def statements(org: str, wg: str, admin: str, *, base: bool = False) -> dict[str
             )
         else:
             found[name] = query.target_window_statement(
-                UUID(org), filters=filters, cursor=None, clauses=clauses, params=params, limit=200
+                UUID(org), filters=filters, cursor=cursor, clauses=clauses, params=params, limit=200
             )
     return found
 
@@ -337,9 +396,10 @@ def _report(kind: str, measured: dict[str, tuple[float, float]]) -> None:
 def test_every_route_of_merge_managers_and_the_audit_target_filter_stay_below_100_ms(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    bench = prepare(checkpoints, owner, monkeypatch)
+    bench, deep = prepare(checkpoints, owner, monkeypatch)
     quiet(migrated_db, *SEEDED)
     org, wg, admin = str(checkpoints.scene.org), str(checkpoints.scene.wg), checkpoints.scene.admin.id
+    all_cases = cases(org, wg, admin, checkpoints.scene.reader.id, deep)
     pool = checkpoints.outbox.hub.pool
 
     def connect() -> psycopg.Connection[Any]:
@@ -350,12 +410,12 @@ def test_every_route_of_merge_managers_and_the_audit_target_filter_stay_below_10
     if os.environ.get("AGENT_HUB_AUDIT_TIMING_BASE") == "1":
         owner.execute(BASE_INDEX)
         owner.execute("ANALYZE hub.audit")
-        _report("base", executions(connect, statements(org, wg, admin, base=True)))
+        _report("base", executions(connect, statements(org, all_cases, base=True)))
         owner.execute("DROP INDEX hub.audit_org_target")
-    windows = statements(org, wg, admin)
-    raw = combinations(org, wg, admin)
+    windows = statements(org, all_cases)
     for name, modes in plans(connect, windows).items():
-        leaf = "action" in raw[name] and query._leaf(raw[name]["action"])
+        raw = all_cases[name][0]
+        leaf = "action" in raw and query._leaf(raw["action"])
         index = "audit_org_target_action_newest" if leaf else "audit_org_target_newest"
         for mode, plan in modes.items():
             assert f"using {index} on audit" in plan, (name, mode, plan)
