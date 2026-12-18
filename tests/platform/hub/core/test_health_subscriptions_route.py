@@ -29,6 +29,7 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.health import routes as health_routes
 from agent_hub.health import subscriptions
 from agent_hub.health.subscriptions import StateStore, SubscriptionState, Waiting
+from agent_hub.http import timing
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubHarness, hub_environ, start_hub
 
 ORG = "0193002d-0000-7000-8000-00000000d0f0"
@@ -176,6 +177,26 @@ def test_route_takes_no_parameter(org_hub: HubHarness, states: StateStore) -> No
     )
     assert response.status_code == 400
     assert response.json()["error"] == "request_invalid"
+
+
+def test_route_answers_within_100_ms_without_a_statement(
+    org_hub: HubHarness, states: StateStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule E-87 (ADR-1191 section 2), M45 of hub-call-inventory.md: every request, answered or refused, as the hub
+    records it itself, stays under 100 ms and owns no database statement - it reads only the job's stored state, here
+    one of 1000 waiting subscriptions (12 of each within the anonymous rate limit)."""
+    since = FIXED_NOW - timedelta(hours=1)
+    states.put(ORG, SubscriptionState("waiting", FIXED_NOW, (Waiting("unreadable", "manual", since),) * 1000))
+    fresh = timing.Timings()
+    monkeypatch.setattr(timing, "TIMINGS", fresh)
+    for headers in (AUTH, {}) * 12:
+        assert org_hub.anon.get(PATH, headers=headers).status_code in (200, 401)
+    snapshot = fresh.snapshot()
+    (route,) = [found for found in snapshot.routes if found.route == PATH]
+    assert route.count == 24
+    assert route.over == 0
+    assert route.largest < timing.BUDGET_SECONDS
+    assert not [found for found in snapshot.statements if PATH in found.owner]
 
 
 def test_the_token_check_alone() -> None:

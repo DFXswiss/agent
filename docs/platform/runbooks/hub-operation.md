@@ -29,10 +29,13 @@ Deployment behind the production name is part of the cutover plan ([CUTOVER.md](
 - The count of waiting subscriptions for the operators' monitor (`GET /v1/health/subscriptions`, 03-api.md §4.1)
   needs two settings, both or neither, else the hub does not start: `AGENT_HUB_HEALTH_SUBSCRIPTION_ORG` (the
   organization's ID) and `AGENT_HUB_HEALTH_SUBSCRIPTION_TOKEN_SHA256` (the SHA-256 of a dedicated read-only token, 64
-  lower-case hex). Generate the token where the monitor's deployment secrets are kept (for example
+  lower-case hex).
+  Generate the token where the monitor's deployment secrets are kept (for example
   `openssl rand -base64 48`), give it only to that monitor's environment, and put only its hash into the hub's
-  environment (`printf %s "$TOKEN" | sha256sum | cut -d' ' -f1`, only the 64 hex digits). The token is never written into a repository, a log or a chat; to
-  rotate it, set a new hash and a new token together. Without the settings the route answers `404`, without the
+  environment (`printf %s "$TOKEN" | sha256sum | cut -d' ' -f1`, only the 64 hex digits).
+  The token is never written into a repository, a log or a chat; to
+  rotate it, set a new hash and a new token together.
+  Without the settings the route answers `404`, without the
   token every request `401`.
 - `TEST`-variables (`AGENT_HUB_TEST_*`) are for the test suites only.
 - **Update the hub before the runners.**
