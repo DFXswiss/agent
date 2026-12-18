@@ -739,6 +739,13 @@ def _check_rotation_wraps(wraps: Sequence[Mapping[str, Any]], owner: UUID, epoch
         raise HubError("request_invalid", detail={"pointers": ["/wraps"]})
 
 
+_NAMED_SINCE = (
+    "UPDATE hub.subscription_account p SET seen_at = %s FROM hub.credential c WHERE c.id = p.credential_id"
+    " AND c.owner_id = %s AND p.seen_at >= c.updated_at"
+)
+"""The namings of the owner's records made since their last version, kept current by a rotation (`rotate`)."""
+
+
 def rotate(
     connection: Connection,
     *,
@@ -801,11 +808,7 @@ def rotate(
     stored_wraps = store_wraps(connection, list(wraps), wrapper=str(writer.id), now=now, root_key=root_key)
     # a rotation writes the same login under a new key: a naming made since the record's last version still names its
     # account (`agent_hub.subscriptions.accounts.same`)
-    connection.execute(
-        "UPDATE hub.subscription_account p SET seen_at = %s FROM hub.credential c WHERE c.id = p.credential_id"
-        " AND c.owner_id = %s AND p.seen_at >= c.updated_at",
-        (now, owner.id),
-    )
+    connection.execute(_NAMED_SINCE, (now, owner.id))
     for values in updates:
         connection.execute(
             "UPDATE hub.credential SET version = %s, epoch = %s, header_text = %s, ct = %s, sig = %s, updated_at = %s"

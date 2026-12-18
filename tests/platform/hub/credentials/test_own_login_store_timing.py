@@ -20,9 +20,11 @@ from typing import Any
 import psycopg
 import pytest
 
+from agent_hub.credentials import records
 from agent_hub.models import limits
-from tests.platform.hub.credentials.login_timing import BOUND, TRIES, placed, report, slowest_sent, status
+from tests.platform.hub.credentials.login_timing import BOUND, TRIES, placed, report, slowest, slowest_sent, status
 from tests.platform.hub.credentials.support import Desk, Json
+from tests.platform.hub.credentials.test_rotate import _rotate, _wraps
 from tests.platform.hub.models.test_program_limits_timing import BEFORE
 from tests.platform.hub.orgs.support import new_id
 
@@ -98,6 +100,53 @@ def test_the_route_that_stores_the_own_subscription_answers_within_100_ms_at_pro
         # each login of another account ended the mark made before it; the same login again ended none
         assert ended == TRIES
         assert (_by_version(desk, key), _open(desk, key)) == (TRIES + 1, 1)
+    assert all(seconds < BOUND for seconds in figures.values()), figures
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(900)
+def test_the_rotation_of_the_owners_records_answers_within_100_ms_at_production_volume(
+    desk: Desk, owner: psycopg.Connection[Any], bound: None
+) -> None:
+    """`POST /v1/me/credentials/rotate` of every record of the writer, over the volume of the route above, with the
+    naming of each record made since its last version: since #1496 the rotation keeps those namings current
+    (`records._NAMED_SINCE`), which this case also measures on its own. Each call rotates to the next epoch."""
+    writer = desk.scene.writer
+    placed(desk, owner)
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(_NAMINGS)
+    owner.execute("ANALYZE hub.subscription_account")
+    [(epoch,)] = desk.world.rows(
+        "SELECT max(epoch) FROM hub.scope_epoch WHERE scope = 'cred' AND scope_id = %s", writer.id
+    )
+    current = [int(epoch)]
+
+    def next_rotation() -> tuple[int, list[Json], list[Json]]:
+        current[0] += 1
+        key = desk.key_only(writer, current[0])
+        stored = desk.world.rows(
+            "SELECT kind, id::text, version FROM hub.credential WHERE owner_id = %s ORDER BY kind, id", writer.id
+        )
+        rotated = [
+            desk.record(writer, kind, version=int(version) + 1, epoch=current[0], record_id=record_id, key=key)
+            for kind, record_id, version in stored
+        ]
+        return current[0], _wraps(desk, writer, current[0]), rotated
+
+    def rotation(prepared: tuple[int, list[Json], list[Json]]) -> None:
+        status(_rotate(writer, *prepared), 200)
+
+    figures = {"POST /v1/me/credentials/rotate (every record of the owner)": slowest_sent(next_rotation, rotation)}
+    if not BEFORE:  # the statement is new (module docstring)
+        statement = getattr(records, "_NAMED_SINCE")
+        with desk.hub.pool.connection() as connection:
+
+            def named_since() -> None:
+                with connection.transaction(force_rollback=True):
+                    connection.execute(statement, (desk.hub.clock(), writer.id))
+
+            figures["_NAMED_SINCE (records.rotate)"] = slowest(named_since)
+    report(figures)
     assert all(seconds < BOUND for seconds in figures.values()), figures
 
 
