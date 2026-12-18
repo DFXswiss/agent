@@ -1,10 +1,11 @@
 # DFX Work: proof screenshots
 
-- app: `design/dfx-work` at `aeb2e7f198153c7874abe13c3a4e80a4b13828b4` on a seeded test hub (invented names only, no production data)
-- before: `develop` at `5d00498b13cdec04a1cc2238d4bf04eb7842808a`, the same seed, 1470 px light
+- app: `design/dfx-work` at `caa402c821db9eb9d72fbcb4ec6fdbb429bf85c9` on a seeded test hub (invented names only, no production data)
+- before: `develop` at `5a0b1a1a702f276a907ece52ba382fd0dccc8f3a`, the same seed, 1470 px light
 - prototype: `bundle/projects/dfx-work/prototype` at `3b4f9292c6c1e1312fa2ec73b3ad1da929115886`, opened from disk
 - `app/`, `proto/` and `before/` hold `<page>-<width>-<theme>.png`; long pages are shot whole.
-- the `proto/` and `before/` images were shot in commit `d9fb4919e2e99597d77cc6f0247e1c1fc91f28de` of this branch
+- the `proto/` images were shot in commit `d9fb4919e2e99597d77cc6f0247e1c1fc91f28de` of this branch; the prototype commit and the pages of the shot tool are unchanged since
+- `app/` and `before/` were shot in this commit with the tools in `tools/` (348 app shots, 4 page states without that width skipped; 50 before shots, the People tab and the account menu not on develop)
 
 ## account-menu
 
