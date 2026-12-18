@@ -1680,6 +1680,9 @@ Tables with two triggers: `credential`
 (`credential_history_rules` for `personal_rules`, kept whole and sealed; `credential_history` for every other kind,
 without `ct`) and `device` (`device_history`; `device_history_platform` for a platform device,
 whose `kem_pub`, `sig_pub`, `state` and `certified_seq` are not watched because the platform log keeps them).
+`session` has two triggers as well: `session_history` on `UPDATE` and `session_history_delete` on `DELETE`.
+`task` has one trigger per group of watched columns: `task_history`, `task_history_workflow`, `task_history_tree`, `task_history_rank`, `task_history_time`, `task_history_sprint` and `task_history_dates`.
+The triggers of `task` and `work_start` fire only on `UPDATE`, as the hub deletes neither a task nor a work VM start.
 `scope_epoch` is kept for `scope = 'cred'` only.
 
 The tables of `HISTORY`, with excluded (–), watched (w) and digested (#) columns where there are any: `quota_snapshot`
@@ -1697,7 +1700,9 @@ The tables of `HISTORY`, with excluded (–), watched (w) and digested (#) colum
 `auth`; w `user_id`, `endpoint`, `service`, `lang`; # `endpoint`, kept as `endpoint_sha256`), `invite`
 (– `package_ct`), `mailbox_use`, `mailbox_write`, `personal_rules_use`, `vault_send`, `github_app`, `github_default`, `github_enablement`,
 `agent_profile`, `dfx_issuer`, `dfx_key` (– `envelope`), `device` (w every column but its key, `updated_at`,
-`enrolled_at`, `load_score` and `load_measured_at`: those two are a copy of the newest row of `device_load` [AO]), `vm` (every column, also a `SET NULL` by a foreign key), `session` (w the placement: `device_id`,
+`enrolled_at`, `load_score` and `load_measured_at`: those two are a copy of the newest row of `device_load` [AO]), `vm` (every column, also a `SET NULL` by a foreign key),
+`work_start` (update only, w `target`, `closed_at`, only when one of them changed; `20261218024906_work_start_history`),
+`session` (w the placement: `device_id`,
 `vm_id`, `estimate_ms`, `placed_at`, `wait_until`, `wait_at`, `github_wait_until`, `github_wait_at`, `not_before`,
 `retry_wait_until`, `retry_wait_at` (migration `20261210235036_retry_wait`); and the newest release mark of `0103_task_move_marks`:
 `release_requested_at`, `release_closed_at`, `release_target`, `release_cut`, `release_event_id`, `release_outcome`,
