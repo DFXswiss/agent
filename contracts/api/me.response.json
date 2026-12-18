@@ -137,7 +137,7 @@
       "additionalProperties": false
     },
     "access_decisions": {
-      "description": "The model access decisions of the user's own changes that the hub makes right after their answers and has not made yet, and the time of the oldest one's change (null while none is open; ADR-1191 section 4).",
+      "description": "The model access decisions concerning the user's live sessions that the hub makes right after the answers of the changes (the user's own, a device's write of the user's record, a device's report on the user's session) and has not made yet, the time of the oldest one's change (null while none is open) and how many of them failed and wait for their next try (ADR-1191 section 4).",
       "type": "object",
       "properties": {
         "pending": {
@@ -152,11 +152,15 @@
               "type": "null"
             }
           ]
+        },
+        "failed": {
+          "$ref": "../common.json#/$defs/count"
         }
       },
       "required": [
         "pending",
-        "oldest_requested_at"
+        "oldest_requested_at",
+        "failed"
       ],
       "additionalProperties": false
     }

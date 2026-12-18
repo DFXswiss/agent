@@ -24,7 +24,7 @@ def drained(keys: Keys) -> list[str]:
     verified = access.platform_once(keys.hub.config.platform_root_key)
     with keys.hub.pool.connection() as connection:
         with connection.transaction():
-            rows = pending.open_rows(connection, None)
+            rows = pending.open_rows(connection, None, keys.hub.clock())
         for row in rows:
             found.extend(str(session) for session in pending.decide(keys.hub, connection, row, verified))
     return found

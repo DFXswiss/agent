@@ -66,7 +66,7 @@ def test_an_occasion_that_fails_is_logged_and_keeps_the_stored_record(
     desk: Desk, calls: list[Call], caplog: pytest.LogCaptureFixture
 ) -> None:
     """The record is committed before the hub decides again: a decision that fails never turns the stored record
-    into an error - it is logged, the row is closed, and the runner's refusal and the periodic job decide again."""
+    into an error - it is logged, and the row stays open for its next try, served to the owner as failed."""
     writer = desk.scene.writer
     fails.append("database")
     first = desk.record(writer, KIND)
@@ -75,7 +75,8 @@ def test_an_occasion_that_fails_is_logged_and_keeps_the_stored_record(
     assert calls == []
     [line] = [record.getMessage() for record in caplog.records if "access.pending_failed" in record.getMessage()]
     assert line == "access.pending_failed occasion=credential trigger=credential error=RuntimeError"
-    assert _open(desk) == 0
+    assert _open(desk) == 1
+    assert writer.browser.get("/v1/me").json()["access_decisions"]["failed"] == 1
     # the record is stored
     assert writer.browser.get(f"/v1/me/credentials/{KIND}").status_code == 200
 

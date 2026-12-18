@@ -19,6 +19,7 @@
   },
   "access_decisions": {
     "pending": 1,
-    "oldest_requested_at": "2026-12-18T19:33:48.120Z"
+    "oldest_requested_at": "2026-12-18T19:33:48.120Z",
+    "failed": 0
   }
 }

@@ -5,9 +5,9 @@
   current `cred` epoch of the user (newest `scope_epoch`, null before the first) and the devices holding a wrap of it
   (IDs only, the user's own self-wrap left out; KOR-04). Wraps of the `cred` scope stay when a device leaves an org, so
   the user's browser can tell from this list that a device it cannot see in any verified log still holds the `CK` and
-  rotate it (AUD-01 A-07). `access_decisions`: how many model access decisions of the user's own changes the hub
-  makes right after their answers are still open and when the oldest one's change was made
-  (`agent_hub.models.pending.open_count`, ADR-1191 section 4).
+  rotate it (AUD-01 A-07). `access_decisions`: how many model access decisions concerning the user's live sessions
+  the hub makes right after the answers of the changes are still open, when the oldest one's change was made and how
+  many failed and wait for their next try (`agent_hub.models.pending.open_count`, ADR-1191 section 4).
 - `GET /v1/me/bundles/recovery`: the recovery slot (unlock without PRF, 04-crypto.md section 5.4).
 - `PUT /v1/me/bundles/{slot}`: `passkey:<own active credential>` (marks the passkey `prf_seen`: the browser could
   derive `KEK_i` from its PRF output) or `recovery` together with `new_recovery_id` (a new recovery code replaces

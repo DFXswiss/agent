@@ -128,6 +128,25 @@ def _open(keys: Keys, key: str) -> list[tuple[Any, ...]]:
     )
 
 
+def _spied(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
+    """The decisions a push leaves for after its answer (`agent_hub.models.pending`), in order: `reported` with the
+    sessions found, `read` with the accesses read."""
+    queued: list[tuple[str, Any]] = []
+    reported, served = pending.sessions, pending.accesses
+
+    def spy_reported(connection: Any, effects: Any, sessions: Any, trigger: str, at: Any) -> None:
+        queued.extend([("reported", list(sessions))] if sessions else [])
+        reported(connection, effects, sessions, trigger, at)
+
+    def spy_read(connection: Any, effects: Any, accesses: Any, trigger: str, at: Any) -> None:
+        queued.append(("read", list(accesses)))
+        served(connection, effects, accesses, trigger, at)
+
+    monkeypatch.setattr(pending, "sessions", spy_reported)
+    monkeypatch.setattr(pending, "accesses", spy_read)
+    return queued
+
+
 def test_with_multi_agent_off_a_reading_is_dropped_like_an_ignored_item(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -154,20 +173,7 @@ def test_with_multi_agent_off_a_reading_is_dropped_like_an_ignored_item(
     )
     seeded = [("exhausted", None), ("exhausted", limits.RETRY_AFTER)]
     assert _open(keys, key) == seeded
-    queued: list[tuple[str, Any]] = []
-    reported, served = pending.sessions, pending.accesses
-
-    def spy_reported(connection: Any, effects: Any, sessions: Any, trigger: str, at: Any) -> None:
-        # the decisions the push leaves for after its answer (`agent_hub.models.pending`), only for sessions found
-        queued.extend([("reported", list(sessions))] if sessions else [])
-        reported(connection, effects, sessions, trigger, at)
-
-    def spy_read(connection: Any, effects: Any, accesses: Any, trigger: str, at: Any) -> None:
-        queued.append(("read", list(accesses)))
-        served(connection, effects, accesses, trigger, at)
-
-    monkeypatch.setattr(pending, "sessions", spy_reported)
-    monkeypatch.setattr(pending, "accesses", spy_read)
+    queued = _spied(monkeypatch)
     decisions = len(_log(keys, codex))
 
     binding.bind(dataclasses.replace(keys.hub.config, features=SWITCHED_OFF))

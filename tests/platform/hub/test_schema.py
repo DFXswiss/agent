@@ -1255,6 +1255,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("pos", BI),
         ("requested_at", TS),
         ("decided_at", TS),
+        ("attempts", INT),
+        ("retry_at", TS),
     ],
     # the merge managers of an organization (ADR-1660 amendment of 2026-12-18, migration 20261218190121_merge_managers)
     "merge_manager": [

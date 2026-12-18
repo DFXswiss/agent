@@ -29,7 +29,7 @@ from tests.platform.hub.models.test_access import _current, _further, _log
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_occasions import OWN, SUBSCRIPTION, _mark, _placed
 
-ME_NONE = {"pending": 0, "oldest_requested_at": None}
+ME_NONE = {"pending": 0, "oldest_requested_at": None, "failed": 0}
 
 
 def _now(keys: Keys) -> datetime:
@@ -81,7 +81,7 @@ def test_the_worker_decides_after_the_answer_and_me_shows_it_open_until_then(key
         assert answered.status_code == 200, answered.text
         # answered, not decided yet: the order stays, and the person sees the open decision with its request's time
         assert _current(keys, session)[0] == 2
-        assert _me(keys) == {"pending": 1, "oldest_requested_at": format_time(_now(keys))}
+        assert _me(keys) == {"pending": 1, "oldest_requested_at": format_time(_now(keys)), "failed": 0}
         gate.set()
         worker.wait()
     assert _me(keys) == ME_NONE
@@ -101,14 +101,14 @@ def test_a_row_opened_again_while_it_is_decided_stays_open(keys: Keys) -> None:
     assert effects.signals == [(pending.SIGNAL, {})]
     with keys.hub.pool.connection() as connection:
         with connection.transaction():
-            [row] = pending.open_rows(connection, None)
+            [row] = pending.open_rows(connection, None, _now(keys))
         keys.hub.clock.advance(1)
         with connection.transaction():
             pending.owner(connection, Effects(), writer, _now(keys))
         verified = access.platform_once(keys.hub.config.platform_root_key)
         assert pending.decide(keys.hub, connection, row, verified) == []
     assert open_count(keys) == 1
-    assert _me(keys) == {"pending": 1, "oldest_requested_at": format_time(_now(keys))}
+    assert _me(keys) == {"pending": 1, "oldest_requested_at": format_time(_now(keys)), "failed": 0}
     assert drained(keys) == []
     assert open_count(keys) == 0
     # writing nothing records nothing
@@ -119,12 +119,13 @@ def test_a_row_opened_again_while_it_is_decided_stays_open(keys: Keys) -> None:
     assert (nothing.signals, open_count(keys)) == ([], 0)
 
 
-def test_a_failure_is_logged_and_closes_the_row(
+def test_a_failure_is_logged_served_and_tried_again(
     keys: Keys, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Neither a failure to find the sessions nor one of a session's decision reaches the request, which answered
-    already: each is logged, the other sessions are decided, and the row is closed (the periodic review decides
-    again)."""
+    already: each is logged, the other sessions are decided, and the row stays open with its failed attempt -
+    `GET /v1/me` serves it as failed - until its next try, which doubles its wait each time and decides it."""
+    session, _pooled = _waiting(keys)
     writer = UUID(keys.bill.scene.writer.id)
 
     def broken(_connection: Any, _owner: UUID) -> list[UUID]:
@@ -136,7 +137,58 @@ def test_a_failure_is_logged_and_closes_the_row(
     assert [record.getMessage() for record in caplog.records] == [
         "access.pending_failed occasion=owner trigger=setting error=RuntimeError"
     ]
-    assert open_count(keys) == 0
+    requested = format_time(_now(keys))
+    assert _me(keys) == {"pending": 1, "oldest_requested_at": requested, "failed": 1}
+    # not before its next try, then the same row again: a failing session now, the wait doubles
+    assert drained(keys) == []
+    keys.hub.clock.advance(pending.RETRY_SECONDS)
+    real = access.decide_again
+
+    def refused(connection: Any, sessions: Any, now: datetime, **options: Any) -> list[UUID]:
+        raise RuntimeError("the hub's own state")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(access, "decide_again", refused)
+        assert drained(keys) == []
+    [(attempts, retry)] = keys.rows("SELECT attempts, retry_at FROM hub.access_pending WHERE decided_at IS NULL")
+    assert (attempts, retry) == (2, _now(keys) + timedelta(seconds=2 * pending.RETRY_SECONDS))
+    keys.hub.clock.advance(2 * pending.RETRY_SECONDS)
+    assert access.decide_again is real
+    assert drained(keys) == [session]
+    assert _me(keys) == ME_NONE
+    assert pending.retry_at(_now(keys), 30) == _now(keys) + timedelta(seconds=pending.RETRY_MAX_SECONDS)
+
+
+def test_a_device_report_and_a_reading_are_served_to_the_person_they_concern(keys: Keys) -> None:
+    """The rows of a device's push name the person whose live sessions they concern: the owner of the session it
+    reported on, the owner of an own subscription and of a further subscription's record; a token file of the
+    platform names nobody."""
+    writer = keys.bill.scene.writer.id
+    session, _pooled = _waiting(keys)
+    record = _further(keys, writer, 20)
+    keys_read = [OWN(writer), record, "operator:max-01"]
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        assert pending.owners(connection, keys_read) == {
+            OWN(writer): UUID(writer),
+            record: UUID(writer),
+            "operator:max-01": None,
+        }
+        pending.sessions(connection, Effects(), [UUID(session)], access.READING, _now(keys))
+        pending.accesses(connection, Effects(), keys_read, access.READING, _now(keys))
+    rows = keys.rows(
+        "SELECT occasion, subject, user_id::text FROM hub.access_pending WHERE decided_at IS NULL ORDER BY pos"
+    )
+    assert sorted(rows) == sorted(
+        [
+            ("session", session, writer),
+            ("access", OWN(writer), writer),
+            ("access", record, writer),
+            ("access", "operator:max-01", None),
+        ]
+    )
+    assert _me(keys)["pending"] == 3
+    drained(keys)
+    assert _me(keys) == ME_NONE
 
 
 def test_the_job_decides_the_rows_left_over_at_a_time_not_long_past(

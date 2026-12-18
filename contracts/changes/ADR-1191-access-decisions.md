@@ -7,7 +7,9 @@ of a model access record and the outbox facts of a model access) keep the open d
 hub makes it right after the answer (`agent_hub.models.pending`, hub migration `20261218193348_access_pending`).
 No new route, no new audit action, no new error code; the answers of those calls are unchanged.
 
-- `api/me.response.json`: optional `access_decisions` `{pending, oldest_requested_at}` - how many decisions of the
-  user's own changes are still open and the time of the oldest one's change (null while none is open).
+- `api/me.response.json`: optional `access_decisions` `{pending, oldest_requested_at, failed}` - how many decisions
+  concerning the user's live sessions are still open (the user's own changes, a device's write of the user's record,
+  a device's report on the user's session), the time of the oldest one's change (null while none is open) and how
+  many of them failed and wait for their next try.
   The hub always sends it; an older client reads past it, and an older hub sends none.
 - Fixtures: `api/me.response/valid/access-decisions.json`, `invalid/access-decisions-missing-pending.json`.
