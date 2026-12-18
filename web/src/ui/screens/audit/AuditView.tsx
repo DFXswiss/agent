@@ -131,6 +131,9 @@ const filtersOf = (draft: Draft): AuditFilters => ({
   to: draft.to === '' ? null : fromLocalInput(draft.to)! + 999,
 });
 
+/** The spans of the periods of the filter card. */
+const PERIOD_MS: Readonly<Record<string, number>> = { day: 86_400_000, week: 7 * 86_400_000, month: 30 * 86_400_000 };
+
 interface Option {
   readonly id: string;
   readonly name: string;
@@ -157,8 +160,16 @@ function Filters(props: {
     applied.current = filterQuery(next);
     props.onApply(next);
   };
-  const ids = { list: useId(), base: useId() };
+  const ids = { base: useId() };
   const bad = invalidFields(draft);
+  const [period, setPeriod] = useState('');
+  // the further filters are open while one of them is set (a link may name them)
+  const moreOpen =
+    draft.on_behalf_of !== '' ||
+    draft.session !== '' ||
+    draft.from !== '' ||
+    draft.to !== '' ||
+    (!props.fixedTask && draft.task !== '');
   const field = (name: keyof Draft) => ({
     id: `${ids.base}-${name}`,
     value: draft[name],
@@ -181,72 +192,111 @@ function Filters(props: {
     event.preventDefault();
     if (bad.length === 0) apply(filtersOf(draft));
   };
+  // the period of the prototype's filter card: the last day, week or month up to now, as the time window "from"
+  const choosePeriod = (value: string) => {
+    setPeriod(value);
+    const span = PERIOD_MS[value];
+    const next = { ...draft, from: span === undefined ? '' : localInput(Date.now() - span), to: '' };
+    setDraft(next);
+    if (invalidFields(next).length === 0) apply(filtersOf(next));
+  };
+  const actions = [...ACTION_GROUPS, ...AUDIT_ACTIONS];
+  const cell = 'flex min-w-0 flex-col gap-1';
   return (
-    <form
-      className="grid grid-cols-1 gap-x-4 gap-y-2 sm:grid-cols-2 lg:grid-cols-4"
-      onSubmit={submit}
-      data-testid="audit.filters"
-    >
-      <div className="flex flex-col gap-1">
-        {label('action')}
-        <input {...field('action')} list={ids.list} autoComplete="off" />
-        <datalist id={ids.list}>
-          {[...ACTION_GROUPS, ...AUDIT_ACTIONS].map((action) => (
-            <option key={action} value={action} />
-          ))}
-        </datalist>
-      </div>
-      <div className="flex flex-col gap-1">
-        {label('actor')}
-        <select {...field('actor')}>
-          <option value="">{t('audit.filter.anyone')}</option>
-          {props.actors.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="flex flex-col gap-1">
-        {label('on_behalf_of')}
-        <select {...field('on_behalf_of')}>
-          <option value="">{t('audit.filter.anybody')}</option>
-          {props.people.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="flex flex-col gap-1">
-        {label('wg')}
-        <select {...field('wg')}>
-          <option value="">{t('audit.filter.all')}</option>
-          {props.workgroups.map((item) => (
-            <option key={item.id} value={item.id}>
-              {item.name}
-            </option>
-          ))}
-        </select>
-      </div>
-      {!props.fixedTask && (
-        <div className="flex flex-col gap-1">
-          {label('task')}
-          <input {...field('task')} autoComplete="off" />
+    <form className="flex min-w-0 flex-col gap-4" onSubmit={submit} data-testid="audit.filters">
+      <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <div className={cell}>
+          {label('actor')}
+          <select {...field('actor')}>
+            <option value="">{t('audit.filter.anyone')}</option>
+            {props.actors.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
         </div>
-      )}
-      <div className="flex flex-col gap-1">
-        {label('session')}
-        <input {...field('session')} autoComplete="off" />
+        <div className={cell}>
+          {label('action')}
+          <select {...field('action')}>
+            <option value="">{t('audit.filter.all')}</option>
+            {/* an action of a link that is no known one stays chosen */}
+            {[...(draft.action !== '' && !actions.includes(draft.action) ? [draft.action] : []), ...actions].map(
+              (action) => (
+                <option key={action} value={action}>
+                  {action}
+                </option>
+              ),
+            )}
+          </select>
+        </div>
+        <div className={cell}>
+          {label('wg')}
+          <select {...field('wg')}>
+            <option value="">{t('audit.filter.all')}</option>
+            {props.workgroups.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className={cell}>
+          <label htmlFor={`${ids.base}-period`} className="text-sm font-medium">
+            {t('audit.filter.period')}
+          </label>
+          <select
+            id={`${ids.base}-period`}
+            className="min-h-11 w-full min-w-0 rounded-[10px] border border-gray-300 px-3 text-sm"
+            value={period}
+            onChange={(event) => choosePeriod(event.target.value)}
+            data-testid="audit.filter.period"
+          >
+            <option value="">{t('audit.filter.all')}</option>
+            <option value="day">{t('audit.filter.period.day')}</option>
+            <option value="week">{t('audit.filter.period.week')}</option>
+            <option value="month">{t('audit.filter.period.month')}</option>
+          </select>
+        </div>
       </div>
-      <div className="flex flex-col gap-1">
-        {label('from')}
-        <input {...field('from')} type="datetime-local" step={1} />
-      </div>
-      <div className="flex flex-col gap-1">
-        {label('to')}
-        <input {...field('to')} type="datetime-local" step={1} />
-      </div>
+      {/* the further filters of the hub (a person an agent acted for, a task, a session, an exact time window) stay
+          one step away, as the prototype's "More filters" */}
+      <details className="min-w-0" open={moreOpen} data-testid="audit.filter.more">
+        <summary className="inline-flex min-h-11 cursor-pointer items-center text-sm font-medium">
+          {t('audit.filter.more')}
+        </summary>
+        <div className="grid min-w-0 grid-cols-1 gap-4 pt-2 sm:grid-cols-2 lg:grid-cols-4">
+          <div className={cell}>
+            {label('on_behalf_of')}
+            <select {...field('on_behalf_of')}>
+              <option value="">{t('audit.filter.anybody')}</option>
+              {props.people.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          {!props.fixedTask && (
+            <div className={cell}>
+              {label('task')}
+              <input {...field('task')} autoComplete="off" />
+            </div>
+          )}
+          <div className={cell}>
+            {label('session')}
+            <input {...field('session')} autoComplete="off" />
+          </div>
+          <div className={cell}>
+            {label('from')}
+            <input {...field('from')} type="datetime-local" step={1} />
+          </div>
+          <div className={cell}>
+            {label('to')}
+            <input {...field('to')} type="datetime-local" step={1} />
+          </div>
+        </div>
+      </details>
       {filterQuery(props.fixedTask ? { ...props.filters, task: null } : props.filters) !== '' && (
         <div className="flex items-end gap-2">
           <button
@@ -254,6 +304,7 @@ function Filters(props: {
             className={BUTTON}
             onClick={() => {
               setDraft(draftOf(NO_FILTERS));
+              setPeriod('');
               apply(NO_FILTERS);
             }}
             data-testid="audit.filter.reset"
@@ -263,7 +314,7 @@ function Filters(props: {
         </div>
       )}
       {bad.length > 0 && (
-        <p className="text-sm text-red-800 sm:col-span-2 lg:col-span-4" role="alert" data-testid="audit.filter.invalid">
+        <p className="text-sm text-red-800" role="alert" data-testid="audit.filter.invalid">
           {t('audit.filter.invalid')}
         </p>
       )}

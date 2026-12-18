@@ -199,11 +199,12 @@ describe('audit view', () => {
     expect(sent.get('from')).toBe(iso(T0 + 6500));
     expect((screen.getByTestId('audit.filter.from') as HTMLInputElement).value).toBe(localInput(T0 + 6000));
     const field = (name: string) => screen.getByTestId(`audit.filter.${name}`);
-    fireEvent.change(field('action'), { target: { value: 'Not Valid' } });
+    // the action is a select of the known actions and groups; the further filters stand under "More filters"
+    expect(screen.getByTestId('audit.filter.more')).toHaveAttribute('open');
     fireEvent.change(field('task'), { target: { value: 'nope' } });
     fireEvent.change(field('session'), { target: { value: 'nope' } });
     expect(screen.getByTestId('audit.filter.invalid')).toBeInTheDocument();
-    expect(field('action')).toHaveAttribute('aria-invalid', 'true');
+    expect(field('task')).toHaveAttribute('aria-invalid', 'true');
     fireEvent.submit(screen.getByTestId('audit.filters'));
     expect(router.state.location.search).toBe(`?from=${encodeURIComponent(iso(T0 + 6500))}`);
     fireEvent.change(field('action'), { target: { value: 'operation' } });
@@ -691,6 +692,22 @@ describe('agent actors (ADR-095 section 4)', () => {
     expect(actor(1)).toHaveTextContent('Main agent');
     const pulls = w.client.of(`GET /v1/scopes/${wg}/events`).map((call) => call.target);
     expect(pulls.some((target) => target.includes('kinds=task.agent_name'))).toBe(true);
+  });
+
+  it("applies the period of the prototype's filter card as the time window up to now", async () => {
+    const { w, wg } = await world();
+    w.client.on(`GET /v1/orgs/${w.org}/audit`, () => ({ rows: rowsOf(w, wg), next_before: null }));
+    const { router } = mountScreen(w);
+    await screen.findAllByTestId('audit.row');
+    expect(screen.getByTestId('audit.filter.more')).not.toHaveAttribute('open');
+    fireEvent.change(screen.getByTestId('audit.filter.period'), { target: { value: 'week' } });
+    const from = new URLSearchParams(router.state.location.search).get('from');
+    expect(from).not.toBeNull();
+    expect(Date.now() - Date.parse(from!)).toBeGreaterThan(6 * 86_400_000);
+    expect(Date.now() - Date.parse(from!)).toBeLessThan(8 * 86_400_000);
+    fireEvent.click(screen.getByTestId('audit.filter.reset'));
+    expect(router.state.location.search).toBe('');
+    expect(screen.getByTestId('audit.filter.period')).toHaveValue('');
   });
 
   it('filters by the person an agent acted for', async () => {

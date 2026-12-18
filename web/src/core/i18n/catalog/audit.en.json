@@ -5,7 +5,7 @@
   "loading": "Loading audit rows…",
   "failed": "The audit rows could not be loaded ({code}).",
   "empty": "No audit rows match these filters.",
-  "filter.action": "Action or group",
+  "filter.action": "Action",
   "filter.actor": "Actor",
   "filter.wg": "Workgroup",
   "filter.task": "Task ID",
@@ -64,5 +64,10 @@
   "column.actor": "Actor",
   "column.target": "Target",
   "column.wg": "Workgroup",
-  "column.detail": "Details"
+  "column.detail": "Details",
+  "filter.period": "Period",
+  "filter.period.day": "Day",
+  "filter.period.week": "Week",
+  "filter.period.month": "Month",
+  "filter.more": "More filters"
 }

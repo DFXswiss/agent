@@ -5,7 +5,7 @@
   "loading": "Audit-Einträge werden geladen …",
   "failed": "Die Audit-Einträge konnten nicht geladen werden ({code}).",
   "empty": "Keine Audit-Einträge passen zu diesen Filtern.",
-  "filter.action": "Aktion oder Gruppe",
+  "filter.action": "Aktion",
   "filter.actor": "Akteur",
   "filter.wg": "Workgroup",
   "filter.task": "Task-ID",
@@ -64,5 +64,10 @@
   "column.actor": "Akteur",
   "column.target": "Ziel",
   "column.wg": "Workgroup",
-  "column.detail": "Details"
+  "column.detail": "Details",
+  "filter.period": "Zeitraum",
+  "filter.period.day": "Tag",
+  "filter.period.week": "Woche",
+  "filter.period.month": "Monat",
+  "filter.more": "Weitere Filter"
 }

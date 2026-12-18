@@ -25,7 +25,7 @@ test('lists, filters, pages and verifies the audit rows of the org @R-7.6', asyn
   await expect(page.getByTestId('audit.more')).toHaveCount(0);
 
   // the action group "log": only membership-log rows, with the founder's name
-  await page.getByTestId('audit.filter.action').fill('log');
+  await page.getByTestId('audit.filter.action').selectOption('log');
   await expect(page).toHaveURL(/\?action=log$/);
   const genesis = page.locator('[data-testid="audit.row"][data-action="log.genesis"]');
   const actions = () => rows.evaluateAll((items) => items.map((item) => item.getAttribute('data-action')));
@@ -34,9 +34,11 @@ test('lists, filters, pages and verifies the audit rows of the org @R-7.6', asyn
   await expect(genesis.getByTestId('audit.row.result')).toHaveText('OK');
   await expect(page.getByTestId('audit.more')).toHaveCount(0);
 
-  // a malformed action blocks the filter
-  await page.getByTestId('audit.filter.action').fill('Log Genesis');
+  // a malformed ID of the further filters blocks the filter
+  await page.getByTestId('audit.filter.more').locator('summary').click();
+  await page.getByTestId('audit.filter.session').fill('nope');
   await expect(page.getByTestId('audit.filter.invalid')).toBeVisible();
+  await page.getByTestId('audit.filter.session').fill('');
 
   // the actor filter and a time window in the future (the hub finds nothing)
   await page.getByTestId('audit.filter.reset').click();
@@ -48,6 +50,8 @@ test('lists, filters, pages and verifies the audit rows of the org @R-7.6', asyn
   const later = new Date(Date.now() + 3600_000);
   const local = (d: Date) =>
     `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}T${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:00`;
+  if ((await page.getByTestId('audit.filter.more').getAttribute('open')) === null)
+    await page.getByTestId('audit.filter.more').locator('summary').click();
   await page.getByTestId('audit.filter.from').fill(local(later));
   await expect(page.getByTestId('audit.empty')).toBeVisible();
   await expect(page).toHaveURL(/from=/);
