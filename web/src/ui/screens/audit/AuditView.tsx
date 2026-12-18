@@ -2,7 +2,7 @@
 // Filters action (an action or a group), actor, workgroup, task, session, "On behalf of" (the person whose instruction
 // an agent followed) and time live in the URL query, so a view can be linked; they apply on "Apply" and the hub
 // applies every one of them, the time window too (rule E-58). Rows are newest
-// first with the kit's relative time, the exact one on hover and on demand (`TimeLabel`), the actor's display name – an agent actor as "Main agent
+// first with the kit's log time (`TimeLabel` `log`: local HH:MM:SS, the date in front when not today), the actor's display name – an agent actor as "Main agent
 // <name> #42 on behalf of <person>" / "Subagent #42.1 of <name> #42 on behalf of <person>" (section 4.0a; the name when
 // the task's name is in the store, else the handle) –, action, result, the decrypted names of target, workgroup, task and device where the client has them,
 // and a link to the referenced event. "Load more" pages with the hub's cursor. Admins verify the chain
@@ -605,8 +605,8 @@ function useAuditColumns(org: string, now: () => number): readonly Column<AuditI
         sortable: true,
         numeric: true,
         sortValue: (item) => Date.parse(item.row.at),
-        // the kit's relative time in one line, the exact one on hover and on demand
-        cell: (item) => <TimeLabel at={Date.parse(item.row.at)} now={now()} testId="audit.row.time" />,
+        // a log's time (06-web.md section 12.4): the kit's absolute local HH:MM:SS, the date in front when not today
+        cell: (item) => <TimeLabel at={Date.parse(item.row.at)} variant="log" now={now()} testId="audit.row.time" />,
       },
       {
         id: 'actor',

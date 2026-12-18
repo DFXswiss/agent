@@ -124,9 +124,9 @@ describe('audit view', () => {
     mountScreen(w);
     expect(await screen.findAllByTestId('audit.row')).toHaveLength(5);
     const first = within(row(9));
-    // the kit's relative time in one line, the exact local time on hover and on demand
-    expect(first.getByTestId('audit.row.time')).toHaveAttribute('data-variant', 'relative');
-    expect(first.getByTestId('audit.row.time.toggle')).toHaveAttribute('title', expect.stringMatching(/\d{2}:\d{2}/));
+    // a log's time: the kit's absolute local HH:MM:SS (the date in front when not today), never milliseconds
+    expect(first.getByTestId('audit.row.time')).toHaveAttribute('data-variant', 'log');
+    expect(first.getByTestId('audit.row.time')).toHaveTextContent(/\d{2}:\d{2}:\d{2}$/);
     expect(first.getByTestId('audit.row.actor')).toHaveTextContent('Ada');
     expect(first.getByTestId('audit.row.result')).toHaveTextContent('OK');
     expect(first.getByTestId('audit.row.target')).toHaveTextContent('event e1');
