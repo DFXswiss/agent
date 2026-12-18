@@ -4,7 +4,7 @@ An external image rule (`kind` `external`, `agent_runner.crypto.centralsecrets.b
 source from a recipe directory of the rule's repository (`path`): its `Dockerfile` and its `build.conf`. The executor
 checks everything before it builds and after the build, and every check fails closed with its code:
 
-- **build.conf** (`parse_conf`): lines `KEY=VALUE` (blank lines and `#` comments allowed), read as text and never
+- **build.conf** (`parse_conf`): UTF-8 lines `KEY=VALUE` (blank lines and `#` comments of any text), read and never
   sourced; exactly the keys `REPO`, `TAG`, `COMMIT`, `REVISION` and `IMAGE`, each once - `REPO` a git URL of the form
   of the rule's `sources`, `TAG` a tag name, `COMMIT` the full 40 hex of a commit (a short SHA is refused), `REVISION`
   a number from 1, `IMAGE` the image repository `<namespace>/<name>` (`build_conf_invalid`). `REPO` must be one of the
@@ -110,7 +110,7 @@ def parse_conf(raw: bytes) -> Conf:
     if len(raw) > CONF_BYTES:
         raise Refused(CONF_INVALID)
     try:
-        text = raw.decode("ascii")
+        text = raw.decode("utf-8")  # a comment may hold any text; every value is checked against its ASCII form below
     except UnicodeDecodeError:
         raise Refused(CONF_INVALID) from None
     values: dict[str, str] = {}

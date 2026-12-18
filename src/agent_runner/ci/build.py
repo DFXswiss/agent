@@ -20,7 +20,8 @@ rule's recipe directory with `Dockerfile` and `build.conf`). The command:
 1. reads `REPO`, `TAG` and `COMMIT` of `recipe/build.conf` as text (`KEY=VALUE`, never sourced) and stops unless each
    has its form;
 2. builds as above with `--file recipe/Dockerfile` on the context `source`, `--platform linux/arm64` and the labels
-   `org.opencontainers.image.source`, `.version` and `.revision` (`REPO`, `TAG`, `COMMIT`);
+   `org.opencontainers.image.source`, `.version` and `.revision` (`REPO`, `TAG`, `COMMIT`), and the build argument
+   `CARGO_BUILD_JOBS` set to the VM's cores (a recipe that declares the argument builds with them; others ignore it);
 3. installs `syft` and `grype` from their release archives, pinned by version and SHA-256 (`SYFT`, `GRYPE`), writes
    the SPDX SBOM of the OCI archive and the scan of that SBOM as JSON - the scan never stops the build: the central
    executor judges its findings against the rule's `fail_on`;
@@ -174,6 +175,7 @@ def external_command(sha: str) -> str:
             "cd /workspace",
             *reads,
             f"docker buildx build --platform {PLATFORM} --file recipe/Dockerfile {labels}"
+            f' --build-arg CARGO_BUILD_JOBS="$(nproc)"'
             f" --provenance=false --output type=oci,dest={IMAGE_PATH} source",
             f"rm -rf {TOOLS_DIR} && mkdir -p {TOOLS_DIR}",
             *_tool(SYFT),

@@ -122,7 +122,8 @@ def test_the_external_command_builds_the_recipe_on_the_source_with_pinned_scanne
     assert (
         "docker buildx build --platform linux/arm64 --file recipe/Dockerfile"
         ' --label org.opencontainers.image.source="$REPO" --label org.opencontainers.image.version="$TAG"'
-        ' --label org.opencontainers.image.revision="$COMMIT" --provenance=false'
+        ' --label org.opencontainers.image.revision="$COMMIT" --build-arg CARGO_BUILD_JOBS="$(nproc)"'
+        " --provenance=false"
         f" --output type=oci,dest={IMAGE_PATH} source"
     ) in text
     for tool in (SYFT, GRYPE):

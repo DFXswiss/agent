@@ -357,6 +357,11 @@ shred -u image-signing.pem
 
 **7. An external image rule** (amendment of #1632).
 It builds a third party's source from a recipe directory of the rule's repository: a `Dockerfile` and a `build.conf` with the lines `REPO=<git URL>`, `TAG=<tag>`, `COMMIT=<40 hex>`, `REVISION=<n>` and `IMAGE=<namespace>/<image>` (read as text, never sourced).
+`build.conf` may hold blank lines and `#` comments of any UTF-8 text; each value is `KEY=VALUE` without quotes or blank space, and `IMAGE` names the repository without tag or digest.
+The build passes `--build-arg CARGO_BUILD_JOBS=<cores of the build VM>`, which a recipe that declares `ARG CARGO_BUILD_JOBS` uses and every other recipe ignores.
+
+Example, the rule `breez-lnurl`: DFXServer/dfxcore, branch `develop`, path `infrastructure/images/breez-lnurl`, whose `build.conf` at ccac3706 holds `REPO=https://github.com/breez/spark-sdk.git`, `TAG=0.28.3`, `COMMIT=a273276885f94cdc52366b9c85993648cd1d7445`, `REVISION=1`, `IMAGE=dfxswiss/breez-lnurl`.
+Its revision tag is `0.28.3-a2732768-r1`; the older recipe `infrastructure/dfxcoredev/breez-lnurl/build.conf` keeps its local image name on purpose and is no recipe of a rule.
 
 ```sh
 agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <label> --kind external \
@@ -371,9 +376,9 @@ agent-hub platform build-rule --key-file <root key file> --hub <hub> --label <la
 - The command and the hub refuse as in step 5, and `build_rule_invalid` also for a `--path` with `..`, a `--source` that is no `https` URL without credential, port or query, more than 16 sources, a `--fail-on` other than `low`, `medium`, `high` or `critical` (default `critical`), and `--tag`.
 - `build_rule_conflict` also when another rule names the image (an external image is built by one rule only), or another external rule names the same recipe directory of the same branch.
 - The executor refuses a build in the step `judge` or `fetch` with: `recipe_missing`, `build_conf_invalid` (a key missing or twice, a short SHA, a value out of form), `source_not_allowed` (`REPO` is no `--source`), `build_conf_image` (`IMAGE` is not `--image`), `from_unpinned` (a `FROM` without `@sha256:` digest), `cargo_unlocked` (a cargo build without `--locked`).
-  `source_tag_missing`, `source_tag_moved` (the tag no longer names `COMMIT` on the source remote), `source_commit_mismatch`, `signing_key_missing`.
+  It also refuses with `source_tag_missing`, `source_tag_moved` (the tag no longer names `COMMIT` on the source remote), `source_commit_mismatch`, `signing_key_missing`.
 - It refuses the built image in the step `publish` with: the archive checks of `publish.check_archive` (one manifest, `linux/arm64`), `image_user_root` (no user or `root`/`0`), `image_label_mismatch` (the labels `org.opencontainers.image.revision`, `.version`, `.source` are not `COMMIT`, `TAG`, `REPO`), `sbom_missing`, `scan_missing`, `scan_finding` (a finding of `--fail-on` or above).
-  `revision_tag_bound`, `signature_invalid`, `digest_mismatch`.
+  It also refuses with `revision_tag_bound`, `signature_invalid`, `digest_mismatch`.
 - Check: the command prints `build-rule <label> version <n>: stored`; after a build, `agent-hub platform central-builds --key-file <root key file> --hub <hub>` prints `<label> <image>@sha256:<digest> tag <revision tag> head <recipe head> at <time>` - the reference a consumer pins (also in the audit row `central_build.state` of the row `published`).
 - Way back: `--label <label> --remove` as in step 5; the revision tags and their signatures stay at the registry, and every consumer stays on the digest it pins.
 - Promotion to another environment is the consumer's change of the pinned digest to exactly that digest; nothing is built again per environment.
