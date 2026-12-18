@@ -711,6 +711,35 @@ def test_a_live_ready_github_refused_is_not_planned_again(
     assert live.run_pass(hub_pool, FIXED + timedelta(minutes=2), writer, Fixed()) == {}
 
 
+def test_a_head_with_more_intents_than_the_limit_keeps_its_newest(
+    owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`read_done` reads the newest `KEYS_LIMIT` intents of the head: the oldest beyond the limit drop out, never the
+    newest status or transition."""
+    repo = _repo(owner)
+    _pull(owner, repo, 7)
+    monkeypatch.setattr(store, "KEYS_LIMIT", 3)
+    rows = [
+        ("status", {"description": "oldest"}),
+        ("ready", {}),
+        ("status", {"description": "older"}),
+        ("draft_hold", {"reason": "held"}),
+        ("status", {"description": "newest"}),
+    ]
+    for index, (kind, detail) in enumerate(rows):
+        owner.execute(
+            "INSERT INTO hub.core_pull_intent (id, org_id, repo_id, number, head_sha, kind, key, mode, detail,"
+            " recorded_at) VALUES (%s, %s, %s, 7, %s, %s, %s, 'shadow', %s, %s)",
+            (uuid7(), ORG, repo, HEAD, kind, f"{index:064x}", json.dumps(detail), FIXED + timedelta(minutes=index)),
+        )
+    pull = store.read_pull(owner, repo, 7)
+    assert pull is not None
+    done = store.read_done(owner, pull)
+    assert done.keys == frozenset(f"{index:064x}" for index in (2, 3, 4))
+    assert (done.status, done.status_writes) == ("newest", 2)
+    assert (done.last_transition, done.transitions) == ("draft_hold", 1)
+
+
 def test_the_writer_may_only_read_and_insert(writer: psycopg.Connection[Any], owner: psycopg.Connection[Any]) -> None:
     repo = _repo(owner)
     owner.execute(

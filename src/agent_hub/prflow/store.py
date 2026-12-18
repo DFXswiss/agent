@@ -57,7 +57,8 @@ FIRST = (UUID(int=0), 0)
 ENDED_WINDOW = timedelta(hours=1)
 """How long after its close a pull request is still planned, so its runs are cancelled once."""
 KEYS_LIMIT = 500
-"""The most keys `read_done` reads for one pull request: a head gets a few dozen intents at most."""
+"""The most keys `read_done` reads for one pull request, its newest: a head gets a few dozen intents at most, and one
+with more keeps its newest statuses and transitions."""
 SHADOW = "shadow"
 """The mode of an intent that stays a record (ADR-1661 step 2)."""
 LIVE = "live"
@@ -107,7 +108,7 @@ _DONE = (
     " LEFT JOIN LATERAL (SELECT min(x.ran_at) AS ran_at, bool_or(x.outcome = 'claimed') AS good"
     "   FROM hub.core_pull_intent_run x WHERE x.org_id = i.org_id AND x.key = i.key) r ON true"
     " WHERE i.repo_id = %(repo)s AND i.number = %(number)s AND i.head_sha = ANY(%(heads)s) AND i.org_id = %(org)s"
-    " ORDER BY i.recorded_at, i.id LIMIT %(limit)s"
+    " ORDER BY i.recorded_at DESC, i.id DESC LIMIT %(limit)s"
 )
 """What the hub recorded for the heads: per intent its time of record, the time it counts as carried out (module
 docstring) and whether it holds as a transition - a `shadow` one always, a `live` one once it was claimed (whatever
@@ -195,7 +196,9 @@ def read_done(connection: Connection[Any], pull: Pull, now: datetime | None = No
         "org": pull.org_id,
         "limit": KEYS_LIMIT,
     }
-    rows = connection.execute(_DONE, params).fetchall()
+    # the newest `KEYS_LIMIT` rows, read newest first and taken oldest first, so a head with more intents never loses
+    # its newest statuses and transitions
+    rows = connection.execute(_DONE, params).fetchall()[::-1]
     keys = frozenset(str(row[0]) for row in rows)
     own = [row for row in rows if row[2] == view.head_sha]
     cycle = str(view.cycle)
