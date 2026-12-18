@@ -209,22 +209,21 @@ export function ModelAvailability({
                     vectorEffect="non-scaling-stroke"
                     fill="none"
                   />
-                  {paths.map((path) => (
+                  {/* every provider's line of the past as one path (each line its own subpath, `M`), and every line
+                      of the preview as one dashed path: a drawing, no list of rows */}
+                  <path
+                    d={paths.join(' ')}
+                    className="text-blue-700"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    vectorEffect="non-scaling-stroke"
+                    fill="none"
+                    data-testid={`${testId}.trend.line`}
+                    data-lines={paths.length}
+                  />
+                  {aheadPaths.length > 0 && (
                     <path
-                      key={path}
-                      d={path}
-                      className="text-blue-700"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      vectorEffect="non-scaling-stroke"
-                      fill="none"
-                      data-testid={`${testId}.trend.line`}
-                    />
-                  ))}
-                  {aheadPaths.map((path) => (
-                    <path
-                      key={path}
-                      d={path}
+                      d={aheadPaths.join(' ')}
                       className="text-blue-700"
                       stroke="currentColor"
                       strokeWidth="2"
@@ -232,8 +231,9 @@ export function ModelAvailability({
                       vectorEffect="non-scaling-stroke"
                       fill="none"
                       data-testid={`${testId}.trend.ahead`}
+                      data-lines={aheadPaths.length}
                     />
-                  ))}
+                  )}
                 </svg>
                 <figcaption
                   className="col-start-2 flex justify-between font-mono text-[10px] text-gray-500"
