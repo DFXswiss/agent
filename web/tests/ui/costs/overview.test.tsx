@@ -177,8 +177,10 @@ describe('the overview of the costs', () => {
     await waitFor(() => expect(screen.getByTestId('costs.types')).toBeInTheDocument());
     const computed = within(screen.getByTestId('costs.types.computed')).getAllByTestId('costs.type');
     expect(computed.map((row) => row.dataset.type)).toEqual(['tokens', 'vcpu', 'egress']);
-    expect(within(computed[0]!).getByRole('meter')).toHaveAttribute('aria-valuetext', '53%');
-    expect(within(computed[0]!).getByRole('meter')).toHaveAccessibleName('Share of Tokens of the computed costs');
+    // the hub's share as the design's meter: its figure and what it measures in its name
+    expect(within(computed[0]!).getByTestId('costs.type.share')).toHaveAccessibleName(
+      'Share of Tokens of the computed costs: 53 %',
+    );
     expect(within(computed[0]!).getByTestId('costs.type.amount')).toHaveTextContent('$30.00');
     const real = within(screen.getByTestId('costs.types.real')).getAllByTestId('costs.type');
     expect(real.map((row) => within(row).getByTestId('costs.type.name').textContent)).toEqual(['Tokens', 'Runtime']);
@@ -351,7 +353,7 @@ describe('the overview of the costs', () => {
     expect(within(rows[0]!).getByTestId('costs.row.computed')).toHaveTextContent('Computed $40.00');
     expect(within(rows[0]!).getByTestId('costs.person.tasks')).toHaveTextContent('3 tasks');
     expect(within(rows[1]!).getByTestId('costs.person.tasks')).toHaveTextContent('1 task');
-    expect(within(rows[0]!).getByRole('meter')).toHaveAttribute('aria-valuetext', '50%');
+    expect(within(rows[0]!).getByTestId('costs.person.computed-share')).toHaveAccessibleName(/: 50 %$/);
     expect(within(rows[0]!).getByTestId('costs.person.link')).toHaveAttribute(
       'href',
       `${COSTS}/people/${ADA}?period=30d`,
@@ -368,7 +370,7 @@ describe('the overview of the costs', () => {
     const { router } = open(COSTS, () => overview({ extra: {} }));
     await waitFor(() => expect(screen.getByTestId('costs.tasks.list')).toBeInTheDocument());
     const rows = within(screen.getByTestId('costs.tasks.list')).getAllByTestId('costs.task.row');
-    expect(rows.map((row) => row.parentElement!.dataset.task)).toEqual([TASK_A, TASK_B]);
+    expect(rows.map((row) => row.dataset.task)).toEqual([TASK_A, TASK_B]);
     const link = within(rows[0]!).getByTestId('costs.task.link');
     expect(link).toHaveTextContent('Task #41: Build the cost page');
     expect(link).toHaveAttribute('href', `/o/${ORG}/t/${TASK_A}?tab=consumption`);
@@ -634,8 +636,8 @@ describe('the overview of the costs', () => {
       .map((cell) => cell.textContent);
     expect(labels[0]).toBe('Tokens (berechnet)');
     expect(labels.at(-1)).toBe('Laufzeit (echt)');
-    expect(within(screen.getAllByTestId('costs.type')[0]!).getByRole('meter')).toHaveAccessibleName(
-      'Anteil von Tokens an den berechneten Kosten',
+    expect(within(screen.getAllByTestId('costs.type')[0]!).getByTestId('costs.type.share')).toHaveAccessibleName(
+      /^Anteil von Tokens an den berechneten Kosten: \d+ %$/,
     );
     // the app's word is "Task" (D-796-2): the tasks of the overview, their number and their count
     expect(within(screen.getByTestId('costs.tasks')).getByRole('heading')).toHaveTextContent('Teuerste Tasks');

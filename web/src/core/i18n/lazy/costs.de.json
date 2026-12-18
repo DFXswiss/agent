@@ -1,6 +1,5 @@
 {
   "title": "Kosten",
-  "intro": "Wer in dieser Organisation welche Kosten verursacht, und welcher Art.",
   "period.label": "Zeitraum",
   "period.today": "Heute",
   "period.7d": "7 Tage",
@@ -82,6 +81,9 @@
   "col.tokens": "Tokens",
   "col.computed": "Berechnet",
   "col.real": "Echt",
+  "col.person": "Person",
+  "col.tasks": "Tasks",
+  "col.task": "Task",
   "quantity": "{quantity} {unit}",
   "unit.tokens": "Tokens",
   "unit.vcpu_hour": "vCPU-Stunden",

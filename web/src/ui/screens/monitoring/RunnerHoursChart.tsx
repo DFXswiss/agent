@@ -70,7 +70,6 @@ function HoursBars({
   const title = t(`monitoring.hours.${split}.title`);
   return (
     <section className="flex min-w-0 flex-col gap-2" data-testid={`monitoring.hours.${split}`}>
-      <h3 className="text-base font-semibold">{title}</h3>
       <Chart
         id={`monitoring-hours-${split}`}
         title={title}

@@ -27,7 +27,8 @@ import { NameWithId } from '../../calm/NameWithId';
 import { Overview } from '../../calm/Overview';
 import { ReadState as SharedReadState, StaleFailure as SharedStaleFailure } from '../../calm/ReadState';
 import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
-import { UsageBar } from '../../calm/UsageBar';
+import { Meter } from '../../calm/Meter';
+import { useTableSort } from '../../calm/useTableSort';
 import { Chart } from '../../charts/Chart';
 import { RangeSwitch } from '../../charts/RangeSwitch';
 import { useI18n } from '../../i18n';
@@ -401,8 +402,9 @@ function TypeList({
               {kind === 'real' && <PriceLists view={view} />}
             </CostInfo>
           </span>
-          <UsageBar
-            share={row.share}
+          <Meter
+            value={Math.round(row.share * 100)}
+            max={100}
             label={t('costs.share.type', { type: typeName(t, row.type), kind: t(`costs.kind.${kind}`) })}
             testId="costs.type.share"
           />
@@ -477,27 +479,51 @@ export function useModelColumns(): Column<ModelRow>[] {
     {
       id: 'model',
       header: t('costs.col.model'),
+      kind: 'title',
+      sortable: true,
       cell: (row) => (row.modelId === null ? t('costs.models.unknown') : row.modelId),
+      sortValue: (row) => row.modelId ?? '',
     },
-    { id: 'computed', header: t('costs.col.computed'), align: 'end', cell: (row) => money(row.computedMicroUsd) },
+    {
+      id: 'computed',
+      header: t('costs.col.computed'),
+      kind: 'num',
+      sortable: true,
+      cell: (row) => money(row.computedMicroUsd),
+      sortValue: (row) => row.computedMicroUsd,
+    },
     {
       id: 'share',
       header: t('costs.col.share'),
+      kind: 'extra',
+      numeric: true,
+      sortable: true,
       cell: (row) => (
-        <UsageBar
-          share={row.share}
+        <Meter
+          value={Math.round(row.share * 100)}
+          max={100}
           label={t('costs.share.model', { model: row.modelId ?? t('costs.models.unknown') })}
           testId="costs.model.share"
         />
       ),
+      sortValue: (row) => row.share,
     },
-    { id: 'real', header: t('costs.col.real'), align: 'end', priority: 2, cell: (row) => money(row.realMicroUsd) },
+    {
+      id: 'real',
+      header: t('costs.col.real'),
+      kind: 'num',
+      sortable: true,
+      cell: (row) => money(row.realMicroUsd),
+      sortValue: (row) => row.realMicroUsd,
+    },
     {
       id: 'tokens',
       header: t('costs.col.tokens'),
-      align: 'end',
-      priority: 3,
-      cell: (row) => formatCompact(row.tokens, locale),
+      kind: 'extra',
+      numeric: true,
+      sortable: true,
+      cell: (row) => <span className="font-mono text-xs text-gray-500">{formatCompact(row.tokens, locale)}</span>,
+      sortValue: (row) => row.tokens,
     },
   ];
 }
@@ -509,8 +535,10 @@ export const modelKey = (row: ModelRow): string => row.modelId ?? '';
  *  hub's `models_count`, the models with tokens or a charge in the span, before the hub's cut) to the full list
  *  `allTo`. */
 function Models({ view, allTo }: { readonly view: CostView; readonly allTo: string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const columns = useModelColumns();
+  // a head orders the first rows the overview shows (the hub's order without a choice)
+  const sorted = useTableSort(columns, view.models.slice(0, MODELS_SHOWN), { locale });
   return (
     <Disclosure summary={t('costs.models.title')} urlKey="models" testId="costs.models">
       {view.models.length === 0 ? (
@@ -522,9 +550,12 @@ function Models({ view, allTo }: { readonly view: CostView; readonly allTo: stri
           <ResponsiveTable
             label={t('costs.models.title')}
             columns={columns}
-            rows={view.models}
+            rows={sorted.rows}
             getKey={modelKey}
             limit={MODELS_SHOWN}
+            sort={sorted.sort}
+            onSort={sorted.onSort}
+            card
             testId="costs.models.table"
           />
         </Overview>
@@ -551,9 +582,9 @@ export function ByType({ view, modelsTo }: { readonly view: CostView; readonly m
   const { t } = useI18n();
   return (
     <section className="flex min-w-0 flex-col gap-4" aria-label={t('costs.types.title')} data-testid="costs.types">
-      <h3 className="text-sm font-medium text-gray-700">{t('costs.types.computed')}</h3>
+      <p className="text-sm font-medium text-gray-700">{t('costs.types.computed')}</p>
       <TypeList view={view} rows={view.byType.computed} kind="computed" />
-      <h3 className="text-sm font-medium text-gray-700">{t('costs.types.real')}</h3>
+      <p className="text-sm font-medium text-gray-700">{t('costs.types.real')}</p>
       <TypeList view={view} rows={view.byType.real} kind="real" />
       <Models view={view} allTo={modelsTo} />
       <Quantities view={view} />

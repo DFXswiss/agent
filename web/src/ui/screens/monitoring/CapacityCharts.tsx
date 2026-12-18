@@ -206,6 +206,7 @@ export function CapacityCharts({ org, attention = false }: { readonly org: strin
     <div className="flex min-w-0 flex-col gap-2" data-testid="monitoring.capacity-charts">
       <Disclosure
         summary={t('monitoring.capacity.title')}
+        heading={2}
         urlKey="capacity"
         attention={attention}
         lockId={orgSection(org, 'monitoring.capacity')}
@@ -215,6 +216,7 @@ export function CapacityCharts({ org, attention = false }: { readonly org: strin
       </Disclosure>
       <Disclosure
         summary={t('monitoring.runners.title')}
+        heading={2}
         urlKey="runners"
         lockId={orgSection(org, 'monitoring.runners')}
         testId="monitoring.runners.disclosure"

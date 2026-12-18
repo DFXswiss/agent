@@ -1,6 +1,5 @@
 {
   "title": "Costs",
-  "intro": "Who causes which costs in this organization, and of what kind.",
   "period.label": "Period",
   "period.today": "Today",
   "period.7d": "7 days",
@@ -82,6 +81,9 @@
   "col.tokens": "Tokens",
   "col.computed": "Computed",
   "col.real": "Real",
+  "col.person": "Person",
+  "col.tasks": "Tasks",
+  "col.task": "Task",
   "quantity": "{quantity} {unit}",
   "unit.tokens": "tokens",
   "unit.vcpu_hour": "vCPU hours",

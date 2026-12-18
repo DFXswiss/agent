@@ -12,6 +12,8 @@ export interface MeterProps {
   readonly max: number;
   /** The word of the figure "18 / 64" (accessible name only); absent: the figure is a percentage. */
   readonly unit?: string;
+  /** What the figure measures, read before it ("Share of Ada: 62 %"), where its row does not say it. */
+  readonly label?: string;
   readonly testId?: string;
 }
 
@@ -26,7 +28,7 @@ export function meterFill(value: number, max: number): { readonly px: number; re
 
 const FILL = { ok: 'bg-blue-700', warn: 'bg-amber-500', full: 'bg-red-700' } as const;
 
-export function Meter({ value, max, unit, testId = 'calm.meter' }: MeterProps) {
+export function Meter({ value, max, unit, label, testId = 'calm.meter' }: MeterProps) {
   const { locale } = useI18n();
   const { px, tone } = meterFill(value, max);
   const pct = max > 0 ? Math.round((Math.max(0, value) / max) * 100) : value > 0 ? 100 : 0;
@@ -35,7 +37,7 @@ export function Meter({ value, max, unit, testId = 'calm.meter' }: MeterProps) {
   return (
     <span
       role="img"
-      aria-label={unit === undefined ? text : `${text} ${unit}`}
+      aria-label={`${label === undefined ? '' : `${label}: `}${unit === undefined ? text : `${text} ${unit}`}`}
       className="inline-flex max-w-full items-center gap-2 align-middle"
       data-testid={testId}
       data-tone={tone}

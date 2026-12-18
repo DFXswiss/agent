@@ -428,7 +428,6 @@ describe('monitoring screen', () => {
     expect(screen.getByTestId('monitoring.unassigned.title')).toHaveTextContent(
       'Sessions and VMs without a running VM or without a listed device',
     );
-    expect(screen.getByTestId('monitoring.unassigned.hint')).toHaveTextContent('Mostly paused sessions');
     // exactly the unassigned entries, no device and no assigned session; the live view is open here as well
     await screen.findAllByTestId('monitoring.session');
     expect(screen.queryByTestId('devices.item')).toBeNull();

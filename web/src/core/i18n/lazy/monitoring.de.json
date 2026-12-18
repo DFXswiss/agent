@@ -4,7 +4,6 @@
   "failed": "Die Monitoring-Übersicht konnte nicht geladen werden ({code}).",
   "unassigned.link": "Nicht zugeordnet ({count})",
   "unassigned.title": "Sessions und VMs ohne laufende VM bzw. ohne aufgeführtes Gerät",
-  "unassigned.hint": "Meist pausierte Sessions ohne VM und Sessions, die gerade fortgesetzt werden.",
   "unassigned.empty": "Zurzeit gibt es keine nicht zugeordneten Sessions oder VMs.",
   "unassigned.back": "Zurück zum Monitoring",
   "capacity-warning": "Wenig Kapazität auf {count} Gerät(en): Auf der Seite Geräte nennt das Abzeichen jedes Geräts, was knapp ist.",

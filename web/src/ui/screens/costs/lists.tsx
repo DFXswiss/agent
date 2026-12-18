@@ -10,6 +10,8 @@ import { formatCompact, formatNumber } from '../../../core/i18n';
 import { type ModelRow, type PersonCosts, type PersonTask, sortOf, type TopTask } from '../../../core/costs/costs';
 import { TASK_STATES } from '../../../core/tasks/countdown';
 import type { SortDef } from '../../calm/FullListPage';
+import { Meter } from '../../calm/Meter';
+import type { Column } from '../../calm/ResponsiveTable';
 import { StateLabel } from '../../calm/StateLabel';
 import { useQueryParam } from '../../calm/useQuery';
 import { UsageBar } from '../../calm/UsageBar';
@@ -172,6 +174,133 @@ export function PersonRow({ item }: RowProps<PersonItem>) {
         </span>
       </span>
     </div>
+  );
+}
+
+/** The columns of the people of the overview's card table (the DFX Work design): the person with the link to the
+ *  person's page, the hub's number of tasks, the real and the computed amount apart and labeled, and the hub's share of
+ *  the computed costs as the design's meter. Every column orders the rows the page holds; without a choice they
+ *  stand in the hub's order. */
+export function usePersonColumns(): Column<PersonItem>[] {
+  const { t, locale } = useI18n();
+  const money = useMoney();
+  return useMemo(
+    () => [
+      {
+        id: 'person',
+        header: t('costs.col.person'),
+        kind: 'title',
+        sortable: true,
+        cell: (item) => <PersonLink name={item.name} id={item.person.userId} to={item.to} />,
+        sortValue: (item) => item.name,
+      },
+      {
+        id: 'tasks',
+        header: t('costs.col.tasks'),
+        kind: 'num',
+        sortable: true,
+        cell: (item) => (
+          <span data-testid="costs.person.tasks">
+            {item.person.tasks === 1
+              ? t('costs.tasks.one')
+              : t('costs.tasks.many', { count: formatNumber(item.person.tasks, locale) })}
+          </span>
+        ),
+        sortValue: (item) => item.person.tasks,
+      },
+      {
+        id: 'real',
+        header: t('costs.col.real'),
+        kind: 'num',
+        sortable: true,
+        cell: (item) => (
+          <span data-testid="costs.row.real">{t('costs.row.real', { amount: money(item.person.realMicroUsd) })}</span>
+        ),
+        sortValue: (item) => item.person.realMicroUsd,
+      },
+      {
+        id: 'computed',
+        header: t('costs.col.computed'),
+        kind: 'num',
+        sortable: true,
+        cell: (item) => (
+          <span data-testid="costs.row.computed">
+            {t('costs.row.computed', { amount: money(item.person.computedMicroUsd) })}
+          </span>
+        ),
+        sortValue: (item) => item.person.computedMicroUsd,
+      },
+      {
+        id: 'share',
+        header: t('costs.col.share'),
+        kind: 'extra',
+        numeric: true,
+        sortable: true,
+        cell: (item) => (
+          <Meter
+            value={Math.round(item.person.computedShare * 100)}
+            max={100}
+            label={t('costs.share.person', { name: item.name, kind: t('costs.kind.computed') })}
+            testId="costs.person.computed-share"
+          />
+        ),
+        sortValue: (item) => item.person.computedShare,
+      },
+    ],
+    [t, locale, money],
+  );
+}
+
+/** The columns of the tasks of the overview's card table: the task, its responsible person, the real and the computed
+ *  amount apart and labeled. */
+export function useTaskColumns(): Column<TaskItem>[] {
+  const { t } = useI18n();
+  const money = useMoney();
+  return useMemo(
+    () => [
+      {
+        id: 'task',
+        header: t('costs.col.task'),
+        kind: 'title',
+        sortable: true,
+        cell: (item) => <TaskName task={item.task} org={item.org} />,
+        sortValue: (item) => item.task.number,
+      },
+      {
+        id: 'person',
+        header: t('costs.col.person'),
+        kind: 'extra',
+        sortable: true,
+        cell: (item) =>
+          item.responsible === null ? null : (
+            <PersonLink name={item.responsible.name} id={item.responsible.id} to={item.responsible.to} />
+          ),
+        sortValue: (item) => item.responsible?.name ?? null,
+      },
+      {
+        id: 'real',
+        header: t('costs.col.real'),
+        kind: 'num',
+        sortable: true,
+        cell: (item) => (
+          <span data-testid="costs.row.real">{t('costs.row.real', { amount: money(item.task.realMicroUsd) })}</span>
+        ),
+        sortValue: (item) => item.task.realMicroUsd,
+      },
+      {
+        id: 'computed',
+        header: t('costs.col.computed'),
+        kind: 'num',
+        sortable: true,
+        cell: (item) => (
+          <span data-testid="costs.row.computed">
+            {t('costs.row.computed', { amount: money(item.task.computedMicroUsd) })}
+          </span>
+        ),
+        sortValue: (item) => item.task.computedMicroUsd,
+      },
+    ],
+    [t, money],
   );
 }
 
