@@ -9,6 +9,7 @@ the occasion decides is tested with real sessions in `tests/platform/hub/models/
 from __future__ import annotations
 
 import logging
+import threading
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -292,6 +293,81 @@ def test_a_reading_of_the_former_token_ahead_of_the_hubs_clock_never_makes_its_a
     assert upload(2, other) is True
     measured(one)
     assert upload(3, one) is False
+
+
+def test_a_measurement_of_another_account_during_an_upload_of_the_same_one_ends_the_marks(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two transactions: a measurement naming another account holds the naming row uncommitted while an upload of the
+    account the current version's upload named arrives. The upload's same-login read waits for that row
+    (`accounts.SAME`) and then finds the other account, so the marks end; without the lock it read the former naming,
+    kept the marks and overwrote the measurement."""
+    monkeypatch.setattr(occasions, "credential", lambda *_args, **_options: [])
+    writer = desk.scene.writer
+    key = limits.own_key(writer.id)
+    one, other = "a" * 64, "b" * 64
+    first = desk.record(writer, KIND)
+    assert writer.browser.put(
+        f"/v1/me/credentials/{KIND}", json={"record": first, "expected_version": 0, "account_ref": one}
+    ).json() == {"version": 1}
+    desk.hub.clock.advance(60)
+    _mark(desk, key)
+    second = desk.record(writer, KIND, version=2, record_id=first["header"]["id"])
+    body = {"record": second, "expected_version": 1, "account_ref": one}
+    answers: list[int] = []
+    upload = threading.Thread(
+        target=lambda: answers.append(writer.browser.put(f"/v1/me/credentials/{KIND}", json=body).status_code)
+    )
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        accounts.measured(connection, UUID(writer.id), None, other, desk.hub.clock() + timedelta(seconds=1))
+        upload.start()
+        upload.join(2)
+        assert upload.is_alive(), "the upload did not wait for the measurement's naming row"
+    upload.join(30)
+    assert answers == [200]
+    assert _open(desk, key) == 0
+
+
+def test_a_rotation_aborted_as_a_deadlock_victim_is_run_once_more(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rotation keeps the upload naming current before its audit row, the reverse of an outbox push that names the
+    account under the audit lock: `POST /v1/me/credentials/rotate` runs a deadlock victim once more."""
+    monkeypatch.setattr(occasions, "credential", lambda *_args, **_options: [])
+    writer = desk.scene.writer
+    first = desk.record(writer, KIND)
+    assert desk.put(writer, first, 0).status_code == 200
+    rotate, attempts = records.rotate, list[int]()
+
+    def deadlocked_once(connection: Any, **options: Any) -> Any:
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise psycopg.errors.DeadlockDetected("deadlock detected")
+        return rotate(connection, **options)
+
+    monkeypatch.setattr(records, "rotate", deadlocked_once)
+    assert _rotate(writer, 2, _wraps(desk, writer), _rotated(desk, writer, {KIND: first})).status_code == 200
+    assert len(attempts) == 2
+
+
+def test_a_rotation_leaves_the_naming_of_a_further_record_to_its_readings(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rotation keeps only the primary record's upload naming current (`records._NAMED_SINCE`): the naming of a
+    further subscription the rotation leaves out keeps its time, so a reading taken after it, though before the
+    rotation, still names that record's account."""
+    monkeypatch.setattr(occasions, "credential", lambda *_args, **_options: [])
+    writer = desk.scene.writer
+    first = desk.record(writer, KIND)
+    assert desk.put(writer, first, 0).status_code == 200
+    further = UUID(str(_created(desk, writer)["header"]["id"]))
+    start = desk.hub.clock()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        accounts.measured(connection, UUID(writer.id), further, "c" * 64, start)
+    desk.hub.clock.advance(60)
+    assert _rotate(writer, 2, _wraps(desk, writer), _rotated(desk, writer, {KIND: first})).status_code == 200
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        accounts.measured(connection, UUID(writer.id), further, "d" * 64, start + timedelta(seconds=30))
+    rows = desk.world.rows("SELECT account_ref FROM hub.subscription_account WHERE credential_id = %s", str(further))
+    assert rows == [("d" * 64,)]
 
 
 def test_the_marks_end_with_the_write_also_when_the_occasion_fails(desk: Desk, calls: list[Call]) -> None:

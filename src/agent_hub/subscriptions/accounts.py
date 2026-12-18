@@ -119,10 +119,15 @@ SAME = (
     "SELECT 1 FROM hub.subscription_account p"
     " JOIN hub.credential c ON c.id = p.credential_id AND c.kind = 'claude_subscription' AND c.is_primary"
     " WHERE p.owner_id = %s AND p.account_ref = %s AND p.source = 'upload' AND p.seen_at >= c.updated_at"
+    " FOR UPDATE OF p"
 )
 """The upload of the owner's primary record's current version named the account: both times are the hub's (`UPLOADED`,
 kept current by a rotation, `agent_hub.credentials.records._NAMED_SINCE`). A measured naming carries a device's time,
-which cannot be compared with the hub's write, so it never makes a login the same account."""
+which cannot be compared with the hub's write, so it never makes a login the same account. The naming row stays locked
+until the upload commits: a measurement of another account waits for it, or commits first and makes this read find
+nothing (`NAME` locks the row too), so the upload never keeps the marks on a naming a measurement replaced since. The
+row is taken before the write's audit rows, the reverse of an outbox push; the route runs a deadlock victim once
+more."""
 
 
 def same(connection: Connection, owner: UUID, ref: str | None) -> bool:

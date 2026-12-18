@@ -325,7 +325,9 @@ async def rotate_credentials(context: Context, principal: CurrentPrincipal, body
         )
         return rotation, [audience_of(connection, item, kinds.get(item)) for item in sorted(rotation.recipients)]
 
-    rotation, audiences = await _in_transaction(context, work)
+    # the rotation keeps the upload naming current (`records._NAMED_SINCE`) before its audit row, the reverse of an
+    # outbox push that names the account under the audit lock: a deadlock victim runs once more
+    rotation, audiences = await _in_transaction(context, work, once_more=True)
     notices.hint_devices(rotation.devices, user)
     for audience in audiences:
         publish(audience, "wraps", {})
