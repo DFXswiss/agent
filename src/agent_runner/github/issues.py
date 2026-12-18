@@ -15,8 +15,12 @@
   gets a `note` as well (ask for a smaller `per_page`), since `next_page` goes on after them.
 - `github.get_issue`: `GET /repos/{r}/issues/{n}` and one page of `GET /repos/{r}/issues/{n}/comments` (oldest
   first; default 100 per page); `pull_request` tells that the number is a pull request, `comments_total` is GitHub's
-  comment count. The result stays within 200 KiB of body JSON: the newest comments of the page, then the body, then the
-  title are cut (`pulls.fit`).
+  comment count. The result stays within what a session reads in one answer (`pulls.RESULT_BUDGET`, 48 KiB of body
+  JSON): the body is cut first, to a part of at least `pulls.MIN_WINDOW` characters that `body_next_offset` continues
+  (not `truncated`), then the newest comments of the page are left out (`truncated` and `COMMENTS_NOTE`, ask with a
+  smaller `comments_per_page`), then the title (`pulls.fit`). `body_offset` starts the body at that character; above 0
+  the answer continues the body only and reads no comments (one GitHub request, `comments` empty, `comments_next_page`
+  null).
 - `github.create_issue`: `POST /repos/{r}/issues {title, body?, labels?}` -> `{number, url, id}` (duplicates are held
   off by the dedupe tag of the registration: repo, sha256 of title and body).
 - `github.update_issue`: `GET /repos/{r}/issues/{n}` first - a number that belongs to a pull request takes `state`
@@ -42,7 +46,7 @@ from typing import Any
 
 from agent_runner.github import ops, pages
 from agent_runner.github.client import GitHubClient, GitHubError
-from agent_runner.github.pulls import MAX_TEXT, MAX_TITLE, comment_entry, cut, fit
+from agent_runner.github.pulls import MAX_TEXT, MAX_TITLE, comment_entry, cut, fit, follow, window
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 
 STATES = frozenset({"open", "closed"})
@@ -56,6 +60,10 @@ SCAN_PAGES = 10
 FIT_NOTE = (
     "The page was too large for one result and its last issues were left out; ask for this page again with a "
     "smaller per_page to see them."
+)
+COMMENTS_NOTE = (
+    "The comments of this page were too large for one answer and its last comments were left out; ask for this page "
+    "again with a smaller comments_per_page to see them."
 )
 SCAN_NOTE = (
     "Only the first {rows} entries of the list (issues and pull requests together) were read. To reach issues "
@@ -220,26 +228,36 @@ async def get_issue(ctx: OperationContext, client: GitHubClient) -> dict[str, An
     if isinstance(text, str):
         body, cut_body = cut(text, MAX_TEXT)
         truncated = truncated or cut_body
-    query = {"per_page": int(params.get("comments_per_page", 100)), "page": int(params.get("comments_page", 1))}
-    answer = await client.request("GET", f"/repos/{repo}/issues/{number}/comments", params=query)
+    offset = int(params.get("body_offset", 0))
     comments: list[dict[str, Any]] = []
-    for item in pages.rows(answer):
-        made = comment_entry(item)
-        if made is None:
-            truncated = True
-            continue
-        comments.append(made[0])
-        truncated = truncated or made[1]
+    next_page: int | None = None
+    if offset == 0:  # a continuation of the body reads no comments (module docstring)
+        query = {"per_page": int(params.get("comments_per_page", 100)), "page": int(params.get("comments_page", 1))}
+        answer = await client.request("GET", f"/repos/{repo}/issues/{number}/comments", params=query)
+        for item in pages.rows(answer):
+            made = comment_entry(item)
+            if made is None:
+                truncated = True
+                continue
+            comments.append(made[0])
+            truncated = truncated or made[1]
+        next_page = pages.next_page(answer.headers)
     result.update(
-        body=body,
+        body=window(body, offset),
         pull_request="pull_request" in issue,
         comments_total=_count(issue.get("comments")),
         comments=comments,
-        comments_next_page=pages.next_page(answer.headers),
+        comments_next_page=next_page,
         truncated=truncated,
+        body_offset=offset,
+        body_next_offset=MAX_TEXT,  # its widest value while `fit` measures (`follow` sets it)
     )
-    fit(result, ("comments", "body", "title"))
-    return result
+    listed = len(comments)
+    fit(result, ("body", "comments", "title"), continued="body")
+    if len(comments) < listed:
+        result["note"] = COMMENTS_NOTE
+        fit(result, ("body", "comments", "title"), continued="body")  # room for the note as well
+    return follow(result, body)
 
 
 async def create_issue(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:

@@ -1,0 +1,6 @@
+{
+  "summary": "github.get_issue and github.get_pull_request take the optional parameter body_offset and answer body_offset and body_next_offset (get_issue also note): a full answer fits what a session reads in one answer and a long body continues with body_offset; a guest without this change cannot send body_offset.",
+  "parts": [
+    "contracts/ops/objects.json"
+  ]
+}

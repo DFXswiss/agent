@@ -279,15 +279,21 @@ def test_get_pull_request_fits_a_large_pull_request_into_one_event(store_dsn: st
             await env.add_ck()
             result = await execute(env, "github.get_pull_request", {"repo": "o/r", "number": 9, "brief": False})
             assert len(body_json(result)) <= pulls.RESULT_BUDGET
-            assert result["truncated"] is True
-            assert result["comments"] == []  # newest comments go first, then files, then the body
+            assert result["truncated"] is True  # newest comments left out
+            # the body gives way first, but only down to its window, which the next answer continues
+            assert result["body"] == "ü" * len(result["body"])
+            assert len(result["body"]) == pulls.MIN_WINDOW
+            assert (result["body_offset"], result["body_next_offset"]) == (0, pulls.MIN_WINDOW)
+            kept = [c["id"] for c in result["comments"]]
+            assert 0 < len(kept) < 300
+            assert kept == list(range(1, len(kept) + 1))  # the oldest comments stay
             assert len(result["files"]) == 300
-            assert 0 < len(result["body"]) < 150000
-            comments_page[:] = comments_page[:20]
+            comments_page[:] = comments_page[:10]
             pull["body"] = "short"
             fitted = await execute(env, "github.get_pull_request", {"repo": "o/r", "number": 9, "brief": False})
             assert len(body_json(fitted)) <= pulls.RESULT_BUDGET
-            assert len(fitted["comments"]) == 20
+            assert len(fitted["comments"]) == 10
+            assert (fitted["body"], fitted["body_next_offset"]) == ("short", None)
             assert 0 < sum("patch" in f for f in fitted["files"]) < 300
             pull["title"] = "t" * 1000
             pull["body"] = "b" * 262144

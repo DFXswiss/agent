@@ -101,6 +101,9 @@ LABEL_RE = re.compile(r"^[^,\x00-\x1f\x7f]{1,100}$")
 MAX_LABELS = 20
 MAX_PER_PAGE = 100
 MAX_PAGE = 1000
+MAX_BODY_OFFSET = 262144
+"""The highest `body_offset` of `github.get_issue` and `github.get_pull_request`: the longest body they read
+(`pulls.MAX_TEXT`), so the next offset an answer names is always one the session may send."""
 MAX_DECISIONS = 1000
 EVIDENCE_ITEMS = 50
 """Items of `review.verdict` `evidence` (one message, ADR-094 section 4)."""
@@ -358,7 +361,14 @@ TYPES: Mapping[str, TypeRules] = {
     # HOT-58: head and base commit as a Git bundle for the work VM
     "github.bundle": TypeRules({"repo": REPO, "ref": REF, "base": REF, "github_identity": UUID}, ("repo",)),
     "github.get_pull_request": TypeRules(
-        {"repo": REPO, "number": _number, "brief": BOOL, "github_identity": UUID}, ("repo", "number")
+        {
+            "repo": REPO,
+            "number": _number,
+            "brief": BOOL,
+            "body_offset": _range(0, MAX_BODY_OFFSET),
+            "github_identity": UUID,
+        },
+        ("repo", "number"),
     ),
     "github.create_branch": TypeRules(
         {"repo": REPO, "branch": BRANCH, "from": REF, "github_identity": UUID}, ("repo", "branch", "from")
@@ -505,6 +515,7 @@ TYPES: Mapping[str, TypeRules] = {
             "number": _number,
             "comments_page": _range(1, MAX_PAGE),
             "comments_per_page": _range(1, MAX_PER_PAGE),
+            "body_offset": _range(0, MAX_BODY_OFFSET),
             "github_identity": UUID,
         },
         ("repo", "number"),

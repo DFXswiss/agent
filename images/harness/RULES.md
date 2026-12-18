@@ -282,6 +282,10 @@ Operation types and parameter examples:
 - `github.get_pull_request` – read a pull request: its state, draft, head, base, `mergeable` and the state of the head's
   checks; `"brief": false` adds body, files and comments (long for a large pull request: only when you need them):
   `{"type": "github.get_pull_request", "params": {"repo": "example-org/example-repo", "number": 42}}`
+  Every answer fits what you can read: a long body continues with `body_offset`, the `body_next_offset` of the answer,
+  until that is null.
+  Never read GitHub without the platform from a work VM or a browser instead: its limit per address soon makes you
+  wait.
 - `github.create_branch` – create a branch from a branch, tag or commit:
   `{"type": "github.create_branch", "params": {"repo": "example-org/example-repo", "branch": "fix-typo", "from": "main"}}`
   When the GitHub account may only read the repository (the roles read or triage), `github.create_branch`,
@@ -346,8 +350,9 @@ Operation types and parameter examples:
   The newest issue
   is the first entry of `{"repo": "example-org/example-repo"}`:
   `{"type": "github.list_issues", "params": {"repo": "example-org/example-repo", "state": "open", "labels": ["bug"], "per_page": 10}}`
-- `github.get_issue` – read an issue with one page of its comments, oldest first (`comments_page` and
-  `comments_per_page` optional):
+- `github.get_issue` – read an issue, or the text and comments of a pull request, with one page of its comments,
+  oldest first (`comments_page`, `comments_per_page` and `body_offset` optional; a `note` asks for a smaller
+  `comments_per_page` when comments of the page were left out):
   `{"type": "github.get_issue", "params": {"repo": "example-org/example-repo", "number": 17}}`
 - `github.create_issue` – open an issue (`body` and `labels` optional); the result names its number and URL:
   `{"type": "github.create_issue", "params": {"repo": "example-org/example-repo", "title": "Login fails on Safari", "body": "Steps to reproduce: …", "labels": ["bug"]}}`

@@ -58,6 +58,25 @@
       "minimum": 1,
       "maximum": 9007199254740991
     },
+    "body_offset": {
+      "type": "integer",
+      "description": "a character position in the text of an issue or pull request; the body of a full answer starts there",
+      "minimum": 0,
+      "maximum": 262144
+    },
+    "body_next_offset": {
+      "description": "full answer only: the body_offset that continues the body (the answer holds only part of a long body, so a session can read it), null when the answer reaches its end; a continued body is never counted as truncated",
+      "anyOf": [
+        {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 262144
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "duration_ms": {
       "type": "integer",
       "description": "a measured duration in milliseconds",
@@ -163,7 +182,11 @@
         },
         "brief": {
           "type": "boolean",
-          "description": "true or absent: only state, draft, head, base, url, mergeable and the state of the head's checks - no body, files or comments (HOT-52: the full answer of a large pull request is too long to read); false: also body, files and comments"
+          "description": "true or absent: only state, draft, head, base, url, mergeable and the state of the head's checks - no body, files or comments (HOT-52: the full answer of a large pull request is too long to read); false: also body, files and comments, in an answer a session can read (a long body continues with body_offset)"
+        },
+        "body_offset": {
+          "$ref": "#/$defs/body_offset",
+          "description": "with brief false: the character of the body to start at, default 0 - the body_next_offset of the previous answer; above 0 the answer continues the body only (no files, comments or patches, mergeable as GitHub first answers it)"
         }
       },
       "required": [
@@ -765,6 +788,12 @@
         },
         "truncated": {
           "type": "boolean"
+        },
+        "body_offset": {
+          "$ref": "#/$defs/body_offset"
+        },
+        "body_next_offset": {
+          "$ref": "#/$defs/body_next_offset"
         },
         "brief": {
           "const": true,
@@ -2189,6 +2218,10 @@
           "maximum": 100,
           "description": "default 100"
         },
+        "body_offset": {
+          "$ref": "#/$defs/body_offset",
+          "description": "the character of the body to start at, default 0 - the body_next_offset of the previous answer; above 0 the answer continues the body only and reads no comments"
+        },
         "github_identity": {
           "$ref": "../common.json#/$defs/uuid",
           "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
@@ -2533,7 +2566,7 @@
     },
     "result_github_get_issue": {
       "type": "object",
-      "description": "an issue with one page of its comments (oldest first); the result stays within 200 KiB of JSON (newest comments of the page, then the body are cut first, truncated)",
+      "description": "an issue with one page of its comments (oldest first); the result stays within 48 KiB of JSON, what a session reads in one answer: the body is cut first, to a part that body_next_offset continues (not truncated), then the newest comments of the page are left out (truncated, note)",
       "properties": {
         "number": {
           "$ref": "#/$defs/number"
@@ -2669,6 +2702,17 @@
         },
         "truncated": {
           "type": "boolean"
+        },
+        "body_offset": {
+          "$ref": "#/$defs/body_offset"
+        },
+        "body_next_offset": {
+          "$ref": "#/$defs/body_next_offset"
+        },
+        "note": {
+          "type": "string",
+          "description": "why comments of the page were left out, and how to read them",
+          "maxLength": 512
         }
       },
       "required": [
@@ -7203,6 +7247,12 @@
         },
         "truncated": {
           "type": "boolean"
+        },
+        "body_offset": {
+          "$ref": "#/$defs/body_offset"
+        },
+        "body_next_offset": {
+          "$ref": "#/$defs/body_next_offset"
         },
         "brief": {
           "const": true,

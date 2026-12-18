@@ -5028,7 +5028,7 @@ Pipeline for every `request_operation`:
 - Type: `github.list_issues`
   - Steps: `GET /repos/{r}/issues?state&labels&sort&direction&per_page&page` (one page; entries with `pull_request` are left out; `next_page` from the `Link` header)
 - Type: `github.get_issue`
-  - Steps: `GET /repos/{r}/issues/{n}` → `GET /repos/{r}/issues/{n}/comments?per_page&page` (one page; `comments_total` from the issue's `comments`); cut to 200 KiB (newest comments of the page first, then the body; `truncated`)
+  - Steps: `GET /repos/{r}/issues/{n}` → `GET /repos/{r}/issues/{n}/comments?per_page&page` (one page; `comments_total` from the issue's `comments`; not with `body_offset` above 0); cut to 48 KiB, what a session reads in one answer (the body first down to 4096 characters, continued by `body_next_offset`, then the newest comments of the page, `truncated` and `note`)
 - Type: `github.create_issue`
   - Steps: `POST /repos/{r}/issues` `{title, body?, labels?}`
 - Type: `github.update_issue`

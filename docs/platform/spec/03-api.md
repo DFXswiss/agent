@@ -5666,13 +5666,13 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Result: `{repo,head_sha,base_sha?,path:"bundles/<owner>/<name>/git.bundle",objects,bytes}`: one Git fetch (smart HTTP v2) of `ref` and `base` with their history, written as a Git bundle (refs `refs/heads/head`, `refs/heads/base`, `HEAD`) into the workspace; `git clone` of it in the work VM is a clean checkout of `ref` with the commit's file modes and the base commit, for `agent a38 run`;
     a commit GitHub does not serve from `repo` (`ERR not our ref`) is `not_found` (HOT-58, 05-runner.md section 12.1)
 - Type: `github.get_pull_request`
-  - Params: `{repo,number,brief?}`
-  - Formal checks (runner): allow-list (when set); number ≥ 1
+  - Params: `{repo,number,brief?,body_offset?}`
+  - Formal checks (runner): allow-list (when set); number ≥ 1; `body_offset` 0-262144
   - Dedupe fields: –
   - Window: –
   - Result: `brief` true or absent (HOT-52; the default since 2026-12-09, PR 844): `{number,title,body:null,state,draft,mergeable,mergeable_state,head,base,url,files:[],comments:[],truncated,brief:true,checks?:{state}}` - the header and the state of the head's checks (as `github.get_checks`), no body, files or comments; `truncated` names a cut title only;
     without `checks` GitHub refused reading them for good (their state is unknown), a rate limit or a failure a retry may mend fails the read as any other;
-    `brief: false`: `{number,title,body,state,draft,mergeable?,mergeable_state?,head:{ref,sha},base:{ref,sha},url,files:[{path,status,additions,deletions,patch?}],comments:[{id,author,body,created_at}]}` (patches ≤ 1 MiB total, flagged `truncated`);
+    `brief: false`: `{number,title,body,state,draft,mergeable?,mergeable_state?,head:{ref,sha},base:{ref,sha},url,files:[{path,status,additions,deletions,patch?}],comments:[{id,author,body,created_at}],truncated,body_offset,body_next_offset}` (patches ≤ 1 MiB total, flagged `truncated`); the result stays within 48 KiB of JSON, what a session reads in one answer: the body gives way first, to a part of at least 4096 characters from `body_offset` on that `body_next_offset` continues (null at its end; not `truncated`), then the newest comments, the last files and the title (`truncated`); with `body_offset` above 0 the answer continues the body only - one read of the pull request, `files` and `comments` empty, no second read for `mergeable`;
     `mergeable` `true`/`false`/`null` – GitHub computes it asynchronously: an open pull request read with `null` is read again after 1 s and 2 s, still `null` is passed on and means "being checked", never "no conflict" (KOR-48, ADR-084 §2)
 - Type: `github.create_branch`
   - Params: `{repo,branch,from}`
@@ -5759,7 +5759,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Formal checks (runner): allow-list (when set); number ≥ 1; `comments_page` 1–1000 (1); `comments_per_page` 1–100 (100)
   - Dedupe fields: –
   - Window: –
-  - Result: `{number,title,body,state,state_reason,author,labels,assignees,created_at,updated_at,closed_at,url,pull_request,comments_total,comments:[{id,author,body,created_at}],comments_next_page,truncated}`: one page of comments, oldest first; the result stays within 200 KiB of JSON (the newest comments of the page, then the body are cut first, `truncated`);
+  - Result: `{number,title,body,state,state_reason,author,labels,assignees,created_at,updated_at,closed_at,url,pull_request,comments_total,comments:[{id,author,body,created_at}],comments_next_page,truncated,body_offset,body_next_offset,note?}`: one page of comments, oldest first; the result stays within 48 KiB of JSON, what a session reads in one answer: the body gives way first, to a part of at least 4096 characters that `body_next_offset` continues (not `truncated`), then the newest comments of the page (`truncated`, `note`); `body_offset` (0-262144) starts the body there, above 0 without reading comments;
     `pull_request:true` when the number is a pull request (read it with `github.get_pull_request`)
 - Type: `github.create_issue`
   - Params: `{repo,title,body?,labels?}`

@@ -10,7 +10,11 @@ the session's answer; the `operation.result` event carries only the stored form 
 `operations.contentfree.result`, owner decision of 2026-12-12); every patch left out sets `truncated`.
 Titles, bodies and comments are cut to the contract's lengths (also `truncated`); file and comment entries that do not
 fit the contract are left out (`truncated`). Before patches are added the rest is fitted into the budget as well
-(`fit`: newest comments, then the body, then the last files, then the title).
+(`fit`: the body down to `MIN_WINDOW` characters, then the newest comments, then the last files, then the title). The
+budget is what a session reads in one
+answer (`RESULT_BUDGET`), so a long body is not lost but continued: the answer starts the body at `body_offset` and
+names `body_next_offset` for the next one (`window`, `follow`); an answer with `body_offset` above 0 continues the body
+only and reads the pull request once, without files, comments, patches or a second read for `mergeable`.
 
 `mergeable` and `mergeable_state` (KOR-48, ADR-084 section 2) are passed on as GitHub answers them (`mergeability`;
 `mergeable` true, false or null, `mergeable_state` GitHub's word, e.g. `clean`, `dirty`, `draft`, `unknown`). GitHub
@@ -56,7 +60,16 @@ from agent_runner.operations.rules import branch_valid
 from agent_runner.orgs.db import session
 
 PATCH_LIMIT = 1024 * 1024
-RESULT_BUDGET = 200 * 1024
+RESULT_BUDGET = 48 * 1024
+"""Bytes of body JSON of a full answer of `github.get_pull_request` and of `github.get_issue`: what a session reads in
+one tool answer. Its agent takes a tool answer of at most about 25,000 tokens into the conversation and puts a longer
+one into a file outside the session's workspace, which the session may not read; on 2026-12-18 a session that needed a
+pull request's text therefore read it unauthenticated from its work VM and waited half an hour for GitHub's limit of
+an address (task 01a27edc). 48 KiB stays below that bound also for text of about two characters per token; a long body
+continues with `body_offset` (`window`, `follow`), so nothing a session needs is out of its reach."""
+MIN_WINDOW = 4096
+"""Characters of the body a full answer keeps at least when it fits the budget (`fit`), so each continuation reads on;
+files and the title give way below it."""
 MAX_TITLE = 1024
 MAX_TEXT = 262144
 MAX_FILES = 3000
@@ -175,10 +188,19 @@ async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[
         result, cut_title, _cut_body = _header(pull)
         result.update(mergeability(pull))
         return await _brief(client, repo, result, cut_title, state)
-    pull = await read_pull(client, repo, number)
+    offset = int(ctx.params.get("body_offset", 0))
+    # a continuation of the body reads the pull request once: no files, comments or patches, no wait for `mergeable`
+    pull = await read_pull(client, repo, number, settled=offset == 0)
     result, cut_title, cut_body = _header(pull)
     result.update(mergeability(pull))
     truncated = cut_title or cut_body
+    text = result["body"]
+    # `body_next_offset` holds its widest value while `fit` measures (`follow` sets it)
+    result.update(body=window(text, offset), body_offset=offset, body_next_offset=MAX_TEXT)
+    if offset > 0:
+        result.update(files=[], comments=[], truncated=truncated)
+        fit(result, ("body", "title"), continued="body")
+        return follow(result, text)
     files: list[tuple[dict[str, Any], str | None]] = []
     for item in await client.items(f"/repos/{repo}/pulls/{number}/files"):
         found = _file(item)
@@ -197,7 +219,8 @@ async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[
     result["files"] = [entry for entry, _patch in files]
     result["comments"] = comments
     result["truncated"] = truncated
-    used = fit(result)
+    fit(result, continued="body")
+    used = len(body_json(follow(result, text)))
     total = 0
     for entry, patch in files[: len(result["files"])]:
         if patch is None:
@@ -212,21 +235,50 @@ async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[
     return result
 
 
-def fit(result: dict[str, Any], keys: tuple[str, ...] = ("comments", "body", "files", "title")) -> int:
-    """Shrink a result without patches to `RESULT_BUDGET` bytes of body JSON - by default the newest comments first,
-    then the body, then the last files, then the title (`github.get_issue` passes its own `keys`); each step sets
-    `truncated` - and return its size."""
+def fit(
+    result: dict[str, Any],
+    keys: tuple[str, ...] = ("body", "comments", "files", "title"),
+    continued: str | None = None,
+) -> int:
+    """Shrink a result without patches to `RESULT_BUDGET` bytes of body JSON - by default the body first, then the
+    newest comments, then the last files, then the title (`github.get_issue` passes its own `keys`); each step sets
+    `truncated` - and return its size. The text `continued` (the body of a full answer) is cut to no fewer than
+    `MIN_WINDOW` characters and without `truncated`: `follow` names where the next answer continues it, so it gives way
+    before anything a later answer could not reach."""
     used = len(body_json(result))
     for key in keys:
-        while used > RESULT_BUDGET and result[key]:
+        floor = MIN_WINDOW if key == continued else 0
+        while used > RESULT_BUDGET and _shrinkable(result[key], floor):
             value = result[key]
             if isinstance(value, list):
                 value.pop()
             else:
-                result[key] = value[: max(len(value) - (used - RESULT_BUDGET), len(value) // 2)]
-            result["truncated"] = True
+                result[key] = value[: max(len(value) - (used - RESULT_BUDGET), len(value) // 2, floor)]
+            if key != continued:
+                result["truncated"] = True
             used = len(body_json(result))
     return used
+
+
+def _shrinkable(value: object, floor: int) -> bool:
+    """A list with an entry, or a text longer than `floor` characters (`fit`)."""
+    if isinstance(value, str):
+        return len(value) > floor
+    return bool(value)
+
+
+def window(text: str | None, offset: int) -> str | None:
+    """The body from the character `offset` on (empty beyond its end); `fit` then cuts it to the budget."""
+    return None if text is None else text[offset:]
+
+
+def follow(result: dict[str, Any], text: str | None) -> dict[str, Any]:
+    """Name in `result` where its body continues: `body_next_offset`, the character after the part the answer holds,
+    or null when the answer reaches the end of `text` (or there is no body)."""
+    part = result["body"]
+    end = result["body_offset"] + len(part) if isinstance(part, str) else 0
+    result["body_next_offset"] = end if text is not None and end < len(text) else None
+    return result
 
 
 def _created(data: object, existing: bool) -> dict[str, Any]:
