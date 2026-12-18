@@ -322,23 +322,31 @@ def executor_of(thread: threading.Thread) -> ThreadPoolExecutor | None:
 
 def drained(
     executors: dict[ThreadPoolExecutor, int], deadline: float, meanwhile: Callable[[], None] = lambda: None
-) -> set[ThreadPoolExecutor]:
-    """The executors (each with the number of no-ops it gets) of which not every job submitted before now has finished
-    by `deadline`. Per executor one no-op per worker joins a barrier of all of them, so each worker must take one, and
-    the queue hands them out after every earlier job; all executors are drained at once. Reads no counter of an
-    executor. An executor shut down meanwhile takes no no-op: its workers end after its queued jobs, and the caller
-    joins them. `meanwhile` runs after the no-ops are submitted, before the wait (the joins of the other threads)."""
+) -> tuple[set[ThreadPoolExecutor], set[ThreadPoolExecutor]]:
+    """Two sets of the executors given (each with the number of no-ops it gets): the late ones, of which not every job
+    submitted before now has finished by `deadline`, and the shut ones, which were shut down and take no job any more.
+    Per executor one no-op per worker joins a barrier of all of them, so each worker must take one, and the queue hands
+    them out after every earlier job; all executors are drained at once. Reads no counter of an executor. A shut
+    executor (also one shut down with `wait=False` while a job of it still runs) takes no no-op: its workers end after
+    its queued jobs, so the caller must join each of them by `deadline` like a plain thread and name every one still
+    alive. `meanwhile` runs after the no-ops are submitted, before the wait (the joins of the other threads)."""
     started: dict[ThreadPoolExecutor, tuple[threading.Barrier, list[Future[None]]]] = {}
+    shut: set[ThreadPoolExecutor] = set()
     for executor, workers in executors.items():
         barrier = threading.Barrier(workers)
 
         def meet(barrier: threading.Barrier = barrier) -> None:
             barrier.wait(max(0.0, deadline - time.monotonic()))
 
+        futures: list[Future[None]] = []
         try:
-            started[executor] = (barrier, [executor.submit(meet) for _ in range(workers)])
-        except RuntimeError:
+            for _ in range(workers):
+                futures.append(executor.submit(meet))
+        except RuntimeError:  # shut down (before or between the submits): no no-op runs to its barrier
+            barrier.abort()
+            shut.add(executor)
             continue
+        started[executor] = (barrier, futures)
     meanwhile()
     every = [future for _, futures in started.values() for future in futures]
     wait(every, timeout=max(0.0, deadline - time.monotonic()))
@@ -347,7 +355,7 @@ def drained(
         if not all(future.done() and future.exception() is None for future in futures):
             barrier.abort()
             late.add(executor)
-    return late
+    return late, shut
 
 
 def settle() -> list[str]:
@@ -384,8 +392,14 @@ def settle() -> list[str]:
         executor: max(len(workers), int(getattr(executor, "_max_workers", len(workers))))
         for executor, workers in executors.items()
     }
-    for executor in drained(sizes, deadline, join_plain):
+    late, shut = drained(sizes, deadline, join_plain)
+    for executor in late:
         alive.extend(thread.name for thread in executors[executor] if thread.is_alive())
+    for executor in shut:  # its workers end after its queued jobs: wait for them like plain threads
+        for thread in executors[executor]:
+            thread.join(max(0.0, deadline - time.monotonic()))
+            if thread.is_alive():
+                alive.append(thread.name)
     return alive
 
 

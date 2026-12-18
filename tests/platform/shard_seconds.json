@@ -905,7 +905,7 @@
   "hub/test_hub_test_server.py": 0.6,
   "hub/test_read_log_complete.py": 4.8,
   "hub/test_schema.py": 115.8,
-  "hub/test_statement_budget.py": 4.2,
+  "hub/test_statement_budget.py": 6.2,
   "hub/test_test_postgres.py": 0.0,
   "hub/test_volume_cache.py": 9.7,
   "hub/urgency/test_jobs.py": 6.9,

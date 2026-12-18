@@ -402,6 +402,37 @@ def test_the_end_of_the_run_waits_for_a_busy_executor_and_names_one_still_busy(m
     assert statement_budget.executor_of(threading.current_thread()) is None
 
 
+def test_the_end_of_the_run_waits_for_an_executor_shut_down_without_waiting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An executor shut down with `wait=False` while its job runs takes no no-op any more: the end of the run joins its
+    workers like plain threads, so the slow statement its running job makes fails the run, and a worker still busy
+    after the grace time is named."""
+    router = statement_budget.Router()
+    monkeypatch.setattr(statement_budget, "ROUTER", router)
+    monkeypatch.setattr(statement_budget, "GRACE_SECONDS", 2.0)
+    release = threading.Event()
+
+    def late_job() -> None:
+        time.sleep(0.3)
+        router.filter(_record(WRITTEN))
+
+    late = ThreadPoolExecutor(1, thread_name_prefix="shut late executor")
+    stuck = ThreadPoolExecutor(1, thread_name_prefix="shut stuck executor")
+    late.submit(late_job)
+    blocked = stuck.submit(release.wait)
+    late.shutdown(wait=False)
+    stuck.shutdown(wait=False)
+    try:
+        lines = statement_budget.finish(SimpleNamespace())  # type: ignore[arg-type]
+    finally:
+        release.set()
+        blocked.result()
+        stuck.shutdown(wait=True)
+        late.shutdown(wait=True)
+    assert lines.count(WRITTEN) == 1
+    assert "thread 'shut stuck executor_0' still runs after the last test" in "\n".join(lines)
+    assert "shut late executor" not in "\n".join(lines)
+
+
 def test_a_slow_statement_after_the_end_of_the_run_ends_the_process_with_status_1(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
