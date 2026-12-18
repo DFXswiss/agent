@@ -29,12 +29,17 @@ describe('the device list', () => {
     );
     const list = screen.getByTestId('devices.list');
     expect(list).toHaveAttribute('data-total', String(3 * DEVICE_MAX_ROWS));
-    // the window moves page by page, as the volume gate moves it, and never holds more than its largest size
-    for (let move = 0; move < 5; move += 1) {
+    // the window moves page by page, as the volume gate moves it, and never holds more than its largest size; at the
+    // end of the list only the way back up is left
+    let moves = 0;
+    while (screen.queryByTestId('devices.list.older') !== null && moves < 10) {
       fireEvent.click(screen.getByTestId('devices.list.older'));
+      moves += 1;
       expect(Number(list.getAttribute('data-shown'))).toBeLessThanOrEqual(DEVICE_MAX_ROWS);
     }
+    expect(moves).toBe(2);
     expect(list).toHaveAttribute('data-shown', String(DEVICE_MAX_ROWS));
     expect(screen.getAllByTestId('monitoring.device.no-vms')).toHaveLength(DEVICE_MAX_ROWS);
+    expect(screen.getByTestId('devices.list.newer')).toBeInTheDocument();
   });
 });

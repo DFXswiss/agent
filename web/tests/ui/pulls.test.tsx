@@ -309,9 +309,16 @@ describe('Pull requests screen', () => {
     menu(row);
     fireEvent.click(within(row).getByTestId('pulls.recheck'));
     await waitFor(() => expect(screen.getByTestId('pulls.item')).toHaveAttribute('data-state', 'failed'));
+    // in two words on the row; the reason in the row's "Details" (ADR-796 C6)
     expect(within(screen.getByTestId('pulls.item')).getByTestId('pulls.state')).toHaveTextContent(
+      /^State not readable$/,
+    );
+    expect(within(screen.getByTestId('pulls.item')).queryByTestId('pulls.state.reason')).toBeNull();
+    fireEvent.click(within(screen.getByTestId('pulls.item')).getByTestId('pulls.details.toggle'));
+    expect(within(screen.getByTestId('pulls.item')).getByTestId('pulls.state.reason')).toHaveTextContent(
       'The state could not be read',
     );
+    fireEvent.click(within(screen.getByTestId('pulls.item')).getByTestId('pulls.details.toggle'));
     const route = `DELETE /v1/workgroups/${t.wg}/pr-links/1/${person.tag}`;
     t.client.on(route, () => {
       throw new HubError('forbidden', 403);
@@ -625,7 +632,11 @@ describe('row variants', () => {
     ['response_invalid', 'The hub answered the state of this pull request in another form.'],
   ])("says in the hub's words why it cannot show the state: %s (ADR-1316)", async (code, words) => {
     await rows([[A, { status: 'failed', code }]]);
-    expect(within(item(A)).getByTestId('pulls.state')).toHaveTextContent(words);
+    // the row says it in two words, its "Details" in the hub's words
+    expect(within(item(A)).getByTestId('pulls.state')).toHaveTextContent(/^State not readable$/);
+    fireEvent.click(within(item(A)).getByTestId('pulls.details.toggle'));
+    expect(within(item(A)).getByTestId('pulls.state.reason')).toHaveTextContent(words);
+    expect(within(item(A)).getByTestId('pulls.state.reason')).toHaveAttribute('data-code', code);
   });
 
   it("names the hub's reader when it is not ok: the row is its last read (REVIEW.md E-88, ADR-1316)", async () => {
@@ -675,8 +686,13 @@ describe('row variants', () => {
   it('offers "Connect GitHub" when the device has no usable GitHub account', async () => {
     await rows([[A, { status: 'failed', code: 'github_not_connected' }]]);
     const row = item(A);
-    expect(within(row).getByTestId('pulls.state')).toHaveTextContent('No GitHub account you may use is connected.');
+    expect(within(row).getByTestId('pulls.state')).toHaveTextContent(/^State not readable$/);
+    // "Connect GitHub" stays in sight in the row; the reason in its "Details"
     expect(within(row).getByTestId('pulls.connect')).toBeInTheDocument();
+    fireEvent.click(within(row).getByTestId('pulls.details.toggle'));
+    expect(within(row).getByTestId('pulls.state.reason')).toHaveTextContent(
+      'No GitHub account you may use is connected.',
+    );
     expect(await within(row).findByTestId('github.connect')).toBeInTheDocument();
   });
 
