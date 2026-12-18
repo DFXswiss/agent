@@ -36,7 +36,8 @@ bounds them per VM (inventory item WV-48, a bound of the device's own processes 
 WV-47, ADR-820 section 3): a call to a VM with that many lingering calls starts no process, answers `EXIT_REFUSED`
 (never a time-out) and is logged (`runner.workvm shell_refused slot=<n> vm=<name> lingering=<n>`). Every caller reads
 the code as no answer from the VM, as it reads a time-out: the job helper's answers as `workvm_answer_invalid`, the
-health pass as a silent VM (its alarm); a refusal code of its own at the hub is not there yet (WV-48). So a guest that
+health pass as a silent VM (its alarm), the browser as `timeout` without a probe (or as a lost VM once that alarm is
+raised); a refusal code of its own at the hub is not there yet (WV-48). So a guest that
 answers nothing costs the device at most `LINGER_LIMIT` processes however often a sampler or a reconciliation asks -
 the probes of the monitoring every round, `workvm-job list` of the test runs' reconciliation - instead of a new
 orphan per round. A cancelled call never lingers. A lingering call ends with its descendant: when the guest answers or
