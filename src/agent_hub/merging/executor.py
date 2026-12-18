@@ -53,7 +53,10 @@ BASES_PER_PASS = 20
 REQUEUED = "frozen"
 C = requests.COLUMNS
 ID, ORG, WG, REPO, NUMBER, BASE, HEAD = 0, 1, 2, 3, 4, 5, 6
-ACTOR, ORIGIN, GRANT, ORDER, VERSION, CANCEL, ATTEMPTS, LEASE, CLAIM = 8, 9, 10, 11, 12, 16, 17, 18, 23
+ACTOR, ORIGIN, GRANT, ORDER, VERSION, REASON, CANCEL, ATTEMPTS, LEASE, CLAIM = 8, 9, 10, 11, 12, 15, 16, 17, 18, 23
+ENQUEUED = "enqueued"
+"""The reason of a request the writer put into its base's merge queue (ADR-1471): it waits `queued` without an attempt,
+and every later claim first reads whether GitHub merged it at the pinned head."""
 _EXPIRED = (
     "UPDATE hub.merge_request SET attempts = least(attempts + 1, 10), lease_until = NULL, claim_id = NULL,"
     " updated_at = %(now)s, state = 'queued', reason = 'lease_expired'"
@@ -70,8 +73,12 @@ _BASES = (
 request take no place, so neither starves the others of the pass."""
 _OLDEST = (
     f"SELECT {C} FROM hub.merge_request WHERE org_id = %s AND repo = %s AND base = %s AND state = 'queued'"
-    " ORDER BY created_at, id LIMIT 1 FOR UPDATE SKIP LOCKED"
+    " ORDER BY reason IS NOT DISTINCT FROM 'enqueued',"
+    " CASE WHEN reason = 'enqueued' THEN updated_at ELSE created_at END, id"
+    " LIMIT 1 FOR UPDATE SKIP LOCKED"
 )
+"""The next request of a base: the oldest that is not waiting in the base's merge queue, else the enqueued one looked at
+longest ago, so a request in the merge queue never holds the others of its base back."""
 _RUNNING = "SELECT 1 FROM hub.merge_request WHERE org_id = %s AND repo = %s AND base = %s AND state = 'running'"
 _ORDER_OPEN = "SELECT 1 FROM hub.auto_merge_order WHERE id = %s AND wg_id = %s AND ended_at IS NULL"
 _SWITCH_OFF = "SELECT 1 FROM hub.auto_merge_release WHERE wg_id = %s AND NOT enabled"
@@ -81,7 +88,16 @@ without a row has it on (owner decision of 2026-12-14, ADR-695 "merge by default
 
 def pinned(row: tuple[Any, ...]) -> Pinned:
     return Pinned(
-        str(row[ID]), str(row[REPO]), int(row[NUMBER]), str(row[BASE]), str(row[HEAD]), row[VERSION], int(row[ATTEMPTS])
+        id=str(row[ID]),
+        org=str(row[ORG]),
+        repo=str(row[REPO]),
+        number=int(row[NUMBER]),
+        base=str(row[BASE]),
+        head_sha=str(row[HEAD]),
+        policy_version=row[VERSION],
+        attempts=int(row[ATTEMPTS]),
+        origin=str(row[ORIGIN]),
+        person=row[ACTOR] is not None,
     )
 
 
@@ -165,7 +181,7 @@ def revalidate(connection: Connection, row: tuple[Any, ...], now: datetime, asse
     reason = _authority(connection, row, now) or _facts(connection, row)
     if reason is not None:
         return reason
-    current = assessor.version(connection, row[REPO], row[BASE])
+    current = assessor.version(connection, str(row[ORG]), row[REPO], row[BASE])
     if current is None:
         return "assessment_unavailable"
     if row[VERSION] != current:
@@ -196,8 +212,8 @@ def _claim(pool: Pool, now: datetime, org: UUID, repo: str, base: str) -> tuple[
         if row is None:
             return None
         claimed = connection.execute(
-            "UPDATE hub.merge_request SET state = 'running', lease_until = %s, claim_id = %s, updated_at = %s,"
-            f" reason = NULL WHERE id = %s RETURNING {C}",
+            "UPDATE hub.merge_request SET state = 'running', lease_until = %s, claim_id = %s, updated_at = %s"
+            f" WHERE id = %s RETURNING {C}",
             (now + timedelta(seconds=LEASE_SECONDS), UUID(uuid7()), now, row[ID]),
         ).fetchone()
         claimed = cast(tuple[Any, ...], claimed)
@@ -278,7 +294,8 @@ def _exhausted(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...]) 
 def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assessor: Assessor, writer: Writer) -> str:
     """Carry out one claimed request; the state it ends in, or why it waits or was left."""
     request = pinned(row)
-    if request.attempts > 0:  # after an unclear answer or a lost lease: never a second write of a done merge
+    if request.attempts > 0 or row[REASON] == ENQUEUED:
+        # after an unclear answer, a lost lease or an enqueue: never a second write of a done merge
         sha = writer.merged_at(request)
         if sha is not None:
             return _merged(pool, clock, row, sha)
@@ -297,7 +314,8 @@ def _run(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], assess
 def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], writer: Writer, written: Written) -> str:
     """Record the writer's answer: `merged`; for a refusal first the read whether an earlier unclear write of this
     request merged it after all (GitHub refuses a second write of a merged pull request), else `refused`
-    (`github_refused`); back to `queued` after an unclear one."""
+    (`github_refused`); back to `queued` after an unclear one (one more attempt) and after an enqueue (`ENQUEUED`,
+    none)."""
     if written.outcome == "merged" and written.merge_sha is not None:
         return _merged(pool, clock, row, written.merge_sha)
     if written.outcome == "refused":
@@ -311,6 +329,9 @@ def _record(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], wri
         if written.outcome == "refused":
             _end(connection, fresh, "refused", "github_refused", clock())
             return "github_refused"
+        if written.outcome == ENQUEUED:
+            _requeue(connection, fresh, ENQUEUED, clock(), attempt=False)
+            return ENQUEUED
         _requeue(connection, fresh, "unclear", clock(), attempt=True)
         return "unclear"
 

@@ -61,6 +61,7 @@
   "reason.order_ended": "Der Merge-Auftrag hinter dieser Anfrage ist beendet.",
   "reason.pull_unknown": "Der Hub führt diesen Pull Request für die Arbeitsgruppe nicht mehr.",
   "reason.lease_expired": "Ein Merge-Versuch wurde unterbrochen; die Anfrage wartet auf den nächsten Versuch.",
+  "reason.enqueued": "Der Pull Request wartet in der Merge-Queue seiner Basis; GitHub merged ihn, sobald die Prüfung der Queue bestanden ist.",
   "reason.unclear": "Die Antwort von GitHub auf den Merge war unklar; der Hub prüft, bevor er es erneut versucht.",
   "reason.github_refused": "GitHub hat den Merge abgelehnt.",
   "reason.attempts_exhausted": "Der Merge ist dreimal fehlgeschlagen.",

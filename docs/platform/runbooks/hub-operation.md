@@ -142,6 +142,25 @@ Rotating the webhook secret (a platform operator and an owner of DFXswiss togeth
 
 A webhook missed in step 2 is refused (`401 signature_invalid`, counted per reason) once the older secret ended; the reconciliation keeps the core repositories at most 60 seconds behind meanwhile, but every other use of the deliveries (ADR-798) waits for its fallback.
 
+### 2.2 The hub's merge App (ADR-1660 section 7, ADR-1316 D-1)
+
+The merge executor merges with a GitHub App of its own, separate from the reader's read-only App of section 2.1.
+Without its three variables the executor's writer and assessor stay fail-closed: it claims nothing, and every merge request waits.
+Only production gets it; a partial or malformed set refuses the hub's start, the message names the variable, never its value.
+
+1. **The App** (an owner of the GitHub organization DFXswiss): Settings → Developer settings → GitHub Apps → New GitHub App, installable only on this account, no webhook.
+   - Repository permissions: Contents "Read and write", Pull requests "Read and write", Metadata "Read-only"; nothing else, no organization permission.
+2. **Key and installation**: generate a private key, install the App on DFXswiss for the eight repositories of the mandate (agent, app, backend, front-api, wallet-api, packages, docs, intern), note the App ID and the installation ID.
+3. **The branch rules**: add the App to the bypass list or to the allowed mergers of every ruleset or branch protection that restricts who merges into `develop` (and, only when releases are to go through the hub, `staging` and `main`); with a merge queue, the App only enqueues and GitHub merges.
+4. **The hub's service environment** (as in section 1, never a file of the repository; the key only from the owner's age/YubiKey-protected store, no plaintext copy kept):
+   - `AGENT_HUB_MERGE_APP_ID`, `AGENT_HUB_MERGE_APP_INSTALLATION_ID`;
+   - `AGENT_HUB_MERGE_APP_KEY`: the `.pem` in base64 on one line; delete the downloaded file afterwards.
+5. **The switches**: `merge_requests` and `merge_executor` on for the environment in `src/agent_hub/features.json` (a reviewed change), then a release.
+6. Restart the hub; the log line `merging.execute wired app_id=<id>` says the executor runs with the App.
+
+Emergency stop: `PUT /v1/orgs/{org}/merge-freeze {"frozen": true}` at once; the workgroup's auto-merge switch stops the hub's own paths.
+Revoking the key on the App's page stops every write within the hour the last token lives; rotate it like the reader's key.
+
 ## 3. Database and start
 
 1. PostgreSQL database `agent_hub`, schema `hub`, two roles: the owner (migrations) and the writer (hub process;

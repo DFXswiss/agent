@@ -1,0 +1,306 @@
+"""U-HUB-merging (ADR-1660 section 7): the hub's own merge writer merges exactly the pinned head with the hub's merge
+App, enqueues into a base's merge queue, never takes a refusal or a lost answer for a merge, keeps its token in
+memory only and reads the merge and the trusted configuration for the executor and the assessor."""
+
+from __future__ import annotations
+
+import base64
+import json
+from collections.abc import Callable
+from typing import Any
+
+import httpx
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+
+from agent_hub.config import MERGE_APP_ID, MERGE_APP_INSTALLATION_ID, MERGE_APP_KEY, ConfigError, load_config
+from agent_hub.merging.github_writer import AppWriter, WriterError
+from agent_hub.merging.policy import Pinned
+from agent_hub.pulls.github_app import AppCredentials, credentials
+from tests.platform.hub.conftest import hub_environ
+
+HEAD = "b" * 40
+MERGED = "c" * 40
+KEY = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+APP = AppCredentials(app_id=11, installation_id=22, key=KEY)
+REQUEST = Pinned(
+    id="r", org="o", repo="dfxswiss/agent", number=7, base="develop", head_sha=HEAD, policy_version="v", attempts=0
+)
+
+
+class GitHub:
+    """A fake of the GitHub API: answers by method and path, records every request."""
+
+    def __init__(self) -> None:
+        self.answers: dict[tuple[str, str], list[httpx.Response | Exception]] = {}
+        self.seen: list[httpx.Request] = []
+        self.tokens = 0
+
+    def on(self, method: str, path: str, *answers: httpx.Response | Exception) -> None:
+        self.answers[(method, path)] = list(answers)
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.seen.append(request)
+        if request.url.path == "/app/installations/22/access_tokens":
+            self.tokens += 1
+            return httpx.Response(201, json={"token": f"ghs_{self.tokens}", "expires_at": "2099-01-01T00:00:00Z"})
+        queued = self.answers.get((request.method, request.url.path))
+        if not queued:
+            return httpx.Response(599)
+        answer = queued.pop(0) if len(queued) > 1 else queued[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+
+def writer(github: GitHub, clock: Callable[[], float] = lambda: 1_000.0) -> AppWriter:
+    return AppWriter(APP, transport=httpx.MockTransport(github), clock=clock)
+
+
+MERGE = "/repos/dfxswiss/agent/pulls/7/merge"
+
+
+def test_a_merge_sends_exactly_the_pinned_head_with_the_installation_token() -> None:
+    github = GitHub()
+    github.on("PUT", MERGE, httpx.Response(200, json={"merged": True, "sha": MERGED}))
+    found = writer(github).merge(REQUEST, "squash")
+    assert (found.outcome, found.merge_sha) == ("merged", MERGED)
+    [token, put] = github.seen
+    assert token.headers["Authorization"].startswith("Bearer ")
+    assert put.headers["Authorization"] == "token ghs_1"
+    assert json.loads(put.content) == {"sha": HEAD, "merge_method": "squash"}
+    assert repr(writer(github)) == "AppWriter(app_id=11)"  # never the key or a token
+    assert writer(github).available() is True
+
+
+@pytest.mark.parametrize("status", [403, 404, 405, 409, 422])
+def test_a_refusal_of_github_is_refused(status: int) -> None:
+    github = GitHub()
+    github.on("PUT", MERGE, httpx.Response(status, json={"message": "Head branch was modified"}))
+    found = writer(github).merge(REQUEST, "squash")
+    assert (found.outcome, found.code) == ("refused", f"http_{status}")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [httpx.Response(502), httpx.ReadTimeout("slow"), httpx.ConnectError("down"), httpx.Response(200, json={})],
+)
+def test_a_lost_or_odd_answer_is_unclear(answer: httpx.Response | Exception) -> None:
+    github = GitHub()
+    github.on("PUT", MERGE, answer)
+    assert writer(github).merge(REQUEST, "squash").outcome == "unclear"
+
+
+def test_a_401_takes_a_new_token_once_and_a_failed_exchange_raises() -> None:
+    github = GitHub()
+    github.on("PUT", MERGE, httpx.Response(401), httpx.Response(200, json={"sha": MERGED}))
+    found = writer(github).merge(REQUEST, "squash")
+    assert (found.outcome, github.tokens) == ("merged", 2)
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401)
+
+    with pytest.raises(WriterError, match="http_401"):
+        AppWriter(APP, transport=httpx.MockTransport(refuse)).merge(REQUEST, "squash")
+
+
+def test_the_token_is_kept_until_it_is_due_and_then_renewed() -> None:
+    github = GitHub()
+    github.on("GET", "/repos/dfxswiss/agent/pulls/7", httpx.Response(200, json={"merged": False}))
+    now = [1_000.0]
+    client = writer(github, clock=lambda: now[0])
+    client.merged_at(REQUEST)
+    client.merged_at(REQUEST)
+    assert github.tokens == 1
+    now[0] += 51 * 60
+    client.merged_at(REQUEST)
+    assert github.tokens == 2
+
+
+def test_a_token_answer_out_of_form_raises() -> None:
+    def odd(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(201, json={"token": ""})
+
+    with pytest.raises(WriterError, match="invalid_answer"):
+        AppWriter(APP, transport=httpx.MockTransport(odd)).merged_at(REQUEST)
+
+    def not_json(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(201, content=b"<html>")
+
+    with pytest.raises(WriterError, match="invalid_answer"):
+        AppWriter(APP, transport=httpx.MockTransport(not_json)).merged_at(REQUEST)
+
+    def odd_expiry(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("access_tokens"):
+            return httpx.Response(201, json={"token": "ghs_x", "expires_at": "soon"})
+        return httpx.Response(200, json={"merged": False})
+
+    assert AppWriter(APP, transport=httpx.MockTransport(odd_expiry)).merged_at(REQUEST) is None
+
+
+@pytest.mark.parametrize(
+    ("expiry", "renewed_after"),
+    # the clock starts at 1000 s; 00:36:40 is 2200 s, so the token is renewed five minutes before, 900 s later
+    [(None, 50 * 60), ("1970-01-01T00:36:40Z", 15 * 60)],
+)
+def test_the_token_renews_before_github_ends_it(expiry: str | None, renewed_after: int) -> None:
+    exchanges = []
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("access_tokens"):
+            exchanges.append(1)
+            return httpx.Response(201, json={"token": "ghs_x", **({} if expiry is None else {"expires_at": expiry})})
+        return httpx.Response(200, json={"merged": False})
+
+    now = [1_000.0]
+    client = AppWriter(APP, transport=httpx.MockTransport(answer), clock=lambda: now[0])
+    client.merged_at(REQUEST)
+    now[0] += renewed_after - 1
+    client.merged_at(REQUEST)
+    assert len(exchanges) == 1
+    now[0] += 1
+    client.merged_at(REQUEST)
+    assert len(exchanges) == 2
+
+
+def test_a_refusal_without_a_json_body_is_refused() -> None:
+    github = GitHub()
+    github.on("PUT", MERGE, httpx.Response(405, content=b"<html>"))
+    assert (writer(github).merge(REQUEST, "squash").code) == "http_405"
+
+
+QUEUE = {"message": "Pull request must be merged through the merge queue."}
+
+
+def test_a_base_with_a_merge_queue_enqueues_the_pinned_head() -> None:
+    github = GitHub()
+    github.on("PUT", MERGE, httpx.Response(405, json=QUEUE))
+    github.on(
+        "POST",
+        "/graphql",
+        httpx.Response(200, json={"data": {"repository": {"pullRequest": {"id": "PR_1"}}}}),
+        httpx.Response(200, json={"data": {"enqueuePullRequest": {"mergeQueueEntry": {"id": "MQE_1"}}}}),
+    )
+    assert writer(github).merge(REQUEST, "squash").outcome == "enqueued"
+    mutation = json.loads(github.seen[-1].content)
+    assert mutation["variables"] == {"id": "PR_1", "head": HEAD}
+    assert "enqueuePullRequest" in mutation["query"]
+
+
+@pytest.mark.parametrize(
+    ("answers", "outcome", "code"),
+    [
+        (
+            [
+                {"data": {"repository": {"pullRequest": {"id": "PR_1"}}}},
+                {"errors": [{"message": "Pull request is already in the merge queue"}]},
+            ],
+            "enqueued",
+            None,
+        ),
+        (
+            [
+                {"data": {"repository": {"pullRequest": {"id": "PR_1"}}}},
+                {"errors": [{"message": "Head sha did not match"}]},
+            ],
+            "refused",
+            "queue_refused",
+        ),
+        ([{"data": {"repository": {"pullRequest": None}}}], "refused", "queue_pull_unknown"),
+    ],
+)
+def test_the_queue_answers(answers: list[dict[str, Any]], outcome: str, code: str | None) -> None:
+    github = GitHub()
+    github.on("PUT", MERGE, httpx.Response(405, json=QUEUE))
+    github.on("POST", "/graphql", *(httpx.Response(200, json=answer) for answer in answers))
+    found = writer(github).merge(REQUEST, "squash")
+    assert (found.outcome, found.code) == (outcome, code)
+
+
+@pytest.mark.parametrize("failure", [httpx.Response(502), httpx.ReadTimeout("slow")])
+def test_a_failed_enqueue_is_unclear(failure: httpx.Response | Exception) -> None:
+    github = GitHub()
+    github.on("PUT", MERGE, httpx.Response(405, json=QUEUE))
+    github.on("POST", "/graphql", failure)
+    assert writer(github).merge(REQUEST, "squash").outcome == "unclear"
+
+
+PULL = "/repos/dfxswiss/agent/pulls/7"
+
+
+@pytest.mark.parametrize(
+    ("body", "found"),
+    [
+        ({"merged": True, "head": {"sha": HEAD}, "merge_commit_sha": MERGED}, MERGED),
+        ({"merged": True, "head": {"sha": "d" * 40}, "merge_commit_sha": MERGED}, None),
+        ({"merged": False, "head": {"sha": HEAD}, "merge_commit_sha": None}, None),
+        ({"merged": True, "head": "x", "merge_commit_sha": MERGED}, None),
+        ({"merged": True, "head": {"sha": HEAD}, "merge_commit_sha": "not-a-sha"}, None),
+    ],
+)
+def test_merged_at_names_only_a_merge_of_the_pinned_head(body: dict[str, Any], found: str | None) -> None:
+    github = GitHub()
+    github.on("GET", PULL, httpx.Response(200, json=body))
+    assert writer(github).merged_at(REQUEST) == found
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [
+        (httpx.Response(500), "http_500"),
+        (httpx.ReadTimeout("slow"), "timeout"),
+        (httpx.ConnectError("x"), "unreachable"),
+        (httpx.Response(200, json=[1]), "invalid_answer"),
+    ],
+)
+def test_a_failed_read_raises(answer: httpx.Response | Exception, code: str) -> None:
+    github = GitHub()
+    github.on("GET", PULL, answer)
+    with pytest.raises(WriterError, match=code):
+        writer(github).merged_at(REQUEST)
+
+
+CONFIG = "/repos/dfxswiss/agent/contents/.github/pr-guard.json"
+
+
+def test_the_trusted_configuration_reads_through_the_merge_app() -> None:
+    github = GitHub()
+    text = json.dumps({"schema": "pr-guard/v1", "a38": {"enforce": ["develop"], "exclude": [], "default": "exclude"}})
+    github.on("GET", CONFIG, httpx.Response(200, text=text))
+    found = writer(github).trusted_config("dfxswiss/agent", "develop")
+    assert found["schema"] == "pr-guard/v1"
+    assert github.seen[-1].url.params["ref"] == "develop"
+    assert github.seen[-1].headers["Accept"] == "application/vnd.github.raw"
+    github.on("GET", CONFIG, httpx.Response(404))
+    assert writer(github).trusted_config("dfxswiss/agent", "develop") == {}
+    for answer, code in (
+        (httpx.Response(500), "http_500"),
+        (httpx.ReadTimeout("slow"), "timeout"),
+        (httpx.ConnectError("x"), "unreachable"),
+    ):
+        github.on("GET", CONFIG, answer)
+        with pytest.raises(WriterError, match=code):
+            writer(github).trusted_config("dfxswiss/agent", "develop")
+
+
+def _pem() -> str:
+    raw = KEY.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption())
+    return base64.b64encode(raw).decode()
+
+
+def test_the_merge_app_is_configured_by_its_own_three_variables() -> None:
+    environ = hub_environ()
+    assert load_config(environ).merge_app is None
+    found = load_config(
+        {**environ, MERGE_APP_ID: "11", MERGE_APP_INSTALLATION_ID: "22", MERGE_APP_KEY: _pem()}
+    ).merge_app
+    assert found is not None
+    assert (found.app_id, found.installation_id) == (11, 22)
+    with pytest.raises(ConfigError, match=MERGE_APP_KEY):
+        load_config({**environ, MERGE_APP_ID: "11", MERGE_APP_INSTALLATION_ID: "22"})
+    with pytest.raises(ConfigError, match=MERGE_APP_KEY):
+        credentials(
+            {MERGE_APP_ID: "11", MERGE_APP_INSTALLATION_ID: "22", MERGE_APP_KEY: "bm9wZQ=="},
+            (MERGE_APP_ID, MERGE_APP_INSTALLATION_ID, MERGE_APP_KEY),
+        )

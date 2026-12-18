@@ -33,6 +33,7 @@ export const REASONS = [
   'order_ended',
   'pull_unknown',
   'lease_expired',
+  'enqueued',
   'unclear',
   'github_refused',
   'attempts_exhausted',

@@ -233,7 +233,7 @@ def _insert(
             origin,
             grant,
             order,
-            policy.current().version(connection, repo, base),
+            policy.current().version(connection, str(org), repo, base),
             key,
             now,
             now,

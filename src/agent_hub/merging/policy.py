@@ -1,14 +1,17 @@
 """The seams of the merge executor to the decision engine and to the writer (ADR-1660 sections 5 and 7).
 
 - `Assessor`: whether exactly one pull request at exactly one head may merge now, with the trusted policy version and
-  the merge method (the hub policy decision of the sibling task "Hub-only merge 1"). `version` names the trusted policy
-  version a new request is pinned to, read from the hub's own records only (it runs inside a request, ADR-1191).
+  the merge method. `version` names the trusted policy version a new request is pinned to without any read (it runs
+  inside a request, ADR-1191). The hub's assessor is `agent_hub.merging.assessor.PolicyAssessor`, the decision engine of
+  ADR-1658 (`agent_hub.mergepolicy`).
 - `Writer`: the single write of a merge, with the pinned head as GitHub's expected head SHA, and the read whether a pull
-  request is already merged at a head (after an unclear answer). Only the hub's isolated installation may hold its
-  credential (ADR-1316 D-1, the owner's open decision); no token reaches a device, a session or a work VM.
+  request is already merged at a head. The hub's writer is `agent_hub.merging.github_writer.AppWriter`, which merges
+  with the hub's own GitHub App (ADR-1316 D-1); its key stays in the hub's process, no token reaches a device, a
+  session or a work VM.
 
 Both ship fail-closed: `Unassessed` passes nothing (`assessment_unavailable`), `Unconfigured` is unavailable, so the
-executor claims nothing. `configure` is the one place that sets others, for the hub's start and for tests.
+executor claims nothing. `configure` is the one place that sets others: the executor's job at the hub's start
+(`agent_hub.merging.jobs`) when the hub holds its merge App, and the tests.
 """
 
 from __future__ import annotations
@@ -23,15 +26,19 @@ inside the executor's lease (`executor.LEASE_SECONDS`), which the executor renew
 
 @dataclass(frozen=True)
 class Pinned:
-    """A request as the executor hands it to the assessor and the writer."""
+    """A request as the executor hands it to the assessor and the writer: its pinned target, who asked (`person`: a
+    person under a grant, else the hub's own path of `origin`) and its attempts so far."""
 
     id: str
+    org: str
     repo: str
     number: int
     base: str
     head_sha: str
     policy_version: str | None
     attempts: int
+    origin: str = "api"
+    person: bool = True
 
 
 @dataclass(frozen=True)
@@ -47,8 +54,9 @@ class Assessment:
 
 @dataclass(frozen=True)
 class Written:
-    """The writer's answer: `merged` with the merge commit, `refused` with GitHub's code, or `unclear` (a timeout or
-    a lost answer: never retried blindly, ADR-1660 section 4)."""
+    """The writer's answer: `merged` with the merge commit, `enqueued` into the base's merge queue (ADR-1471: GitHub
+    merges it once its required check passed on the merge result), `refused` with GitHub's code, or `unclear` (a
+    timeout or a lost answer: never retried blindly, ADR-1660 section 4)."""
 
     outcome: str
     merge_sha: str | None = None
@@ -56,7 +64,7 @@ class Written:
 
 
 class Assessor(Protocol):
-    def version(self, connection: Any, repo: str, base: str) -> str | None: ...
+    def version(self, connection: Any, org: str, repo: str, base: str) -> str | None: ...
 
     def assess(self, request: Pinned) -> Assessment: ...
 
@@ -70,10 +78,10 @@ class Writer(Protocol):
 
 
 class Unassessed:
-    """No decision engine yet: no version, so the executor refuses every request (`assessment_unavailable`) before it
+    """No decision engine: no version, so the executor refuses every request (`assessment_unavailable`) before it
     would assess it, and an assessment never passes."""
 
-    def version(self, connection: Any, repo: str, base: str) -> str | None:
+    def version(self, connection: Any, org: str, repo: str, base: str) -> str | None:
         return None
 
     def assess(self, request: Pinned) -> Assessment:
@@ -81,7 +89,7 @@ class Unassessed:
 
 
 class Unconfigured:
-    """No write credential on the hub (ADR-1316 D-1): never available, never writes."""
+    """No merge App on the hub: never available, never writes."""
 
     def available(self) -> bool:
         return False

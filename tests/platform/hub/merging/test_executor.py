@@ -15,11 +15,15 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.features import MERGE_EXECUTOR, Switches
 from agent_hub.merging import executor, jobs, policy, requests
+from agent_hub.merging.assessor import PolicyAssessor
+from agent_hub.merging.github_writer import AppWriter
+from agent_hub.pulls.github_app import AppCredentials
 from tests.platform.hub.contexts.support import Checkpoints, error
 from tests.platform.hub.merging.support import (
     HEAD,
@@ -617,3 +621,59 @@ def test_the_automatic_door_refuses_what_a_person_would_be_refused(checkpoints: 
     )
     pull(checkpoints, 56)
     assert refused(number=56, key="auto-key-56")[1] == {"reason": "frozen"}
+
+
+def test_an_enqueued_request_waits_without_an_attempt_and_ends_merged_on_the_read(checkpoints: Checkpoints) -> None:
+    """A base with a merge queue (ADR-1471): the writer enqueues the pinned head; the request waits `queued` with the
+    reason `enqueued` and no attempt, a later request of the same base is not held back by it, and the next claim reads
+    GitHub's merge first and ends `merged` without a second write."""
+    hub = checkpoints.outbox.hub
+    engine, writer = Engine(), Writer(answer="enqueued")
+    first = queued(checkpoints, 81, engine)
+    hub.clock.advance(1)
+    second = queued(checkpoints, 82, engine)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, first) == ("queued", "enqueued", 0, None)
+    run(checkpoints, engine, writer)  # the second, not the waiting first
+    assert state(checkpoints, second) == ("queued", "enqueued", 0, None)
+    assert [call[0] for call in writer.calls] == [first, second]
+    writer.done = "c" * 40
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, first) == ("merged", None, 0, "c" * 40)
+    assert len(writer.calls) == 2
+    events = [row[3]["event"] for row in audit_rows(checkpoints.outbox.desk, requests.AUDIT)]
+    assert events.count("requeued") == 2
+
+
+def test_the_assessor_learns_who_asked_and_through_which_path(checkpoints: Checkpoints) -> None:
+    engine, writer = Engine(), Writer()
+    person = queued(checkpoints, 83, engine)
+    order = open_order(checkpoints)
+    hub_path = automatic(checkpoints, 84, engine, origin="merge_order", order=UUID(order))
+    run(checkpoints, engine, writer)
+    run(checkpoints, engine, writer)
+    seen = {request.id: request for request in engine.seen}
+    org = str(checkpoints.outbox.desk.org)
+    assert (seen[person].person, seen[person].origin, seen[person].org) == (True, "api", org)
+    assert (seen[hub_path].person, seen[hub_path].origin) == (False, "merge_order")
+
+
+def test_the_job_wires_the_merge_app_once_and_stays_fail_closed_without_it(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hub = checkpoints.outbox.hub
+    features = Switches("local", frozenset({MERGE_EXECUTOR}))
+    bare = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=features, merge_app=None))
+    assert jobs.wire(bare) is False
+    assert isinstance(policy.current(), policy.Unassessed)
+    app = AppCredentials(
+        app_id=5, installation_id=6, key=rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    )
+    context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(features=features, merge_app=app))
+    monkeypatch.setattr(executor, "run_pass", lambda pool, clock: 0)
+    assert jobs.execute(context) == 0
+    assert isinstance(policy.current(), PolicyAssessor)
+    assert isinstance(policy.writer(), AppWriter)
+    policy.configure()
+    jobs.execute(context)  # wired once per process
+    assert isinstance(policy.current(), policy.Unassessed)

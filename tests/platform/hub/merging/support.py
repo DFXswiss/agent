@@ -176,12 +176,14 @@ class Engine:
     method: str | None = "squash"
     assessed: list[str] = field(default_factory=list)
     during: Callable[[], None] | None = None
+    seen: list[Pinned] = field(default_factory=list)
 
-    def version(self, connection: Any, repo: str, base: str) -> str | None:
+    def version(self, connection: Any, org: str, repo: str, base: str) -> str | None:
         return self.version_now
 
     def assess(self, request: Pinned) -> Assessment:
         self.assessed.append(request.id)
+        self.seen.append(request)
         if self.during is not None:
             self.during()
         return Assessment(not self.refuse, request.head_sha, self.version_now, self.method, self.refuse)
@@ -210,4 +212,6 @@ class Writer:
             self.during()
         if self.answer == "merged":
             return Written("merged", merge_sha="c" * 40)
+        if self.answer == "enqueued":
+            return Written("enqueued")
         return Written(self.answer, code="upstream_error" if self.answer == "unclear" else "merge_refused")

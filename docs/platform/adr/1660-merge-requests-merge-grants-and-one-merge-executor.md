@@ -94,6 +94,7 @@ What existed before this decision:
   - `policy_changed` when the trusted policy version is no longer the pinned one;
   - `assessment_failed` when the decision engine does not pass exactly this head under the pinned version; its own reasons stay the decision engine's record.
 - Only then it calls the writer once with the pinned head as GitHub's expected head SHA (`sha`), so GitHub itself refuses a moved head, and records the merge commit.
+- A base that requires GitHub's merge queue (ADR-1471) refuses the direct merge; the writer then enqueues the pull request with the pinned head as its expected head, and the request waits `queued` with the reason `enqueued` and no attempt. Its next claim first reads whether GitHub merged it at the pinned head; until then it is checked and enqueued again (GitHub answers that it already waits). A request in the merge queue never holds back the other requests of its base: they are claimed before it.
 - A refusal of GitHub first reads whether an earlier unclear write of the request merged it, then ends the request `merged` or `refused` with `github_refused`.
 - A cancellation, a revoke or a freeze that arrives between the second check and the write is not honoured for that write; GitHub's expected head still refuses a moved head.
 - An unclear answer (a timeout, a lost response) and a lost lease are never written again blindly: the request returns to `queued`, and every later attempt first reads whether the pull request is merged at the pinned head and then ends `merged` without a second write.
@@ -104,7 +105,10 @@ What existed before this decision:
 ### 5. The decision engine decides, the executor obeys
 
 - The executor asks one assessor (`agent_hub.merging.policy.Assessor`) whether exactly this pull request at exactly this head may merge now, and with which policy version and method.
-- The assessment is the hub policy decision of the sibling task "Hub-only merge 1" (the guard's evaluation, the approval policy, the trusted versioned configuration, the link's auto-merge setting and the coordinator's mode); until it is on `develop`, the assessor is `Unassessed`, which knows no policy version, so the executor refuses every request with `assessment_unavailable`, fail-closed.
+- The assessor is `agent_hub.merging.assessor.PolicyAssessor`, the hub's one merge assessment of ADR-1658 (`mergepolicy.assess`) over the hub's own fresh facts of the head (`hub.core_pull_facts`, ADR-1316 P5), the reader's refs and default branch (ADR-1137), the trusted `.github/pr-guard.json` of the default branch read through the hub's merge App at execution, the shipped approval policy and the hub's clock.
+- The policy version a request is pinned to names those rules (the assessment's contract, the shipped approval policy and the assessor's mapping), computed without a read; a deployment with other rules refuses older requests with `policy_changed`.
+- A person's request (under a grant) passes on the verdict `merge` or `person`: the person asked through the Agent, which is what `person` asks for. A request of the hub's own paths passes only on `merge`. Every other verdict fails with its first failing rule.
+- Without the merge App the assessor stays `Unassessed`, which knows no policy version, so the executor refuses every request with `assessment_unavailable`, fail-closed.
 - The executor never runs code of the pull request and never weakens a condition: an assessment that is missing, unreadable or of another head fails.
 
 ### 6. Emergency freeze
@@ -117,8 +121,8 @@ What existed before this decision:
 ### 7. Staged behind safe defaults
 
 - The executor runs only while the switch `merge_executor` of `features.json` is on for the hub's environment, and the routes exist only while the switch `merge_requests` is on.
-- Its writer is `Unconfigured` until the owner decides D-1 of ADR-1316: with it the executor claims and changes nothing, and every queued request waits as it is.
-- Only the hub's isolated installation may hold the writer's credential; no token is handed to a device, a session or a work VM, and this decision creates none.
+- Its writer is `agent_hub.merging.github_writer.AppWriter`, the hub's own GitHub App that merges (D-1 of ADR-1316), configured by `AGENT_HUB_MERGE_APP_ID`, `AGENT_HUB_MERGE_APP_INSTALLATION_ID` and `AGENT_HUB_MERGE_APP_KEY` (the base64 PEM of its private key). The job wires the writer and the assessor once at its first pass; without the three variables both stay fail-closed (`Unconfigured`, `Unassessed`): the executor claims and changes nothing, and every queued request waits as it is.
+- Only the hub's isolated installation holds the App's key; an installation token lives in the hub's memory for at most an hour and is never handed to a device, a session, a work VM, a log line or an answer.
 - While the executor is off, requests and grants are recorded and shown, so the web client, the agent tool and the orchestration can be built and tested against them (sibling tasks 3, 4 and 6), and nothing merges through them.
 
 ## Consequences
@@ -126,7 +130,7 @@ What existed before this decision:
 - A person merges only through the hub and only what an admin granted them, at the head they saw.
 - Releases (`staging`, `main`) have an explicit route with grants of their own; nothing automatic reaches them.
 - Losing rights, a revoked grant, a moved head, a new policy version or a freeze stops a queued merge before its write.
-- Until D-1 and the switch, nothing changes in production: auto-merge still runs through the device, and people with write on GitHub still merge what stays with a person.
+- Until the merge App's three variables are set and the switch is on, nothing changes in production: auto-merge still runs through the device, and people with write on GitHub still merge what stays with a person.
 
 ## Alternatives considered
 
