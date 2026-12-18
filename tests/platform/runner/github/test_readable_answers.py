@@ -15,7 +15,8 @@ import asyncio
 import threading
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -24,11 +25,12 @@ import pytest
 from agent_runner.crypto.encoding import body_json
 from agent_runner.github import pulls
 from agent_runner.github.client import GitHubOptions
+from agent_runner.github.executors import EXECUTORS
 from agent_runner.operations import checks
 from agent_runner.subagents import guest_features
 
 from ..credentials.kit import ALICE, Env, github_body, kit_env, make_record
-from .test_executors import SCHEMAS, execute
+from .test_executors import SCHEMAS, context_for, execute
 
 SESSIONS = 12
 """Sessions that read the same pull request's text at once (the review lanes and fixers of one task and others)."""
@@ -233,37 +235,94 @@ def test_concurrent_sessions_each_read_the_whole_text_on_the_authenticated_path(
     asyncio.run(main())
 
 
-def test_a_comment_longer_than_an_answer_is_cut_never_left_out(store_dsn: str) -> None:
-    """GitHub allows 65,536 characters per comment, more than one answer holds: the last comment of a page is cut
-    (`truncated`) instead of left out, so a page of one comment shows it and no note sends the session in a circle."""
+async def read_comment(env: Env, page: int) -> tuple[str, list[dict[str, Any]]]:
+    """Read the one comment of page `page` of one whole: from `comment_offset` 0 on with each `comment_next_offset`."""
+    parts: list[str] = []
+    answers: list[dict[str, Any]] = []
+    start = 0
+    while True:
+        params = {**ISSUE, "comments_per_page": 1, "comments_page": page, "comment_offset": start}
+        checks.BETWEEN["github.get_issue"](params)
+        answer = await execute(env, "github.get_issue", params)
+        assert len(body_json(answer)) <= pulls.RESULT_BUDGET
+        assert (answer["comment_offset"], answer["truncated"], "note" in answer) == (start, False, False)
+        answers.append(answer)
+        parts.append(answer["comments"][0]["body"])
+        following = answer["comment_next_offset"]
+        if following is None:
+            return "".join(parts), answers
+        assert following == start + len(answer["comments"][0]["body"]) > start
+        start = following
+
+
+def test_a_comment_longer_than_an_answer_is_read_whole_in_parts(store_dsn: str) -> None:
+    """GitHub allows 65,536 characters per comment, more than one answer holds. The last comment of a page is cut
+    instead of left out; on a page of one comment it goes on with `comment_offset`, so every comment is read whole,
+    and with characters of four bytes each part still fills the answer (the cut is measured in bytes)."""
     budget = Budget()
-    comments = review_comments(2, 65_000)
+    ascii_comment = "Review 1: " + "r" * 65_526
+    emoji_comment = "\U0001f511" * 65_536
+    comments = [
+        {"id": 1, "user": {"login": "reviewer"}, "body": ascii_comment, "created_at": "2026-12-18T18:00:00Z"},
+        {"id": 2, "user": {"login": "reviewer"}, "body": emoji_comment, "created_at": "2026-12-18T18:00:00Z"},
+    ]
 
     async def main() -> None:
         async with mocked(store_dsn, github_double(budget, "Short text.", comments)) as env:
-            for page in (1, 2):
-                one = await execute(env, "github.get_issue", {**ISSUE, "comments_per_page": 1, "comments_page": page})
-                assert len(body_json(one)) <= pulls.RESULT_BUDGET
-                assert [c["id"] for c in one["comments"]] == [page]
-                assert one["comments"][0]["body"].startswith(f"Review {page}: rrr")
-                assert (one["truncated"], "note" in one) == (True, False)
-                # the body gave way first and goes on where the answer ends
-                assert one["body"]
-                assert "Short text.".startswith(one["body"])
-                assert one["body_next_offset"] in (None, len(one["body"]))
+            for page, whole in ((1, ascii_comment), (2, emoji_comment)):
+                text, answers = await read_comment(env, page)
+                assert text == whole
+                # every part but the last fills the answer to within one character (and the shorter next offsets)
+                for answer in answers[:-1]:
+                    assert len(body_json(answer)) > pulls.RESULT_BUDGET - 16
+                assert len(answers) <= -(-len(body_json(whole)) // (pulls.RESULT_BUDGET - 2048))
+            # a page of several: the newest comments are left out with a note, the last one cut (`truncated`)
             both = await execute(env, "github.get_issue", ISSUE)
-            assert ([c["id"] for c in both["comments"]], "note" in both) == ([1], True)
+            assert ([c["id"] for c in both["comments"]], "note" in both, both["truncated"]) == ([1], True, True)
+            assert "comment_offset" not in both
             pull = await execute(env, "github.get_pull_request", FULL_PULL)
-            assert [c["id"] for c in pull["comments"]] == [1]
+            assert ([c["id"] for c in pull["comments"]], pull["truncated"]) == ([1], True)
             assert len(body_json(pull)) <= pulls.RESULT_BUDGET
 
     asyncio.run(main())
 
 
+def test_a_comment_is_never_cut_to_nothing() -> None:
+    """Many files after a long comment: the comment keeps at least one character and the files give way."""
+    result: dict[str, Any] = {
+        "title": "t",
+        "body": "b",
+        "comments": [{"id": 1, "author": "u", "body": "c" * 60_000, "created_at": "2026-01-01T00:00:00Z"}],
+        "files": [{"path": f"f{n}.txt", "status": "added", "additions": 1, "deletions": 0} for n in range(3000)],
+        "truncated": False,
+    }
+    pulls.fit(result, pulls.PULL_KEYS, continued="body")
+    assert len(body_json(result)) <= pulls.RESULT_BUDGET
+    assert result["comments"][0]["body"] == "c"
+    assert 0 < len(result["files"]) < 3000
+    assert result["truncated"] is True
+
+
+def test_comment_offset_is_checked_by_the_contract_and_the_runner() -> None:
+    between = checks.BETWEEN["github.get_issue"]
+    base = {"repo": "o/app", "number": 1}
+    for params in ({"comment_offset": 5}, {"comments_per_page": 2, "comment_offset": 5}):
+        with pytest.raises(checks.CheckFailed) as refused:
+            between({**base, **params})
+        assert refused.value.code == "params_invalid"
+    with pytest.raises(checks.CheckFailed):
+        between({**base, "comments_per_page": 1, "comment_offset": 5, "body_offset": 3})
+    for params in ({"comments_per_page": 1, "comment_offset": 5}, {"comments_per_page": 1, "comment_offset": 0}, {}):
+        between({**base, **params})
+    rule = checks.TYPES["github.get_issue"].fields["comment_offset"]
+    assert [rule(value) for value in (0, 262144, 262145, -1)] == [True, True, False, False]
+    assert SCHEMAS.errors("ops/github.get_issue.params.json", {**base, "comment_offset": 262145}) != []
+
+
 def test_a_long_comment_page_gives_way_after_the_body_and_says_how_to_read_on(store_dsn: str) -> None:
     """The body gives way first (it is continued), then the newest comments of the page - with a note to ask for a
     smaller page - so every comment stays within reach of some answer (here comments that fit an answer; a longer one
-    is cut, `test_a_comment_longer_than_an_answer_is_cut_never_left_out`)."""
+    goes on with `comment_offset`, `test_a_comment_longer_than_an_answer_is_read_whole_in_parts`)."""
     budget = Budget()
     comments = review_comments(8, 12_000)
 
@@ -324,27 +383,40 @@ def test_brief_with_body_offset_is_refused() -> None:
 def test_an_older_guest_gets_a_valid_answer_without_the_new_fields(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A guest before `READABLE` refuses fields its contracts do not know: `answer_for` - the path of every operation
-    answer and of `get_operation` - gives such a guest the answer without them, and a body that goes on is `truncated`
-    for it, since it cannot ask for the rest; a guest with the change gets the answer as it is."""
+    """A guest before `READABLE` cannot continue a body and refuses fields its contracts do not know. The executors
+    cut its answer in the former order - the comments give way before the body, so it keeps the text it had before
+    this change - and `answer_for` (the path of every operation answer and of `get_operation`) leaves the new fields
+    out and marks a body that goes on `truncated`; a guest with the change gets the answer as it is."""
     budget = Budget()
 
     async def current_guest(_db: Any, vm_id: str | None, feature: Any = None) -> bool:
         return not (vm_id == "vm-old" and feature is guest_features.READABLE)
 
     monkeypatch.setattr(guest_features, "current_guest", current_guest)
+    store = SimpleNamespace(db=object())
 
     async def main() -> None:
         async with mocked(store_dsn, github_double(budget, LONG_TEXT, review_comments(8, 12_000))) as env:
             for op_type, params in (("github.get_issue", ISSUE), ("github.get_pull_request", FULL_PULL)):
-                result = await execute(env, op_type, params)
+                newer = await execute(env, op_type, params)
+                assert len(newer["body"]) == 1  # a current guest: the body gave way first and is continued
+                ctx = replace(context_for(env, params), env=store)
+                ctx.operation.vm_id = "vm-old"  # type: ignore[attr-defined]
+                assert await pulls.readable(ctx) is False
+                result = await EXECUTORS[op_type](ctx)
+                assert len(body_json(result)) <= pulls.RESULT_BUDGET
+                assert len(result["body"]) > 30_000  # the former order: the comments gave way first
+                assert "comment_offset" not in result
                 answer = {"operation_id": "o", "status": "succeeded", "result": result}
                 assert await guest_features.answer_for(None, "vm-new", answer, op_type) == answer
                 older = (await guest_features.answer_for(None, "vm-old", answer, op_type))["result"]
-                assert not {"body_offset", "body_next_offset", "note"} & set(older)
+                assert not guest_features.BODY_FIELDS & set(older)
                 assert older["truncated"] is True
                 assert older["body"] == result["body"]
                 assert SCHEMAS.errors(f"ops/{op_type}.result.json", older) == []
+            ctx = replace(context_for(env, ISSUE), env=store)
+            ctx.operation.vm_id = None  # type: ignore[attr-defined]
+            assert await pulls.readable(ctx) is True  # no VM yet: a new one gets the current golden
             short = {"operation_id": "o", "status": "succeeded", "result": {"body_offset": 0, "body_next_offset": None}}
             assert guest_features.without_body_window(short)["result"] == {"truncated": False}
             listing = {"status": "succeeded", "result": {"issues": [], "note": "kept", "truncated": True}}

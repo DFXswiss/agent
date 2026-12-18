@@ -5030,7 +5030,7 @@ Pipeline for every `request_operation`:
 - Type: `github.list_issues`
   - Steps: `GET /repos/{r}/issues?state&labels&sort&direction&per_page&page` (one page; entries with `pull_request` are left out; `next_page` from the `Link` header)
 - Type: `github.get_issue`
-  - Steps: `GET /repos/{r}/issues/{n}` → `GET /repos/{r}/issues/{n}/comments?per_page&page` (one page; `comments_total` from the issue's `comments`; not with `body_offset` above 0); cut to 48 KiB, what a session reads in one answer (the body first down to one character, continued by `body_next_offset`, then the newest comments of the page, `truncated` and `note`, the last one cut instead of left out)
+  - Steps: `GET /repos/{r}/issues/{n}` → `GET /repos/{r}/issues/{n}/comments?per_page&page` (one page; `comments_total` from the issue's `comments`; not with `body_offset` above 0); cut to 48 KiB, what a session reads in one answer (the body first down to one character, continued by `body_next_offset`, then the newest comments of the page, `truncated` and `note`, the last one cut instead of left out; on a page of one comment its text starts at `comment_offset` and a cut one goes on with `comment_next_offset`, not `truncated`); each cut keeps the longest prefix whose JSON fits; a guest without `READABLE` gets the former order (comments before the body, the body `truncated`) and no `comment_offset`
 - Type: `github.create_issue`
   - Steps: `POST /repos/{r}/issues` `{title, body?, labels?}`
 - Type: `github.update_issue`

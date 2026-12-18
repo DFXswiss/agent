@@ -19,7 +19,10 @@
   JSON): the body is cut first, to a part of at least one character that `body_next_offset` continues (not
   `truncated`), then the newest comments of the page are left out (`truncated` and `COMMENTS_NOTE`, ask with a smaller
   `comments_per_page`) - the last one is cut instead, so a page of one comment always shows it -, then the title
-  (`pulls.fit`). `body_offset` starts the body at that character; above 0
+  (`pulls.fit`). A page of one comment (`comments_per_page` 1) answers `comment_offset` and `comment_next_offset`: its
+  text starts at `comment_offset` and a cut one goes on there (not `truncated`), so a comment longer than an answer is
+  read whole. A guest without `guest_features.READABLE` gets the former order (comments before the body, the body cut
+  with `truncated`) and no `comment_offset` (`pulls.readable`). `body_offset` starts the body at that character; above 0
   the answer continues the body only and reads no comments (one GitHub request, `comments` empty, `comments_next_page`
   null).
 - `github.create_issue`: `POST /repos/{r}/issues {title, body?, labels?}` -> `{number, url, id}` (duplicates are held
@@ -47,7 +50,7 @@ from typing import Any
 
 from agent_runner.github import ops, pages
 from agent_runner.github.client import GitHubClient, GitHubError
-from agent_runner.github.pulls import MAX_TEXT, MAX_TITLE, comment_entry, cut, fit, follow, window
+from agent_runner.github.pulls import MAX_TEXT, MAX_TITLE, comment_entry, cut, fit, follow, readable, window
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 
 STATES = frozenset({"open", "closed"})
@@ -64,7 +67,8 @@ FIT_NOTE = (
 )
 COMMENTS_NOTE = (
     "The comments of this page were too large for one answer and its last comments were left out; ask for this page "
-    "again with a smaller comments_per_page to see them."
+    "again with a smaller comments_per_page to see them; with comments_per_page 1 a long comment goes on with "
+    "comment_offset."
 )
 SCAN_NOTE = (
     "Only the first {rows} entries of the list (issues and pull requests together) were read. To reach issues "
@@ -230,10 +234,11 @@ async def get_issue(ctx: OperationContext, client: GitHubClient) -> dict[str, An
         body, cut_body = cut(text, MAX_TEXT)
         truncated = truncated or cut_body
     offset = int(params.get("body_offset", 0))
+    per_page = int(params.get("comments_per_page", 100))
     comments: list[dict[str, Any]] = []
     next_page: int | None = None
     if offset == 0:  # a continuation of the body reads no comments (module docstring)
-        query = {"per_page": int(params.get("comments_per_page", 100)), "page": int(params.get("comments_page", 1))}
+        query = {"per_page": per_page, "page": int(params.get("comments_page", 1))}
         answer = await client.request("GET", f"/repos/{repo}/issues/{number}/comments", params=query)
         for item in pages.rows(answer):
             made = comment_entry(item)
@@ -253,11 +258,24 @@ async def get_issue(ctx: OperationContext, client: GitHubClient) -> dict[str, An
         body_offset=offset,
         body_next_offset=MAX_TEXT,  # its widest value while `fit` measures (`follow` sets it)
     )
+    current = await readable(ctx)
+    single = current and offset == 0 and per_page == 1
+    whole = comments[0]["body"] if single and comments else None
+    if single:  # a page of one comment: its text from `comment_offset` on, continued by `comment_next_offset`
+        start = int(params.get("comment_offset", 0))
+        if whole is not None:
+            comments[0] = {**comments[0], "body": whole[start:]}
+        result.update(comment_offset=start, comment_next_offset=MAX_TEXT)
+    keys = ("body", "comments", "title") if current else ("comments", "body", "title")
+    continued = "body" if current else None
     listed = len(comments)
-    fit(result, ("body", "comments", "title"), continued="body")
+    fit(result, keys, continued, single)
     if len(comments) < listed:
         result["note"] = COMMENTS_NOTE
-        fit(result, ("body", "comments", "title"), continued="body")  # room for the note as well
+        fit(result, keys, continued, single)  # room for the note as well
+    if single:
+        end = result["comment_offset"] + (len(comments[0]["body"]) if comments else 0)
+        result["comment_next_offset"] = end if whole is not None and end < len(whole) else None
     return follow(result, body)
 
 

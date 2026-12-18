@@ -3433,7 +3433,7 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: threshold, rank, fallback
-  - Where: `src/agent_runner/github/pages.py` `fit`, `next_page` (39-54); `src/agent_runner/github/pulls.py` `fit`, `get_pull_request` (163-218); `src/agent_runner/github/pull_list.py` `list_pull_requests` (56-79); `src/agent_runner/github/repos.py` `list_repositories` (72-88); `src/agent_runner/github/push.py` `brought`, `list_commits` (205-247)
+  - Where: `src/agent_runner/github/pages.py` `fit`, `next_page` (39-54); `src/agent_runner/github/pulls.py` `get_pull_request`, `fit`, `_prefix`, `readable`, `window`, `follow` (181-325); `src/agent_runner/github/issues.py` `get_issue` (226-279); `src/agent_runner/github/pull_list.py` `list_pull_requests` (56-79); `src/agent_runner/github/repos.py` `list_repositories` (72-88); `src/agent_runner/github/push.py` `brought`, `list_commits` (205-247)
   - Decides: what is dropped first when a result is too large (`github.get_pull_request` and `github.get_issue`: the body first, continued by `body_offset`, then the newest comments, the last one cut instead of left out, then files, title, within 48 KiB; the listings within 200 KiB; patches by a 1 MiB total), the list defaults when a parameter is absent (`open`, `created`, `desc`, 30, page 1), and how many entries a result names.
   - Package: WP-27
 - ID: GB-23
@@ -5311,7 +5311,7 @@ covers that.
 - Module: `src/agent_runner/github/identity.py`
   - Items: GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36
 - Module: `src/agent_runner/github/issues.py`
-  - Items: GA-37
+  - Items: GA-37, GB-17
 - Module: `src/agent_runner/github/joblogs.py`
   - Items: GA-03
 - Module: `src/agent_runner/github/label_ci.py`

@@ -186,7 +186,7 @@
         },
         "body_offset": {
           "$ref": "#/$defs/body_offset",
-          "description": "with brief false: the character of the body to start at, default 0 - the body_next_offset of the previous answer; above 0 the answer continues the body only (no files, comments or patches, mergeable as GitHub first answers it)"
+          "description": "asks for the full answer (with brief false or absent; brief true with it is refused): the character of the body to start at, default 0 - the body_next_offset of the previous answer; above 0 the answer continues the body only (no files, comments or patches, mergeable as GitHub first answers it)"
         }
       },
       "required": [
@@ -2222,6 +2222,10 @@
           "$ref": "#/$defs/body_offset",
           "description": "the character of the body to start at, default 0 - the body_next_offset of the previous answer; above 0 the answer continues the body only and reads no comments"
         },
+        "comment_offset": {
+          "$ref": "#/$defs/body_offset",
+          "description": "only with comments_per_page 1: the character of the page's one comment to start at, default 0 - the comment_next_offset of the previous answer; not above 0 together with a body_offset above 0"
+        },
         "github_identity": {
           "$ref": "../common.json#/$defs/uuid",
           "description": "the GitHub identity to act with (ADR-078 section 3); must be usable by the human the session works for"
@@ -2708,6 +2712,14 @@
         },
         "body_next_offset": {
           "$ref": "#/$defs/body_next_offset"
+        },
+        "comment_offset": {
+          "$ref": "#/$defs/body_offset",
+          "description": "a page of one comment (comments_per_page 1): the character its text starts at"
+        },
+        "comment_next_offset": {
+          "$ref": "#/$defs/body_next_offset",
+          "description": "a page of one comment: the comment_offset that continues its text (not truncated), null at its end"
         },
         "note": {
           "type": "string",

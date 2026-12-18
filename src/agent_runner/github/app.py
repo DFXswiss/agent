@@ -373,6 +373,13 @@ READING: ContextVar[frozenset[str]] = ContextVar("github_app_reading", default=f
 """The permissions the running block also reads (`reading`: the gates of `github.merge`)."""
 
 
+def brief_read(params: Mapping[str, Any]) -> bool:
+    """`github.get_pull_request` answers brief: `brief` true, or neither `brief` nor `body_offset` given (a
+    `body_offset` asks for the full answer; `brief` true with it is refused by the formal checks). The one rule of the
+    executor (`pulls.get_pull_request`) and of the token's scope (`reads_of`)."""
+    return params.get("brief") is True or ("brief" not in params and "body_offset" not in params)
+
+
 def reads_of(op_type: object, params: Mapping[str, Any]) -> frozenset[str]:
     """What the parameters add to read: `BRIEF` for a brief `github.get_pull_request`, `TEXT` for a pull request's
     body (the comment gate reads `CONTRIBUTING.md`), `REVIEW` for a comment the A38 guard checks (`text_rules.kind`:
@@ -380,7 +387,7 @@ def reads_of(op_type: object, params: Mapping[str, Any]) -> frozenset[str]:
     `ACTIONS_HEAD` for the commit of `github.get_job_logs`."""
     from agent_runner.github import text_rules  # noqa: PLC0415 - text_rules is a leaf, app is imported early
 
-    if op_type == "github.get_pull_request" and params.get("brief") is not False:
+    if op_type == "github.get_pull_request" and brief_read(params):
         return BRIEF
     if op_type == "github.get_job_logs":
         return frozenset().union(*(reads for name, reads in ACTIONS_HEAD.items() if name in params))

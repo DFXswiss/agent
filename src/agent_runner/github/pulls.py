@@ -54,7 +54,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from agent_runner.crypto.encoding import body_json
-from agent_runner.github import merge, ops, pullbatch, pullquery
+from agent_runner.github import app, merge, ops, pullbatch, pullquery
 from agent_runner.github.client import GitHubClient, GitHubError, ReadyRefused, TextRefused
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.operations.rules import branch_valid
@@ -180,7 +180,7 @@ def mergeability(pull: dict[str, Any]) -> dict[str, Any]:
 
 async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[str, Any]:
     repo, number = str(ctx.params["repo"]), int(ctx.params["number"])
-    if ctx.params.get("brief") is True or ("brief" not in ctx.params and "body_offset" not in ctx.params):
+    if app.brief_read(ctx.params):
         queried = await pullquery.brief(client, repo, number, REREAD_DELAYS)  # one GraphQL query, REST the fallback
         pull, state = queried if queried is not None else (await read_pull(client, repo, number), None)
         result, cut_title, _cut_body = _header(pull)
@@ -217,7 +217,10 @@ async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[
     result["files"] = [entry for entry, _patch in files]
     result["comments"] = comments
     result["truncated"] = truncated
-    fit(result, continued="body")
+    if await readable(ctx):
+        fit(result, PULL_KEYS, continued="body")
+    else:
+        fit(result, OLDER_PULL_KEYS)
     used = len(body_json(follow(result, text)))
     total = 0
     for entry, patch in files[: len(result["files"])]:
@@ -233,17 +236,26 @@ async def get_pull_request(ctx: OperationContext, client: GitHubClient) -> dict[
     return result
 
 
+PULL_KEYS = ("body", "comments", "files", "title")
+"""The order `fit` cuts a full answer of `github.get_pull_request` in: the body first, as it is continued."""
+OLDER_PULL_KEYS = ("comments", "body", "files", "title")
+"""The former order, for a guest without `guest_features.READABLE`: it cannot continue the body, so comments give way
+first and the body keeps what fits (`truncated`)."""
+
+
 def fit(
     result: dict[str, Any],
-    keys: tuple[str, ...] = ("body", "comments", "files", "title"),
+    keys: tuple[str, ...] = PULL_KEYS,
     continued: str | None = None,
+    comment_continued: bool = False,
 ) -> int:
-    """Shrink a result without patches to `RESULT_BUDGET` bytes of body JSON - by default the body first, then the
-    newest comments, then the last files, then the title (`github.get_issue` passes its own `keys`); each step sets
-    `truncated` - and return its size. The text `continued` (the body of a full answer) keeps at least one character
-    and is cut without `truncated`: `follow` names where the next answer continues it, so it gives way before anything
-    a later answer could not reach, and every answer reads on. Of `comments` the last one is never left out: a comment
-    longer than an answer is cut instead (`truncated`), so a page of one comment always shows it."""
+    """Shrink a result without patches to `RESULT_BUDGET` bytes of body JSON in the order of `keys` - by default the
+    body first, then the newest comments, then the last files, then the title (`github.get_issue` passes its own
+    `keys`); each step sets `truncated` - and return its size. Each cut keeps the longest prefix that fits
+    (`_prefix`, measured in bytes of JSON). The text `continued` (the body of a full answer) keeps at least one
+    character and is cut without `truncated`: `follow` names where the next answer continues it. Of `comments` the
+    last one is never left out but cut, to at least one character: `truncated`, unless `comment_continued` (a page of
+    one comment of `github.get_issue`, which `comment_next_offset` continues)."""
     used = len(body_json(result))
     for key in keys:
         floor = 1 if key == continued else 0
@@ -251,17 +263,34 @@ def fit(
             value = result[key]
             if key == "comments" and len(value) == 1:
                 text = value[0]["body"]
-                if not text:
+                if len(text) <= 1:
                     break
-                value[0] = {**value[0], "body": text[: max(len(text) - (used - RESULT_BUDGET), len(text) // 2)]}
+                value[0] = {**value[0], "body": _prefix(text, used - RESULT_BUDGET, 1)}
+                cut_continues = comment_continued
             elif isinstance(value, list):
                 value.pop()
+                cut_continues = False
             else:
-                result[key] = value[: max(len(value) - (used - RESULT_BUDGET), len(value) // 2, floor)]
-            if key != continued:
+                result[key] = _prefix(value, used - RESULT_BUDGET, floor)
+                cut_continues = key == continued
+            if not cut_continues:
                 result["truncated"] = True
             used = len(body_json(result))
     return used
+
+
+def _prefix(text: str, excess: int, floor: int) -> str:
+    """The longest prefix of `text`, at least `floor` characters, whose JSON is at least `excess` bytes shorter than
+    the JSON of `text` (a binary search: a character takes one to six bytes of JSON)."""
+    allowed = len(body_json(text)) - excess
+    low, high = min(floor, len(text)), len(text) - 1
+    while low < high:
+        middle = (low + high + 1) // 2
+        if len(body_json(text[:middle])) <= allowed:
+            low = middle
+        else:
+            high = middle - 1
+    return text[: max(low, min(floor, len(text)))]
 
 
 def _shrinkable(value: object, floor: int) -> bool:
@@ -269,6 +298,17 @@ def _shrinkable(value: object, floor: int) -> bool:
     if isinstance(value, str):
         return len(value) > floor
     return bool(value)
+
+
+async def readable(ctx: OperationContext) -> bool:
+    """The guest of the operation's VM knows the continued body (`guest_features.READABLE`); without a store (a direct
+    call of the executor) or without a VM yet it counts as current, as `current_guest` does."""
+    from agent_runner.subagents import guest_features  # noqa: PLC0415 - the gates import the operations
+
+    db = getattr(ctx.env, "db", None)
+    if db is None:
+        return True
+    return await guest_features.current_guest(db, getattr(ctx.operation, "vm_id", None), guest_features.READABLE)
 
 
 def window(text: str | None, offset: int) -> str | None:

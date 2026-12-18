@@ -74,8 +74,9 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
   A guest before `MAC_BOOKING` knows no scope `workgroup` of a dedicated Mac (ADR-1106): `task_scope(answer)` names
   the scope `task` in the result of `mac.request`.
   A guest before `READABLE` knows neither `body_offset` nor `body_next_offset` in the full results of `github.get_issue`
-  and `github.get_pull_request`, nor `note` in `github.get_issue` (2026-12-18): `without_body_window(answer)` leaves
-  them out and marks a body that goes on `truncated`, as such a guest cannot ask for the rest.
+  and `github.get_pull_request`, nor `comment_offset`, `comment_next_offset` and `note` in `github.get_issue`
+  (2026-12-18): the executors cut its answer in the former order (`pulls.readable`), and `without_body_window(answer)`
+  leaves the fields out and marks a text that goes on `truncated`, as such a guest cannot ask for the rest.
   `answer_for(db, vm_id, answer)` applies every older form the guest of the VM needs.
 """
 
@@ -509,19 +510,22 @@ BOT_SUFFIX = "[bot]"
 READABLE = Change("READABLE-GITHUB-ANSWERS")
 """The guest change that knows `body_offset` and `body_next_offset` in the full results of `github.get_issue` and
 `github.get_pull_request`, and `note` in the result of `github.get_issue` (incident of 2026-12-18, task 01a27edc)."""
-BODY_FIELDS = frozenset({"body_offset", "body_next_offset"})
+BODY_FIELDS = frozenset({"body_offset", "body_next_offset", "comment_offset", "comment_next_offset", "note"})
+"""The fields of `READABLE` in a full answer of `github.get_issue` or `github.get_pull_request`."""
 
 
 def without_body_window(answer: Mapping[str, Any]) -> dict[str, Any]:
     """An operation answer in the form a guest before `READABLE` accepts: a result that names `body_offset` (a full
-    answer of `github.get_issue` or `github.get_pull_request`) without it, `body_next_offset` and `note`; it is
-    `truncated` when its body goes on, since such a guest cannot ask for the rest. Every other answer stays as it is
-    (the `note` of `github.list_issues` as well)."""
+    answer of `github.get_issue` or `github.get_pull_request`) without the fields of `BODY_FIELDS`; it is `truncated`
+    when its body or its comment goes on, since such a guest cannot ask for the rest. Every other answer stays as it is
+    (the `note` of `github.list_issues` as well). The executors give such a guest the former order of the cuts
+    (`pulls.readable`), so this form only removes what an answer read for a newer guest names."""
     out = dict(answer)
     result = out.get("result")
     if isinstance(result, dict) and "body_offset" in result:
-        kept = {key: value for key, value in result.items() if key not in BODY_FIELDS and key != "note"}
-        kept["truncated"] = bool(result.get("truncated")) or result.get("body_next_offset") is not None
+        kept = {key: value for key, value in result.items() if key not in BODY_FIELDS}
+        goes_on = result.get("body_next_offset") is not None or result.get("comment_next_offset") is not None
+        kept["truncated"] = bool(result.get("truncated")) or goes_on
         out["result"] = kept
     return out
 

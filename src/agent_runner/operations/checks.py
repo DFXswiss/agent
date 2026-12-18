@@ -516,6 +516,7 @@ TYPES: Mapping[str, TypeRules] = {
             "comments_page": _range(1, MAX_PAGE),
             "comments_per_page": _range(1, MAX_PER_PAGE),
             "body_offset": _range(0, MAX_BODY_OFFSET),
+            "comment_offset": _range(0, MAX_BODY_OFFSET),
             "github_identity": UUID,
         },
         ("repo", "number"),
@@ -1009,8 +1010,23 @@ def _pull_read_check(params: Mapping[str, Any]) -> None:
         )
 
 
+def _issue_read_check(params: Mapping[str, Any]) -> None:
+    """`github.get_issue` with `comment_offset` continues the one comment of a page of one (`comments_per_page` 1); a
+    continuation of the body reads no comments, so it takes no `comment_offset` above 0."""
+    if "comment_offset" not in params:
+        return
+    if params.get("comments_per_page") != 1 or (params["comment_offset"] > 0 and params.get("body_offset", 0) > 0):
+        raise CheckFailed(
+            "params_invalid",
+            pointers=[_pointer("comment_offset")],
+            message="comment_offset continues the comment of a page of one: set comments_per_page to 1, without a "
+            "body_offset above 0.",
+        )
+
+
 BETWEEN: Mapping[str, Callable[[Mapping[str, Any]], None]] = {
     "github.get_pull_request": _pull_read_check,
+    "github.get_issue": _issue_read_check,
     "github.update_issue": _update_check,
     "github.update_pull_request": _pull_update_check,
     "github.get_job_logs": _job_logs_check,

@@ -5755,11 +5755,11 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     flood limit 10 GitHub pages per operation: a page not filled by then is answered with what was found, `truncated: true`, `next_page: null` and a `note` on how to go on (labels, state, `direction`); a page cut by the result budget gets a `note` too (smaller `per_page`);
     entries that break the result contract are left out (they keep their place in the count) and titles cut to 1024 chars (`truncated`)
 - Type: `github.get_issue`
-  - Params: `{repo,number,comments_page?,comments_per_page?,body_offset?}`
-  - Formal checks (runner): allow-list (when set); number ≥ 1; `comments_page` 1–1000 (1); `comments_per_page` 1–100 (100); `body_offset` 0–262144 (0)
+  - Params: `{repo,number,comments_page?,comments_per_page?,body_offset?,comment_offset?}`
+  - Formal checks (runner): allow-list (when set); number ≥ 1; `comments_page` 1–1000 (1); `comments_per_page` 1–100 (100); `body_offset` 0–262144 (0); `comment_offset` 0–262144 (0) only with `comments_per_page` 1 and not above 0 with a `body_offset` above 0
   - Dedupe fields: –
   - Window: –
-  - Result: `{number,title,body,state,state_reason,author,labels,assignees,created_at,updated_at,closed_at,url,pull_request,comments_total,comments:[{id,author,body,created_at}],comments_next_page,truncated,body_offset,body_next_offset,note?}`: one page of comments, oldest first; the result stays within 48 KiB of JSON, what a session reads in one answer: the body gives way first, to a part of at least one character that `body_next_offset` continues (not `truncated`), then the newest comments of the page (`truncated`, `note`; the last one is cut instead of left out); `body_offset` (0-262144) starts the body there, above 0 without reading comments;
+  - Result: `{number,title,body,state,state_reason,author,labels,assignees,created_at,updated_at,closed_at,url,pull_request,comments_total,comments:[{id,author,body,created_at}],comments_next_page,truncated,body_offset,body_next_offset,comment_offset?,comment_next_offset?,note?}`: one page of comments, oldest first; the result stays within 48 KiB of JSON, what a session reads in one answer: the body gives way first, to a part of at least one character that `body_next_offset` continues (not `truncated`), then the newest comments of the page (`truncated`, `note`; the last one is cut instead of left out, and on a page of one comment its text starts at `comment_offset` and goes on with `comment_next_offset`, not `truncated`); `body_offset` (0-262144) starts the body there, above 0 without reading comments;
     `pull_request:true` when the number is a pull request (read it with `github.get_pull_request`)
 - Type: `github.create_issue`
   - Params: `{repo,title,body?,labels?}`
