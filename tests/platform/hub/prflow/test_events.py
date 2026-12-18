@@ -142,10 +142,84 @@ def test_a_tie_of_two_heads_keeps_the_view_until_the_reconciliation() -> None:
     assert (same_state.outcome, same_state.view.tied) == ("applied", False)
     snapshot = reconcile(tied.view, replace(newer, head_sha=THIRD, at=NOW + timedelta(seconds=2)))
     assert (snapshot.outcome, snapshot.view.head_sha, snapshot.view.tied) == ("recovered", THIRD, False)
-    agreeing = reconcile(tied.view, replace(newer, at=NOW + timedelta(seconds=1)))
-    assert (agreeing.outcome, agreeing.view.tied) == ("in_sync", False)
+    agreeing = reconcile(tied.view, replace(newer, at=NOW + timedelta(seconds=1), read_at=NOW + timedelta(minutes=1)))
+    assert (agreeing.outcome, agreeing.view.tied) == ("in_sync", True), "the tied event's arrival is unknown"
     later = fold(tied.view, event(at=NOW + timedelta(seconds=2), head_sha=NEXT))
     assert (later.outcome, later.view.tied) == ("applied", False)
+
+
+SECOND = NOW + timedelta(seconds=1)
+ARRIVED = NOW + timedelta(seconds=3)
+
+
+def tied_with_arrivals() -> View:
+    """A view of `SECOND` on `NEXT`, tied by an event of the same second on `HEAD` that arrived at `ARRIVED`."""
+    first = fold(view(arrived_at=NOW), event(at=SECOND, head_sha=NEXT, received_at=NOW + timedelta(seconds=2))).view
+    tied = fold(first, event(at=SECOND, head_sha=HEAD, received_at=ARRIVED))
+    assert (tied.outcome, tied.view.arrived_at) == ("tied", ARRIVED)
+    return tied.view
+
+
+def test_an_equal_second_snapshot_read_before_the_last_arrival_neither_overrides_nor_clears_the_tie() -> None:
+    tied = tied_with_arrivals()
+    early = view(head_sha=HEAD, at=SECOND, read_at=ARRIVED - timedelta(milliseconds=1))
+    folded = reconcile(tied, early)
+    assert (folded.outcome, folded.view.head_sha, folded.view.tied) == ("tied", NEXT, True)
+    agreeing = reconcile(tied, view(head_sha=NEXT, at=SECOND, read_at=ARRIVED, conflict=True))
+    assert (agreeing.outcome, agreeing.view.tied, agreeing.view.conflict) == ("in_sync", True, True)
+    unknown = reconcile(tied, view(head_sha=HEAD, at=SECOND))
+    assert (unknown.outcome, unknown.view.head_sha, unknown.view.tied) == ("tied", NEXT, True)
+
+
+def test_an_equal_second_snapshot_read_after_the_last_arrival_decides() -> None:
+    tied = tied_with_arrivals()
+    read = ARRIVED + timedelta(milliseconds=1)
+    folded = reconcile(tied, view(head_sha=HEAD, at=SECOND, read_at=read))
+    assert (folded.outcome, folded.view.head_sha, folded.view.tied) == ("recovered", HEAD, False)
+    assert (folded.view.previous_head, folded.view.arrived_at) == (NEXT, read)
+    agreeing = reconcile(tied, view(head_sha=NEXT, at=SECOND, read_at=read))
+    assert (agreeing.outcome, agreeing.view.tied, agreeing.view.arrived_at) == ("in_sync", False, read)
+
+
+def test_an_equal_second_snapshot_that_differs_from_an_untied_view_ties_it_until_a_later_read() -> None:
+    current = fold(view(arrived_at=NOW), event(at=SECOND, draft=False, received_at=ARRIVED)).view
+    stale_read = reconcile(current, view(at=SECOND, draft=True, read_at=NOW + timedelta(seconds=2)))
+    assert (stale_read.outcome, stale_read.view.draft, stale_read.view.tied) == ("tied", False, True)
+    fresh = reconcile(stale_read.view, view(at=SECOND, draft=False, read_at=ARRIVED + timedelta(seconds=1)))
+    assert (fresh.outcome, fresh.view.tied) == ("in_sync", False)
+
+
+def test_an_unknown_arrival_makes_the_view_arrival_unknown() -> None:
+    known = fold(view(arrived_at=NOW), event(at=SECOND, draft=False, received_at=ARRIVED)).view
+    assert known.arrived_at == ARRIVED
+    unknown = fold(known, event(at=SECOND + timedelta(seconds=1), draft=True)).view
+    assert unknown.arrived_at is None
+    assert reconcile(None, view(read_at=ARRIVED)).view.arrived_at == ARRIVED
+    newer = reconcile(unknown, view(at=SECOND + timedelta(seconds=5), read_at=ARRIVED + timedelta(seconds=9)))
+    assert newer.view.arrived_at == ARRIVED + timedelta(seconds=9)
+
+
+def test_labels_are_compared_as_a_set() -> None:
+    current = view(labels=("ci", "bug"), arrived_at=NOW)
+    reordered = fold(current, event(labels=["bug", "ci"]))
+    assert (reordered.outcome, reordered.view.tied) == ("applied", False)
+    snapshot = reconcile(current, view(labels=("bug", "ci"), read_at=NOW - timedelta(seconds=1)))
+    assert (snapshot.outcome, snapshot.view.tied) == ("in_sync", False)
+    other = fold(current, event(labels=["bug"]))
+    assert (other.outcome, other.view.tied) == ("tied", True)
+
+
+def test_a_reopen_starts_a_new_cycle() -> None:
+    closed = fold(view(), event(at=SECOND, state="closed")).view
+    assert closed.cycle == 0
+    reopened = fold(closed, event(at=SECOND + timedelta(seconds=1), state="open")).view
+    assert reopened.cycle == 1
+    again = fold(reopened, event(at=SECOND + timedelta(seconds=2), state="open", draft=False)).view
+    assert again.cycle == 1
+    recovered = reconcile(closed, view(at=SECOND + timedelta(seconds=9), state="open"))
+    assert (recovered.outcome, recovered.view.cycle) == ("recovered", 1)
+    merged = reconcile(reopened, view(at=SECOND + timedelta(seconds=9), state="merged"))
+    assert merged.view.cycle == 1
 
 
 def test_two_events_of_one_second_on_the_same_head_never_act_on_a_guess() -> None:
@@ -236,6 +310,9 @@ GOOD: dict[str, Any] = {
         ({"at": datetime(2026, 12, 18, 12, 0)}, "at"),
         ({"at": NOW + timedelta(minutes=6)}, "at"),
         ({"at": "2026-12-18T12:00:00Z"}, "at"),
+        ({"received_at": datetime(2026, 12, 18, 12, 0)}, "received_at"),
+        ({"received_at": NOW + timedelta(minutes=6)}, "received_at"),
+        ({"received_at": "2026-12-18T12:00:00Z"}, "received_at"),
         ({"head_sha": "A" * 40}, "head_sha"),
         ({"head_sha": None}, "head_sha"),
         ({"head_sha": "a" * 39}, "head_sha"),
@@ -261,3 +338,4 @@ def test_a_check_needs_no_head() -> None:
     parsed = parse({"delivery": "c", "kind": "check_run", "repo": REPO, "number": 7, "at": NOW}, now=NOW)
     assert parsed.head_sha is None
     assert parse(GOOD, now=NOW).head_sha == HEAD
+    assert parse({**GOOD, "received_at": NOW}, now=NOW).received_at == NOW

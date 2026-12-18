@@ -87,8 +87,55 @@ def test_a_lost_dispatch_is_recovered_once_after_the_wait() -> None:
     assert kinds(view(), verdict, done=done) == ["ci_recover", "status"]
     done = Done(dispatched_at=NOW - timedelta(seconds=planner.CI_WAIT_SECONDS), recovered=True)
     assert kinds(view(), verdict, done=done) == ["ask", "status"]
-    done = Done(dispatched_at=NOW - timedelta(hours=1), light_seen=True)
-    assert kinds(view(), verdict, done=done) == ["status"]
+
+
+def test_a_seen_run_that_is_gone_is_recovered_after_the_wait() -> None:
+    """The light run of the head was seen and is missing again (cancelled or deleted): recover, then ask."""
+    verdict = assessment(light="missing", review2="missing")
+    waiting = Done(dispatched_at=NOW - timedelta(seconds=planner.CI_WAIT_SECONDS - 1), light_seen=True)
+    assert kinds(view(), verdict, done=waiting) == ["status"]
+    gone = Done(dispatched_at=NOW - timedelta(hours=1), light_seen=True)
+    assert kinds(view(), verdict, done=gone) == ["ci_recover", "status"]
+    lost = replace(gone, recovered=True)
+    assert kinds(view(), verdict, done=lost) == ["ask", "status"]
+
+
+def test_ci_lost_is_asked_only_after_the_recovery_had_its_wait() -> None:
+    """`Done.recovered` means carried out; a recovery recorded but not carried out is waited for, never asked about."""
+    verdict = assessment(light="missing", review2="missing")
+    recover = intent_key(REPO, 7, HEAD, "ci_recover")
+    recorded = Done(keys=frozenset({recover}), dispatched_at=NOW - timedelta(hours=1))
+    assert kinds(view(), verdict, done=recorded) == ["status"]
+    carried_out = replace(recorded, recovered=True, dispatched_at=NOW - timedelta(seconds=planner.CI_WAIT_SECONDS - 1))
+    assert kinds(view(), verdict, done=carried_out) == ["status"]
+    waited = replace(carried_out, dispatched_at=NOW - timedelta(seconds=planner.CI_WAIT_SECONDS))
+    result = plan(view(), verdict, FULL, waited, now=NOW, budget=10)
+    assert [(intent.kind, intent.detail.get("reason")) for intent in result.intents] == [
+        ("ask", "ci_lost"),
+        ("status", None),
+    ]
+
+
+def test_a_reopened_pull_request_gets_new_ci_attempts_on_the_same_head() -> None:
+    """Closed (its runs cancelled) and reopened on the same head: a new dispatch, recovery, ask and cancel."""
+    verdict = assessment(light="missing", review2="missing")
+    first = plan(view(), verdict, FULL, Done(), now=NOW, budget=10)
+    closed = plan(view(state="closed"), verdict, FULL, Done(), now=NOW, budget=10)
+    keys = frozenset(intent.key for intent in (*first.intents, *closed.intents))
+    reopened = view(cycle=1)
+    after = plan(reopened, verdict, FULL, Done(keys=keys), now=NOW, budget=10)
+    dispatch = [intent for intent in after.intents if intent.kind == "ci_dispatch"]
+    assert dispatch[0].key == intent_key(REPO, 7, HEAD, "ci_dispatch", "cycle1")
+    assert dispatch[0].detail == {"cycle": "1"}
+    assert dispatch[0].key not in keys
+    late = Done(keys=keys, dispatched_at=NOW - timedelta(hours=1))
+    assert "ci_recover" in kinds(reopened, verdict, done=late)
+    asked = plan(reopened, verdict, FULL, replace(late, recovered=True), now=NOW, budget=10)
+    ask = [intent for intent in asked.intents if intent.kind == "ask"]
+    assert ask[0].key == intent_key(REPO, 7, HEAD, "ask", "ci_lostcycle1")
+    closed_again = plan(view(state="closed", cycle=1), verdict, FULL, Done(keys=keys), now=NOW, budget=10)
+    assert [intent.kind for intent in closed_again.intents] == ["ci_cancel"]
+    assert closed_again.intents[0].key == intent_key(REPO, 7, HEAD, "ci_cancel", "cycle1")
 
 
 def test_a_fork_gets_no_ci() -> None:
@@ -223,6 +270,12 @@ def test_the_release_step_goes_to_a_person() -> None:
     assert result.explanation == "release_needs_person"
 
 
+def test_clean_reviews_wait_for_green_light_checks_before_ready_or_merge() -> None:
+    release = view(head_ref="develop", base="staging", draft=False)
+    assert kinds(release, assessment(light="pending")) == ["status"]
+    assert kinds(view(), assessment(light="pending")) == ["status"]
+
+
 def test_a_release_step_orders_no_review_runs_or_dispatch() -> None:
     release = view(head_ref="staging", base="main")
     assert kinds(release, assessment(review1="missing", light="missing")) == ["status"]
@@ -322,6 +375,27 @@ def test_a_view_that_has_not_caught_up_gets_no_second_transition(current: View, 
         done = Done(keys=keys, transitions=1, last_transition=kind, status=first.explanation, status_writes=1)
         again = plan(current, verdict, FULL, done, now=NOW, budget=10)
         assert again.intents == ()
+
+
+def test_a_second_ready_click_on_a_held_head_is_returned_to_draft_again() -> None:
+    """The hold was recorded and the view showed the draft; a person marks the same held head Ready again."""
+    held = assessment(holds=("hard_fail",))
+    first = plan(view(draft=False), held, FULL, Done(), now=NOW, budget=10)
+    keys = frozenset(intent.key for intent in first.intents)
+    recorded = Done(keys=keys, transitions=1, last_transition="draft_hold", status=first.explanation, status_writes=1)
+    assert plan(view(draft=False), held, FULL, recorded, now=NOW, budget=10).intents == ()
+    shown = replace(recorded, transition_shown=True)
+    assert plan(view(), held, FULL, shown, now=NOW, budget=10).intents == ()
+    again = plan(view(draft=False), held, FULL, shown, now=NOW, budget=10)
+    assert [(intent.kind, intent.key) for intent in again.intents] == [
+        ("draft_hold", intent_key(REPO, 7, HEAD, "draft_hold", "1"))
+    ]
+    assert again.intents[0].key not in keys
+
+
+def test_a_shown_ready_is_not_repeated_after_a_person_returns_to_draft() -> None:
+    done = Done(transitions=1, last_transition="ready", transition_shown=True)
+    assert "ready" not in kinds(view(), assessment(), done=done)
 
 
 def test_keys_name_pull_request_head_kind_and_attempt() -> None:

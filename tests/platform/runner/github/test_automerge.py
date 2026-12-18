@@ -508,7 +508,10 @@ def guard_removed(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_the_shipped_policy_reads_the_verdict_for_this_repository_only() -> None:
     shipped = approval_policy.load()
     assert shipped.a38_for("DFXswiss/agent") == (True, True)
-    assert shipped.a38_for(REPO)[1] is False  # another adopter keeps the guard's status (`guard_of` above)
+    # the six adopters whose guard the owner retired on 2026-12-18 read the gate's verdict as well (`REPO` among them);
+    # any other adopter keeps the guard's status (`guard_of` above)
+    assert shipped.a38_for(REPO) == (True, True)
+    assert shipped.a38_for("DFXswiss/other")[1] is False
     assert shipped.check_app_id == APPROVAL_APP
 
 

@@ -940,6 +940,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Screen: screens/wg-settings (the merge freeze of the organization, shown to every reader, set as the hub allows, ADR-1660 section 6)
   - Command: `merge freeze --org --on|--off`
   - State: done
+- Action: merge-managers
+  - Screen: screens/wg-settings (the section "Merge managers" of the organization: who sets merge grants and the freeze, a dedicated right; shown to every reader, appointed and ended by an admin as the hub allows, the owner's decision of 2026-12-18 amending ADR-1660)
+  - Command: `merge managers --org`, `merge manager-set --org --person`, `merge manager-end --org`
+  - State: done
 - Action: whiteboard-list
   - Screen: screens/whiteboard
   - Command: `whiteboard list`, `whiteboard history`
@@ -1855,6 +1859,12 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: merge-freeze
 - Route: `PUT /v1/orgs/{org}/merge-freeze`
   - Actions: merge-freeze
+- Route: `GET /v1/orgs/{org}/merge-managers`
+  - Actions: merge-managers
+- Route: `POST /v1/orgs/{org}/merge-managers`
+  - Actions: merge-managers
+- Route: `POST /v1/orgs/{org}/merge-managers/{manager}/end`
+  - Actions: merge-managers
 - Route: `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`
   - Actions: pr-involved
 - Route: `GET /v1/me/pr-involvement`

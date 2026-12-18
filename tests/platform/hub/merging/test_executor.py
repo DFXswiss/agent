@@ -541,17 +541,18 @@ def test_one_base_runs_one_merge_at_a_time_and_a_lost_lease_is_retried(checkpoin
 
 def test_the_hubs_own_paths_enter_the_same_queue(checkpoints: Checkpoints) -> None:
     """ADR-1660 section 3: `enqueue_automatic` pins and checks like a person's request, never a release base, the same
-    key answers the first request; the executor merges it only while the auto-merge switch is on."""
+    key answers the first request; the executor merges it while the auto-merge switch is on - also in a workgroup
+    that never set it (ADR-695 "merge by default") - and refuses it once a person switched it off."""
     engine, writer = Engine(), Writer()
-    ident = automatic(checkpoints, 51, engine)
+    merged = automatic(checkpoints, 51, engine)  # no row of the switch: on
     again = automatic(checkpoints, 51, engine)
-    assert again == ident
-    run(checkpoints, engine, writer)
-    assert state(checkpoints, ident)[:2] == ("refused", "switch_off")
-    switch_on(checkpoints)
-    merged = automatic(checkpoints, 52, engine)
+    assert again == merged
     run(checkpoints, engine, writer)
     assert state(checkpoints, merged)[0] == "merged"
+    switch_on(checkpoints, enabled=False)
+    off = automatic(checkpoints, 52, engine)
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, off)[:2] == ("refused", "switch_off")
     assert writer.calls == [(merged, HEAD, "squash")]
     [(kind, origin, actor)] = checkpoints.outbox.desk.rows(
         "SELECT actor_kind, origin, actor_id FROM hub.merge_request WHERE id = %s", merged
