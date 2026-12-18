@@ -65,6 +65,7 @@ from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import OPUS, _further
 from tests.platform.hub.orgs.support import REGISTERED, Actor
+from tests.platform.hub.quiet import quiet
 from tests.platform.hub.urgency.support import now, recorded, started, subject
 from tests.platform.hub.usage.support import window
 
@@ -111,6 +112,12 @@ SELECT id, 1, 'subscription', 'shared', '{{}}', true, now() - make_interval(hour
 ANALYZE hub.task, hub.session, hub.session_access, hub.urgency_hold
 """
 """The history of `TASKS` further tasks of the workgroup (module docstring)."""
+SEEDED = ("hub.task", "hub.session", "hub.session_access", "hub.urgency_hold")
+"""The tables `VOLUME` fills, quieted before the first timed call (`tests/platform/hub/quiet.py`, CONTRIBUTING): without
+it the server's checkpoints and autovacuum of the 200,000 seeded sessions fell into the measured calls (staging
+a97edc83, run 50267049231 on the x86_64 runners: `placement (decide_placed)` 157.3 and 106.9 ms where it takes 22 to
+26 ms on a quiet server; with autovacuum started at once after the seed, `autovacuum_naptime` 1 s, its slowest call
+doubled to 49.5 ms on a 4-core machine)."""
 
 
 @pytest.fixture
@@ -144,7 +151,9 @@ def _ok(response: Any) -> Any:
     return response.json()
 
 
-def test_every_call_and_statement_holds_the_bound(keys: Keys, owner: psycopg.Connection[Any]) -> None:
+def test_every_call_and_statement_holds_the_bound(
+    keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
     for _ in range(SUBSCRIPTIONS):
         _further(keys, keys.bill.scene.writer.id, 95.0)
     task, session = started(keys)
@@ -159,6 +168,7 @@ def test_every_call_and_statement_holds_the_bound(keys: Keys, owner: psycopg.Con
     for statement in VOLUME.split(";\n"):
         if statement.strip():
             owner.execute(statement, params)
+    quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     # the stored figure (ADR-1148 section 7): the job computes it, the reads only read it
     figures_of = {"urgency.sweep (figures, one organization)": measured(lambda: jobs.figures(keys.hub))}
     browser = keys.bill.scene.writer.browser
@@ -331,11 +341,16 @@ def _report(figures: dict[str, tuple[list[float], float, float]]) -> str:
 
 
 def _scene(
-    keys: Keys, owner: psycopg.Connection[Any], used: float, subscriptions: int = SUBSCRIPTIONS
+    keys: Keys,
+    owner: psycopg.Connection[Any],
+    used: float,
+    database: HubDatabase,
+    subscriptions: int = SUBSCRIPTIONS,
 ) -> tuple[Actor, str, list[str]]:
     """The scene of the decision calls at production's volume: `LIVE` + `MAINS` live sessions of one owner in one
     organization on its subscriptions, `subscriptions` further subscriptions each used `used` percent, every order
-    decided and - with the rule - the figure kept by the job and the decisions made again on it."""
+    decided and - with the rule - the figure kept by the job and the decisions made again on it; the seeded tables of
+    `database` quieted last (`SEEDED`)."""
     writer = keys.bill.scene.writer
     for _ in range(subscriptions):
         _further(keys, writer.id, used)
@@ -366,6 +381,7 @@ def _scene(
             effects=Effects(),  # urgency only
             after_answer=True,  # urgency only
         )  # urgency only
+    quiet(database, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     return writer, str(task), sessions
 
 
@@ -429,9 +445,11 @@ def _bound(figures: dict[str, tuple[list[float], float, float]], report: str) ->
 
 
 @pytest.mark.usefixtures("bound")
-def test_steady_decision_calls_with_nothing_held(keys: Keys, owner: psycopg.Connection[Any]) -> None:
+def test_steady_decision_calls_with_nothing_held(
+    keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
     """STEADY with the figure above every threshold: the rule holds nothing, each call leaves every order as it is."""
-    writer, task, sessions = _scene(keys, owner, FREE_USED)
+    writer, task, sessions = _scene(keys, owner, FREE_USED, migrated_db)
     assert _held(keys, sessions) == 0  # urgency only
     figures = _steady(keys, writer, task, sessions)
     assert _held(keys, sessions) == 0  # urgency only

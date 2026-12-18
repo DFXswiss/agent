@@ -13,6 +13,7 @@ import psycopg
 import pytest
 
 from agent_hub.urgency import signals as urgency_signals
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.urgency.test_timing import (
     CHANGE_READINGS,
@@ -35,11 +36,13 @@ pytestmark = pytest.mark.timing
 
 
 @pytest.mark.usefixtures("bound")
-def test_steady_decision_calls_with_every_session_held(keys: Keys, owner: psycopg.Connection[Any]) -> None:
+def test_steady_decision_calls_with_every_session_held(
+    keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
     """STEADY with the figure below the thresholds of `low` and `normal`: every session is held and stays held in each
     call. Beside it the decision a change of the urgency leaves for after the answer (on the notification worker: no
     call, ADR-1191 section 4, reported, not bound) and the job's pass."""
-    writer, task, sessions = _scene(keys, owner, HELD_USED)
+    writer, task, sessions = _scene(keys, owner, HELD_USED, migrated_db)
     assert _held(keys, sessions) == len(sessions)  # urgency only
     figures = _steady(keys, writer, task, sessions)
     assert _held(keys, sessions) == len(sessions)  # urgency only
@@ -55,13 +58,13 @@ def test_steady_decision_calls_with_every_session_held(keys: Keys, owner: psycop
 
 
 @pytest.mark.usefixtures("bound")
-def test_change_decision_call(keys: Keys, owner: psycopg.Connection[Any]) -> None:
+def test_change_decision_call(keys: Keys, owner: psycopg.Connection[Any], migrated_db: HubDatabase) -> None:
     """CHANGE: the outbox push whose readings (`CHANGE_READINGS`) begin and end a quota wait of every session in turn
     - on the base's own code the order change of every session by that mechanism; with the rule (the figure of
     `HELD_USED`) the request keeps every held order and leaves the end and the beginning of the holds to the decision
     after its answer, so it writes nothing of the rule. One subscription, so the used-up one leaves the sessions none
     to move to."""
-    writer, _task, sessions = _scene(keys, owner, HELD_USED, subscriptions=1)
+    writer, _task, sessions = _scene(keys, owner, HELD_USED, migrated_db, subscriptions=1)
     assert _held(keys, sessions) == len(sessions)  # urgency only
     push_reading, _store = _pushes(keys, writer, sessions, CHANGE_READINGS)
     figures = {f"POST /v1/device/outbox (reading, {len(sessions)} sessions on it)": _writes(keys, push_reading)}

@@ -11,7 +11,7 @@
 // admin), grant workgroup access (optionally with history), remove an explicit access, remove the member - is an item of the row
 // menu and runs through the confirmation dialog ("Saving …", `submitBatch`). Every member can leave (not the last
 // admin). Controls the user's verified rights do not allow are not rendered (section 1.2). The rows are windowed
-// (ADR-086 section 1: at most `MAX_ROWS` rendered, `useRowWindow`).
+// (ADR-086 section 1: at most `MEMBER_MAX_ROWS` rendered, `useRowWindow`).
 import '../../../core/i18n/lazy/members';
 import { type ReactNode, useCallback, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -47,7 +47,7 @@ import { InviteStatuses } from './InviteSection';
 import { NameDialog } from './NameDialog';
 import { givenBy } from '../../names/names';
 import { conversationPath } from '../messages/paths';
-import { useRowWindow } from './lists';
+import { PAGE, useRowWindow } from './lists';
 import { WindowMoves } from './WindowMoves';
 import { Card } from '../../calm/Card';
 import { Page, PageHead } from '../../calm/Page';
@@ -145,6 +145,11 @@ function GrantDialog({ member, state, directory, onClose, org }: GrantDialogProp
     </ActionDialog>
   );
 }
+
+/** The most member rows rendered: a list of heavy rows sets its window from their weight, below the 200 of a plain table
+ *  (ADR-086 section 1, "Weight, not only rows"), so the members page stays within the page budget of 6 000 elements
+ *  (KOR-35) also for an org with many workgroups. */
+export const MEMBER_MAX_ROWS = 2 * PAGE;
 
 /** What the member table needs besides the rows: the viewer's rights, the names, the counts and the actions. */
 export interface MemberTableProps {
@@ -375,7 +380,7 @@ export function MemberList(props: MemberTableProps) {
     return list;
   }, [t, directory, admin, messagesOrg, people, onOpen, onWrite, tasksOf]);
   const sorted = useTableSort(columns, rows, { locale });
-  const window = useRowWindow(sorted.rows);
+  const window = useRowWindow(sorted.rows, MEMBER_MAX_ROWS);
   return (
     <>
       <Card

@@ -1,6 +1,7 @@
 // U-WEB-ui-org-lists (ADR-086 section 1, 06-web.md sections 7.1–7.4): the organization lists at volume – members,
 // workgroups, devices, the open org and device invitations and the platform invitations render only their window
-// (two pages at first, at most `MAX_ROWS`; the heavy device cards one page, `DEVICE_MAX_ROWS`), the chips of a row are bounded with "N more – show", server paging shows
+// (two pages at first, at most `MAX_ROWS`; the heavy member rows two pages, `MEMBER_MAX_ROWS`, and the heavy device
+// cards one page, `DEVICE_MAX_ROWS`), the chips of a row are bounded with "N more – show", server paging shows
 // "Load more", and the rows' memo compares content (`sameValue`).
 import { fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
@@ -15,8 +16,8 @@ import type { MemberRow } from '../../src/core/org/members';
 import type { WorkgroupRow } from '../../src/core/org/workgroups';
 import type { PlatformInviteRow } from '../../src/core/platform/invites';
 import { DEVICE_MAX_ROWS, DeviceList, deviceListRows } from '../../src/ui/screens/devices/DevicesScreen';
-import { MAX_ROWS, sameValue } from '../../src/ui/screens/members/lists';
-import { MemberList } from '../../src/ui/screens/members/MembersScreen';
+import { MAX_ROWS, PAGE, sameValue } from '../../src/ui/screens/members/lists';
+import { MEMBER_MAX_ROWS, MemberList } from '../../src/ui/screens/members/MembersScreen';
 import { InviteList } from '../../src/ui/screens/members/OpenInvites';
 import { PlatformInviteRows } from '../../src/ui/screens/platform-invites/PlatformInvitesScreen';
 import { WorkgroupList } from '../../src/ui/screens/workgroups/WorkgroupsScreen';
@@ -33,6 +34,8 @@ vi.mock('../../src/ui/composer/DeviceChoice', () => ({
 vi.mock('../../src/ui/screens/devices/labels', () => ({ useDeviceNames: () => (id: string) => id }));
 
 const COUNT = 600;
+/** The DOM elements a whole page may hold (ADR-086 section 4, `web/e2e/volume/budget.ts`); one list stays below. */
+const ELEMENT_BUDGET = 6000;
 const ids = (prefix: string, count = COUNT) =>
   Array.from({ length: count }, (_, i) => `${prefix}${String(i).padStart(4, '0')}`);
 const wgs = ids('wg', 20);
@@ -53,11 +56,14 @@ function shown(testId: string) {
   return { rows: list.querySelectorAll(':scope > li').length, total: list.dataset.total, shown: list.dataset.shown };
 }
 
-/** Clicks "more" until the window reached the end of what is loaded. */
+/** Clicks "more" until the window reached the end of what is loaded (one query of the page per click). */
 function showAll(testId: string) {
-  for (let i = 0; i < 20 && screen.queryByTestId(`${testId}.older`) !== null; i += 1) {
-    fireEvent.click(screen.getByTestId(`${testId}.older`));
+  let more = screen.queryByTestId(`${testId}.older`);
+  for (let i = 0; i < 20 && more !== null; i += 1) {
+    fireEvent.click(more);
+    more = screen.queryByTestId(`${testId}.older`);
   }
+  expect(more).toBeNull();
 }
 
 const member = (id: string, i: number): MemberRow => ({
@@ -81,14 +87,23 @@ describe('organization lists at volume', () => {
     const onOpen = vi.fn();
     show(<MemberList rows={ids('u').map(member)} admin directory={directory} onOpen={onOpen} />);
     const items = () => screen.getAllByTestId('members.item');
-    expect(items()).toHaveLength(MAX_ROWS);
-    expect(screen.getByTestId('members.list.below')).toHaveTextContent(`${COUNT - MAX_ROWS} more members – show`);
+    // heavy rows: the members' window is two pages (`MEMBER_MAX_ROWS`, below the table's `MAX_ROWS`), within the page
+    // budget of elements (KOR-35)
+    expect(MEMBER_MAX_ROWS).toBe(2 * PAGE);
+    expect(MEMBER_MAX_ROWS).toBeLessThan(MAX_ROWS);
+    expect(items()).toHaveLength(MEMBER_MAX_ROWS);
+    expect(screen.getByTestId('members.list').querySelectorAll('*').length).toBeLessThan(ELEMENT_BUDGET);
+    expect(screen.getByTestId('members.list.below')).toHaveTextContent(
+      `${COUNT - MEMBER_MAX_ROWS} more members – show`,
+    );
     expect(screen.queryByTestId('members.list.above')).toBeNull();
     for (let i = 0; i < 20 && screen.queryByTestId('members.list.below') !== null; i += 1)
       fireEvent.click(screen.getByTestId('members.list.below'));
-    expect(items()).toHaveLength(MAX_ROWS);
+    expect(items()).toHaveLength(MEMBER_MAX_ROWS);
     expect(items().at(-1)).toHaveAttribute('data-member', `u${String(COUNT - 1).padStart(4, '0')}`);
-    expect(screen.getByTestId('members.list.above')).toHaveTextContent(`${COUNT - MAX_ROWS} members above – show`);
+    expect(screen.getByTestId('members.list.above')).toHaveTextContent(
+      `${COUNT - MEMBER_MAX_ROWS} members above – show`,
+    );
     for (let i = 0; i < 20 && screen.queryByTestId('members.list.above') !== null; i += 1)
       fireEvent.click(screen.getByTestId('members.list.above'));
     const first = items()[0]!;
