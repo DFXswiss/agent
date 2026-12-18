@@ -2781,7 +2781,11 @@
    "/oneOf/1/properties/sessions/items/properties/program/properties/models_allowed/maxItems": "answer",
    "/oneOf/1/properties/sessions/items/properties/program/properties/permitted_kinds/maxItems": "answer",
    "/oneOf/1/properties/mac_bookings/items/properties/holder_seq/anyOf/0/maximum": "integer",
-   "/oneOf/1/properties/mac_bookings/items/properties/minimum_hours/maximum": "setting"
+   "/oneOf/1/properties/mac_bookings/items/properties/minimum_hours/maximum": "setting",
+   "/oneOf/1/properties/test_rule/anyOf/0/properties/exempt/maxItems": "answer",
+   "/oneOf/1/properties/test_rule/anyOf/0/properties/programs/items/maxItems": "answer",
+   "/oneOf/1/properties/test_rule/anyOf/0/properties/programs/maxItems": "answer",
+   "/oneOf/1/properties/test_rule/anyOf/0/properties/valued_options/maxItems": "answer"
   },
   "contracts/api/device-subscriptions-list.response.json": {
    "/properties/subscriptions/maxItems": "open"

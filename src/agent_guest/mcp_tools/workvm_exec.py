@@ -18,10 +18,12 @@ from agent_guest.mcp_tools import _forward
 TOOL = _forward.workvm_tool(
     "workvm_exec",
     "Run a shell command as root in your own Ubuntu work VM: full internet through the platform, install anything "
-    "(apt, pip, npm, ...), build, start services and containers, and run the tests of a private repository (lint, "
-    "prettier, unit and integration tests; a public repository's tests run on GitHub Actions, never in a work VM): "
-    "the command's program name, its exit code, the size of its output and, for a long output, where it stays (the "
-    "work VM, while it lives) are kept and visible to the user; the output itself reaches only you. Obtains a "
+    "(apt, pip, npm, ...), edit, build, lint, format and start services and containers. Tests do not run here: "
+    "run them with request_operation type test.run, a fresh test VM with a copy of your workspace (a public "
+    "repository's tests run on GitHub Actions); the platform may refuse a command that runs a test program such as "
+    "pytest, npm test, go test or make test with params_invalid. The command's program name, its exit code, the "
+    "size of its output and, for a long output, where it stays (the work VM, while it lives) are kept and visible "
+    "to the user; the output itself reaches only you. Obtains a "
     "work VM automatically if you have none (it is temporary: torn down when released, after 30 minutes idle or "
     "when the session ends); while it is still starting, which can take minutes, the answer is state starting and "
     "nothing ran: call again in a minute or follow the start with workvm_status. The workspace is mirrored to "
@@ -30,10 +32,11 @@ TOOL = _forward.workvm_tool(
     "(default and at most 30), continue with workvm_output. Use wait_seconds 0 for long or background work; files "
     "the command creates come back with workvm_sync direction from_vm. A VM is N packages of 1 CPU core, 2 GiB RAM "
     "and 15 GiB disk, N one of 1, 2, 4, 8 or 12 (a VM of 12 cores has 24 GiB RAM): its size is "
-    "the number of cores, from the script the command runs (a comment line 'agent-resources: cpus=8' in its first 20 "
-    "lines, optionally memory=16GiB and disk=120GiB, exactly what the cores give; in a package.json the key "
-    '"agent-resources" next to "scripts", in a Makefile the comment above the target) or from cpus; with both the '
-    "larger number of cores is taken; a call that must start a VM without either gets 1 core. Any other number of "
+    "the number of cores; a call that must start a VM without a size gets 1 core, enough for editing and building, "
+    "so name more only when the work needs it: in the script the command runs (a comment line "
+    "'agent-resources: cpus=N' in its first 20 lines, optionally memory and disk, exactly what the cores give; in a "
+    'package.json the key "agent-resources" next to "scripts", in a Makefile the comment above the target) or with '
+    "cpus; with both the larger number of cores is taken. Any other number of "
     "cores (3, for example), a RAM or disk other than the cores give and a size name (standard, large, xlarge are "
     "gone) are refused at once with vm_size_invalid. A smaller VM is replaced when no job runs in it (its "
     "background processes, services and files only in the VM end, so run the declaring script first); the "
