@@ -241,13 +241,17 @@ function cellClass<T>(column: Column<T>, kit: boolean, menu: boolean, rounded: b
   const align = column.align === 'end' || column.kind === 'num' ? 'md:text-right' : '';
   const base = `min-w-0 align-middle [overflow-wrap:anywhere] md:px-4 md:py-2 ${align}`;
   if (!kit) return `${base} md:border-b md:border-gray-200 ${CELL[column.priority ?? 1]}`;
-  const kind = KIND_CELL[column.kind ?? 'plain'];
-  const beside = column.kind === 'title' && menu ? ` ${TITLE_BESIDE_MENU}` : '';
+  // a title beside the row's menu takes the rest of the first line instead of the whole line (never both bases: the
+  // whole line would win and push the menu down to the second line)
+  const beside = column.kind === 'title' && menu;
+  const kind = beside
+    ? KIND_CELL.title.replace('basis-full', TITLE_BESIDE_MENU)
+    : KIND_CELL[column.kind ?? 'plain'];
   const wide = column.priority === 3 && column.kind !== 'menu' ? ' hidden lg:table-cell' : '';
   const corner = rounded ? ` ${INNER.lastCells}` : '';
   const fill = column.fill === true ? ' md:w-full md:max-w-0' : '';
   // from `md` the hover tint is the cells', so the last row's corners can round it (a row's tint cannot be rounded)
-  return `${base} md:border-b md:border-gray-200 md:group-last:border-b-0 md:group-hover:bg-gray-50 ${kind}${beside}${wide}${corner}${fill}`;
+  return `${base} md:border-b md:border-gray-200 md:group-last:border-b-0 md:group-hover:bg-gray-50 ${kind}${wide}${corner}${fill}`;
 }
 
 export function ResponsiveTable<T>(props: ResponsiveTableProps<T>) {

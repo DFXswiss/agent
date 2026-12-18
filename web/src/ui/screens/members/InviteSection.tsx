@@ -405,7 +405,8 @@ export function InviteStatuses({
   const code = failed ?? list.code;
   const open = rows.filter((row) => row.status !== 'accepted').length;
   return (
-    <Card title={t('members.invites.title')} count={open} testId="members.invites">
+    // the count of what the card lists (every loaded invitation, the accepted ones too), as the prototype's card
+    <Card title={t('members.invites.title')} count={rows.length} testId="members.invites">
       {code !== null && (
         <p role="alert" className="px-4 pb-2 text-sm text-red-800" data-testid="members.invites.error" data-code={code}>
           {error(code).title}

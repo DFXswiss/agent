@@ -314,18 +314,20 @@ export function WgSettingsScreen() {
         </h2>
         <Settings key={wg} org={org} wg={wg} writer={state.canWriteWg(userId, wg)} />
       </section>
+      {/* the prototype's order: repositories, default agent, rights profiles, auto-merge, GitHub account, production
+          logs, DFX support; the Mac booking (no card of the prototype) between the GitHub account and the logs */}
+      <AgentDefaultSection org={org} wg={wg} admin={state.isAdmin(userId)} />
+      <ProfilesSection org={org} wg={wg} writer={state.canWriteWg(userId, wg)} admin={state.isAdmin(userId)} />
+      <AutoMergeSection wg={wg} orgName={directory.orgName} admin={state.isAdmin(userId)} />
       <GithubDefault
         org={org}
         wg={wg}
         orgName={directory.orgName}
         editable={state.isAdmin(userId) || state.canWriteWg(userId, wg)}
       />
-      <AgentDefaultSection org={org} wg={wg} admin={state.isAdmin(userId)} />
-      <ProfilesSection org={org} wg={wg} writer={state.canWriteWg(userId, wg)} admin={state.isAdmin(userId)} />
-      {state.canRelease(userId, wg) && <SupportSection org={org} wg={wg} state={state} directory={directory} />}
-      <AutoMergeSection wg={wg} orgName={directory.orgName} admin={state.isAdmin(userId)} />
       <MacBookingSection wg={wg} writer={state.canWriteWg(userId, wg)} />
       <ProductionLogsSection wg={wg} admin={state.isAdmin(userId)} />
+      {state.canRelease(userId, wg) && <SupportSection org={org} wg={wg} state={state} directory={directory} />}
     </Page>
   );
 }

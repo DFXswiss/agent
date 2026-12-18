@@ -614,23 +614,38 @@ function useAuditColumns(org: string, now: () => number): readonly Column<AuditI
         kind: 'extra',
         sortable: true,
         sortValue: (item) => item.actor ?? t(`audit.actor.${item.row.actor_kind}`),
-        cell: (item) => (
-          <span className="flex min-w-0 flex-col">
-            <span data-testid="audit.row.actor" data-actor-kind={item.row.actor_kind}>
-              {item.actor ?? t(`audit.actor.${item.row.actor_kind}`)}
-            </span>
-            {item.agent !== undefined && (
-              <span className="text-xs text-gray-600" data-testid="audit.row.agent">
-                {item.agent === null ? t('audit.row.by-unknown-agent') : t('audit.row.by-agent', { name: item.agent })}
+        // one line: the actor (and the agent marker) cut at the column's width, the whole text on hover
+        cell: (item) => {
+          const actor = item.actor ?? t(`audit.actor.${item.row.actor_kind}`);
+          const agent =
+            item.agent === undefined
+              ? null
+              : item.agent === null
+                ? t('audit.row.by-unknown-agent')
+                : t('audit.row.by-agent', { name: item.agent });
+          return (
+            <span
+              className="block min-w-0 truncate whitespace-nowrap md:max-w-[16rem]"
+              title={agent === null ? actor : `${actor} · ${agent}`}
+            >
+              <span data-testid="audit.row.actor" data-actor-kind={item.row.actor_kind}>
+                {actor}
               </span>
-            )}
-          </span>
-        ),
+              {agent !== null && (
+                <span className="text-xs text-gray-600" data-testid="audit.row.agent">
+                  {` · ${agent}`}
+                </span>
+              )}
+            </span>
+          );
+        },
       },
       {
         id: 'target',
         header: t('audit.column.target'),
         kind: 'extra',
+        // the column that takes the width the others leave: its one line is cut there, the table never widens the page
+        fill: true,
         cell: (item) => {
           const { row } = item;
           const task = row.task_id;

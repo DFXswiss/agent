@@ -494,19 +494,16 @@ export function PullRow({
       <div className={`${TABLE_ROW} ${PULL_GRID}`} {...attributes}>
         <div className={`${CELL_TITLE} flex flex-col gap-1`}>
           <PullName pull={pull} url={urlOf(display)} title={null} />
+          {/* the row opens its dialog: the title is its target; without a title the whole row is, with no word of its own */}
           <button
             type="button"
-            className={ROW_DETAILS}
+            className={rowTitle !== null ? ROW_DETAILS : ROW_TARGET}
             aria-haspopup="dialog"
             aria-label={t('pulls.details.of', { name: label })}
             onClick={() => setDetail(true)}
             data-testid="pulls.details.toggle"
           >
-            {rowTitle !== null ? (
-              <span data-testid="pulls.title">{rowTitle}</span>
-            ) : (
-              <span className="font-normal text-gray-700">{t('pulls.details')}</span>
-            )}
+            {rowTitle !== null && <span data-testid="pulls.title">{rowTitle}</span>}
           </button>
           <div className="relative z-[1] flex min-w-0 flex-col gap-1 empty:hidden">{notes}</div>
         </div>
@@ -596,6 +593,9 @@ const TABLE_ROW = 'relative flex min-w-0 flex-wrap items-start gap-x-4 gap-y-1 m
 const ROW_DETAILS =
   'min-h-11 min-w-0 self-start text-left text-sm font-semibold text-gray-900 [overflow-wrap:anywhere] hover:underline ' +
   'after:absolute after:inset-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:min-h-0';
+/** The row as the target of a row without a title: the whole row, no line of its own. */
+const ROW_TARGET =
+  'absolute inset-0 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
 /** The columns: pull request, state, checks, task, author, updated, the row's menu. */
 export const PULL_GRID =
   'md:grid-cols-[minmax(0,2.2fr)_minmax(0,1.3fr)_minmax(0,1.1fr)_minmax(0,1.4fr)_minmax(0,1.1fr)_minmax(0,1fr)_2.75rem]';

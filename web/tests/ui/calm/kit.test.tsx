@@ -124,6 +124,8 @@ describe('the card table', () => {
     // the title: the first line beside the menu; the menu at its top right; status and time on the second line
     expect(cell(row, 'name').className).toContain('order-1');
     expect(cell(row, 'name').className).toContain('basis-[calc(100%-44px-8px)]');
+    // never also the whole line, which would win and push the menu to the second line
+    expect(cell(row, 'name').className).not.toMatch(/\bbasis-full\b/);
     expect(cell(row, 'menu').className).toContain('order-2');
     expect(cell(row, 'menu').className).toContain('ml-auto');
     expect(cell(row, 'state').className).toContain('order-3');

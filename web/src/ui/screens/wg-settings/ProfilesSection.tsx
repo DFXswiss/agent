@@ -72,25 +72,38 @@ export function ProfilesSection({
                 id: 'name',
                 header: t('profiles.name'),
                 kind: 'title',
-                cell: (item) => <span className="font-medium">{item.name}</span>,
+                // one line each: the short cells keep their words whole, the operations take the rest of the width and
+                // are cut with the whole list on hover
+                cell: (item) => <span className="whitespace-nowrap font-medium">{item.name}</span>,
               },
               {
                 id: 'scope',
                 header: t('profiles.scope'),
                 kind: 'status',
-                cell: (item) => <span className="text-sm">{t(`profiles.scope.${item.scope}`)}</span>,
+                cell: (item) => <span className="whitespace-nowrap text-sm">{t(`profiles.scope.${item.scope}`)}</span>,
               },
               {
                 id: 'reads',
                 header: t('profiles.reads'),
                 kind: 'extra',
-                cell: (item) => <span className="text-sm text-gray-600">{t(`profiles.reads.${item.reads}`)}</span>,
+                cell: (item) => (
+                  <span className="whitespace-nowrap text-sm text-gray-600">{t(`profiles.reads.${item.reads}`)}</span>
+                ),
               },
               {
                 id: 'operations',
                 header: t('profiles.operations'),
                 kind: 'extra',
-                cell: (item) => <span className="text-sm text-gray-600">{item.operations.join(', ')}</span>,
+                fill: true,
+                cell: (item) => (
+                  <span
+                    className="block truncate text-sm text-gray-600"
+                    title={item.operations.join(', ')}
+                    data-testid="wg-settings.profile.operations"
+                  >
+                    {item.operations.join(', ')}
+                  </span>
+                ),
               },
               {
                 id: 'menu',
