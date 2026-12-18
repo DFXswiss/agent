@@ -515,6 +515,17 @@ class ShotsSeeder(V.Seeder):  # type: ignore[misc,name-defined]
                 if kind == "tree":
                     self.chat(org, wg, task, main, owner, title, created, 3)
                     info["deep"] = self.tree(org, wg, task, owner.id, main, created)
+                    # its own pull request and the operations of its sessions (tabs "Pull requests", "Operations")
+                    self.link_pr(org, wg, task, main, "northwind/web", 418, None, moment)
+                    for offset, (kind_, params, result) in enumerate((
+                        ("github.checkout", {"repo": "northwind/web", "ref": "develop"}, {"commit_sha": "a" * 40}),
+                        ("subagent.request", {"purpose": "Run the unit tests"}, {"session_id": main}),
+                        ("github.commit", {"repo": "northwind/web", "branch": "virtual-rows"}, {"commit_sha": "b" * 40}),
+                        ("github.create_pull_request", {"repo": "northwind/web", "head": "virtual-rows",
+                                                        "base": "develop"}, {"number": 418}),
+                    )):  # fmt: skip
+                        self.operation(org, wg, task, main, kind_, params, result,
+                                       created + timedelta(minutes=3 + offset * 5))  # fmt: skip
                 else:
                     self.chat(org, wg, task, main, owner, title, created, 1)
             elif kind == "failed":
@@ -532,6 +543,7 @@ class ShotsSeeder(V.Seeder):  # type: ignore[misc,name-defined]
                     self.operation(org, wg, task, main, QUESTIONS[kind], {"question": extra["text"]}, {"asked": True},
                                    now() + timedelta(seconds=1))  # fmt: skip
             made.append((task, info))
+            self.kinds = {**getattr(self, "kinds", {}), task: "working" if kind == "tree" else kind}
             if kind == "merge":
                 self.link_pr(org, wg, task, info["session"], extra["repo"], extra["number"], None, moment)
             elif kind in ("done_today", "done") and len(made) % 2 == 0:
@@ -766,6 +778,36 @@ class ShotsSeeder(V.Seeder):  # type: ignore[misc,name-defined]
             append_audits(connection, kept)
 
     # --- follow-up routes with invented texts ---
+
+    MINE = {"merge": 2, "question": 2, "approval": 1, "working": 3, "result": 2, "unstarted": 1}
+    """How many open tasks of each kind become the joined user's own (Home: "Waiting for you", "My tasks")."""
+
+    def joined(self, user_id: str) -> Json:
+        """The base class's follow-up, then some open tasks of every kind handed to the joined user (owner and person),
+        their records derived again at the time of their last change."""
+        answer = super().joined(user_id)
+        assert self.org is not None
+        with self.pool.connection() as connection, connection.transaction():
+            rows = connection.execute(
+                "SELECT t.id FROM hub.task t WHERE t.org_id = %s AND t.state <> 'closed' ORDER BY t.id", (self.org.id,)
+            ).fetchall()
+        kinds = getattr(self, "kinds", {})
+        taken: dict[str, int] = {}
+        mine = []
+        for (task,) in rows:
+            kind = kinds.get(str(task))
+            if kind in self.MINE and taken.get(kind, 0) < self.MINE[kind]:
+                taken[kind] = taken.get(kind, 0) + 1
+                mine.append(str(task))
+        with self.pool.connection() as connection, connection.transaction():
+            connection.execute(
+                "UPDATE hub.task SET owner_id = %s, assignee_id = %s WHERE id = ANY(%s::uuid[])", (user_id, user_id, mine)
+            )
+            connection.execute(
+                "UPDATE hub.session SET owner_id = %s WHERE task_id = ANY(%s::uuid[])", (user_id, mine)
+            )
+        self.refresh_all_tasks(mine)
+        return answer
 
     def direct_messages(self, user_id: str, count: int) -> None:
         org = self.org

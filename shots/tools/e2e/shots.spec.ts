@@ -37,6 +37,7 @@ const MAX_HEIGHT = 7000;
 
 interface Seed {
   readonly org: string;
+  readonly wg: string;
   readonly big_task: string;
   readonly big_session: string;
   readonly tasks: Record<string, string>;
@@ -94,8 +95,10 @@ const tab =
   (name: string): Prep =>
   async (page) => {
     const exact = new RegExp(`^\\s*${name}\\s*(\\d+)?\\s*$`, 'i');
+    // the page's own tabs (inside main), never the section's tab bar above it ("Pull requests" is in both)
+    const scope = page.locator('main').first();
     for (const role of ['tab', 'link', 'button'] as const) {
-      const found = page.getByRole(role, { name: exact }).filter({ visible: true }).first();
+      const found = scope.getByRole(role, { name: exact }).filter({ visible: true }).first();
       if ((await found.count()) > 0) {
         await found.click({ timeout: 5000 });
         await page.waitForTimeout(1200);
@@ -157,6 +160,14 @@ const openLabel: Prep = async (page) =>
     '[data-testid*="label" i] button',
   ]);
 
+const openAccountMenu: Prep = async (page) =>
+  clickFirst(page, [
+    '#account-btn',
+    'button[aria-label*="Account" i]',
+    'header button[aria-haspopup="menu"]:last-of-type',
+    'header button:has(svg):right-of(:text("Live"))',
+  ]);
+
 const openConfirm: Prep = async (page) => {
   // the remove action of the second member (the first is the user itself): a button of its own, or in its row menu
   const direct = page.locator('button:has-text("Remove")').filter({ visible: true });
@@ -182,7 +193,20 @@ const SHOTS: readonly Shot[] = [
   // the Tasks table with an active sort (the prototype sorts with its Sort select)
   { id: 'tasks-sorted', app: (s) => o(s, '/tasks/all'), proto: '#/o/dfx/tasks/all', prep: sortTasks, reduced: true },
   { id: 'task-details', app: (s) => o(s, `/t/${s.big_task}`), proto: '#/o/dfx/t/t1661' },
-  ...['Chat', 'Sessions', 'Pull requests', 'CI', 'Operations', 'Consumption', 'Costs', 'History'].map(
+  ...[
+    'Claude Code',
+    'Chat',
+    'Sessions',
+    'Pull requests',
+    'CI',
+    'Operations',
+    'Consumption',
+    'Costs',
+    'People',
+    'Whiteboard',
+    'History',
+    'Audit',
+  ].map(
     (name): Shot => ({
       id: `task-${name.toLowerCase().replace(/ /g, '-')}`,
       app: (s) => o(s, `/t/${s.big_task}`),
@@ -214,6 +238,19 @@ const SHOTS: readonly Shot[] = [
   { id: 'notifications', app: () => '/notifications', proto: '#/notifications' },
   { id: 'settings-account', app: () => '/settings', proto: '#/settings' },
   { id: 'settings-preferences', app: () => '/settings/preferences', proto: '#/settings/preferences' },
+  { id: 'settings-connections', app: () => '/settings/connections', proto: '#/settings/connections' },
+  { id: 'settings-vault', app: () => '/settings/connections/vault', proto: '#/settings/connections/vault' },
+  { id: 'security', app: () => '/security', proto: '#/security' },
+  { id: 'repos', app: (s) => o(s, '/repos'), proto: '#/o/dfx/repos' },
+  { id: 'platform-invites', app: () => '/platform/invites', proto: '#/platform/invites' },
+  { id: 'github-accounts', app: (s) => o(s, '/github'), proto: '#/o/dfx/github' },
+  { id: 'wg-settings', app: (s) => o(s, `/w/${s.wg}/settings`), proto: '#/o/dfx/w/standard/settings' },
+  { id: 'milestones', app: (s) => o(s, '/milestones'), proto: '#/o/dfx/milestones' },
+  { id: 'monitors', app: () => '/monitors', proto: '#/monitors' },
+  { id: 'messages', app: (s) => o(s, '/messages'), proto: '#/o/dfx/messages' },
+  { id: 'whiteboard', app: (s) => o(s, '/whiteboard'), proto: '#/o/dfx/whiteboard' },
+  { id: 'support', app: () => '/support', proto: '#/support' },
+  { id: 'account-menu', app: (s) => o(s), proto: '#/o/dfx', prep: openAccountMenu, reduced: true },
   // Home as the design draws it: the hub's start page of net free switched off (it is on in production)
   { id: 'home-net-free-off', app: (s) => o(s), proto: '#/o/dfx', netFreeOff: true },
 ];
