@@ -50,7 +50,7 @@ def request(**changes: Any) -> dict[str, Any]:
         "number": 42,
         "base": "develop",
         "head_sha": HEAD,
-        "actor_kind": "person",
+        "actor_kind": "user",
         "actor_id": uuid7(),
         "origin": "api",
         "state": "queued",
@@ -67,7 +67,7 @@ def event(**changes: Any) -> dict[str, Any]:
     found: dict[str, Any] = {
         "at": TIME,
         "state": "queued",
-        "actor_kind": "person",
+        "actor_kind": "user",
         "actor_id": uuid7(),
         "reason": None,
         "attempt": None,
@@ -149,7 +149,8 @@ def test_every_command_ends_while_the_switch_is_off(tool: Tool, hub: HubFake, ac
 def test_request_confirms_the_hubs_row_then_asks_the_hub(tool: Tool, hub: HubFake, wg: str, pull_path: str) -> None:
     stored = request()
     serve(hub, "GET", pull_path, 200, row())
-    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 201, {"request": stored})
+    # ADR-1660 answers the request itself
+    serve(hub, "POST", f"/v1/workgroups/{wg}/merge-requests", 201, stored)
     shown = tool.run("merge", "target", "https://github.com/DFXswiss/agent/pull/42", "--wg", wg)[1]
     assert shown["target"] == {
         "repo": "dfxswiss/agent",
@@ -355,10 +356,21 @@ def test_follow_ends_at_its_timeout_while_the_request_waits(
         assert tool.run("merge", "show", waiting["id"], "--wg", wg, *argv)[1]["error"] == "invalid_argument"
 
 
+def test_show_on_a_hub_without_the_route_of_one_request(tool: Tool, hub: HubFake, wg: str) -> None:
+    # ADR-1660 as first built has no route of one request: the request comes from the list, without a history
+    mine = request(state="refused", reason="stale_head")
+    serve(hub, "GET", f"/v1/workgroups/{wg}/merge-requests", 200, {"requests": [request(), mine], "cut": False})
+    found = tool.run("merge", "show", mine["id"], "--wg", wg)[1]
+    assert (found["request"], found["history"]) == (mine, None)
+    found = tool.run("merge", "show", uuid7(), "--wg", wg)[1]
+    assert (found["error"], found["hub_error"]) == ("hub_refused", "not_found")
+
+
 def test_cancel(tool: Tool, hub: HubFake, wg: str) -> None:
     running = request(state="running", cancel_requested=True)
     path = f"/v1/workgroups/{wg}/merge-requests/{running['id']}/cancel"
-    serve(hub, "POST", path, 200, {"request": running})
+    # ADR-1660 answers the request itself
+    serve(hub, "POST", path, 200, running)
     assert tool.run("merge", "cancel", running["id"], "--wg", wg)[1]["request"] == running
     assert bodies(hub, "POST", "/cancel") == [{}]
     serve(hub, "POST", path, 403, {"error": "forbidden"})
@@ -465,6 +477,7 @@ def test_freeze_is_shown_and_set(tool: Tool, hub: HubFake, account: User, wg: st
     assert tool.run("merge", "freeze", "--org", org, "--on", "--reason", "incident")[1]["freeze"] == frozen
     assert bodies(hub, "PUT", "/merge-freeze") == [{"frozen": True, "reason": "incident"}]
     assert tool.run("merge", "freeze", "--org", org, "--reason", "why")[1]["error"] == "invalid_argument"
+    assert tool.run("merge", "freeze", "--org", org, "--on", "--reason", "x" * 201)[1]["error"] == "invalid_argument"
     serve(hub, "GET", path, 200, {"frozen": "yes"})
     assert tool.run("merge", "freeze", "--org", org)[1]["reason"] == "response_invalid"
 

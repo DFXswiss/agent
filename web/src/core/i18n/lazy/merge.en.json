@@ -38,6 +38,7 @@
   "progress.live": "Updated live while the request waits or runs.",
   "history": "Decision history",
   "history.empty": "No decision yet.",
+  "history.unavailable": "The hub does not serve the decision history of a request yet; the state and reason above are its current ones.",
   "history.by.person": "{name}",
   "history.by.hub": "the hub",
   "history.attempt": "attempt {attempt}",

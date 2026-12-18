@@ -132,11 +132,22 @@ export async function listRequests(context: Client, wg: string): Promise<Request
 
 export interface RequestDetail {
   readonly request: MergeRequest;
-  readonly history: readonly MergeEvent[];
+  /** The decision history, oldest first; null on a hub without the route of one request (ADR-1660 as first built). */
+  readonly history: readonly MergeEvent[] | null;
 }
 
+/** One request with its decision history; on a hub without the route of one request (`404 not_found`), the request
+ *  from the workgroup's list and no history. */
 export async function showRequest(context: Client, wg: string, id: string): Promise<RequestDetail> {
-  const answer = await context.client.request('GET', `${requests(wg)}/${enc(id)}`);
+  let answer: unknown;
+  try {
+    answer = await context.client.request('GET', `${requests(wg)}/${enc(id)}`);
+  } catch (caught) {
+    if (!(caught instanceof HubError) || caught.code !== 'not_found') throw caught;
+    const listed = (await listRequests(context, wg)).requests.find((item) => item.id === id);
+    if (listed === undefined) throw caught;
+    return { request: listed, history: null };
+  }
   if (!isRecord(answer) || !isMergeRequest(answer.request) || answer.request.id !== id) return invalid();
   if (!Array.isArray(answer.history) || !answer.history.every(isMergeEvent)) return invalid();
   return { request: answer.request, history: answer.history };

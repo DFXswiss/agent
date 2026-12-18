@@ -224,14 +224,6 @@
         "prd": false,
         "local": true
       }
-    },
-    "merge_requests": {
-      "environments": {
-        "dev": false,
-        "stg": false,
-        "prd": false,
-        "local": false
-      }
     }
   }
 }

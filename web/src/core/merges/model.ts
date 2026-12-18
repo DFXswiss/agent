@@ -8,7 +8,7 @@ export const LIVE_STATES = ['queued', 'running'] as const;
 export const ENDED_STATES = ['merged', 'refused', 'failed', 'cancelled'] as const;
 export const REQUEST_STATES = [...LIVE_STATES, ...ENDED_STATES] as const;
 export type RequestState = (typeof REQUEST_STATES)[number];
-export const ACTORS = ['person', 'hub'] as const;
+export const ACTORS = ['user', 'hub'] as const;
 export const ORIGINS = ['api', 'auto_merge', 'merge_order', 'coordinator'] as const;
 /** The release bases of ADR-1660 section 1: a request into one and a grant for one are confirmed as a release. */
 export const RELEASE_BASES: readonly string[] = ['staging', 'main'];
@@ -84,7 +84,7 @@ export function isMergeRequest(value: unknown): value is MergeRequest {
     isSha(value.head_sha) &&
     oneOf(ACTORS, actor) &&
     // a person's request names the person, the hub's names none
-    (actor === 'person' ? isId(value.actor_id) : value.actor_id === null) &&
+    (actor === 'user' ? isId(value.actor_id) : value.actor_id === null) &&
     oneOf(ORIGINS, value.origin) &&
     oneOf(REQUEST_STATES, value.state) &&
     orNull(value.reason, isCode) &&
@@ -114,7 +114,7 @@ export function isMergeEvent(value: unknown): value is MergeEvent {
     isTime(value.at) &&
     oneOf(REQUEST_STATES, value.state) &&
     oneOf(ACTORS, actor) &&
-    (actor === 'person' ? isId(value.actor_id) : value.actor_id === null) &&
+    (actor === 'user' ? isId(value.actor_id) : value.actor_id === null) &&
     orNull(value.reason, isCode) &&
     (value.attempt === null || value.attempt === undefined || Number.isSafeInteger(value.attempt))
   );
@@ -165,11 +165,14 @@ export function isMergeFreeze(value: unknown): value is MergeFreeze {
   if (!isRecord(value) || typeof value.frozen !== 'boolean') return false;
   const reason = value.reason ?? null;
   return (
-    (reason === null || (typeof reason === 'string' && reason.length <= 500)) &&
+    (reason === null || (typeof reason === 'string' && reason.length >= 1 && reason.length <= FREEZE_REASON_MAX)) &&
     orNull(value.set_by ?? null, isId) &&
     orNull(value.set_at ?? null, isTime)
   );
 }
+
+/** The longest reason of a freeze (`merge_freeze.reason` of ADR-1660 section 6). */
+export const FREEZE_REASON_MAX = 200;
 
 /** Whether a request still waits or runs (the live progress reads it again). */
 export const isLive = (request: Pick<MergeRequest, 'state'>): boolean =>

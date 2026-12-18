@@ -38,6 +38,7 @@
   "progress.live": "Wird laufend aktualisiert, solange die Anfrage wartet oder läuft.",
   "history": "Entscheidungsverlauf",
   "history.empty": "Noch keine Entscheidung.",
+  "history.unavailable": "Der Hub liefert den Entscheidungsverlauf einer Anfrage noch nicht; Stand und Grund oben sind die aktuellen.",
   "history.by.person": "{name}",
   "history.by.hub": "der Hub",
   "history.attempt": "Versuch {attempt}",

@@ -45,7 +45,7 @@ const request = (t: TaskWorld, changes: Record<string, unknown> = {}) => ({
   number: 42,
   base: 'develop',
   head_sha: HEAD,
-  actor_kind: 'person',
+  actor_kind: 'user',
   actor_id: t.me.id,
   origin: 'api',
   state: 'queued',
@@ -100,7 +100,7 @@ describe('merge through the hub', () => {
     });
     t.client.on(`GET ${requestsPath(t)}/${REQUEST_ID}`, () => ({
       request: stored,
-      history: [{ at: TIME, state: 'queued', actor_kind: 'person', actor_id: t.me.id, reason: null, attempt: null }],
+      history: [{ at: TIME, state: 'queued', actor_kind: 'user', actor_id: t.me.id, reason: null, attempt: null }],
     }));
     renderSection(t);
     const section = await screen.findByRole('region', { name: 'Merge through the hub' });

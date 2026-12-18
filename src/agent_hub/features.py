@@ -169,10 +169,6 @@ TESTS_IN_RUN_VM = "tests_in_run_vm"
 the device state names the rule `test_rule`, and the runner refuses a `workvm_exec` of a command the rule names with
 `params_invalid` and a pointer to `test.run`. Off, the device state names `test_rule` null and the runner checks
 nothing. No route is behind it."""
-MERGE_REQUESTS = "merge_requests"
-"""Merge requests to the hub and scoped merge policies (contracts/changes/HUB-MERGE-REQUESTS.md, the hub-only merge
-series): the merge views of the web client and the `merge` commands of the agent tool, and the hub's routes of them.
-Off, the clients show and ask nothing of it; the merges of ADR-695 and ADR-1433 work as before."""
 FEATURES = (
     WORK_MANAGEMENT,
     DEVICE_RETIREMENT,
@@ -202,7 +198,6 @@ FEATURES = (
     OPEN_PULL_GUARD,
     PULL_SUPERVISION,
     TESTS_IN_RUN_VM,
-    MERGE_REQUESTS,
 )
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(

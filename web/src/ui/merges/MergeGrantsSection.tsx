@@ -9,7 +9,7 @@
 // A grant for a release base (`staging`, `main`) is a release grant, said so beside the form.
 import { useCallback, useEffect, useId, useState } from 'react';
 import { type GrantList, listGrants, loadFreeze, revokeGrant, setFreeze, setGrant } from '../../core/merges/api';
-import { isBranch, isReleaseBase, type MergeFreeze, type MergeGrant } from '../../core/merges/model';
+import { FREEZE_REASON_MAX, isBranch, isReleaseBase, type MergeFreeze, type MergeGrant } from '../../core/merges/model';
 import { requestErrorCode } from '../../core/requests/client';
 import { TimeLabel } from '../calm/TimeLabel';
 import { useI18n } from '../i18n';
@@ -214,7 +214,7 @@ function Freeze({ org, manage }: { readonly org: string; readonly manage: boolea
               id={`${id}-reason`}
               className={FIELD}
               value={reason}
-              maxLength={500}
+              maxLength={FREEZE_REASON_MAX}
               onChange={(event) => setReason(event.target.value)}
               data-testid="merge.freeze.reason.input"
             />

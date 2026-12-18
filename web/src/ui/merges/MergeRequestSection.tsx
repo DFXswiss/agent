@@ -113,7 +113,7 @@ function HistoryRow({ event, org }: { readonly event: MergeEvent; readonly org: 
   const { t } = useI18n();
   const directory = useDirectory(org, true);
   const who =
-    event.actor_kind === 'hub'
+    event.actor_kind !== 'user'
       ? t('merge.history.by.hub')
       : t('merge.history.by.person', { name: knownPersonName(t, directory, event.actor_id) ?? event.actor_id! });
   return (
@@ -179,7 +179,11 @@ function Current({
       )}
       {live && <p className="text-xs text-gray-700">{t('merge.progress.live')}</p>}
       <h4 className="text-sm font-semibold">{t('merge.history')}</h4>
-      {history.length === 0 ? (
+      {history === null ? (
+        <p className="text-sm text-gray-700" data-testid="merge.history.unavailable">
+          {t('merge.history.unavailable')}
+        </p>
+      ) : history.length === 0 ? (
         <p className="text-sm text-gray-700">{t('merge.history.empty')}</p>
       ) : (
         <ol className="flex flex-col gap-1 text-sm" data-testid="merge.history">

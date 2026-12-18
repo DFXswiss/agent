@@ -51,7 +51,7 @@ RELEASE_BASES = frozenset({"staging", "main"})
 LIVE = ("queued", "running")
 ENDED = ("merged", "refused", "failed", "cancelled")
 STATES = (*LIVE, *ENDED)
-ACTORS = ("person", "hub")
+ACTORS = ("user", "hub")
 ORIGINS = ("api", "auto_merge", "merge_order", "coordinator")
 FOLLOW_SECONDS = 5.0
 FOLLOW_DEFAULT = 600
@@ -62,6 +62,8 @@ KEY = re.compile(r"[A-Za-z0-9_-]{8,64}")
 REPO = re.compile(r"[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}")
 BRANCH = re.compile(r"[A-Za-z0-9._/-]{1,255}")
 TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z")
+FREEZE_REASON_MAX = 200
+"""The longest reason of a freeze (`merge_freeze.reason` of ADR-1660 section 6)."""
 CONFLICT_REASONS = ("stale_head", "base_mismatch", "not_open", "frozen", "duplicate", "idempotency_mismatch")
 
 SLEEP: Callable[[float], None] = time.sleep
@@ -157,7 +159,7 @@ def request_of(answer: object) -> dict[str, Any]:
         and _is_sha(get("head_sha"))
         and actor in ACTORS
         # a person's request names the person, the hub's names none
-        and (_is_id(get("actor_id")) if actor == "person" else get("actor_id") is None)
+        and (_is_id(get("actor_id")) if actor == "user" else get("actor_id") is None)
         and get("origin") in ORIGINS
         and get("state") in STATES
         and (get("reason") is None or _is_code(get("reason")))
@@ -183,7 +185,7 @@ def event_of(answer: object) -> dict[str, Any]:
         _is_time(get("at"))
         and get("state") in STATES
         and actor in ACTORS
-        and (_is_id(get("actor_id")) if actor == "person" else get("actor_id") is None)
+        and (_is_id(get("actor_id")) if actor == "user" else get("actor_id") is None)
         and (get("reason") is None or _is_code(get("reason")))
         and (get("attempt") is None or (isinstance(get("attempt"), int) and not isinstance(get("attempt"), bool)))
     )
@@ -224,7 +226,7 @@ def freeze_of(answer: object) -> dict[str, Any]:
         raise unverified("response_invalid")
     get = answer.get
     reason = get("reason")
-    if not (reason is None or (isinstance(reason, str) and len(reason) <= 500)):
+    if not (reason is None or (isinstance(reason, str) and 1 <= len(reason) <= FREEZE_REASON_MAX)):
         raise unverified("response_invalid")
     if not (get("set_by") is None or _is_id(get("set_by"))) or not (get("set_at") is None or _is_time(get("set_at"))):
         raise unverified("response_invalid")
@@ -321,7 +323,16 @@ def merge_list(account: Account, wg: str) -> dict[str, Any]:
 def _shown(account: Account, wg: str, request: str) -> dict[str, Any]:
     if not is_uuid7(request):
         raise PlatformError("invalid_argument", reason="request")
-    answer = call(account, "GET", f"{_requests(wg)}/{segment(request)}")
+    try:
+        answer = call(account, "GET", f"{_requests(wg)}/{segment(request)}")
+    except PlatformError as error:
+        if error.fields.get("hub_error") != "not_found":
+            raise
+        # a hub without the route of one request (ADR-1660 as first built): the request from the list, no history
+        listed = [item for item in merge_list(account, wg)["requests"] if item["id"] == request]
+        if not listed:
+            raise
+        return {"wg_id": wg, "request": listed[0], "history": None}
     found = request_of(answer.get("request"))
     history = answer.get("history")
     if found["id"] != request or not isinstance(history, list):
@@ -399,7 +410,7 @@ def merge_freeze(account: Account, org: str, *, frozen: bool | None, reason: str
     """The organization's merge freeze: shown, or set with `frozen` (ADR-1660 section 6)."""
     if not is_uuid7(org):
         raise PlatformError("invalid_argument", reason="org")
-    if reason is not None and (frozen is None or not 1 <= len(reason) <= 500):
+    if reason is not None and (frozen is None or not 1 <= len(reason) <= FREEZE_REASON_MAX):
         raise PlatformError("invalid_argument", reason="freeze_reason")
     path = f"/v1/orgs/{segment(org)}/merge-freeze"
     if frozen is None:
@@ -581,4 +592,4 @@ def register(tree: Tree) -> None:
     switch = sub.add_mutually_exclusive_group()
     switch.add_argument("--on", action="store_true", help="freeze every merge of the organization at once")
     switch.add_argument("--off", action="store_true", help="thaw: queued requests go on")
-    sub.add_argument("--reason", help="with --on or --off: why, shown to the members (at most 500 characters)")
+    sub.add_argument("--reason", help=f"with --on or --off: why, shown to the members (at most {FREEZE_REASON_MAX} characters)")

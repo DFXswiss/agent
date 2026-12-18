@@ -41,7 +41,7 @@ const request = (changes: Partial<Record<keyof MergeRequest, unknown>> & Record<
   number: 42,
   base: 'develop',
   head_sha: HEAD,
-  actor_kind: 'person',
+  actor_kind: 'user',
   actor_id: PERSON,
   origin: 'api',
   state: 'queued',
@@ -106,7 +106,7 @@ describe('forms', () => {
   it('reads events, grants and the freeze', () => {
     const event = { at: TIME, state: 'refused', actor_kind: 'hub', actor_id: null, reason: 'stale_head', attempt: 1 };
     expect(isMergeEvent(event)).toBe(true);
-    expect(isMergeEvent({ ...event, actor_kind: 'person' })).toBe(false);
+    expect(isMergeEvent({ ...event, actor_kind: 'user' })).toBe(false);
     expect(isMergeGrant(grant())).toBe(true);
     expect(isMergeGrant(grant({ base: 'main', release: true }))).toBe(true);
     expect(isMergeGrant(grant({ release: true }))).toBe(false);
@@ -168,9 +168,7 @@ describe('calls', () => {
 
   it('lists, shows and cancels requests', async () => {
     const client = new FakeClient();
-    const history = [
-      { at: TIME, state: 'queued', actor_kind: 'person', actor_id: PERSON, reason: null, attempt: null },
-    ];
+    const history = [{ at: TIME, state: 'queued', actor_kind: 'user', actor_id: PERSON, reason: null, attempt: null }];
     client.on(`GET /v1/workgroups/${WG}/merge-requests`, () => ({ requests: [request()], cut: false }));
     client.on(`GET /v1/workgroups/${WG}/merge-requests/${ID}`, () => ({ request: request(), history }));
     client.on(`POST /v1/workgroups/${WG}/merge-requests/${ID}/cancel`, () => ({
@@ -183,6 +181,17 @@ describe('calls', () => {
     await expect(listRequests(context(client), WG)).rejects.toThrow('unavailable');
     client.on(`GET /v1/workgroups/${WG}/merge-requests/${ID}`, () => ({ request: request(), history: 'x' }));
     await expect(showRequest(context(client), WG, ID)).rejects.toThrow('unavailable');
+  });
+
+  it('shows a request from the list, without history, on a hub without the route of one request', async () => {
+    const client = new FakeClient();
+    client.on(`GET /v1/workgroups/${WG}/merge-requests`, () => ({ requests: [request()], cut: false }));
+    expect(await showRequest(context(client), WG, ID)).toEqual({ request: request(), history: null });
+    // the answer of ADR-1660 is the request itself
+    client.on(`POST /v1/workgroups/${WG}/merge-requests/${ID}/cancel`, () => request({ state: 'cancelled' }));
+    expect((await cancelRequest(context(client), WG, ID)).state).toBe('cancelled');
+    client.on(`GET /v1/workgroups/${WG}/merge-requests`, () => ({ requests: [], cut: false }));
+    await expect(showRequest(context(client), WG, ID)).rejects.toThrow('not_found');
   });
 
   it('lists, sets and revokes grants and sets the freeze', async () => {
