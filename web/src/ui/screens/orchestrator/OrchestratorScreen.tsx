@@ -46,7 +46,10 @@ import { useStore } from '../../hooks/useStore';
 import { APP_START, startTarget } from '../login/StartRedirect';
 import { TaskScreen } from '../task/TaskScreen';
 import '../../../core/i18n/lazy/hosted';
-import { PAGE } from '../../calm/Page';
+import { PAGE, PAGE_TITLE } from '../../calm/Page';
+import type { RingKind } from '../../calm/ring';
+import { StateLabel } from '../../calm/StateLabel';
+import { CARD, CARD_BODY, CARD_HEAD, CARD_TITLE, COUNT, PRIMARY } from '../task/look';
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 /** The page's Web Locks (absent in a browser without them: each tab starts on its own). */
@@ -123,7 +126,12 @@ function StatusLines({ status }: { readonly status: HostedStatus }) {
   );
 }
 
-const PRIMARY = 'min-h-11 self-start rounded bg-gray-900 px-4 text-white';
+/** The ring of the page's state word. */
+const STATE_RING: Readonly<Record<'starting' | 'waiting' | 'failed', RingKind>> = {
+  starting: 'work',
+  waiting: 'wait',
+  failed: 'bad',
+};
 
 /** The start of the orchestrator: its task once it is known, the step, the hub's status once it was read and the
  * `Held` that ended it without a running orchestrator. */
@@ -264,54 +272,91 @@ export function OrchestratorScreen() {
     );
   }
   const shown = start.held?.held ?? start.status;
+  // the state of the page in one word with its ring (the design's head): starting, waiting for the person or the
+  // platform, or failed
+  const state = start.failed !== null ? 'failed' : start.held !== null ? 'waiting' : 'starting';
+  const label = (testId: string) => (
+    <StateLabel label={t(`hosted.state.${state}`)} ring={STATE_RING[state]} code={state} testId={testId} />
+  );
   return (
+    // the design's orchestrator page: the head with the state and its one action, the card "Orchestrators" with the
+    // one orchestrator as a summary (no list to choose from), then the card of its start in place of the conversation
     <main className={PAGE} data-testid="hosted.screen">
-      <h1 className="text-[26px] leading-8 font-bold tracking-tight" data-testid="hosted.title">
-        {t('hosted.title')}
-      </h1>
-      <p className="text-sm text-gray-700" data-testid="hosted.about">
-        {t('hosted.about')}
-      </p>
-      {start.failed === null ? (
-        <div
-          role="status"
-          className="flex flex-col gap-1"
-          data-testid={start.held === null ? 'hosted.progress' : 'hosted.held'}
-          data-step={start.step}
-        >
-          {start.held === null && (
-            <p className="text-sm text-gray-700" data-testid="hosted.step">
-              {t(`hosted.step.${start.step}`)}
-            </p>
-          )}
-          {shown !== null && <StatusLines status={shown} />}
-          {start.held?.held.resumable === true && (
-            <div className="mt-2 flex flex-wrap gap-2">
-              <button type="button" className={PRIMARY} onClick={begin} data-testid="hosted.resume">
-                {t('hosted.resume')}
-              </button>
-            </div>
-          )}
-        </div>
-      ) : (
-        <div
-          role={start.stopped === null ? 'alert' : 'status'}
-          className="flex flex-col gap-2"
-          data-testid="hosted.error"
-          data-code={start.failed}
-          data-stop={start.stopped ?? undefined}
-        >
-          <p className="font-semibold">
-            {start.stopped === null ? error(start.failed).title : t(`hosted.stop.${start.stopped}.title`)}
-          </p>
-          <p>{start.stopped === null ? error(start.failed).body : t(`hosted.stop.${start.stopped}.body`)}</p>
-          <div className="flex flex-wrap gap-2">
+      <header className="flex min-w-0 flex-wrap items-center gap-4 md:-mb-2" data-testid="hosted.head">
+        <h1 className={`${PAGE_TITLE} mr-auto`} data-testid="hosted.title">
+          {t('hosted.title')}
+        </h1>
+        <div className="flex min-w-0 flex-wrap items-center gap-4">
+          {label('hosted.state')}
+          {start.failed !== null ? (
             <button type="button" className={PRIMARY} onClick={begin} data-testid="hosted.retry">
               {t('hosted.retry')}
             </button>
-          </div>
+          ) : (
+            start.held?.held.resumable === true && (
+              <button type="button" className={PRIMARY} onClick={begin} data-testid="hosted.resume">
+                {t('hosted.resume')}
+              </button>
+            )
+          )}
         </div>
-      )}
+      </header>
+      <section className={CARD} aria-labelledby="hosted-list" data-testid="hosted.orchestrators">
+        <div className={CARD_HEAD}>
+          <h2 id="hosted-list" className={CARD_TITLE}>
+            {t('hosted.list')}
+          </h2>
+          <span className={COUNT}>1</span>
+        </div>
+        <div className="flex min-w-0 flex-col gap-2 px-2 pb-4">
+          <p className="flex min-h-11 min-w-0 items-center gap-2 rounded-lg px-2" data-testid="hosted.summary">
+            <b className="min-w-0 flex-1 truncate font-semibold">{t('hosted.task.title')}</b>
+            {label('hosted.summary.state')}
+          </p>
+          <p className="px-2 text-xs text-gray-500" data-testid="hosted.about">
+            {t('hosted.about')}
+          </p>
+        </div>
+      </section>
+      <section className={CARD} aria-labelledby="hosted-start" data-testid="hosted.start">
+        <div className={CARD_HEAD}>
+          <h2 id="hosted-start" className={CARD_TITLE}>
+            {t('hosted.label')}
+          </h2>
+        </div>
+        <div className={CARD_BODY}>
+          {start.failed === null ? (
+            <div
+              role="status"
+              className="flex flex-col gap-1"
+              data-testid={start.held === null ? 'hosted.progress' : 'hosted.held'}
+              data-step={start.step}
+            >
+              {start.held === null && (
+                <p className="text-sm text-gray-700" data-testid="hosted.step">
+                  {t(`hosted.step.${start.step}`)}
+                </p>
+              )}
+              {shown !== null && <StatusLines status={shown} />}
+            </div>
+          ) : (
+            <div
+              role={start.stopped === null ? 'alert' : 'status'}
+              className="flex flex-col gap-2 text-sm"
+              data-testid="hosted.error"
+              data-code={start.failed}
+              data-stop={start.stopped ?? undefined}
+            >
+              <p className="font-semibold">
+                {start.stopped === null ? error(start.failed).title : t(`hosted.stop.${start.stopped}.title`)}
+              </p>
+              <p className="text-gray-700">
+                {start.stopped === null ? error(start.failed).body : t(`hosted.stop.${start.stopped}.body`)}
+              </p>
+            </div>
+          )}
+        </div>
+      </section>
     </main>
   );
 }

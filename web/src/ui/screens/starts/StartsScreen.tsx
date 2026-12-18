@@ -4,6 +4,8 @@
 // (colour and name), its start time and how many sessions or tasks it started; a task's main session also its title, a
 // link to the task (whose tab "Sessions" is the tree of that one task, E-61) and the pin. The header names the time of
 // the data and the number of sessions, in total and per model. Structure only: no prompt, no answer, no tool call.
+// The look is the DFX Work design's: one card per creator (initials, name, how many it started), a row per session
+// with its disclosure, the title, the model as a word, the time and the count in mono, the pin in the row's menu.
 //
 // Data: one read of the hub (`core/sessions/starts.ts`, `loadStarts`), shown as it is with the hub's figures of the
 // head (owner rule 2026-12-10); live: a session the read does not show or a changed model (`changedSince`) reads the
@@ -30,6 +32,7 @@ import {
   setPin,
   shortId,
   type StartRow,
+  type StartSession,
   type Starts,
   startTree,
   TASKS_MAX,
@@ -44,30 +47,58 @@ import { NoName, personName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import { useDirectory, useOrgView, useRowInfo, useTitles } from '../tasks/hooks';
 import { keyedWords, useLabeler } from '../../work/TaskName';
-import { PAGE as PAGE_FRAME } from '../../calm/Page';
+import { PAGE as PAGE_FRAME, PAGE_TITLE } from '../../calm/Page';
+import { RowMenu } from '../../calm/RowMenu';
+import { initials } from '../../work/Avatar';
+import { BUTTON } from '../task/look';
 
 /** Rows shown at first, added per move, rendered at most. */
 export const WINDOW = 100;
 export const PAGE = 50;
 export const MAX_ROWS = 200;
 
-/** The colours of a model family: the left edge of the node and the badge (the badge always names the model). */
+/** The look of a model family's name (the DFX Work design: the model is a plain word, no coloured badge or edge; the
+ *  family stays `data-family` of the word). */
 export const FAMILY: Readonly<Record<ModelFamily, { readonly edge: string; readonly badge: string }>> = {
-  fable: { edge: 'border-l-purple-600', badge: 'bg-purple-100 text-purple-900' },
-  opus: { edge: 'border-l-green-700', badge: 'bg-green-100 text-green-900' },
-  sonnet: { edge: 'border-l-indigo-600', badge: 'bg-indigo-100 text-indigo-900' },
-  haiku: { edge: 'border-l-amber-600', badge: 'bg-amber-100 text-amber-900' },
-  other: { edge: 'border-l-gray-400', badge: 'bg-gray-100 text-gray-800' },
+  fable: { edge: '', badge: 'text-gray-900' },
+  opus: { edge: '', badge: 'text-gray-900' },
+  sonnet: { edge: '', badge: 'text-gray-900' },
+  haiku: { edge: '', badge: 'text-gray-900' },
+  other: { edge: '', badge: 'text-gray-900' },
 };
 
-/** Indentation by `indentLevel` (static classes, `INDENT_LEVELS` + 1 entries); the line shows who started the row. */
+/** Indentation by `indentLevel` (static classes, `INDENT_LEVELS` + 1 entries): the creator and the tasks it started
+ *  stand at the card's edge, each level of subagents 24 px further in, with the hairline that shows who started it. */
 const INDENT: readonly string[] = [
   '',
-  'ml-4 border-l-2 border-gray-300 pl-4',
-  'ml-8 border-l-2 border-gray-300 pl-4',
-  'ml-12 border-l-2 border-gray-300 pl-4',
-  'ml-16 border-l-2 border-gray-300 pl-4',
+  '',
+  'ml-3 border-l border-gray-200 pl-3',
+  'ml-9 border-l border-gray-200 pl-3',
+  'ml-[60px] border-l border-gray-200 pl-3',
 ];
+
+/** The disclosure of a row whose subtree can be hidden: a 44 px target with the design's triangle. */
+function Disclosure(props: {
+  readonly open: boolean;
+  readonly label: string;
+  readonly onToggle: () => void;
+  readonly testId: string;
+}) {
+  return (
+    <button
+      type="button"
+      className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-gray-500 hover:bg-gray-100"
+      aria-expanded={props.open}
+      aria-label={props.label}
+      onClick={props.onToggle}
+      data-testid={props.testId}
+    >
+      <svg viewBox="0 0 12 12" className="h-3 w-3" aria-hidden="true" focusable="false">
+        <path d={props.open ? 'M1 3.5h10L6 9.5z' : 'M3.5 1v10L9.5 6z'} fill="currentColor" />
+      </svg>
+    </button>
+  );
+}
 
 type Status =
   { readonly kind: 'loading' } | { readonly kind: 'ready' } | { readonly kind: 'error'; readonly code: string };
@@ -84,6 +115,12 @@ interface Item {
   readonly pinned: boolean;
   readonly busy: boolean;
   readonly onPin: (task: string, pinned: boolean) => void;
+  /** The row opens a creator's card (its top) and ends it (its bottom): the cards of the design in one flat list. */
+  readonly first: boolean;
+  readonly last: boolean;
+  /** Whether what the row started is shown (a row without children: true). */
+  readonly open: boolean;
+  readonly onToggle: (key: string) => void;
 }
 
 const key = (item: Item): string => item.row.node.key;
@@ -97,15 +134,19 @@ export const sameItem = (a: Item, b: Item): boolean =>
   a.label === b.label &&
   a.pinned === b.pinned &&
   a.busy === b.busy &&
-  a.onPin === b.onPin;
+  a.onPin === b.onPin &&
+  a.first === b.first &&
+  a.last === b.last &&
+  a.open === b.open &&
+  a.onToggle === b.onToggle;
 
-/** The model badge: colour and name, never colour alone. */
+/** The model in words (the design's plain word, never a coloured badge). */
 export function ModelBadge({ model }: { readonly model: string | null }) {
   const { t } = useI18n();
   const family = modelFamily(model);
   return (
     <span
-      className={`rounded-full px-2 text-xs font-semibold ${FAMILY[family].badge}`}
+      className={`whitespace-nowrap text-sm ${FAMILY[family].badge}`}
       data-testid="starts.model"
       data-family={family}
     >
@@ -118,7 +159,7 @@ function StartTime({ at }: { readonly at: string }) {
   const { app } = useAppEnv();
   const { locale } = useI18n();
   return (
-    <span className="text-xs text-gray-600" data-testid="starts.time">
+    <span className="whitespace-nowrap font-mono text-xs text-gray-500" data-testid="starts.time">
       {formatEventTime(parseTime(at), { locale, timeZone: localTimeZone(), now: app.tasks.now() })}
     </span>
   );
@@ -127,8 +168,23 @@ function StartTime({ at }: { readonly at: string }) {
 function Started({ count }: { readonly count: number }) {
   const { t, locale } = useI18n();
   return count === 0 ? null : (
-    <span className="text-xs text-gray-600" data-testid="starts.started" data-count={count}>
+    <span className="whitespace-nowrap font-mono text-xs text-gray-500" data-testid="starts.started" data-count={count}>
       {t('starts.started', { count: formatNumber(count, locale) })}
+    </span>
+  );
+}
+
+/** The quiet facts at the right of a row: the model, the start time and what it started (on a phone a second line). */
+function Meta({ session, started }: { readonly session: StartSession | null; readonly started: number }) {
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 max-md:basis-full max-md:pl-11 md:ml-auto md:flex-nowrap md:justify-end">
+      {session !== null && (
+        <>
+          <ModelBadge model={session.model_id} />
+          <StartTime at={session.created_at} />
+        </>
+      )}
+      <Started count={started} />
     </span>
   );
 }
@@ -155,92 +211,117 @@ function Node({ item }: { readonly item: Item }) {
   const { node, depth } = item.row;
   const level =
     depth > INDENT_LEVELS ? (
-      <span className="text-xs text-gray-600">{t('starts.level', { depth: String(depth) })}</span>
+      <span className="font-mono text-xs text-gray-500">{t('starts.level', { depth: String(depth) })}</span>
     ) : null;
+  const toggle =
+    node.children.length === 0 ? (
+      <span className="h-11 w-11 shrink-0" aria-hidden="true" />
+    ) : (
+      <Disclosure
+        open={item.open}
+        label={t(item.open ? 'starts.collapse' : 'starts.expand')}
+        onToggle={() => item.onToggle(node.key)}
+        testId="starts.toggle"
+      />
+    );
   if (node.kind === 'origin') {
     const origin = node.origin;
     const session = origin.kind === 'session' ? origin.session : null;
+    // the head of a creator's card: the initials in a circle, the name, how many it started, the disclosure
     return (
       <div
-        className={`inline-flex flex-wrap items-center gap-2 rounded-lg border border-l-4 border-gray-200 bg-white px-4 py-2 ${FAMILY[modelFamily(session?.model_id ?? null)].edge}`}
+        className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 py-2"
         data-testid="starts.origin"
         data-origin={origin.kind}
       >
-        <b className="font-semibold">
-          {origin.kind === 'agent' || origin.kind === 'user' ? (
-            <NoName t={t} text={item.label} id={origin.id} testId="starts.origin.name" />
-          ) : (
-            item.label
-          )}
-        </b>
-        {session !== null && (
-          <>
-            <code className="font-mono text-sm">{shortId(session.session_id)}</code>
-            <ModelBadge model={session.model_id} />
-            <StartTime at={session.created_at} />
-          </>
-        )}
-        <Started count={node.children.length} />
+        <span
+          className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-gray-100 text-[11px] font-semibold text-gray-900"
+          aria-hidden="true"
+        >
+          {initials(item.label)}
+        </span>
+        <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+          <b className="min-w-0 font-semibold [overflow-wrap:anywhere]">
+            {origin.kind === 'agent' || origin.kind === 'user' ? (
+              <NoName t={t} text={item.label} id={origin.id} testId="starts.origin.name" />
+            ) : (
+              item.label
+            )}
+          </b>
+          {session !== null && <code className="font-mono text-xs text-gray-500">{shortId(session.session_id)}</code>}
+        </span>
+        <Meta session={session} started={node.children.length} />
         {level}
+        {toggle}
       </div>
     );
   }
   const session = node.session;
-  const id = <code className="font-mono text-sm">{shortId(session.session_id)}</code>;
+  const id = <code className="font-mono text-xs text-gray-500">{shortId(session.session_id)}</code>;
   const task = node.task;
   return (
     <div
-      className={`inline-flex flex-wrap items-center gap-2 rounded-lg border border-l-4 border-gray-200 bg-white px-4 py-2 ${FAMILY[modelFamily(session.model_id)].edge}`}
+      className={`flex min-h-11 min-w-0 flex-wrap items-center gap-x-2 rounded-lg ${INDENT[indentLevel(depth)]!}`}
       data-testid="starts.session"
       data-session={session.session_id}
     >
-      {item.title !== null && task !== null && (
-        <Link
-          className="font-semibold text-blue-800 underline"
-          to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(task.task.task_id)}`}
-          data-testid="starts.task"
-        >
-          {item.title}
-        </Link>
-      )}
-      {node.role !== null && <b className="font-semibold">{t(ROLE[node.role])}</b>}
-      {item.linked ? (
-        <Link
-          className="text-blue-800 underline"
-          to={`/o/${encodeURIComponent(item.org)}/s/${encodeURIComponent(session.session_id)}`}
-          data-testid="starts.link"
-        >
-          {id}
-        </Link>
-      ) : (
-        id
-      )}
-      <ModelBadge model={session.model_id} />
-      <StartTime at={session.created_at} />
-      <Started count={node.children.length} />
+      {toggle}
+      <span className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-2">
+        {item.title !== null && task !== null && (
+          <Link
+            className="min-w-0 font-semibold text-gray-900 hover:underline [overflow-wrap:anywhere]"
+            to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(task.task.task_id)}`}
+            data-testid="starts.task"
+          >
+            {item.title}
+          </Link>
+        )}
+        {node.role !== null && <b className="font-semibold">{t(ROLE[node.role])}</b>}
+        {item.linked ? (
+          <Link
+            className="hover:underline"
+            to={`/o/${encodeURIComponent(item.org)}/s/${encodeURIComponent(session.session_id)}`}
+            data-testid="starts.link"
+          >
+            {id}
+          </Link>
+        ) : (
+          id
+        )}
+      </span>
+      <Meta session={session} started={node.children.length} />
       {level}
-      {task !== null && (
-        <button
-          type="button"
-          className="min-h-11 rounded-lg px-2 text-sm text-blue-800 hover:bg-gray-50 disabled:text-gray-500"
-          aria-pressed={item.pinned}
-          disabled={item.busy}
-          onClick={() => item.onPin(task.task.task_id, !item.pinned)}
-          data-testid="starts.pin"
-          data-pinned={item.pinned}
-        >
-          {t(item.pinned ? 'starts.unpin' : 'starts.pin')}
-        </button>
-      )}
+      <span className="flex h-11 w-11 shrink-0 items-center justify-end">
+        {task !== null && (
+          <RowMenu
+            name={item.title ?? shortId(session.session_id)}
+            testId="starts.row"
+            items={[
+              {
+                id: 'pin',
+                label: t(item.pinned ? 'starts.unpin' : 'starts.pin'),
+                disabled: item.busy,
+                testId: 'starts.pin',
+                onSelect: () => item.onPin(task.task.task_id, !item.pinned),
+              },
+            ]}
+          />
+        )}
+      </span>
     </div>
   );
 }
 
+/** A row of the flat list as a part of its creator's card: the card's top with the creator, its bottom after the last
+ *  row the creator started, the cards 16 px apart. */
 const attributes = (item: Item) => ({
-  className: `py-1 ${INDENT[indentLevel(item.row.depth)]!}`,
+  className: `min-w-0 border-x border-gray-200 bg-white px-4 ${
+    item.first ? 'rounded-t-xl border-t pt-2 [&:not(:first-child)]:mt-4' : ''
+  } ${item.last ? 'rounded-b-xl border-b pb-2' : ''}`,
   'data-testid': 'starts.node',
   'data-key': item.row.node.key,
   'data-depth': item.row.depth,
+  'data-pinned': item.pinned,
 });
 
 /**
@@ -325,10 +406,31 @@ export function StartsScreen() {
     [app, reload],
   );
   const tree = useMemo(() => (starts === null ? [] : flattenStarts(startTree(starts))), [starts]);
+  // the rows whose subtree the person hid with the disclosure (every subtree is shown at first)
+  const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
+  const onToggle = useCallback(
+    (nodeKey: string) =>
+      setClosed((last) => {
+        const next = new Set(last);
+        if (!next.delete(nodeKey)) next.add(nodeKey);
+        return next;
+      }),
+    [],
+  );
+  const shown = useMemo(() => {
+    const rows: StartRow[] = [];
+    let hiddenBelow: number | null = null;
+    for (const row of tree) {
+      if (hiddenBelow !== null && row.depth > hiddenBelow) continue;
+      hiddenBelow = closed.has(row.node.key) ? row.depth : null;
+      rows.push(row);
+    }
+    return rows;
+  }, [tree, closed]);
   const items = useMemo(() => {
     if (starts === null) return [];
     const listed = new Set(starts.tasks.map((item) => item.task.task_id));
-    return tree.map((row): Item => {
+    return shown.map((row, index): Item => {
       const node = row.node;
       const main = node.kind === 'session' ? node.task : null;
       const title = main === null ? null : info.get(main.task.task_id)?.title;
@@ -351,23 +453,59 @@ export function StartsScreen() {
         pinned: main !== null && main.pinned_at !== null,
         busy: main !== null && pinning.task === main.task.task_id,
         onPin,
+        first: row.depth === 0,
+        last: index === shown.length - 1 || shown[index + 1]!.depth === 0,
+        open: !closed.has(node.key),
+        onToggle,
       };
     });
-  }, [starts, tree, info, org, t, directory, pinning.task, onPin, labelOf]);
+  }, [starts, shown, closed, onToggle, info, org, t, directory, pinning.task, onPin, labelOf]);
   return (
     <main className={PAGE_FRAME} data-testid="starts.screen">
-      <h1 className="text-[26px] leading-8 font-bold tracking-tight">{t('starts.title')}</h1>
-      <p className="text-sm text-gray-700">{t('starts.intro')}</p>
-      <div className="flex flex-wrap items-center gap-4">
-        <button
-          type="button"
-          className="min-h-11 rounded-lg border border-gray-300 bg-white px-4 text-sm hover:bg-gray-50"
-          onClick={reload}
-          data-testid="starts.reload"
-        >
-          {t('starts.reload')}
-        </button>
-      </div>
+      {/* the design's head: the heading and "Reload", below the heading the quiet line of the data's time and the
+          sessions in total and per model (mono, the model in words) */}
+      <header className="flex min-w-0 flex-col gap-2 md:-mb-2" data-testid="starts.head">
+        <div className="flex min-w-0 flex-wrap items-center gap-4">
+          <h1 className={`${PAGE_TITLE} mr-auto`}>{t('starts.title')}</h1>
+          <button type="button" className={BUTTON} onClick={reload} data-testid="starts.reload">
+            {t('starts.reload')}
+          </button>
+        </div>
+        {starts !== null && (
+          <section
+            className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-gray-500"
+            aria-label={t('starts.models')}
+            data-testid="starts.header"
+          >
+            <span data-testid="starts.as-of">
+              {t('starts.as-of', {
+                time: formatEventTime(parseTime(starts.generatedAt), {
+                  locale,
+                  timeZone: localTimeZone(),
+                  now: app.tasks.now(),
+                }),
+                count: formatNumber(starts.totals.sessions, locale),
+              })}
+            </span>
+            <ul className="contents" data-testid="starts.totals">
+              {starts.totals.models.map((entry) => (
+                <li
+                  key={entry.model ?? ''}
+                  className="flex items-center gap-2 before:content-['·']"
+                  data-testid="starts.total"
+                  data-model={entry.model ?? ''}
+                  data-count={entry.count}
+                >
+                  <span data-testid="starts.model" data-family={modelFamily(entry.model)}>
+                    {modelLabel(entry.model) ?? t('starts.model.unknown')}
+                  </span>
+                  <span>{formatNumber(entry.count, locale)}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </header>
       {status.kind === 'error' && (
         <p role="alert" className="text-sm text-red-800" data-testid="starts.error" data-code={status.code}>
           {error(status.code).title}
@@ -386,43 +524,17 @@ export function StartsScreen() {
         )
       ) : (
         <>
-          <section className="flex flex-col gap-2" aria-label={t('starts.models')} data-testid="starts.header">
-            <p className="text-sm text-gray-700" data-testid="starts.as-of">
-              {t('starts.as-of', {
-                time: formatEventTime(parseTime(starts.generatedAt), {
-                  locale,
-                  timeZone: localTimeZone(),
-                  now: app.tasks.now(),
-                }),
-                count: formatNumber(starts.totals.sessions, locale),
-              })}
+          {starts.more > 0 && (
+            <p className="text-sm text-gray-600" data-testid="starts.more" data-count={starts.more}>
+              {t('starts.more', { count: formatNumber(starts.more, locale), max: formatNumber(TASKS_MAX, locale) })}
             </p>
-            <ul className="flex flex-wrap gap-4 text-sm" data-testid="starts.totals">
-              {starts.totals.models.map((entry) => (
-                <li
-                  key={entry.model ?? ''}
-                  className="flex items-center gap-2"
-                  data-testid="starts.total"
-                  data-model={entry.model ?? ''}
-                  data-count={entry.count}
-                >
-                  <ModelBadge model={entry.model} />
-                  <span>{formatNumber(entry.count, locale)}</span>
-                </li>
-              ))}
-            </ul>
-            {starts.more > 0 && (
-              <p className="text-sm text-gray-600" data-testid="starts.more" data-count={starts.more}>
-                {t('starts.more', { count: formatNumber(starts.more, locale), max: formatNumber(TASKS_MAX, locale) })}
-              </p>
-            )}
-            {starts.sessionsCut && (
-              <p className="text-sm text-gray-600" data-testid="starts.cut">
-                {t('starts.cut', { max: formatNumber(SESSIONS_MAX, locale) })}
-              </p>
-            )}
-          </section>
-          <section aria-label={t('starts.title')} className="overflow-x-auto">
+          )}
+          {starts.sessionsCut && (
+            <p className="text-sm text-gray-600" data-testid="starts.cut">
+              {t('starts.cut', { max: formatNumber(SESSIONS_MAX, locale) })}
+            </p>
+          )}
+          <section aria-label={t('starts.title')} className="min-w-0">
             <WindowedList
               listId="starts.tree"
               items={items}

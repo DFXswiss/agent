@@ -1,6 +1,6 @@
 // The messages of the community (14-community.md section 6): oldest at the top, newest at the bottom, grouped by day;
-// each with the display name, the sender mark, a "Moderator" badge for moderators and the receive time; own messages
-// on the right. A removed message shows "Message removed", one that failed a check "Message could not be verified",
+// each with the sender's initials, the display name, the sender mark, the word "Moderator" for moderators and the
+// receive time; an own message has a quiet circle and bubble (the DFX Work design's message). A removed message shows "Message removed", one that failed a check "Message could not be verified",
 // one not opened yet (no key) a waiting note – never content. The message menu offers the actions the viewer has
 // (`MessageActions`). The page follows new messages while it is at the bottom (and always after an own post).
 //
@@ -13,6 +13,7 @@ import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import { type RowAttributes, type RowProps, WindowedList } from '../../lists/WindowedList';
 import { MessageActions } from './MessageActions';
+import { initials } from '../../work/Avatar';
 import { dayKey, dayLabel, Mark, MessageText, Received } from './parts';
 
 /** Rows rendered at first, rows added by "Show earlier", the cap. */
@@ -62,7 +63,7 @@ const itemKey = (item: Item): string => String(item.message.seq);
 function attributes({ message, me }: Item): RowAttributes {
   const own = message.author === me;
   return {
-    className: `flex flex-col gap-2 ${own ? 'items-end' : 'items-start'}`,
+    className: 'flex min-w-0 flex-col gap-2',
     'data-testid': 'community.message',
     'data-seq': message.seq,
     'data-own': own,
@@ -75,9 +76,10 @@ function DayLabel({ at }: { readonly at: number }) {
   // the day labels ("Today") follow midnight
   const now = useNow(true, 60_000);
   return (
-    <h2 className="self-center py-2 font-mono text-xs text-gray-500" data-testid="community.day">
+    // a quiet line between the days, no heading (one heading level per page)
+    <p className="self-center py-2 font-mono text-xs text-gray-500" data-testid="community.day">
       {dayLabel(at, now, locale, t)}
-    </h2>
+    </p>
   );
 }
 
@@ -89,26 +91,39 @@ function Message({ item }: RowProps<Item>) {
   return (
     <>
       {item.firstOfDay && <DayLabel at={message.at} />}
-      <article
-        className={`flex max-w-[85%] flex-col gap-2 rounded-lg border border-gray-200 px-4 py-2 md:max-w-[70%] ${own ? 'bg-gray-50' : 'bg-white'}`}
-      >
-        <header className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-600">
-          {message.name !== null && (
-            <span className="break-all text-sm font-semibold text-gray-900" data-testid="community.message.name">
-              {message.agent === true ? t('community.agent-of', { name: message.name }) : message.name}
+      {/* the design's message: the sender's initials in a 32 px circle (an own message's quiet), beside it the bubble
+          with the sender line (name, mark, time, menu) above the text */}
+      <div className="grid min-w-0 grid-cols-[32px_minmax(0,1fr)] gap-4">
+        <span
+          className={`grid h-8 w-8 place-items-center rounded-full text-[11px] font-semibold ${own ? 'bg-gray-100 text-gray-900' : 'bg-gray-900 text-white'}`}
+          aria-hidden="true"
+          data-testid="community.message.avatar"
+        >
+          {initials(message.name)}
+        </span>
+        <article
+          className={`flex min-w-0 max-w-[760px] flex-col gap-2 rounded-xl border border-gray-200 p-4 ${own ? 'bg-gray-50' : 'bg-white'}`}
+        >
+          <header className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-gray-600">
+            {message.name !== null && (
+              <span className="break-all font-semibold text-gray-900" data-testid="community.message.name">
+                {message.agent === true ? t('community.agent-of', { name: message.name }) : message.name}
+              </span>
+            )}
+            <Mark user={message.author} testId="community.message.mark" />
+            {message.moderator && (
+              <span className="text-xs font-medium text-gray-700" data-testid="community.message.moderator">
+                {t('community.moderator')}
+              </span>
+            )}
+            <Received at={message.at} testId="community.message.time" />
+            <span className="ml-auto">
+              <MessageActions message={message} name={name} engine={engine} onNotice={onNotice} />
             </span>
-          )}
-          <Mark user={message.author} testId="community.message.mark" />
-          {message.moderator && (
-            <span className="text-xs font-medium text-gray-700" data-testid="community.message.moderator">
-              {t('community.moderator')}
-            </span>
-          )}
-          <Received at={message.at} testId="community.message.time" />
-          <MessageActions message={message} name={name} engine={engine} onNotice={onNotice} />
-        </header>
-        <Body message={message} />
-      </article>
+          </header>
+          <Body message={message} />
+        </article>
+      </div>
     </>
   );
 }

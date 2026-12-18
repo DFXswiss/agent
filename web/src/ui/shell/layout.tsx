@@ -136,7 +136,13 @@ export function Layout() {
       <div className="col-span-2 row-start-4 flex min-h-0 min-w-0 flex-col md:col-span-1 md:col-start-2 md:row-start-3">
         {unlocked && <RemoteAgentBanner />}
         <RenewalNotice />
-        <div id={CONTENT_ID} tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">
+        {/* a page marked `data-fill` (the community's chat, which fills the window to its bottom) makes the column a
+            flex column it takes the rest of; every other page keeps the block layout */}
+        <div
+          id={CONTENT_ID}
+          tabIndex={-1}
+          className="min-w-0 flex-1 focus:outline-none [&:has(>[data-fill])]:flex [&:has(>[data-fill])]:flex-col"
+        >
           {unlocked && block === null && <CategoryNav />}
           {block === null ? <Outlet /> : <BlockedOrg block={block} />}
         </div>

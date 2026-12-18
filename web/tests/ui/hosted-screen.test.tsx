@@ -188,6 +188,8 @@ describe('OrchestratorScreen', () => {
     expect(screen.getByTestId('hosted.about')).toHaveTextContent('genau einen');
     expect(screen.queryByTestId('hosted.new')).toBeNull();
     expect(screen.queryByTestId('hosted.list')).toBeNull();
+    // the card "Orchestrators" names the one orchestrator as a summary: nothing to choose, no link
+    expect(screen.getByTestId('hosted.summary').querySelector('a, button')).toBeNull();
     expect(screen.getByTestId('hosted.phase')).toHaveTextContent('Orchestrator wird gestartet …');
     expect(screen.getByTestId('hosted.step')).toHaveTextContent('Die Sitzung des Orchestrators wird verfolgt');
     expect(screen.getByTestId('hosted.state.step')).toHaveTextContent('Eine virtuelle Maschine wird zugeteilt');

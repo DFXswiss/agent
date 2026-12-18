@@ -99,43 +99,47 @@ export function TextComposer(props: TextComposerProps) {
       <label htmlFor={fieldId} className="sr-only">
         {t(texts.label, labelParams)}
       </label>
-      <textarea
-        id={fieldId}
-        className="min-h-20 w-full rounded border border-gray-300 p-2"
-        placeholder={t(texts.placeholder)}
-        value={text}
-        rows={3}
-        onChange={(event) => setText(event.target.value)}
-        onKeyDown={onKeyDown}
-        aria-describedby={`${fieldId}-hint`}
-        data-testid={`${testId}.text`}
-      />
-      <div className="flex flex-wrap items-center gap-4">
-        <button
-          type="submit"
-          className="min-h-11 rounded bg-blue-700 px-4 text-white disabled:opacity-50"
-          disabled={disabled}
-          data-testid={`${testId}.send`}
-        >
-          {t(label)}
-        </button>
-        <span id={`${fieldId}-hint`} className="text-xs text-gray-600">
-          {t('chat.hint')}
-        </span>
-        {left <= limit * NEAR_LIMIT && (
-          <span
-            className={`ml-auto text-sm ${left < 0 ? 'font-semibold text-red-800' : 'text-gray-700'}`}
-            aria-live="polite"
-            data-testid={`${testId}.counter`}
-          >
-            {left < 0 ? t('chat.over', { count: -left }) : t('chat.left', { count: left })}
+      {/* the design's composer: the field and its bar in one box with radius 10, the hint at the left of the bar and
+          "Send" at its right */}
+      <div className="flex min-w-0 flex-col rounded-[10px] border border-gray-200 bg-white focus-within:border-blue-700">
+        <textarea
+          id={fieldId}
+          className="block min-h-20 w-full resize-y rounded-t-[10px] border-0 bg-transparent px-4 py-2 text-sm leading-6 outline-none focus:outline-none md:min-h-[120px]"
+          placeholder={t(texts.placeholder)}
+          value={text}
+          rows={3}
+          onChange={(event) => setText(event.target.value)}
+          onKeyDown={onKeyDown}
+          aria-describedby={`${fieldId}-hint`}
+          data-testid={`${testId}.text`}
+        />
+        <div className="flex min-w-0 flex-wrap items-center gap-2 border-t border-gray-100 py-2 pl-4 pr-2">
+          <span id={`${fieldId}-hint`} className="min-w-0 text-xs text-gray-500 max-md:sr-only">
+            {t('chat.hint')}
           </span>
-        )}
+          {left <= limit * NEAR_LIMIT && (
+            <span
+              className={`font-mono text-xs ${left < 0 ? 'font-semibold text-red-800' : 'text-gray-500'}`}
+              aria-live="polite"
+              data-testid={`${testId}.counter`}
+            >
+              {left < 0 ? t('chat.over', { count: -left }) : t('chat.left', { count: left })}
+            </span>
+          )}
+          <button
+            type="submit"
+            className="ml-auto inline-flex min-h-11 items-center justify-center rounded-lg bg-blue-700 px-4 text-sm font-medium text-white disabled:opacity-50 md:min-h-9"
+            disabled={disabled}
+            data-testid={`${testId}.send`}
+          >
+            {t(label)}
+          </button>
+        </div>
       </div>
       {status.kind === 'error' && (
         <div
           role="alert"
-          className="rounded-lg border border-red-200 bg-red-50 p-4 text-red-900"
+          className="flex flex-col gap-1 text-sm text-red-800"
           data-testid={`${testId}.error`}
           data-code={status.code}
         >

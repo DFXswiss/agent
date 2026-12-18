@@ -272,28 +272,53 @@ describe('who started whom', () => {
   it('stores a pin at the hub: the task moves to the top, also in another browser of the person', async () => {
     const { t, hub } = await setup();
     const first = mount(t);
-    await waitFor(() => expect(screen.getAllByTestId('starts.pin')).toHaveLength(3));
-    const pin = () =>
-      screen
-        .getAllByTestId('starts.pin')
-        .find((item) => item.closest('[data-session]')!.getAttribute('data-session') === sid(30))!;
-    expect(pin().getAttribute('aria-pressed')).toBe('false');
-    fireEvent.click(pin());
-    await waitFor(() => expect(pin().getAttribute('aria-pressed')).toBe('true'));
+    await waitFor(() => expect(screen.getAllByTestId('starts.row.more')).toHaveLength(3));
+    // the pin is the action of the row's menu; the row says whether its task is pinned
+    const row = () => screen.getAllByTestId('starts.node').find((item) => item.dataset.key === sid(30))!;
+    const pin = () => {
+      fireEvent.click(within(row()).getByTestId('starts.row.more'));
+      return within(row()).getByTestId('starts.pin');
+    };
+    expect(row().dataset.pinned).toBe('false');
+    expect(pin().textContent).toBe('Pin to the top');
+    fireEvent.click(within(row()).getByTestId('starts.pin'));
+    await waitFor(() => expect(row().dataset.pinned).toBe('true'));
     expect(hub.pins.has(T3)).toBe(true);
     expect(nodes()[0]!.dataset.key).toBe(`agent:${AGENT}`);
     first.unmount();
     // another browser: its own store, the same person and hub
     const other = otherBrowser(t, hub);
     mount(t, '', other.store, other.context);
-    await waitFor(() => expect(screen.getAllByTestId('starts.pin')).toHaveLength(3));
+    await waitFor(() => expect(screen.getAllByTestId('starts.row.more')).toHaveLength(3));
     expect(nodes()[0]!.dataset.key).toBe(`agent:${AGENT}`);
-    expect(pin().getAttribute('aria-pressed')).toBe('true');
+    expect(row().dataset.pinned).toBe('true');
     expect(pin().textContent).toBe('Remove the pin');
-    fireEvent.click(pin());
-    await waitFor(() => expect(pin().getAttribute('aria-pressed')).toBe('false'));
+    fireEvent.click(within(row()).getByTestId('starts.pin'));
+    await waitFor(() => expect(row().dataset.pinned).toBe('false'));
     expect(hub.pins.size).toBe(0);
     expect(other.client.of(`DELETE /v1/tasks/${T3}/pin`)).toHaveLength(1);
+  });
+
+  it('hides and shows what a row started with its disclosure', async () => {
+    const { t } = await setup();
+    mount(t);
+    await waitFor(() => expect(nodes()).toHaveLength(9));
+    const toggle = within(nodes().find((item) => item.dataset.key === sid(1))!).getByTestId('starts.toggle');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    fireEvent.click(toggle);
+    // the subagents of the task's main session are hidden, the creators and the other tasks stay
+    expect(nodes().map((item) => item.dataset.key)).toEqual([
+      `user:${t.me.id}`,
+      sid(1),
+      `agent:${AGENT}`,
+      sid(30),
+      sid(20),
+    ]);
+    fireEvent.click(within(nodes()[1]!).getByTestId('starts.toggle'));
+    expect(nodes()).toHaveLength(9);
+    // a creator's card closes as a whole
+    fireEvent.click(within(nodes()[0]!).getByTestId('starts.toggle'));
+    expect(nodes().map((item) => item.dataset.key)).toEqual([`user:${t.me.id}`, `agent:${AGENT}`, sid(30), sid(20)]);
   });
 
   it('says when a pin could not be stored', async () => {
@@ -302,8 +327,9 @@ describe('who started whom', () => {
       throw new HubError('forbidden', 403);
     });
     mount(t);
-    await waitFor(() => expect(screen.getAllByTestId('starts.pin')).toHaveLength(3));
-    fireEvent.click(screen.getAllByTestId('starts.pin')[0]!);
+    await waitFor(() => expect(screen.getAllByTestId('starts.row.more')).toHaveLength(3));
+    fireEvent.click(screen.getAllByTestId('starts.row.more')[0]!);
+    fireEvent.click(screen.getByTestId('starts.pin'));
     await waitFor(() => expect(screen.getByTestId('starts.pin.error')).toBeTruthy());
     expect(starts(t.client, t)).toHaveLength(1);
   });

@@ -47,12 +47,12 @@ function Row({ item }: RowProps<Item>) {
         : t('agents.activity.by-agent', { name: agent });
   return (
     <>
-      <time className="text-gray-600 tabular-nums" dateTime={row.at}>
+      <time className="font-mono text-xs text-gray-500" dateTime={row.at}>
         {formatEventTime(Date.parse(row.at), { locale, timeZone: localTimeZone(), now: app.tasks.now() })}
       </time>
-      <code className="rounded bg-gray-100 px-1">{row.action}</code>
+      <code className="font-mono text-xs text-gray-700">{row.action}</code>
       <span data-testid="agents.activity.row.result">{t(`audit.result.${row.result}`)}</span>
-      <span className={agent === undefined ? '' : 'font-medium text-amber-900'} data-testid="agents.activity.row.who">
+      <span className={agent === undefined ? 'text-gray-600' : 'font-semibold'} data-testid="agents.activity.row.who">
         {who}
       </span>
     </>
