@@ -4,6 +4,7 @@ which the hub places no session on them (`agent_hub.scheduler.load`)."""
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import sys
 import uuid
@@ -16,10 +17,13 @@ import pytest
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
+from agent_core.signing import b64url_encode
 from agent_hub import vm_size
+from agent_hub.config import HubConfig, load_config
 from agent_hub.crypto.keys import Identity
 from agent_hub.device import runner_version
-from tests.platform.hub.conftest import HubDatabase
+from agent_hub.features import Switches
+from tests.platform.hub.conftest import TEST_PUBLIC_URL, FixedClock, HubDatabase, HubHarness, hub_environ
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -46,6 +50,21 @@ def director_module() -> ModuleType:
 def pool(migrated_db: HubDatabase) -> Any:
     with ConnectionPool(migrated_db.writer_url, min_size=1, max_size=2, open=True) as found:
         yield found
+
+
+@pytest.fixture
+def clock() -> FixedClock:
+    """The hub's clock at the real time: the double signs its requests with it (`agent-time`, 120 s window)."""
+    return FixedClock(datetime.now(UTC))
+
+
+@pytest.fixture
+def hub_config(migrated_db: HubDatabase, switches: Switches | None, director_module: ModuleType) -> HubConfig:
+    """The test hub with the double's platform root key (`ROOT_SEED`, the key `scripts/hub_test_server.py` compiles in),
+    so the double enrolls and certifies its devices as in the web suite."""
+    root = director_module.ed25519_private(director_module.ROOT_SEED).public_key().public_bytes_raw()
+    config = load_config(hub_environ(migrated_db, AGENT_HUB_PLATFORM_ROOT_KEY=b64url_encode(root)))
+    return config if switches is None else dataclasses.replace(config, features=switches)
 
 
 def insert_platform_device(pool: Any, *, vm_class: str | None = None) -> str:
@@ -88,11 +107,38 @@ def test_a_connection_reports_the_minimum_runner_version_and_the_class_sold(
     director = director_module.Director("http://127.0.0.1:9", pool)
     director.set_online(device_id, True)
     assert stored(pool, device_id) == (runner_version.MINIMUM, vm_size.SOLD, True, True)
+    online = presence(pool, device_id)
+    assert online is not None
+    assert (online[0], online[1]) == (None, False)  # the sweep of outdated devices never looks at the double
+    director.set_online(device_id, False)
+    offline = presence(pool, device_id)
+    assert offline is not None
+    assert offline[0] is not None  # the hub keeps the row with the time of the disconnect
+    assert stored(pool, device_id) == (runner_version.MINIMUM, vm_size.SOLD, True, True)
+
+
+def presence(pool: Any, device_id: str) -> tuple[Any, ...] | None:
+    """The device's presence row: when it disconnected (None while online) and `runner_reported`."""
     with pool.connection() as connection:
-        presence = connection.execute(
+        row = connection.execute(
             "SELECT disconnected_at, runner_reported FROM hub.device_presence WHERE device_id = %s", (device_id,)
         ).fetchone()
-    assert presence == (None, False)  # the sweep of outdated devices never looks at a device of the double
+    return None if row is None else tuple(row)
+
+
+def test_a_device_the_double_creates_runs_a_current_runner_offline_and_online(
+    director_module: ModuleType, hub: HubHarness
+) -> None:
+    director = director_module.Director(TEST_PUBLIC_URL, hub.pool)
+    director.http = hub.base  # the requests go to the test hub app
+    away = director.create_device(False, 0)
+    assert stored(hub.pool, away) == (runner_version.MINIMUM, vm_size.SOLD, True, True)
+    assert presence(hub.pool, away) is None  # created offline: never connected
+    here = director.create_device(True, 2)
+    assert stored(hub.pool, here) == (runner_version.MINIMUM, vm_size.SOLD, True, True)
+    online = presence(hub.pool, here)
+    assert online is not None
+    assert (online[0], online[1]) == (None, False)
 
 
 def test_a_class_the_device_has_stays(director_module: ModuleType, pool: Any) -> None:
