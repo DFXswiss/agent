@@ -50,7 +50,8 @@ section 8; any other kind with it is `400 params_invalid`): when that account is
 owner's organizations nothing is stored (`409 subscription_duplicate_account`,
 `agent_hub.subscriptions.accounts.refuse_duplicate`); otherwise the naming is kept with the record, and a write without
 it forgets the previous naming until the next measurement names the account again. A write that names the account the
-current version was named with is a login of the same account (`accounts.same`, read before the write): it keeps the
+upload of the current version named, a naming no measurement of another account replaced since, is a login of the same
+account (`accounts.same`, read before the write; a measured naming alone never is): it keeps the
 used-up marks of the own subscription, as a device's renewal of a stored login does; every other new version of an own
 subscription ends them in the transaction of its write (`agent_hub.models.occasions.new_version`, ADR-818 section 6
 amendment 2026-12-17).

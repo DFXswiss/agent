@@ -1460,6 +1460,7 @@ board).
 - Table: `subscription_account`
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `account_ref` text NULL (hex SHA-256 of `claude-account:` and the provider's account UUID), `seen_at`, `source` (`upload`, `measured`)
   - Since ADR-818 §6 amendment 2026-12-17: an upload's naming has the hub's time of its write as `seen_at`, and a measurement that names the same account leaves it as it is; it is the only naming that makes the next upload of that account the same login (`agent_hub.subscriptions.accounts.same`).
+  - Since then, against the newer naming winning below: a measurement of the account an upload named leaves that row, a measurement of another account replaces it, and an upload replaces a stored naming also when its `seen_at` is ahead of the hub's time.
   - Notes: the account behind each Claude subscription record as the uploading tool or the measuring device named it, the newer naming wins (HOT-39, hub migration 0047, ADR-081 §8): an own subscription whose account is a subscription of one of its owner's organizations is refused, skipped and marked
 - Table: `quota_limit`
   - Columns: `owner_id` PK, `at`, `until` NULL, `readable` bool, `device_id`, `fetched_at`

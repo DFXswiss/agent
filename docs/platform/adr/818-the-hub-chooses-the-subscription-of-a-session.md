@@ -430,6 +430,7 @@ Amended by [ADR-1148](1148-pause-tasks-by-urgency-when-free-subscription-quota-i
   Its waiting sessions are decided again at once with the stored record (`occasions.credential`) and run on the new login.
   If the new login is used up too, its provider's next `429` marks it again by the rules above.
   The marks stay when the hub can tell that the new version is a login of the same account: a device's renewal of the stored login, or an upload that names the account the current version was named with (`agent_hub.subscriptions.accounts.same`, HOT-39).
+  Only the stored naming of the current version's upload counts for that: a measurement of that account leaves it, a measurement of another account replaces it, and an upload replaces a stored naming also when its time is ahead of the hub's (ADR-081 §8 amendment 2026-12-18).
   The owner tool's sync stores the same login again every few hours; ending the marks there would place every waiting session of the owner on a used-up account at each re-store.
   A new version of another or of an unknown account (a setup token names none) ends them; it costs at most one request per waiting session until the next `429` marks it again, and a person stores such a version, never a periodic job.
   A `429` of an own subscription names no record version, so it is judged by the time of the record's write as every observation without one.
