@@ -15,9 +15,15 @@ test hub (`scripts/hub_test_server.py` starts it on `--port` with the hub's writ
   that the browser verifies its certification against the compiled root key. Every device created before is set
   offline and gets no free slot, so the new device is the first candidate (with `free` 0 it has no free slot either:
   `capacity_exhausted`). `online` keeps a fresh presence row (heartbeat every few seconds, as the device socket of
-  HUB-07 stores it); `pool_ready` warm VMs give an estimate of 3 s, none 8 s (03-api.md section 4.6.2).
-- `POST /devices/<id>/online {"online": bool}`: presence on or off; on also re-runs the scheduler for waiting sessions
-  (what the hub does when a device connects).
+  HUB-07 stores it); `pool_ready` warm VMs give an estimate of 3 s, none 8 s (03-api.md section 4.6.2). Every device
+  of the double runs a current runner (KONZEPT E-89, ADR-1299: the hub gives no work to a device whose runner is below
+  the minimum version or unknown): it reports the hub's own `agent_hub.device.runner_version.MINIMUM`, stored through
+  the hub's `runner_version.record` as the live channel stores the header `Agent-Runner-Version` (when the device is
+  created and on every connection); `"runner_version": int | null` makes an outdated device instead (null: a runner
+  that names no version).
+- `POST /devices/<id>/online {"online": bool}`: presence on or off; on is a connection - the device reports its
+  runner version again (`MINIMUM` for a device `create_device` did not make, such as one the suite enrolled through
+  the web) - and also re-runs the scheduler for waiting sessions (what the hub does when a device connects).
 - `GET /health`: `{"ok": true}` once the server listens.
 - `GET /tasks/<task id>/session`: the task's main session `{session_id, device_id, state}`.
 - `POST /sessions/<id>/transitions {"states": [...], "reason": str | null, "interval_ms": int}`: the transitions as
@@ -91,6 +97,7 @@ from agent_hub.crypto import invite as invite_format
 from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity, ed25519_private, ed25519_sign
+from agent_hub.device import runner_version
 from agent_hub.device.keys import key_id_of
 from agent_hub.log.entries import entry_hash, sign_platform_entry
 from agent_hub.scheduler.core import LOAD_KEYS
@@ -244,6 +251,8 @@ class Director:
         self.certified: dict[str, int] = {}
         self.loads: dict[str, tuple[int, int]] = {}
         """Device ID -> the load measurement it reports with every heartbeat: CPU use and RAM use in percent."""
+        self.versions: dict[str, int | None] = {}
+        """Device ID -> the runner version it reports on every connection (`report_version`; None: names none)."""
         self.http = httpx.Client(timeout=30)
         self.context = SimpleNamespace(
             pool=pool, clock=now, config=SimpleNamespace(device_online_seconds=ONLINE_SECONDS)
@@ -335,8 +344,10 @@ class Director:
         cores: bool = True,
         queued: int = 0,
         promised_full: bool = False,
+        version: int | None = runner_version.MINIMUM,
     ) -> str:
-        """A certified platform device; `exclusive` (the default) makes it the first candidate (module docstring)."""
+        """A certified platform device; `exclusive` (the default) makes it the first candidate (module docstring);
+        `version` is the runner version it reports (the hub's minimum unless a spec asks for an outdated device)."""
         identity = Identity.generate()
         device_id = str(uuid7())
         found = invite_format.invite_secrets(invite_format.generate_code())
@@ -369,6 +380,7 @@ class Director:
             self.certified[device_id] = seq
             # the load measurement the device reports with every heartbeat while it is online (`heartbeat`)
             self.loads[device_id] = (CPU_USE_PCT if cpu_use_pct is None else cpu_use_pct, memory_use_pct(free))
+            self.versions[device_id] = version
         for other in earlier:
             self.set_online(other, False)
             self.set_capacity(other, self.capacity(0, 0))
@@ -378,8 +390,19 @@ class Director:
         # platform-log entries an older runner could not verify (ADR-060, ADR-079, ADR-096)
         with self.pool.connection() as connection, connection.transaction():
             connection.execute("UPDATE hub.device SET features = %s WHERE id = %s", (list(FEATURES), device_id))
+        # and the version of its runner (`Agent-Runner-Version`, KONZEPT E-89), also for a device created offline
+        self.report_version(device_id)
         self.set_online(device_id, online)
         return device_id
+
+    def report_version(self, device_id: str) -> None:
+        """The runner version the device names on a connection, stored as the hub's live channel stores it
+        (`agent_hub.stream.presence.connect` through `runner_version.record`): the version `create_device` was given,
+        else the hub's `MINIMUM` (a current runner, e.g. a device the suite enrolled through the web)."""
+        with self.lock:
+            version = self.versions.setdefault(device_id, runner_version.MINIMUM)
+        with self.pool.connection() as connection, connection.transaction():
+            runner_version.record(connection, UUID(device_id), runner_version.Reported(version))
 
     def certified_seq(self, device_id: str) -> int:
         """The platform-log `seq` of the device's `device_certify`."""
@@ -422,6 +445,7 @@ class Director:
             else:
                 self.online.discard(device_id)
         if online:
+            self.report_version(device_id)  # a connection: the runner names its version (before the scheduler runs)
             self.heartbeat(device_id)
             with self.pool.connection() as connection:
                 wgs = [
@@ -673,6 +697,7 @@ def handler(director: Director) -> type[BaseHTTPRequestHandler]:
                 body = self._body()
                 if self.path == "/devices":
                     load = body.get("cpu_use_pct")
+                    version = body.get("runner_version", runner_version.MINIMUM)
                     device = director.create_device(
                         bool(body.get("online", True)),
                         int(body.get("pool_ready", 0)),
@@ -681,6 +706,7 @@ def handler(director: Director) -> type[BaseHTTPRequestHandler]:
                         cores=bool(body.get("cores", True)),
                         queued=int(body.get("queued", 0)),
                         promised_full=bool(body.get("promised_full", False)),
+                        version=None if version is None else int(version),
                     )
                     return self._send(200, {"device_id": device})
                 if (match := ONLINE_RE.match(self.path)) is not None:
