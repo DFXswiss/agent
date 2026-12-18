@@ -14,8 +14,8 @@ organization's figure "net free", `summary.org_rows`, ADR-1148 section 1):
 
 Never counted: a member's primary record and every record whose use does not release it to that organization (a
 private subscription serves only its owner's sessions), a record released only to another organization (another
-tenant), and a record whose owner left the organization. No caller chooses the organization: the route takes no
-parameter.
+tenant), and a record released by naming the organization whose owner left it (a record in the operator's pool counts
+through the grant, as the one rule has it). No caller chooses the organization: the route takes no parameter.
 
 **The rule** is the one behind the list "Waiting for your login or check" of "My subscriptions" and the tile "Needs a
 decision" (`summary.owner_keys`, `Row.asks`), applied for each subscription's own owner: a record the hub verifies
@@ -28,9 +28,11 @@ with `Authorization: Bearer <token>` whose SHA-256 is `AGENT_HUB_HEALTH_SUBSCRIP
 (`agent_hub.health.routes`), never an anonymous one, and never lets a shared cache keep the answer. The hub holds only
 the hash; the token lives in the monitor's deployment environment, in no repository. Even then the answer holds no
 name, label, record ID, owner, device, organization ID or free text - only the number of waiting subscriptions, their
-number per cause and blocker (fixed words of the hub, `need.py`) and the oldest `since`. Who and which subscription is
-seen only on the protected page "My subscriptions" of the owner (`/subscriptions?waiting=1`), behind the hub's login
-and its rights; the monitor links there.
+number per cause and blocker (fixed words of the hub, `need.py`) and the oldest `since`. The count is organization-wide;
+which subscription waits is shown only on the protected page "My subscriptions" (`/subscriptions?waiting=1`), behind
+the hub's login and its unchanged rights, and there only the cases the signed-in person may see: their own
+subscriptions and, for the holder of the role `operator`, the granted token files - never another member's record. The
+monitor links there under the label "Meine Abos" and says so; no new view or right is added for it.
 
 **When.** The job `health.subscription_state` (`agent_hub.health.jobs`) computes the state every `REFRESH_SECONDS`
 and puts it into `STATES`; the route reads only that and never the database (ADR-1191 section 4). A stored state older
@@ -170,8 +172,14 @@ def scope_waiting(connection: Connection, org: UUID, now: datetime, platform: Pl
     return [*file_waiting(files), *record_waiting(connection, releases, now, platform)]
 
 
-def compute(connection: Connection, org: UUID, now: datetime, platform: PlatformState | None) -> SubscriptionState:
-    """The state of the organization at `now` (the job, module docstring)."""
+def compute(
+    connection: Connection, org: UUID, now: datetime, platform: PlatformState | None
+) -> SubscriptionState | None:
+    """The state of the organization at `now` (the job, module docstring); None when the hub holds no such
+    organization (a mistyped setting): the job then stores nothing and the route answers `503`, never a green it
+    cannot prove."""
+    if connection.execute("SELECT 1 FROM hub.org WHERE id = %s", (org,)).fetchone() is None:
+        return None
     found = scope_waiting(connection, org, now, platform)
     return SubscriptionState(WAITING if found else OK, now, tuple(found))
 

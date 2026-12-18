@@ -101,6 +101,7 @@ def test_route_absent_without_settings(hub: HubHarness) -> None:
     response = hub.anon.get(PATH, headers=AUTH)
     assert response.status_code == 404
     assert response.json() == {"error": "not_found"}
+    assert response.headers["cache-control"] == "no-store"
 
 
 @pytest.mark.parametrize(

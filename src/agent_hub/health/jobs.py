@@ -11,7 +11,8 @@
 - `health.subscription_state` (every `subscriptions.REFRESH_SECONDS`): counts the subscriptions of the organization
   `AGENT_HUB_HEALTH_SUBSCRIPTION_ORG` that wait for their owner (`agent_hub.health.subscriptions`) in one read
   transaction with the verified platform state, and stores the state in `subscriptions.STATES` for
-  `GET /v1/health/subscriptions`. Nothing runs while the setting is not set. A failed run stores nothing, so the
+  `GET /v1/health/subscriptions`. Nothing runs while the setting is not set, and nothing is stored while the hub holds
+  no such organization (a mistyped ID is `503`, never a green). A failed run stores nothing, so the
   route answers `503 unavailable` once the last state is older than `subscriptions.CACHE_SECONDS`.
 """
 
@@ -44,6 +45,8 @@ def refresh_subscription_state(context: Any) -> bool:
         now = context.clock()
         platform = platform_state(connection, context.config.platform_root_key)
         state = subscriptions.compute(connection, UUID(org), now, platform)
+    if state is None:
+        return False
     subscriptions.STATES.put(org, state)
     return True
 

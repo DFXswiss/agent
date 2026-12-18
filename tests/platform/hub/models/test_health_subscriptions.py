@@ -50,7 +50,9 @@ def _waiting(keys: Keys, platform: PlatformState | None) -> list[Waiting]:
 
 def _body(keys: Keys, platform: PlatformState | None) -> dict[str, Any]:
     with keys.hub.pool.connection() as connection:
-        return subscriptions.compute(connection, UUID(keys.org), T0, platform).body()
+        state = subscriptions.compute(connection, UUID(keys.org), T0, platform)
+    assert state is not None
+    return state.body()
 
 
 def _causes(found: list[Waiting]) -> list[tuple[str, str]]:
@@ -180,6 +182,28 @@ def test_the_job_stores_the_state_and_a_recovery_clears_it(keys: Keys, states: S
     keys.execute("DELETE FROM hub.subscription_need WHERE credential_id = %s", found["named"])
     assert health_jobs.refresh_subscription_state(context) is True
     assert states.served(keys.org, T0).state.body()["status"] == "ok"
+
+
+def test_an_unknown_organization_stores_nothing(keys: Keys, states: StateStore) -> None:
+    """A mistyped setting (a UUID of no organization) never answers a green it cannot prove: nothing is stored, so
+    the route answers `503 unavailable`."""
+    unknown = "0193002d-0000-7000-8000-0000000000ff"
+    assert health_jobs.refresh_subscription_state(_context(keys, unknown)) is False
+    assert states._entries == {}
+    with keys.hub.pool.connection() as connection:
+        assert subscriptions.compute(connection, UUID(unknown), T0, None) is None
+
+
+def test_a_named_release_of_an_owner_who_left_does_not_count(keys: Keys) -> None:
+    """The one rule counts a release by name only while its owner is an active member of the organization."""
+    found = _scene(keys, own=False)
+    _need(keys, found["named"])
+    keys.execute(
+        "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE principal_id = %s AND org_id = %s",
+        keys.bill.scene.reader.id,
+        keys.org,
+    )
+    assert _waiting(keys, None) == []
 
 
 def test_the_job_without_setting_reads_nothing(keys: Keys, states: StateStore) -> None:

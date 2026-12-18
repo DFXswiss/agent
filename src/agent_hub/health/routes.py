@@ -83,7 +83,7 @@ def _token_admitted(authorization: str | None, digest: bytes) -> bool:
 async def health_subscriptions(request: Request, context: Context) -> JSONResponse:
     org, digest = context.config.health_subscription_org, context.config.health_subscription_token_sha256
     if org is None or digest is None:
-        raise HubError("not_found")
+        raise HubError("not_found", headers=NO_STORE)
     if not _token_admitted(request.headers.get("authorization"), digest):
         raise HubError("unauthorized", headers={**NO_STORE, "WWW-Authenticate": "Bearer"})
     served = subscriptions.STATES.served(org, context.clock())
