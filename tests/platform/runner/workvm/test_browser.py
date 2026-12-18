@@ -782,8 +782,9 @@ def run_calls(world: World, steps: list[tuple[str, dict[str, Any]]], before: Any
 
 
 def test_a_timed_out_call_keeps_the_vm(world: World) -> None:
-    """A call that timed out, and one the linger bound refused (`EXIT_REFUSED`, WV-48: no answer from the VM either),
-    answer `timeout` and keep the VM while its probe answers; any other failure answers `failed`."""
+    """A call that timed out answers `timeout` and keeps the VM while its probe answers; any other failure answers
+    `failed`. A call the linger bound refused (`EXIT_REFUSED`, WV-48: no answer from the VM either) answers `timeout`
+    and keeps the VM without a probe, which the bound would refuse as well."""
     world.browser.script += [
         browser_answer(),
         ShellResult(EXIT_TIMEOUT, b"", False),
@@ -804,7 +805,8 @@ def test_a_timed_out_call_keeps_the_vm(world: World) -> None:
     assert (refused["ok"], refused["error"]) == (False, browser.TIMEOUT_ERROR)
     [vm] = vm_rows(world)
     assert vm["state"] == "running"
-    assert [call for _vm, call in world.shell_calls].count("browser.selftest") == 4  # start and three probes
+    # the start and the probes of the two failed calls; the refused call is answered without one
+    assert [call for _vm, call in world.shell_calls].count("browser.selftest") == 3
 
 
 @pytest.mark.parametrize("failure", ["probe", "invalid", "too_large", "dead"])

@@ -467,12 +467,14 @@ class Browsers:
             except WorkVmError:
                 await self._lose(row, vm)
                 return _blank(row.url, LOST_ERROR)
+        if result.returncode == EXIT_REFUSED:
+            # the linger bound refused it (`shell.EXIT_REFUSED`, WV-48): no answer from the VM, like a time-out. No
+            # probe - the bound would refuse it as well, and each lingering call was probed when it timed out
+            return _blank(row.url, TIMEOUT_ERROR)
         if not await self._probe(vm, PROBE_TIMEOUT):
             await self._lose(row, vm)
             return _blank(row.url, LOST_ERROR)
-        # a call the linger bound refused (`shell.EXIT_REFUSED`, WV-48) is no answer from the VM, like a time-out
-        unanswered = result.returncode in (EXIT_TIMEOUT, EXIT_REFUSED)
-        return _blank(row.url, TIMEOUT_ERROR if unanswered else FAILED_ERROR)
+        return _blank(row.url, TIMEOUT_ERROR if result.returncode == EXIT_TIMEOUT else FAILED_ERROR)
 
     def _default_path(self, tool: str, row: BrowserRow, seq: int, found: File) -> str:
         if tool == "browser_download":
