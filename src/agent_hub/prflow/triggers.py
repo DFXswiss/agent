@@ -13,9 +13,11 @@ acts on it (`where`) and its role once the hub alone coordinates the repository 
 - `hub`: the event only tells the hub to read again; the hub's reconciliation covers it when it is lost.
 
 The rule behind the split: in a migrated repository a GitHub input may restrict, never grant
-(`authority`). `tests/platform/hub/prflow/test_triggers.py` scans the workflows of this repository and fails on a
-workflow started by a comment, a review, a label, `pull_request_target`, `repository_dispatch`, `workflow_run` or
-`workflow_dispatch` that `TRIGGERS` does not name, and on an evidence marker a workflow reads that it does not name.
+(`authority`). `tests/platform/hub/prflow/test_triggers.py` reads the `on` of every workflow of this repository as
+YAML and fails on an event of a workflow that the `event:` trigger of that event does not name (a comment, a review,
+a label, `pull_request`, `pull_request_target`, `repository_dispatch`, `workflow_run`, `workflow_dispatch`,
+`schedule`), on a workflow an `event:` trigger names that the event does not start, and on a record marker of a
+workflow or of `src/agent_cli` that `TRIGGERS` does not name.
 The repositories that install the guard are covered by the same entries; their workflow files are not scanned here.
 
 `classify_comment` and `classify_label` map one input to its trigger; they read a bounded prefix only and refuse
@@ -42,7 +44,8 @@ class Trigger:
     name: str
     kind: Kind
     where: tuple[str, ...]
-    """The workflows (`.github/workflows/<file>`) and modules that act on it today."""
+    """The workflows (`.github/workflows/<file>`) and modules that act on it today; for an `event:` trigger every
+    workflow of this repository that the event starts."""
     today: str
     migrated: Migrated
     acts_today: bool = True
@@ -132,6 +135,38 @@ TRIGGERS: tuple[Trigger, ...] = (
         "ignored",
     ),
     Trigger(
+        "bot:PR-GUARD:APPROVAL:v1",
+        "bot_record",
+        ("src/agent_cli/a38_guard.py",),
+        "the guard's request that a maintainer approve the current head of a large change",
+        "ignored",
+        acts_today=False,
+    ),
+    Trigger(
+        "bot:PR-GUARD:CI-CANCEL:v1",
+        "bot_record",
+        ("src/agent_cli/pr_lifecycle.py",),
+        "the guard's record of the runs it cancelled for a head",
+        "ignored",
+        acts_today=False,
+    ),
+    Trigger(
+        "bot:PR-GUARD:CI-MANUAL:v1",
+        "bot_record",
+        ("src/agent_cli/pr_lifecycle.py",),
+        "the guard's record of a heavy suite a person started by hand",
+        "ignored",
+        acts_today=False,
+    ),
+    Trigger(
+        "bot:PR-GUARD:CI-RESULT:v1",
+        "bot_record",
+        ("src/agent_cli/pr_lifecycle.py",),
+        "the guard's report of the CI result of a head",
+        "ignored",
+        acts_today=False,
+    ),
+    Trigger(
         "commit:skip-ci",
         "commit_marker",
         (),
@@ -185,17 +220,31 @@ TRIGGERS: tuple[Trigger, ...] = (
         "hub",
     ),
     Trigger(
+        "event:issue_comment",
+        "event",
+        (".github/workflows/ci-after-review-1.yml", ".github/workflows/platform-release-gate.yml"),
+        "a comment starts the CI gate after Review 1 (ADR-902) and the release gate on a release record (ADR-1065)",
+        "hub",
+    ),
+    Trigger(
         "event:pull_request",
         "event",
-        ("src/agent_hub/webhooks/routes.py", "src/agent_hub/pulls/handoff.py"),
-        "opened, synchronize, edited, closed: the hub's reader and the event signal",
+        (
+            "src/agent_hub/webhooks/routes.py",
+            "src/agent_hub/pulls/handoff.py",
+            ".github/workflows/ci-cancel.yml",
+            ".github/workflows/platform-release-source.yml",
+            ".github/workflows/platform-release-gate.yml",
+        ),
+        "opened, synchronize, edited, closed: the hub's reader and the event signal, the canceller of a closed pull"
+        " request's runs, the release source check and the release gate",
         "hub",
     ),
     Trigger(
         "event:schedule",
         "event",
-        ("src/agent_cli/a38_guard.py",),
-        "the guard's all-open reconciliation twice an hour",
+        ("src/agent_cli/a38_guard.py", ".github/workflows/platform-release-gate.yml"),
+        "the guard's all-open reconciliation twice an hour, and the release gate's reconciliation",
         "hub",
     ),
 )

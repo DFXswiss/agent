@@ -24,6 +24,18 @@ Every `poll_seconds` (`poll`), per repository of the configuration:
    whose label comes right before the comment, nor while the platform's own start of the gate after it added the
    label (`pull_update.start_gate`) has not dispatched yet. A repository without the gate answers `404` (`absent`);
    every outcome is logged (`ci.gate`).
+1c. **The light checks without the gate** (`_light`, `agent_runner.ci.light`; ADR-902 addendum of 2026-12-18): a
+   repository whose trusted default branch's `.github/pr-guard.json` names `lifecycle.light_workflows`
+   (`AppGitHub.light_workflows`, read at most once per `poll_seconds`) has no gate any more; for it the controller does
+   what the gate did, under the same start rule as step 1b (no draft, or a draft with the label `ci`; the defect-free
+   Review 1 comment of the current head that the A38 guard counts; once per pull request and head, `gated`): for a pull
+   request of the repository itself (no fork) into `develop` whose head branch is not `develop`, `staging` or `main`,
+   it reads each listed workflow at the head commit (`AppGitHub.workflow_inputs`) and dispatches it on the head branch
+   (`AppGitHub.dispatch_light`) only when its `workflow_dispatch` declares the input `head`, passing exactly the inputs
+   it declares among `pr`, `head` and `base`; a workflow that already has a run on the head (`AppGitHub.light_started`)
+   is not dispatched again. A head moved after the dispatch is refused by the workflow's own first step. A failed read
+   or dispatch at GitHub is logged (`ci.github_failed call=gate`) and asked again on a later poll; a file the guard's
+   schema refuses starts nothing. A repository without the key keeps step 1b unchanged.
 2. **A new head** is attributed (`attribution.attribute`, the runner's records of this device, else the hub's link of
    a pull request another device's session created; spec 16 section 18.6): a pull request that no session of the
    platform created is refused - audited when it is refused (`ci.job` `refused` under the repository's fixed task,
@@ -263,7 +275,7 @@ from typing import Any, Protocol
 
 from cryptography.hazmat.primitives import hashes, hmac
 
-from agent_runner.ci import aggregate
+from agent_runner.ci import aggregate, light
 from agent_runner.ci.area import (
     ATTEMPTS_MAX,
     BACKOFF_MAX_S,
@@ -382,6 +394,14 @@ class GitHub(Protocol):
     async def gate_due(self, repository: Repository, number: int, sha: str, draft: bool) -> bool: ...
 
     async def dispatch_gate(self, repository: Repository, number: int, ref: str) -> str: ...
+
+    async def light_workflows(self, repository: Repository) -> tuple[str, ...] | None: ...
+
+    async def light_started(self, repository: Repository, workflow: str, sha: str) -> bool: ...
+
+    async def workflow_inputs(self, repository: Repository, workflow: str, sha: str) -> frozenset[str] | None: ...
+
+    async def dispatch_light(self, repository: Repository, workflow: str, ref: str, inputs: dict[str, str]) -> str: ...
 
     async def archive(self, repository: Repository, sha: str, target: Path) -> int: ...
 
@@ -1074,6 +1094,9 @@ class Controller:
     gate_read_at: dict[tuple[str, int, str], float] = field(default_factory=dict)
     """When `_gate` last read GitHub for a head without a Review 1 comment found (its clock); only the current heads of
     open pull requests are kept (`_prune_gate_reads`)."""
+    light_config: dict[str, tuple[float, tuple[str, ...] | None]] = field(default_factory=dict)
+    """Repository key -> when `_light_of` read its trusted `lifecycle.light_workflows` (its clock) and the answer;
+    read again after `poll_seconds`."""
     ledger_loaded: bool = False
     ledger_text: str | None = None
     """The ledger as last written (`_save_ledger` writes only a change)."""
@@ -1226,8 +1249,13 @@ class Controller:
         """The reads and the start of `_gate` at GitHub: `ran` (a light workflow has a run on the head), `dispatched`
         or `absent` (`dispatch_gate`); None when nothing is to be started now - no Review 1 comment of the head (read
         here for a head the controller does not follow), the comment's gate may still dispatch (`gate_due`), or GitHub
-        did not answer (logged)."""
+        did not answer (logged). A repository whose trusted `.github/pr-guard.json` names `lifecycle.light_workflows`
+        gets them dispatched by the controller itself instead (`_light`, step 1c of the module docstring); a failed read
+        of that file starts nothing, never the gate."""
         try:
+            workflows = await self._light_of(repository)
+            if workflows is not None:
+                return await self._light(repository, pull, known, workflows)
             if not known and not await self.github.first_review(repository, pull.number, pull.head_sha):
                 return None
             if await self.github.gate_started(repository, pull.head_sha):
@@ -1239,6 +1267,46 @@ class Controller:
             self.metrics.github["gate"] += 1
             self.log(f"ci.github_failed call=gate error={error.kind}")
             return None
+
+    async def _light_of(self, repository: Repository) -> tuple[str, ...] | None:
+        """The light workflows the repository's trusted `.github/pr-guard.json` names (`AppGitHub.light_workflows`),
+        read at most once per `poll_seconds` per repository; None: the repository keeps the gate. A failed read raises
+        (`GitHubUnavailable`), so nothing is started for that poll."""
+        now = self.clock()
+        kept = self.light_config.get(repository.key)
+        if kept is not None and now - kept[0] < self.config.poll_seconds:
+            return kept[1]
+        found = await self.github.light_workflows(repository)
+        self.light_config[repository.key] = (now, found)
+        return found
+
+    async def _light(self, repository: Repository, pull: Pull, known: bool, workflows: tuple[str, ...]) -> str | None:
+        """Step 1c of the module docstring (`light`): the light workflows of a repository without the gate, dispatched
+        by the controller after the defect-free Review 1 comment of the current head. None when nothing is to be done
+        now - the pull request is a fork's, targets another base than `develop` or comes from a long-lived branch
+        (`light.refusal`; checked again on every poll, nothing read at GitHub), or no Review 1 comment of the head is
+        found. Else, per workflow in the configured order: `ran` when it has a run on the head already (a replay after a
+        restart or after a failed later dispatch starts nothing twice), `skipped` when its file at the head declares no
+        input `head` (or none at all), else the answer of the dispatch with exactly the inputs the file declares among
+        `pr`, `head` and `base`. The outcome names each, `light <workflow>=<outcome> ...`."""
+        reason = light.refusal(same_repository=pull.same_repository, base_ref=pull.base_ref, head_ref=pull.head_ref)
+        if reason is not None or pull.head_ref is None:
+            return None
+        if not known and not await self.github.first_review(repository, pull.number, pull.head_sha):
+            return None
+        outcomes: list[str] = []
+        for workflow in workflows:
+            if await self.github.light_started(repository, workflow, pull.head_sha):
+                outcomes.append(f"{workflow}=ran")
+                continue
+            declared = await self.github.workflow_inputs(repository, workflow, pull.head_sha)
+            if declared is None or light.REQUIRED_INPUT not in declared:
+                outcomes.append(f"{workflow}=skipped")
+                continue
+            inputs = light.inputs_for(declared, number=pull.number, head=pull.head_sha, base=pull.base_ref)
+            answer = await self.github.dispatch_light(repository, workflow, pull.head_ref, inputs)
+            outcomes.append(f"{workflow}={answer}")
+        return " ".join(["light", *outcomes])
 
     async def _supersede(self, repository: Repository, pull: Pull) -> None:
         """End the head the controller follows for `pull` when the pull request has a newer head (`superseded`)."""

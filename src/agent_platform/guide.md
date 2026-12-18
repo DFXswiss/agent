@@ -1266,7 +1266,9 @@ agent-platform wg merge-orders --wg <wg_id> --person <user_id> --repo <owner>/<n
 **Merge requests** (ADR-1660; only while the hub has the switch `merge_requests` on): the hub alone merges.
 A person with a merge grant asks it to merge exactly one head of one pull request; nobody merges on GitHub.
 `merge target` shows the pull request as the hub keeps it, and `merge request` sends only that base and full head.
-A session never asks for a merge, never grants one and never freezes merges: the tool refuses those commands there.
+Grants and the freeze are set by a merge manager of the organization, a dedicated right an admin gives and ends.
+A session never asks for a merge, never grants one, never freezes merges and never appoints a merge manager: the tool
+refuses those commands there.
 
 ```
 agent-platform merge target <owner>/<name>#<n> --wg <wg_id>          # base, head, state, draft as the hub keeps them: what you confirm
@@ -1278,6 +1280,9 @@ agent-platform merge grants --wg <wg_id>                            # who may as
 agent-platform merge grant-set --wg <wg_id> --person <user_id> --repo <owner>/<name> --base develop   # --release for staging or main, --until <time>
 agent-platform merge grant-revoke <grant_id> --wg <wg_id>           # revoked, never deleted; a queued request it covered is refused
 agent-platform merge freeze --org <org_id>                          # shown; --on/--off freezes or thaws every merge of the organization
+agent-platform merge managers --org <org_id>                        # who sets grants and the freeze; can_manage: whether you do
+agent-platform merge manager-set --org <org_id> --person <user_id>  # an admin makes a person a merge manager
+agent-platform merge manager-end <manager_id> --org <org_id>        # an admin ends the right; ended, never deleted
 ```
 
 **Repositories** (ADR-1035 section 8 as ADR-1137 sections 7 and 9 replace its read): the state of the
