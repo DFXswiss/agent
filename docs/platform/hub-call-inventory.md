@@ -479,6 +479,7 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - Gap: no run of this head on GitHub's runners, where the violation was seen (105.3 to 165.9 ms); the work VM cannot reproduce that runner's disk, and its heavy suites start only by a person's hand.
 - The entry stays a violation until such a run decides, as above.
 - #1632 found the cause of [V22](#v22) in this call too, on a disk whose flush takes 10 ms while other writers of the builds ran: up to 636.8 ms, every report waiting for the one lock of the builds; with its repair (a report takes the lock of its own build alone) up to 160.3 ms, the rest the audit lock and the request's own flush (figures in [V22](#v22)).
+- Since 239c301b a pass claims the builds it changes only at its end; the reproduction of [V22](#v22) under the same kind of overlapping load then had `steps` at most 80.2 ms (2,000 requests, 0 over 100 ms).
 
 ### V19
 
@@ -537,7 +538,10 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - A report takes the lock of its own build alone (`lock_build`), never `store.LOCK`.
   - A pass changes a build only while it gets that build's lock at once and the build is the row it read (`Changes.claim`, never a wait); a build a report holds or changed is left to the next pass.
   - A pass keeps its audit rows and appends them together at its end (`agent_hub.audit.chain.held`), so it holds the audit lock only for that insert and its commit.
-- With the repair, the same reproduction (same VM, disk, volume, load and number of runs):
+  - Since 239c301b a pass first decides all its rows without a build's lock and keeps them per rule; only at its end does it claim each build (a try, never a wait) and append the rows, right before its audit rows and its commit (`Changes.commit`).
+  - A rule one of whose builds a report holds or changed keeps none of the pass's rows; the placements run last (`_place`), so the audit lock of the first placement is taken only at the pass's end as well.
+  - Review 1 at bc6e3942 found the gap this closes: a pass claimed a build at its first change of it and held the build's lock to its commit, so a report of a build the pass changed still waited for the rest of the pass, and the first placement held the audit lock from the middle of the pass on.
+- With the first repair (head d9c9ff45), the same reproduction (same VM, disk, volume, load and number of runs):
   - `reports`: 1,000 requests, median 42.1 ms, p99 106.8 ms, slowest 200.8 ms, 12 over 100 ms.
   - `steps`: 2,000 requests, median 42.4 ms, p99 112.6 ms, slowest 160.3 ms, 29 over 100 ms; 5 of the 10 routes runs without a request over 100 ms (0 of 10 before).
   - The passes of the loop test: 123, median 143.9 ms, slowest 213.4 ms, 100 over 100 ms.
@@ -547,8 +551,27 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
   - The overlapping run slowed that flush from about 14 ms (the mean WAL sync per run, 13.5 to 16.6 ms) to single flushes of up to 107.7 ms.
   - The passes of the loop test now wait only for `store.LOCK` while a second loop's pass holds it (up to 106.1 ms); two passes at once need two hub processes, the job runs once a minute per process.
   - CPU steal 0, the VM's I/O wait up to 28 %.
+- With the claim at the pass's end (head 239c301b), 10 routes runs and 3 loop runs again, on a work VM with 8 cores and PostgreSQL 16.16 on a device-mapper `delay` disk (3 ms per write, 10 ms per flush):
+  - The load: a run of 613 targeted tests with 4 workers in a loop against a second PostgreSQL on the same delay disk.
+    In the timing test's own database, the passes of `store.decide` (10 new heads each) and an executor's reports (`judge` and `fetch`) ran one after the other.
+    The load starts once the test's seed is complete.
+  - The earlier reproduction's scripts were not kept, so this one was built again from its description; its load and plugin are described in the text of #1632.
+  - `reports`: 1,000 requests, median 39.2 ms, p99 54.1 ms, slowest 67.2 ms, 0 over 100 ms.
+  - `steps`: 2,000 requests, median 39.2 ms, p99 56.0 ms, slowest 80.2 ms, 0 over 100 ms; all 10 routes runs without a request over 100 ms.
+  - The passes in the loop test's database: the load's passes, back to back, held `store.LOCK` nearly always, so all 120 passes of the test itself found it held and left at once (at most 0.32 ms, nothing written).
+    The load's 2,816 passes there took median 26.1 ms, p99 44.0 ms and at most 57.1 ms, and its 2,829 reports at most 54.0 ms.
+  - The load in the routes tests' databases: 8,613 passes (median 41.9 ms, p99 66.0 ms, slowest 182.7 ms, 1 over 100 ms) and 15,283 reports (median 26.8 ms, p99 51.9 ms, slowest 182.9 ms, 1 over 100 ms).
+    No pass found a build a report held or changed at its end (0 builds left to the next pass).
+  - Lock waits over 10 ms (`log_lock_waits`, `deadlock_timeout` 10 ms): none for a build's lock and none for `store.LOCK`.
+    All of them were for the audit lock: 14,374 in the routes runs (median 15.3 ms, p99 38.1 ms, slowest 137.2 ms) and 2,659 in the loop runs (median 12.5 ms, slowest 32.3 ms).
+  - The one pass and the one report over 100 ms (182.7 and 182.9 ms) came after the last measured request of a routes run.
+    They waited for the audit lock (137.2 ms) while a checkpoint the write-ahead log triggered wrote 13,385 buffers to the shared delay disk, which slowed one flush of the lock's holder.
+  - The VM's I/O wait reached 37 %.
 - Open: a request still waits for the audit lock behind every other audited write and for its own flush; neither is a lock of the builds.
-- The audit lock is the hub's one lock of its hash chain (ADR-063), taken by every audited write of every route.
+- The audit lock is the hub's one lock of its hash chain (ADR-063), taken by every audited write of every route, which holds it to the end of its commit.
+- On a shared disk, a single flush slowed by a checkpoint or another writer is therefore passed on to every audited write queued behind it (137.2 ms in the run of 239c301b).
+- Removing that hold through the flush changes the audit chain of every route, an owner decision of ADR-063; #1632 does not do it.
+- The entry stays a violation: the 106.83 ms request was seen under overlapping load, and runs without a request over 100 ms on the work VM do not clear it.
 - Measured: 2026-12-18 by #1632 (the reproduction, its plugin and its figures in the text of #1632).
 
 ## Held
