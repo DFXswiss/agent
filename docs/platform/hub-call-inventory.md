@@ -313,9 +313,13 @@ Whether a request over 100 ms is the code or the machine is not known for any ru
 - #1617 sends the statements of a completing page that need no answer in between together (the reads before a close, the attention lock's insert and locking read, the closed tasks' inputs, the audit lock and head, a session frame's rows and transitions) and hashes the checked audit rows without the second check of `canonical`.
 - Before and after #1617 (the same test, three interleaved rounds on a work VM with 4 cores, base develop 53ffb360, head 05bdd307): statements per page 91 before, 82 after.
 - Pages of 50 tasks in those rounds: mean 68.6, 77.0 and 65.3 ms before, 73.6, 60.7 and 66.7 ms after - a gain inside the spread of the machine, as for #1353.
+- #1631 found a share of the page in the client library: psycopg's text format quotes every element of an array parameter with a regular expression in Python.
+- A completing page sends about 6,500 such elements (the audit insert of about 150 rows of 19 columns, the frames of the bus, the attention, session and task writes); a profile of four pages of 50 tasks on develop 0ce31d96 put about 42 ms of 266 ms in it.
+- #1631 sends those statements' arrays in the binary format (`%b::type[]`, the casts unchanged); process CPU time per page of 50 tasks (client and hub in one process, a work VM pinned to 4 cores, 10 pages per case): 32.7 and 32.8 ms with and without `reviews` before, 29.4 and 30.5 ms after.
+- The wall time of the same pages (median 53.3 and 53.4 ms before, 49.8 and 51.1 ms after) moves inside the spread of that machine.
 - Volume: the test's own seeded workgroup, not a production-like volume, except the #1428 test above.
 - State: a violation, because pages over 100 ms were measured on develop 5cd8232 and in CI on 60392bf9; the later passes (0 of 96 on 60392bf9, the test on 9893904f) are on the test's own volume and on single machines, so the entry stays until a measurement at production-like volume shows that the call holds.
-- Repair: none yet that holds the bound on the release runners; #1617 lowers the statements, not measurably the time.
+- Repair: none yet that holds the bound on the release runners; #1617 lowers the statements and #1631 the CPU time of a page, neither by enough for the margin of a release runner.
 
 ### V10
 
