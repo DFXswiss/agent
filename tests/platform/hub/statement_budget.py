@@ -10,7 +10,9 @@ a test's window before the first fixture of the test is set up (`begin`) and clo
 of every scope, in its call, from any thread - fails the test with each statement, owner and duration. A record made
 while no window is open - at collection, between two tests, in a thread of an earlier test or a process-wide executor -
 fails the next test; one made after the last test fails the run (`finish`, with `pytest_sessionfinish` of
-`tests/platform/conftest.py`, also for xdist workers). There is no tolerance, no retry and no marker that lets a test
+`tests/platform/conftest.py`, also for xdist workers), after it waited a bounded time for the threads started during
+the run and named every one still running; one made later still ends the process with status 1 at its exit
+(`at_exit`). There is no tolerance, no retry and no marker that lets a test
 opt out. A hub process a test starts writes the same line to its stderr; `fail_on_slow_statements` fails the test on
 each such line of it, wherever it stands in the line.
 
@@ -33,11 +35,15 @@ missing; every other record still fails the test. Only the files of `TAKERS` may
 
 from __future__ import annotations
 
+import atexit
 import contextlib
 import json
 import logging
+import os
 import re
+import sys
 import threading
+import time
 import warnings
 from collections.abc import Callable, Iterable, Iterator
 from contextvars import ContextVar
@@ -281,12 +287,62 @@ def report_setup(collector: SlowStatements, item: pytest.Item | None = None) -> 
     return lines
 
 
+GRACE_SECONDS = 5.0
+"""How long `finish` waits in all for the threads started during the run that still run at its end."""
+_BASELINE: set[threading.Thread] = set()
+"""The threads alive when the router was installed (the runner's own)."""
+_AT_EXIT: list[bool] = []
+
+
 def install() -> None:
     """Make `ROUTER` a filter of the timing logger for the rest of the run, with `_always_warns` (the import of
-    `tests/platform/hub/conftest.py`, before the hub's test files are collected)."""
+    `tests/platform/hub/conftest.py`, before the hub's test files are collected), and register the last check at the
+    process's exit (`at_exit`)."""
     if ROUTER not in timing.LOG.filters:
         timing.LOG.addFilter(ROUTER)
     timing.LOG.isEnabledFor = _always_warns  # type: ignore[method-assign]
+    if not _AT_EXIT:
+        _AT_EXIT.append(True)
+        _BASELINE.update(threading.enumerate())
+        atexit.register(at_exit)
+
+
+def _idle_executor_worker(thread: threading.Thread) -> bool:
+    """A worker of a `ThreadPoolExecutor` whose queue is empty: it runs nothing more unless work is submitted, and the
+    interpreter's exit wakes and joins it (`at_exit` sees what it does then)."""
+    target = getattr(thread, "_target", None)
+    args: tuple[object, ...] = tuple(getattr(thread, "_args", ()))
+    queue = args[1] if len(args) > 1 else None
+    return getattr(target, "__module__", "") == "concurrent.futures.thread" and bool(
+        getattr(queue, "empty", lambda: False)()
+    )
+
+
+def settle() -> list[str]:
+    """Wait up to `GRACE_SECONDS` in all for every thread started during the run that still runs (not a daemon, not an
+    idle executor worker); the names of those still alive after it: a slow statement they make later would be seen
+    only at the process's exit."""
+    deadline = time.monotonic() + GRACE_SECONDS
+    alive: list[str] = []
+    for thread in threading.enumerate():
+        if thread is threading.current_thread() or thread in _BASELINE or thread.daemon:
+            continue
+        if _idle_executor_worker(thread):
+            continue
+        thread.join(max(0.0, deadline - time.monotonic()))
+        if thread.is_alive():
+            alive.append(thread.name)
+    return alive
+
+
+def at_exit() -> None:
+    """The last check, when the interpreter exits (after its non-daemon threads and executor workers have ended): a
+    slow statement made after `finish` is written to stderr and the process exits with status 1."""
+    lines = ROUTER.drain()
+    if lines:
+        sys.stderr.write(report(lines) + "\n  (made after the end of the run)\n")
+        sys.stderr.flush()
+        os._exit(1)
 
 
 def router_in_place() -> bool:
@@ -334,8 +390,13 @@ def end(item: pytest.Item) -> None:
 def finish(config: pytest.Config) -> list[str]:
     """At the end of the run (`pytest_sessionfinish`): the slow statements made outside any window after the last
     test, as failure lines. An xdist worker hands them to the controller in `config.workeroutput`; a run without
-    workers keeps them on the config. The caller fails the run on any."""
-    lines = ROUTER.drain()
+    workers keeps them on the config. The caller fails the run on any. First it waits for the threads started during
+    the run (`settle`); one still alive after that fails the run too, named."""
+    alive = settle()
+    lines = ROUTER.drain() + [
+        f"thread {name!r} still runs after the last test: a slow statement it makes would go unseen by the run"
+        for name in alive
+    ]
     if lines:
         found = [*getattr(config, OUTSIDE_TESTS, []), *lines]
         setattr(config, OUTSIDE_TESTS, found)

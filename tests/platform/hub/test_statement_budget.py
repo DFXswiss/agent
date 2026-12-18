@@ -11,7 +11,9 @@ import contextlib
 import json
 import logging
 import logging.config
+import os
 import threading
+import time
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -321,11 +323,56 @@ def test_a_slow_statement_after_the_last_test_fails_the_run(monkeypatch: pytest.
     router = statement_budget.Router()
     router.filter(_record(WRITTEN))
     monkeypatch.setattr(statement_budget, "ROUTER", router)
+    monkeypatch.setattr(statement_budget, "settle", list)  # no thread of this process is waited for here
     config = SimpleNamespace(workeroutput={})
     assert statement_budget.finish(config) == [WRITTEN]  # type: ignore[arg-type]
     assert getattr(config, statement_budget.OUTSIDE_TESTS) == [WRITTEN]
     assert config.workeroutput == {statement_budget.OUTSIDE_TESTS: [WRITTEN]}
     assert statement_budget.finish(SimpleNamespace()) == []  # type: ignore[arg-type]
+
+
+def test_the_end_of_the_run_waits_for_its_threads_and_names_one_that_still_runs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A thread started during the run that makes its slow statement shortly after the last test is waited for, so
+    the statement fails the run; one that still runs after the grace time fails the run by its name."""
+    router = statement_budget.Router()
+    monkeypatch.setattr(statement_budget, "ROUTER", router)
+    monkeypatch.setattr(statement_budget, "GRACE_SECONDS", 2.0)
+    release = threading.Event()
+
+    def late() -> None:
+        time.sleep(0.2)
+        router.filter(_record(WRITTEN))
+
+    finishing = threading.Thread(target=late, name="late statement")
+    stuck = threading.Thread(target=release.wait, name="still running")
+    finishing.start()
+    stuck.start()
+    try:
+        config = SimpleNamespace()
+        lines = statement_budget.finish(config)  # type: ignore[arg-type]
+    finally:
+        release.set()
+        stuck.join()
+    assert WRITTEN in lines
+    assert "thread 'still running' still runs after the last test" in "\n".join(lines)
+    assert "late statement" not in "\n".join(lines)
+
+
+def test_a_slow_statement_after_the_end_of_the_run_ends_the_process_with_status_1(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    router = statement_budget.Router()
+    monkeypatch.setattr(statement_budget, "ROUTER", router)
+    exits: list[int] = []
+    monkeypatch.setattr(os, "_exit", exits.append)
+    statement_budget.at_exit()  # nothing made: nothing happens
+    assert exits == []
+    router.filter(_record(WRITTEN))
+    statement_budget.at_exit()
+    assert exits == [1]
+    assert WRITTEN in capsys.readouterr().err
 
 
 def test_a_take_outside_the_tests_of_the_timing_machinery_fails_the_test() -> None:
