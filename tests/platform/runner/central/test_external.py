@@ -386,6 +386,9 @@ def test_a_clean_image_passes(tmp_path: Path) -> None:
         ({"user": "0:10001"}, "critical", external.USER_ROOT),
         ({"user": " 00 :0"}, "critical", external.USER_ROOT),
         ({"user": "root:root"}, "critical", external.USER_ROOT),
+        # Review 1 at 66451148: a named user is refused - uid 0 by the image's own /etc/passwd, or a harmless one
+        ({"user": "toor"}, "critical", external.USER_ROOT),
+        ({"user": "app:app"}, "critical", external.USER_ROOT),
         (
             {"labels": {REVISION_LABEL: "b" * 40, VERSION_LABEL: "0.28.3", SOURCE_LABEL: SOURCE}},
             "critical",
@@ -578,10 +581,17 @@ def test_a_from_names_one_image_as_buildkit_reads_it() -> None:
     external.check_dockerfile(f"FROM --platform=linux/arm64 rust{PIN} AS b\nCOPY --from=b /x /y\n".encode())
 
 
-def test_a_uid_other_than_zero_is_no_root() -> None:
-    for user in ("10001", "10001:10001", "app", "app:0", "0x0", "1"):
+def test_only_a_numeric_uid_other_than_zero_is_no_root() -> None:
+    for user in ("10001", "10001:10001", "1", "1:0", "010001:010001", "2147483647", "10001:2147483647"):
         assert not external.is_root(user), user
-    for user in ("", " ", "root", "Root", "0", "00", "+0", "-0", "0:0", "000:wheel"):
+    for user in ("", " ", "root", "Root", "0", "00", "+0", "-0", "0:0", "000:wheel", "0x0", "+10001", "10001 "):
+        assert external.is_root(user), user
+    # Review 1 at 66451148: a name maps to whatever uid the image's own /etc/passwd gives it
+    # (`toor:x:0:0::/root:/bin/sh` with `USER toor` runs as root), so every name counts as root, also a harmless one
+    for user in ("toor", "toor:0", "app", "app:0", "app:10001", "10001:app", "10001:"):
+        assert external.is_root(user), user
+    # a number the runtime cannot read as a uid or gid is looked up as a name instead
+    for user in ("2147483648", "99999999999", "10001:2147483648", "10001:99999999999"):
         assert external.is_root(user), user
 
 
@@ -598,6 +608,11 @@ def test_a_uid_other_than_zero_is_no_root() -> None:
         f"FROM rust{PIN}\nCOPY\v--from=busybox /x /y\n",
         f"FROM rust{PIN}\nCOPY\r--from=busybox /x /y\n",  # a lone \r
         f"FROM rust{PIN}\ncopy\t--from=busybox /x /y\r\n",
+        # Review 1 at 66451148: BuildKit drops every trailing \r and \n of a line (`trimNewline`) before it looks for
+        # the continuation, so `\` before \r\r still continues
+        f"FROM rust{PIN}\nCOPY \\\r\r\n  --from=alpine /a /b\n",
+        f"FROM rust{PIN}\nRUN \\\r\r\n  --mount=type=bind,from=alpine,target=/s true\n",
+        f"FROM rust{PIN}\nCOPY \\\r\r\r\r\n\r\r\n# c\r\r\n  --from=alpine /a /b\r\r\n",
     ],
 )
 def test_every_line_buildkit_joins_is_checked(text: str) -> None:

@@ -23,11 +23,11 @@ checks everything before it builds and after the build, and every check fails cl
   recipe directory of the rule's head, `extract_recipe`) as one `.tar.gz`, at most `HEAD_BYTES`; the build VM unpacks it
   without the top directory (`agent_runner.ci.area.UNPACK_SCRIPT`) and runs `agent_runner.ci.build.external_command`.
 - **The image** (`check_image`, after `publish.check_archive` with its `linux/arm64` check): the configuration's `User`
-  is set and runs as no root - neither `root` nor a uid 0 in any form, with or without a group (`is_root`,
-  `image_user_root`); the labels `org.opencontainers.image.revision`, `.version` and
-  `.source` are `COMMIT`, `TAG` and `REPO` (`image_label_mismatch`); the index names an SPDX or CycloneDX SBOM
-  (`sbom_missing`) and a scan (`scan_missing`) by its annotations, both blobs of the archive; the scan (`grype`'s JSON)
-  has no finding of the rule's `fail_on` or above (`scan_finding`).
+  is a numeric uid other than 0, optionally with a numeric gid, never a name (`is_root`, `image_user_root`); the
+  labels `org.opencontainers.image.revision`, `.version` and `.source` are `COMMIT`, `TAG` and `REPO`
+  (`image_label_mismatch`); the index names an SPDX or CycloneDX SBOM (`sbom_missing`) and a scan (`scan_missing`)
+  by its annotations, both blobs of the archive; the scan (`grype`'s JSON) has no finding of the rule's `fail_on` or
+  above (`scan_finding`).
 - **The revision tag** (`revision_tag`): `<TAG>-<COMMIT[:8]>-r<REVISION>`, immutable: written once, never with another
   digest (`revision_tag_bound`), never `latest`.
 """
@@ -96,9 +96,11 @@ HEREDOC_RE = re.compile(r"<<")
 FROM_IMAGE_RE = re.compile(r"^[a-z0-9][a-z0-9._/:-]*@sha256:[0-9a-f]{64}$")
 CARGO_RE = re.compile(r"\bcargo\s+(?:\+\S+\s+)?(?:build|install|b)\b")
 LOCKED_RE = re.compile(r"(?:^|\s)--(?:locked|frozen)(?:\s|$)")
-ROOT_NAMES = frozenset({"", "root"})
-UID_RE = re.compile(r"^[+-]?[0-9]+$")
-"""A numeric user as the runtime parses it (Go's `strconv.Atoi`: a sign, then digits, leading zeros allowed)."""
+USER_RE = re.compile(r"([0-9]{1,10})(?::([0-9]{1,10}))?")
+"""The only `User` an image may run as: a numeric uid, optionally `:` and a numeric gid, digits only. A name is never
+taken - its uid is whatever the image's own `/etc/passwd` says, so `toor` may be uid 0 - nor a sign or a space."""
+ID_MAX = 2**31 - 1
+"""The largest uid or gid taken: a larger number the runtime cannot read as one is looked up as a name instead."""
 SEVERITY_ORDER = {"negligible": 0, "unknown": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 """A scan's severities by rank (`grype`'s names, in any case); `negligible` and `unknown` are below `low`."""
 CONF_INVALID = "build_conf_invalid"
@@ -179,12 +181,13 @@ def _continued(line: str) -> tuple[str, bool]:
 
 def instructions(text: str) -> Iterator[tuple[str, str]]:
     """`(instruction, arguments)` of each instruction of a Dockerfile as BuildKit v0.29.0 reads them
-    (`frontend/dockerfile/parser/parser.go`, `Parse`): lines split as Go's `bufio.ScanLines` does (at `\\n` only, a
-    trailing `\\r` dropped - never at `\\f`, `\\v` or a lone `\\r`); a line's leading space dropped and a `#` line
-    dropped (`processLine`, `trimComments`); a final `\\` continues the instruction on the next line, where a comment
-    line and a line of space only are skipped (`isComment`, `isEmptyContinuationLine`); the instruction word split off
-    at `[\\t\\v\\f\\r ]` (`splitCommand`, `reWhitespace`), in any case."""
-    lines = [line.removesuffix("\r") for line in text.split("\n")]
+    (`frontend/dockerfile/parser/parser.go`, `Parse`): lines split at `\\n` only (`scanLines` - never at `\\f`, `\\v`
+    or a `\\r`), then every trailing `\\r` and `\\n` dropped before anything else (`processLine`, `trimNewline`:
+    `bytes.TrimRight(src, "\\r\\n")`, so a final `\\` before `\\r\\r` still continues); a line's leading space dropped
+    and a `#` line dropped (`processLine`, `trimComments`); a final `\\` continues the instruction on the next line,
+    where a comment line and a line of space only are skipped (`isComment`, `isEmptyContinuationLine`); the instruction
+    word split off at `[\\t\\v\\f\\r ]` (`splitCommand`, `reWhitespace`), in any case."""
+    lines = [line.rstrip("\r") for line in text.split("\n")]
     index = 0
     while index < len(lines):
         first = lines[index].lstrip(GO_SPACE)
@@ -644,10 +647,12 @@ def findings(scan: Any) -> list[str] | None:
 
 
 def is_root(user: str) -> bool:
-    """The image's configured `User` runs as root (`image_user_root`): empty, `root` in any case, or a uid that is 0 as
-    the runtime parses it (`0`, `00`, `+0`, `-0`), each with or without a group (`0:0`, `root:wheel`, `00:10001`)."""
-    name = user.split(":", 1)[0].strip()
-    return name.casefold() in ROOT_NAMES or (UID_RE.fullmatch(name) is not None and int(name) == 0)
+    """The image's configured `User` may run as root (`image_user_root`): everything but a numeric uid other than 0,
+    optionally with a numeric gid (`USER_RE`, at most `ID_MAX` each). So empty, `root`, a uid 0 in any form (`0`, `00`,
+    `0:10001`) and every name - also one that is no root by its name (`app`, `toor` with uid 0 in `/etc/passwd`), as the
+    check cannot see the uid a name maps to - count as root."""
+    found = USER_RE.fullmatch(user)
+    return found is None or not 0 < int(found.group(1)) <= ID_MAX or int(found.group(2) or 0) > ID_MAX
 
 
 def check_image(archive: Path, checked: publish.Image, conf: Conf, fail_on: str) -> None:
