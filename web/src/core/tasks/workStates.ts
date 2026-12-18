@@ -41,6 +41,21 @@ export const isWorkState = (value: unknown): value is WorkState => WORK_STATES.i
 export const withWorkState = (key: string | null, state: WorkState | null): string | null =>
   filterKey({ ...parseFilter(key), work_state: state });
 
+/** The zone of the reader's day the hub takes without `tz`. */
+const UTC = 'UTC';
+
+/**
+ * The list key `key` of "Finished today" (the hub's query `done_today`, DFX-WORK-STATES): only the tasks closed since
+ * the start of the reader's day in the zone `tz`, exactly the tasks `done_today` counts for counters read in that zone
+ * - so pass the `tz` the counters named, null for counters read without one (the hub's UTC day). `false` clears it.
+ * The client computes no day of its own: the hub takes the zone and computes the day as it counts it.
+ */
+export const withDoneToday = (key: string | null, tz: string | null | false): string | null =>
+  filterKey({ ...parseFilter(key), done_today: tz === false ? null : (tz ?? UTC) });
+
+/** The zone of "Finished today" a list key filters by, null when it does not. */
+export const doneTodayOf = (key: string | null): string | null => parseFilter(key).done_today ?? null;
+
 /** The task state a list key filters by, null when it filters by none (or by a value that is no state). */
 export function workStateOf(key: string | null): WorkState | null {
   const value = parseFilter(key).work_state;

@@ -7,11 +7,14 @@ import { createStore } from '../../../src/core/store';
 import { type AttentionRow, isAttentionRow, putAttentionRows } from '../../../src/core/store/slices/attention';
 import { countsTarget, loadCounts } from '../../../src/core/tasks/counts';
 import { filterParams, hubDecides } from '../../../src/core/tasks/filters';
+import { listTarget } from '../../../src/core/tasks/list';
 import {
+  doneTodayOf,
   isWorkState,
   readWorkStateCounts,
   selectWorkState,
   WORK_STATES,
+  withDoneToday,
   withWorkState,
   workStateOf,
 } from '../../../src/core/tasks/workStates';
@@ -109,6 +112,27 @@ describe('task states of DFX Work', () => {
     const context = { client: { request: async (_method: string, target: string) => (asked.push(target), ANSWER) } };
     await loadCounts(context as never, ['o'], withWorkState(null, 'merge'), ['w']);
     expect(asked).toEqual(['/v1/orgs/o/tasks/counts?work_state=merge&wg=w']);
+  });
+
+  it('opens "Finished today" as the hub list of the closes of the reader\'s day (query done_today)', () => {
+    // counters read without `tz` count the hub's UTC day: the list names UTC; counters of a zone: the same zone
+    expect(withDoneToday(null, null)).toBe('done_today=UTC');
+    const key = withDoneToday('mine=1&order=created', 'Europe/Zurich');
+    expect(key).toBe('mine=1&done_today=Europe%2FZurich&order=created');
+    expect(doneTodayOf(key)).toBe('Europe/Zurich');
+    expect(doneTodayOf('mine=1')).toBeNull();
+    expect(withDoneToday(key, false)).toBe('mine=1&order=created');
+    // the list asks the hub with the zone; only the hub knows the rows, so a changed row does not move into the list
+    const params = new URLSearchParams();
+    filterParams(key, params);
+    expect(params.get('done_today')).toBe('Europe/Zurich');
+    expect(listTarget('w', key, null)).toBe(
+      '/v1/workgroups/w/tasks?mine=1&done_today=Europe%2FZurich&order=created&limit=50',
+    );
+    expect(hubDecides(withDoneToday(null, null))).toBe(true);
+    // the counters take no done_today: they count `done_today` themselves
+    expect(countsTarget(['o'], key)).toBe('/v1/orgs/o/tasks/counts?mine=1');
+    expect(countsTarget(['a', 'b'], withDoneToday(null, null))).toBe('/v1/me/tasks/counts');
   });
 
   it('checks the state a record names', () => {

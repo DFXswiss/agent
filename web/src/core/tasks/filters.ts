@@ -5,7 +5,8 @@
 // rows are placed into the loaded lists whose filter they match (`matchesFilter`). "My tasks" (`mine=1`) is a hub
 // filter too: the hub applies it for the reader of the request, completely, and counts the same set. "Only open tasks"
 // (`open`) is the hub's query of the open statuses (`OPEN_QUERY`). One task state of the design DFX Work (`work_state`,
-// DFX-WORK-STATES) is the hub's query `work_state`. No runtime imports: the store slice uses it.
+// DFX-WORK-STATES) is the hub's query `work_state`, "Finished today" its query `done_today` of the list (the counters
+// take no `done_today`: `countsTarget` leaves it out). No runtime imports: the store slice uses it.
 import type { TaskRow } from '../store/slices/tasks';
 
 /** The filters the hub applies; null or absent: not filtered. `order` is the list's order (ADR-108 section 2;
@@ -29,6 +30,10 @@ export interface HubFilter {
    * `working`, `noagent`, `done`; DFX-WORK-STATES): the hub's query `work_state`, read from the tasks' attention
    * records, so the list holds exactly the tasks `by_work_state` counts for it. */
   readonly work_state?: string | null;
+  /** "Finished today" (DFX-WORK-STATES): the zone of the reader's day (`UTC`, `Europe/Zurich`), the hub's query
+   * `done_today`: only the tasks closed since the start of that day, exactly those `done_today` of the counters
+   * counts in the same zone (`withDoneToday` of `./workStates`). */
+  readonly done_today?: string | null;
   readonly order?: string | null;
 }
 
@@ -42,6 +47,7 @@ const NAMES = [
   'mine',
   'open',
   'work_state',
+  'done_today',
   'order',
 ] as const;
 
@@ -88,7 +94,7 @@ export const COARSE = ['waiting', 'no_agent'] as const;
  */
 export const hubDecides = (key: string | null): boolean => {
   const filter = parseFilter(key);
-  return filter.overview != null || filter.mine != null || filter.work_state != null;
+  return filter.overview != null || filter.mine != null || filter.work_state != null || filter.done_today != null;
 };
 
 /** The consumption figures a task list orders by, the largest first (ADR-477 sections 4 and 7): a row of such a list

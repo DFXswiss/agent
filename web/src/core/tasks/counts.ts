@@ -88,6 +88,8 @@ export function countsTarget(
   const across = orgs.length > 1 || wgs.length > 1;
   if (wgs.length === 0 && orgs.length > 1) for (const org of excluded) params.append('exclude_org', org);
   filterParams(filter, params, false);
+  // "Finished today" is a filter of the list alone (DFX-WORK-STATES): the counters name it as `done_today` themselves
+  params.delete('done_today');
   for (const wg of wgs) params.append('wg', wg);
   const target = across ? '/v1/me/tasks/counts' : `/v1/orgs/${encodeURIComponent(orgs[0]!)}/tasks/counts`;
   const query = params.toString();
