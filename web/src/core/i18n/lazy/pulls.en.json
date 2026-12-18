@@ -9,7 +9,7 @@
   "col.checks": "Checks",
   "col.task": "Task",
   "col.author": "Author",
-  "col.age": "Opened",
+  "col.updated": "Updated",
   "col.actions": "Actions",
   "summary.open": "Open",
   "summary.conflict": "With a conflict",

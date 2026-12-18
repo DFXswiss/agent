@@ -125,14 +125,13 @@ describe('central work starts on the platform overview (WORK-DISK)', () => {
     expect(within(row).getByTestId('platform-fleet.work-starts.own-queue')).toHaveTextContent(/^0$/);
     expect(reasonsOf(row)).toEqual(['2 wait until the disk fits', '1 waits for an older start of the device']);
     expect(screen.queryByTestId('platform-fleet.work-starts.show-all')).toBeNull();
-    // the device list stays a list of hosts: a wait opens nothing there, sets no notice, the five figures unchanged
-    const devicesToggle = screen.getByTestId('platform-fleet.devices.section.toggle');
-    expect(devicesToggle).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(devicesToggle);
+    // the device table stays a table of hosts: a wait opens nothing there, sets no notice, the five tiles unchanged
     const listed = screen.getAllByTestId('platform-fleet.device').find((item) => item.dataset.device === DEVICE)!;
     expect(within(listed).queryByTestId('platform-fleet.device.warnings')).toBeNull();
     expect(listed).not.toHaveTextContent(/wait/i);
-    expect(screen.getByTestId('platform-fleet.overview.figures').children).toHaveLength(5);
+    expect(within(screen.getByTestId('platform-fleet.tiles')).getAllByTestId(/^platform-fleet\.tile\./)).toHaveLength(
+      5,
+    );
     // no task or session is named: the hub sends none
     expect(section()).not.toHaveTextContent(/task|session/i);
     expect(section().querySelector('.text-red-800, [data-tone]')).toBeNull();
@@ -224,11 +223,11 @@ describe('central work starts on the platform overview (WORK-DISK)', () => {
     const all = screen.getByTestId('platform-fleet.work-starts.show-all');
     expect(all).toHaveTextContent(`Show all ${WORK_STARTS_MAX + 1}`);
     expect(all).toHaveAttribute('href', '/platform/fleet/work-starts');
-    // the devices' own "Show all 11" stays with the devices, inside their overview and before the scheduling section
-    const devicesAll = screen.getByTestId('platform-fleet.overview.show-all');
+    // the devices' own "Show all 11" stays with the devices, inside their card and before the scheduling section
+    const devicesAll = screen.getByTestId('platform-fleet.show-all');
     expect(devicesAll).toHaveAttribute('href', '/platform/fleet/all');
-    expect(screen.getByTestId('platform-fleet.overview')).toContainElement(devicesAll);
-    expect(screen.getByTestId('platform-fleet.overview')).not.toContainElement(section());
+    expect(screen.getByTestId('platform-fleet.devices.section')).toContainElement(devicesAll);
+    expect(screen.getByTestId('platform-fleet.devices.section')).not.toContainElement(section());
     expect(devicesAll.compareDocumentPosition(section()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(section()).not.toContainElement(devicesAll);
     fireEvent.click(all);

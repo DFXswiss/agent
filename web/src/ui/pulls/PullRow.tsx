@@ -38,10 +38,12 @@
 // (`GlanceListed`, 06-web.md sections 5.1e and 5.6);
 // "Fix conflicts" and everything else of the row stay.
 //
-// In the lists (`table`) the same parts stand in the columns of the design's card table under `PullHead`: the pull
-// request with "Details" and what asks for a step, the state (with the auto-merge and auto-fix lines), the checks (the
-// reader, the migration check, the verdict), the task, the author (the GitHub account that opened it) with the
-// responsible person, the age and the actions; the deep link keeps the two lines.
+// In the lists (`table`: the workgroup's pages and the task's tab "Pull requests") the same parts stand in the columns
+// of the design's card table under `PullHead` (the prototype's `pullTable`): the pull request with "Details" and what
+// asks for a step, "State" (with the auto-merge and auto-fix lines), "Checks" (the reader, the migration check, the
+// verdict), "Task", "Author" (the GitHub account that opened it) with the responsible person, "Updated" (the time the
+// link knows: opened or linked, the hub sends no time of a later change) and every action – "Fix conflicts", "Check
+// again", "Unlink" in the danger tone – in the row's menu (`RowMenu`); the deep link keeps the two lines.
 //
 // Text from GitHub (the title, the branch) is untrusted and only ever rendered as text. The lines wrap on a phone.
 import { useState } from 'react';
@@ -59,6 +61,7 @@ import type { PullLink } from '../../core/pulls/state';
 import { sendErrorCode } from '../../core/tasks/send';
 import { type Action as RowAction, ActionGroup } from '../calm/ActionGroup';
 import { Disclosure } from '../calm/Disclosure';
+import { RowMenu } from '../calm/RowMenu';
 import { StateLabel } from '../calm/StateLabel';
 import type { Tone } from '../calm/tone';
 import { useI18n } from '../i18n';
@@ -471,10 +474,11 @@ export function PullRow({
     </>
   );
   if (table)
-    // the design's card table (`PullHead` names the columns): the pull request with "Details" and what asks for a
-    // step, the state, the checks, the task, the author and the responsible person, the age, the actions
+    // the design's card table (`PullHead` names the columns, the prototype's `pullTable`): the pull request with
+    // "Details" and what asks for a step, the state, the checks, the task, the author and the responsible person, the
+    // time, and every action of the row ("Fix conflicts", "Check again", "Unlink") in the row's menu
     return (
-      <div className={`${TABLE_ROW} ${showTask ? PULL_GRID : PULL_GRID_TASK}`} {...attributes}>
+      <div className={`${TABLE_ROW} ${PULL_GRID}`} {...attributes}>
         <div className={`${CELL_TITLE} flex flex-col gap-1`}>
           {name}
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 text-sm text-gray-700 md:[&>div>button]:-my-3">
@@ -490,11 +494,9 @@ export function PullRow({
         <div className={`${CELL} flex flex-col gap-1 text-sm text-gray-700`} data-testid="pulls.checks">
           {checks}
         </div>
-        {showTask && (
-          <div className={`${CELL} text-sm`}>
-            <TaskLink org={org} task={task} />
-          </div>
-        )}
+        <div className={`${CELL} text-sm`}>
+          <TaskLink org={org} task={task} />
+        </div>
         <div className={`${CELL} flex flex-col gap-1 text-sm text-gray-700`}>
           {display.kind === 'found' && display.openedBy !== null && (
             <span className="break-all text-gray-900" data-testid="pulls.author">
@@ -506,7 +508,17 @@ export function PullRow({
         <div className={`${CELL} text-sm text-gray-700`}>
           <AgeLine link={link} />
         </div>
-        <div className={CELL_MENU}>{actions}</div>
+        <div className={CELL_MENU}>
+          <RowMenu
+            name={pull === null ? t('pulls.unavailable') : pullLabel(pull)}
+            items={[
+              ...(primary === undefined ? [] : [primary]),
+              ...more,
+              ...destructive.map((item) => ({ ...item, danger: true })),
+            ]}
+            testId="pulls.actions"
+          />
+        </div>
       </div>
     );
   return (
@@ -543,33 +555,29 @@ export function PullRow({
 // the card table of the pull requests (the design's `pullTable`): below `md` two lines – the pull request beside the
 // actions, then the state and the further cells –, from `md` one grid row per pull request under `PullHead`
 const TABLE_ROW = 'flex min-w-0 flex-wrap items-start gap-x-4 gap-y-1 md:grid md:items-start';
-/** The columns: pull request, state, checks, task, author, age, actions (`_TASK`: without the task, on its own tab). */
+/** The columns: pull request, state, checks, task, author, updated, the row's menu. */
 export const PULL_GRID =
   'md:grid-cols-[minmax(0,2.2fr)_minmax(0,1.3fr)_minmax(0,1.1fr)_minmax(0,1.4fr)_minmax(0,1.1fr)_minmax(0,1fr)_2.75rem]';
-export const PULL_GRID_TASK =
-  'md:grid-cols-[minmax(0,2.4fr)_minmax(0,1.4fr)_minmax(0,1.2fr)_minmax(0,1.2fr)_minmax(0,1fr)_2.75rem]';
 const CELL_TITLE = 'order-1 min-w-0 flex-1 basis-[calc(100%-60px)] md:order-none md:basis-auto';
 const CELL = 'order-3 min-w-0 basis-full empty:hidden md:order-none md:basis-auto md:empty:block';
 const CELL_MENU = 'order-2 ml-auto flex shrink-0 justify-end md:order-none md:ml-0';
 
-/** The head of the card table of the pull requests (the columns of a `PullRow` with `table`), from `md`; `task`: with
- *  the column of the task (the workgroup's lists, not the task's own tab). */
-export function PullHead({ task = true }: { readonly task?: boolean }) {
+/** The head of the card table of the pull requests (the columns of a `PullRow` with `table`), from `md`: the
+ *  workgroup's lists and the task's tab alike. */
+export function PullHead() {
   const { t } = useI18n();
   return (
     <div
-      className={`hidden min-w-0 gap-x-4 border-b border-gray-200 px-4 py-2 text-xs font-medium text-gray-600 md:grid ${
-        task ? PULL_GRID : PULL_GRID_TASK
-      }`}
+      className={`hidden min-w-0 gap-x-4 border-b border-gray-200 px-4 py-2 text-xs font-medium text-gray-600 md:grid ${PULL_GRID}`}
       aria-hidden="true"
       data-testid="pulls.head"
     >
       <span>{t('pulls.col.pull')}</span>
       <span>{t('pulls.col.state')}</span>
       <span>{t('pulls.col.checks')}</span>
-      {task && <span>{t('pulls.col.task')}</span>}
+      <span>{t('pulls.col.task')}</span>
       <span>{t('pulls.col.author')}</span>
-      <span>{t('pulls.col.age')}</span>
+      <span>{t('pulls.col.updated')}</span>
       <span className="sr-only">{t('pulls.col.actions')}</span>
     </div>
   );

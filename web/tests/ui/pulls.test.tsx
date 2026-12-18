@@ -265,6 +265,8 @@ describe('Pull requests screen', () => {
     expect(within(second).queryByTestId('pulls.fix')).toBeNull();
     // the other task's title is not read: "loading" stays
     expect(within(second).getByTestId('pulls.task')).toHaveTextContent('Loading the task');
+    // "Fix conflicts" is an item of the row's menu (the prototype's row menu)
+    menu(first);
     fireEvent.click(within(first).getByTestId('pulls.fix'));
     expect(await within(first).findByTestId('pulls.fix.sent')).toBeInTheDocument();
     expect(await prompts(t)).toEqual([fixConflictsInstruction(A)]);
@@ -272,6 +274,7 @@ describe('Pull requests screen', () => {
     t.client.on(`POST /v1/tasks/${TASK}/prompts`, () => {
       throw new HubError('forbidden', 403);
     });
+    menu(first);
     fireEvent.click(within(first).getByTestId('pulls.fix'));
     expect(await within(first).findByTestId('pulls.error')).toHaveAttribute('data-code', 'forbidden');
     // a hub without figures: the client counts nothing itself and says '–'; with a further page the way on is the full
@@ -447,10 +450,16 @@ describe('row variants', () => {
     ]);
     const fork = item(refs[0]!);
     expect(within(fork).getByTestId('pulls.fork')).toBeInTheDocument();
+    // the fork's row menu holds no "Fix conflicts"
+    menu(fork);
+    expect(within(fork).getByTestId('pulls.recheck')).toBeInTheDocument();
     expect(within(fork).queryByTestId('pulls.fix')).toBeNull();
+    menu(fork);
     expect(within(fork).getByTestId('pulls.task')).toHaveTextContent('Title cannot be verified (signature_invalid)');
     expect(item(refs[1]!)).toHaveAttribute('data-state', 'draft');
+    menu(item(refs[1]!));
     expect(within(item(refs[1]!)).getByTestId('pulls.fix')).toBeInTheDocument();
+    menu(item(refs[1]!));
     expect(item(refs[2]!)).toHaveAttribute('data-state', 'closed');
     expect(item(refs[3]!)).toHaveAttribute('data-state', 'failed');
     expect(within(item(refs[3]!)).queryByTestId('pulls.github')).toBeNull();
@@ -937,9 +946,17 @@ describe('task tab', () => {
     act(() => putTasks(t.store, [taskRow(t, { task_id: TASK }) as TaskRow]));
     const panel = await screen.findByTestId('task.pulls');
     await waitFor(() => expect(within(panel).getAllByTestId('pulls.item')).toHaveLength(2));
-    expect(within(panel).queryByTestId('pulls.task')).toBeNull();
+    // the tab's rows are the prototype's pull request table: its column "Task" names the task itself, every action
+    // ("Fix conflicts" too) stands in the row's menu
+    for (const task of within(panel).getAllByTestId('pulls.task'))
+      expect(task).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
     expect(within(panel).queryByTestId('pulls.link.task')).toBeNull();
-    expect(within(panel).getByTestId('pulls.fix')).toBeInTheDocument();
+    expect(within(panel).queryByTestId('pulls.fix')).toBeNull();
+    const fixable = within(panel)
+      .getAllByTestId('pulls.item')
+      .find((row) => within(row).queryByTestId('pulls.actions.more') !== null)!;
+    menu(fixable);
+    expect(within(fixable).getByTestId('pulls.fix')).toBeInTheDocument();
   });
 
   it('shows the empty text of a task and no form to a reader', async () => {

@@ -155,7 +155,7 @@ export function LinkList({
       {/* the design's card table: the head of the columns and the rows in one card */}
       {entries.length > 0 && (
         <div className={CARD}>
-          <PullHead task={false} />
+          <PullHead />
           <WindowedList
             listId="task.pulls"
             items={entries}
