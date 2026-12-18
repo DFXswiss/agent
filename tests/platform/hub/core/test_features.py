@@ -139,6 +139,7 @@ def test_the_features_the_hub_knows() -> None:
         "open_pull_guard",
         "pull_supervision",
         "tests_in_run_vm",
+        "merge_requests",
     )
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
     assert features.PULLS_STALE_BY_PERSON == "pulls_stale_by_person"

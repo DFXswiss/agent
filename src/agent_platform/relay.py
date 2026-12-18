@@ -78,6 +78,11 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     "approval",
     ("mailbox", "write"): "releases sending from the mailbox and sets whether the owner confirms each mail: the "
     "person's approval",
+    # merges (contracts/changes/HUB-MERGE-REQUESTS.md): a session never merges, so it never asks the hub to merge
+    # and never grants a merge; reading, following and withdrawing stay allowed
+    ("merge", "request"): "asks the hub to merge a confirmed head: the person's decision, never a session's",
+    ("merge", "policy-set"): "grants merges or unattended merges: the person's decision with the merge policy right",
+    ("merge", "policy-end"): "ends a merge policy: the person's decision with the merge policy right",
     # the person's own laptop (ADR-904 section 4: only the personal agent tool there)
     ("host", "on"): "switches the bridge of the person's own laptop: only the agent tool on that laptop",
     ("host", "off"): "switches the bridge of the person's own laptop: only the agent tool on that laptop",
