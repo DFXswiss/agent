@@ -379,6 +379,14 @@ describe('the tab Details', () => {
     expect(router.state.location.search).toBe('?tab=terminal');
   });
 
+  it('names the task state of the design in the head with its ring, the merge ring for "Waiting for merge"', async () => {
+    await detailsPage({ attention: record({ work_state: 'merge' }) });
+    const mark = await screen.findByTestId('task.work-state');
+    expect(mark).toHaveTextContent('Waiting for merge');
+    expect(mark).toHaveAttribute('data-state', 'merge');
+    expect(mark.querySelector('svg[data-ring="merge"]')).not.toBeNull();
+  });
+
   it('names the state of the agent the hub derives on the record and its frames', async () => {
     const { t } = await detailsPage({ attention: record({ category: 'needs_decision', reason: 'question' }) });
     await waitFor(() => expect(field('agent')).toHaveTextContent(EN.t('attention.state.question')));

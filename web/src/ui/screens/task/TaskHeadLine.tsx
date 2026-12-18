@@ -17,9 +17,9 @@ import { useI18n } from '../../i18n';
 import { selectLinks } from '../../pulls/LinkList';
 import { useAppEnv } from '../../shell/context';
 
-/** The ring of each of the five states (the merge ring of the prototype is the passed ring until `ui/calm` has its own). */
+/** The ring of each of the five states, the merge ring for "Waiting for merge" (`ui/calm/ring.tsx`). */
 const WORK_RING: Readonly<Record<WorkState, RingKind>> = {
-  merge: 'ok',
+  merge: 'merge',
   waiting: 'wait',
   working: 'work',
   noagent: 'idle',
