@@ -623,6 +623,8 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Medians 14.7 to 15.9 → 16.5 to 17.3 ms, slowest 16.7 → 20.2 ms.
 - Measured: 2026-12-16 by #1455, through the hub's application in a test process on a work VM with 4 cores and PostgreSQL 16, the hub's own time from `Server-Timing`.
 - At the volume of [M38](#m38) (300 online devices, no VMs), 20 warm requests per run, two runs: the slowest (the first) 34.8 and 34.0 ms at the hub, measured 2026-12-17 by #1508; the test client took 151.1 and 150.5 ms.
+- WORK-DISK (#1602) adds `work_starts` to every device row (`starts.waiting`, one grouped statement over the listed devices).
+- At the volume of [M38](#m38), 20 warm requests per run, two runs each, the slowest at the hub: 42.6 and 42.3 ms on develop ad2afe5 → 49.9 and 45.3 ms on 99e1c6a with 1,000 live waiting tickets spread over the devices (`test_runner_version_timing.py`), measured 2026-12-18 on a work VM with 4 cores.
 
 ### M21
 
@@ -855,6 +857,9 @@ The volume test's scene leaves some tables empty; an entry that rests on it name
 - Measured with that trigger: 2026-12-18 by #1600 in the same test on a work VM with 4 cores.
 - Before the repairs of #1536 the admission read the bookings of every candidate of the workgroup (`room.booked_mib`, 301 calls, 76 ms of 133 in a profile): 129.1 ms with grant and 165.9 ms with move, and 187.1 ms with every target booked full, at the same volume.
 - Measured: 2026-12-17 by #1559 (the repairs of the Review 2 of #1536; first measured by #1536) at the hub, from the request handed to the application to the last byte (ADR-1191 section 2), in `test_the_central_admission_answers_within_100_ms_at_production_volume` of `tests/platform/hub/capacity/test_work_start_timing.py` on a work VM with 4 cores.
+- WORK-DISK (#1602) adds the disk judgement to every admission and three paths with the disk figures on every device: never on the caller but later elsewhere (waits, `_ever_elsewhere`), never anywhere (`impossible`, the ticket closed), and a grant with the ready agent pool's disk (`grant_yield`); 121 idle main sessions on the caller.
+- 2026-12-18 on 70264ec (the ticket read and the judgement also carry `yield_pool`; a renewal answers by it), the slowest at the hub: renewal 5.1 ms, waiting poll 3.7 ms, admission with grant 45.9 ms, with move 55.1 ms, booked full 50.9 ms, disk later elsewhere 21.9 ms, disk impossible 19.7 ms, grant with the pool's disk 21.3 ms; 0 of 160 over 100 ms.
+- The device monitoring's count (`starts.waiting`, the fleet's `work_starts`) took 0.3 ms for the caller on the same estate.
 
 ### M46
 

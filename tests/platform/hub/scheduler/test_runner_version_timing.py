@@ -189,6 +189,20 @@ class HubTime:
         await self.app(scope, receive, timed_send)
 
 
+WAITING_STARTS = 1000
+"""Live waiting central work starts spread over the devices for the fleet call (WORK-DISK, `starts.waiting`): far more
+than the fleet ever has waiting at once."""
+_WAITING_STARTS = """
+WITH s AS (SELECT array_agg(id) AS a FROM hub.session WHERE state = 'stopped'),
+  d AS (SELECT array_agg(id) AS a FROM hub.device)
+INSERT INTO hub.work_start (session_id, ticket, caller, kind, cpus, memory_mib, disk_mib, created_at, expires_at,
+  retry_at, reason)
+SELECT s.a[1 + i %% cardinality(s.a)], lpad(to_hex(i), 16, '0'), d.a[1 + i %% cardinality(d.a)], 'work', 2, 4096, 30720,
+  %(now)s - interval '2 minutes', %(now)s + interval '1 hour', %(now)s, 'disk'
+FROM s, d, generate_series(1, %(count)s) i
+"""
+
+
 def _at_hub(hub_time: HubTime, call: Callable[[], object]) -> tuple[list[float], list[float]]:
     """The durations at the hub of `TRIES` calls that make one HTTP request each (the figure held to the bound), and
     their durations at the client (printed only, module docstring)."""
@@ -221,7 +235,14 @@ def _http_figures(
         figures[name], client[name] = _at_hub(hub_time, call)
 
     at_hub("GET /v1/orgs/{org}/devices", lambda: _ok(browser.get(f"/v1/orgs/{desk.org}/devices")))
+    # WORK-DISK: live central work starts wait on every device, so the fleet's `work_starts` (`starts.waiting`) counts
+    # them for every listed device
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(_WAITING_STARTS, {"now": hub.clock(), "count": WAITING_STARTS})
+        connection.execute("ANALYZE hub.work_start")
     at_hub("GET /v1/platform/fleet", lambda: _ok(browser.get("/v1/platform/fleet")))
+    waits = browser.get("/v1/platform/fleet").json()["devices"]
+    assert sum((device["work_starts"] or {}).get("waiting", 0) for device in waits) == WAITING_STARTS
     at_hub("GET /v1/me/devices", lambda: _ok(browser.get("/v1/me/devices")))
     at_hub("GET /v1/device/state (old device)", lambda: _ok(fleet.client(scene.device).get("/v1/device/state")))
 

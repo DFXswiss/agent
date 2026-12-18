@@ -71,6 +71,15 @@
       "active": {
         "sessions": 2,
         "vms": 1
+      },
+      "work_starts": {
+        "waiting": 3,
+        "oldest_since": "2026-12-18T03:40:00.000Z",
+        "oldest_seconds": 240,
+        "reasons": {
+          "disk": 2,
+          "turn": 1
+        }
       }
     }
   ],
