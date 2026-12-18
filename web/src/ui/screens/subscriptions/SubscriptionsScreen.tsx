@@ -437,31 +437,42 @@ function Rows({
           )}
         </section>
       )}
-      {/* the closed line and the way to the full list on one row; the opened list takes a line of its own below */}
-      <div className="flex min-w-0 flex-wrap items-center gap-x-6" data-testid="subscriptions.more">
-        {others.length > 0 && (
-          <Disclosure
-            summary={t(acting.length > 0 ? 'subscriptions.list.others' : 'subscriptions.list.show', { n: shown })}
-            urlKey="list"
-            inline
-            lockId="subscriptions.list"
-            name={t('subscriptions.list')}
-            testId="subscriptions.rows"
-          >
-            <OverviewList
-              items={others}
-              getKey={overviewKey}
-              Row={OverviewRow}
-              label={t('subscriptions.list')}
-              rowAttributes={overviewAttributes}
-              testId="subscriptions.list"
-            />
-          </Disclosure>
-        )}
-        {way}
-        {/* "Add subscription" on the same row, to keep the page short (ADR-796 section 8 point 5) */}
-        <AddLink />
-      </div>
+      {/* the prototype's card "Subscriptions": the least free first, open (`?list=0` closes it, with its lock), the way
+          to the full list and "Add subscription" as its tools */}
+      <Card
+        title={t('subscriptions.list.title')}
+        count={others.length}
+        tools={
+          <>
+            {way}
+            <AddLink />
+          </>
+        }
+        testId="subscriptions.card"
+      >
+        <div className="flex min-w-0 flex-wrap items-center gap-x-6 px-4 pb-4" data-testid="subscriptions.more">
+          {others.length > 0 && (
+            <Disclosure
+              summary={t(acting.length > 0 ? 'subscriptions.list.others' : 'subscriptions.list.show', { n: shown })}
+              urlKey="list"
+              defaultOpen
+              inline
+              lockId="subscriptions.list"
+              name={t('subscriptions.list')}
+              testId="subscriptions.rows"
+            >
+              <OverviewList
+                items={others}
+                getKey={overviewKey}
+                Row={OverviewRow}
+                label={t('subscriptions.list')}
+                rowAttributes={overviewAttributes}
+                testId="subscriptions.list"
+              />
+            </Disclosure>
+          )}
+        </div>
+      </Card>
     </OwnerNames.Provider>
   );
 }

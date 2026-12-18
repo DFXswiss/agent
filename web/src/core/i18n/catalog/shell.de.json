@@ -73,5 +73,9 @@
   "page.monitoring": "Monitoring",
   "page.vault": "Tresor",
   "page.members": "Mitglieder",
-  "page.skills": "Skills"
+  "page.skills": "Skills",
+  "tab.subscriptions": "Übersicht",
+  "tab.usage": "Nutzung",
+  "tab.manage": "Verwalten",
+  "tab.access": "Zugang"
 }

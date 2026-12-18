@@ -72,7 +72,7 @@ import { WhyAccount, WhyTotal, WhyWindow } from './Why';
 import '../../core/i18n/lazy/subscription-login';
 import '../../core/i18n/lazy/sublimits';
 
-const LEVEL_CLASS = { ok: 'bg-green-600', warn: 'bg-amber-500', low: 'bg-red-600' } as const;
+const LEVEL_CLASS = { ok: 'bg-blue-700', warn: 'bg-amber-500', low: 'bg-red-600' } as const;
 // One line: texts | bar | share left. On a phone the bar takes a second row of its own below the texts, so nothing is
 // squeezed and nothing overflows; from `sm` on the three sit in one row, the columns of every line aligned. The share
 // left carries its (i).
@@ -213,7 +213,8 @@ export function Bar({
       aria-valuenow={Math.round(shown)}
       aria-valuetext={freeText(free)}
       aria-label={label}
-      className={`block ${minor ? 'h-1.5' : 'h-2.5'} overflow-hidden rounded bg-gray-200 ${
+      // the design's share bar: 6 px (4 px in a detail), fully rounded on the quiet track
+      className={`block ${minor ? 'h-1' : 'h-1.5'} overflow-hidden rounded-full bg-gray-100 ${
         inline ? 'min-w-12 flex-1' : 'order-last col-span-2 w-full sm:order-none sm:col-span-1'
       }`}
       data-testid={testId}

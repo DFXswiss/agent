@@ -213,7 +213,8 @@ describe('the course of "net free"', () => {
     expect(figures.compareDocumentPosition(section_) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     const closed = screen.getByTestId('subscriptions.rows');
     expect(section_.compareDocumentPosition(closed) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(closed).toHaveAttribute('data-open', 'false');
+    // the card "Subscriptions" below, open as the prototype's
+    expect(closed).toHaveAttribute('data-open', 'true');
     expect(screen.getByTestId('subscriptions.charts')).toContainElement(section_);
     expect(screen.getByTestId('subscriptions.history.range.label')).toHaveTextContent('Time range');
     // the summary is read with the window of 24 hours and its lead step at the app's clock, and a preview of 24 hours

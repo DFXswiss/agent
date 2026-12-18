@@ -206,5 +206,6 @@
   "start.heading": "Abos: netto frei",
   "urgency.label": "Wegen Dringlichkeit pausiert",
   "urgency.thresholds.label": "Pausenschwellen",
-  "availability": "Modellverfügbarkeit"
+  "availability": "Modellverfügbarkeit",
+  "list.title": "Abos"
 }

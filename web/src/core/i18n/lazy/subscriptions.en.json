@@ -206,5 +206,6 @@
   "start.heading": "Subscriptions: net free",
   "urgency.label": "Paused by urgency",
   "urgency.thresholds.label": "Pause thresholds",
-  "availability": "Model availability"
+  "availability": "Model availability",
+  "list.title": "Subscriptions"
 }

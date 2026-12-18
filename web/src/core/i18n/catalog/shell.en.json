@@ -73,5 +73,9 @@
   "page.monitoring": "Monitoring",
   "page.vault": "Vault",
   "page.members": "Members",
-  "page.skills": "Skills"
+  "page.skills": "Skills",
+  "tab.subscriptions": "Overview",
+  "tab.usage": "Usage",
+  "tab.manage": "Manage",
+  "tab.access": "Access"
 }

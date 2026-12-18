@@ -237,29 +237,24 @@ describe('My subscriptions: the landing page', () => {
     ).toBe(true);
     expect(charts.className).not.toContain('grid');
     expect(screen.queryByTestId('subscriptions.charts.toggle')).toBeNull();
-    // the list closed below them, the way to the full list in sight; nothing needs an action here
-    const closed = screen.getByTestId('subscriptions.rows');
-    expect(inOrder(figures, charts, closed)).toBe(true);
-    expect(closed).toHaveAttribute('data-open', 'false');
+    // the card "Subscriptions" below them, open as the prototype's, the way to the full list and "Add subscription"
+    // as its tools; nothing needs an action here
+    const open = screen.getByTestId('subscriptions.rows');
+    expect(inOrder(figures, charts, open)).toBe(true);
+    expect(open).toHaveAttribute('data-open', 'true');
     expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveTextContent('Show subscriptions (13)');
-    expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.queryByTestId('subscriptions.list')).toBeNull();
+    expect(screen.getByTestId('subscriptions.list')).toBeVisible();
     expect(screen.queryByTestId('subscriptions.acting')).toBeNull();
     expect(screen.getByTestId('subscriptions.overview.show-all')).toHaveAttribute('href', '/subscriptions/all');
-    // "Add subscription" stands on the row of the closed list, beside "Show all" (owner, 2026-12-11: the page keeps
-    // the calm height with three open rows that need an action), not on a line of its own
-    const more = screen.getByTestId('subscriptions.more');
-    expect(more).toContainElement(screen.getByTestId('subscriptions.add'));
-    expect(more).toContainElement(screen.getByTestId('subscriptions.overview.show-all'));
-    expect(screen.getByTestId('subscriptions.add').parentElement).toBe(more);
+    const card = screen.getByTestId('subscriptions.card');
+    expect(card).toHaveTextContent('Subscriptions');
+    expect(card).toContainElement(screen.getByTestId('subscriptions.add'));
+    expect(card).toContainElement(screen.getByTestId('subscriptions.overview.show-all'));
     expect(screen.getAllByTestId('subscriptions.add')).toHaveLength(1);
     expect(address(router)).toBe('/subscriptions');
-    // one click opens it, in the address
+    // one click closes it, in the address
     fireEvent.click(screen.getByTestId('subscriptions.rows.toggle'));
-    expect(address(router)).toBe('/subscriptions?list=1');
-    expect(screen.getByTestId('subscriptions.list')).toBeVisible();
-    fireEvent.click(screen.getByTestId('subscriptions.rows.toggle'));
-    expect(address(router)).toBe('/subscriptions');
+    expect(address(router)).toBe('/subscriptions?list=0');
     expect(screen.queryByTestId('subscriptions.list')).toBeNull();
   });
 
@@ -294,7 +289,7 @@ describe('My subscriptions: the landing page', () => {
     expect(bar).toBe(used.getByTestId('subscriptions.row.bar'));
     expect(bar).toHaveAttribute('aria-valuetext', '0% free');
     expect(bar).toHaveAttribute('data-level', 'low');
-    expect(bar.className).toContain('h-2.5');
+    expect(bar.className).toContain('h-1.5');
     expect(bar.className).toContain('flex-1');
     expect(bar.className).not.toContain('col-span-2');
     expect(used.getByTestId('subscriptions.row.free')).toHaveTextContent(/^net 0% free$/);
@@ -341,7 +336,7 @@ describe('My subscriptions: the landing page', () => {
     const { router } = mount(t, PAGES, '/subscriptions?charts=1&fable=1');
     expect(await screen.findByTestId('subscriptions.history')).toBeVisible();
     expect(screen.getByTestId('subscriptions.fable')).toBeChecked();
-    expect(screen.getByTestId('subscriptions.rows')).toHaveAttribute('data-open', 'false');
+    expect(screen.getByTestId('subscriptions.rows')).toHaveAttribute('data-open', 'true');
     expect(address(router)).toBe('/subscriptions?charts=1&fable=1');
   });
 
@@ -432,7 +427,7 @@ describe('My subscriptions: the landing page', () => {
     // (`variant`): "DFX Workspace" with six counted and no figure, "View only" with Look's 100 %
     t.client.on(SUMMARY, () => asked(NOW, [id(3)], variant(NOW, subs)));
     await assertServedPair(t.client);
-    const { router } = mount(t, PAGES, '/subscriptions');
+    mount(t, PAGES, '/subscriptions');
     // the ones that ask their owner for a login or a check (the figure "Action needed") stand in the open, below the
     // charts, each once; the others closed
     const acting = await screen.findByTestId('subscriptions.acting');
@@ -447,9 +442,7 @@ describe('My subscriptions: the landing page', () => {
       true,
     );
     expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveTextContent('Show the other subscriptions (7)');
-    expect(screen.queryByTestId('subscriptions.list')).toBeNull();
-    fireEvent.click(screen.getByTestId('subscriptions.rows.toggle'));
-    expect(address(router)).toBe('/subscriptions?list=1');
+    // the card "Subscriptions" open as the prototype's
     expect(keys()).toHaveLength(7);
     expect(keys()).not.toContain(id(3));
     expect(keys()).toContain(id(7));
@@ -567,7 +560,6 @@ describe('My subscriptions: the landing page', () => {
     );
     expect(screen.getByTestId('subscriptions.history.range.label')).toHaveTextContent('Zeitraum');
     expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveTextContent('Abos anzeigen (13)');
-    fireEvent.click(screen.getByTestId('subscriptions.rows.toggle'));
     await screen.findByTestId('subscriptions.list');
     await opened();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Meine Abos');
