@@ -6,6 +6,7 @@
 import '../../../core/i18n/lazy/members';
 import { type ReactNode, useState } from 'react';
 import { actionErrorCode, BATCH_ATTEMPTS, type SubmitProgress } from '../../../core/org/batch';
+import { FORM_LABEL } from '../../calm/Card';
 import { useI18n } from '../../i18n';
 import { DialogActions } from '../../responsive/Sheet';
 import { Dialog } from './Dialog';
@@ -15,8 +16,8 @@ export const PRIMARY = 'min-h-11 rounded bg-blue-700 px-4 text-white disabled:op
 export const DANGER = 'min-h-11 rounded bg-red-800 px-4 text-white disabled:opacity-50';
 /** A field of a dialog's form (the design's field: radius 10, at most 560 px wide). */
 export const FIELD = 'min-h-11 w-full min-w-0 max-w-[560px] rounded-[10px] border border-gray-300 px-3 text-sm';
-/** The label of a field, above it. */
-export const LABEL = 'flex min-w-0 flex-col gap-1 text-sm font-medium';
+/** The label of a field, above it: the design's field label (12 px, the secondary text colour), as `FORM_LABEL`. */
+export const LABEL = FORM_LABEL;
 /** A square icon button of a page head ("+"): 44 px below `md`, 40 px from `md`. */
 export const ICON_BUTTON =
   'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded border border-gray-300 text-gray-900 ' +
